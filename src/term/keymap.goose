@@ -87,6 +87,20 @@ fn character(k: const u8[:]) -> i64 {
     return -1;
 }
 
+// KeyEvent::char returns the printable code independently of modifiers.
+// Only use this as a fallback after the keymap has had a chance to match.
+fn printable(k: const u8[:]) -> i64 {
+    var p = 0;
+    while p+2 < k.len && k[p+1] == '-' {
+        let prefix = k[p];
+        if prefix != 'C' && prefix != 'S' && prefix != 'A' && prefix != 'D' { break; }
+        p += 2;
+    }
+    let code = k[p..];
+    if code == "tab" || code == "ret" { return -1; }
+    return character(code);
+}
+
 // Read one macro key. The return value is the first unread byte or -1
 // for a malformed bracketed key. Literal '<' and '>' use <lt> and <gt>.
 fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {

@@ -224,20 +224,26 @@ fn language(name: const u8[:]) -> Language {
     if name == "toml" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
     if name == "awk" { return Language { id: name, servers: "awk-language-server", tab_width: 2, .. }; }
     if name == "protobuf" { return Language { id: name, servers: "buf\x00pbkit\x00protols", tab_width: 2, .. }; }
+    if name == "textproto" { return Language { id: name, tab_width: 2, .. }; }
     if name == "eiffel" { return Language { id: name, servers: "eiffel-language-server", .. }; }
     if name == "elixir" { return Language { id: name, servers: "elixir-ls\x00expert", roots: "mix.exs\x00mix.lock", tab_width: 2, .. }; }
     if name == "fennel" { return Language { id: name, servers: "fennel-ls", tab_width: 2, .. }; }
     if name == "fish" { return Language { id: name, servers: "fish-lsp", .. }; }
+    if name == "flatbuffers" { return Language { id: name, tab_width: 2, .. }; }
     if name == "mint" { return Language { id: name, servers: "mint", tab_width: 2, .. }; }
     if name == "mojo" { return Language { id: name, servers: "mojo-lsp-server", roots: "pixi.toml\x00pixi.lock", .. }; }
+    if name == "janet" { return Language { id: name, roots: "project.janet", tab_width: 2, .. }; }
     if name == "json" { return Language { id: name, servers: "vscode-json-language-server", tab_width: 2, .. }; }
     if name == "jsonc" { return Language { id: name, servers: "vscode-json-language-server", tab_width: 2, .. }; }
     if name == "json-ld" { return Language { id: name, servers: "vscode-json-language-server", tab_width: 2, .. }; }
+    if name == "json5" { return Language { id: name, .. }; }
     if name == "c" { return Language { id: name, servers: "clangd", tab_width: 2, .. }; }
     if name == "cpp" { return Language { id: name, servers: "clangd", tab_width: 2, .. }; }
     if name == "crystal" { return Language { id: name, servers: "crystalline\x00ameba-ls", roots: "shard.yml\x00shard.lock", tab_width: 2, .. }; }
     if name == "c-sharp" { return Language { id: name, servers: "roslyn-language-server\x00omnisharp\x00csharp-ls", roots: "*.slnx\x00*.sln\x00*.csproj", spaces: false, .. }; }
     if name == "c3" { return Language { id: name, servers: "c3-lsp", roots: "project.json", spaces: false, .. }; }
+    if name == "cel" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "spicedb" { return Language { id: name, tab_width: 2, .. }; }
     if name == "go" { return Language { id: name, servers: "gopls\x00golangci-lint-lsp", roots: "go.work\x00go.mod", spaces: false, .. }; }
     if name == "gomod" { return Language { id: name, servers: "gopls", spaces: false, .. }; }
     if name == "gotmpl" { return Language { id: name, servers: "gopls", tab_width: 2, .. }; }
@@ -259,21 +265,28 @@ fn language(name: const u8[:]) -> Language {
     if name == "rshtml" { return Language { id: name, servers: "rshtml-analyzer\x00vscode-html-language-server\x00superhtml", roots: "Cargo.lock\x00Cargo.toml", tab_width: 2, .. }; }
     if name == "bash" { return Language { id: name, servers: "bash-language-server", tab_width: 2, .. }; }
     if name == "php" { return Language { id: name, servers: "intelephense", roots: "composer.json\x00index.php", .. }; }
+    if name == "php-only" { return Language { id: name, roots: "composer.json\x00index.php", .. }; }
+    if name == "blade" { return Language { id: name, roots: "composer.json\x00index.php", .. }; }
+    if name == "twig" { return Language { id: name, tab_width: 2, .. }; }
     if name == "latex" { return Language { id: name, servers: "texlab", spaces: false, .. }; }
     if name == "bibtex" { return Language { id: name, servers: "texlab", spaces: false, .. }; }
     if name == "lean" { return Language { id: name, servers: "lean", roots: "lakefile.lean\x00lakefile.toml", tab_width: 2, .. }; }
     if name == "julia" { return Language { id: name, servers: "julia", roots: "Manifest.toml\x00Project.toml", .. }; }
     if name == "java" { return Language { id: name, servers: "jdtls", roots: "pom.xml\x00build.gradle\x00build.gradle.kts", tab_width: 2, .. }; }
     if name == "smali" { return Language { id: name, servers: "smalisp", .. }; }
+    if name == "ledger" { return Language { id: name, .. }; }
     if name == "beancount" { return Language { id: name, servers: "beancount-language-server", tab_width: 2, .. }; }
     if name == "ocaml" { return Language { id: name, servers: "ocamllsp", tab_width: 2, .. }; }
     if name == "ocaml-interface" { return Language { id: name, servers: "ocamllsp", tab_width: 2, .. }; }
+    if name == "dune" { return Language { id: name, roots: "dune-project", tab_width: 1, .. }; }
     if name == "lua" { return Language { id: name, servers: "lua-language-server", roots: ".luarc.json\x00.luacheckrc\x00.stylua.toml\x00selene.toml\x00.git", tab_width: 2, .. }; }
     if name == "teal" { return Language { id: name, servers: "teal-language-server", roots: "tlconfig.lua", .. }; }
     if name == "svelte" { return Language { id: name, servers: "svelteserver", tab_width: 2, .. }; }
     if name == "vue" { return Language { id: name, servers: "vuels", roots: "package.json", tab_width: 2, .. }; }
     if name == "yaml" { return Language { id: name, servers: "yaml-language-server\x00ansible-language-server", tab_width: 2, .. }; }
+    if name == "nestedtext" { return Language { id: name, .. }; }
     if name == "haskell" { return Language { id: name, servers: "haskell-language-server", roots: "Setup.hs\x00stack.yaml\x00cabal.project\x00hie.yaml", tab_width: 2, .. }; }
+    if name == "haskell-persistent" { return Language { id: name, tab_width: 2, .. }; }
     if name == "haskell-literate" { return Language { id: name, servers: "haskell-language-server", roots: "Setup.hs\x00stack.yaml\x00cabal.project\x00hie.yaml", tab_width: 2, .. }; }
     if name == "purescript" { return Language { id: name, servers: "purescript-language-server", roots: "spago.yaml\x00spago.dhall\x00bower.json", tab_width: 2, .. }; }
     if name == "zig" { return Language { id: name, servers: "zls", roots: "build.zig", .. }; }
@@ -281,18 +294,32 @@ fn language(name: const u8[:]) -> Language {
     if name == "prolog" { return Language { id: name, servers: "swipl", .. }; }
     if name == "tsq" { return Language { id: name, servers: "ts_query_ls", tab_width: 2, .. }; }
     if name == "cmake" { return Language { id: name, servers: "neocmakelsp\x00cmake-language-server", tab_width: 2, .. }; }
+    if name == "make" { return Language { id: name, spaces: false, .. }; }
     if name == "glsl" { return Language { id: name, servers: "glsl_analyzer\x00glsld", .. }; }
+    if name == "penrose" { return Language { id: name, tab_width: 2, .. }; }
     if name == "perl" { return Language { id: name, servers: "perlnavigator", tab_width: 2, .. }; }
+    if name == "embedded-perl" { return Language { id: name, tab_width: 2, .. }; }
     if name == "racket" { return Language { id: name, servers: "racket", tab_width: 2, .. }; }
     if name == "common-lisp" { return Language { id: name, servers: "cl-lsp", tab_width: 2, .. }; }
+    if name == "wesl" { return Language { id: name, .. }; }
     if name == "wgsl" { return Language { id: name, servers: "wgsl-analyzer", .. }; }
+    if name == "llvm" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "llvm-mir" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "llvm-mir-yaml" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "tablegen" { return Language { id: name, tab_width: 2, .. }; }
     if name == "markdown" { return Language { id: name, servers: "marksman\x00markdown-oxide\x00rumdl", roots: ".marksman.toml", tab_width: 2, .. }; }
+    if name == "markdown-rustdoc" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "djot" { return Language { id: name, tab_width: 2, .. }; }
     if name == "dart" { return Language { id: name, servers: "dart", roots: "pubspec.yaml", tab_width: 2, .. }; }
     if name == "scala" { return Language { id: name, servers: "metals", roots: "build.sbt\x00build.sc\x00build.gradle\x00build.gradle.kts\x00pom.xml\x00.scala-build", tab_width: 2, .. }; }
     if name == "dockerfile" { return Language { id: name, servers: "docker-langserver\x00docker-language-server", roots: "Dockerfile\x00Containerfile", .. }; }
     if name == "docker-compose" { return Language { id: "dockercompose", servers: "docker-compose-langserver\x00yaml-language-server\x00docker-language-server", roots: "docker-compose.yaml\x00docker-compose.yml\x00compose.yaml\x00compose.yml", tab_width: 2, .. }; }
     if name == "git-commit" { return Language { id: name, servers: "commit-lsp", .. }; }
+    if name == "git-notes" { return Language { id: name, .. }; }
     if name == "github-action" { return Language { id: name, servers: "actions-language-server\x00yaml-language-server\x00zizmor", tab_width: 2, .. }; }
+    if name == "diff" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "git-rebase" { return Language { id: name, tab_width: 2, spaces: false, .. }; }
+    if name == "git-config" { return Language { id: name, spaces: false, .. }; }
     if name == "graphql" { return Language { id: name, servers: "graphql-language-service", tab_width: 2, .. }; }
     if name == "elm" { return Language { id: name, servers: "elm-language-server", roots: "elm.json", .. }; }
     if name == "rescript" { return Language { id: name, servers: "rescript-language-server", roots: "bsconfig.json", tab_width: 2, .. }; }
@@ -300,6 +327,7 @@ fn language(name: const u8[:]) -> Language {
     if name == "kotlin" { return Language { id: name, servers: "kotlin-language-server", roots: "settings.gradle\x00settings.gradle.kts", .. }; }
     if name == "hcl" { return Language { id: "terraform", servers: "terraform-ls", tab_width: 2, .. }; }
     if name == "tfvars" { return Language { id: "terraform-vars", servers: "terraform-ls", tab_width: 2, .. }; }
+    if name == "org" { return Language { id: name, tab_width: 2, .. }; }
     if name == "solidity" { return Language { id: name, servers: "solc", .. }; }
     if name == "gleam" { return Language { id: name, servers: "gleam", roots: "gleam.toml", tab_width: 2, .. }; }
     if name == "quarto" { return Language { id: "qmd", roots: "_quarto.yml", tab_width: 2, .. }; }
@@ -308,18 +336,27 @@ fn language(name: const u8[:]) -> Language {
     if name == "r" { return Language { id: name, servers: "r", tab_width: 2, .. }; }
     if name == "rmarkdown" { return Language { id: "rmd", servers: "r", tab_width: 2, .. }; }
     if name == "swift" { return Language { id: name, servers: "sourcekit-lsp", roots: "Package.swift", tab_width: 2, .. }; }
+    if name == "erb" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "ejs" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "eex" { return Language { id: name, roots: "mix.exs\x00mix.lock", tab_width: 2, .. }; }
     if name == "heex" { return Language { id: name, servers: "elixir-ls\x00expert", roots: "mix.exs\x00mix.lock", tab_width: 2, .. }; }
+    if name == "sql" { return Language { id: name, .. }; }
     if name == "gdscript" { return Language { id: name, servers: "godot", roots: "project.godot", spaces: false, .. }; }
+    if name == "godot-resource" { return Language { id: name, roots: "project.godot", spaces: false, .. }; }
     if name == "nu" { return Language { id: name, servers: "nu-lsp\x00nu-lint", tab_width: 2, .. }; }
     if name == "vala" { return Language { id: name, servers: "vala-language-server", tab_width: 2, .. }; }
     if name == "hare" { return Language { id: name, servers: "hare-lsp", tab_width: 8, spaces: false, .. }; }
     if name == "devicetree" { return Language { id: name, servers: "dts-lsp", spaces: false, .. }; }
     if name == "cairo" { return Language { id: name, servers: "cairo-language-server", .. }; }
+    if name == "cpon" { return Language { id: name, tab_width: 2, .. }; }
     if name == "odin" { return Language { id: name, servers: "ols", roots: "ols.json\x00main.odin", spaces: false, .. }; }
     if name == "meson" { return Language { id: name, servers: "mesonlsp", tab_width: 2, .. }; }
+    if name == "scheme" { return Language { id: name, tab_width: 2, .. }; }
     if name == "v" { return Language { id: name, servers: "vlang-language-server", roots: "v.mod", spaces: false, .. }; }
     if name == "verilog" { return Language { id: name, servers: "verible-verilog-ls", tab_width: 2, .. }; }
     if name == "systemverilog" { return Language { id: name, servers: "svlangserver\x00verible-verilog-ls", tab_width: 2, .. }; }
+    if name == "edoc" { return Language { id: name, .. }; }
+    if name == "jsdoc" { return Language { id: name, tab_width: 2, .. }; }
     if name == "openscad" { return Language { id: name, servers: "openscad-lsp", tab_width: 2, spaces: false, .. }; }
     if name == "prisma" { return Language { id: name, servers: "prisma-language-server", roots: "package.json", tab_width: 2, .. }; }
     if name == "clojure" { return Language { id: name, servers: "clojure-lsp", roots: "project.clj\x00build.boot\x00deps.edn\x00shadow-cljs.edn", tab_width: 2, .. }; }
@@ -327,10 +364,14 @@ fn language(name: const u8[:]) -> Language {
     if name == "elvish" { return Language { id: name, servers: "elvish", tab_width: 2, .. }; }
     if name == "idris" { return Language { id: name, servers: "idris2-lsp", tab_width: 2, .. }; }
     if name == "fortran" { return Language { id: name, servers: "fortls", roots: "fpm.toml", .. }; }
+    if name == "ungrammar" { return Language { id: name, tab_width: 2, .. }; }
     if name == "dot" { return Language { id: name, servers: "dot-language-server", .. }; }
     if name == "cue" { return Language { id: name, servers: "cuelsp", roots: "cue.mod", spaces: false, .. }; }
     if name == "slang" { return Language { id: name, servers: "slangd", .. }; }
     if name == "slint" { return Language { id: name, servers: "slint-lsp", .. }; }
+    if name == "task" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "xit" { return Language { id: name, .. }; }
+    if name == "esdl" { return Language { id: name, roots: "gel.toml\x00edgedb.toml", tab_width: 2, .. }; }
     if name == "pascal" { return Language { id: name, servers: "pasls", tab_width: 2, .. }; }
     if name == "sml" { return Language { id: name, servers: "millet", roots: "millet.toml", .. }; }
     if name == "jsonnet" { return Language { id: name, servers: "jsonnet-language-server", roots: "jsonnetfile.json", tab_width: 2, .. }; }
@@ -339,74 +380,154 @@ fn language(name: const u8[:]) -> Language {
     if name == "bass" { return Language { id: name, servers: "bass", tab_width: 2, .. }; }
     if name == "wat" { return Language { id: name, servers: "wasm-language-tools", .. }; }
     if name == "d" { return Language { id: name, servers: "serve-d", .. }; }
+    if name == "vhs" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "xml" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "dtd" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "wit" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "env" { return Language { id: name, spaces: false, .. }; }
     if name == "systemd" { return Language { id: name, servers: "systemd-lsp", .. }; }
+    if name == "ini" { return Language { id: name, spaces: false, .. }; }
+    if name == "inko" { return Language { id: name, roots: "inko.pkg", tab_width: 2, .. }; }
     if name == "bicep" { return Language { id: name, servers: "bicep-langserver", tab_width: 2, .. }; }
     if name == "qml" { return Language { id: name, servers: "qmlls", .. }; }
+    if name == "mermaid" { return Language { id: name, .. }; }
+    if name == "matlab" { return Language { id: name, tab_width: 2, .. }; }
     if name == "ponylang" { return Language { id: name, servers: "pony-lsp", roots: "corral.json\x00lock.json", tab_width: 2, .. }; }
     if name == "dhall" { return Language { id: name, servers: "dhall-lsp-server", tab_width: 2, .. }; }
+    if name == "sage" { return Language { id: name, .. }; }
+    if name == "msbuild" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "yuck" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "prql" { return Language { id: name, .. }; }
     if name == "nasm" { return Language { id: name, servers: "asm-lsp", tab_width: 8, .. }; }
     if name == "gas" { return Language { id: name, servers: "asm-lsp", tab_width: 8, .. }; }
+    if name == "capnp" { return Language { id: name, tab_width: 2, .. }; }
     if name == "smithy" { return Language { id: name, servers: "cs", roots: "smithy-build.json", .. }; }
     if name == "hdl" { return Language { id: name, servers: "hdls", .. }; }
     if name == "vhdl" { return Language { id: name, servers: "vhdl_ls", tab_width: 2, .. }; }
     if name == "rego" { return Language { id: name, servers: "regols", .. }; }
     if name == "nim" { return Language { id: name, servers: "nimlangserver", tab_width: 2, .. }; }
     if name == "cabal" { return Language { id: name, servers: "haskell-language-server", roots: "cabal.project\x00Setup.hs", tab_width: 2, .. }; }
+    if name == "hurl" { return Language { id: name, tab_width: 2, .. }; }
     if name == "markdoc" { return Language { id: name, servers: "markdoc-ls", .. }; }
     if name == "opencl" { return Language { id: name, servers: "clangd", .. }; }
     if name == "just" { return Language { id: name, servers: "just-lsp", .. }; }
+    if name == "gn" { return Language { id: name, tab_width: 2, .. }; }
     if name == "blueprint" { return Language { id: name, servers: "blueprint-compiler", .. }; }
     if name == "forth" { return Language { id: name, servers: "forth-lsp", tab_width: 3, .. }; }
     if name == "fsharp" { return Language { id: name, servers: "fsharp-ls", roots: "*.slnx\x00*.sln\x00*.fsproj", .. }; }
+    if name == "t32" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "webc" { return Language { id: name, tab_width: 2, .. }; }
     if name == "typst" { return Language { id: name, servers: "tinymist", tab_width: 2, .. }; }
+    if name == "nunjucks" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "jinja" { return Language { id: name, tab_width: 2, .. }; }
     if name == "jjconfig" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
+    if name == "jjdescription" { return Language { id: name, .. }; }
     if name == "miseconfig" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
     if name == "jq" { return Language { id: name, servers: "jq-lsp", tab_width: 2, .. }; }
+    if name == "wren" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "unison" { return Language { id: name, .. }; }
+    if name == "agda" { return Language { id: name, tab_width: 2, .. }; }
     if name == "templ" { return Language { id: name, servers: "templ", roots: "go.work\x00go.mod", tab_width: 2, .. }; }
+    if name == "dbml" { return Language { id: name, tab_width: 2, .. }; }
     if name == "bitbake" { return Language { id: name, servers: "bitbake-language-server", .. }; }
+    if name == "hoon" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "hocon" { return Language { id: name, tab_width: 2, .. }; }
     if name == "koka" { return Language { id: name, servers: "koka", tab_width: 8, .. }; }
+    if name == "tolk" { return Language { id: name, .. }; }
+    if name == "tact" { return Language { id: name, .. }; }
     if name == "pkl" { return Language { id: name, servers: "pkl-lsp", tab_width: 2, .. }; }
     if name == "groovy" { return Language { id: "groovy", tab_width: 2, .. }; }
+    if name == "fidl" { return Language { id: name, .. }; }
+    if name == "powershell" { return Language { id: name, .. }; }
+    if name == "ld" { return Language { id: name, tab_width: 2, .. }; }
     if name == "hy" { return Language { id: name, servers: "hyuga", roots: "pyproject.toml", tab_width: 1, .. }; }
     if name == "hyprlang" { return Language { id: name, servers: "hyprls", roots: "hyprland.conf", .. }; }
+    if name == "tcl" { return Language { id: name, .. }; }
+    if name == "supercollider" { return Language { id: name, spaces: false, .. }; }
     if name == "pkgbuild" { return Language { id: name, servers: "termux-language-server\x00bash-language-server", .. }; }
     if name == "helm" { return Language { id: name, servers: "helm_ls", roots: "Chart.yaml", .. }; }
     if name == "glimmer" { return Language { id: name, servers: "ember-language-server", roots: "package.json\x00ember-cli-build.js", .. }; }
+    if name == "ohm" { return Language { id: name, tab_width: 2, .. }; }
     if name == "earthfile" { return Language { id: name, servers: "earthlyls", roots: "Earthfile", tab_width: 2, .. }; }
+    if name == "adl" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "move" { return Language { id: name, roots: "Move.toml", .. }; }
     if name == "pest" { return Language { id: name, servers: "pest-language-server", .. }; }
     if name == "gjs" { return Language { id: name, servers: "typescript-language-server\x00vscode-eslint-language-server\x00ember-language-server", roots: "package.json\x00ember-cli-build.js", tab_width: 2, .. }; }
     if name == "gts" { return Language { id: name, servers: "typescript-language-server\x00vscode-eslint-language-server\x00ember-language-server", roots: "package.json\x00ember-cli-build.js", tab_width: 2, .. }; }
+    if name == "gherkin" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "thrift" { return Language { id: name, tab_width: 2, .. }; }
     if name == "circom" { return Language { id: name, servers: "circom-lsp", roots: "package.json", .. }; }
     if name == "snakemake" { return Language { id: name, servers: "pylsp", roots: "Snakefile\x00config.yaml\x00environment.yaml\x00workflow/", tab_width: 2, .. }; }
+    if name == "cylc" { return Language { id: name, .. }; }
     if name == "quint" { return Language { id: name, servers: "quint-language-server", tab_width: 2, .. }; }
     if name == "spade" { return Language { id: name, servers: "spade-language-server", roots: "swim.toml", .. }; }
     if name == "amber" { return Language { id: name, servers: "amber-lsp", .. }; }
     if name == "koto" { return Language { id: name, servers: "koto-ls", tab_width: 2, .. }; }
     if name == "gpr" { return Language { id: name, servers: "ada-gpr-language-server", roots: "alire.toml", tab_width: 3, .. }; }
+    if name == "vento" { return Language { id: name, .. }; }
     if name == "nginx" { return Language { id: name, servers: "nginx-language-server", roots: "nginx.conf", .. }; }
     if name == "codeql" { return Language { id: name, servers: "codeql", tab_width: 2, .. }; }
+    if name == "gren" { return Language { id: name, roots: "gren.json", .. }; }
     if name == "ghostty" { return Language { id: name, servers: "ghostty-ls", tab_width: 2, .. }; }
+    if name == "tera" { return Language { id: name, .. }; }
+    if name == "fga" { return Language { id: name, tab_width: 2, .. }; }
     if name == "yara" { return Language { id: name, servers: "yls", tab_width: 2, .. }; }
+    if name == "ink" { return Language { id: name, tab_width: 2, .. }; }
     if name == "sourcepawn" { return Language { id: name, servers: "sourcepawn-studio", .. }; }
+    if name == "vim" { return Language { id: name, spaces: false, .. }; }
+    if name == "tlaplus" { return Language { id: name, .. }; }
+    if name == "werk" { return Language { id: name, tab_width: 2, .. }; }
     if name == "debian" { return Language { id: name, servers: "debian-lsp", .. }; }
+    if name == "pug" { return Language { id: name, tab_width: 2, .. }; }
     if name == "clarity" { return Language { id: name, servers: "clarinet", roots: "Clarinet.toml", tab_width: 2, .. }; }
+    if name == "alloy" { return Language { id: name, tab_width: 2, .. }; }
     if name == "luau" { return Language { id: name, servers: "luau", roots: "aftman.toml\x00default.project.json\x00wally.toml\x00rokit.toml\x00selene.toml\x00.darklua.json\x00foreman.toml\x00.luaurc", tab_width: 2, .. }; }
+    if name == "caddyfile" { return Language { id: name, .. }; }
+    if name == "doxyfile" { return Language { id: name, .. }; }
     if name == "cross-config" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
     if name == "git-cliff-config" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
+    if name == "cython" { return Language { id: name, roots: "pyproject.toml\x00setup.py\x00poetry.lock", .. }; }
     if name == "docker-bake" { return Language { id: "dockerbake", servers: "docker-language-server", tab_width: 2, .. }; }
     if name == "gitlab-ci" { return Language { id: name, servers: "yaml-language-server\x00gitlab-ci-ls", tab_width: 2, .. }; }
     if name == "wikitext" { return Language { id: name, servers: "wikitext-lsp", tab_width: 2, .. }; }
+    if name == "slisp" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "nearley" { return Language { id: name, tab_width: 2, .. }; }
     if name == "kcl" { return Language { id: name, servers: "kcl-lsp", tab_width: 2, .. }; }
+    if name == "bovex" { return Language { id: name, tab_width: 2, .. }; }
     if name == "haxe" { return Language { id: name, servers: "haxe-language-server", roots: "haxelib.json\x00project.xml\x00build.hxml", .. }; }
+    if name == "basic" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "freebasic" { return Language { id: name, .. }; }
+    if name == "sgf" { return Language { id: name, tab_width: 2, .. }; }
     if name == "ripple" { return Language { id: name, servers: "ripple-lsp", roots: "package.json", .. }; }
     if name == "woodpecker-ci" { return Language { id: name, servers: "yaml-language-server", tab_width: 2, .. }; }
+    if name == "chuck" { return Language { id: name, .. }; }
+    if name == "qmv" { return Language { id: name, tab_width: 8, .. }; }
+    if name == "klog" { return Language { id: name, .. }; }
     if name == "styx" { return Language { id: name, servers: "styx", tab_width: 2, .. }; }
     if name == "tilt" { return Language { id: name, servers: "tilt", .. }; }
+    if name == "gnuplot" { return Language { id: name, .. }; }
     if name == "ebnf" { return Language { id: name, servers: "ebnfer", .. }; }
     if name == "drools" { return Language { id: name, servers: "drools-lsp", roots: "pom.xml\x00.git", .. }; }
+    if name == "proverif" { return Language { id: name, tab_width: 8, .. }; }
+    if name == "ptx" { return Language { id: name, .. }; }
+    if name == "tql" { return Language { id: name, tab_width: 2, .. }; }
     if name == "moonbit" { return Language { id: name, servers: "moonbit-lsp", roots: "moon.mod.json", tab_width: 2, .. }; }
+    if name == "concerto" { return Language { id: name, tab_width: 2, .. }; }
     if name == "puppet" { return Language { id: name, servers: "puppet-languageserver", tab_width: 2, .. }; }
+    if name == "p" { return Language { id: name, tab_width: 2, .. }; }
+    if name == "xwiki" { return Language { id: name, tab_width: 2, .. }; }
     if name == "varlink" { return Language { id: name, servers: "varlink-language-server", tab_width: 2, .. }; }
     if name == "metamath" { return Language { id: name, servers: "mm-lsp-server", roots: "set.mm", tab_width: 2, .. }; }
+    if name == "batch" { return Language { id: name, tab_width: 2, .. }; }
     Language { id: name, .. }
+}
+
+fn feature_filters(lang: const u8[:], server: const u8[:]) -> const u8[:], const u8[:] {
+    if lang == "erlang" && server == "erlang-ls" { return "", "document-symbols\x00workspace-symbols"; }
+    if lang == "erlang" && server == "elp" { return "", "document-symbols\x00workspace-symbols"; }
+    if lang == "hare" && server == "hare-lsp" { return "", "code-action\x00completion\x00format\x00inlay-hints\x00rename-symbol\x00workspace-symbols"; }
+    if lang == "pkgbuild" && server == "bash-language-server" { return "", "diagnostics"; }
+    if lang == "gjs" && server == "typescript-language-server" { return "", "format\x00diagnostics"; }
+    if lang == "gts" && server == "typescript-language-server" { return "", "format\x00diagnostics"; }
+    return "", "";
 }

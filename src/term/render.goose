@@ -27,6 +27,7 @@ import term.ui.completion;
 import term.ui.info;
 import term.ui.picker;
 import term.ui.popup;
+import term.ui.overlay;
 import term.ui.prompt;
 
 fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
@@ -38,9 +39,18 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     opts.tab_width = doc.tab_width;
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.read_only = doc.readonly;
+    opts.encoding = doc.encoding;
+    opts.tabs = doc.indent == 0;
+    opts.crlf = doc.crlf;
     opts.follow_cursor = focused && e.follow;
     opts.revision = doc.revision;
     opts.cursor_identity = (view << 32) | id;
+    opts.cursor_identity = opts.cursor_identity ^ (node.vp.top << 16) ^ node.vp.left ^ (node.vp.wrap_offset << 48);
+    if e.mode == Mode.Insert { opts.cursor_identity = opts.cursor_identity ^ (1 << 60); }
+    if e.mode == Mode.Select { opts.cursor_identity = opts.cursor_identity ^ (1 << 61); }
+    if !focused || e.ask_trust || e.picker.len > 0 || e.popup.len > 0 || e.prompt_kind.len > 0 {
+        opts.cursor_smear = false;
+    }
     if id == e.doc && svc::head().len <= opts.branch.cap { opts.branch.append(svc::head()); }
     opts.register = if e.register >= 0 { e.register } else { 0 };
     if doc.language >= 0 { opts.language.append(syntax::language_name(doc.language)); }
@@ -146,9 +156,9 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         render_info(e,f);
     }
     if e.picker.len > 0 {
-        picker_preview(e);
+        if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
-                    e.preview,e.preview_name,e.preview_line);
+                    e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len);
     } else if e.completion {
         tui::completion(f,e.completion_items,e.completion_selected);
     } else if e.popup.len > 0 {

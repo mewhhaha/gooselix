@@ -11,7 +11,7 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
     lsp_enabled = enable;
     if changed {
         if enable { start_servers(); }
-        else { stop_servers(); colors.clear(); }
+        else { stop_servers(); colors.clear(); clear_links(); }
     }
     if inlay_hints != display_hints || changed {
         inlay_hints = display_hints;
@@ -33,7 +33,11 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     var restart = false;
     if switched {
         var root: u8[>..] = [];
-        if file.len > 0 { lsp::find_workspace(file, cwd, lsp::language(language).roots, root); }
+        if file.len > 0 {
+            var user: u8[>..] = [];
+            lsp::language_config(cwd, file, trusted, user);
+            lsp::workspace(user, language, file, cwd, root);
+        }
         restart = changed || language != buffer.language || file.len == 0 || buffer.path.len == 0;
         var connected = false;
         for c in connections {
@@ -46,6 +50,8 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         restart = restart || !connected;
         if restart { stop_servers(); }
     } else { map_diagnostics(text); }
+    clear_groups();
+    clear_links();
     update_buffer(file, text, language, cwd, switched);
     lsp::remove_hints(hints, -1);
     colors.clear();
@@ -73,6 +79,8 @@ fn saved() {
 }
 
 fn stop() {
+    clear_groups();
+    clear_links();
     dap::shutdown();
     answer_prompt("");
     stop_servers();
@@ -120,6 +128,7 @@ fn poll() -> bool {
         answer_prompt("");
     }
     for c in connections { poll_connection(c); }
+    resume_group();
     resume_command();
     present()
 }

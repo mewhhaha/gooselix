@@ -35,14 +35,72 @@ struct Breakpoint { line: i64, verified: bool, active: bool }
 struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
 // Only a nonnegative, globally unique document revision may be reused.
 // Matching both viewport boundaries also handles resizes and soft wrapping.
-struct HighlightCache {
+struct HighlightSlot {
     revision: i64 = -1,
     language: u8[..64] = "",
     first: i64 = 0,
     past: i64 = 0,
     rainbow: bool = false,
+    start: i64 = 0,
+    end: i64 = 0,
+    used: i64 = 0,
+}
+
+// Keep independent ranges for split panes. A single shared entry would
+// force two different documents through the parser on every cursor move.
+struct HighlightCache {
+    entries: HighlightSlot[4] = [HighlightSlot {};4],
+    clock: i64 = 0,
     spans: Highlight[>..] = [],
 }
+
+fn clear_cache(cache: HighlightCache&) {
+    for &entry in cache.entries { entry = HighlightSlot {}; }
+    cache.spans.clear();
+    cache.clock = 0;
+}
+
+fn cached_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
+                     first: i64, past: i64, rainbow: bool, out: Highlight[>..]&) -> bool {
+    if revision < 0 { return false; }
+    for &entry in cache.entries {
+        if entry.revision == revision && entry.language == language && entry.rainbow == rainbow &&
+           entry.first == first && entry.past == past {
+            cache.clock += 1;
+            entry.used = cache.clock;
+            out.append(cache.spans[entry.start..entry.end]);
+            return true;
+        }
+    }
+    false
+}
+
+fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
+                    first: i64, past: i64, rainbow: bool, values: const Highlight[:]) {
+    if revision < 0 || language.len > 64 || past-first > 4194304 || values.len > 58254 { return; }
+    var slot = 0;
+    for &entry,i in cache.entries {
+        if entry.used < cache.entries[slot].used { slot = i; }
+    }
+    let old = cache.entries[slot];
+    let len = old.end-old.start;
+    if len > 0 {
+        cache.spans[old.start..cache.spans.len-len].move_from(cache.spans[old.end..]);
+        cache.spans.pop_n(len);
+        for &entry in cache.entries {
+            if entry.start >= old.end { entry.start -= len; entry.end -= len; }
+        }
+    }
+    cache.clock += 1;
+    var current = HighlightSlot { revision: revision, first: first, past: past, rainbow: rainbow,
+                                  start: cache.spans.len, end: cache.spans.len+values.len,
+                                  used: cache.clock, .. };
+    current.language.append(language);
+    cache.entries[slot] = current;
+    cache.spans.append(values);
+}
+
+struct LexicalCheckpoint { byte: i64, state: LexicalState }
 
 struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64 }
 struct Inlay { pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT }
@@ -63,6 +121,12 @@ root struct Frame {
     queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
     native_cache: HighlightCache = HighlightCache {},
+    lexical_language: u8[..64] = "",
+    lexical_revision: i64 = -1,
+    lexical_source: u8[>..] = [],
+    lexical_points: LexicalCheckpoint[>..] = [],
+    preview_revision: i64 = -1,
+    preview_source: u8[>..] = [],
     cells: Cell[>..] = [],
     glyphs: u8[>..] = [],
     previous: Cell[>..] = [],
@@ -136,7 +200,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
     if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
-    if f.theme.name != theme_name { f.native_cache.revision = -1; }
+    if f.theme.name != theme_name { clear_cache(f.native_cache); }
     if !load_theme(f.theme, theme_name) { let _ = load_theme(f.theme, "default"); }
     f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
         get_style(f.theme, "ui.text"));

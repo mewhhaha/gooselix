@@ -1,0 +1,203 @@
+// Port of helix-core/src/syntax/textobject_cache.rs. A revision retains
+// up to four capture indexes and 8 MiB of extents. Ties use query order.
+namespace hx;
+import std;
+import core.line_ending;
+import core.selection;
+import core.syntax.layers;
+import core.syntax.predicates;
+import core.syntax.transport;
+import core.syntax.tree_sitter;
+
+const OBJECT_CACHE_ENTRIES = 4;
+const OBJECT_CACHE_RANGES = 8*1024*1024/32;
+struct CaptureRange {
+    start: i64,
+    end: i64,
+    order: i64,
+    prefix: i64 = 0,
+}
+struct ObjectKey {
+    layer: i64,
+    ch: i64,
+    mode: i64,
+}
+struct ObjectEntry {
+    key: ObjectKey,
+    first: i64,
+    past: i64,
+    touched: i64,
+}
+
+var object_revision = -1;
+var object_epoch = -1;
+var object_size = 0;
+var object_clock = 0;
+var object_language: u8[..64] = [];
+var object_layers: ts::Layer[>..] = [];
+var object_spans: ts::Span[>..] = [];
+var object_entries: ObjectEntry[>..] = [];
+var object_ranges: CaptureRange[>..] = [];
+
+fn index_capture_ranges(hits: const Range[:], reverse: bool, out: CaptureRange[>..]&) {
+    for h,i in hits { out.push(CaptureRange { start:lo(h),end:hi(h),order:i, .. }); }
+    if reverse {
+        sort(out) { a,b => a.end < b.end || (a.end == b.end && a.start > b.start) };
+        return;
+    }
+    sort(out) { a,b => a.start < b.start || (a.start == b.start && a.order < b.order) };
+    var end = 0;
+    for &item in out {
+        end = max(end,item.end);
+        item.prefix = end;
+    }
+}
+
+fn capture_for_pos(ranges: const CaptureRange[:], pos: i64, mode: i64) -> Range {
+    var a = 0;
+    var b = ranges.len;
+    while a < b {
+        let mid = a + (b-a)/2;
+        let before = if mode == -2 { ranges[mid].end < pos } else { ranges[mid].start <= pos };
+        if before { a = mid+1; } else { b = mid; }
+    }
+    if mode == -2 {
+        if a == 0 { return point(-1); }
+        return range(ranges[a-1].start,ranges[a-1].end);
+    }
+    if mode == -1 {
+        if a == ranges.len { return point(-1); }
+        let start = ranges[a].start;
+        var end = ranges[a].end;
+        while a < ranges.len && ranges[a].start == start {
+            end = max(end,ranges[a].end);
+            a += 1;
+        }
+        return range(start,end);
+    }
+    var best = -1;
+    while a > 0 {
+        a -= 1;
+        let h = ranges[a];
+        if h.prefix <= pos { break; }
+        if h.end <= pos { continue; }
+        if best < 0 { best = a; continue; }
+        let old = ranges[best];
+        let len = h.end-h.start;
+        if len < old.end-old.start || (len == old.end-old.start && h.order < old.order) { best = a; }
+    }
+    if best < 0 { return point(-1); }
+    return range(ranges[best].start,ranges[best].end);
+}
+
+fn prepare_object_cache(text: const u8[:], revision: i64) {
+    if revision >= 0 && object_revision == revision && object_size == text.len &&
+       object_epoch == line_epoch && object_language == ts::active { return; }
+    object_entries.clear();
+    object_ranges.clear();
+    object_layers.clear();
+    object_spans.clear();
+    object_clock = 0;
+    object_revision = revision;
+    object_epoch = line_epoch;
+    object_size = text.len;
+    object_language = ts::active;
+    if ts::active.len > 0 {
+        let _ = ts::layers(ts::active,text,0,text.len,revision,object_layers,object_spans);
+    }
+}
+
+fn layer_at_object(pos: i64) -> i64 {
+    if object_layers.len == 0 { return -1; }
+    var pick = 0;
+    for layer,i in object_layers {
+        if layer.depth <= object_layers[pick].depth || pos < layer.start || pos >= layer.end { continue; }
+        if layer.first == layer.past { pick = i; }
+        for span in object_spans[layer.first..layer.past] {
+            if span.start <= pos && pos < span.end { pick = i; break; }
+        }
+    }
+    return pick;
+}
+
+fn cached_object(key: ObjectKey, pos: i64) -> Range, bool {
+    for &entry in object_entries {
+        if entry.key == key {
+            object_clock += 1;
+            entry.touched = object_clock;
+            return capture_for_pos(object_ranges[entry.first..entry.past],pos,key.mode),true;
+        }
+    }
+    return point(-1),false;
+}
+
+fn evict_object() {
+    var idx = 0;
+    for entry,i in object_entries {
+        if entry.touched < object_entries[idx].touched { idx = i; }
+    }
+    let item = object_entries[idx];
+    let len = item.past-item.first;
+    object_ranges[item.first..object_ranges.len-len].move_from(object_ranges[item.past..]);
+    object_ranges.pop_n(len);
+    object_entries[idx..object_entries.len-1].move_from(object_entries[idx+1..]);
+    object_entries.pop_n(1);
+    for &entry in object_entries {
+        if entry.first >= item.past { entry.first -= len; entry.past -= len; }
+    }
+}
+
+fn record_object(key: ObjectKey, hits: const Range[:], pos: i64) -> Range {
+    var sorted: CaptureRange[>..] = [];
+    index_capture_ranges(hits,key.mode == -2,sorted);
+    let result = capture_for_pos(sorted,pos,key.mode);
+    if sorted.len <= OBJECT_CACHE_RANGES {
+        while object_entries.len >= OBJECT_CACHE_ENTRIES || object_ranges.len+sorted.len > OBJECT_CACHE_RANGES {
+            evict_object();
+        }
+        object_clock += 1;
+        object_entries.push(ObjectEntry { key:key,first:object_ranges.len,
+                            past:object_ranges.len+sorted.len,touched:object_clock });
+        object_ranges.append(sorted);
+    }
+    return result;
+}
+
+// Movement uses the first capture *declared* in the grammar, even when
+// the current document happens to contain no matches of that type.
+fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Range[>..]&) -> bool {
+    if key.layer < 0 { return false; }
+    let layer = object_layers[key.layer];
+    let source = text[layer.start..layer.end];
+    if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
+                           if layer.parent < 0 { object_revision } else { -1 },
+                           ts::layer_ranges(layer,object_spans),layer.start) { return false; }
+    var names: const u8[:][>..] = [];
+    var patterns: ts::Pattern[>..] = [];
+    var raw: ts::RawCapture[>..] = [];
+    var groups: ts::Group[>..] = [];
+    if !ts::matches(source,names,patterns,raw,groups,false,layer.start,-1) { return false; }
+    var selected = -1;
+    var priority = -1;
+    for value,i in names {
+        let base,suffix,ok = split_once(value,'.');
+        if !ok || base != name { continue; }
+        let rank = if suffix == "movement" { 2 } else if suffix == "around" { 1 }
+                   else if suffix == "inside" { 0 } else { -1 };
+        if rank > priority && (key.mode < 0 || rank == key.mode) { selected = i; priority = rank; }
+    }
+    if selected < 0 { return true; }
+    for g in groups {
+        if !g.keep { continue; }
+        var a = -1;
+        var b = -1;
+        for c in raw[g.first..g.past] {
+            if c.id == selected {
+                if a < 0 { a = c.start; }
+                b = c.end;
+            }
+        }
+        if a >= 0 { hits.push(range(layer.start+a,layer.start+b)); }
+    }
+    return true;
+}

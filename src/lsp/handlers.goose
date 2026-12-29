@@ -22,6 +22,7 @@ fn pull_diagnostics(c: Connection, value: json::Node?) {
 
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
+    if r.generation > 0 { collect(c, r, value); return; }
     let method = r.method;
     if method == req::Initialize {
         if !lsp::initialized(c.client, c.wire, value) { c.wire.failed = true; return; }
@@ -41,15 +42,16 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         else { status("No documentation available"); }
     } else if method == req::DocumentSymbolRequest || method == req::WorkspaceSymbolRequest {
         symbol_picker(c, value, method == req::WorkspaceSymbolRequest);
+    } else if method == req::PrepareRenameRequest {
+        prepared(c, value);
     } else if method == req::Rename {
-        if !workspace_edit(c, value) { status("Unable to rename symbol", event::Severity.Error); }
+        if rpc::nonnull(value) && !workspace_edit(c, value) { status("Unable to rename symbol", event::Severity.Error); }
     } else if method == req::Formatting || method == req::RangeFormatting {
         if rpc::nonnull(value) && !document_edits(c, buffer.uri, r.version, value) {
             status("Failed to apply formatting edits", event::Severity.Error);
         }
     } else if method == req::Completion {
-        complete(value, r.cursor, r.context == 1);
-        for i in menu.items.len { menu.items[i].provider = c.client.id; }
+        complete(value, r.cursor, r.context == 1, c.client.id);
     } else if method == req::ResolveCompletionItem {
         buffer.encoding = c.client.encoding;
         apply_completion(value, r.cursor);
@@ -59,6 +61,10 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         perform_action(c, value);
     } else if method == req::DocumentDiagnosticRequest {
         pull_diagnostics(c, value);
+    } else if method == req::DocumentLinkRequest {
+        receive_links(c, value);
+    } else if method == req::DocumentLinkResolve {
+        open_link(rpc::string(value, "target"), r.context);
     } else if method == req::DocumentColor {
         lsp::document_colors(current_document(c), value, c.client.id, colors);
         event::request_redraw(redraw);
@@ -73,6 +79,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
+    if r.generation > 0 { collect(c, r, null); return; }
     if r.method == req::Initialize { c.wire.failed = true; }
     if r.method == req::Completion { complete(null, r.cursor, r.context == 1); }
     let code = rpc::integer(error, "code");
@@ -114,6 +121,7 @@ fn poll_connection(c: Connection) {
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 {
         if expired.method == req::Initialize { c.wire.failed = true; }
+        if expired.generation > 0 { collect(c, expired, null); }
         var message: u8[>..] = [];
         format(message, c.client.name, ": request timed out: ", expired.method);
         status(message, event::Severity.Warning);
@@ -129,6 +137,7 @@ fn poll_connection(c: Connection) {
         format(message, c.client.name, ": language server exited");
         status(message, event::Severity.Warning);
         remove_diagnostics(c.client.id);
+        clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
         lsp::shutdown(c.client, c.wire);
     } else if rpc::queued(c.wire) { let _ = rpc::flush(c.wire); }

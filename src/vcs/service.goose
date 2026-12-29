@@ -3,6 +3,7 @@ namespace svc;
 
 import vcs.lib;
 import lsp.state;
+import view.encoding;
 
 var git_diff = vcs::DiffWorker {};
 var git_head: u8[>..] = [];
@@ -13,8 +14,13 @@ fn refresh_git() {
     git_head.clear();
     vcs::reset(git_diff);
     var baseline: u8[>..] = [];
-    if vcs::prepare_vcs(buffer.path, baseline, git_head) {
-        vcs::update_diff_base(git_diff, baseline, rpc::now());
+    if vcs::prepare_vcs(buffer.path, baseline, git_head, trusted) {
+        var utf8: u8[>..] = [];
+        var name: u8[>..] = [];
+        var bom = false;
+        if encoding::decode(baseline, "", utf8, name, bom) {
+            vcs::update_diff_base(git_diff, utf8, rpc::now());
+        }
     }
     event::request_redraw(redraw);
 }
@@ -71,7 +77,12 @@ fn reset_change(start: i64, end: i64) {
         edit(hx::line_pos(buffer.text, h.after_start), hx::line_pos(buffer.text, h.after_end),
              git_diff.base[a..b]);
     }
-    if hits.len == 0 { status("No changes under selection"); }
+    if hits.len == 0 { status("There are no changes under any selection", event::Severity.Error); }
+    else {
+        var message: u8[>..] = [];
+        format(message, "Reset ", hits.len, if hits.len == 1 { " change" } else { " changes" });
+        status(message);
+    }
 }
 
 fn changed_file_picker() {
@@ -101,7 +112,11 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if !reset && name != "select_change" && name != "goto_next_change" && name != "goto_prev_change" &&
        name != "goto_first_change" && name != "goto_last_change" { return false; }
     poll_git(true);
-    if !git_diff.valid { status("Diff is not available in current buffer"); return true; }
+    if !git_diff.valid {
+        if reset { status("Diff is not available in the current buffer", event::Severity.Error); }
+        else { status("Diff is not available in current buffer"); }
+        return true;
+    }
     if reset { reset_change(start, end); return true; }
     if name == "select_change" {
         if buffer.ranges.len == 0 { select(select_change(hx::range(start, end))); }
@@ -110,6 +125,7 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
         return true;
     }
     if git_diff.hunks.len == 0 { return true; }
+    result.push_jump = true;
     if name == "goto_first_change" || name == "goto_last_change" {
         let idx = if name == "goto_first_change" { 0 } else { git_diff.hunks.len - 1 };
         select(hunk_selection(git_diff.hunks[idx]));

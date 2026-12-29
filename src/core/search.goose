@@ -162,16 +162,18 @@ fn last_match(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
 }
 
 fn compile_search(p: hxre::Program&, text: const u8[:], pattern: const u8[:],
-                  smart_case: bool, err: u8[>..]&) -> bool {
-    return hxre::compile(p,pattern,smart_case,auto_detect_line_ending(text) == "\r\n",err);
+                  smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
+    let crlf = if line_ending.len == 0 { auto_detect_line_ending(text) == "\r\n" }
+               else { line_ending == "\r\n" };
+    return hxre::compile(p,pattern,smart_case,crlf,err);
 }
 
 fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-          delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&) -> bool {
+          delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
     var program = hxre::Program {};
     var machine = hxre::Machine {};
     var cache = ReverseSearchCache {};
-    if !compile_search(program,text,pattern,smart_case,err) || ranges.len == 0 { return false; }
+    if !compile_search(program,text,pattern,smart_case,err,line_ending) || ranges.len == 0 { return false; }
     let forward = delta > 0;
     var n = delta;
     var moved = false;
@@ -207,10 +209,10 @@ enum RegexAction { Select, Split, Keep, Remove }
 // Selections are matched using their document context. Anchors may match
 // an edge of the document or line, never an artificial slice boundary.
 fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-                    action: RegexAction, smart_case: bool, err: u8[>..]&) -> bool {
+                    action: RegexAction, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
     var p = hxre::Program {};
     var m = hxre::Machine {};
-    if !compile_search(p,text,pattern,smart_case,err) { return false; }
+    if !compile_search(p,text,pattern,smart_case,err,line_ending) { return false; }
     var result: Range[>..] = [];
     for r in ranges {
         var start = lo(r);
@@ -244,19 +246,19 @@ fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, patte
 }
 
 fn select_on_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-                     smart_case: bool, err: u8[>..]&) -> bool {
-    return regex_selections(text,ranges,primary,pattern,RegexAction.Select,smart_case,err);
+                     smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
+    return regex_selections(text,ranges,primary,pattern,RegexAction.Select,smart_case,err,line_ending);
 }
 
 fn split_on_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-                    smart_case: bool, err: u8[>..]&) -> bool {
-    return regex_selections(text,ranges,primary,pattern,RegexAction.Split,smart_case,err);
+                    smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
+    return regex_selections(text,ranges,primary,pattern,RegexAction.Split,smart_case,err,line_ending);
 }
 
 fn keep_or_remove_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-                          remove: bool, smart_case: bool, err: u8[>..]&) -> bool {
+                          remove: bool, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
     let action = if remove { RegexAction.Remove } else { RegexAction.Keep };
-    return regex_selections(text,ranges,primary,pattern,action,smart_case,err);
+    return regex_selections(text,ranges,primary,pattern,action,smart_case,err,line_ending);
 }
 
 fn escape_pattern(text: const u8[:], out: u8[>..]&) {
@@ -349,10 +351,10 @@ fn append_replacement(p: const hxre::Program&, m: hxre::Machine&, text: const u8
 }
 
 fn substitute(text: const u8[:], pattern: const u8[:], replacement: const u8[:],
-              global: bool, smart_case: bool, out: u8[>..]&, err: u8[>..]&) -> i64 {
+              global: bool, smart_case: bool, out: u8[>..]&, err: u8[>..]&, line_ending: const u8[:] = "") -> i64 {
     var p = hxre::Program {};
     var m = hxre::Machine {};
-    if !compile_search(p,text,pattern,smart_case,err) { return -1; }
+    if !compile_search(p,text,pattern,smart_case,err,line_ending) { return -1; }
     var it = hxre::Iter {};
     var copied = 0;
     var count = 0;

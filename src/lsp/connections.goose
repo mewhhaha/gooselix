@@ -75,11 +75,18 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
     true
 }
 
-fn start_servers() {
+var server_language: u8[>..] = [];
+
+fn start_servers(only: const u8[:] = "") {
     if buffer.path.len == 0 || !lsp_enabled { return; }
-    let lang = lsp::language(buffer.language);
+    var user: u8[>..] = [];
+    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    server_language.clear();
+    if !toml::decode(lsp::language_option(user, buffer.language, "language-id"), server_language) {
+        server_language.append(lsp::language(buffer.language).id);
+    }
     var dir: u8[>..] = [];
-    lsp::find_workspace(buffer.path, buffer.cwd, lang.roots, dir);
+    lsp::workspace(user, buffer.language, buffer.path, buffer.cwd, dir);
     // Session-local overrides outrank user config and the default registry.
     for j in overrides.len {
         let o = overrides[overrides.len - j - 1];
@@ -101,15 +108,16 @@ fn start_servers() {
         }
         return;
     }
-    var user: u8[>..] = [];
-    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     var names: u8[>..] = [];
     lsp::server_names(user, buffer.language, names);
     var next = 0;
     for name in split(names, '\x00') {
-        if name.len == 0 { continue; }
+        if name.len == 0 || (only.len > 0 && name != only) { continue; }
+        while next < connections.len && connections[next].wire.handle > 0 { next++; }
+        if next == connections.len { break; }
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
+        lsp::language_features(user, buffer.language, plan);
         if start_connection(connections[next], plan, dir) {
             next++;
             if next == connections.len { break; }
@@ -129,8 +137,8 @@ fn stop_servers() {
 }
 
 fn open_document(c: Connection) {
-    let lang = lsp::language(buffer.language);
-    let _ = lsp::did_open(c.client, c.wire, buffer.uri, lang.id, buffer.text, buffer.version);
+    let id = if server_language.len > 0 { server_language[..] } else { lsp::language(buffer.language).id };
+    let _ = lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version);
 }
 
 fn send_changes(c: Connection) {

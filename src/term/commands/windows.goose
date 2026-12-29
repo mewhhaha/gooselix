@@ -7,6 +7,7 @@ import core.position;
 import view.editor;
 import view.files;
 import view.document;
+import view.jump;
 import view.tree;
 import stdx.path;
 import term.args;
@@ -32,7 +33,7 @@ fn unsaved(e: Editor&) -> bool {
 
 fn discard_view(e: Editor&, view: i64) {
     for &s in e.views { if s.view == view { release_state(s); } }
-    for &j in e.jumps { if j.view == view { j.view = -1; } }
+    clear_jumps(e.jumps[view]);
 }
 
 fn close(e: Editor&, all: bool, force: bool) {
@@ -69,7 +70,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         if view.view && view.doc == id { view.doc = alt; }
     }
     for &s in e.views { if s.doc == id { release_state(s); } }
-    for &j in e.jumps { if j.doc == id { j.view = -1; } }
+    for &list in e.jumps { forget_jumps(list,id); }
     release_text(e.docs[id]);
     e.docs[id].active = false;
     return true;

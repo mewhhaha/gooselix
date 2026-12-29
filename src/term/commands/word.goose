@@ -20,8 +20,8 @@ fn word_jump(e: Editor&, extend: bool) {
     let limit = e.alphabet.len*e.alphabet.len;
     if limit == 0 { return; }
     let vp = e.tree.nodes[e.tree.focus].vp;
-    let start = hx::line_pos(e.text,vp.top);
-    let end = hx::line_pos(e.text,vp.top+max(1,vp.height));
+    let start = hx::line_pos(e.text,vp.top,e.docs[e.doc].revision);
+    let end = hx::line_pos(e.text,vp.top+max(1,vp.height),e.docs[e.doc].revision);
     let pos = cursor(e);
     var words: hx::Range[>..] = [];
     var split = 0;

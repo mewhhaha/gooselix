@@ -1,0 +1,76 @@
+// Reproducible editor rendering profiles. Timings are observations, not
+// flaky thresholds. The synthetic input exercises real syntax and locals.
+import os;
+import core.syntax.tree_sitter;
+import core.syntax.transport;
+import core.selection;
+import core.line_ending;
+import term.ui.editor;
+
+fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool,
+           data: u8[:] , revision: i64&, view: tui::Viewport&, f: tui::Frame&) {
+    var opts = tui::Options { language: "rust", .. };
+    let start = clock_ns();
+    var out: u8[>..] = [];
+    var emitted = 0;
+    let width = data.len/lines;
+    for i in frames {
+        let row = if scroll { lines-90-i } else { lines-50 };
+        let cursor = row*width+4+i%4;
+        if edit { revision += 1; data[cursor] = if data[cursor] == 'a' { 'b' } else { 'a' }; }
+        hx::index_lines(data,revision);
+        opts.revision = revision;
+        let selection: hx::Range[1] = [hx::range(cursor,cursor+1)];
+        tui::begin_frame(f,120,40,"default");
+        tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.rs","normal",edit,true,opts);
+        out.clear();
+        tui::end_frame(f,out);
+        emitted += out.len;
+    }
+    print(label," ",(clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+}
+
+fn main() {
+    var lines = 10000;
+    if arg_count() > 1 {
+        var count: u8[>..] = [];
+        arg(1,count);
+        let n,ok = parse_int(count);
+        if ok { lines = clamp(n,100,100000); }
+    }
+    var data: u8[>..] = [];
+    for _ in lines { data.append("fn plus_one(x: i32) -> i32 { x + 1 }\n"); }
+    print("Rust ",lines," lines, native grammar ",ts::parser_for("rust") >= 0);
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    var revision = 1;
+    measure("initial",1,lines,false,false,data,revision,view,f);
+    measure("cursor ",12,lines,false,false,data,revision,view,f);
+    measure("scroll ",12,lines,false,true,data,revision,view,f);
+    measure("edit   ",5,lines,true,false,data,revision,view,f);
+    ts::shutdown();
+    giant_line();
+}
+
+fn giant_line() {
+    var data: u8[>..] = [];
+    for _ in 30000 { data.append("alpha+beta+2+"); }
+    var view = tui::Viewport {};
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    let opts = tui::Options { language: "goose", revision: 1024, .. };
+    hx::index_lines(data,opts.revision);
+    for label,i in ["first ","repeat","left  ","right "] {
+        let start = clock_ns();
+        let frames = if i == 0 { 1 } else { 4 };
+        for j in frames {
+            let at = data.len-40 + (if i == 2 { -j } else if i == 3 { j } else { 0 });
+            let selection: hx::Range[1] = [hx::range(at,at+1)];
+            tui::begin_frame(f,120,40,"default");
+            tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.goose","normal",false,true,opts);
+            out.clear();
+            tui::end_frame(f,out);
+        }
+        print("one long line ",label," ",(clock_ns()-start)/1000/frames," us/frame");
+    }
+}

@@ -38,14 +38,15 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays);
         if first < rows.len {
             let last = min(rows.len,first + body.height) - 1;
-            highlight_document(f,path,text,rows[first].line_start,min(text.len,rows[last].end),vp.cache,opts);
+            highlight_document(f,path,text,rows[first].line_start,min(text.len,rows[last].end),
+                               vp.cache,opts,true,rows[first].start);
         }
         let ctx = ViewContext {
             body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
             current_row: vp.cache.row, current_col: vp.cache.visual_column,
             matching: if focused { hx::find_matching_bracket_plaintext(text, cursor) } else { -1 },
             focused: focused, primary: index, insert: mode == "insert",
-            paint: document_paint(f, opts, mode)
+            paint: document_paint(f, opts, mode), ..
         };
         draw_document(f, text, ranges, rows[first..], ctx, opts);
     }
@@ -53,7 +54,10 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         let border = themed(f, "ui.window");
         for y in a.y..bottom(a) { put(f, right(a), y, "│", 1, border); }
     }
+    let selected = if ranges.len > 0 {
+        text[clamp(hx::lo(ranges[index]),0,text.len)..clamp(hx::hi(ranges[index]),0,text.len)]
+    } else { text[..0] };
     statusline(f, rect(a.x, bottom(a) - 1, a.width, 1), path, mode, modified,
-        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts);
+        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts,lines,selected);
     clear_decorations(f);
 }

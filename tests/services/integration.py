@@ -1,8 +1,14 @@
 """Exercise the services against a temporary Git repository and stdio peers."""
+from concurrent.futures import ThreadPoolExecutor
 import os
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
+
+import child_adapter
+import multiple
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,9 +49,18 @@ def main():
                    GOOSELIX_LSP=str(ROOT / "tests/services/language_server.py"),
                    GOOSELIX_DAP=str(ROOT / "tests/services/debug_adapter.py"),
                    PYTHONDONTWRITEBYTECODE="1")
-        result = subprocess.run([ROOT / "build/test_services", "--allow-files", "/",
-                                 "--allow-env", "*", "--"], cwd=ROOT, env=env,
-                                timeout=30)
+        with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(10)
+            host, port = listener.getsockname()
+            env["GOOSELIX_TEST_DAP_CHILD"] = f"{host}:{port} {{}}"
+            child = pool.submit(child_adapter.run, listener)
+            result = subprocess.run([ROOT / "build/test_services", "--allow-files", "/",
+                                     "--allow-env", "*", "--"], cwd=ROOT, env=env,
+                                    timeout=30)
+            if result.returncode == 0:
+                child.result(timeout=5)
         logs = root / ".git" / "lsp.log"
         transcript = logs.read_text() if logs.exists() else ""
         if result.returncode:
@@ -60,6 +75,7 @@ def main():
         assert "Traceback" not in transcript, transcript
         debug = (root / ".git" / "dap.log").read_text()
         assert "Traceback" not in debug and debug.endswith("disconnect\n"), debug
+    multiple.main()
 
 
 if __name__ == "__main__":

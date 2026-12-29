@@ -110,11 +110,12 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     } else if mode == Mode.Insert {
         if e.prefix.len > 0 {
             for part in split(e.prefix,' ') {
-                let c = keys::character(part);
+                let c = keys::printable(part);
                 if c >= 0 { insert_char(e,c); }
             }
         }
-        if ch >= 0 { insert_char(e,ch); }
+        let code = keys::printable(key);
+        if code >= 0 { insert_char(e,code); }
     }
     if e.mode == Mode.Insert && mode != Mode.Insert {
         e.last_insert.clear();

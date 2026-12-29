@@ -9,6 +9,7 @@ import core.match_brackets;
 import core.selection;
 import core.structure;
 import core.syntax.tree_sitter;
+import core.syntax.textobject_cache;
 import core.surround;
 import core.textobject;
 
@@ -328,39 +329,34 @@ fn object_captures(text: const u8[:], ch: i64, mode: i64, hits: Range[>..]&) {
     if mode < 0 && hits.len == 0 { structural_captures(text,nodes,ch,false,hits); }
 }
 
-fn textobject_syntax(text: const u8[:], r: Range, ch: i64, around: bool) -> Range {
+fn object_at(text: const u8[:], pos: i64, ch: i64, mode: i64) -> Range {
+    let key = ObjectKey { layer:layer_at_object(pos),ch:ch,mode:mode };
+    let hit,found = cached_object(key,pos);
+    if found { return hit; }
     var hits: Range[>..] = [];
-    object_captures(text,ch,if around { 1 } else { 0 },hits);
-    let pos = cursor(text,r);
-    var best = r;
-    var length = text.len + 1;
-    for hit in hits {
-        if contains_pos(hit,pos) && hi(hit) - lo(hit) < length {
-            length = hi(hit) - lo(hit);
-            best = hit;
-        }
+    if !layer_objects(text,key,object_name(ch),hits) {
+        var nodes: SyntaxNode[>..] = [];
+        syntax_tree(text,nodes);
+        structural_captures(text,nodes,ch,mode != 0,hits);
+        if mode < 0 && hits.len == 0 { structural_captures(text,nodes,ch,false,hits); }
     }
-    if hi(best) >= text.len { return r; }
+    return record_object(key,hits,pos);
+}
+
+fn textobject_syntax(text: const u8[:], r: Range, ch: i64, around: bool, revision: i64 = -1) -> Range {
+    prepare_object_cache(text,revision);
+    let best = object_at(text,cursor(text,r),ch,if around { 1 } else { 0 });
+    if best.anchor < 0 || best.head >= text.len { return r; }
     return best;
 }
 
-// The command layer sets the final direction or extends the old anchor.
-// Forward compares starts, backward compares ends. On ties choose the
-// outermost capture so nesting does not cause a movement to get stuck.
-fn goto_object(text: const u8[:], r: Range, ch: i64, delta: i64) -> Range {
-    var hits: Range[>..] = [];
-    object_captures(text,ch,-1,hits);
+// Resolve the language at the new cursor for every step. Forward motions
+// compare starts and backward motions compare ends, outermost on ties.
+fn goto_object(text: const u8[:], r: Range, ch: i64, delta: i64, revision: i64 = -1) -> Range {
+    prepare_object_cache(text,revision);
     var current = r;
     for _ in abs(delta) {
-        let pos = cursor(text,current);
-        var best = point(-1);
-        for hit in hits {
-            if delta > 0 {
-                if hit.anchor > pos && (best.anchor < 0 || hit.anchor < best.anchor ||
-                   (hit.anchor == best.anchor && hit.head > best.head)) { best = hit; }
-            } else if hit.head < pos && (best.head < 0 || hit.head > best.head ||
-                      (hit.head == best.head && hit.anchor < best.anchor)) { best = hit; }
-        }
+        let best = object_at(text,cursor(text,current),ch,if delta > 0 { -1 } else { -2 });
         if best.anchor < 0 || best.head >= text.len || best == current { break; }
         current = best;
     }

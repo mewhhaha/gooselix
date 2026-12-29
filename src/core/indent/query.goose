@@ -9,6 +9,7 @@ import core.graphemes;
 import core.line_ending;
 import core.position;
 import core.syntax.layers;
+import core.syntax.query;
 import core.syntax.query_result;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
@@ -134,6 +135,13 @@ fn load_indent_tree(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
         if layer.language != ts::active && layer_contains(layer,tree.spans,pos) &&
            layer.depth > tree.layers[tree.active].depth { tree.active = i; }
     }
+    if tree.active > 0 {
+        let language = tree.layers[tree.active].language;
+        var source: u8[>..] = [];
+        if ts::parser_for(language) < 0 || !ts::read_query(language,"indents",source) {
+            tree.active = 0;
+        }
+    }
     tree.nodes.clear();
     if !ts::layer_nodes(tree.layers[tree.active],tree.spans,text,tree.nodes) { return false; }
     tree.info.clear();
@@ -185,6 +193,38 @@ fn candidate_body(tree: const IndentTree&, prior: i64, pos: i64) -> i64 {
         n = tree.nodes[n].parent;
     }
     return -1;
+}
+
+// Include the preceding leaf for @extend and a following sibling that
+// may have a header-scoped body. All enclosing ancestors intersect this span.
+fn query_indents_at(tree: IndentTree&, text: const u8[:], pos: i64, newline: bool) -> bool {
+    let prior = last_node_before(tree.nodes,pos);
+    var first = pos;
+    var past = pos+1;
+    if prior >= 0 && tree.nodes[prior].end <= pos {
+        first = max(0,tree.nodes[prior].end-1);
+        if newline {
+            let body = candidate_body(tree,prior,pos);
+            if body >= 0 { past = max(past,tree.nodes[body].end); }
+        }
+    }
+    return query_indents(tree,text,first,past,if newline { pos } else { -1 });
+}
+
+fn is_outdent_token_at(text: const u8[:], pos: i64) -> bool {
+    var tree = IndentTree {};
+    if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
+    return indent_scope_flags(tree,pos,DECREASE | OUTDENT_ALWAYS);
+}
+
+fn is_opaque_interior(text: const u8[:], pos: i64) -> bool {
+    var tree = IndentTree {};
+    if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
+    let start = line_start(text,pos);
+    for &capture in tree.captures {
+        if capture.name == "opaque" && capture.start < start && pos < capture.end { return true; }
+    }
+    return false;
 }
 
 fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, newline: bool,

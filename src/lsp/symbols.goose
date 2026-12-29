@@ -38,9 +38,14 @@ fn open_location(item: Item, path: const u8[:]) {
 }
 
 fn goto_locations(c: Connection, items: json::Node?) {
+    begin_menu("Locations", buffer.version);
+    append_locations(c, items);
+    finish_locations();
+}
+
+fn append_locations(c: Connection, items: json::Node?) {
     let is_array = rpc::array(items);
     var node .= if is_array { rpc::first(items) } else { items };
-    begin_menu("Locations", buffer.version);
     while node {
         let location = lsp::read_location(node);
         var file: u8[>..] = [];
@@ -53,6 +58,9 @@ fn goto_locations(c: Connection, items: json::Node?) {
         if !is_array { break; }
         node .= node.next;
     }
+}
+
+fn finish_locations() {
     if menu.items.len == 0 { status("No locations found"); }
     else if menu.items.len == 1 {
         let item = menu.items[0];
@@ -64,6 +72,11 @@ fn goto_locations(c: Connection, items: json::Node?) {
 
 fn symbol_picker(c: Connection, items: json::Node?, workspace: bool) {
     begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version);
+    append_symbols(c, items, workspace);
+    if menu.items.len == 0 { status("No symbols found"); }
+}
+
+fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
     lsp::each_symbol(items, buffer.uri) { name, kind, loc =>
         var file: u8[>..] = [];
         if lsp::decode_uri(loc.uri, file) {
@@ -74,7 +87,6 @@ fn symbol_picker(c: Connection, items: json::Node?, workspace: bool) {
             add_item(label, location_item(c, loc, file), file);
         }
     };
-    if menu.items.len == 0 { status("No symbols found"); }
 }
 
 fn syntax_items(file: const u8[:], text: const u8[:], workspace: bool) {

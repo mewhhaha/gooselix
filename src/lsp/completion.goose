@@ -48,22 +48,31 @@ fn path_items(cursor: i64) {
     }
 }
 
-struct Ranked { score: i64, order: i64, item: json::Node? }
+struct Response { provider: i64, value: json::Node? }
+struct Ranked { score: i64, order: i64, provider: i64, item: json::Node? }
 
-fn complete(items: json::Node?, cursor: i64, auto: bool = false) {
+fn complete(items: json::Node?, cursor: i64, auto: bool = false, provider: i64 = 0) {
+    let source = [Response { provider, items }];
+    completions(source, cursor, auto);
+}
+
+fn completions(sources: const Response[:], cursor: i64, auto: bool) {
     begin_menu("Completions", buffer.version, true);
-    let list .= if rpc::array(items) { items } else { json::member(items, "items") };
     let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     var candidates: Ranked[>..] = [];
-    var item .= rpc::first(list);
-    while item {
-        let label = rpc::string(item, "label");
-        let filter = rpc::string(item, "filterText");
-        let rank = completion::score(if filter.len > 0 { filter } else { label }, prefix);
-        if label.len > 0 && rank >= 0 {
-            candidates.push(Ranked { rank, candidates.len, item });
+    for source in sources {
+        let items .= source.value;
+        let list .= if rpc::array(items) { items } else { json::member(items, "items") };
+        var item .= rpc::first(list);
+        while item {
+            let label = rpc::string(item, "label");
+            let filter = rpc::string(item, "filterText");
+            let rank = completion::score(if filter.len > 0 { filter } else { label }, prefix);
+            if label.len > 0 && rank >= 0 {
+                candidates.push(Ranked { rank, candidates.len, source.provider, item });
+            }
+            item .= item.next;
         }
-        item .= item.next;
     }
     sort(candidates) { a, b => a.score > b.score || (a.score == b.score && a.order < b.order) };
     for ranked in candidates {
@@ -74,7 +83,7 @@ fn complete(items: json::Node?, cursor: i64, auto: bool = false) {
         if kind.len > 0 { format(display, "  ", kind); }
         var encoded: u8[>..] = [];
         rpc::value(encoded, ranked.item);
-        add_item(display, Item { kind: ItemKind.Completion, index: cursor, .. }, encoded);
+        add_item(display, Item { kind: ItemKind.Completion, index: cursor, provider: ranked.provider, .. }, encoded);
         if menu.items.len == 512 { break; }
     }
     if path_completion { path_items(cursor); }

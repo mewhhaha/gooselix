@@ -21,6 +21,7 @@ struct VisualLine {
     line_start: i64,
     line_end: i64,
     prefix: i64,
+    leading: bool = true,
 }
 
 fn last_part(row: VisualLine) -> bool { row.end > row.line_end }
@@ -41,19 +42,31 @@ fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64) -> i6
 fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const Options&) {
     let reuse = opts.revision >= 0 && c.revision == opts.revision && c.size == text.len;
     if !reuse {
-        c = LineCache { revision: opts.revision, size: text.len, lines: hx::line_count(text), .. };
-        c.end = hx::line_end(text, 0);
+        c = LineCache { revision: opts.revision, size: text.len, lines: hx::line_count(text,opts.revision), .. };
+        if hx::lines_indexed(text.len,opts.revision) {
+            c.row = hx::line_number(text,cursor,opts.revision);
+            c.start = hx::line_pos(text,c.row,opts.revision);
+            let next = hx::line_pos(text,c.row+1,opts.revision);
+            c.end = c.start + hx::end_without_line_ending(text[c.start..next]);
+            c.cursor = c.start;
+        } else { c.end = hx::line_end(text, 0); }
     }
     let same_line = cursor >= c.start && cursor <= c.end;
     if !same_line {
-        if cursor >= c.cursor { c.row += hx::line_number(text[c.cursor..cursor], cursor - c.cursor); }
+        if !reuse { c.row = hx::line_number(text,cursor,opts.revision); }
+        else if cursor >= c.cursor { c.row += hx::line_number(text[c.cursor..cursor], cursor - c.cursor); }
         else { c.row -= hx::line_number(text[cursor..c.cursor], c.cursor - cursor); }
         c.start = hx::line_start(text, cursor);
         c.end = hx::line_end(text, cursor);
     }
+    if !same_line || c.tab_width != opts.tab_width { c.horizontal = ColumnCheckpoint {}; }
     var p = c.start;
     if same_line && c.tab_width == opts.tab_width && cursor >= c.cursor {
         p = c.cursor;
+    } else if c.horizontal.line == c.row && cursor >= c.horizontal.byte {
+        p = c.horizontal.byte;
+        c.raw_column = c.horizontal.raw_column;
+        c.visual_column = c.horizontal.column;
     } else {
         c.raw_column = 0;
         c.visual_column = 0;
@@ -68,7 +81,7 @@ fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const O
 }
 
 fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64) -> i64 {
-    if revision < 0 || cache.size != text.len || cache.revision != revision { return hx::line_pos(text, row); }
+    if revision < 0 || cache.size != text.len || cache.revision != revision { return hx::line_pos(text, row, revision); }
     if row == cache.first_line { return cache.first_byte; }
     let near_view = row - cache.first_line;
     let near_cursor = row - cache.row;
@@ -77,7 +90,7 @@ fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64)
     } else if abs(near_view) < 256 {
         cache.first_byte = hx::offset_lines(text, cache.first_byte, near_view);
     } else {
-        cache.first_byte = hx::line_pos(text, row);
+        cache.first_byte = hx::line_pos(text, row, revision);
     }
     cache.first_line = row;
     cache.first_byte
@@ -107,7 +120,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     if !wraps(width, opts) {
         rows.push(VisualLine {
             line: line, part: 0, start: start, end: end + 1,
-            line_start: start, line_end: end, prefix: 0
+            line_start: start, line_end: end, prefix: 0, ..
         });
         return;
     }
@@ -140,7 +153,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         }
         rows.push(VisualLine {
             line: line, part: part, start: first, end: p,
-            line_start: start, line_end: end, prefix: prefix
+            line_start: start, line_end: end, prefix: prefix, ..
         });
         if p > end { break; }
         first = p;
@@ -182,6 +195,36 @@ fn scroll_to(offset: i64, cursor: i64, span: i64, scrolloff: i64) -> i64 {
     max(0, offset)
 }
 
+// Keep a byte gap and both column counts at the left of long lines.
+// Snap to a stable page so one-column motions can reuse syntax captures.
+// The checkpoint always falls on a grapheme boundary, including when
+// the horizontal scroll position cuts through a wide glyph or tab.
+fn horizontal_window(row: VisualLine&, text: const u8[:], vp: Viewport&, tab_width: i64) {
+    if row.line_end-row.line_start <= 4096 { return; }
+    let left = vp.left / 1024 * 1024;
+    var seek = vp.cache.horizontal;
+    if seek.line != row.line || seek.column > left {
+        seek = ColumnCheckpoint { line: row.line, byte: row.start, .. };
+    }
+    while seek.byte < row.line_end && seek.column < left {
+        let w = hx::grapheme_width(text,seek.byte,seek.column,tab_width);
+        if seek.column + w > left { break; }
+        if text[seek.byte] != ' ' && text[seek.byte] != '\t' { seek.leading = false; }
+        seek.byte = hx::next_grapheme(text,seek.byte);
+        seek.raw_column += 1;
+        seek.column += w;
+    }
+    if row.line == vp.cache.row { vp.cache.horizontal = seek; }
+    row.start = seek.byte;
+    row.prefix = seek.column;
+    row.leading = seek.leading;
+    let budget = 2048 + vp.width;
+    if row.line_end-row.start > budget {
+        let past = hx::offset_graphemes(text,row.start,budget);
+        if past < row.line_end { row.end = past; }
+    }
+}
+
 // Return the index of the first row to draw. Non-wrapped documents format
 // just the visible rows. For wrapping we only need one screenful of logical
 // lines on each side of the cursor to determine the exact scroll anchor.
@@ -199,7 +242,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
                vp.cache.revision != opts.revision {
                 let row = VisualLine {
                     line: current, part: 0, start: hx::line_start(text, cursor),
-                    end: cursor + 1, line_start: 0, line_end: cursor, prefix: 0
+                    end: cursor + 1, line_start: 0, line_end: cursor, prefix: 0, ..
                 };
                 col = column_in_row(text, row, cursor, opts.tab_width, hints);
             }
@@ -222,6 +265,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         } else { hx::line_end(text, pos) };
         let before = rows.len;
         format_line(rows, text, line, pos, end, vp.width, opts, hints);
+        if !wrapped && hints.len == 0 { horizontal_window(rows[before],text,vp,opts.tab_width); }
         if line == vp.top { anchor = before + clamp(vp.wrap_offset, 0, rows.len - before - 1); }
         if line == current {
             cursor_row = before;

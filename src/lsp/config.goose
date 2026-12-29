@@ -14,6 +14,8 @@ root struct ServerConfig {
     arguments: u8[>..] = [],
     name: u8[>..] = [],
     settings: u8[>..] = [],
+    environment: u8[>..] = [],
+    only: u8[>..] = [], excluded: u8[>..] = [],
     timeout: i64 = 20,
 }
 
@@ -42,30 +44,64 @@ fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, out: u8[>
     if path::regular(path::metadata(config)) && read_file(config, out) { out.push('\n'); }
 }
 
-fn server_names(user: const u8[:], lang: const u8[:], out: u8[>..]&) {
+// Track each [[language]] table separately so name can appear after the
+// option. A later per-user or trusted project override wins for that key.
+fn language_option(user: const u8[:], lang: const u8[:], key: const u8[:]) -> const u8[:] {
     var reader = toml::Reader {};
     var name: u8[>..] = [];
-    var names: u8[>..] = [];
-    var override = false;
+    var raw = user[..0];
+    var previous = user[..0];
     while toml::next(user, reader) {
-        if reader.header && reader.section == "language" { name.clear(); continue; }
+        if reader.header && reader.section == "language" {
+            if name == lang && raw.len > 0 { previous = raw; }
+            name.clear();
+            raw = user[..0];
+            continue;
+        }
         if reader.header || reader.section != "language" { continue; }
-        let raw = user[reader.start..reader.end];
         if reader.key == "name" {
             name.clear();
-            let _ = toml::decode(raw, name);
+            let _ = toml::decode(user[reader.start..reader.end], name);
         }
-        if name != lang || reader.key != "language-servers" { continue; }
-        names.clear();
-        override = true;
-        for entry in toml::elements(raw) {
-            let item = if starts_with(entry, "{") { toml::field(entry, "name") } else { entry };
-            if item.len == 0 { continue; }
-            if names.len > 0 { names.push(0); }
-            let _ = toml::decode(item, names);
-        }
+        if reader.key == key { raw = user[reader.start..reader.end]; }
     }
-    if override { out.append(names); } else { out.append(language(lang).servers); }
+    if name == lang && raw.len > 0 { return raw; }
+    previous
+}
+
+fn server_names(user: const u8[:], lang: const u8[:], out: u8[>..]&) {
+    let raw = language_option(user, lang, "language-servers");
+    if raw.len == 0 { out.append(language(lang).servers); return; }
+    for entry in toml::elements(raw) {
+        let item = if starts_with(entry, "{") { toml::field(entry, "name") } else { entry };
+        if item.len == 0 { continue; }
+        if out.len > 0 { out.push(0); }
+        let _ = toml::decode(item, out);
+    }
+}
+
+fn language_features(user: const u8[:], lang: const u8[:], plan: ServerConfig&) {
+    let raw = language_option(user, lang, "language-servers");
+    if raw.len == 0 {
+        let only, excluded = feature_filters(lang, plan.name);
+        plan.only.append(only);
+        plan.excluded.append(excluded);
+        return;
+    }
+    for entry in toml::elements(raw) {
+        if !starts_with(entry, "{") { continue; }
+        var name: u8[>..] = [];
+        if !toml::decode(toml::field(entry, "name"), name) || name != plan.name { continue; }
+        let _ = toml::array(toml::field(entry, "only-features"), plan.only, 0);
+        let _ = toml::array(toml::field(entry, "except-features"), plan.excluded, 0);
+        return;
+    }
+}
+
+fn workspace(user: const u8[:], lang: const u8[:], file: const u8[:], cwd: const u8[:], out: u8[>..]&) {
+    var roots: u8[>..] = [];
+    if !toml::array(language_option(user, lang, "roots"), roots, 0) { roots.append(language(lang).roots); }
+    find_workspace(file, cwd, roots, out);
 }
 
 fn write_scalar(out: u8[>..]&, raw: const u8[:]) {
@@ -156,6 +192,14 @@ recursive fn write_properties(settings: const Settings&, out: u8[>..]&, parent: 
     out.push('}');
 }
 
+fn environment_variable(plan: ServerConfig&, key: const u8[:], raw: const u8[:]) {
+    var value: u8[>..] = [];
+    if !toml::decode(raw, value) || key.len == 0 || find(key, "=") >= 0 ||
+       find(key, "\x00") >= 0 || find(value, "\x00") >= 0 { return; }
+    format(plan.environment, key, "=", value);
+    plan.environment.push(0);
+}
+
 fn config_option(plan: ServerConfig&, settings: Settings&, key: const u8[:], raw: const u8[:]) {
     if raw.len == 0 { return; }
     if key == "command" {
@@ -164,6 +208,15 @@ fn config_option(plan: ServerConfig&, settings: Settings&, key: const u8[:], raw
     } else if key == "args" {
         plan.arguments.clear();
         let _ = toml::array(raw, plan.arguments, 0);
+    } else if key == "environment" {
+        for entry in toml::elements(raw) {
+            let eq = toml::key_end(entry, 0, '=');
+            if eq <= 0 { continue; }
+            var name: u8[>..] = [];
+            if toml::decode(trim(entry[..eq]), name) { environment_variable(plan, name, trim(entry[eq + 1..])); }
+        }
+    } else if starts_with(key, "environment.") {
+        environment_variable(plan, key[12..], raw);
     } else if key == "timeout" {
         let value, ok = parse_int(raw);
         if ok { plan.timeout = clamp(value, 1, 3600); }

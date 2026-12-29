@@ -37,7 +37,8 @@ def server():
             assert p["linesStartAt1"] and p["columnsStartAt1"]
             assert p["adapterID"] == "lldb-dap"
             reply(message, supportsTerminateRequest=True, supportsRestartRequest=True,
-                  supportsConfigurationDoneRequest=True,
+                  supportsConfigurationDoneRequest=True, supportsLogPoints=True,
+                  supportsConditionalBreakpoints=True,
                   exceptionBreakpointFilters=[{"filter": "all", "label": "All"}])
         elif command == "launch":
             assert p["program"] == source and p["cwd"] == str(root), p

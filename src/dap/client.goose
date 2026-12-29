@@ -12,20 +12,24 @@ enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running,
 
 struct Field { start: i64 = 0, end: i64 = 0 }
 struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64 }
-struct Source { path: Field, generation: i64 = 0 }
+let MAX_ADAPTERS = 5;
+struct Sync { generation: i64 = 0, pending: bool = false, queued: bool = false }
+struct Source { path: Field, sync: Sync[MAX_ADAPTERS] = [Sync {}; MAX_ADAPTERS] }
 struct Breakpoint {
     source: i64, line: i64,
-    id: i64 = -1, verified: bool = false,
+    id: i64 = -1, verified: bool = false, column: i64 = -1, message: Field = Field {},
     condition: Field = Field {}, log: Field = Field {},
 }
 
 root struct Session {
     stage: Stage = Stage.Offline,
+    parent: i64 = -1, reverse_seq: i64 = -1,
     name: u8[>..] = [], cwd: u8[>..] = [],
     host: u8[>..] = [], port: i64 = 0,
     launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0,
     request: u8[>..] = [], params: u8[>..] = [],
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
+    can_condition: bool = false, can_log: bool = false,
     exceptions: u8[>..] = [],
     generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
     frames: Frame[>..] = [], frame_data: u8[>..] = [],
@@ -41,9 +45,79 @@ root struct Breakpoints {
     entries: Breakpoint[>..] = [],
 }
 
-var session = Session {};
+// Helix registers independent child adapters for a reverse startDebugging
+// request. Bind a client and its transport together while polling a message.
+// The slot shown to the editor can change on an initialized or stopped event.
+struct AdapterSlot { state: Session&, transport: rpc::Transport& }
+var state1 = Session {};
+var state2 = Session {};
+var state3 = Session {};
+var state4 = Session {};
+var state5 = Session {};
+var wire1 = rpc::Transport {};
+var wire2 = rpc::Transport {};
+var wire3 = rpc::Transport {};
+var wire4 = rpc::Transport {};
+var wire5 = rpc::Transport {};
+var adapters = [
+    AdapterSlot { state1, wire1 }, AdapterSlot { state2, wire2 },
+    AdapterSlot { state3, wire3 }, AdapterSlot { state4, wire4 },
+    AdapterSlot { state5, wire5 },
+];
+var current_adapter = 0;
+var active_adapter = 0;
+var next_generation = 2;
+fn session() -> Session& { return adapters[current_adapter].state; }
+fn wire() -> rpc::Transport& { return adapters[current_adapter].transport; }
 var points = Breakpoints {};
-var wire = rpc::Transport {};
+
+fn bind_adapter(index: i64) {
+    current_adapter = index;
+}
+
+fn active() -> bool { current_adapter == active_adapter }
+
+fn answer_parent(success: bool, reason: const u8[:]) {
+    if session().parent < 0 || session().reverse_seq < 0 { return; }
+    let slot = adapters[session().parent];
+    if slot.state.stage != Stage.Offline {
+        let _ = reply_to(slot.transport, session().reverse_seq, msg::StartDebugging, success, reason);
+    }
+    session().reverse_seq = -1;
+}
+
+fn start_child(incoming: json::Node?) {
+    if session().host.len == 0 || session().port <= 0 {
+        let _ = reply(wire(), incoming, false, "Child debugger requires a TCP parent");
+        return;
+    }
+    let args .= json::member(incoming, "arguments");
+    let command = rpc::string(args, "request");
+    let config .= json::member(args, "configuration");
+    if (command != msg::Launch && command != msg::Attach) || !rpc::object(config) {
+        let _ = reply(wire(), incoming, false, "Invalid startDebugging arguments");
+        return;
+    }
+    for slot in adapters {
+        let child .= slot.state;
+        if child.stage != Stage.Offline { continue; }
+        child.parent = current_adapter;
+        child.reverse_seq = rpc::integer(incoming, "seq");
+        child.name.append(session().name);
+        child.cwd.append(session().cwd);
+        // Only use the existing parent endpoint. The adapter does not get
+        // to redirect the client or name a new executable.
+        child.host.append(session().host);
+        child.port = session().port;
+        child.request.append(command);
+        rpc::value(child.params, config);
+        child.stage = Stage.Connecting;
+        child.retry = 0;
+        child.deadline = rpc::now() + 5000;
+        return;
+    }
+    let _ = reply(wire(), incoming, false, "Too many debug sessions");
+}
 
 fn field(data: const u8[:], at: Field) -> const u8[:] { data[at.start..at.end] }
 
@@ -53,59 +127,94 @@ fn store(data: u8[>..]&, value: const u8[:]) -> Field {
     Field { a, data.len }
 }
 
-fn running() -> bool { session.stage != Stage.Offline }
-fn stopped() -> bool { session.stage == Stage.Paused }
+fn running() -> bool { session().stage != Stage.Offline }
+fn stopped() -> bool { session().stage == Stage.Paused }
 
 fn invalidate() {
-    session.generation++;
-    session.vars.clear();
-    session.var_rows.clear();
-    session.references.clear();
-    session.scopes.clear();
-    session.scope_names.clear();
+    session().generation = next_generation;
+    next_generation++;
+    session().vars.clear();
+    session().var_rows.clear();
+    session().references.clear();
+    session().scopes.clear();
+    session().scope_names.clear();
 }
 
 fn clear_stack() {
     invalidate();
-    session.frames.clear();
-    session.frame_data.clear();
-    session.selected = -1;
+    session().frames.clear();
+    session().frame_data.clear();
+    session().selected = -1;
     event::request_redraw(svc::redraw);
 }
 
 fn reset() {
-    rpc::disconnect(wire);
-    if session.launcher > 0 { proc::close(session.launcher); }
-    session.launcher = 0;
-    session.stage = Stage.Offline;
-    session.name.clear();
-    session.cwd.clear();
-    session.host.clear();
-    session.port = 0;
-    session.request.clear();
-    session.params.clear();
-    session.can_configure = false;
-    session.can_terminate = false;
-    session.can_restart = false;
-    session.exceptions.clear();
-    session.thread = -1;
-    session.progress.clear();
-    session.pending_configuration = 0;
+    answer_parent(false, "Child debugger disconnected");
+    for slot in adapters {
+        if slot.state.parent != current_adapter { continue; }
+        if slot.state.reverse_seq >= 0 {
+            slot.state.reverse_seq = -1;
+            slot.state.stage = Stage.Ending;
+            slot.transport.failed = true;
+        }
+        slot.state.parent = -1;
+    }
+    if active() {
+        active_adapter = max(session().parent, 0);
+        if adapters[active_adapter].state.stage == Stage.Offline {
+            for slot, i in adapters {
+                if slot.state.stage != Stage.Offline && i != current_adapter { active_adapter = i; break; }
+            }
+        }
+    }
+    session().parent = -1;
+    session().reverse_seq = -1;
+    rpc::disconnect(wire());
+    if session().launcher > 0 { proc::close(session().launcher); }
+    session().launcher = 0;
+    session().stage = Stage.Offline;
+    session().name.clear();
+    session().cwd.clear();
+    session().host.clear();
+    session().port = 0;
+    session().request.clear();
+    session().params.clear();
+    session().can_condition = false;
+    session().can_log = false;
+    session().can_configure = false;
+    session().can_terminate = false;
+    session().can_restart = false;
+    session().exceptions.clear();
+    session().thread = -1;
+    session().progress.clear();
+    session().pending_configuration = 0;
     clear_stack();
-    for &entry in points.entries { entry.verified = false; entry.id = -1; }
+    for &src in points.sources { src.sync[current_adapter] = Sync {}; }
+    if active() {
+        for &entry in points.entries { entry.verified = false; entry.id = -1; entry.message = Field {}; }
+    }
 }
 
 fn shutdown() {
+    for index in adapters.len {
+        bind_adapter(adapters.len - index - 1);
+        shutdown_session();
+    }
+    active_adapter = 0;
+    bind_adapter(0);
+}
+
+fn shutdown_session() {
     if !running() { return; }
-    if wire.handle > 0 && !wire.failed && !wire.eof && session.stage != Stage.Ending {
-        let _ = request(wire, msg::Disconnect, if session.request == msg::Launch {
+    if wire().handle > 0 && !wire().failed && !wire().eof && session().stage != Stage.Ending {
+        let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {
             "{\"terminateDebuggee\":true}"
         } else { "{\"terminateDebuggee\":false}" });
         let until = rpc::now() + 80;
         var body: u8[>..] = [];
-        while rpc::now() < until && !wire.failed && !wire.eof {
-            let _ = rpc::flush(wire);
-            if rpc::receive(wire, body) { break; }
+        while rpc::now() < until && !wire().failed && !wire().eof {
+            let _ = rpc::flush(wire());
+            if rpc::receive(wire(), body) { break; }
             sleep_ms(1);
         }
     }
@@ -113,70 +222,77 @@ fn shutdown() {
 }
 
 fn initialize() -> bool {
-    session.stage = Stage.Initializing;
+    session().stage = Stage.Initializing;
     var params: u8[>..] = [];
     params.append("{\"clientID\":\"hx\",\"clientName\":\"gooselix\",\"adapterID\":");
-    json::format_string(params, session.name);
+    json::format_string(params, session().name);
     params.append(",\"locale\":\"en-us\",\"linesStartAt1\":true,\"columnsStartAt1\":true,");
     params.append("\"pathFormat\":\"path\",\"supportsVariableType\":true,\"supportsVariablePaging\":false,");
     params.append("\"supportsRunInTerminalRequest\":false,\"supportsMemoryReferences\":false,");
-    params.append("\"supportsProgressReporting\":true,\"supportsInvalidatedEvent\":false}");
-    return request(wire, msg::Initialize, params) > 0 && rpc::flush(wire);
+    params.append("\"supportsStartDebuggingRequest\":");
+    json::format_bool(params, session().port > 0);
+    params.append(",\"supportsProgressReporting\":true,\"supportsInvalidatedEvent\":false}");
+    return request(wire(), msg::Initialize, params) > 0 && rpc::flush(wire());
 }
 
-fn connect(config: const Config&, cwd: const u8[:]) -> bool {
+fn connect(config: const Config&, directory: const u8[:]) -> bool {
+    var cwd: u8[>..] = [];
+    cwd.append(directory);
     reset();
-    session.name.append(config.name);
-    session.cwd.append(cwd);
-    session.request.append(config.request);
-    session.params.append(config.params);
+    session().name.append(config.name);
+    session().cwd.append(cwd);
+    session().request.append(config.request);
+    session().params.append(config.params);
     if !config.tcp {
-        if !rpc::start(wire, config.program, config.arguments, cwd) { return false; }
+        if !rpc::start(wire(), config.program, config.arguments, cwd) { return false; }
         return initialize();
     }
     if config.host.len > 0 {
-        session.host.append(config.host);
-        session.port = config.port;
+        session().host.append(config.host);
+        session().port = config.port;
     } else {
         if config.port_arg.len == 0 { return false; }
         let port = proc::free_port();
         if port <= 0 { return false; }
-        session.host.append("127.0.0.1");
-        session.port = port;
+        session().host.append("127.0.0.1");
+        session().port = port;
         var args: u8[>..] = [];
         tcp_args(config, port, args);
-        session.launcher = proc::spawn(config.program, args, cwd);
-        if session.launcher <= 0 { return false; }
+        session().launcher = proc::spawn(config.program, args, cwd);
+        if session().launcher <= 0 { return false; }
     }
-    session.stage = Stage.Connecting;
-    session.retry = 0;
-    session.deadline = rpc::now() + 5000;
+    session().stage = Stage.Connecting;
+    session().retry = 0;
+    session().deadline = rpc::now() + 5000;
     true
 }
 
 fn try_connect() {
     let time = rpc::now();
-    if session.retry > time { return; }
-    wire.handle = proc::tcp(session.host, session.port);
-    if wire.handle > 0 {
-        if !initialize() { wire.failed = true; }
-    } else if time >= session.deadline {
+    if session().retry > time { return; }
+    wire().handle = proc::tcp(session().host, session().port);
+    if wire().handle > 0 {
+        if !initialize() { wire().failed = true; }
+    } else if time >= session().deadline {
+        answer_parent(false, "Could not connect to debug adapter");
         svc::status("Could not connect to debug adapter", event::Severity.Error);
         reset();
-    } else { session.retry = time + 50; }
+    } else { session().retry = time + 50; }
 }
 
 fn capabilities(body: json::Node?) {
-    session.can_configure = rpc::boolean(body, "supportsConfigurationDoneRequest", session.can_configure);
-    session.can_terminate = rpc::boolean(body, "supportsTerminateRequest", session.can_terminate);
-    session.can_restart = rpc::boolean(body, "supportsRestartRequest", session.can_restart);
+    session().can_condition = rpc::boolean(body, "supportsConditionalBreakpoints", session().can_condition);
+    session().can_log = rpc::boolean(body, "supportsLogPoints", session().can_log);
+    session().can_configure = rpc::boolean(body, "supportsConfigurationDoneRequest", session().can_configure);
+    session().can_terminate = rpc::boolean(body, "supportsTerminateRequest", session().can_terminate);
+    session().can_restart = rpc::boolean(body, "supportsRestartRequest", session().can_restart);
     let list .= json::member(body, "exceptionBreakpointFilters");
     if rpc::array(list) {
-        session.exceptions.clear();
+        session().exceptions.clear();
         var entry .= rpc::first(list);
         while entry {
-            if session.exceptions.len > 0 { session.exceptions.push(','); }
-            json::format_string(session.exceptions, rpc::string(entry, "filter"));
+            if session().exceptions.len > 0 { session().exceptions.push(','); }
+            json::format_string(session().exceptions, rpc::string(entry, "filter"));
             entry .= entry.next;
         }
     }
@@ -184,22 +300,23 @@ fn capabilities(body: json::Node?) {
 
 fn initialized(body: json::Node?) {
     capabilities(body);
-    session.stage = Stage.Launching;
-    let _ = request(wire, session.request, session.params);
+    session().stage = Stage.Launching;
+    let command = if session().request == msg::Attach { msg::Attach } else { msg::Launch };
+    let _ = request(wire(), command, session().params);
 }
 
 fn resume() {
     // A response and a continued event can describe the same transition.
     // The second one must not invalidate requests issued after the first.
-    if session.stage == Stage.Running { return; }
-    session.stage = Stage.Running;
-    session.thread = -1;
+    if session().stage == Stage.Running { return; }
+    session().stage = Stage.Running;
+    session().thread = -1;
     clear_stack();
 }
 
 fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
-    let meta = rpc::Request { generation: session.generation, context: context, .. };
-    return request(wire, command, args, meta) > 0;
+    let meta = rpc::Request { context: context, generation: session().generation, .. };
+    return request(wire(), command, args, meta) > 0;
 }
 
 fn threads(picker: bool) {
@@ -208,15 +325,23 @@ fn threads(picker: bool) {
 
 fn stack_trace(thread: i64) {
     clear_stack();
-    session.thread = thread;
+    session().thread = thread;
     var params: u8[>..] = [];
     format(params, "{\"threadId\":", thread, ",\"startFrame\":0}");
     let _ = guarded(msg::StackTrace, params, thread);
 }
 
-fn begin_stop(thread: i64) {
-    session.stage = Stage.Paused;
-    if thread >= 0 { stack_trace(thread); }
+fn begin_stop(thread: i64, all_stopped: bool = false) {
+    // When a breakpoint stops a second thread, keep the current selection.
+    // A new stop during resume takes precedence over the pending response.
+    let selected = if session().thread >= 0 && (session().stage != Stage.Resuming || thread < 0) {
+        session().thread
+    } else { thread };
+    session().stage = Stage.Paused;
+    if selected >= 0 {
+        stack_trace(selected);
+        if all_stopped { let _ = guarded(msg::Threads, "", 3); }
+    }
     else { clear_stack(); threads(false); }
 }
 
@@ -225,26 +350,26 @@ fn step(command: const u8[:]) {
         svc::status("Target is not stopped");
         return;
     }
-    if command == msg::Pause && session.stage != Stage.Running {
+    if command == msg::Pause && session().stage != Stage.Running {
         svc::status("Target is not running");
         return;
     }
-    if command == msg::Pause && session.thread < 0 {
+    if command == msg::Pause && session().thread < 0 {
         let _ = guarded(msg::Threads, "", 2);
         return;
     }
     var params: u8[>..] = [];
-    format(params, "{\"threadId\":", session.thread, "}");
+    format(params, "{\"threadId\":", session().thread, "}");
     invalidate();
-    if guarded(command, params) && command != msg::Pause { session.stage = Stage.Resuming; }
+    if guarded(command, params) && command != msg::Pause { session().stage = Stage.Resuming; }
 }
 
 fn set_exceptions(enabled: bool) {
     var params: u8[>..] = [];
     params.append("{\"filters\":[");
-    if enabled { params.append(session.exceptions); }
+    if enabled { params.append(session().exceptions); }
     params.append("]}");
-    let _ = request(wire, msg::SetExceptionBreakpoints, params);
+    let _ = request(wire(), msg::SetExceptionBreakpoints, params);
 }
 
 fn evaluate(expression: const u8[:]) {
@@ -252,21 +377,25 @@ fn evaluate(expression: const u8[:]) {
     var params: u8[>..] = [];
     params.append("{\"context\":\"repl\",\"expression\":");
     json::format_string(params, expression);
-    if session.selected >= 0 && stopped() {
-        format(params, ",\"frameId\":", session.frames[session.selected].id);
+    if session().selected >= 0 && stopped() {
+        format(params, ",\"frameId\":", session().frames[session().selected].id);
     }
     params.push('}');
     let _ = guarded(msg::Evaluate, params);
 }
 
 fn terminate() {
-    if session.stage == Stage.Connecting { reset(); return; }
-    if session.stage == Stage.Ending { return; }
-    session.stage = Stage.Ending;
+    if session().stage == Stage.Connecting || session().stage == Stage.Initializing {
+        reset();
+        svc::status("Canceled debugger startup");
+        return;
+    }
+    if session().stage == Stage.Ending { return; }
+    session().stage = Stage.Ending;
     invalidate();
-    if session.can_terminate && session.request == msg::Launch { let _ = request(wire, msg::Terminate, ""); }
+    if session().can_terminate && session().request == msg::Launch { let _ = request(wire(), msg::Terminate, ""); }
     else {
-        let _ = request(wire, msg::Disconnect, if session.request == msg::Launch {
+        let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {
             "{\"terminateDebuggee\":true}"
         } else { "{\"terminateDebuggee\":false}" });
     }

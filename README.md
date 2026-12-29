@@ -1,0 +1,72 @@
+# Gooselix
+
+Gooselix is a Linux terminal editor written in [Goose](https://github.com/mewhhaha/goose-to-wasm). It ports [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406), including selection-first editing, split views, the fork’s local review threads, CSS color swatches, and cursor animation.
+
+## Get started
+
+On Linux x86-64, install GNU Make, Python 3.11+, curl, and tar. From the repository root, run
+
+```sh
+make bootstrap
+make -j2
+build/hx --tutor
+```
+
+`make bootstrap` downloads checksum-pinned releases of `goosew` and [`wtime-aot`](https://github.com/mewhhaha/wtime) into `.tools/`. Skip it if both tools are already on your PATH. Normal builds and tests use the checked-in Goose sources and runtime data. Cargo is only needed for optional comparisons against the original editor.
+
+The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/hx` links to the `build/gooselix` launcher. Keep the launcher and `gooselix.elf` together. The launcher grants the editor access to files and environment variables with the caller’s permissions. Shell commands, formatters, language servers, debug adapters and native grammars run as the current user.
+
+```sh
+build/gooselix src/main.goose:20:3
+build/hx --vsplit src/view/editor.goose src/core/history.goose
+build/hx --health rust
+build/hx review --help
+```
+
+Press `i` to insert text, `Esc` to return to normal mode, and `:wq` followed by Enter to save and exit. `Space` then `f` opens the file picker. `Space` then `?` opens the command palette.
+
+Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
+
+## Configuration and grammars
+
+The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it.
+
+The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, a C/C++ toolchain, tar and sha256sum.
+
+```sh
+export GOOSELIX_GRAMMARS=rust,python,html,javascript
+build/hx -g fetch
+build/hx -g build
+```
+
+The default native grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary override. Omitting the filter selects the grammar set in `languages.toml`. The grammar build compiles a small C bridge for the native Tree-sitter ABI. It runs in a separate process. Without installed grammars the editor uses fallback highlighting and text-based editing.
+
+## Noninteractive editing
+
+`--keys` runs the same command dispatcher as the terminal. The default output is the final buffer. `--json` also reports directed selections as zero-based UTF-8 byte gaps, the primary index, mode, path, status, and modification state.
+
+```sh
+printf 'red red\n' | build/hx --keys '%sred<ret>cblue<esc>'
+build/hx --json --keys 'ggw' src/main.goose
+build/hx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
+```
+
+Edits reach disk through write commands. Commands in `--keys` can execute programs and change files, so only supply trusted input.
+
+## Development
+
+| Command | What it checks |
+| --- | --- |
+| `make check` | Goose type checking |
+| `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
+| `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
+| `make test-grammars` | Networked integration with four pinned grammars |
+| `make test-grammars-extended` | Networked integration with fifteen grammars, including injections |
+
+The offline suite uses Git, iconv, a shell, a pseudo-terminal, and local loopback sockets. Its 772 source integration cases come from the Rust test generators. Only initial state and inputs go into the Goose runner. A separate Python process compares the resulting text, selections, primary indices, and command messages. See [the porting notes](docs/porting.md) for the source layout and how to regenerate the tables and fixtures.
+
+## Compatibility
+
+This is a working port under development. The Linux hosts target x86-64 and AArch64. macOS and Windows backends are outside the current build. The editor uses UTF-8 buffers with an incremental line index and transaction history. Performance on very large documents can differ from Helix’s Ropey implementation. Configuration, terminal protocols, syntax fallbacks, external tools and language-server extensions can also differ. Run `--health` to see which tools are available locally.
+
+The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [regex data](src/core/search/LICENSE.regex), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).

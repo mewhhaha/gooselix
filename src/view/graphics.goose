@@ -2,6 +2,7 @@
 // Rectangles are half-open. An empty intersection is a valid drawing area.
 namespace tui;
 import std;
+import loader.toml;
 
 struct Rect {
     x: i64 = 0,
@@ -147,6 +148,14 @@ struct LexicalState {
     fenced: bool = false,
 }
 
+struct ColumnCheckpoint {
+    line: i64 = -1,
+    byte: i64 = 0,
+    column: i64 = 0,
+    raw_column: i64 = 0,
+    leading: bool = true,
+}
+
 struct LineCache {
     revision: i64 = -1,
     size: i64 = -1,
@@ -160,6 +169,7 @@ struct LineCache {
     tab_width: i64 = 0,
     first_line: i64 = 0,
     first_byte: i64 = 0,
+    horizontal: ColumnCheckpoint = ColumnCheckpoint {},
     syntax_start: i64 = 0,
     syntax_query: i64 = -2,
     syntax_state: LexicalState = LexicalState {},
@@ -175,6 +185,29 @@ struct Viewport {
     height: i64 = 0,
     gutter: i64 = 0,
     cache: LineCache = LineCache {},
+}
+
+// Encoded element lists keep per-view options small and allocation-free.
+// The names are the statusline keys from helix-view/src/editor.rs.
+let STATUS_ELEMENTS: const u8[:][24] = [
+    "mode","spinner","file-base-name","file-name","file-absolute-path",
+    "file-modification-indicator","read-only-indicator","file-encoding","file-line-ending",
+    "file-indent-style","file-type","diagnostics","workspace-diagnostics","selections",
+    "primary-selection-length","position","separator","position-percentage","total-line-numbers",
+    "spacer","version-control","register","current-working-directory","code-action-hint",
+];
+let STATUS_SEVERITIES: const u8[:][4] = ["error","warning","info","hint"];
+
+struct StatusConfig {
+    left: u8[..64] = [0,1,3,6,5,20],
+    center: u8[..64] = [],
+    right: u8[..64] = [11,13,21,15,7],
+    separator: u8[..64] = "│",
+    normal: u8[..64] = "NOR",
+    insert: u8[..64] = "INS",
+    select: u8[..64] = "SEL",
+    diagnostics: u8[..64] = [1,0],
+    workspace_diagnostics: u8[..64] = [1,0],
 }
 
 struct Options {
@@ -207,6 +240,12 @@ struct Options {
     color_values: bool = false,
     read_only: bool = false,
     branch: u8[..256] = "",
+    encoding: u8[..64] = "utf-8",
+    tabs: bool = false,
+    crlf: bool = false,
+    status: StatusConfig = StatusConfig {},
+    workspace_diagnostics: i64[4] = [0;4],
+    code_action_hint: bool = false,
     spinner_ms: i64 = -1,
     syntax: bool = true,
     language: u8[..64] = "",
@@ -214,4 +253,62 @@ struct Options {
     rainbow_brackets: bool = false,
     register: i64 = 0,
     follow_cursor: bool = true,
+}
+
+fn status_list(dst: u8[..64]&, names: const u8[:][:], op: const u8[:],
+               value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" {
+        out.push('[');
+        for id,i in dst {
+            if i > 0 { out.append(", "); }
+            format(out,"\"",names[id],"\"");
+        }
+        out.push(']');
+        return true;
+    }
+    if op != "set" { return false; }
+    var decoded: u8[>..] = [];
+    if starts_with(trim(value),"[") {
+        if !toml::array(value,decoded,',') { return false; }
+    } else { decoded.append(value); }
+    var items: u8[..64] = [];
+    if decoded.len > 0 {
+        var first = 0;
+        for at in decoded.len + 1 {
+            if at < decoded.len && decoded[at] != ',' { continue; }
+            let item = decoded[first..at];
+            first = at+1;
+            var id = -1;
+            for name,i in names { if trim(item) == name { id = i; break; } }
+            if id < 0 || items.len == items.cap { return false; }
+            items.push(id as u8);
+        }
+    }
+    dst = items;
+    true
+}
+
+fn status_text(dst: u8[..64]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { out.append(dst); return true; }
+    if op != "set" || value.len > dst.cap { return false; }
+    dst.clear();
+    dst.append(value);
+    true
+}
+
+fn status_option(v: Options&, name: const u8[:], op: const u8[:],
+                 value: const u8[:], out: u8[>..]&) -> bool {
+    let c .= v.status;
+    if name == "statusline.left" { return status_list(c.left,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.center" { return status_list(c.center,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.right" { return status_list(c.right,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.diagnostics" { return status_list(c.diagnostics,STATUS_SEVERITIES,op,value,out); }
+    if name == "statusline.workspace-diagnostics" {
+        return status_list(c.workspace_diagnostics,STATUS_SEVERITIES,op,value,out);
+    }
+    if name == "statusline.separator" { return status_text(c.separator,op,value,out); }
+    if name == "statusline.mode.normal" { return status_text(c.normal,op,value,out); }
+    if name == "statusline.mode.insert" { return status_text(c.insert,op,value,out); }
+    if name == "statusline.mode.select" { return status_text(c.select,op,value,out); }
+    false
 }

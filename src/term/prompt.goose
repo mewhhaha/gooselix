@@ -33,9 +33,9 @@ fn label(kind: const u8[:]) -> const u8[:] {
     if kind == "shell_pipe" { return "pipe:"; }
     if kind == "shell_pipe_to" { return "pipe-to:"; }
     if kind == "shell_keep_pipe" { return "keep-pipe:"; }
-    if kind == "rename_symbol" { return "rename:"; }
+    if kind == "rename_symbol" { return "rename-to:"; }
     if kind == "dap_edit_condition" { return "condition:"; }
-    if kind == "dap_edit_log" { return "log:"; }
+    if kind == "dap_edit_log" { return "log-message:"; }
 
     return "";
 }

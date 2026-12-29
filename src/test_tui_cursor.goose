@@ -1,7 +1,10 @@
-import std;
+import os;
+import term.ui.editor;
+import tui.backend.kitty;
+import core.selection;
 import term.ui.cursor_graphics;
 
-fn main() {
+fn test_geometry() {
     var g = tui::CursorGraphics {};
     let o = tui::Options { cursor_smear: true, cell_width: 8, cell_height: 16, .. };
     let bounds = tui::rect(0,0,80,40);
@@ -17,5 +20,112 @@ fn main() {
         assert(tui::area(r) > 0 && g.rgba.len == tui::area(r)*4);
     }
     assert(tui::cursor_frame(g,120000001) == b.pixels);
+    let rev = tui::cursor_target(o,bounds,0,9,tui::BLOCK,2,tui::INDEXED+9);
+    let at = 42000000;
+    let mid = tui::corners(g,at);
+    assert(tui::observe(g,rev,at));
+    let retargeted = tui::corners(g,at);
+    for i in 4 { assert(tui::distance(mid.points[i],retargeted.points[i]) < 0.00001); }
+    assert(rev.rgb == 0xff0000 && rev.pixels.width == 16);
+    let bar = tui::cursor_target(o,bounds,2,1,tui::BAR,1,tui::INDEXED+245);
+    let line = tui::cursor_target(o,bounds,1,1,tui::UNDERLINE,2,tui::INDEXED+27);
+    assert(bar.pixels == tui::rect(16,16,1,16) && bar.rgb == 0x8a8a8a);
+    assert(line.pixels == tui::rect(8,30,16,2) && line.rgb == 0x005fff);
+    assert(tui::observe(g,bar,at));
+    assert(g.started == -1);
+    var huge = o;
+    huge.cell_width = 512;
+    huge.cell_height = 512;
+    huge.smear_max_distance = 256;
+    let edge = tui::cursor_target(huge,bounds,79,39,tui::BLOCK,2,0);
+    assert(tui::observe(g,edge,0));
+    let target = tui::cursor_target(huge,bounds,0,0,tui::BLOCK,1,0);
+    assert(tui::observe(g,target,1));
+    let extent = tui::raster_bounds(g.from,tui::pixel_bounds(target.context));
+    assert(tui::area(tui::union(extent,target.pixels)) <= tui::MAX_FRAME_PIXELS);
+    assert(tui::cursor_target(huge,bounds,0,0,tui::BLOCK,2,0).rgb < 0);
+    huge.cell_width = 513;
+    assert(tui::cursor_target(huge,bounds,0,0,tui::BLOCK,1,0).rgb < 0);
+}
+
+fn terminal_versions() {
+    for version in ["1.4.0","1.4.0+build","1.4.1-arch1.0","1.10.0","2.0.0"] {
+        assert(kitty::supports_playback("xterm-ghostty","ghostty",version));
+    }
+    for version in ["1.3.1","1.4.0-dev","1.4.0-rc.2","1.4.0-arch","1.4","1.4.0.1",""] {
+        assert(!kitty::supports_playback("xterm-ghostty","",version));
+    }
+    assert(!kitty::supports_playback("xterm-kitty","kitty","2.0.0"));
+    assert(!kitty::supports_playback("xterm-ghostty","tmux","2.0.0"));
+}
+
+fn protocol(dump: bool) {
+    var g = tui::CursorGraphics { image_id: 104, .. };
+    let o = tui::Options { cursor_smear: true, cell_width: 12, cell_height: 24, .. };
+    let bounds = tui::rect(1,1,90,35);
+    let first = tui::cursor_target(o,bounds,3,4,tui::BLOCK,1,0x3388cc);
+    let second = tui::cursor_target(o,bounds,23,9,tui::BLOCK,1,0x3388cc);
+    var out: u8[>..] = [];
+    assert(tui::observe(g,first,0));
+    kitty::draw(g,out,0);
+    assert(g.visible && g.next_tick < 0 && find(out,"a=T,t=d") >= 0);
+    assert(find(out,",o=z,") >= 0);
+    if dump { write_stdout(out); }
+    out.clear();
+    assert(tui::observe(g,second,1000000000));
+    g.terminal_playback = true;
+    kitty::draw(g,out,1000000000);
+    assert(find(out,"a=t,t=d") >= 0 && find(out,"a=p,i=105") >= 0);
+    assert(find(out,"a=f,") >= 0 && find(out,",c=1,s=2,") >= 0);
+    assert(g.visible && g.slot == 1 && g.next_tick == -1);
+    if dump { write_stdout(out); }
+    out.clear();
+    g.compress = false;
+    g.terminal_playback = false;
+    kitty::draw(g,out,1040000000);
+    assert(find(out,",o=z,") < 0 && find(out,",m=1;") >= 0 && g.next_tick > 1040000000);
+    if dump { write_stdout(out); }
+    out.clear();
+    kitty::clear(g,out);
+    assert(!g.visible && g.next_tick < 0);
+    assert(find(out,"d=I,i=104") >= 0 && find(out,"d=I,i=105") >= 0);
+    if dump { write_stdout(out); }
+}
+
+fn frames() {
+    var frame = tui::Frame {};
+    // Avoid environment-dependent playback selection in a deterministic test.
+    frame.graphics.image_id = 100;
+    var view = tui::Viewport {};
+    let o = tui::Options { cursor_smear: true, cell_width: 10, cell_height: 20, .. };
+    var out: u8[>..] = [];
+    let line = "one two three four five";
+    for i in 3 {
+        let start = if i == 0 { 0 } else { 14 };
+        let selection: hx::Range[1] = [hx::range(start,start+1)];
+        tui::begin_frame(frame,40,9,"default");
+        tui::draw_view(frame,tui::rect(0,0,40,8),view,line,selection,0,"a","normal",false,true,o);
+        out.clear();
+        tui::end_frame(frame,out);
+        if i == 0 { assert(find(out,"\x1b_Ga=T") >= 0 && tui::animation_timeout(frame) < 0); }
+        if i == 1 {
+            assert(frame.graphics.next_tick >= 0 && tui::animation_timeout(frame) >= 0);
+            let stop = tui::animation_end(frame.graphics);
+            out.clear();
+            tui::animate_at(frame,out,stop);
+            assert(tui::animation_timeout(frame) < 0 && find(out,"\x1b_Ga=T") >= 0);
+        }
+        if i == 2 { assert(out.len == 0); }
+    }
+    tui::clear_graphics(frame,out);
+    assert(find(out,"a=d,d=I") >= 0);
+}
+
+fn main() {
+    if arg_count() > 1 { protocol(true); return; }
+    test_geometry();
+    terminal_versions();
+    protocol(false);
+    frames();
     print("Cursor tests passed");
 }

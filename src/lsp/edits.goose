@@ -4,10 +4,15 @@ namespace svc;
 
 import lsp.connections;
 import lsp_types.completion;
+import view.encoding;
 
 fn read_target(file: const u8[:], out: u8[>..]&) -> bool {
     let metadata = path::metadata(file);
-    return path::regular(metadata) && metadata.size <= 32 * 1024 * 1024 && read_file(file, out);
+    if !path::regular(metadata) || metadata.size > 32 * 1024 * 1024 { return false; }
+    var data: u8[>..] = [];
+    var encoding_name: u8[>..] = [];
+    var bom = false;
+    return read_file(file, data) && encoding::decode(data, "", out, encoding_name, bom);
 }
 
 fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:]) -> bool {

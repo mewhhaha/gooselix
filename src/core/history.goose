@@ -120,7 +120,7 @@ fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64
     branch.pending = false;
 }
 
-fn replay(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
+fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
           ranges: Range[>..]&, primary: i64&) {
     let revision = h.revisions[id];
     var t = Transaction {};
@@ -136,7 +136,9 @@ fn replay(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
                 change(t,patch.old_start,patch.old_start+removed,h.data[patch.inserted..patch.end]);
             }
         }
+        F(text,t,true);
         apply_text(text,t);
+        F(text,t,false);
     }
     restore(h,if reverse { revision.before } else { revision.after },ranges,primary);
 }
@@ -164,7 +166,7 @@ fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool
     return id;
 }
 
-fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
           delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
     checkpoint(h,b,ranges,primary);
     let goal = target_revision(h,b,delta,chronological,by_time);
@@ -176,16 +178,23 @@ fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary:
     var path: i64[>..] = [];
     while up != down {
         if up > down {
-            replay(h,up,true,text,ranges,primary);
+            replay(h,up,true,text,ranges,primary) { src,t,before => F(src,t,before) };
             up = h.revisions[up].parent;
         } else {
             path.push(down);
             down = h.revisions[down].parent;
         }
     }
-    while path.len > 0 { replay(h,path.pop(),false,text,ranges,primary); }
+    while path.len > 0 {
+        replay(h,path.pop(),false,text,ranges,primary) { src,t,before => F(src,t,before) };
+    }
     b.current = goal;
     return true;
+}
+
+fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+          delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
+    return travel_mapped(h,b,text,ranges,primary,delta,chronological,by_time) { src,t,before => };
 }
 
 // Plain numbers specify revisions. Compound durations use s, m, h and d.

@@ -1,0 +1,129 @@
+// Port of helix-term/src/ui/picker.rs PreviewCache. The caller bypasses the
+// cache for open documents, whose unsaved text always takes precedence.
+namespace pick;
+import os;
+import slice_pool;
+import stdx.path;
+import stdx.fs;
+
+const PREVIEW_FILE = -1;
+const PREVIEW_DIRECTORY = -2;
+const PREVIEW_PLACEHOLDER = -3;
+const MAX_FILE_SIZE_FOR_PREVIEW = 10485760;
+const MAX_CACHED_PREVIEWS = 32;
+const MAX_CACHED_PREVIEW_BYTES = 33554432;
+const MAX_DIRECTORY_PREVIEW_ROWS = 256;
+const MAX_DIRECTORY_PREVIEW_BYTES = 2097152;
+const TRUNCATED_DIRECTORY_PREVIEW = "… <directory preview truncated>";
+
+struct PreviewEntry {
+    path: u8[..4096] = "",
+    meta: path::Metadata = path::Metadata {},
+    kind: i64 = PREVIEW_FILE,
+    start: i64 = 0,
+    end: i64 = 0,
+    used: i64 = 0,
+}
+
+var previews: PreviewEntry[>..] = [];
+var preview_bytes = slice_pool<u8> {};
+var preview_total: i64 = 0;
+var preview_clock: i64 = 0;
+
+fn discard(index: i64) {
+    let entry .= previews[index];
+    if entry.start < entry.end {
+        free_slice(preview_bytes,preview_bytes.items[entry.start..entry.end]);
+        preview_total -= entry.end - entry.start;
+    }
+    entry.used = 0;
+    entry.path.clear();
+    entry.start = 0;
+    entry.end = 0;
+}
+
+fn oldest_entry() -> i64 {
+    var oldest = -1;
+    for &entry,i in previews {
+        if entry.used != 0 && (oldest < 0 || entry.used < previews[oldest].used) { oldest = i; }
+    }
+    oldest
+}
+
+fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:]) {
+    if data.len > MAX_CACHED_PREVIEW_BYTES || file.len > 4096 { return; }
+    while preview_total + data.len > MAX_CACHED_PREVIEW_BYTES {
+        let oldest = oldest_entry();
+        if oldest < 0 { break; }
+        discard(oldest);
+    }
+    var slot = -1;
+    for &entry,i in previews { if entry.used == 0 { slot = i; break; } }
+    if slot < 0 {
+        if previews.len == MAX_CACHED_PREVIEWS { slot = oldest_entry(); discard(slot); }
+        else { slot = previews.len; previews.push(PreviewEntry {}); }
+    }
+    let entry .= previews[slot];
+    entry.path.append(file);
+    entry.meta = meta;
+    entry.kind = kind;
+    entry.used = preview_clock;
+    if data.len > 0 {
+        let span = alloc_copy(preview_bytes,data);
+        entry.start = preview_bytes.items.range_index(span);
+        entry.end = entry.start + span.len;
+        preview_total += span.len;
+    }
+}
+
+fn directory_preview(dir: const u8[:], out: u8[>..]&) -> bool {
+    var entries: u8[>..] = [];
+    if !list_dir(dir,entries) { return false; }
+    var n = 0;
+    var file: u8[>..] = [];
+    for entry in split(entries,'\n') {
+        if entry.len == 0 { continue; }
+        if n >= MAX_DIRECTORY_PREVIEW_ROWS ||
+           out.len+entry.len+2+TRUNCATED_DIRECTORY_PREVIEW.len > MAX_DIRECTORY_PREVIEW_BYTES {
+            out.append(TRUNCATED_DIRECTORY_PREVIEW);
+            break;
+        }
+        file.clear();
+        path::join(dir,entry,file);
+        out.append(entry);
+        if is_dir(file) { out.push('/'); }
+        out.push('\n');
+        n += 1;
+    }
+    true
+}
+
+fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&) -> i64 {
+    if (meta.mode & 0xf000) == 0x4000 {
+        if directory_preview(file,out) { return PREVIEW_DIRECTORY; }
+        out.append("<Invalid directory location>");
+    } else if path::regular(meta) && meta.size > MAX_FILE_SIZE_FOR_PREVIEW {
+        out.append("<File too large to preview>");
+    } else if path::regular(meta) && disk::prefix(file,MAX_FILE_SIZE_FOR_PREVIEW,out) {
+        if find(out,"\0") < 0 { return PREVIEW_FILE; }
+        out.clear();
+        out.append("<Binary file>");
+    } else { out.clear(); out.append("<File not found>"); }
+    PREVIEW_PLACEHOLDER
+}
+
+fn load_preview(file: const u8[:], out: u8[>..]&) -> i64 {
+    out.clear();
+    let meta = path::metadata(file);
+    preview_clock += 1;
+    for &entry,i in previews {
+        if entry.used == 0 || entry.path != file { continue; }
+        if !disk::same(entry.meta,meta) { discard(i); break; }
+        entry.used = preview_clock;
+        if entry.end > entry.start { out.append(preview_bytes.items[entry.start..entry.end]); }
+        return entry.kind;
+    }
+    let kind = read_preview(file,meta,out);
+    if meta.exists { remember(file,meta,kind,out); }
+    return kind;
+}

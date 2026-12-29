@@ -52,7 +52,7 @@ struct Op {
     flags: i64 = 0,
 }
 
-enum Test { Range, Category, Script, Property, Posix, Union, Intersect, Subtract, Xor }
+enum Test { Range, Property, Posix, Union, Intersect, Subtract, Xor }
 
 struct Member {
     kind: Test,

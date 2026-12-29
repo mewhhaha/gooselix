@@ -10,6 +10,9 @@ import std;
 
 
 
+
+
+
 import lsp.decorations;
 import lsp.symbols;
 import lsp.diagnostics;
@@ -807,6 +810,8 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.selections[0] == hx::range(8, 10));
     issue("select_references_to_symbol_under_cursor", "", 8);
     assert(svc::result.selections.len == 2 && svc::result.primary == 1);
+    issue("prepare_rename");
+    assert(svc::result.prompt_kind == "rename_symbol" && svc::result.prompt == "original");
     issue("rename_symbol", "print");
     assert(svc::result.edits.len == 1 && svc::result.files.len == 1);
     let ext = svc::result.files[0];
@@ -894,11 +899,15 @@ fn test_adapter(root: const u8[:]) {
     assert(svc::command("dap_edit_condition", "x > 0", 8, 8, 9));
     assert(svc::command("dap_edit_log", "x={x}", 8, 8, 9));
     assert(dap::points.entries.len == 1 && dap::breakpoint_value(false, 8) == "x={x}");
+    issue("prepare_log", "", 8);
+    assert(svc::result.prompt_kind == "dap_edit_log" && svc::result.prompt == "x={x}");
+    issue("prepare_condition", "", 8);
+    assert(svc::result.prompt_kind == "dap_edit_condition" && svc::result.prompt == "x > 0");
     issue("debug-start");
-    assert(dap::stopped() && dap::session.thread == 11 && dap::session.frames.len == 2);
+    assert(dap::stopped() && dap::session().thread == 11 && dap::session().frames.len == 2);
     assert(svc::result.selections[0] == hx::range(8, 9) && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified && dap::points.entries[0].id == 99);
-    assert(dap::session.progress.len == 0);
+    assert(dap::session().progress.len == 0);
     issue("dap_switch_stack_frame");
     assert(svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
     svc::clear_result();
@@ -909,7 +918,7 @@ fn test_adapter(root: const u8[:]) {
     svc::clear_result();
     svc::accept(1);
     wait_service("response");
-    assert(dap::session.thread == 12 && dap::session.selected == 0);
+    assert(dap::session().thread == 12 && dap::session().selected == 0);
     issue("dap_variables");
     assert(svc::result.menu == "▸ values: list = [42]");
     svc::clear_result();
@@ -929,13 +938,13 @@ fn test_adapter(root: const u8[:]) {
     svc::clear_result();
     assert(svc::command("dap_continue", "", 8, 8, 9));
     let until = rpc::now() + 3000;
-    while rpc::now() < until && dap::session.stage != dap::Stage.Running {
+    while rpc::now() < until && dap::session().stage != dap::Stage.Running {
         let _ = svc::poll();
         sleep_ms(1);
     }
-    assert(dap::session.stage == dap::Stage.Running);
+    assert(dap::session().stage == dap::Stage.Running);
     issue("dap_pause");
-    assert(dap::stopped() && dap::session.thread == 11);
+    assert(dap::stopped() && dap::session().thread == 11);
     svc::clear_result();
     assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
     assert(dap::points.entries.len == 0);
@@ -981,7 +990,160 @@ fn test_debugpy(arg: const u8[:]) {
     print("Debugpy loopback integration passed");
 }
 
+// helix-term/tests/test/dap_background.rs
+fn test_breakpoint_revisions() {
+    dap::reset();
+    dap::points.data.clear();
+    dap::points.sources.clear();
+    dap::points.entries.clear();
+    let a = dap::ensure_source("/tmp/one.rs");
+    let b = dap::ensure_source("/tmp/two.rs");
+    dap::points.entries.push(dap::Breakpoint { source: a, line: 0, .. });
+    dap::points.entries.push(dap::Breakpoint { source: b, line: 1, .. });
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::session().stage = dap::Stage.Launching;
+    dap::configure_breakpoints();
+    assert(dap::session().pending_configuration == 2 && dap::wire().pending.len == 2);
+    dap::points.entries[0].line = 1;
+    dap::set_breakpoints(a);
+    dap::points.entries[0].line = 2;
+    dap::set_breakpoints(a);
+    assert(dap::wire().seq == 2 && dap::points.sources[a].sync[0].queued);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
+    assert(dap::points.entries[0].line == 2 && dap::points.entries[0].id < 0);
+    assert(dap::wire().seq == 3 && dap::session().pending_configuration == 2);
+    assert(find(dap::wire().output, "\"line\":3") >= 0);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
+    assert(dap::points.entries[0].column == 8 && dap::points.entries[0].line == 3);
+    assert(dap::points.entries[0].id == 25 && dap::points.entries[0].verified);
+    assert(dap::wire().seq == 3 && dap::session().pending_configuration == 1);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":false,\"message\":\"Unavailable\"}");
+    assert(dap::wire().seq == 4 && dap::session().pending_configuration == 0);
+    assert(dap::wire().pending[0].method == "configurationDone");
+    assert(dap::session().stage == dap::Stage.Running);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":25,\"message\":\"Moved\",\"verified\":false}}}");
+    let point = dap::points.entries[0];
+    assert(!point.verified && point.column == 8 && dap::field(dap::points.data, point.message) == "Moved");
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25}}}");
+    assert(dap::points.entries.len == 1);
+    dap::wire().handle = 0;
+    dap::reset();
+    dap::points.data.clear();
+    dap::points.sources.clear();
+    dap::points.entries.clear();
+}
+
+fn test_dap_generation() {
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::begin_stop(5, true);
+    assert(dap::wire().pending.len == 2 && dap::wire().pending[0].method == "stackTrace");
+    dap::step(dap_types::Next);
+    assert(dap::session().stage == dap::Stage.Resuming);
+    dap::begin_stop(7);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true}");
+    assert(dap::session().stage == dap::Stage.Paused && dap::session().thread == 7 && dap::session().frames.len == 0);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21}]}}");
+    assert(dap::session().frames.len == 1 && dap::session().frames[0].id == 21);
+    dap::wire().handle = 0;
+    dap::session().stage = dap::Stage.Initializing;
+    dap::terminate();
+    assert(!dap::running() && dap::wire().pending.len == 0 && dap::session().frames.len == 0);
+}
+
+fn test_reverse_dap(arg: const u8[:]) {
+    svc::set_enabled(false);
+    svc::clear_result();
+    assert(svc::command("debug-remote", arg, 0, 0, 0));
+    let until = rpc::now() + 4000;
+    while rpc::now() < until && dap::session().selected < 0 {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(dap::stopped() && dap::active_adapter == 1 && dap::session().thread == 11);
+    issue("debug-eval", "counter");
+    assert(svc::result.popup == "42");
+    svc::clear_result();
+    assert(svc::command("dap_terminate", "", 0, 0, 0));
+    while rpc::now() < until && dap::active_adapter == 1 {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(dap::active_adapter == 0 && dap::session().stage == dap::Stage.Running);
+    svc::stop();
+    print("Reverse DAP child attach integration passed");
+}
+
+fn test_language_filters() {
+    var builtin = lsp::ServerConfig {};
+    lsp::configure("", "hare-lsp", builtin);
+    lsp::language_features("", "hare", builtin);
+    assert(starts_with(builtin.excluded, "code-action\x00completion"));
+    let user = "[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\nenvironment={EXAMPLE='two words'}\n[language-server.paired.environment]\nN='9'\n";
+    var paired = lsp::ServerConfig {};
+    lsp::configure(user, "paired", paired);
+    lsp::language_features(user, "foo", paired);
+    assert(paired.only == "hover\x00completion" && paired.excluded == "hover");
+    assert(paired.environment == "EXAMPLE=two words\x00N=9\x00");
+    var client = lsp::Client {};
+    client.only.append(paired.only);
+    client.excluded.append(paired.excluded);
+    assert(!lsp::has_feature(client, "hover") && !lsp::has_feature(client, "diagnostics"));
+    assert(lsp::has_feature(client, "completion"));
+}
+
+fn test_multiple_providers(directory: const u8[:]) {
+    var file: u8[>..] = [];
+    format(file, directory, "/main.test");
+    svc::sync(file, "💡 pr\npr\n", "paired", directory);
+    issue("hover");
+    assert(svc::result.popup == "First\n\n---\n\nSecond");
+    assert(svc::diagnostics.entries.len == 1 && svc::diagnostic_at(6) == "Second");
+    issue("goto_definition");
+    assert(svc::menu.items.len == 2);
+    svc::clear_result();
+    svc::accept(1);
+    assert(svc::result.selections[0] == hx::range(8, 10));
+    issue("goto_reference");
+    assert(svc::result.selections[0] == hx::range(5, 7));
+    issue("code_action");
+    assert(svc::result.menu == "First\nSecond");
+    svc::clear_result();
+    svc::accept(1);
+    assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 5 && svc::result.data == "Second");
+    issue("completion", "", 7);
+    assert(svc::menu.items.len == 2);
+    assert(svc::menu.items[0].provider != svc::menu.items[1].provider);
+    svc::clear_result();
+    svc::accept(1);
+    assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7 && svc::result.data == "prSecond");
+    issue("symbol_picker");
+    assert(svc::result.menu == "First  function  1\nSecond  function  1");
+    issue("format");
+    assert(svc::result.data == "Second");
+    let keep = svc::connections[0].client.id;
+    svc::clear_result();
+    assert(svc::command("lsp-restart", "second", 0, 0, 0));
+    assert(svc::connections[0].client.id == keep);
+    let until = rpc::now() + 2000;
+    while svc::initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
+    issue("hover");
+    assert(svc::result.popup == "First\n\n---\n\nSecond");
+    svc::clear_result();
+    assert(svc::command("lsp-stop", "second", 0, 0, 0));
+    issue("hover");
+    assert(svc::result.popup == "First");
+    svc::stop();
+    print("Multiple language server integration passed");
+}
+
 fn main() {
+    var pair: u8[>..] = [];
+    if env("GOOSELIX_TEST_PAIR", pair) { test_multiple_providers(pair); return; }
     test_registry();
     test_events();
     test_diff();
@@ -1012,5 +1174,10 @@ fn main() {
     if repository.len > 0 { test_adapter(repository); }
     var remote: u8[>..] = [];
     if env("GOOSELIX_TEST_DAP_ADDR", remote) { test_debugpy(remote); }
+    test_breakpoint_revisions();
+    test_dap_generation();
+    var child: u8[>..] = [];
+    if env("GOOSELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
+    test_language_filters();
     print("Service tests passed");
 }

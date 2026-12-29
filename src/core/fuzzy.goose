@@ -30,6 +30,8 @@ root struct Matcher {
     normalized: i64[>..] = [],
     bonus: i64[>..] = [],
     row: Score[>..] = [],
+    parents: i64[>..] = [],
+    positions: i64[>..] = [],
     paths: bool = false,
 }
 
@@ -134,7 +136,8 @@ fn consecutive(prev: Score, bonus: i64) -> Score {
     return Score { value:prev.value + 16 + max(first,bonus),bonus:first };
 }
 
-fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind) -> i64 {
+fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
+              trace: bool, matches: i64[>..]&) -> i64 {
     var a = 0;
     var end = hay.len;
     if (kind == Kind.Prefix || kind == Kind.Exact) && !hx::char_is_space(needle[0]) {
@@ -154,6 +157,7 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
         }
     }
     if start < 0 { return -1; }
+    if trace { for j in needle.len { matches.push(start+j); } }
     var cell = Score { value:16 + 2 * bonuses[start],bonus:bonuses[start] };
     for i in 1..needle.len { cell = consecutive(cell,bonuses[start + i]); }
     return cell.value;
@@ -161,7 +165,8 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
 
 // Very long inputs use a forward subsequence scan followed by a backward
 // pass to remove unnecessary leading gaps, just like Nucleo's greedy path.
-fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64) -> i64 {
+fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64,
+          trace: bool, matches: i64[>..]&) -> i64 {
     var start = end;
     var n = needle.len;
     while n > 0 {
@@ -169,12 +174,14 @@ fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64
         if hay[start] == needle[n - 1] { n -= 1; }
     }
     var cell = Score { value:16 + 2 * bonus[start],bonus:bonus[start] };
+    if trace { matches.push(start); }
     n = 1;
     var gap = false;
     for i in start + 1..end {
         if hay[i] == needle[n] {
             if gap { cell = Score { value:cell.value + 16 + bonus[i],bonus:bonus[i] }; }
             else { cell = consecutive(cell,bonus[i]); }
+            if trace { matches.push(i); }
             n += 1;
             if n == needle.len { break; }
             gap = false;
@@ -186,9 +193,10 @@ fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64
     return cell.value;
 }
 
-fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&) -> i64 {
+fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&,
+           trace: bool, parents: i64[>..]&, matches: i64[>..]&) -> i64 {
     if hay.len < needle.len { return -1; }
-    if hay.len == needle.len || needle.len == 1 { return contiguous(hay,bonus,needle,Kind.Substring); }
+    if hay.len == needle.len || needle.len == 1 { return contiguous(hay,bonus,needle,Kind.Substring,trace,matches); }
     // A linear prefilter rejects most labels without building any matrix.
     var p = 0;
     for ch in needle {
@@ -196,7 +204,8 @@ fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sc
         if p == hay.len { return -1; }
         p += 1;
     }
-    if hay.len * needle.len > 100000 { return greedy(hay,bonus,needle,p); }
+    if hay.len * needle.len > 100000 { return greedy(hay,bonus,needle,p,trace,matches); }
+    if trace { parents.resize(hay.len*needle.len,-1); }
     row.clear();
     for ch,i in hay {
         if ch == needle[0] { row.push(Score { value:16 + 2 * bonus[i],bonus:bonus[i] }); }
@@ -205,27 +214,45 @@ fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sc
     for k in 1..needle.len {
         var diagonal = row[k - 1];
         var gap = -1;
+        var gap_start = -1;
         for i in k..hay.len {
             var next = Score {};
             if hay[i] == needle[k] {
+                var previous = i-1;
                 if diagonal.value >= 0 { next = consecutive(diagonal,bonus[i]); }
                 if gap >= 0 && gap + 16 + bonus[i] >= next.value {
                     next.value = gap + 16 + bonus[i];
                     next.bonus = bonus[i];
+                    previous = gap_start;
                 }
+                if trace { parents[k*hay.len+i] = previous; }
             }
             if gap >= 0 { gap = max(0,gap - 1); }
-            if diagonal.value >= 0 { gap = max(gap,max(0,diagonal.value - 3)); }
+            if diagonal.value >= 0 && diagonal.value-3 > gap {
+                gap = diagonal.value-3;
+                gap_start = i-1;
+            }
             diagonal = row[i];
             row[i] = next;
         }
     }
     var best = -1;
-    for i in needle.len - 1..hay.len { best = max(best,row[i].value); }
+    var at = -1;
+    for i in needle.len - 1..hay.len {
+        if row[i].value >= best { best = row[i].value; at = i; }
+    }
+    if trace && best >= 0 {
+        var k = needle.len-1;
+        while k >= 0 {
+            matches.push(at);
+            if k > 0 { at = parents[k*hay.len+at]; }
+            k -= 1;
+        }
+    }
     return best;
 }
 
-fn literal_score(m: const Matcher&, atom: Atom, needle: const i64[:], ascii: bool) -> i64 {
+fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, trace: bool) -> i64 {
     // Nucleo's ASCII substring prefilter searches for a literal prefix
     // when the first alphabetic byte follows several punctuation bytes.
     // Its candidate window ends at the last possible start for that byte.
@@ -234,13 +261,14 @@ fn literal_score(m: const Matcher&, atom: Atom, needle: const i64[:], ascii: boo
         while first < needle.len && !hx::char_is_lowercase(needle[first]) { first += 1; }
         if first >= 2 && first < needle.len {
             let end = m.chars.len - needle.len + first;
-            return contiguous(m.chars[..end],m.bonus,needle,atom.kind);
+            return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions);
         }
     }
-    return contiguous(m.normalized,m.bonus,needle,atom.kind);
+    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions);
 }
 
-fn score(m: Matcher&, label: const u8[:]) -> i64 {
+fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
+    if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
     prepare(m,label);
     var total = 0;
@@ -251,12 +279,30 @@ fn score(m: Matcher&, label: const u8[:]) -> i64 {
             m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
         }
         let needle = m.needle[atom.start..atom.end];
-        let value = if atom.kind == Kind.Fuzzy { optimal(m.normalized,m.bonus,needle,m.row) }
-                    else { literal_score(m,atom,needle,m.chars.len == label.len) };
+        let value = if atom.kind == Kind.Fuzzy { optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions) }
+                    else { literal_score(m,atom,needle,m.chars.len == label.len,trace) };
         if atom.invert == (value >= 0) { return -1; }
         if value > 0 { total += value; }
     }
     return total;
+}
+
+// Recover only the winning path for displayed candidates. Atoms can
+// overlap or appear out of order. Draw each matched grapheme once.
+fn indices(m: Matcher&, label: const u8[:], out: i64[>..]&) -> i64 {
+    let value = score(m,label,true);
+    if value < 0 { return -1; }
+    sort(m.positions) { a,b => a < b };
+    var p = 0;
+    var n = 0;
+    var last = -1;
+    for idx in m.positions {
+        if idx == last { continue; }
+        while n < idx { p = hx::next_grapheme(label,p); n += 1; }
+        out.push(p);
+        last = idx;
+    }
+    return value;
 }
 
 fn fuzzy_match(pattern: const u8[:], label: const u8[:], paths: bool = false) -> i64 {

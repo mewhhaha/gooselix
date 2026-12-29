@@ -4,6 +4,7 @@
 namespace hx;
 
 import std;
+import binary;
 
 fn str_is_line_ending(s: const u8[:]) -> bool {
     s == "\n" || s == "\r\n"
@@ -53,26 +54,141 @@ fn line_end(text: const u8[:], pos: i64) -> i64 {
     return p;
 }
 
-fn line_number(text: const u8[:], pos: i64) -> i64 {
+// Set the high bit for every LF in the word. Masking the high bits
+// before adding avoids carries (and false matches) between byte lanes.
+inline fn newline_mask(word: u64) -> u64 {
+    let x = word ^ 0x0a0a0a0a0a0a0a0a;
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    return ~(((x & LOW) + LOW) | x | LOW);
+}
+
+fn count_newlines(text: const u8[:], pos: i64) -> i64 {
+    let end = clamp(pos, 0, text.len);
     var n = 0;
-    for byte in text[..clamp(pos, 0, text.len)] {
-        if byte == '\n' { n += 1; }
+    var p = 0;
+    while p + 8 <= end {
+        n += popcount(newline_mask(binary::u64le(text,p)));
+        p += 8;
+    }
+    while p < end {
+        if text[p] == '\n' { n += 1; }
+        p += 1;
     }
     return n;
 }
 
-fn line_count(text: const u8[:]) -> i64 { line_number(text, text.len) + 1 }
-
-fn line_pos(text: const u8[:], row: i64) -> i64 {
+fn nth_newline(text: const u8[:], row: i64) -> i64 {
     if row <= 0 { return 0; }
     var n = 0;
-    for byte, i in text {
-        if byte == '\n' {
+    var p = 0;
+    while p + 8 <= text.len {
+        let count = popcount(newline_mask(binary::u64le(text,p)));
+        if n + count >= row { break; }
+        n += count;
+        p += 8;
+    }
+    while p < text.len {
+        if text[p] == '\n' {
             n += 1;
-            if n == row { return i + 1; }
+            if n == row { return p + 1; }
         }
+        p += 1;
     }
     return text.len;
+}
+
+// Only complete documents with a session-unique, nonnegative revision
+// opt into the active index. Slices and unversioned callers remain independent.
+// A boundary stores the cumulative LF count up to its exclusive byte offset.
+struct LineBoundary {
+    past: i64 = 0,
+    rows: i64 = 0,
+}
+const LINE_CHUNK = 2048;
+var line_boundaries: LineBoundary[>..] = [];
+var line_revision = -1;
+var line_epoch = 0;
+var line_size = 0;
+
+fn invalidate_lines() {
+    line_epoch += 1;
+    line_boundaries.clear();
+    line_revision = -1;
+    line_size = 0;
+}
+
+fn lines_indexed(size: i64, revision: i64) -> bool {
+    return revision >= 0 && revision == line_revision && size == line_size;
+}
+
+fn previous_boundary(boundaries: const LineBoundary[:], i: i64) -> LineBoundary {
+    if i == 0 { return LineBoundary {}; }
+    return boundaries[i - 1];
+}
+
+// Split a changed region into nearly equal sized pieces so only the end
+// of the document may have a short final chunk.
+fn append_boundaries(out: LineBoundary[>..]&, text: const u8[:], past: i64) {
+    var previous = previous_boundary(out,out.len);
+    var parts = (past - previous.past + LINE_CHUNK - 1) / LINE_CHUNK;
+    while parts > 0 {
+        let n = (past - previous.past) / parts;
+        previous.rows += count_newlines(text[previous.past..previous.past+n],n);
+        previous.past += n;
+        out.push(previous);
+        parts -= 1;
+    }
+}
+
+fn index_lines(text: const u8[:], revision: i64) {
+    if lines_indexed(text.len,revision) { return; }
+    invalidate_lines();
+    if revision < 0 { return; }
+    append_boundaries(line_boundaries,text,text.len);
+    line_revision = revision;
+    line_size = text.len;
+}
+
+// Index of the first chunk strictly past a byte gap. At EOF this is the
+// sentinel one past the last chunk, including in an empty document.
+fn chunk_at_byte(pos: i64) -> i64 {
+    var low = 0;
+    var high = line_boundaries.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if line_boundaries[mid].past <= pos { low = mid + 1; }
+        else { high = mid; }
+    }
+    return low;
+}
+
+fn line_number(text: const u8[:], pos: i64, revision: i64 = -1) -> i64 {
+    if !lines_indexed(text.len,revision) { return count_newlines(text,pos); }
+    let p = clamp(pos,0,text.len);
+    let b = previous_boundary(line_boundaries,chunk_at_byte(p));
+    return b.rows + count_newlines(text[b.past..p],p-b.past);
+}
+
+fn line_count(text: const u8[:], revision: i64 = -1) -> i64 {
+    if lines_indexed(text.len,revision) {
+        return previous_boundary(line_boundaries,line_boundaries.len).rows + 1;
+    }
+    return count_newlines(text, text.len) + 1;
+}
+
+fn line_pos(text: const u8[:], row: i64, revision: i64 = -1) -> i64 {
+    if row <= 0 { return 0; }
+    if !lines_indexed(text.len,revision) { return nth_newline(text,row); }
+    var low = 0;
+    var high = line_boundaries.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if line_boundaries[mid].rows < row { low = mid + 1; }
+        else { high = mid; }
+    }
+    if low == line_boundaries.len { return text.len; }
+    let b = previous_boundary(line_boundaries,low);
+    return b.past + nth_newline(text[b.past..line_boundaries[low].past],row - b.rows);
 }
 
 fn line_without_line_ending(text: const u8[:], row: i64) -> const u8[:] {

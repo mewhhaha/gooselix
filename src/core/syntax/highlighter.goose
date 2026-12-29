@@ -112,6 +112,81 @@ fn rainbows(captures: const Capture[:], colors: i64, out: Mark[>..]&) {
     }
 }
 
+// A viewport only needs declarations that can still be visible at its
+// leading edge. Retain those declarations across nearby scrolls and edits
+// to the visible suffix. Requery all open scopes so changed closing braces
+// and scope-inheritance properties always come from the current parse.
+var prefix_language: u8[..64] = [];
+var prefix_source: u8[>..] = [];
+var prefix_revision: i64 = -1;
+var prefix_definitions: Capture[>..] = [];
+var prefix_scopes: i64[>..] = [];
+
+fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i64,
+               caps: const Capture[:]) {
+    prefix_source.clear();
+    prefix_source.append(text[..edge]);
+    prefix_language.clear();
+    prefix_language.append(language);
+    prefix_revision = revision;
+    prefix_definitions.clear();
+    prefix_scopes.clear();
+    var order: Ordered[>..] = [];
+    source_order(caps,order);
+    var ends: i64[>..] = [];
+    for event in order {
+        if event.start >= edge { break; }
+        let c .= caps[event.index];
+        while ends.len > 0 && ends[ends.len-1] <= c.start { ends.pop_n(1); }
+        if c.name == "local.scope" {
+            ends.push(c.end);
+            if c.end > edge { prefix_scopes.push(c.start); }
+        } else if c.end <= edge && starts_with(c.name,"local.definition.") &&
+                  (ends.len == 0 || ends[ends.len-1] > edge) {
+            prefix_definitions.push(c);
+        }
+    }
+}
+
+fn scopes_match(caps: const Capture[:], edge: i64) -> bool {
+    var starts: i64[>..] = [];
+    for &c in caps {
+        if c.start < edge && c.end > edge && c.name == "local.scope" { starts.push(c.start); }
+    }
+    sort(starts) { a,b => a < b };
+    starts == prefix_scopes
+}
+
+fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
+                  past: i64, revision: i64, caps: Capture[>..]&) -> bool {
+    let edge = prefix_source.len;
+    let large = layer.parent < 0 && revision >= 0 && first > 16384;
+    if large && prefix_language == layer.language && first >= edge && first-edge <= 16384 &&
+       (revision == prefix_revision || text[..edge] == prefix_source) {
+        if layer_query(layer,spans,text,"locals",edge,past,revision,caps) && scopes_match(caps,edge) {
+            caps.append(prefix_definitions);
+            prefix_revision = revision;
+            return true;
+        }
+        caps.clear();
+    }
+    if layer_query(layer,spans,text,"locals",layer.start,past,revision,caps) {
+        if large {
+            var next = first-4096;
+            while next > 0 && (text[next]&192) == 128 { next -= 1; }
+            save_prefix(layer.language,text,next,revision,caps);
+        }
+        return true;
+    }
+    if large {
+        // A very large prefix may exceed the native response budget.
+        // Retain local highlighting in the viewport even in this case.
+        caps.clear();
+        return layer_query(layer,spans,text,"locals",first-4096,past,revision,caps);
+    }
+    false
+}
+
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
                revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var captures: Capture[>..] = [];
@@ -123,7 +198,7 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     captures.clear();
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
-    if layer_query(layer,spans,text,"locals",layer.start,past,revision,captures) {
+    if local_captures(layer,spans,text,first,past,revision,captures) {
         references(text,captures,first,past,marks);
     }
     captures.clear();

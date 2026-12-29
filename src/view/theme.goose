@@ -3,6 +3,8 @@
 // the color of a parent's scope without redefining the scope itself.
 namespace tui;
 import std;
+import os;
+import stdx.path;
 import view.graphics;
 import view.theme_data;
 
@@ -24,13 +26,76 @@ fn theme_index(name: const u8[:]) -> i64 {
     -1
 }
 
-fn has_theme(name: const u8[:]) -> bool { theme_index(name) >= 0 }
+struct ThemeDirectory { path: u8[..4096] = "" }
+struct ThemeLayer { name: u8[..256] = "", dir: i64, first: i64, past: i64 }
+
+fn theme_directory(out: ThemeDirectory[>..]&, root: const u8[:], subdir: const u8[:]) {
+    if root.len == 0 || root.len+subdir.len > 4096 { return; }
+    var dir = ThemeDirectory {};
+    dir.path.append(root);
+    dir.path.append(subdir);
+    for &seen in out { if seen.path == dir.path { return; } }
+    if is_dir(dir.path) { out.push(dir); }
+}
+
+fn theme_directories(out: ThemeDirectory[>..]&) {
+    var config: u8[>..] = [];
+    if !env("XDG_CONFIG_HOME",config) || config.len == 0 || config[0] != '/' {
+        config.clear();
+        if env("HOME",config) && config.len > 0 { config.append("/.config"); }
+    }
+    theme_directory(out,config,"/helix/themes");
+    theme_directory(out,config,"/gooselix/themes");
+    for key in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
+        var runtime: u8[>..] = [];
+        if env(key,runtime) { theme_directory(out,runtime,"/themes"); }
+    }
+    theme_directory(out,config,"/gooselix/runtime/themes");
+    theme_directory(out,config,"/helix/runtime/themes");
+}
+
+fn valid_theme(name: const u8[:]) -> bool {
+    if name.len == 0 || name.len > 256 || name == "." || name == ".." { return false; }
+    for c in name { if c < 32 || c == '/' || c == 127 { return false; } }
+    true
+}
+
+fn has_theme(name: const u8[:]) -> bool {
+    if theme_index(name) >= 0 { return true; }
+    var theme = Theme {};
+    load_theme(theme,name)
+}
 
 fn theme_names(out: u8[>..]&) {
     for source, i in THEME_SOURCES {
         if i != 0 { out.push('\n'); }
         out.append(source.name);
     }
+    var dirs: ThemeDirectory[>..] = [];
+    theme_directories(dirs);
+    var seen: u8[..256][>..] = [];
+    for &dir in dirs {
+        var entries: u8[>..] = [];
+        if !list_dir(dir.path,entries) { continue; }
+        var begin = 0;
+        for i in entries.len+1 {
+            if i < entries.len && entries[i] != '\n' { continue; }
+            let file = entries[begin..i];
+            begin = i+1;
+            if !ends_with(file,".toml") { continue; }
+            let name = file[..file.len-5];
+            if !valid_theme(name) || theme_index(name) >= 0 { continue; }
+            var known = false;
+            for &item in seen { if item == name { known = true; break; } }
+            if !known {
+                var value: u8[..256] = "";
+                value.append(name);
+                seen.push(value);
+            }
+        }
+    }
+    sort(seen) { a,b => compare(a,b) < 0 };
+    for &item in seen { out.push('\n'); out.append(item); }
 }
 
 fn choose_theme(dark: const u8[:], light: const u8[:], fallback: const u8[:], preference: const u8[:]) -> const u8[:] {
@@ -232,13 +297,16 @@ fn collect_palette(palette: Theme&, src: const u8[:]) {
 
 fn collect_styles(theme: Theme&, palette: const Theme&, src: const u8[:]) {
     var pos = 0;
+    var properties = Theme {};
     while pos < src.len {
         let key, prop, value = theme_pair(src, pos);
         if key == "[palette]" { break; }
         if key == "inherits" || key.len == 0 { continue; }
         if prop.len != 0 {
-            var style = Style {};
+            let prior = scope_exact(properties,key);
+            var style = if prior < 0 { Style {} } else { properties.entries[prior].style };
             set_style_property(style, palette, prop, value);
+            set_style(properties,key,style);
             set_style(theme, key, style);
         } else if key == "rainbow" {
             let body = theme_body(value);
@@ -257,15 +325,49 @@ fn collect_styles(theme: Theme&, palette: const Theme&, src: const u8[:]) {
     }
 }
 
-fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool {
-    if name.len == 0 || name.len > theme.name.cap { return false; }
-    var parents: i64[>..] = [];
-    var parent = parent_theme(src);
-    while parent.len != 0 {
-        let index = theme_index(parent);
-        if index < 0 || position(parents, index) >= 0 { return false; }
-        parents.push(index);
-        parent = parent_theme(THEME_SOURCES[index].toml);
+// A file can inherit the theme with the same name from a lower-priority
+// directory. Detect cycles by tracking origins, not just theme names.
+fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: bool,
+                 dirs: const ThemeDirectory[:]) -> bool {
+    if !valid_theme(name) { return false; }
+    var layers: ThemeLayer[>..] = [];
+    var source: u8[>..] = [];
+    var key: u8[..256] = "";
+    key.append(name);
+    while key.len > 0 {
+        if layers.len >= 128 || source.len > 4194304 { return false; }
+        var origin = -1;
+        let start = source.len;
+        if provided && layers.len == 0 {
+            origin = -2;
+            source.append(src);
+        } else {
+            if key != "default" && key != "base16_default" {
+                for &dir,i in dirs {
+                    var used = false;
+                    for &old in layers { if old.dir == i && old.name == key { used = true; break; } }
+                    if used { continue; }
+                    var file: u8[>..] = [];
+                    format(file,dir.path,"/",key,".toml");
+                    let meta = path::metadata(file);
+                    if !path::regular(meta) { continue; }
+                    if meta.size > 1048576 || !read_file(file,source) { return false; }
+                    origin = i;
+                    break;
+                }
+            }
+            if origin < 0 {
+                let index = theme_index(key);
+                if index < 0 { return false; }
+                for &old in layers { if old.dir == origin && old.name == key { return false; } }
+                source.append(THEME_SOURCES[index].toml);
+            }
+        }
+        layers.push(ThemeLayer { name: key, dir: origin, first: start, past: source.len });
+        let parent = parent_theme(source[start..]);
+        if parent.len > 0 && !valid_theme(parent) { return false; }
+        key.clear();
+        key.append(parent);
     }
     theme.entries.clear();
     for &bucket in theme.buckets { bucket = 0; }
@@ -273,10 +375,14 @@ fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool
     theme.name.append(name);
     theme.rainbow_length = 0;
     var palette = Theme {};
-    for i in parents.len { collect_palette(palette, THEME_SOURCES[parents[parents.len - i - 1]].toml); }
-    collect_palette(palette, src);
-    for i in parents.len { collect_styles(theme, palette, THEME_SOURCES[parents[parents.len - i - 1]].toml); }
-    collect_styles(theme, palette, src);
+    for i in layers.len {
+        let layer .= layers[layers.len-i-1];
+        collect_palette(palette,source[layer.first..layer.past]);
+    }
+    for i in layers.len {
+        let layer .= layers[layers.len-i-1];
+        collect_styles(theme,palette,source[layer.first..layer.past]);
+    }
     if theme.rainbow_length == 0 {
         let colors: i64[6] = [1,3,2,4,6,5];
         var key: u8[>..] = [];
@@ -290,9 +396,15 @@ fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool
     true
 }
 
+fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool {
+    var dirs: ThemeDirectory[>..] = [];
+    theme_directories(dirs);
+    resolve_theme(theme,name,src,true,dirs)
+}
+
 fn load_theme(theme: Theme&, name: const u8[:]) -> bool {
     if theme.name == name && name.len != 0 { return true; }
-    let i = theme_index(name);
-    if i < 0 { return false; }
-    load_theme_source(theme, name, THEME_SOURCES[i].toml)
+    var dirs: ThemeDirectory[>..] = [];
+    theme_directories(dirs);
+    resolve_theme(theme,name,"",false,dirs)
 }

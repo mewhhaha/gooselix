@@ -39,6 +39,7 @@ fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bo
 
 fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
+    if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
     if name == "mouse" { return boolean(c.mouse,op,value,out); }
     if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
     if name == "auto-pairs" { return boolean(c.auto_pairs,op,value,out); }

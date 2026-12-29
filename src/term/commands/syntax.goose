@@ -20,7 +20,7 @@ fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
         if ch == 'w' || ch == 'W' { r = hx::textobject_word(e.text,r,around,ch == 'W'); }
         else if ch == 'p' { r = hx::textobject_paragraph(e.text,r,around,n); }
         else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
-            if syntax { r = hx::textobject_syntax(e.text,r,ch,around); }
+            if syntax { r = hx::textobject_syntax(e.text,r,ch,around,e.docs[e.doc].revision); }
         } else if ch == 'm' || ch >= 128 || !hx::char_is_word(ch) || ch == '_' {
             let code = if ch == 'm' { -1 } else { ch };
             if syntax { r = hx::textobject_pair_syntax(e.text,r,code,around,n); }
@@ -131,7 +131,7 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
         if !syntax { return true; }
         let delta = if starts_with(cmd,"goto_next_") { count(e) } else { -count(e) };
         for &r in e.ranges {
-            let next = hx::goto_object(e.text,r,code,delta);
+            let next = hx::goto_object(e.text,r,code,delta,e.docs[e.doc].revision);
             if next == r { continue; }
             if extend { r = hx::range(r.anchor,if next.head < r.anchor { next.anchor } else { next.head }); }
             else { r = hx::with_direction(next,delta > 0); }

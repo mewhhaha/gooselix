@@ -92,6 +92,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
     }
     if index >= 0 {
         let entry = diagnostics.entries[index];
+        result.push_jump = true;
         select(hx::with_direction(hx::range(entry.start, entry.end), name != "goto_prev_diag"));
         status(diagnostic::field(diagnostics, entry.message));
     }

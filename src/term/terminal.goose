@@ -92,9 +92,10 @@ fn raw(tty: Terminal&) -> bool {
     return unix::write_all(tty.output,seq);
 }
 
-fn restore(tty: Terminal&) {
+fn restore(tty: Terminal&, frame: tui::Frame&) {
     if !tty.active { return; }
     var seq: u8[>..] = [];
+    tui::clear_graphics(frame,seq);
     tui::leave(seq);
     let _ = unix::write_all(tty.output,seq);
     let _ = unix::hx_tty(tty.original[..],tty.input,0x5402);
@@ -106,7 +107,7 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64) 
     if source >= 0 { return min(source,e.text.len); }
     let node = e.tree.nodes[view];
     let row = node.vp.top+y-node.area.y;
-    if row < 0 || row >= hx::line_count(e.text) { return e.text.len; }
+    if row < 0 || row >= hx::line_count(e.text,e.docs[e.doc].revision) { return e.text.len; }
     let col = max(0,x-node.area.x-node.vp.gutter+node.vp.left);
     return hx::pos_at_visual_coords(e.text,hx::Position { row:row, col:col },e.docs[e.doc].tab_width);
 }
@@ -203,7 +204,7 @@ fn interactive(e: Editor&) -> bool {
     }
     var frame = tui::Frame {};
     defer {
-        restore(tty);
+        restore(tty,frame);
         if tty.input != 0 { let _ = unix::hx_close(tty.input); }
         if tty.signals >= 0 {
             let _ = unix::hx_close(tty.signals);
@@ -223,7 +224,7 @@ fn interactive(e: Editor&) -> bool {
     var last_byte = 0;
     while !e.quit {
         if e.suspended {
-            restore(tty);
+            restore(tty,frame);
             let _ = unix::hx_suspend();
             if !raw(tty) { fail(e,"Unable to restore terminal"); return false; }
             geometry(e,tty);
@@ -240,11 +241,17 @@ fn interactive(e: Editor&) -> bool {
             render(e,frame,tty.cols,tty.rows,out);
             if !unix::write_all(tty.output,out) { return false; }
             dirty = false;
+        } else if tui::animation_timeout(frame) == 0 {
+            out.clear();
+            tui::animate(frame,out);
+            if !unix::write_all(tty.output,out) { return false; }
         }
         // Wait for the rest of a traditional ESC-prefixed key without
         // ever treating a partial bracketed paste as editor commands.
         let escape = input.len > 0 && !starts_with(input,"\x1b[200~");
         var timeout = if escape { 22 } else { 40 };
+        let tick = tui::animation_timeout(frame);
+        if tick >= 0 { timeout = min(timeout,tick); }
         let ready = unix::hx_poll(tty.input,tty.signals,1,timeout);
         if ready < 0 { fail(e,"Input polling failed"); return false; }
         if (ready & 2) != 0 && unix::hx_read(signal[..],tty.signals) == 128 {

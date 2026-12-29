@@ -1,0 +1,64 @@
+# Porting Helix to Goose
+
+The reference is [mewhhaha/helix, commit a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406). Declarative Rust data is converted with Python. Algorithms and stateful modules are ported by hand. The runtime has no dependency on a Rust Helix checkout or binary.
+
+## Source layout
+
+| Helix source | Gooselix | Porting approach |
+| --- | --- | --- |
+| `helix-core/src` | [src/core](../src/core) | Graphemes, selections, transactions, history, movements, text objects, search, syntax, indentation, snippets and diffs |
+| `helix-view/src` | [src/view](../src/view) | Documents, editor state, per-pane jump lists, registers, input, themes and splits |
+| `helix-term/src/main.rs`, `args.rs`, `application.rs` | [src/main.goose](../src/main.goose), [src/term](../src/term) | CLI, terminal lifecycle, command routing, application events and configuration |
+| `helix-term/src/commands*`, `keymap*` | [src/term/commands](../src/term/commands), [keymap](../src/term/keymap) | Generated command registry and default bindings, with handwritten action handlers |
+| `helix-term/src/review*` | [src/term/review](../src/term/review) | Review CLI, JSON sidecars, anchors, relocation, locking and migration |
+| `helix-tui/src`, `helix-term/src/ui` | [src/tui](../src/tui), [src/term/ui](../src/term/ui) | Terminal cell buffer, widgets, layout, picker, status line and graphics |
+| `helix-loader/src` | [src/loader](../src/loader) | Config parser, EditorConfig, traversal, ignore rules, trust and grammar builds |
+| `helix-lsp*`, `helix-dap*` | [src/lsp](../src/lsp), [src/lsp_types](../src/lsp_types), [src/dap](../src/dap), [src/dap_types](../src/dap_types) | JSON-RPC, document synchronization, requests, responses, diagnostics and debugging |
+| `helix-vcs`, `helix-event`, `helix-stdx` | [src/vcs](../src/vcs), [src/event](../src/event), [src/stdx](../src/stdx) | Git integration, timed work, paths and disk I/O |
+| Platform libraries | [host](../host), [src/platform](../src/platform) | Goose host exports for terminal control, signal handling, child processes, file metadata and network sockets |
+| `runtime`, `languages.toml`, built-in themes | [runtime](../runtime), [languages.toml](../languages.toml) | Retained data plus generated indexes compiled into the executable |
+
+The module boundaries are adapted to Goose ownership and WebAssembly. A single editor session owns its open documents, register storage, panes and history. The active buffer stores UTF-8 bytes. Ranges use directed byte gaps and move by grapheme boundaries. A revisioned index accelerates line lookup. Transactions store old and new spans, and history preserves branches after an undo. Protocol-specific conversions take place at the LSP, DAP, and disk boundaries.
+
+The terminal and noninteractive modes share the key dispatcher. Headless execution runs commands synchronously and prints the final buffer. Interactive sessions additionally pump asynchronous server and terminal events. Use the terminal for interactive language-server, debugger and picker sessions.
+
+## Regenerating data
+
+From this checkout, with a matching read-only Helix source at `../helix`, run
+
+```sh
+python3 scripts/port_tables.py ../helix
+python3 scripts/core_cases.py ../helix
+python3 scripts/import_highlights.py
+python3 scripts/import_themes.py
+```
+
+The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime` before rebuilding the indexes. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
+
+To re-extract the original integration cases, install a Rust toolchain compatible with the source fork and run
+
+```sh
+python3 scripts/port_cases.py ../helix
+make build/test_cases
+python3 -B tests/helix.py
+```
+
+The exporter works in a temporary copy. It replaces the final assertion helpers with a writer so Rust evaluates the original test strings, configured pairs and selection annotations. The generated JSON Lines files keep inputs apart from expected results. The Goose test executable receives only the inputs. The Python harness checks every expected field and reports the originating test name on failure.
+
+For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
+
+```sh
+python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
+```
+
+## Building and debugging
+
+`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Clean first when changing compiler flags.
+
+For a focused test, build and run a test executable directly. The permissions before the standalone `--` belong to wtime. Editor arguments come after it.
+
+```sh
+make build/test_transaction build/test_editor
+build/test_transaction --
+build/test_editor --allow-files / --allow-env '*' --
+```

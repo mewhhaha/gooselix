@@ -14,7 +14,26 @@ fn branch(preferred: i64, other: i64, greedy: bool) -> Op {
     return Op { kind: Kind.Split, next: other, value: preferred, .. };
 }
 
-recursive fn compile_sequence(p: Program&, head: i64, target: i64) -> i64 {
+recursive fn nullable(p: const Program&, seq: i64) -> bool {
+    var id = seq;
+    while id >= 0 {
+        let n = p.nodes[id];
+        if n.kind == Kind.Group {
+            if !nullable(p,n.value) { return false; }
+        } else if n.kind == Kind.Choice {
+            var choice = n.value;
+            while choice >= 0 && !nullable(p,p.nodes[choice].value) { choice = p.nodes[choice].next; }
+            if choice < 0 { return false; }
+        } else if n.kind == Kind.Repeat {
+            if n.low > 0 && !nullable(p,n.value) { return false; }
+        } else if n.kind != Kind.Look { return false; }
+        id = n.next;
+    }
+    return true;
+}
+
+recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 0) -> i64 {
+    if depth > MAX_DEPTH*3 { fail(p,"pattern too deeply nested"); return -1; }
     var id = head;
     var continuation = target;
     while id >= 0 && p.error.len == 0 {
@@ -25,7 +44,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64) -> i64 {
             if node.group > 0 {
                 continuation = emit(p, Op { kind: Kind.Save, value: node.group*2+1, next: continuation, .. });
             }
-            continuation = compile_sequence(p,node.value,continuation);
+            continuation = compile_sequence(p,node.value,continuation,depth+1);
             if node.group > 0 {
                 continuation = emit(p, Op { kind: Kind.Save, value: node.group*2, next: continuation, .. });
             }
@@ -34,7 +53,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64) -> i64 {
             var combined = -1;
             while choice >= 0 && p.error.len == 0 {
                 let seq = p.nodes[choice];
-                let arm = compile_sequence(p,seq.value,continuation);
+                let arm = compile_sequence(p,seq.value,continuation,depth+1);
                 if combined < 0 { combined = arm; }
                 else { combined = emit(p,branch(arm,combined,true)); }
                 choice = seq.next;
@@ -42,22 +61,31 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64) -> i64 {
             continuation = combined;
         } else if node.kind == Kind.Repeat {
             let stop = continuation;
+            var required = node.low;
             if node.high < 0 {
                 let loop_id = emit(p, Op { kind: Kind.Split, .. });
                 if loop_id < 0 { return -1; }
-                let body = compile_sequence(p,node.value,loop_id);
+                let body = compile_sequence(p,node.value,loop_id,depth+1);
+                if p.error.len > 0 { return -1; }
                 p.ops[loop_id] = branch(body,stop,node.greedy);
-                continuation = loop_id;
+                // Reuse the final mandatory copy as the loop body. A
+                // separate optional entry for x* (= (x+)?) preserves
+                // capture priority when x can accept the empty string.
+                if required == 0 {
+                    continuation = if nullable(p,node.value) { emit(p,branch(body,stop,node.greedy)) }
+                                   else { loop_id };
+                }
+                else { continuation = body; required -= 1; }
             } else {
                 for _ in node.low..node.high {
                     if p.error.len > 0 { return -1; }
-                    let body = compile_sequence(p,node.value,continuation);
+                    let body = compile_sequence(p,node.value,continuation,depth+1);
                     continuation = emit(p,branch(body,stop,node.greedy));
                 }
             }
-            for _ in node.low {
+            for _ in required {
                 if p.error.len > 0 { return -1; }
-                continuation = compile_sequence(p,node.value,continuation);
+                continuation = compile_sequence(p,node.value,continuation,depth+1);
             }
         } else {
             let value = if node.kind == Kind.Literal { fold(node.value,node.flags) } else { node.value };

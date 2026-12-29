@@ -39,6 +39,7 @@ fn main() {
     test_themes();
     test_terminal();
     test_chrome();
+    test_status_config();
     test_formatter();
     test_document();
     test_widgets();
@@ -46,6 +47,8 @@ fn main() {
     test_popup();
     test_queries();
     test_highlighting();
+    test_highlight_cache();
+    test_long_lines();
     print("TUI tests passed");
 }
 
@@ -431,4 +434,96 @@ fn test_highlighting() {
     tui::begin_frame(f,50,5,"default");
     tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
+}
+
+fn test_status_config() {
+    var f = tui::Frame {};
+    var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: "rust", .. };
+    var out: u8[>..] = [];
+    assert(tui::status_option(opts,"statusline.left","set","['mode','file-base-name','separator','version-control']",out));
+    assert(tui::status_option(opts,"statusline.separator","set","╎",out));
+    assert(tui::status_option(opts,"statusline.mode.normal","set","NORMAL",out));
+    assert(tui::status_option(opts,"statusline.right","set","file-line-ending,file-type,file-encoding,position-percentage",out));
+    assert(tui::status_option(opts,"statusline.center","set","primary-selection-length",out));
+    assert(!tui::status_option(opts,"statusline.right","set","invalid",out));
+    assert(tui::status_option(opts,"statusline.left","get","",out));
+    assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
+    out.clear();
+    tui::begin_frame(f,90,3,"default");
+    tui::statusline(f,tui::rect(0,0,90,1),"src/lib.rs","normal",false,true,2,4,1,0,opts,6,"猫a");
+    tui::snapshot(f,tui::rect(0,0,90,1),out);
+    assert(starts_with(out," NORMAL  lib.rs ╎main"));
+    assert(find(out,"2 chars") > 30 && ends_with(out," CRLF  rust  UTF-16 50%"));
+    out.clear();
+    tui::statusline(f,tui::rect(0,1,35,1),"src/lib.rs","normal",false,false,2,4,1,0,opts,6,"猫a");
+    tui::snapshot(f,tui::rect(0,1,35,1),out);
+    assert(find(out,"2 chars") < 0 && find(out,"NORMAL") < 0 && ends_with(out," UTF-16 50%"));
+}
+
+fn test_highlight_cache() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,90,25,"default");
+    var marks: tui::Highlight[>..] = [];
+    var out: tui::Highlight[>..] = [];
+    for i in 200 {
+        marks.clear();
+        // Include valid empty entries and differently sized overlapping moves.
+        for j in i%7 { marks.push(tui::Highlight { start: j, end: i+j, style: f.base, .. }); }
+        tui::cache_highlights(f.native_cache,i,"rust",100,200,false,marks);
+        for older in max(0,i-3)..i+1 {
+            out.clear();
+            assert(tui::cached_highlights(f.native_cache,older,"rust",100,200,false,out));
+            assert(out.len == older%7);
+            for span,j in out { assert(span.start == j && span.end == older+j); }
+        }
+        assert(!tui::cached_highlights(f.native_cache,i,"rust",100,200,true,out));
+        assert(!tui::cached_highlights(f.native_cache,i,"go",100,200,false,out));
+        assert(!tui::cached_highlights(f.native_cache,i,"rust",100,201,false,out));
+        assert(!tui::cached_highlights(f.native_cache,i-4,"rust",100,200,false,out));
+    }
+    assert(tui::cached_highlights(f.native_cache,196,"rust",100,200,false,out));
+    tui::cache_highlights(f.native_cache,200,"rust",100,200,false,marks);
+    assert(!tui::cached_highlights(f.native_cache,197,"rust",100,200,false,out));
+    assert(tui::cached_highlights(f.native_cache,196,"rust",100,200,false,out));
+    tui::begin_frame(f,90,25,"base16_default");
+    assert(f.native_cache.spans.len == 0 && f.native_cache.clock == 0);
+}
+
+fn test_long_lines() {
+    var f = tui::Frame {};
+    var text: u8[>..] = [];
+    text.append("\"wide\t界");
+    for _ in 5000 { text.append("=2+"); }
+    let at = text.len;
+    text.append("界!\"\r\nnext\n");
+    let opts = tui::Options { language: "goose", revision: 600, .. };
+    hx::index_lines(text,opts.revision);
+    var view = tui::Viewport {};
+    for offset in [0,-5,0,-3000,0] {
+        let pos = at+offset;
+        let selection: hx::Range[1] = [hx::range(pos,pos)];
+        tui::begin_frame(f,80,8,"default");
+        tui::draw_view(f,f.bounds,view,text,selection,0,"giant.goose","normal",false,true,opts);
+        assert(view.cache.horizontal.byte > 0 && view.cache.end == at+5);
+        assert(view.cache.visual_column == hx::visual_col(text,pos,4));
+        assert(view.cache.raw_column == hx::raw_col(text,pos));
+        assert(tui::source_byte(f,f.cursor.x,f.cursor.y) == pos);
+        assert(tui::cell_at(f,f.cursor.x-1,f.cursor.y).style == tui::themed(f,"string"));
+        assert(f.native_cache.spans.len < 50);
+    }
+    text.clear();
+    text.append("/*\n");
+    for _ in 3000 { text.append("const a = 1;\n"); }
+    text.append("*/\n");
+    for i in 8 {
+        if i == 6 { text[0] = ' '; }
+        let first = hx::line_pos(text,2900-100*i);
+        var cache = tui::LineCache {};
+        let config = tui::Options { language: "goose", revision: 700+i, .. };
+        tui::begin_frame(f,80,8,"default");
+        tui::highlight_document(f,"a.goose",text,first,first+12,cache,config,false);
+        assert(f.lexical_points.len > 0 && f.syntax_spans.len > 0);
+        let comment = tui::get_style(f.theme,"comment.block");
+        assert((f.syntax_spans[0].style == comment) == (i < 6));
+    }
 }

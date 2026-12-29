@@ -7,7 +7,7 @@ import term.ui.cursor_graphics;
 import tui.buffer;
 import tui.backend.termina;
 
-fn invalidate(f: Frame&) { f.force_clear = true; }
+fn invalidate(f: Frame&) { f.force_clear = true; clear_cache(f.native_cache); }
 
 fn animation_timeout(f: const Frame&) -> i64 {
     if f.graphics.next_tick < 0 { return -1; }

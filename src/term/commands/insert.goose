@@ -229,6 +229,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
         } else if cmd == "indent" || cmd == "unindent" {
             hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
                              doc.indent,doc.tab_width,t);
+            if e.mode == Mode.Select { e.mode = Mode.Normal; }
         } else { hx::insert_tab(e.text,e.ranges,1,doc.indent,t); }
         let _ = apply(e,t);
     } else { return false; }

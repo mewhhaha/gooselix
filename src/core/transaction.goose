@@ -66,9 +66,13 @@ fn prepare(t: Transaction&, len: i64) -> bool {
                 offset -= end-prev.end;
                 continue;
             }
-            if prev.start == op.start && prev.end == op.end && prev.b == op.a {
+            // ChangeSet inserts before an adjacent deletion and coalesces
+            // consecutive inserts. Shared gaps are inside the replacement,
+            // so this also affects sticky endpoint mapping.
+            if prev.end == op.start && prev.b == op.a {
+                t.edits[n-1].end = op.end;
                 t.edits[n-1].b = op.b;
-                offset += op.b-op.a;
+                offset += op.b-op.a-(op.end-op.start);
                 continue;
             }
         }

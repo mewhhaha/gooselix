@@ -68,6 +68,10 @@ def registry(root):
         "",
         "fn language(name: const u8[:]) -> Language {",
     ])
+    filters = [
+        "",
+        "fn feature_filters(lang: const u8[:], server: const u8[:]) -> const u8[:], const u8[:] {",
+    ]
     debug = [
         "struct Adapter {",
         '    name: const u8[:] = "", program: const u8[:] = "", args: const u8[:] = "",',
@@ -92,7 +96,13 @@ def registry(root):
                 "        };",
                 "    }",
             ])
-        if not lang.get("language-servers") and not lang.get("language-id"):
+        for entry in lang.get("language-servers", []):
+            if isinstance(entry, dict):
+                only = goose("\0".join(entry.get("only-features", [])))
+                excluded = goose("\0".join(entry.get("except-features", [])))
+                filters.append(f'    if lang == {name} && server == {goose(entry["name"])} '
+                               + "{ " + f"return {only}, {excluded};" + " }")
+        if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent")):
             continue
         servers = [entry["name"] if isinstance(entry, dict) else entry
                    for entry in lang.get("language-servers", [])]
@@ -109,6 +119,7 @@ def registry(root):
             fields.append("spaces: false")
         body.append("    if name == " + name + " { return Language { " + ", ".join(fields) + ", .. }; }")
     body.extend(["    Language { id: name, .. }", "}"])
+    body.extend(filters + ['    return "", "";', "}"])
     debug.extend(["    Adapter {}", "}"])
     write("languages.toml", "lsp/registry.goose", "lsp", "\n".join(body))
     write("languages.toml", "dap/registry.goose", "dap", "\n".join(debug))

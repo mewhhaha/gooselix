@@ -115,7 +115,7 @@ fn paste_text(e: Editor&, text: const u8[:]) {
 fn paste_register(e: Editor&, name: i64, action: Paste) {
     var v = reg::Values {};
     read_register(e,name,v);
-    if v.items.len == 0 { message(e,"Register is empty"); return; }
+    if v.items.len == 0 { message(e,"Register is empty"); exit_select(e); return; }
     paste(e,v,action,count(e));
 }
 
@@ -163,7 +163,8 @@ fn reorder(e: Editor&, cmd: const u8[:]) {
         hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(e.text,e.ranges[index]));
     }
     let primary = if reverse { len-1-e.primary } else { (e.primary+len+delta)%len };
-    if apply(e,t) { e.primary = min(primary,e.ranges.len-1); }
+    e.primary = primary;
+    let _ = apply(e,t);
 }
 
 fn toggle_comments(e: Editor&, cmd: const u8[:]) {
@@ -182,6 +183,7 @@ fn toggle_comments(e: Editor&, cmd: const u8[:]) {
         hx::toggle_line_comments(e.text,e.ranges,leader,t);
     }
     let _ = apply(e,t);
+    exit_select(e);
 }
 
 fn join_selections(e: Editor&, select_space: bool) {
@@ -200,9 +202,14 @@ fn join_selections(e: Editor&, select_space: bool) {
             previous = from;
             let end = hx::line_end(e.text,start);
             var to = hx::skip_space(e.text,start,end);
+            if to == e.text.len { to = start; }
             let token = hx::get_comment_token(e.text,start,tokens);
             if token.len > 0 {
-                if token == current { to = hx::skip_space(e.text,to+token.len,end); }
+                if token == current {
+                    let after = to+token.len;
+                    to = hx::skip_space(e.text,after,end);
+                    if to == e.text.len { to = after; }
+                }
                 else { current = token; }
             }
             if select_space && to < end { t.selection.push(hx::point(from+t.offset)); }
@@ -222,7 +229,7 @@ fn align_selections(e: Editor&) {
     var offset = 0;
     for r in e.ranges {
         let p = hx::visual_coords_at_pos(e.text,r.head,tab);
-        if p.row != hx::line_number(e.text,r.anchor) { fail(e,"align cannot work with multi line selections"); return; }
+        if p.row != hx::line_number(e.text,r.anchor,e.docs[e.doc].revision) { fail(e,"align cannot work with multi line selections"); return; }
         if p.row != prev { index = 0; offset = 0; prev = p.row; }
         if widths.len == index { widths.push(0); }
         widths[index] = max(widths[index],p.col-offset);

@@ -18,11 +18,15 @@ fn request(t: rpc::Transport&, command: const u8[:], arguments: const u8[:],
 }
 
 fn reply(t: rpc::Transport&, incoming: json::Node?, success: bool, result: const u8[:]) -> bool {
+    reply_to(t, rpc::integer(incoming, "seq"), rpc::string(incoming, "command"), success, result)
+}
+
+fn reply_to(t: rpc::Transport&, seq: i64, command: const u8[:], success: bool, result: const u8[:]) -> bool {
     t.seq++;
     var body: u8[>..] = [];
     format(body, "{\"type\":\"response\",\"seq\":", t.seq,
-           ",\"request_seq\":", rpc::integer(incoming, "seq"), ",\"command\":");
-    json::format_string(body, rpc::string(incoming, "command"));
+           ",\"request_seq\":", seq, ",\"command\":");
+    json::format_string(body, command);
     body.append(",\"success\":");
     json::format_bool(body, success);
     if success {

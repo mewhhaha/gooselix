@@ -13,6 +13,7 @@ root struct Client {
     id: i64 = 0,
     name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
     settings: u8[>..] = [],
+    only: u8[>..] = [], excluded: u8[>..] = [],
     capabilities: u8[>..] = [],
     initialized: bool = false,
     uri: u8[>..] = [], previous: u8[>..] = [], version: i64 = -1,
@@ -20,6 +21,8 @@ root struct Client {
     sync_kind: i64 = 1, send_save: bool = true, save_text: bool = false,
     resolve_completion: bool = false,
     resolve_action: bool = false,
+    prepare_rename: bool = false,
+    links: bool = false, resolve_link: bool = false,
     triggers: u8[>..] = [],
     identifier: u8[>..] = [],
     hints: bool = false, colors: bool = false,
@@ -33,6 +36,8 @@ fn reset(client: Client&) {
     client.cwd.clear();
     client.folder.clear();
     client.settings.clear();
+    client.only.clear();
+    client.excluded.clear();
     client.capabilities.clear();
     client.initialized = false;
     client.uri.clear();
@@ -44,6 +49,9 @@ fn reset(client: Client&) {
     client.save_text = false;
     client.resolve_completion = false;
     client.resolve_action = false;
+    client.prepare_rename = false;
+    client.links = false;
+    client.resolve_link = false;
     client.triggers.clear();
     client.identifier.clear();
     client.hints = false;
@@ -86,21 +94,38 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},");
     p.append("\"implementation\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},");
     p.append("\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},");
+    p.append("\"rename\":{\"prepareSupport\":true,\"prepareSupportDefaultBehavior\":1},");
     p.append("\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"source\"]}},");
     p.append("\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},");
     p.append("\"publishDiagnostics\":{\"versionSupport\":true,\"tagSupport\":{\"valueSet\":[1,2]}},");
+    p.append("\"documentLink\":{\"tooltipSupport\":true},");
     p.append("\"diagnostic\":{\"relatedDocumentSupport\":true},\"inlayHint\":{},\"colorProvider\":{}}}}");
     return rpc::request(wire, req::Initialize, p) > 0;
 }
 
 fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd: const u8[:]) -> bool {
-    if plan.program.len == 0 || !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
+    if plan.program.len == 0 { return false; }
+    if plan.environment.len == 0 {
+        if !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
+    } else {
+        // Process arguments remain NUL-separated. Values are passed directly
+        // through env(1), so shell interpolation is never involved.
+        var args: u8[>..] = [];
+        args.append("--\x00");
+        args.append(plan.environment);
+        args.append(plan.program);
+        args.push(0);
+        args.append(plan.arguments);
+        if !rpc::start(wire, "/usr/bin/env", args, cwd) { return false; }
+    }
     reset(client);
     client.id++;
     client.name.append(plan.name);
     client.cwd.append(cwd);
     encode_uri(cwd, client.folder);
     client.settings.append(plan.settings);
+    client.only.append(plan.only);
+    client.excluded.append(plan.excluded);
     wire.timeout_ms = plan.timeout * 1000;
     return initialize(client, wire) && rpc::flush(wire);
 }
@@ -117,15 +142,18 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     let completion .= json::member(caps, "completionProvider");
     client.resolve_completion = rpc::boolean(completion, "resolveProvider");
     client.resolve_action = rpc::boolean(json::member(caps, "codeActionProvider"), "resolveProvider");
+    client.prepare_rename = rpc::boolean(json::member(caps, "renameProvider"), "prepareProvider");
     var trigger .= rpc::first(json::member(completion, "triggerCharacters"));
     while trigger {
         client.triggers.append(rpc::text(trigger));
         client.triggers.push(0);
         trigger .= trigger.next;
     }
-    client.hints = rpc::enabled(caps, "inlayHintProvider");
-    client.colors = rpc::enabled(caps, "colorProvider");
-    client.diagnostic = rpc::enabled(caps, "diagnosticProvider");
+    client.links = has_feature(client, "document-links") && rpc::enabled(caps, "documentLinkProvider");
+    client.resolve_link = rpc::boolean(json::member(caps, "documentLinkProvider"), "resolveProvider");
+    client.hints = has_feature(client, "inlay-hints") && rpc::enabled(caps, "inlayHintProvider");
+    client.colors = has_feature(client, "document-colors") && rpc::enabled(caps, "colorProvider");
+    client.diagnostic = has_feature(client, "pull-diagnostics") && rpc::enabled(caps, "diagnosticProvider");
     client.identifier.append(rpc::string(json::member(caps, "diagnosticProvider"), "identifier"));
     client.initialized = true;
     if !rpc::notification(wire, notify::Initialized, "{}") { return false; }
@@ -137,8 +165,41 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     true
 }
 
+fn feature(method: const u8[:]) -> const u8[:] {
+    if method == req::Formatting || method == req::RangeFormatting { return "format"; }
+    if method == req::GotoDefinition { return "goto-definition"; }
+    if method == req::GotoDeclaration { return "goto-declaration"; }
+    if method == req::GotoTypeDefinition { return "goto-type-definition"; }
+    if method == req::GotoImplementation { return "goto-implementation"; }
+    if method == req::References { return "goto-reference"; }
+    if method == req::DocumentHighlightRequest { return "document-highlight"; }
+    if method == req::HoverRequest { return "hover"; }
+    if method == req::SignatureHelpRequest { return "signature-help"; }
+    if method == req::Completion { return "completion"; }
+    if method == req::DocumentSymbolRequest { return "document-symbols"; }
+    if method == req::WorkspaceSymbolRequest { return "workspace-symbols"; }
+    if method == req::CodeActionRequest { return "code-action"; }
+    if method == req::Rename || method == req::PrepareRenameRequest { return "rename-symbol"; }
+    if method == req::ExecuteCommand { return "workspace-command"; }
+    if method == req::CallHierarchyPrepare { return "call-hierarchy"; }
+    if method == req::DocumentLinkRequest { return "document-links"; }
+    if method == req::InlayHintRequest { return "inlay-hints"; }
+    if method == req::DocumentDiagnosticRequest { return "pull-diagnostics"; }
+    if method == req::DocumentColor { return "document-colors"; }
+    if method == notify::PublishDiagnostics { return "diagnostics"; }
+    ""
+}
+
+fn has_feature(client: const Client&, feature: const u8[:]) -> bool {
+    if feature.len == 0 { return true; }
+    for name in split(client.excluded, '\x00') { if name == feature { return false; } }
+    if client.only.len == 0 { return true; }
+    for name in split(client.only, '\x00') { if name == feature { return true; } }
+    false
+}
+
 fn supports(client: const Client&, method: const u8[:]) -> bool {
-    if !client.initialized { return false; }
+    if !client.initialized || !has_feature(client, feature(method)) { return false; }
     var key: const u8[:] = "";
     if method == req::Formatting { key = "documentFormattingProvider"; }
     else if method == req::RangeFormatting { key = "documentRangeFormattingProvider"; }
@@ -155,11 +216,13 @@ fn supports(client: const Client&, method: const u8[:]) -> bool {
     else if method == req::WorkspaceSymbolRequest { key = "workspaceSymbolProvider"; }
     else if method == req::CodeActionRequest { key = "codeActionProvider"; }
     else if method == req::Rename { key = "renameProvider"; }
+    else if method == req::PrepareRenameRequest { return client.prepare_rename; }
     else if method == req::ExecuteCommand { key = "executeCommandProvider"; }
     else if method == req::CallHierarchyPrepare { key = "callHierarchyProvider"; }
     else if method == req::DocumentLinkRequest { key = "documentLinkProvider"; }
     else if method == req::InlayHintRequest { return client.hints; }
     else if method == req::DocumentDiagnosticRequest { return client.diagnostic; }
+    else if method == req::DocumentColor { return client.colors; }
     else { return true; }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];

@@ -201,7 +201,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
     }
     e.saved_doc = e.doc;
     clear_status(e);
-    let lines = hx::line_count(e.text)-(if ends_with(e.text,"\n") { 1 } else { 0 });
+    let lines = hx::line_count(e.text,e.docs[e.doc].revision)-(if ends_with(e.text,"\n") { 1 } else { 0 });
     format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",data.len,"B");
     return true;
 }

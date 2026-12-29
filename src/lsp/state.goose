@@ -18,6 +18,24 @@ root struct Buffer {
 }
 
 var buffer = Buffer {};
+
+struct RenameTarget {
+    provider: i64 = 0, version: i64 = -1,
+    cursor: i64 = -1, start: i64 = -1, end: i64 = -1,
+    pending: bool = false,
+}
+var rename_target = RenameTarget {};
+
+fn focused(cursor: i64, start: i64, end: i64) -> bool {
+    rename_target.version == buffer.version && rename_target.cursor == cursor &&
+    rename_target.start == start && rename_target.end == end
+}
+
+fn focus(cursor: i64, start: i64, end: i64) {
+    if rename_target.pending && !focused(cursor, start, end) {
+        rename_target = RenameTarget {};
+    }
+}
 var trusted = false;
 var trust_changed = false;
 

@@ -110,6 +110,9 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd == "repeat_last_motion" { repeat_motion(e); return; }
     if cmd == "increment" || cmd == "decrement" { increment(e,if cmd == "increment" { 1 } else { -1 }); return; }
     if cmd == "suspend" { e.suspended = true; return; }
+    if cmd == "rename_symbol" { request(e,"prepare_rename",""); return; }
+    if cmd == "dap_edit_condition" { request(e,"prepare_condition",""); return; }
+    if cmd == "dap_edit_log" { request(e,"prepare_log",""); return; }
     if picker_command(e,cmd) || start_prompt(e,cmd) { return; }
     if syntax_command(e,cmd) {
         if cmd != "match_brackets" && cmd != "smart_tab" { remember(e,cmd,-1); }

@@ -5,6 +5,7 @@ import os;
 import core.chars;
 import core.history;
 import core.syntax;
+import core.line_ending;
 import core.selection;
 import core.transaction;
 import view.editor;
@@ -67,6 +68,7 @@ fn set_buffer_language(e: Editor&, name: const u8[:]) {
     set_language(e.docs[e.doc],id);
     refresh_pairs(e);
     changed(e);
+    hx::index_lines(e.text,e.docs[e.doc].revision);
 }
 
 fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {

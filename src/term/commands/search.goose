@@ -9,7 +9,6 @@ import view.register;
 
 fn save_pattern(e: Editor&, pattern: const u8[:]) {
     let name = selected_register(e,'/');
-    if pattern.len == 0 { return; }
     if reg::prepend(e.registers,name,pattern) { e.registers.last_search = name; }
     else { fail(e,"Register does not support writing"); }
 }
@@ -36,14 +35,14 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if searching {
         matched = hx::search(e.text,e.ranges,e.primary,pattern,
                        if kind == "search" { count(e) } else { -count(e) },
-                       e.mode == Mode.Select,e.config.wrap_search,smart,err);
+                       e.mode == Mode.Select,e.config.wrap_search,smart,err,eol(e.docs[e.doc]));
     } else if kind == "select_regex" {
-        matched = hx::select_on_matches(e.text,e.ranges,e.primary,pattern,smart,err);
+        matched = hx::select_on_matches(e.text,e.ranges,e.primary,pattern,smart,err,eol(e.docs[e.doc]));
     } else if kind == "split_selection" {
-        matched = hx::split_on_matches(e.text,e.ranges,e.primary,pattern,smart,err);
+        matched = hx::split_on_matches(e.text,e.ranges,e.primary,pattern,smart,err,eol(e.docs[e.doc]));
     } else {
         matched = hx::keep_or_remove_matches(e.text,e.ranges,e.primary,pattern,
-                                            kind == "remove_selections",smart,err);
+                                            kind == "remove_selections",smart,err,eol(e.docs[e.doc]));
     }
     if commit {
         if err.len == 0 { save_pattern(e,pattern); }
@@ -61,6 +60,13 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
         var pattern: u8[>..] = [];
         hx::search_selection_pattern(e.text,e.ranges,ends_with(cmd,"boundaries"),pattern);
         save_pattern(e,pattern);
+        if !e.error {
+            var msg: u8[>..] = [];
+            msg.append("register '");
+            push_utf8(msg,selected_register(e,'/'));
+            format(msg,"' set to '",pattern,"'");
+            message(e,msg);
+        }
         return true;
     }
     if cmd != "search_next" && cmd != "search_prev" && cmd != "extend_search_next" &&
@@ -80,7 +86,7 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
         var err: u8[>..] = [];
         let delta = if ends_with(cmd,"next") { count(e) } else { -count(e) };
         if !hx::search(e.text,e.ranges,e.primary,query,delta,starts_with(cmd,"extend"),
-                       e.config.wrap_search,e.config.smart_case,err) {
+                       e.config.wrap_search,e.config.smart_case,err,eol(e.docs[e.doc])) {
             if err.len > 0 { fail(e,err); }
             else { message(e,"No matches found"); }
         }

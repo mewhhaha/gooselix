@@ -7,6 +7,7 @@ import core.selection;
 import core.graphemes;
 import core.position;
 import core.line_ending;
+import core.line_index;
 import core.history;
 import core.transaction;
 import core.syntax;
@@ -15,6 +16,7 @@ import core.auto_pairs;
 import term.settings;
 import view.document;
 import view.graphics;
+import view.jump;
 import view.register;
 import view.tree;
 import stdx.path;
@@ -31,8 +33,6 @@ struct Choice {
 }
 
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
-
-struct Jump { view: i64, doc: i64, selection: hx::State }
 
 root struct Editor {
     config: Config&,
@@ -54,8 +54,7 @@ root struct Editor {
     root: u8[>..] = [],
     dirs: u8[>..] = [],
     pairs: hx::Pair[>..] = [],
-    jumps: Jump[>..] = [],
-    jump_pos: i64 = 0,
+    jumps: JumpList[>..] = [],
     status: u8[>..] = [],
     error: bool = false,
     quit: bool = false,
@@ -247,6 +246,7 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     e.tree.focus = view;
     e.tree.nodes[view].doc = doc;
     e.doc = doc;
+    hx::index_lines(e.text,e.docs[doc].revision);
     e.serial += 1;
     e.docs[doc].last_access = e.serial;
     var index = state_index(e,view,doc);
@@ -276,7 +276,14 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0) {
     if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
     save_view(e);
     var view = e.tree.focus;
-    if split != 0 || view == 0 { view = tui::split(e.tree,doc,split == 1); }
+    if split != 0 || view == 0 {
+        view = tui::split(e.tree,doc,split == 1);
+        if e.jumps.len <= view { e.jumps.resize(view+1,JumpList {}); }
+        let list .= e.jumps[view];
+        clear_jumps(list);
+        let _ = remember(list,view,doc,[hx::point(0)],0);
+        list.current = 0;
+    }
     activate(e,view,doc);
 }
 
@@ -287,6 +294,8 @@ fn focus(e: Editor&, view: i64) {
 }
 
 fn release(e: Editor&) {
+    hx::invalidate_lines();
+    for &list in e.jumps { clear_jumps(list); }
     for &d in e.docs { release_text(d); }
     for &s in e.views { release_state(s); }
     reg::clear(e.registers,-1);
@@ -301,58 +310,58 @@ fn changed(e: Editor&) {
     e.follow = true;
 }
 
-// Update secondary views and jump selections with the same endpoint
-// affinities as the focused selection.
-fn map_views(e: Editor&, t: const hx::Transaction&) {
-    for &s in e.views {
-        if s.doc != e.doc || s.view <= 0 || s.view == e.tree.focus { continue; }
-        hx::map_ranges(e.text,t,stored_ranges(s));
-    }
-    for j in e.jumps {
-        if j.doc != e.doc { continue; }
-        let state = j.selection;
-        hx::map_ranges(e.text,t,e.history.ranges[state.start..state.start+state.count]);
-    }
-}
-
 fn apply(e: Editor&, t: hx::Transaction&) -> bool {
+    if t.edits.len == 0 && t.selection.len == 0 { return true; }
     if !hx::prepare(t,e.text.len) {
         fail(e,"Overlapping or invalid edits");
         return false;
     }
+    let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
-        map_views(e,t);
+        map_views(e.views,e.jumps,e.tree.focus,e.doc,e.text,t,true);
         changed(e);
     }
     hx::apply_changes(e.text,e.ranges,e.primary,t);
+    if t.edits.len > 0 {
+        hx::update_lines(e.text,t,before,e.docs[e.doc].revision);
+        map_views(e.views,e.jumps,e.tree.focus,e.doc,e.text,t,false);
+    }
     return true;
 }
 
 fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false) {
-    if !hx::travel(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
+    let moved = hx::travel_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
+        src,t,before => map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
+    };
+    if !moved {
         message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
         return;
     }
     changed(e);
+    hx::index_lines(e.text,e.docs[e.doc].revision);
 }
 
 fn push_jump(e: Editor&) {
     checkpoint(e);
-    if e.jump_pos < e.jumps.len { e.jumps.pop_n(e.jumps.len-e.jump_pos); }
-    let pos = hx::snapshot(e.history,e.ranges,e.primary);
-    e.jumps.push(Jump { view:e.tree.focus, doc:e.doc, selection:pos });
-    e.jump_pos = e.jumps.len;
+    let view = e.tree.focus;
+    let _ = remember(e.jumps[view],view,e.doc,e.ranges,e.primary);
+}
+
+fn jump_to(e: Editor&, state: ViewState) {
+    if !e.docs[state.doc].active { return; }
+    if state.doc != e.doc { switch(e,state.doc); }
+    e.ranges.clear();
+    e.ranges.append(stored_ranges(state));
+    e.primary = state.primary;
+    normalize(e);
+    e.follow = true;
 }
 
 fn jump(e: Editor&, delta: i64) {
-    if e.jumps.len == 0 { return; }
-    if e.jump_pos == e.jumps.len && delta < 0 { push_jump(e); e.jump_pos -= 1; }
-    let target = clamp(e.jump_pos+delta,0,e.jumps.len-1);
-    let j = e.jumps[target];
-    if !e.docs[j.doc].active { return; }
-    if j.doc != e.doc { switch(e,j.doc); }
-    hx::restore(e.history,j.selection,e.ranges,e.primary);
-    normalize(e);
-    e.jump_pos = target;
+    let view = e.tree.focus;
+    let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
+    if index < 0 { return; }
+    let state = e.jumps[view].entries[index];
+    jump_to(e,state);
 }

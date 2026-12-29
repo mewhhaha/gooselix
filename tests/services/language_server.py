@@ -36,7 +36,7 @@ def server():
         "documentSymbolProvider": True,
         "workspaceSymbolProvider": True,
         "referencesProvider": True,
-        "renameProvider": True,
+        "renameProvider": {"prepareProvider": True},
         "codeActionProvider": {"resolveProvider": True},
         "documentFormattingProvider": True,
         "documentRangeFormattingProvider": True,
@@ -114,6 +114,9 @@ def server():
         elif method == "textDocument/references":
             assert p["context"]["includeDeclaration"]
             reply = [{"uri": source, "range": span()}, {"uri": source, "range": span(1, 0, 2)}]
+        elif method == "textDocument/prepareRename":
+            assert p["position"] == span()["start"]
+            reply = {"range": span(), "placeholder": "original"}
         elif method == "textDocument/rename":
             assert p["newName"] == "print"
             reply = {"changes": {source: [{"range": span(), "newText": p["newName"]}],

@@ -25,6 +25,7 @@ struct ViewContext {
     primary: i64,
     insert: bool,
     paint: Paint,
+    preview: bool = false,
 }
 
 fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
@@ -36,7 +37,7 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
         set_style(f, line, get_style(f.theme, key));
     }
     for bp in f.breakpoints {
-        if bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
+        if !v.preview && bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
     }
     if opts.cursorcolumn && v.focused {
         let x = line.x + v.current_col - v.left;
@@ -125,8 +126,8 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         decorate_line(f, v, opts, row, y, selected);
         var col = row.prefix;
         var p = row.start;
-        var leading = row.part == 0;
-        var hint = first_inlay(f.inlays, p);
+        var leading = row.part == 0 && row.leading;
+        var hint = if v.preview { f.inlays.len } else { first_inlay(f.inlays, p) };
         while p < row.end && col < v.left + v.body.width {
             while hint < f.inlays.len && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
@@ -149,7 +150,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 let base = cell_at(f, max(v.body.x, x), y).style;
                 var style = base;
                 if f.syntax_spans.len != 0 { style = patch(style, overlay_at(syntax_cursor, f.syntax_spans, p)); }
-                if f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
+                if !v.preview && f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
                 if v.focused {
                     let original = style;
                     style = patch(style, selection_at(text, ranges, v.primary, selection, p,

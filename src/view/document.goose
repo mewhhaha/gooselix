@@ -35,7 +35,7 @@ struct Document {
     readonly: bool = false,
     crlf: bool = false,
     tab_width: i64 = 4,
-    indent: i64 = 4,
+    indent: i64 = 0, // DEFAULT_INDENT in Helix is a tab until detection or configuration.
     language: i64 = -1,
     last_disk: path::Metadata = path::Metadata {},
     branch: hx::Branch = hx::Branch {},

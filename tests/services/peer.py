@@ -4,8 +4,9 @@ import sys
 import time
 
 
-def read():
-    stream = sys.stdin.buffer
+def read(stream=None):
+    if stream is None:
+        stream = sys.stdin.buffer
     headers = {}
     while True:
         line = stream.readline()
@@ -18,10 +19,11 @@ def read():
     return json.loads(stream.read(int(headers[b"content-length"])))
 
 
-def write(value, fragment=False):
+def write(value, fragment=False, stream=None):
     data = json.dumps(value, ensure_ascii=False).encode()
     message = b"Content-Length: %d\r\n\r\n" % len(data) + data
-    stream = sys.stdout.buffer
+    if stream is None:
+        stream = sys.stdout.buffer
     if fragment:
         stream.write(message[:11])
         stream.flush()

@@ -41,7 +41,8 @@ fn handle_request(e: Editor&) {
         if configure(e,false) { message(e,"Configuration reloaded"); }
     } else if starts_with(cmd,"workspace-") { workspace_command(e,cmd); }
     else if starts_with(cmd,"tree-sitter-") { inspect_syntax(e,cmd); }
-    else if (starts_with(cmd,"dap_") || starts_with(cmd,"debug-")) && !e.server_trust {
+    else if (starts_with(cmd,"dap_") || starts_with(cmd,"debug-") || cmd == "prepare_condition" ||
+               cmd == "prepare_log") && !e.server_trust {
         fail(e,"Debug adapters are disabled in this workspace");
     } else if !invoke_service(e,cmd,arg) {
         if cmd == "goto_next_tabstop" || cmd == "goto_prev_tabstop" { message(e,"No active snippet"); }

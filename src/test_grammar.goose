@@ -15,6 +15,9 @@ fn main() {
     assert(plan.grammars.len == 303 && plan.grammars[0].local == "~/src/tree-sitter-rust");
     assert(!grammar::configure(plan,"[[grammar]]\nname='../bad'\nsource={path='src'}"));
     assert(!grammar::configure(plan,"[[grammar]]\nname='bad'\nsource={git='g',rev='abc',subpath='../bad'}"));
+    assert(!grammar::configure(plan,"[[grammar]]\nname='one'\nname='two'\nsource={path='src'}"));
+    assert(!grammar::configure(plan,"[[grammar]]\nname='two'\nsource={path='src',git='g',rev='abc'}"));
+    assert(!grammar::configure(plan,"[[grammar]]\nname='two'\n[grammar.source]\ngit='g'\nrev='abc'\nrev='def'"));
     print("Grammar configuration tests passed");
     if arg_count() > 1 {
         var action: u8[>..] = [];

@@ -6,20 +6,24 @@ import dap.stack;
 namespace msg = dap_types;
 
 fn dispatch_event(name: const u8[:], body: json::Node?) {
-    if name == msg::Initialized { configure_breakpoints(); }
-    else if name == msg::Stopped {
+    if session().stage == Stage.Ending { return; }
+    if name == msg::Initialized {
+        active_adapter = current_adapter;
+        configure_breakpoints();
+    } else if name == msg::Stopped {
+        active_adapter = current_adapter;
         var reason: u8[>..] = [];
         format(reason, "Stopped: ", rpc::string(body, "reason"));
         let desc = rpc::string(body, "description");
         if desc.len > 0 { format(reason, " (", desc, ")"); }
         svc::status(reason);
-        begin_stop(rpc::integer(body, "threadId", -1));
+        begin_stop(rpc::integer(body, "threadId", -1), rpc::boolean(body, "allThreadsStopped"));
     } else if name == msg::Continued {
-        if rpc::boolean(body, "allThreadsContinued", true) || rpc::integer(body, "threadId") == session.thread {
+        if rpc::boolean(body, "allThreadsContinued", true) || rpc::integer(body, "threadId") == session().thread {
             resume();
         }
     } else if name == msg::Thread {
-        if stopped() && rpc::string(body, "reason") == "exited" && rpc::integer(body, "threadId") == session.thread {
+        if stopped() && rpc::string(body, "reason") == "exited" && rpc::integer(body, "threadId") == session().thread {
             clear_stack();
             threads(false);
         }
@@ -33,25 +37,25 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
         let phase = if name == msg::ProgressStart { "begin" } else if name == msg::ProgressEnd { "end" } else { "report" };
         var line: u8[>..] = [];
-        rpc::update_progress(session.progress, rpc::string(body, "progressId"), phase, body, line, true);
+        rpc::update_progress(session().progress, rpc::string(body, "progressId"), phase, body, line, true);
         svc::status(line);
     } else if name == msg::Capabilities {
         capabilities(json::member(body, "capabilities"));
-    } else if name == msg::Breakpoint {
+    } else if name == msg::Breakpoint && active() {
         breakpoint_event(body);
     } else if name == msg::Exited {
         var message: u8[>..] = [];
         format(message, "Program exited with code ", rpc::integer(body, "exitCode"));
         svc::status(message);
     } else if name == msg::Terminated {
-        session.stage = Stage.Ending;
+        session().stage = Stage.Ending;
         invalidate();
-        let _ = request(wire, msg::Disconnect, "");
+        let _ = request(wire(), msg::Disconnect, "");
     }
 }
 
 fn current(meta: rpc::Request) -> bool {
-    meta.id != 0 && (meta.generation == 0 || meta.generation == session.generation ||
+    meta.id != 0 && (meta.generation == 0 || meta.generation == session().generation ||
                       meta.method == msg::SetBreakpoints)
 }
 
@@ -63,14 +67,16 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null); }
     else if meta.method == msg::Initialize || meta.method == msg::Launch || meta.method == msg::Attach ||
             meta.method == msg::Disconnect || meta.method == msg::Terminate {
+        answer_parent(false, message);
         reset();
-    } else if session.stage == Stage.Resuming { session.stage = Stage.Paused; }
+    } else if session().stage == Stage.Resuming { session().stage = Stage.Paused; }
 }
 
 fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     if !current(meta) { return; }
     let method = meta.method;
     if method == msg::Initialize { initialized(body); }
+    else if method == msg::Launch || method == msg::Attach { answer_parent(true, ""); }
     else if method == msg::SetBreakpoints { receive_breakpoints(meta, body); }
     else if method == msg::Threads { receive_threads(body, meta.context); }
     else if method == msg::StackTrace { receive_stack(body); }
@@ -81,7 +87,7 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
             method == msg::Next || method == msg::Restart {
         resume();
     } else if method == msg::Terminate {
-        let _ = request(wire, msg::Disconnect, "");
+        let _ = request(wire(), msg::Disconnect, "");
     } else if method == msg::Disconnect {
         svc::status("Debug session ended");
         reset();
@@ -95,39 +101,54 @@ fn dispatch(bytes: const u8[:]) {
     if err.len > 0 { svc::status("Invalid debug adapter message", event::Severity.Warning); return; }
     let kind = rpc::string(root, "type");
     if kind == "response" {
-        let meta = rpc::take_request(wire, rpc::integer(root, "request_seq"));
+        let meta = rpc::take_request(wire(), rpc::integer(root, "request_seq"));
         if rpc::boolean(root, "success") { dispatch_response(meta, json::member(root, "body")); }
         else { dispatch_error(meta, rpc::string(root, "message")); }
     } else if kind == "event" {
         dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     } else if kind == "request" {
-        // We advertise no runInTerminal support. Never execute arbitrary
-        // reverse-request arguments received over a debugging socket.
-        let _ = reply(wire, root, false, "Unsupported client request");
+        if rpc::string(root, "command") == msg::StartDebugging { start_child(root); }
+        else {
+            // No runInTerminal support without an explicit user terminal.
+            let _ = reply(wire(), root, false, "Unsupported client request");
+        }
     }
 }
 
 fn poll() {
-    if !running() { return; }
-    if session.launcher > 0 {
-        var log: u8[>..] = [];
-        let _ = proc::receive(session.launcher, log);
+    for slot, i in adapters {
+        if slot.state.stage == Stage.Offline { continue; }
+        bind_adapter(i);
+        poll_adapter();
     }
-    if session.stage == Stage.Connecting { try_connect(); return; }
-    let expired = rpc::expire(wire, rpc::now(), false);
+    bind_adapter(active_adapter);
+}
+
+fn poll_adapter() {
+    if !running() { return; }
+    if session().launcher > 0 {
+        var log: u8[>..] = [];
+        if proc::receive(session().launcher, log) < 0 && session().stage == Stage.Connecting {
+            svc::status("Debug adapter exited before accepting a connection", event::Severity.Error);
+            reset();
+            return;
+        }
+    }
+    if session().stage == Stage.Connecting { try_connect(); return; }
+    let expired = rpc::expire(wire(), rpc::now(), false);
     if expired.id > 0 {
         dispatch_error(expired, "request timed out");
         if !running() { return; }
     }
-    let _ = rpc::flush(wire);
+    let _ = rpc::flush(wire());
     var body: u8[>..] = [];
     for _ in 32 {
-        if !running() || svc::busy() || !rpc::receive(wire, body) { break; }
+        if !running() || svc::busy() || !rpc::receive(wire(), body) { break; }
         dispatch(body);
     }
     if !running() { return; }
-    if wire.failed || wire.eof {
-        svc::status(if session.stage == Stage.Ending { "Debug session ended" } else { "Debug adapter disconnected" });
+    if wire().failed || wire().eof {
+        svc::status(if session().stage == Stage.Ending { "Debug session ended" } else { "Debug adapter disconnected" });
         reset();
-    } else if rpc::queued(wire) { let _ = rpc::flush(wire); }
+    } else if rpc::queued(wire()) { let _ = rpc::flush(wire()); }
 }

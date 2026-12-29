@@ -71,6 +71,7 @@ fn selected(plan: const Plan&, name: const u8[:], filter: const u8[:]) -> bool {
 
 fn insert(plan: Plan&, source: const Source&) -> bool {
     if !identifier(source.name) { return false; }
+    if source.local.len > 0 && (source.remote.len != 0 || source.rev.len != 0 || source.subpath.len != 0) { return false; }
     if source.local.len == 0 {
         if source.remote.len == 0 || source.rev.len == 0 || source.remote[0] == '-' ||
            source.rev[0] == '-' || starts_with(source.subpath,"/") { return false; }
@@ -111,7 +112,7 @@ fn configure(plan: Plan&, text: const u8[:]) -> bool {
         if !in_grammar { continue; }
         if r.section == "grammar" && r.key == "name" {
             value.clear();
-            if !toml::decode(raw,value) || !identifier(value) { return false; }
+            if entry.name.len > 0 || !toml::decode(raw,value) || !identifier(value) { return false; }
             entry.name.append(value);
             continue;
         }
@@ -123,10 +124,10 @@ fn configure(plan: Plan&, text: const u8[:]) -> bool {
             value.clear();
             if !toml::decode(field,value) { return false; }
             for b in value { if b == 0 { return false; } }
-            if key == "git" && value.len <= entry.remote.cap { entry.remote.append(value); }
-            else if key == "rev" && value.len <= entry.rev.cap { entry.rev.append(value); }
-            else if key == "subpath" && value.len <= entry.subpath.cap { entry.subpath.append(value); }
-            else if key == "path" && value.len <= entry.local.cap { entry.local.append(value); }
+            if key == "git" && entry.remote.len == 0 && value.len <= entry.remote.cap { entry.remote.append(value); }
+            else if key == "rev" && entry.rev.len == 0 && value.len <= entry.rev.cap { entry.rev.append(value); }
+            else if key == "subpath" && entry.subpath.len == 0 && value.len <= entry.subpath.cap { entry.subpath.append(value); }
+            else if key == "path" && entry.local.len == 0 && value.len <= entry.local.cap { entry.local.append(value); }
             else { return false; }
         }
     }

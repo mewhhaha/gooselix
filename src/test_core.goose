@@ -4,6 +4,7 @@ import core.increment.date_time;
 import core.increment;
 import core.increment.integer;
 import core.object;
+import core.syntax.textobject_cache;
 import core.structure;
 import std;
 import core.search.matcher;
@@ -33,6 +34,7 @@ fn main() {
     date_tests();
     increment_tests();
     syntax_tests();
+    capture_cache_tests();
     var symbols: hx::Symbol[>..] = [];
     hx::syntax_symbols("fn foo(x: usize) -> usize { x }\n",symbols);
     assert(symbols.len == 1 && symbols[0].name_start == 3);
@@ -256,6 +258,35 @@ fn check_match(input: const u8[:], pat: const u8[:], expected: const u8[:]) {
 }
 
 fn pattern_tests() {
+    check_match("a β","\\p{Scx=Greek}+","β");
+    check_match("ー カ","\\p{Script_Extensions=Hira}","ー");
+    check_match("1β","\\p{sc!=Greek}","1");
+    check_match("🦑xy","\\p{Age=1.1}+","xy");
+    check_match("a🏻","\\p{emoji_modifier}","🏻");
+    check_match("🐧sí","\\p{XID_Start}\\p{XID_Continue}*","sí");
+    check_match("ab🦑","\\p{Emoji_Presentation}","🦑");
+    check_match("á","\\p{gcb=extend}","́");
+    check_match("ΣΒς","(?i)[ς]+","Σ");
+    check_match("kKKSſs","(?i)[ks]+","kKKSſs");
+    check_match("aaa","a{ 1, 2 }","aa");
+    check_match("aab","a++b","aab");
+    check_match("aaabb","(?i)(.*?)+","");
+    check_match("abc","[a~~]","a");
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    assert(hxre::compile(p,"((a?)*)",false,false,err));
+    let empty = hxre::find_match(p,m,"b",0,1,true);
+    hxre::capture_slots(m,empty.trail,p.groups.len);
+    assert(empty.start == 0 && empty.end == 0 && m.slots[4] == 0 && m.slots[5] == 0);
+    assert(hxre::compile(p,"(.*?)+$+?c*",false,false,err));
+    let repeated = hxre::find_match(p,m,"abc",0,3,true);
+    hxre::capture_slots(m,repeated.trail,p.groups.len);
+    assert(repeated.end == 3 && m.slots[2] == 0 && m.slots[3] == 3);
+    for invalid in ["(?-u:.)","(?-u:[é])","(?-u:\\D)","(?-u:\\xFF)","\\p{^Greek}"] {
+        err.clear();
+        assert(!hxre::compile(p,invalid,false,false,err) && err.len > 0);
+    }
     check_match("abcabcabc","abc","abc");
     check_match("abcabcabc","(ab+c)+?","abc");
     check_match("abcabcabc","(ab+c)+","abcabcabc");
@@ -307,6 +338,13 @@ fn search_tests() {
     assert(err.len == 0);
     assert(!hx::select_on_matches(text,ranges,primary,"[z-a]",true,err));
     assert(err.len > 0 && ranges.len == 4);
+    let mixed = "a\nb\r\n";
+    err.clear();
+    ranges.clear();
+    ranges.push(hx::range(0,mixed.len));
+    assert(!hx::select_on_matches(mixed,ranges,primary,"b$",false,err,"\n"));
+    assert(hx::select_on_matches(mixed,ranges,primary,"b$",false,err,"\r\n"));
+    assert(ranges.len == 1 && ranges[0] == hx::range(2,3));
     let watch = "aa ⌚aa \r\n aa";
     assert(hx::find_nth_char(watch,'a',7,1) == 7);
     assert(hx::find_nth_char(watch,'a',7,2) == 12);
@@ -612,4 +650,44 @@ fn upstream_vectors() {
     }
     assert(failed == 0);
     print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
+}
+
+fn capture_cache_tests() {
+    // helix-core/src/syntax/textobject_cache.rs. Equal lengths are
+    // resolved by the original pattern order, including grouped gaps.
+    var hits: hx::Range[>..] = [
+        hx::range(0,200),hx::range(20,80),hx::range(30,40),hx::range(25,35),
+        hx::range(30,40),hx::range(90,110),hx::range(110,110),
+    ];
+    var idx: hx::CaptureRange[>..] = [];
+    hx::index_capture_ranges(hits,false,idx);
+    for p in 0..221 {
+        var want = hx::point(-1);
+        for h in hits {
+            if hx::contains_pos(h,p) && (want.anchor < 0 || h.head-h.anchor < want.head-want.anchor) {
+                want = h;
+            }
+        }
+        assert(hx::capture_for_pos(idx,p,1) == want);
+    }
+    hits.clear();
+    idx.clear();
+    for i in 10000 { hits.push(hx::range(i*10,i*10+5)); }
+    hx::index_capture_ranges(hits,false,idx);
+    assert(hx::capture_for_pos(idx,99993,1) == hx::range(99990,99995));
+    assert(hx::capture_for_pos(idx,99995,1).head < 0);
+    assert(hx::capture_for_pos(idx,100000,1).head < 0);
+    hx::prepare_object_cache("",-1);
+    for i in 6 {
+        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
+        let _ = hx::record_object(key,hits,4);
+    }
+    assert(hx::object_entries.len == 4 && hx::object_ranges.len == 40000);
+    for i in 6 {
+        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
+        let value,found = hx::cached_object(key,123);
+        assert(found == (i >= 2));
+        if found { assert(value == hx::range(120,125)); }
+    }
+    hx::prepare_object_cache("",-1);
 }

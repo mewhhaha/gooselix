@@ -99,7 +99,7 @@ fn rendering() {
     for _ in 2 {
         tui::begin_frame(f,50,5,"default");
         tui::highlight_document(f,"example.py",text,0,text.len,cache,opts);
-        assert(f.native_cache.revision == opts.revision && f.native_cache.first == 0);
+        assert(f.native_cache.entries[0].revision == opts.revision && f.native_cache.entries[0].first == 0);
         var function = false;
         for span in f.syntax_spans {
             if span.start == 4 && span.end == 11 {
@@ -110,7 +110,7 @@ fn rendering() {
         assert(function);
     }
     tui::begin_frame(f,50,5,"base16_default");
-    assert(f.native_cache.revision < 0);
+    assert(f.native_cache.entries[0].revision < 0);
 }
 
 fn additional_languages() {
@@ -148,8 +148,27 @@ fn main() {
     fixture("html","<script>function add(x, y) { return x + y; }</script>","document",js,"add","x");
     fixture("python",python,"module",python,"test_sum","a");
     incremental();
+    long_function();
     rendering();
     if arg_count() > 2 { additional_languages(); }
     ts::shutdown();
     print("Tree-sitter integration tests passed");
+}
+
+fn long_function() {
+    var text: u8[>..] = [];
+    text.append("def compute(long_name):\n");
+    for _ in 3000 { text.append("    pass\n"); }
+    let first = text.len;
+    for i in 5 {
+        var marks: ts::Mark[>..] = [];
+        text.pop_n(text.len-first);
+        if i == 2 { text.append("other = long_name\n"); }
+        else { format(text,"    return long_name + ",i,"\n"); }
+        if i == 4 { text[12] = 'x'; }
+        assert(ts::highlights("python",text,first,text.len,111+i,0,marks));
+        let expected = if i == 2 || i == 4 { 0 } else { 1 };
+        assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
+        assert(ts::prefix_revision == 111+i && ts::prefix_source.len > 0);
+    }
 }

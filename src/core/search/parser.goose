@@ -36,19 +36,19 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
         let id = if c == 'w' || c == 'W' { WORD } else if c == 'd' || c == 'D' { DIGIT } else { SPACE };
         var m = property(id);
         m.invert = c >= 'A' && c <= 'Z';
+        if m.invert && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
         return m;
     }
     if c == 'p' || c == 'P' {
         if (flags & ASCII) != 0 { fail(p,"Unicode class in ASCII mode"); }
         let braced = eat(p, src, '{');
-        let inverse = braced && eat(p, src, '^');
         let start = p.at;
         if braced {
             while p.at < src.len && src[p.at] != '}' { p.at += 1; }
         } else { p.at = hx::next_char(src, start); }
         var m = unicode_property(p,src[start..p.at]);
         if braced && !eat(p, src, '}') { fail(p, "unterminated Unicode class"); }
-        m.invert = (c == 'P') != inverse;
+        m.invert = (c == 'P') != m.invert;
         return m;
     }
     var ch = c;
@@ -58,7 +58,11 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
     else if c == 'f' { ch = 12; }
     else if c == 'a' { ch = 7; }
     else if c == 'v' { ch = 11; }
-    else if c == 'x' || c == 'u' || c == 'U' { ch = hex_escape(p, src, c); }
+    else if c == 'x' || c == 'u' || c == 'U' {
+        let byte = c == 'x' && peek(p,src) != '{';
+        ch = hex_escape(p, src, c);
+        if byte && ch > 127 && (flags & ASCII) != 0 { fail(p,"escape can match invalid UTF-8"); }
+    }
     else if c >= '0' && c <= '9' { fail(p,"backreferences are unsupported"); }
     else if hx::char_is_alphabetic(c) { fail(p,"unrecognized escape"); }
     return char_range(ch,ch);
@@ -90,7 +94,7 @@ fn posix_class(p: Program&, src: const u8[:]) -> Member, bool {
 }
 
 fn class_union(p: Program&, chain: i64) -> i64 {
-    if chain < 0 { fail(p,"empty character class"); return -1; }
+    if chain < 0 { return member(p,char_range(1,0)); }
     if p.members[chain].next == -1 { return chain; }
     return member(p, Member { kind: Test.Union, a: chain, .. });
 }
@@ -101,6 +105,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
     if depth > MAX_DEPTH { fail(p,"too many nested character classes"); return -1; }
     skip_extended(p,src,flags);
     let inverse = eat(p,src,'^');
+    if inverse && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
     var chain = -1;
     var left = -1;
     var op = Test.Union;
@@ -108,7 +113,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
     while p.error.len == 0 {
         skip_extended(p,src,flags);
         if p.at >= src.len { fail(p,"unterminated character class"); break; }
-        if chain >= 0 && eat(p,src,']') {
+        if (chain >= 0 || left >= 0) && eat(p,src,']') {
             var result = class_union(p,chain);
             if left >= 0 { result = member(p,Member { kind: op, a: left, b: result, .. }); }
             if inverse && result >= 0 { p.members[result].invert = !p.members[result].invert; }
@@ -128,7 +133,10 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
         var idx = -1;
         if peek_two(p,src,'[',':') {
             let item, ok = posix_class(p,src);
-            if ok { idx = member(p,item); }
+            if ok {
+                if item.invert && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
+                idx = member(p,item);
+            }
         }
         if idx < 0 {
             if eat(p,src,'[') {
@@ -144,6 +152,9 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
                         fail(p,"invalid character class range");
                     }
                     item.b = end.a;
+                }
+                if item.kind == Test.Range && item.b >= 128 && (flags & ASCII) != 0 {
+                    fail(p,"non-ASCII range in byte mode");
                 }
                 idx = member(p,item);
             }
@@ -236,6 +247,7 @@ fn group_start(p: Program&, src: const u8[:], flags: i64) -> i64, i64, bool {
 }
 
 fn repeat_count(p: Program&, src: const u8[:]) -> i64 {
+    while hx::char_is_space(peek(p,src)) { let _ = take_char(p,src); }
     var count = 0;
     let start = p.at;
     while p.at < src.len && src[p.at] >= '0' && src[p.at] <= '9' {
@@ -244,6 +256,7 @@ fn repeat_count(p: Program&, src: const u8[:]) -> i64 {
         if count > MAX_REPEAT { fail(p,"repetition count too large"); return 0; }
     }
     if p.at == start { fail(p,"missing repetition count"); }
+    while hx::char_is_space(peek(p,src)) { let _ = take_char(p,src); }
     return count;
 }
 
@@ -295,7 +308,10 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             atom.value = parse_class(p,src,flags,1);
         } else if c == '\\' {
             atom = escaped_node(p,src,flags);
-        } else if c == '.' { atom.kind = Kind.Dot; }
+        } else if c == '.' {
+            if (flags & ASCII) != 0 { fail(p,"dot can match invalid UTF-8"); }
+            atom.kind = Kind.Dot;
+        }
         else if c == '^' || c == '$' {
             atom.kind = Kind.Look;
             atom.value = if c == '^' { BEGIN_LINE } else { END_LINE };
@@ -304,9 +320,16 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             break;
         }
         if p.error.len != 0 { break; }
-        let id = add_node(p,atom);
-        let node = quantify(p,src,flags,id);
-        if node < 0 { break; }
+        var node = add_node(p,atom);
+        var count = 0;
+        while node >= 0 && p.error.len == 0 {
+            let next = quantify(p,src,flags,node);
+            if next == node { break; }
+            node = next;
+            count += 1;
+            if count > MAX_DEPTH { fail(p,"too many nested repetitions"); }
+        }
+        if node < 0 || p.error.len > 0 { break; }
         p.nodes[node].next = seq;
         seq = node;
     }

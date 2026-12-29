@@ -2,6 +2,7 @@ import std;
 import core.syntax.tree_sitter;
 import core.syntax.transport;
 import core.object;
+import core.syntax.textobject_cache;
 import core.selection;
 import core.structure;
 
@@ -49,6 +50,17 @@ fn main() {
     assert(hx::shrink_selection(html,hx::range(17,12)) == hx::range(13,12));
     assert(hx::select_sibling(html,hx::range(13,12),true) == hx::range(14,15));
     assert(hx::select_sibling(html,hx::range(13,12),false) == hx::range(11,8));
+    let js = "<script>function add(a,b) { return a+b; } function sub() {}</script>";
+    let here = hx::range(17,18);
+    let add = hx::textobject_syntax(js,here,'f',true,201);
+    assert(hx::fragment(js,add) == "function add(a,b) { return a+b; }");
+    assert(hx::textobject_syntax(js,here,'f',true,201) == add);
+    assert(hx::object_entries.len == 1);
+    let next = hx::goto_object(js,here,'f',1,201);
+    assert(hx::fragment(js,next) == "function sub() {}");
+    let host = hx::range(1,2);
+    assert(hx::goto_object(js,host,'f',1,201) == host);
+    assert(hx::object_entries.len == 3);
     ts::shutdown();
     print("native Tree-sitter object tests passed");
 }

@@ -54,7 +54,7 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) {
     e.picker_split = 0;
     if file == e.docs[e.doc].path { push_jump(e); }
     if !open_path(e,file,hx::Position {},split) { return; }
-    let start = hx::line_pos(e.text,max(0,row));
+    let start = hx::line_pos(e.text,max(0,row),e.docs[e.doc].revision);
     let pos = clamp(start+col,start,hx::line_end(e.text,start));
     select(e,hx::point(hx::floor_grapheme(e.text,pos)));
 }
@@ -110,8 +110,9 @@ fn service_result(e: Editor&) {
         if e.request_arg.len > 0 { name = hx::char_at(e.request_arg,0); }
         if !reg::set(e.registers,name,svc::result.yank) { fail(e,"Cannot write diagnostic to register"); }
     }
-    if svc::result.prompt.len > 0 {
-        let _ = start_prompt(e,"command_mode");
+    if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
+        let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
+        if !start_prompt(e,kind) { fail(e,"Invalid prompt"); return; }
         e.prompt.append(svc::result.prompt);
         e.prompt_pos = e.prompt.len;
     }
@@ -142,6 +143,10 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
 }
 
 fn service_tick(e: Editor&) -> bool {
+    if e.doc >= 0 && e.ranges.len > 0 {
+        let r = e.ranges[e.primary];
+        svc::focus(cursor(e),hx::lo(r),hx::hi(r));
+    }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
         if e.mode == Mode.Insert && e.prompt_kind.len == 0 && e.picker.len == 0 &&

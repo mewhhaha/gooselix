@@ -12,6 +12,11 @@ import core.indent.query;
 import core.line_ending;
 import core.position;
 import core.selection;
+import core.syntax;
+import core.syntax.config;
+import core.syntax.layers;
+import core.syntax.transport;
+import core.syntax.tree_sitter;
 import core.transaction;
 
 const MAX_INDENT = 16;
@@ -141,9 +146,7 @@ fn treesitter_indent_for_pos(text: const u8[:], pos: i64, style: i64, tab_width:
                              newline: bool, out: u8[>..]&) -> bool {
     var tree = IndentTree {};
     if !load_indent_tree(tree,text,pos) { return false; }
-    let start = line_start(text,pos);
-    let end = next_line(text,start);
-    if !query_indents(tree,text,start,end,if newline { pos } else { -1 }) { return false; }
+    if !query_indents_at(tree,text,pos,newline) { return false; }
     let result = containment_accounting(tree,text,pos,newline,tab_width,indent_width(style,tab_width));
     render_indentation(text,result,style,tab_width,out);
     return true;
@@ -158,11 +161,7 @@ fn hybrid_indent_for_newline(text: const u8[:], pos: i64, style: i64,
     if !load_indent_tree(tree,text,pos) { return false; }
     let unit = indent_width(style,tab_width);
     let start = line_start(text,pos);
-    let end = next_line(text,start);
-    let prior = last_node_before(tree.nodes,pos);
-    let body = candidate_body(tree,prior,pos);
-    let past = if body >= 0 { max(end,tree.nodes[body].start + 1) } else { end };
-    if !query_indents(tree,text,start,past,pos) { return false; }
+    if !query_indents_at(tree,text,pos,true) { return false; }
     let target = containment_accounting(tree,text,pos,true,tab_width,unit);
     if target.opaque { render_indentation(text,target,style,tab_width,out); return true; }
     var line = start;
@@ -172,7 +171,7 @@ fn hybrid_indent_for_newline(text: const u8[:], pos: i64, style: i64,
         let first = skip_space(text,line,last);
         if first < last {
             if first < tree.layers[tree.active].start { break; }
-            if !query_indents(tree,text,line,next_line(text,line),-1) { break; }
+            if !query_indents_at(tree,text,first,false) { break; }
             let baseline = containment_accounting(tree,text,first,false,tab_width,unit);
             if (target.anchor < 0) == (baseline.anchor < 0) &&
                alignment_prefix(text,target) == alignment_prefix(text,baseline) {
@@ -188,12 +187,19 @@ fn hybrid_indent_for_newline(text: const u8[:], pos: i64, style: i64,
     return true;
 }
 
+fn query_newline(text: const u8[:], pos: i64, style: i64, tab_width: i64,
+                 heuristic: const u8[:], out: u8[>..]&) -> bool {
+    if heuristic == "simple" { return false; }
+    if heuristic == "tree-sitter" { return treesitter_indent_for_pos(text,pos,style,tab_width,true,out); }
+    return hybrid_indent_for_newline(text,pos,style,tab_width,out);
+}
+
 fn indent_for_newline(text: const u8[:], pos: i64, style: i64, tab_width: i64,
-                      syntax: bool, out: u8[>..]&) {
+                      syntax: bool, out: u8[>..]&, heuristic: const u8[:] = "hybrid") {
     let start = line_start(text, pos);
     let end = line_end(text, start);
-    if syntax {
-        if hybrid_indent_for_newline(text,pos,style,tab_width,out) { return; }
+    if syntax && heuristic != "simple" {
+        if query_newline(text,pos,style,tab_width,heuristic,out) { return; }
         let first = skip_space(text, start, end);
         let delta = indent_delta(text, start, clamp(pos, start, end), end);
         add_indent_level(text[start..first], delta, style, tab_width, out);
@@ -268,12 +274,36 @@ fn indent_lines(text: const u8[:], ranges: const Range[:], delta: i64,
     }
 }
 
+// Resolve at the leader itself. The cursor may be in an injected markup
+// or comment language whose own configuration has no comment token.
+fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[:],
+                                injections: bool) -> const u8[:] {
+    let outer = get_comment_token(text,start,tokens);
+    if !injections || ts::active.len == 0 { return outer; }
+    let first = first_non_whitespace(text,start);
+    if first >= text.len || text[first] == '\n' { return outer; }
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    if !ts::layers(ts::active,text,first,first+1,-1,layers,spans) { return outer; }
+    var depth = 0;
+    var len = outer.len;
+    for layer in layers {
+        if layer.depth <= depth || !layer_contains(layer,spans,first) { continue; }
+        let id = syntax::language_id(layer.language);
+        if id < 0 { continue; }
+        let token = get_comment_token(text,start,syntax::LANGUAGES[id].comment_tokens);
+        if token.len > 0 { depth = layer.depth; len = token.len; }
+    }
+    return text[first..first+len];
+}
+
 // Each new cursor is expressed relative to the old document and then
 // shifted by the cumulative effect of earlier cursors. The local shift
 // can be negative when more trailing whitespace is removed than inserted.
 fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const u8[:],
                   style: i64, tab_width: i64, syntax: bool, comment_token: const u8[:],
-                  pairs: const Pair[:], t: Transaction&) {
+                  pairs: const Pair[:], t: Transaction&, heuristic: const u8[:] = "hybrid",
+                  continue_comments: bool = false) {
     var last_pos = 0;
     var insertion: u8[>..] = [];
     var indent: u8[>..] = [];
@@ -291,7 +321,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
             from = clamp(trimmed, last_pos, pos);
             to = pos;
             last_pos = pos;
-            let token = get_comment_token(text, start, comment_token);
+            let token = continued_line_comment_token(text,start,comment_token,syntax && continue_comments);
             if token.len > 0 {
                 let first = skip_space(text, start, pos);
                 insertion.append(text[start..first]);
@@ -299,7 +329,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
                 insertion.push(' ');
                 local = insertion.len;
             } else {
-                indent_for_newline(text, pos, style, tab_width, syntax, indent);
+                indent_for_newline(text,pos,style,tab_width,syntax,indent,heuristic);
                 insertion.append(indent);
                 if between_auto_pair(text, pos, pairs) {
                     insertion.append(indent_unit(style));
@@ -318,7 +348,8 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
 
 fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64,
               line_ending: const u8[:], style: i64, tab_width: i64, syntax: bool,
-              comment_token: const u8[:], t: Transaction&) {
+              comment_token: const u8[:], t: Transaction&, heuristic: const u8[:] = "hybrid",
+              continue_comments: bool = false) {
     var insertion: u8[>..] = [];
     var prefix: u8[>..] = [];
     for r in ranges {
@@ -329,20 +360,21 @@ fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64
         let end = line_end(text, start);
         let at_top = !below && start == 0;
         let change_pos = if below { end } else if at_top { 0 } else { prev_grapheme(text, start) };
-        let token = get_comment_token(text, start, comment_token);
+        let token = continued_line_comment_token(text,start,comment_token,syntax && continue_comments);
         if token.len > 0 {
             prefix.append(text[start..skip_space(text, start, end)]);
             prefix.append(token);
             prefix.push(' ');
-        } else if below { indent_for_newline(text, end, style, tab_width, syntax, prefix); }
-        else if syntax && !at_top && hybrid_indent_for_newline(text,change_pos,style,tab_width,prefix) {
-            // The new line starts after the preceding line's content.
-        } else if syntax {
-            let first = skip_space(text, start, end);
-            let ch = char_at(text, first);
-            let extra = if ch == '}' || ch == ')' || ch == ']' { 1 } else { 0 };
-            add_indent_level(text[start..first], extra, style, tab_width, prefix);
-        } else { indent_for_newline(text, start, style, tab_width, false, prefix); }
+        } else if below {
+            indent_for_newline(text,end,style,tab_width,syntax,prefix,heuristic);
+        } else if syntax && heuristic != "simple" {
+            if !query_newline(text,change_pos,style,tab_width,heuristic,prefix) {
+                let first = skip_space(text,start,end);
+                let ch = char_at(text,first);
+                let extra = if ch == '}' || ch == ')' || ch == ']' { 1 } else { 0 };
+                add_indent_level(text[start..first],extra,style,tab_width,prefix);
+            }
+        } else { indent_for_newline(text,start,style,tab_width,false,prefix); }
 
         for _ in count {
             if !at_top { insertion.append(line_ending); }

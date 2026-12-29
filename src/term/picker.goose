@@ -23,6 +23,7 @@ import term.commands.search;
 import term.commands.typed;
 import term.ui.line;
 import term.ui.picker_match;
+import term.ui.preview;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker.clear();
@@ -116,11 +117,9 @@ fn picker_preview(e: Editor&) {
     if id >= 0 {
         if id == e.doc { e.preview.append(e.text); }
         else { e.preview.append(stored_text(e.docs[id])); }
-    } else if is_dir(file) {
-        let _ = list_dir(file,e.preview);
-    } else if path::regular(path::metadata(file)) {
-        let _ = disk::prefix(file,1048576,e.preview);
-        if find(e.preview,"\0") >= 0 { e.preview.clear(); e.preview.append("[binary file]"); }
+    } else {
+        let kind = pick::load_preview(file,e.preview);
+        if kind < -1 { e.preview_line = kind; }
     }
     if file.len == 0 { e.preview_name.append("[scratch]"); }
     else { e.preview_name.append(path::relative(file,e.cwd)); }
@@ -164,12 +163,13 @@ fn picker_buffers(e: Editor&) {
 
 fn picker_jumps(e: Editor&) {
     picker_begin(e,"jumplist_picker","Jumps");
-    for back in e.jumps.len {
-        let i = e.jumps.len-1-back;
-        let j = e.jumps[i];
+    let list .= e.jumps[e.tree.focus];
+    for back in list.entries.len {
+        let i = list.entries.len-1-back;
+        let j = list.entries[i];
         if j.view != e.tree.focus || !e.docs[j.doc].active { continue; }
         let doc = e.docs[j.doc];
-        let r = e.history.ranges[j.selection.start+j.selection.primary];
+        let r = stored_ranges(j)[j.primary];
         let data = if j.doc == e.doc { e.text[..] } else { stored_text(doc) };
         let row = hx::line_number(data,hx::lo(r));
         if e.choices.len > 0 { e.choices.push('\n'); }
@@ -232,12 +232,13 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
         let row = e.targets[index];
         if row.doc >= 0 {
             if !e.docs[row.doc].active { fail(e,"Buffer was closed"); return; }
-            switch(e,row.doc,split);
-            if row.jump >= 0 && row.jump < e.jumps.len {
-                hx::restore(e.history,e.jumps[row.jump].selection,e.ranges,e.primary);
-                normalize(e);
-                e.jump_pos = row.jump;
-            }
+            let view = e.tree.focus;
+            if row.jump >= 0 && row.jump < e.jumps[view].entries.len {
+                let state = e.jumps[view].entries[row.jump];
+                if split == 0 { e.jumps[view].current = row.jump; }
+                else { switch(e,row.doc,split); }
+                jump_to(e,state);
+            } else { switch(e,row.doc,split); }
         } else if open_path(e,file,hx::Position {},split) {
             select(e,hx::range(row.start,row.end));
         }

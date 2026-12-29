@@ -26,7 +26,7 @@ fn increment(e: Editor&, sign: i64) {
         } else { t.selection.push(hx::range(start,hx::hi(r)+t.offset)); }
         if e.register == '#' { amount += sign; }
     }
-    let _ = apply(e,t);
+    if t.edits.len > 0 && apply(e,t) && e.mode == Mode.Select { e.mode = Mode.Normal; }
 }
 
 fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {

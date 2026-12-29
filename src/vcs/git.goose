@@ -82,7 +82,8 @@ fn crlf(cwd: const u8[:], name: const u8[:]) -> bool {
     return git_line(cwd, "config\x00--get\x00core.autocrlf", mode) && mode == "true";
 }
 
-fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missing: bool) -> bool {
+fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missing: bool,
+             trusted: bool = false) -> bool {
     let dir = dirname(file);
     let name = basename(file);
     if name.len == 0 || find(file, "\x00") >= 0 { return false; }
@@ -97,6 +98,15 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     let tab = find(entry, "\t");
     if tab != 52 && tab != 76 { return false; }
     args.clear();
+    if trusted {
+        // Explicit trust allows Git's normal worktree conversion pipeline,
+        // including ident attributes, encoding and configured smudge filters.
+        var prefix: u8[>..] = [];
+        if !git(dir, "rev-parse\x00--show-prefix", prefix) { return false; }
+        if ends_with(prefix, "\n") { prefix.pop_n(1); }
+        format(args, "cat-file\x00--filters\x00--path=", prefix, name, "\x00", entry[12..tab]);
+        return git(dir, args, out);
+    }
     format(args, "cat-file\x00blob\x00", entry[12..tab]);
     var data: u8[>..] = [];
     if !git(dir, args, data) { return false; }
@@ -111,8 +121,8 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     true
 }
 
-fn get_diff_base(file: const u8[:], out: u8[>..]&) -> bool {
-    read_blob(file, "HEAD", out, false)
+fn get_diff_base(file: const u8[:], out: u8[>..]&, trusted: bool = false) -> bool {
+    read_blob(file, "HEAD", out, false, trusted)
 }
 
 fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&) -> bool {

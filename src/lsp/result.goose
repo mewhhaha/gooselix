@@ -13,12 +13,12 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 root struct Result {
     status: u8[>..] = [],
     popup: u8[>..] = [],
-    prompt: u8[>..] = [], yank: u8[>..] = [],
+    prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
     menu: u8[>..] = [],
     path: u8[>..] = [],
-    row: i64 = 0, col: i64 = 0,
-    completion: bool = false,
+    row: i64 = 0, col: i64 = 0, split: i64 = 0,
+    completion: bool = false, error: bool = false, push_jump: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
     data: u8[>..] = [],
@@ -34,13 +34,17 @@ fn clear_result() {
     result.status.clear();
     result.popup.clear();
     result.prompt.clear();
+    result.prompt_kind.clear();
     result.yank.clear();
     result.title.clear();
     result.menu.clear();
     result.path.clear();
     result.row = 0;
     result.col = 0;
+    result.split = 0;
     result.completion = false;
+    result.error = false;
+    result.push_jump = false;
     result.edits.clear();
     result.files.clear();
     result.data.clear();
@@ -50,7 +54,7 @@ fn clear_result() {
 
 fn busy() -> bool {
     result.path.len > 0 || result.edits.len > 0 || result.files.len > 0 || result.selections.len > 0 ||
-    result.menu.len > 0 || result.popup.len > 0 || result.prompt.len > 0 || result.yank.len > 0
+    result.menu.len > 0 || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
 }
 
 fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
@@ -61,7 +65,8 @@ fn status(message: const u8[:], severity: event::Severity = event::Severity.Info
 
 fn present() -> bool {
     if result.status.len == 0 {
-        let _, ok = event::receive(messages, result.status);
+        let severity, ok = event::receive(messages, result.status);
+        result.error = ok && severity == event::Severity.Error;
         if ok { event::request_redraw(redraw); }
     }
     return event::start_frame(redraw) || busy();
@@ -149,6 +154,6 @@ fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
 }
 
 fn open_item(item: Item, payload: const u8[:]) {
-    if item.start >= 0 { select(hx::range(item.start, item.end)); }
+    if item.start >= 0 { result.push_jump = true; select(hx::range(item.start, item.end)); }
     else { jump(payload, item.row, item.col); }
 }
