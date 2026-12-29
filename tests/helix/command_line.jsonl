@@ -1,0 +1,16 @@
+{"error": true, "keys": ":sh echo hello 10%<ret>", "name": "percent_escaping", "status": "'run-shell-command': '%' was not properly escaped. Please use '%%'"}
+{"error": true, "keys": ":echo %reg{abc}<ret>", "name": "register_expansion", "status": "'echo': Invalid register `abc`: should only be a single character"}
+{"error": false, "keys": ":echo %reg{a}<ret>", "name": "register_expansion", "status": ""}
+{"error": true, "keys": ":set-register a b<ret>:set-register b hello<ret>:echo %reg{%reg{a}}<ret>", "name": "register_expansion", "status": "'echo': Invalid register `%reg{a}`: should only be a single character"}
+{"error": false, "keys": ":set-register a hello world<ret>:echo %reg{a}<ret>", "name": "register_expansion", "status": "hello world"}
+{"error": false, "keys": ":set-register a hello<ret>:set-register b %%reg{a}<ret>:echo %reg{b}<ret>", "name": "register_expansion", "status": "%reg{a}"}
+{"error": false, "keys": ":set-register a hello<ret>:set-register b %reg{a}<ret>:echo %reg{b}<ret>", "name": "register_expansion", "status": "hello"}
+{"error": false, "keys": ":echo %sh{echo \"hello world\"}<ret>", "name": "shell_expansion", "status": "hello world"}
+{"error": false, "keys": ":echo %sh{echo '%{cursor_line}'}<ret>", "name": "shell_expansion", "status": "1"}
+{"error": false, "keys": ":echo %u{0020}<ret>", "name": "unicode_expansion", "status": " "}
+{"error": false, "keys": ":echo %u{20}<ret>", "name": "unicode_expansion", "status": " "}
+{"error": false, "keys": ":echo %u{25CF}<ret>", "name": "unicode_expansion", "status": "●"}
+{"error": true, "keys": ":echo %u{deadbeef}<ret>", "name": "unicode_expansion", "status": "'echo': could not interpret 'deadbeef' as a Unicode character code"}
+{"error": false, "keys": ":echo \"%%{cursor_line}\"<ret>", "name": "variable_expansion", "status": "%{cursor_line}"}
+{"error": false, "keys": ":echo \"line%{cursor_line}line\"<ret>", "name": "variable_expansion", "status": "line1line"}
+{"error": false, "keys": ":echo %{cursor_line}<ret>", "name": "variable_expansion", "status": "1"}

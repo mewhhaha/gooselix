@@ -1,0 +1,129 @@
+{"index": 0, "input": "foo\n", "keys": "abar<esc>", "name": "cursor_position_append_eof", "primary": 0, "ranges": [[0, 3]], "selections": [[0, 6]], "text": "foobar\n"}
+{"index": 0, "input": "foo\n", "keys": "abar<esc>", "name": "cursor_position_append_eof", "primary": 0, "ranges": [[3, 0]], "selections": [[0, 6]], "text": "foobar\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "2Fl", "name": "find_char", "primary": 0, "ranges": [[9, 10]], "selections": [[10, 3]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "2Tl", "name": "find_char", "primary": 0, "ranges": [[9, 10]], "selections": [[10, 3]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "2fl", "name": "find_char", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 9]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "2tl", "name": "find_char", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 9]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "9Fl", "name": "find_char", "primary": 0, "ranges": [[10, 11]], "selections": [[10, 11]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "9Tl", "name": "find_char", "primary": 0, "ranges": [[10, 11]], "selections": [[10, 11]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "9fl", "name": "find_char", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "9tl", "name": "find_char", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Fl", "name": "find_char", "primary": 0, "ranges": [[9, 10]], "selections": [[10, 8]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Fl", "name": "find_char", "primary": 0, "ranges": [[8, 9]], "selections": [[9, 3]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Fx", "name": "find_char", "primary": 0, "ranges": [[6, 7]], "selections": [[6, 7]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Tl", "name": "find_char", "primary": 0, "ranges": [[10, 11]], "selections": [[11, 9]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Tl", "name": "find_char", "primary": 0, "ranges": [[9, 10]], "selections": [[10, 4]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Tl", "name": "find_char", "primary": 0, "ranges": [[8, 9]], "selections": [[9, 4]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "Tx", "name": "find_char", "primary": 0, "ranges": [[6, 7]], "selections": [[6, 7]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "fl", "name": "find_char", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 4]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "fl", "name": "find_char", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 9]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "fx", "name": "find_char", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 4]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "tl", "name": "find_char", "primary": 0, "ranges": [[1, 2]], "selections": [[1, 3]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "tl", "name": "find_char", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 8]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "tl", "name": "find_char", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 8]], "text": "hello\nhello\n"}
+{"index": 0, "input": "hello\nhello\n", "keys": "tx", "name": "find_char", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 4]], "text": "hello\nhello\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "2F\n", "name": "find_char_line_ending", "primary": 0, "ranges": [[10, 11]], "selections": [[11, 3]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "2T\n", "name": "find_char_line_ending", "primary": 0, "ranges": [[10, 11]], "selections": [[11, 4]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "2f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 8]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "2t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 7]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "9F\n", "name": "find_char_line_ending", "primary": 0, "ranges": [[10, 11]], "selections": [[10, 11]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "9T\n", "name": "find_char_line_ending", "primary": 0, "ranges": [[10, 11]], "selections": [[10, 11]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "9f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "9t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\n", "keys": "F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[1, 2]], "selections": [[1, 2]], "text": "one\n"}
+{"index": 0, "input": "one\n", "keys": "F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "one\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[8, 9]], "selections": [[9, 7]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[7, 8]], "selections": [[8, 3]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[6, 7]], "selections": [[7, 3]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\n", "keys": "T<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[1, 2]], "selections": [[1, 2]], "text": "one\n"}
+{"index": 0, "input": "one\n", "keys": "T<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "one\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "T<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[10, 11]], "selections": [[11, 8]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "T<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[8, 9]], "selections": [[9, 4]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "T<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[7, 8]], "selections": [[8, 4]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "T<ret>gll2f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[5, 4]], "selections": [[7, 8]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\n", "keys": "f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 4]], "text": "one\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 4]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 8]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "f<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[4, 5]], "selections": [[4, 8]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\nthree\n", "keys": "f<ret>2t<ret>ghT<ret>F<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[1, 0]], "selections": [[5, 3]], "text": "one\ntwo\nthree\n"}
+{"index": 0, "input": "one\n", "keys": "t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 4]], "text": "one\n"}
+{"index": 0, "input": "one\n", "keys": "t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 3]], "text": "one\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[1, 2]], "selections": [[1, 3]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 7]], "text": "one\ntwo\n"}
+{"index": 0, "input": "one\ntwo\n", "keys": "t<ret>", "name": "find_char_line_ending", "primary": 0, "ranges": [[3, 4]], "selections": [[3, 7]], "text": "one\ntwo\n"}
+{"index": 0, "input": "", "keys": "i", "name": "insert_mode_cursor_position", "primary": 0, "ranges": [[0, 0]], "selections": [[0, 0]], "text": ""}
+{"index": 0, "input": "\n", "keys": "i", "name": "insert_mode_cursor_position", "primary": 0, "ranges": [[0, 1]], "selections": [[1, 0]], "text": "\n"}
+{"index": 0, "input": "\n", "keys": "i<esc>", "name": "insert_mode_cursor_position", "primary": 0, "ranges": [[0, 1]], "selections": [[1, 0]], "text": "\n"}
+{"index": 0, "input": "\n", "keys": "i<esc>i", "name": "insert_mode_cursor_position", "primary": 0, "ranges": [[0, 1]], "selections": [[1, 0]], "text": "\n"}
+{"index": 0, "input": "foo\nbar\n", "keys": "a", "name": "insert_to_normal_mode_cursor_position", "primary": 0, "ranges": [[0, 1], [4, 5]], "selections": [[0, 2], [4, 6]], "text": "foo\nbar\n"}
+{"index": 0, "input": "foo\nbar\n", "keys": "a<esc>", "name": "insert_to_normal_mode_cursor_position", "primary": 0, "ranges": [[0, 1], [4, 5]], "selections": [[0, 1], [4, 5]], "text": "foo\nbar\n"}
+{"index": 0, "input": "foo\n", "keys": "vll<A-;><esc>", "name": "insert_to_normal_mode_cursor_position", "primary": 0, "ranges": [[0, 1]], "selections": [[3, 0]], "text": "foo\n"}
+{"index": 0, "input": "foo\nbar\n", "keys": "vll<A-;><esc>", "name": "insert_to_normal_mode_cursor_position", "primary": 0, "ranges": [[0, 1], [4, 5]], "selections": [[3, 0], [7, 4]], "text": "foo\nbar\n"}
+{"file": "foo.rs", "index": 0, "input": " fn main() { let _ = (\"123\", \"123\"); } \n", "keys": "1mam", "name": "match_around_closest_ts", "primary": 0, "ranges": [[32, 25]], "selections": [[35, 21]], "text": " fn main() { let _ = (\"123\", \"123\"); } \n"}
+{"file": "foo.rs", "index": 0, "input": "fn main() { let _ = (\"123\", \"123\"); } \n", "keys": "3mam", "name": "match_around_closest_ts", "primary": 0, "ranges": [[23, 22], [30, 29]], "selections": [[37, 10]], "text": "fn main() { let _ = (\"123\", \"123\"); } \n"}
+{"file": "foo.rs", "index": 0, "input": "fn main() {testing!{\"foo)\"};}\n", "keys": "mam", "name": "match_around_closest_ts", "primary": 0, "ranges": [[24, 22]], "selections": [[26, 20]], "text": "fn main() {testing!{\"foo)\"};}\n"}
+{"index": 0, "input": "one two\none two\n", "keys": "f<ret><A-.>", "name": "repeat_find_char", "primary": 0, "ranges": [[0, 1]], "selections": [[7, 16]], "text": "one two\none two\n"}
+{"index": 0, "input": "one two\none two\n", "keys": "ft<A-.>", "name": "repeat_find_char", "primary": 0, "ranges": [[0, 1]], "selections": [[4, 13]], "text": "one two\none two\n"}
+{"index": 0, "input": "one two\none two\n", "keys": "ftf<ret><A-.>", "name": "repeat_find_char", "primary": 0, "ranges": [[0, 1]], "selections": [[7, 16]], "text": "one two\none two\n"}
+{"file": "foo.rs", "index": 0, "input": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n", "keys": "]fv]f", "name": "select_mode_tree_sitter_next_function_is_union_of_objects", "primary": 0, "ranges": [[0, 1]], "selections": [[15, 101]], "text": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n"}
+{"file": "foo.rs", "index": 0, "input": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n/// Identity\nfn ident(x: usize) -> usize { x }\n", "keys": "v[f", "name": "select_mode_tree_sitter_prev_function_goes_backwards_to_object", "primary": 0, "ranges": [[115, 148]], "selections": [[115, 66]], "text": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n/// Identity\nfn ident(x: usize) -> usize { x }\n"}
+{"file": "foo.rs", "index": 0, "input": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n/// Identity\nfn ident(x: usize) -> usize { x }\n", "keys": "v[f[f", "name": "select_mode_tree_sitter_prev_function_goes_backwards_to_object", "primary": 0, "ranges": [[115, 148]], "selections": [[115, 15]], "text": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n/// Identity\nfn ident(x: usize) -> usize { x }\n"}
+{"file": "foo.rs", "index": 0, "input": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n", "keys": "v[f", "name": "select_mode_tree_sitter_prev_function_unselects_object", "primary": 0, "ranges": [[15, 101]], "selections": [[15, 50]], "text": "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "1mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[10, 16]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "((so)((many) good (text))(here))\n", "keys": "2mam", "name": "surround_around_pair", "primary": 0, "ranges": [[15, 16]], "selections": [[0, 32]], "text": "((so)((many) good (text))(here))\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "2mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[4, 22]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "2mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[4, 22]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "2mam", "name": "surround_around_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[22, 4]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "3mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[0, 28]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "3mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[0, 28]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "3mam", "name": "surround_around_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[28, 0]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "((so)((many) good (text))(here))\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[15, 16]], "selections": [[5, 25]], "text": "((so)((many) good (text))(here))\n"}
+{"index": 0, "input": "(so (many (good) text) here\nso (many (good) text) here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[23, 25], [52, 50]], "selections": [[0, 55]], "text": "(so (many (good) text) here\nso (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 17]], "selections": [[4, 22]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[9, 13]], "selections": [[4, 22]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[3, 13]], "selections": [[0, 28]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 23]], "selections": [[0, 28]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[10, 16]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[16, 10]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(something)\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "(something)\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[6, 7]], "selections": [[5, 11]], "text": "some (text) here\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[10, 11]], "selections": [[5, 11]], "text": "some (text) here\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mam", "name": "surround_around_pair", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 3]], "text": "some (text) here\n"}
+{"index": 0, "input": "'so 'many 'good' text' here'\n", "keys": "2mi'", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[5, 21]], "text": "'so 'many 'good' text' here'\n"}
+{"index": 0, "input": "'so \"many 'good' text\" here'\n", "keys": "mi\"", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[5, 21]], "text": "'so \"many 'good' text\" here'\n"}
+{"index": 0, "input": "'so 'many 'good' text' here'\n", "keys": "mi'", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[11, 15]], "text": "'so 'many 'good' text' here'\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mi(", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[1, 27]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mi[", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[5, 21]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mi{", "name": "surround_by_character", "primary": 0, "ranges": [[13, 14]], "selections": [[11, 15]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mi{", "name": "surround_by_character", "primary": 0, "ranges": [[15, 13]], "selections": [[15, 11]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "1mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[11, 15]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "((so)((many) good (text))(here))\n", "keys": "2mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[15, 16]], "selections": [[1, 31]], "text": "((so)((many) good (text))(here))\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "2mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[5, 21]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "2mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[5, 21]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "2mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[21, 5]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "3mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[1, 27]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "3mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[1, 27]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "3mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[27, 1]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "((so)((many) good (text))(here))\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[15, 16]], "selections": [[6, 24]], "text": "((so)((many) good (text))(here))\n"}
+{"index": 0, "input": "(so (many (good) text) here\nso (many (good) text) here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[23, 25], [52, 50]], "selections": [[1, 54]], "text": "(so (many (good) text) here\nso (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 17]], "selections": [[5, 21]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[9, 13]], "selections": [[5, 21]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[3, 13]], "selections": [[1, 27]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so (many (good) text) here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 23]], "selections": [[1, 27]], "text": "(so (many (good) text) here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[13, 14]], "selections": [[11, 15]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(so [many {good} text] here)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[15, 13]], "selections": [[15, 11]], "text": "(so [many {good} text] here)\n"}
+{"index": 0, "input": "(something)\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[0, 1]], "selections": [[0, 1]], "text": "(something)\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[6, 7]], "selections": [[6, 10]], "text": "some (text) here\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[10, 11]], "selections": [[6, 10]], "text": "some (text) here\n"}
+{"index": 0, "input": "some (text) here\n", "keys": "mim", "name": "surround_inside_pair", "primary": 0, "ranges": [[2, 3]], "selections": [[2, 3]], "text": "some (text) here\n"}
+{"index": 0, "input": "(a)\n", "keys": "mdm", "name": "test_surround_delete", "primary": 0, "ranges": [[2, 1]], "selections": [[1, 0]], "text": "a\n"}
+{"index": 0, "input": "(a)\n", "keys": "mdm", "name": "test_surround_delete", "primary": 0, "ranges": [[1, 2]], "selections": [[0, 1]], "text": "a\n"}
+{"index": 1, "input": "{{\n\n}\n}\n", "keys": "mdm", "name": "test_surround_delete", "primary": 1, "ranges": [[4, 5], [6, 7]], "selections": [[2, 3], [3, 4]], "text": "\n\n\n\n"}
+{"index": 1, "input": "{{\n\n}\n}\n", "keys": "mrm)", "name": "test_surround_replace", "primary": 1, "ranges": [[4, 5], [6, 7]], "selections": [[4, 5], [6, 7]], "text": "((\n\n)\n)\n"}
+{"index": 0, "input": "(a)\n", "keys": "mrm{", "name": "test_surround_replace", "primary": 0, "ranges": [[2, 1]], "selections": [[2, 1]], "text": "{a}\n"}
+{"index": 0, "input": "(a)\n", "keys": "mrm{", "name": "test_surround_replace", "primary": 0, "ranges": [[1, 2]], "selections": [[1, 2]], "text": "{a}\n"}
+{"file": "foo.html", "index": 0, "input": "<script>let x = 1;</script>\n", "keys": "<A-i>", "name": "tree_sitter_motions_work_across_injections", "primary": 0, "ranges": [[17, 12]], "selections": [[13, 12]], "text": "<script>let x = 1;</script>\n"}
+{"file": "foo.html", "index": 0, "input": "<script>let x = 1;</script>\n", "keys": "<A-n>", "name": "tree_sitter_motions_work_across_injections", "primary": 0, "ranges": [[13, 12]], "selections": [[14, 15]], "text": "<script>let x = 1;</script>\n"}
+{"file": "foo.html", "index": 0, "input": "<script>let x = 1;</script>\n", "keys": "<A-o>", "name": "tree_sitter_motions_work_across_injections", "primary": 0, "ranges": [[13, 12]], "selections": [[17, 12]], "text": "<script>let x = 1;</script>\n"}
+{"file": "foo.html", "index": 0, "input": "<script>let x = 1;</script>\n", "keys": "<A-o>", "name": "tree_sitter_motions_work_across_injections", "primary": 0, "ranges": [[18, 8]], "selections": [[27, 0]], "text": "<script>let x = 1;</script>\n"}
+{"file": "foo.html", "index": 0, "input": "<script>let x = 1;</script>\n", "keys": "<A-p>", "name": "tree_sitter_motions_work_across_injections", "primary": 0, "ranges": [[13, 12]], "selections": [[11, 8]], "text": "<script>let x = 1;</script>\n"}

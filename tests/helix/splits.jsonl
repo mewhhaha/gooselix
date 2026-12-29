@@ -1,0 +1,4 @@
+{"index": 0, "input": "", "keys": "3[<space><C-w>v<C-s><C-w>wuu3[<space><C-w>q%d", "name": "test_changes_in_splits_apply_to_all_views", "primary": 0, "ranges": [[0, 0]], "selections": [[0, 0]], "text": ""}
+{"index": 0, "input": "", "keys": "<C-w>v[<space><C-s><C-w>wkd<C-w>qd", "name": "test_changes_in_splits_apply_to_all_views", "primary": 0, "ranges": [[0, 0]], "selections": [[0, 0]], "text": ""}
+{"index": 0, "input": "", "keys": "[<space>[<space>[<space><C-w>vuuu<C-w>wUUU<C-w>quuu", "name": "test_changes_in_splits_apply_to_all_views", "primary": 0, "ranges": [[0, 0]], "selections": [[0, 0]], "text": ""}
+{"index": 0, "input": "test", "keys": "<C-w>sgf<C-w>wd<C-w>w<C-o><C-w>qd", "name": "test_changes_in_splits_jumplist_sync", "primary": 0, "ranges": [[0, 4]], "selections": [[0, 0]], "text": ""}
