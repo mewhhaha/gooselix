@@ -389,7 +389,7 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
     file_event(file, 1);
 }
 
-fn did_create(path: const u8[:], directory: bool = false) {
+fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = false) {
     var file: u8[>..] = [];
     file.append(path);
     for c in connections {
@@ -397,7 +397,7 @@ fn did_create(path: const u8[:], directory: bool = false) {
         lsp::file_operation(c.wire, c.client.capabilities, "didCreate", lsp_notification::DidCreateFiles,
                             file, "", directory);
     }
-    file_event(file, 1);
+    file_event(file, if overwrite { 2 } else { 1 });
 }
 
 fn did_delete(path: const u8[:], directory: bool = false) {

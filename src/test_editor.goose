@@ -1,3 +1,4 @@
+import term.logging;
 import term.terminal;
 import term.render;
 import tui.buffer;
@@ -33,6 +34,19 @@ import core.history;
 import os;
 
 fn main() {
+    // Timestamp vectors from helix-term/src/logging.rs.
+    var stamp: u8[>..] = [];
+    hxlog::format_timestamp(0,0,stamp);
+    assert(stamp=="1970-01-01T00:00:00.000");
+    stamp.clear();
+    hxlog::format_timestamp(90061,7,stamp);
+    assert(stamp=="1970-01-02T01:01:01.007");
+    stamp.clear();
+    hxlog::format_timestamp(1709209845,123,stamp);
+    assert(stamp=="2024-02-29T12:30:45.123");
+    stamp.clear();
+    hxlog::format_timestamp(951868800,0,stamp);
+    assert(stamp=="2000-03-01T00:00:00.000");
     var a = cli::Args {};
     let av = args();
     let tty_test = av.len > 1;

@@ -1,6 +1,7 @@
 // helix-view/src/document.rs and editor.rs -- the file-backed document
 // lifecycle. Only the focused document owns the editable array.
 namespace editor;
+import term.logging;
 import os;
 import core.chars;
 import core.diff;
@@ -57,6 +58,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     let preferred = if charset >= 0 { ec::ENCODINGS[charset] } else { "" };
     if meta.exists && !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     let id = new_buffer(e,name,text);
+    hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
     doc.last_disk = meta;
     doc.readonly = disk::readonly(name,meta);
@@ -205,6 +207,7 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
         return false;
     }
     queue_file_event(e,source,target);
+    hxlog::record(hxlog::INFO,"helix_view::editor","Moved file to ",target);
     if id >= 0 { assign_path(e,id,target); }
     return true;
 }
@@ -215,8 +218,23 @@ fn service_edits(e: Editor&) -> bool {
     var ids: i64[>..] = [];
     let original = e.doc;
     let mode = e.mode;
+    for r in svc::result.creates {
+        let target = svc::result.data[r.path_a..r.path_b];
+        let meta = path::metadata(target,false);
+        if document_id(e,target) >= 0 || (meta.exists && (!r.overwrite || !path::regular(meta))) {
+            fail(e,"Workspace edit cancelled: destination already exists");
+            return false;
+        }
+    }
+    for r in svc::result.deletes {
+        if !path::regular(path::metadata(svc::result.data[r.path_a..r.path_b],false)) {
+            fail(e,"Workspace edit cancelled: the file to delete has changed");
+            return false;
+        }
+    }
     for file in svc::result.files {
         let path = svc::result.data[file.path_a..file.path_b];
+        if svc::staged(svc::result.creates,path) { ids.push(-1); continue; }
         let id = load_document(e,path);
         if id < 0 { return false; }
         let old = svc::result.data[file.old_a..file.old_b];
@@ -234,6 +252,20 @@ fn service_edits(e: Editor&) -> bool {
     var t = hx::Transaction {};
     for edit in svc::result.edits {
         hx::change(t,edit.start,edit.end,svc::result.data[edit.a..edit.b]);
+    }
+    if !hx::prepare(t,e.text.len) { fail(e,"Workspace edit cancelled: invalid changes"); return false; }
+    for r in svc::result.creates {
+        let target = svc::result.data[r.path_a..r.path_b];
+        let ok,overwritten = disk::create_empty(target,r.overwrite);
+        if !ok { fail(e,"Could not create file for workspace edit"); return false; }
+        queue_file_event(e,"",target,false,overwritten);
+    }
+    for file,i in svc::result.files {
+        if ids[i] >= 0 { continue; }
+        let id = load_document(e,svc::result.data[file.path_a..file.path_b]);
+        if id < 0 { return false; }
+        if stored_text(e.docs[id]).len > 0 { fail(e,"Workspace edit cancelled: a file changed"); return false; }
+        ids[i] = id;
     }
     if t.edits.len > 0 && !apply(e,t) { return false; }
     if svc::result.selections.len > 0 {
@@ -259,6 +291,16 @@ fn service_edits(e: Editor&) -> bool {
         if !rename_path(e,svc::result.data[r.old_a..r.old_b],svc::result.data[r.new_a..r.new_b],r.overwrite) {
             return false;
         }
+    }
+    for r in svc::result.deletes {
+        let target = svc::result.data[r.path_a..r.path_b];
+        if !path::regular(path::metadata(target,false)) || !delete_file(target) {
+            fail(e,"Could not delete file for workspace edit");
+            return false;
+        }
+        let id = document_id(e,target);
+        if id >= 0 { e.docs[id].last_disk = path::Metadata {}; }
+        queue_file_event(e,target,"",true);
     }
     return true;
 }
@@ -321,6 +363,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
         assign_path(e,e.doc,name);
     }
     e.saved_docs.push(e.doc);
+    hxlog::record(hxlog::INFO,"helix_view::document","Saved ",name);
     clear_status(e);
     let lines = hx::line_count(e.text,e.docs[e.doc].revision)-(if ends_with(e.text,"\n") { 1 } else { 0 });
     format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",data.len,"B");

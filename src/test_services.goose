@@ -1523,6 +1523,29 @@ fn check_rename(old: const u8[:], dest: const u8[:], options: const u8[:], expec
     svc::clear_result();
 }
 
+fn check_resource(file: const u8[:], kind: const u8[:], options: const u8[:], expected: bool, staged: bool) {
+    var p: u8[>..] = [];
+    p.append("{\"documentChanges\":[{\"kind\":");
+    json::format_string(p, kind);
+    p.append(",\"uri\":\"");
+    lsp::encode_uri(file, p);
+    p.append("\",\"options\":");
+    p.append(options);
+    p.append("}]}");
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(p, parsed, decoded);
+    assert(err.len == 0);
+    assert(svc::workspace_edit(svc::connections[0], root) == expected);
+    assert(svc::has_workspace_edits() == staged);
+    if staged {
+        let entry = if kind == "create" { svc::result.creates[0] } else { svc::result.deletes[0] };
+        assert(svc::result.data[entry.path_a..entry.path_b] == file);
+        assert(entry.overwrite == (find(options, "overwrite") >= 0));
+    }
+    svc::clear_result();
+}
+
 fn test_save_chain(root: const u8[:]) {
     var file: u8[>..] = [];
     var helper: u8[>..] = [];
@@ -1530,6 +1553,15 @@ fn test_save_chain(root: const u8[:]) {
     format(helper, root, "/helper.rs");
     var renamed: u8[>..] = [];
     format(renamed, root, "/renamed file.rs");
+    check_resource(renamed, "create", "{}", true, true);
+    check_resource(helper, "create", "{}", false, false);
+    check_resource(helper, "create", "{\"overwrite\":true,\"ignoreIfExists\":true}", true, true);
+    check_resource(helper, "create", "{\"ignoreIfExists\":true}", true, false);
+    check_resource(helper, "delete", "{}", true, true);
+    check_resource(renamed, "delete", "{\"ignoreIfNotExists\":true}", true, false);
+    check_resource(renamed, "delete", "{}", false, false);
+    check_resource(root, "delete", "{}", false, false);
+    check_resource(helper, "delete", "{\"recursive\":true}", false, false);
     check_rename(helper, renamed, "{}", true, true);
     check_rename(helper, file, "{}", false, false);
     check_rename(helper, file, "{\"ignoreIfExists\":true}", true, false);
@@ -1538,6 +1570,8 @@ fn test_save_chain(root: const u8[:]) {
     svc::sync(file, "value\n", "rust", root);
     svc::sync_hidden(helper, "helper\n", "rust", root);
     check_rename(file, helper, "{\"overwrite\":true}", false, false);
+    check_resource(helper, "create", "{\"overwrite\":true}", false, false);
+    check_resource(helper, "delete", "{}", true, true);
     issue("hover", "", 0);
     assert(svc::result.popup == "ready");
     svc::clear_result();

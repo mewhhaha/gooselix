@@ -73,13 +73,3 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     if directory { file_picker(e,opts.files[0].path,false); }
     return true;
 }
-
-fn log_message(e: const Editor&, text: const u8[:]) {
-    if text.len == 0 || e.config.log_file.len == 0 { return; }
-    if !path::mkdir_all(path::parent(e.config.log_file)) { return; }
-    let fd = unix::hx_open(e.config.log_file,1089,384);
-    if fd < 0 { return; }
-    let _ = unix::write_all(fd,text);
-    let _ = unix::write_all(fd,"\n");
-    let _ = unix::hx_close(fd);
-}

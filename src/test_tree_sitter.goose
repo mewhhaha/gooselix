@@ -153,6 +153,7 @@ fn main() {
     incremental();
     long_function();
     partial_nodes();
+    branch_nodes();
     format_injection();
     javascript_predicates();
     rendering();
@@ -263,6 +264,19 @@ fn partial_nodes() {
         if node.kind == "}" && node.start == pos+1 { following = true; }
     }
     assert(previous && following);
+    for limit in [1,2,64,0] {
+        nodes.clear();
+        assert(ts::layer_branch(layers[0],spans,text,nodes,pos,-1,limit));
+        var n = 0;
+        var last = -1;
+        for &node,i in nodes {
+            if node.parent == 0 { n += 1; last = i; }
+            if i > 0 { assert(node.parent >= 0 && node.parent < i); }
+        }
+        assert(n == (if limit == 0 { 6001 } else { 2*limit+3 }));
+        assert(nodes[1].start == 0 && nodes[last].end == text.len-1);
+        assert(nodes[last].kind == "function_item");
+    }
     for edge in [0,text.len] {
         nodes.clear();
         assert(ts::layer_nodes(layers[0],spans,text,nodes,edge,edge));
@@ -314,4 +328,36 @@ fn format_injection() {
         }
     }
     assert(json && format_args);
+}
+
+fn branch_nodes() {
+    let source = "fn sum(xs: &[i32]) -> i32 { let n = 5; xs.iter().take(n).sum() }";
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    var nodes: ts::Node[>..] = [];
+    var branch: ts::Node[>..] = [];
+    assert(ts::layers("rust",source,0,source.len,2440,layers,spans));
+    assert(ts::layer_nodes(layers[0],spans,source,nodes,0,source.len,2440));
+    for at in source.len+1 {
+        branch.clear();
+        assert(ts::layer_branch(layers[0],spans,source,branch,at,2440));
+        var n = 0;
+        for &node in nodes {
+            if node.parent >= 0 {
+                let parent .= nodes[node.parent];
+                if parent.start > at || (parent.end <= at && !(at == source.len && parent.end == at)) {
+                    continue;
+                }
+            }
+            assert(n < branch.len && node.kind == branch[n].kind && node.field == branch[n].field);
+            assert(node.start == branch[n].start && node.end == branch[n].end);
+            if node.parent >= 0 {
+                let a .= nodes[node.parent];
+                let b .= branch[branch[n].parent];
+                assert(a.start == b.start && a.end == b.end && a.kind == b.kind);
+            }
+            n += 1;
+        }
+        assert(n == branch.len);
+    }
 }

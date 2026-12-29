@@ -164,7 +164,8 @@ fn receive(handle: i64) -> bool {
 }
 
 fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
-           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1) -> bool {
+           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
+           branch_limit: i64 = -1) -> bool {
     last_error.clear();
     let id = slot(kind);
     if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
@@ -188,7 +189,9 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     var header: u8[>..] = [];
     put_u32(header,id);
     put_u32(header,first);
-    put_u32(header,past);
+    // Source payloads are capped at 32 MiB. Slot zero uses the otherwise
+    // unused high bit to distinguish a branch from a full/ranged tree.
+    put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
     put_u32(header,if reuse { 4294967295 } else { text.len });
     put_u32(header,query.len);
     put_u32(header,if reuse { 0 } else { ranges.len });

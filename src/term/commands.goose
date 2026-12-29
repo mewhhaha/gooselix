@@ -1,5 +1,6 @@
 // helix-term/src/commands.rs -- static command dispatch and key callbacks.
 namespace editor;
+import term.logging;
 import std;
 import core.chars;
 import core.selection;
@@ -98,6 +99,7 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd.len == 0 || cmd == "no_op" { return; }
     if cmd[0] == ':' { typed(e,cmd[1..]); return; }
     if cmd[0] == '@' { queue_macro(e,-2,cmd[1..],count(e)); return; }
+    hxlog::record(hxlog::TRACE,"helix_term::commands",cmd);
     if needs_char(cmd) {
         e.pending.clear();
         e.pending.append(cmd);

@@ -139,11 +139,14 @@ class Session(terminal.Terminal):
         self.send(b":w " + flags + b"\r")
         self.expect(b"SAVEDMAIN")
         self.assertEqual(save.read_text(), expected)
+        if "SAVE_APPLY" in self.env:
+            self.assertFalse(helper.exists())
+            helper = self.root / "renamed helper.rs"
         self.assertEqual(helper.read_text(), "helper\n")
         if actions:
             self.send(b":wa --no-format --no-code-actions\r")
             self.expect(b"SAVEDHELPER")
-            self.assertEqual(helper.read_text(), "fixedhelper\n")
+            self.assertEqual(helper.read_text(), "updated\n" if "SAVE_APPLY" in self.env else "fixedhelper\n")
         self.send(b":qa\r")
         self.finish()
         log = (self.root / "save.log").read_text()
@@ -154,6 +157,11 @@ class Session(terminal.Terminal):
 
     def test_format_after_code_actions(self):
         self.save_case(b"", "ORDERED\n", True, True)
+
+    def test_apply_during_save(self):
+        self.env["SAVE_APPLY"] = "1"
+        self.save_case(b"", "ORDERED\n", True, True)
+        self.assertIn("reply:on-save", (self.root / "save.log").read_text())
 
     def test_save_without_formatting(self):
         self.save_case(b"--no-format", "ordered\n", True, False)
@@ -219,6 +227,73 @@ class Session(terminal.Terminal):
 
     def test_rejected_server_edit(self):
         self.rename_action(via_request=True, reject=True)
+
+    def file_resources(self, overwrite=False, reject=False):
+        self.env["FILE_RESOURCES"] = "1"
+        target = self.root / "modules/new file.rs"
+        if overwrite:
+            self.env["OVERWRITE"] = "1"
+            self.file("modules/new file.rs", b"preexisting\n")
+        if reject:
+            self.env["REJECT_RESOURCES"] = "1"
+        self.start(self.source.name, self.other.name)
+        self.expect(b"Peer ready")
+        self.send(b" a")
+        self.expect(b"Code actions")
+        self.send(b"\r")
+        self.expect(b"APPLIED")
+        if reject:
+            self.assertFalse(target.exists())
+            self.assertEqual(self.other.read_text(), "pr();\n")
+            self.send(b":qa\r")
+            self.finish()
+            self.transcript("reply:rename/helper")
+            return
+        self.assertFalse(self.other.exists())
+        self.assertEqual(target.read_bytes(), b"")
+        self.send(b":wa --no-code-actions --no-format\r")
+        self.expect(b"SAVEDOTHER")
+        self.assertEqual(target.read_text(), "generated\n")
+        self.send(b":bn\r")
+        self.expect(b"more text.rs")
+        self.send(b":qa\r")
+        self.finish()
+        self.assertFalse(self.other.exists())
+        self.transcript("didCreateFiles", "didDeleteFiles", "didOpen new%20file.rs",
+                        "didSave new%20file.rs")
+        log = (self.root / "peer.log").read_text()
+        self.assertLess(log.index("didSave new%20file.rs"), log.index("didClose more%20text.rs"), log)
+        self.assertEqual(self.source.read_text(), "pr\n")
+
+    def test_delete_active(self):
+        self.env["DELETE_ACTIVE"] = "1"
+        self.begin()
+        self.send(b"A(saved)\x1b[27u")
+        self.expect(b"saved")
+        self.send(b" a")
+        self.expect(b"Code actions")
+        self.send(b"\r")
+        self.expect(b"APPLIED")
+        self.assertFalse(self.source.exists())
+        self.send(b":w\r")
+        self.expect(b"RESTORED")
+        self.send(b":q\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "pr(saved)\n")
+        self.transcript("didDeleteFiles", "didCreateFiles", "didSave main.rs")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("didOpen main.rs"), 1, log)
+        self.assertLess(log.index("didDeleteFiles"), log.index("didCreateFiles"), log)
+        self.assertLess(log.index("didSave main.rs"), log.index("didClose main.rs"), log)
+
+    def test_create_and_delete(self):
+        self.file_resources()
+
+    def test_create_overwrite(self):
+        self.file_resources(overwrite=True)
+
+    def test_rejected_resource(self):
+        self.file_resources(reject=True)
 
     def test_file_notifications(self):
         self.begin()

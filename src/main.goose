@@ -1,5 +1,6 @@
 // helix-term/src/main.rs. One entry point for the interactive editor and
 // the headless driver, compiled to WebAssembly and linked by wtime-aot.
+import term.logging;
 import os;
 import core.history;
 import loader.grammar;
@@ -33,6 +34,10 @@ fn edit(a: const cli::Args&) -> i32 {
     config::paths(cfg,a.config_file,a.log_file);
     if a.health { return cli::health(cfg,a.category); }
     if a.grammar.len > 0 { return if grammar::run(a.grammar) { 0 } else { 1 }; }
+    if !hxlog::init(cfg.log_file,a.verbose) && (a.log_file.len > 0 || a.verbose > 0) {
+        return report("Failed to initialize logging");
+    }
+    defer { hxlog::close(); }
     if a.working_dir.len > 0 {
         if unix::hx_chdir(a.working_dir) < 0 { return report("Could not change working directory"); }
     } else if a.files.len > 0 && is_dir(a.files[0].path) {
@@ -44,13 +49,14 @@ fn edit(a: const cli::Args&) -> i32 {
     editor::init(e);
     let code = session(e,a);
     editor::stop(e);
+    hxlog::record(hxlog::INFO,"helix_term","Session ended");
     return code;
 }
 
 fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
-    if a.verbose > 0 { editor::log_message(e,"Starting Gooselix"); }
+    hxlog::record(hxlog::INFO,"helix_term","Starting Gooselix");
+    hxlog::record(hxlog::DEBUG,"helix_term::application","Working directory ",e.cwd);
     if !editor::configure(e,!a.headless) {
-        editor::log_message(e,e.status);
         if a.strict { return report(e.status); }
     }
     if !editor::startup(e,a) { return report(e.status); }

@@ -29,6 +29,9 @@ struct SyntaxNode {
     name: i64 = -1,
     body: i64 = -1,
     test: bool = false,
+    native: bool = false,
+    error: bool = false,
+    open_at: i64 = -1,
 }
 
 struct Symbol {
@@ -80,6 +83,23 @@ fn group_nodes(nodes: SyntaxNode[>..]&, first: i64, last: i64, kind: NodeKind) -
 }
 
 fn covering_node(nodes: const SyntaxNode[:], a: i64, b: i64, named: bool) -> i64 {
+    if nodes[0].native {
+        // Native nodes arrive in source preorder. The last node beginning
+        // at or before the selection is itself a match or has an ancestor
+        // that spans the selection. This avoids scanning all prior siblings.
+        var left = 0;
+        var right = nodes.len;
+        while left < right {
+            let mid = left+(right-left)/2;
+            if nodes[mid].start <= a { left = mid+1; }
+            else { right = mid; }
+        }
+        var n = max(0,left-1);
+        while n > 0 && (nodes[n].end < b || nodes[n].end <= a || (named && !nodes[n].named)) {
+            n = nodes[n].parent;
+        }
+        return n;
+    }
     var idx = 0;
     while true {
         var child = nodes[idx].first;
@@ -368,18 +388,23 @@ fn native_kind(name: const u8[:], named: bool) -> NodeKind {
 // Adapt the grammar's preorder traversal without discarding anonymous
 // children or replacing them with lexical tokens. Parent indices must refer
 // to previously emitted nodes. A partial response uses the fallback tree.
-fn native_tree(text: const u8[:], source: const ts::Node[:], nodes: SyntaxNode[>..]&) -> bool {
+fn native_tree(text: const u8[:], source: const ts::Node[:], nodes: SyntaxNode[>..]&,
+               keep_raw: bool = false) -> bool {
     if source.len == 0 { return false; }
     for entry,i in source {
         if entry.start < 0 || entry.end > text.len || entry.start > entry.end ||
            (i > 0 && (entry.parent < 0 || entry.parent >= i)) { return false; }
         // If a script body is still an opaque raw node, allow the fallback
         // to expose the embedded statements and their enclosing element.
-        if entry.kind == "raw_text" && i > 0 && source[entry.parent].kind == "script_element" { return false; }
+        if !keep_raw && entry.kind == "raw_text" && i > 0 && source[entry.parent].kind == "script_element" {
+            return false;
+        }
         let parent = if i == 0 { -1 } else { entry.parent };
         let kind = if i == 0 { NodeKind.Document } else { native_kind(entry.kind,entry.named) };
         let idx = add_node(nodes,parent,kind,entry.start,entry.end);
         nodes[idx].named = entry.named;
+        nodes[idx].native = true;
+        nodes[idx].error = entry.kind == "ERROR";
         if parent >= 0 {
             if entry.field == "body" { nodes[parent].body = i; }
             if entry.field == "name" || entry.field == "declarator" || entry.field == "pattern" ||
@@ -392,12 +417,13 @@ fn native_tree(text: const u8[:], source: const ts::Node[:], nodes: SyntaxNode[>
         if !item.named || item.first == item.last { continue; }
         let a = nodes[item.first];
         let b = nodes[item.last];
-        if a.start != item.start || b.end != item.end || a.start == b.start ||
+        if a.start == b.start ||
            next_char(text,a.start) != a.end || next_char(text,b.start) != b.end { continue; }
         let ch = char_at(text,a.start);
         let open,close = get_pair(ch);
         if is_open_pair(ch) && char_at(text,b.start) == close {
             item.open = open;
+            item.open_at = a.start;
             item.close = b.start;
         }
     }

@@ -96,6 +96,22 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     return false;
 }
 
+// LSP CreateFile has a distinct lifecycle. The new empty file exists
+// immediately, while any following text edits remain in the editor.
+fn create_empty(file: const u8[:], overwrite: bool) -> bool, bool {
+    if !path::mkdir_all(path::parent(file)) { return false,false; }
+    // O_EXCL and O_NOFOLLOW reject existing links, including dangling ones.
+    let fd = unix::hx_open(file,0x200c1,438);
+    if fd >= 0 { return unix::hx_close(fd) == 0,false; }
+    if fd != -17 || !overwrite { return false,false; }
+    let before = path::metadata(file,false);
+    if !path::regular(before) { return false,false; }
+    let existing = unix::hx_open(file,0x20801,0);
+    if existing < 0 { return false,false; }
+    let ok = same(before,path::metadata(file,false)) && unix::hx_ftruncate(existing,0) == 0;
+    return unix::hx_close(existing) == 0 && ok,true;
+}
+
 // Bounded reads for previews. wtime's standalone host supplies ordinary
 // whole-file reads. The editor host also supports streaming from an fd.
 fn prefix(name: const u8[:], limit: i64, data: u8[>..]&) -> bool {

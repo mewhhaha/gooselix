@@ -9,6 +9,8 @@
  * byte range, source length, query length, included range count, then
  * source bytes, range pairs and query bytes.
  * UINT32_MAX reuses the previous tree, zero query bytes reuse its slot.
+ * In slot zero, bit 31 of the byte-range end requests a single branch
+ * at the start byte. The low bits are the sibling limit (zero for all).
  * Responses contain status, byte count and node or query records.
  */
 #include <tree_sitter/api.h>
@@ -38,6 +40,82 @@ static void number(uint32_t n) { put(&n, 4); }
 static void string(const char *s, uint32_t n) { number(n); put(s, n); }
 static void name(const char *s) { string(s, s ? strlen(s) : 0); }
 
+static void emit_node(TSNode node, uint32_t parent, const char *field) {
+    number(ts_node_start_byte(node));
+    number(ts_node_end_byte(node));
+    number(parent); /* One-based, zero at the root. */
+    number(ts_node_is_named(node));
+    name(ts_node_type(node));
+    name(field);
+}
+
+/* A branch request walks ancestors at one byte and emits their immediate
+ * children in preorder. Seek down the cursor's path and skip whole sibling
+ * subtrees. In bounded mode always keep both ends of a wide child list. */
+static void branch(TSNode root, uint32_t at, uint32_t limit) {
+    typedef struct {
+        uint32_t parent, remaining;
+        bool tail;
+    } Window;
+    Window *stack = NULL;
+    TSTreeCursor cursor = ts_tree_cursor_new(root);
+    uint32_t depth = 0, cap = 0, index = 0;
+    bool eof = at == ts_node_end_byte(root);
+    while (!full) {
+        TSNode node = ts_tree_cursor_current_node(&cursor);
+        emit_node(node, depth ? stack[depth-1].parent : 0, ts_tree_cursor_current_field_name(&cursor));
+        if (++index > 300000) { full = true; break; }
+        uint32_t n = ts_node_child_count(node);
+        bool inside = ts_node_start_byte(node) <= at &&
+                      (at < ts_node_end_byte(node) || (eof && at == ts_node_end_byte(node)));
+        if (n && inside) {
+            uint32_t parent = index;
+            uint32_t first = 0, last = n-1;
+            if (limit && n > 2*limit+3) {
+                int64_t pivot = ts_tree_cursor_goto_first_child_for_byte(&cursor, at);
+                if (pivot < 0) {
+                    if (!ts_tree_cursor_goto_last_child(&cursor)) { full = true; break; }
+                    pivot = n-1;
+                }
+                if ((uint32_t)pivot > limit+1) {
+                    emit_node(ts_node_child(node,0), parent, ts_node_field_name_for_child(node,0));
+                    ++index;
+                    first = (uint32_t)pivot-limit;
+                }
+                if ((uint32_t)pivot+limit+2 < n) last = (uint32_t)pivot+limit;
+                for (uint32_t i = pivot; i > first; --i) {
+                    if (!ts_tree_cursor_goto_previous_sibling(&cursor)) { full = true; break; }
+                }
+            } else if (!ts_tree_cursor_goto_first_child(&cursor)) { full = true; break; }
+            if (depth == cap) {
+                cap = (cap + 16) * 2;
+                stack = realloc(stack, cap * sizeof(*stack));
+                if (!stack) exit(3);
+            }
+            stack[depth++] = (Window){parent, last-first, last+1 < n};
+            continue;
+        }
+        while (depth) {
+            Window *w = &stack[depth-1];
+            if (w->remaining) {
+                --w->remaining;
+                if (!ts_tree_cursor_goto_next_sibling(&cursor)) full = true;
+                break;
+            }
+            if (!ts_tree_cursor_goto_parent(&cursor)) { full = true; break; }
+            if (w->tail) {
+                w->tail = false;
+                if (!ts_tree_cursor_goto_last_child(&cursor)) full = true;
+                break;
+            }
+            --depth;
+        }
+        if (!depth) break;
+    }
+    free(stack);
+    ts_tree_cursor_delete(&cursor);
+}
+
 /* For a restricted node stream seek directly to the first overlapping
  * child. Retain the nearest predecessor's rightmost chain, and one
  * following sibling at each level. The ordinary full-document stream
@@ -58,12 +136,7 @@ static void nodes(TSNode root, uint32_t first, uint32_t past) {
     uint32_t depth = 0, cap = 0, index = 0;
     for (;;) {
         TSNode node = ts_tree_cursor_current_node(&cursor);
-        number(ts_node_start_byte(node));
-        number(ts_node_end_byte(node));
-        number(depth ? parents[depth - 1] : 0); /* One-based, zero at the root. */
-        number(ts_node_is_named(node));
-        name(ts_node_type(node));
-        name(ts_tree_cursor_current_field_name(&cursor));
+        emit_node(node, depth ? parents[depth - 1] : 0, ts_tree_cursor_current_field_name(&cursor));
         if (full) break;
         ++index;
         if (first_child(&cursor, node, first, past)) {
@@ -242,7 +315,9 @@ int main(int argc, char **argv) {
         }
         if (!tree) status = 1;
         if (!status) {
-            if (!slot) nodes(ts_tree_root_node(tree), msg[1], msg[2]);
+            if (!slot && (msg[2] >> 31))
+                branch(ts_tree_root_node(tree), msg[1], msg[2] & 0x7fffffffu);
+            else if (!slot) nodes(ts_tree_root_node(tree), msg[1], msg[2]);
             else if (!queries[slot]) status = 2;
             else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot == 4);
         }

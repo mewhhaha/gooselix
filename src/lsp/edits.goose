@@ -87,6 +87,57 @@ fn file_edit(file: const u8[:]) -> i64 {
     -1
 }
 
+fn staged(entries: const ResourceFile[:], file: const u8[:]) -> bool {
+    for entry in entries {
+        if result.data[entry.path_a..entry.path_b] == file { return true; }
+    }
+    false
+}
+
+fn resource_used(file: const u8[:]) -> bool {
+    if staged(result.creates, file) || staged(result.deletes, file) { return true; }
+    for r in result.renames {
+        if file == result.data[r.old_a..r.old_b] || file == result.data[r.new_a..r.new_b] { return true; }
+    }
+    false
+}
+
+// helix-view/src/handlers/lsp.rs apply_document_resource_op. Limit client
+// resource operations to ordinary files and keep editor buffers available
+// on deletion. Explicit overwrite takes precedence over ignoreIfExists.
+fn stage_resource(record: json::Node?, create: bool) -> bool {
+    var file: u8[>..] = [];
+    if !file_name(rpc::string(record, "uri"), file) || resource_used(file) { return false; }
+    let options .= json::member(record, "options");
+    let target = path::metadata(file, false);
+    let overwrite = create && rpc::boolean(options, "overwrite");
+    if create {
+        if target.exists && !overwrite { return rpc::boolean(options, "ignoreIfExists"); }
+        if file_edit(file) >= 0 || file == buffer.path || document_index(file) >= 0 { return false; }
+        if target.exists && !path::regular(target) { return false; }
+        var dir = path::parent(file);
+        while dir != "/" {
+            let parent = path::metadata(dir);
+            if parent.exists {
+                if !is_dir(dir) { return false; }
+                break;
+            }
+            if resource_used(dir) { return false; }
+            dir = path::parent(dir);
+        }
+    } else {
+        if !target.exists { return rpc::boolean(options, "ignoreIfNotExists"); }
+        if !path::regular(target) || rpc::boolean(options, "recursive") { return false; }
+    }
+    let a = result.data.len;
+    result.data.append(file);
+    let change = ResourceFile { a, result.data.len, overwrite };
+    if create { result.creates.push(change); }
+    else { result.deletes.push(change); }
+    event::request_redraw(redraw);
+    true
+}
+
 fn stage_rename(record: json::Node?) -> bool {
     var old: u8[>..] = [];
     var dest: u8[>..] = [];
@@ -95,11 +146,7 @@ fn stage_rename(record: json::Node?) -> bool {
     if old == dest { return true; }
     // Disallow overlapping moves and destinations whose contents would be
     // lost from another open buffer or a preceding edit in this operation.
-    for r in result.renames {
-        let source = result.data[r.old_a..r.old_b];
-        let target = result.data[r.new_a..r.new_b];
-        if old == source || old == target || dest == source || dest == target { return false; }
-    }
+    if resource_used(old) || resource_used(dest) { return false; }
     let source = path::metadata(old, false);
     if !is_dir(path::parent(dest)) || (source.exists && !path::regular(source)) ||
        (!source.exists && document_index(old) < 0) { return false; }
@@ -144,7 +191,7 @@ fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const
     if previous >= 0 {
         let e = result.files[previous];
         original.append(result.data[e.new_a..e.new_b]);
-    } else if !read_target(file, original) { return false; }
+    } else if !staged(result.creates, file) && !read_target(file, original) { return false; }
     if !apply_to_text(original, encoding, edits, updated) { return true; }
     if previous < 0 {
         let a = result.data.len;
@@ -183,9 +230,10 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) {
 
 fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?) -> bool {
     var file: u8[>..] = [];
-    if !rpc::array(items) || !file_name(uri, file) || !original_path(file) { return false; }
+    if !rpc::array(items) || !file_name(uri, file) || !original_path(file) ||
+       staged(result.deletes, file) { return false; }
     var edits: lsp::TextEdit[>..] = [];
-    lsp::read_edits(items, edits);
+    if !lsp::read_edits(items, edits) { return false; }
     if file == buffer.path {
         if version >= 0 && version != buffer.version { return false; }
         active_edits(c, edits);
@@ -200,36 +248,46 @@ fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::No
     return external_edits(file, c.client.encoding, edits);
 }
 
+var failed_change: i64 = -1;
+
 fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
+    failed_change = -1;
     if !rpc::object(changes) || busy() { return false; }
     let documents .= json::member(changes, "documentChanges");
     let files .= json::member(changes, "changes");
     var ok = true;
+    var index = 0;
     if rpc::array(documents) {
         var record .= rpc::first(documents);
         while record {
             let target .= json::member(record, "textDocument");
             let kind = rpc::string(record, "kind");
             if kind == "rename" { ok = stage_rename(record); }
+            else if kind == "create" || kind == "delete" { ok = stage_resource(record, kind == "create"); }
             else if kind.len == 0 {
                 ok = document_edits(c, rpc::string(target, "uri"), rpc::integer(target, "version", -1),
                                     json::member(record, "edits"));
             } else { ok = false; }
             if !ok { break; }
+            index++;
             record .= record.next;
         }
     } else if rpc::object(files) {
         var file .= rpc::first(files);
         while file {
             if !document_edits(c, file.key, -1, file) { ok = false; break; }
+            index++;
             file .= file.next;
         }
-    } else { return false; }
+    } else { return !rpc::nonnull(documents) && !rpc::nonnull(files); }
     if !ok {
+        failed_change = index;
         // Never hand the editor half an operation if a later document failed.
         result.edits.clear();
         result.files.clear();
         result.renames.clear();
+        result.creates.clear();
+        result.deletes.clear();
         result.data.clear();
     }
     return ok;

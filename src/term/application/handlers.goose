@@ -1,6 +1,7 @@
 // helix-term/src/application/handlers/ -- exchange immutable snapshots
 // with language, debug and repository services between input events.
 namespace editor;
+import term.logging;
 import os;
 import core.chars;
 import core.graphemes;
@@ -87,6 +88,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
+    hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     if svc::poll() { service_result(e); }
     return handled;

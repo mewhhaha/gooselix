@@ -1,5 +1,6 @@
 // helix-term/src/config.rs -- user and workspace settings.
 namespace editor;
+import term.logging;
 import os;
 import core.line_ending;
 import core.syntax;
@@ -94,6 +95,7 @@ fn terminal_defaults(c: Config&) {
 }
 
 fn configure(e: Editor&, prompt: bool) -> bool {
+    hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
     var err: u8[>..] = [];
     config::paths(c,e.config.config_file,e.config.log_file);

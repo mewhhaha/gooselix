@@ -196,7 +196,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         edits.push(Insertion { other.anchor, other.head, true, text });
     }
     var additional: lsp::TextEdit[>..] = [];
-    lsp::read_edits(extra, additional);
+    let _ = lsp::read_edits(extra, additional);
     for e in additional {
         let a = lsp::lsp_pos_to_pos(document(), e.range.start);
         let b = lsp::lsp_pos_to_pos(document(), e.range.end);

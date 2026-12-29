@@ -33,6 +33,8 @@ var object_revision = -1;
 var object_epoch = -1;
 var object_size = 0;
 var object_clock = 0;
+var object_serial = 0;
+var object_generation = -1;
 var object_language: u8[..64] = [];
 var object_layers: ts::Layer[>..] = [];
 var object_spans: ts::Span[>..] = [];
@@ -92,33 +94,44 @@ fn capture_for_pos(ranges: const CaptureRange[:], pos: i64, mode: i64) -> Range 
 
 fn prepare_object_cache(text: const u8[:], revision: i64) {
     if revision >= 0 && object_revision == revision && object_size == text.len &&
-       object_epoch == line_epoch && object_language == ts::active { return; }
+       object_epoch == line_epoch && object_language == ts::active &&
+       object_generation == ts::generation { return; }
     object_entries.clear();
     object_ranges.clear();
     object_layers.clear();
     object_spans.clear();
     object_clock = 0;
+    object_serial += 1;
+    object_generation = ts::generation;
     object_revision = revision;
     object_epoch = line_epoch;
     object_size = text.len;
     object_language = ts::active;
     if ts::active.len > 0 {
-        let _ = ts::layers(ts::active,text,0,text.len,revision,object_layers,object_spans);
+        let _ = ts::layers(ts::active,text,0,text.len,revision,object_layers,object_spans,true);
     }
 }
 
-fn layer_at_object(pos: i64) -> i64 {
+fn in_object_span(layer: ts::Layer, pos: i64) -> bool {
+    if pos < layer.start || pos >= layer.end { return false; }
+    if layer.first == layer.past { return true; }
+    for span in object_spans[layer.first..layer.past] {
+        if span.start <= pos && pos < span.end { return true; }
+    }
+    return false;
+}
+
+fn layer_for_object_range(start: i64, end: i64) -> i64 {
     if object_layers.len == 0 { return -1; }
     var pick = 0;
     for layer,i in object_layers {
-        if layer.depth <= object_layers[pick].depth || pos < layer.start || pos >= layer.end { continue; }
-        if layer.first == layer.past { pick = i; }
-        for span in object_spans[layer.first..layer.past] {
-            if span.start <= pos && pos < span.end { pick = i; break; }
-        }
+        if layer.parent != pick { continue; }
+        if in_object_span(layer,start) && (start == end || in_object_span(layer,end)) { pick = i; }
     }
     return pick;
 }
+
+fn layer_at_object(pos: i64) -> i64 { layer_for_object_range(pos,pos) }
 
 fn cached_object(key: ObjectKey, pos: i64) -> Range, bool {
     for &entry in object_entries {
@@ -171,7 +184,7 @@ fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Ran
     let source = text[layer.start..layer.end];
     if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
                            if layer.parent < 0 { object_revision } else { -1 },
-                           ts::layer_ranges(layer,object_spans),layer.start) { return false; }
+                           ts::layer_ranges(layer,object_spans),layer.start,-1,layer.id) { return false; }
     var names: const u8[:][>..] = [];
     var patterns: ts::Pattern[>..] = [];
     var raw: ts::RawCapture[>..] = [];

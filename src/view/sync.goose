@@ -17,7 +17,8 @@ fn sync_services(e: Editor&) {
     for event in e.file_events {
         let old = e.event_paths[event.first..event.middle];
         let new = e.event_paths[event.middle..event.end];
-        if old.len == 0 { svc::did_create(new); }
+        if event.deleted { svc::did_delete(old); }
+        else if old.len == 0 { svc::did_create(new,false,event.overwritten); }
         else {
             if new.len > 0 { svc::did_move(old,new); }
             svc::closed(old);

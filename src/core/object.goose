@@ -334,7 +334,11 @@ fn object_at(text: const u8[:], pos: i64, ch: i64, mode: i64) -> Range {
     let hit,found = cached_object(key,pos);
     if found { return hit; }
     var hits: Range[>..] = [];
-    if !layer_objects(text,key,object_name(ch),hits) {
+    if key.layer >= 0 {
+        // A known injection can own this position without providing a
+        // textobject query. Its parent language must not supply a capture.
+        let _ = layer_objects(text,key,object_name(ch),hits);
+    } else {
         var nodes: SyntaxNode[>..] = [];
         syntax_tree(text,nodes);
         structural_captures(text,nodes,ch,mode != 0,hits);

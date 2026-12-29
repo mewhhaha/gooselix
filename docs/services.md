@@ -35,6 +35,17 @@ snippets = true
 goto-reference-include-declaration = false
 ```
 
+Language entries in `languages.toml` can override path and word completion and request code actions before formatting a save.
+
+```toml
+[[language]]
+name = "go"
+word-completion = { enable = true, trigger-length = 5 }
+path-completion = true
+auto-format = true
+code-actions-on-save = ["source.organizeImports"]
+```
+
 Debug adapters can request an external terminal when `[editor.terminal]` contains an installed `command` and its `args`. Gooselix passes the configured arguments followed by the adapter’s literal argument list. Without a configured terminal the debugger advertises that the feature is unavailable.
 
 A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`. These variables take an executable path or name. An empty `GOOSELIX_LSP` disables automatic language-server startup.
@@ -47,12 +58,24 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | LSP | [lsp](../src/lsp), [lsp_types](../src/lsp_types) | Full and incremental synchronization across open documents, UTF-8/16/32 offsets, multiple providers, definitions, declarations, implementations, type definitions, references, highlights, symbol pickers, hover, signature help, document links, rename, code actions, formatting and workspace commands |
 | Diagnostics | [diagnostics](../src/lsp/diagnostics.goose), [decorations](../src/lsp/decorations.goose) | Push and pull diagnostics, picker and motions, diagnostic yank, automatic symbol highlighting, inlay hints and document colors |
 | Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variables, transforms and tabstops |
+| Save | [save](../src/lsp/save.goose), [files](../src/view/files.goose) | Ordered code actions, action resolution, configured external formatter or LSP formatting, write flags |
+| Workspace edits | [edits](../src/lsp/edits.goose), [result](../src/lsp/result.goose) | Versioned text changes, multiple files, resource operations, deferred command dispatch and server acknowledgments |
 | DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, lazy variable expansion, evaluation, stepping, pause, restart and termination |
 | Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
 
 Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. A restart reopens associated files using their current contents.
 
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
+
+Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly and `Ctrl-y` accepts a candidate.
+
+### Saving and workspace edits
+
+For each configured save action, Gooselix asks an initialized provider for matching actions in the configured order. It resolves incomplete actions, applies their text edits, synchronizes affected buffers, then requests the next kind. Commands attached to save actions are skipped. When automatic formatting is enabled, a configured external formatter takes precedence over LSP formatting. Use `:write --no-code-actions` to skip code actions or `:write --no-format` to skip formatting. Service work during a save has a five-second total deadline. A missing provider adds no wait.
+
+The service interface starts the sequence with `svc::begin_save` and advances it with `svc::save_step`. The editor checks `svc::has_workspace_edits()`, reads `svc::result`, validates the base documents and calls `svc::edits_applied(ok)` before clearing the result. The same handoff handles server requests and interactive refactors. It delays the reply to `workspace/applyEdit` until the editor reports success or failure. A command supplied with an interactive code action runs after the edit succeeds and the changed documents have been synchronized.
+
+File creation, renaming and deletion affect the filesystem immediately. Following text edits stay in unsaved buffers. An edit sent to the new URI after a rename updates the moved document. The editor keeps open documents available after deletion. Resource changes respect the protocol's overwrite and ignore flags. Overwriting an existing open destination is rejected.
 
 For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
 
@@ -84,7 +107,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits across focus changes, a fragmented stdio debugger, an external terminal recorder and a TCP parent/child debugger. The editor suite exercises key sequences and the actual terminal using a pseudo-terminal. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests and changes to hidden buffers. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
@@ -103,7 +126,8 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 ## Current limits
 
 - A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Pull diagnostics, inlays and automatic reference highlights refresh for the focused document.
-- Workspace edits support text changes. Server-requested resource creation, renaming and deletion are rejected. The editor sends matching post-operation and watched-file notifications on first writes and moves. There is no system-wide file watcher or pre-operation workspace edit request.
+- Workspace resource operations support regular files. Recursive deletion, directory operations, symlinks and overlapping operations on the same path are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
+- The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher or support for `workspace/willCreateFiles`, `workspace/willRenameFiles` and `workspace/willDeleteFiles`.
 - Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
 - DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. Environment overrides from these requests are ignored. Breakpoints persist across debugging sessions for the lifetime of the editor.
 - Git uses the installed Git CLI. Status and baseline reads run synchronously. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.

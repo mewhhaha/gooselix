@@ -89,6 +89,15 @@ def server(path, log):
             send(method="workspace/configuration", params=dict(items=[dict(section="demo")]), id=66)
             response = read()
             assert response.get("id") == 66 and response["result"] == [None], response
+            if "SAVE_APPLY" in os.environ:
+                moved = (path / "renamed helper.rs").as_uri()
+                changes = [dict(kind="rename", oldUri=other, newUri=moved),
+                           dict(textDocument=dict(uri=moved, version=None), edits=[edit(11, "updated")])]
+                send(method="workspace/applyEdit", params=dict(edit=dict(documentChanges=changes)), id="on-save")
+                response = read()
+                assert response["id"] == "on-save" and response["result"]["applied"], response
+                print("reply:on-save", file=log, flush=True)
+                other = moved
             word = docs[current].strip()
             reply([edit(len(word), word.upper())])
         elif method == "textDocument/didSave":

@@ -11,7 +11,7 @@ Usage: gooselix [OPTIONS] [file[:row[:col]] ...]
   -c, --config PATH           Use a different config.toml
   -w, --working-dir PATH      Change working directory
       --log PATH              Use a different log file
-  -v                          Enable startup logging
+  -v                          Increase log verbosity up to three times
       --vsplit, --hsplit      Open files in vertical or horizontal splits
       --strict                Return an error on command failures
       --headless              Read files or stdin and print the active buffer

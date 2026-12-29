@@ -16,6 +16,7 @@ def run(log):
     uri = (Path.cwd() / "main.rs").as_uri()
     other = (Path.cwd() / "more text.rs").as_uri()
     renamed = (Path.cwd() / "renamed helper.rs").as_uri()
+    created = (Path.cwd() / "modules" / "new file.rs").as_uri()
     versions = {}
     texts = {}
     while message := read():
@@ -29,7 +30,7 @@ def run(log):
             snippets = p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
             assert snippets == ("EXPECT_OPTIONS" not in os.environ)
             options = dict(filters=[dict(pattern=dict(glob="**/*.rs", matches="file"))])
-            workspace = dict(fileOperations=dict(didCreate=options, didRename=options))
+            workspace = dict(fileOperations=dict(didCreate=options, didRename=options, didDelete=options))
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
                                              workspace=workspace, hoverProvider=True, documentLinkProvider={},
                                              referencesProvider=True, documentHighlightProvider=True,
@@ -45,8 +46,18 @@ def run(log):
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="RENAMED")))
             continue
         elif method == "workspace/didCreateFiles":
+            if "DELETE_ACTIVE" in os.environ:
+                assert p["files"] == [dict(uri=uri)]
+                continue
+            if "FILE_RESOURCES" in os.environ:
+                assert p["files"] == [dict(uri=created)], p
+                continue
             assert p["files"] == [dict(uri=(Path.cwd() / "created.rs").as_uri())]
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="CREATED")))
+            continue
+        elif method == "workspace/didDeleteFiles":
+            target = uri if "DELETE_ACTIVE" in os.environ else other
+            assert p["files"] == [dict(uri=target)]
             continue
         elif method == "textDocument/codeAction":
             def edit(file, name):
@@ -56,7 +67,23 @@ def run(log):
             changes = [edit(uri, "ok"), edit(other, "fn"),
                        dict(kind="rename", oldUri=other, newUri=renamed),
                        edit(renamed, "helper"), edit(uri, "helper")]
-            if "APPLY_REQUEST" in os.environ:
+            if "DELETE_ACTIVE" in os.environ:
+                changes = [dict(kind="delete", uri=uri)]
+                result = [dict(title="Delete document", command="fixture.request")]
+            elif "FILE_RESOURCES" in os.environ:
+                create = dict(kind="create", uri=created,
+                              options=dict(overwrite="OVERWRITE" in os.environ))
+                zero = dict(line=0, character=0)
+                changes = [dict(kind="create", uri=uri, options=dict(ignoreIfExists=True)),
+                           dict(kind="delete", uri=renamed, options=dict(ignoreIfNotExists=True)),
+                           create,
+                           dict(textDocument=dict(uri=created, version=None), edits=[
+                               dict(range=dict(start=zero, end=zero), newText="generated\n")]),
+                           dict(kind="delete", uri=other)]
+                if "REJECT_RESOURCES" in os.environ:
+                    changes.append(dict(kind="delete", uri=Path.cwd().as_uri()))
+                result = [dict(title="Organize files", command="fixture.request")]
+            elif "APPLY_REQUEST" in os.environ:
                 result = [dict(title="Rename helper", command="fixture.request")]
             else:
                 result = [dict(title="Rename helper", kind="refactor",
@@ -71,7 +98,12 @@ def run(log):
                 assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
                 result = "AFTERRENAME"
         elif not method and message["id"] == "rename/helper":
-            assert message["result"]["applied"] == ("REJECT_RENAME" not in os.environ), message
+            assert message["result"]["applied"] == (
+                "REJECT_RENAME" not in os.environ and "REJECT_RESOURCES" not in os.environ), message
+            if "REJECT_RESOURCES" in os.environ:
+                assert message["result"]["failedChange"] == 5, message
+            elif "REJECT_RENAME" in os.environ:
+                assert message["result"]["failedChange"] == 2, message
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="APPLIED")))
             continue
         elif method == "textDocument/documentHighlight":
@@ -98,7 +130,11 @@ def run(log):
             del texts[file]
             continue
         elif method == "textDocument/didSave":
-            if file in (other, renamed):
+            if "DELETE_ACTIVE" in os.environ:
+                assert file == uri and texts[file] == "pr(saved)\n"
+                write(dict(jsonrpc="2.0", method="window/showMessage",
+                           params=dict(type=3, message="RESTORED")))
+            elif file in (other, renamed, created):
                 write(dict(jsonrpc="2.0", method="window/showMessage",
                            params=dict(type=3, message="SAVEDOTHER")))
             continue

@@ -30,11 +30,18 @@ fn completion_edit(doc: Document, item: json::Node?, cursor: i64, replace: bool)
     return fallback, rpc::string(item, "label");
 }
 
-fn read_edits(nodes: json::Node?, out: TextEdit[>..]&) {
+fn read_edits(nodes: json::Node?, out: TextEdit[>..]&) -> bool {
+    var valid = true;
     var entry .= rpc::first(nodes);
     while entry {
         let text, ok = json::as_string(json::member(entry, "newText"));
-        if ok { out.push(TextEdit { read_range(json::member(entry, "range")), text }); }
+        let range = read_range(json::member(entry, "range"));
+        if !ok || range.start.line < 0 || range.start.character < 0 || range.end.character < 0 ||
+           range.end.line < range.start.line ||
+           (range.end.line == range.start.line && range.end.character < range.start.character) {
+            valid = false;
+        } else { out.push(TextEdit { range, text }); }
         entry .= entry.next;
     }
+    valid
 }

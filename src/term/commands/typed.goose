@@ -1,6 +1,7 @@
 // helix-term/src/commands/typed.rs. Signatures, aliases and completions
 // come from the same registry as the command palette.
 namespace editor;
+import term.logging;
 import os;
 import core.chars;
 import core.history;
@@ -167,6 +168,7 @@ fn typed(e: Editor&, line: const u8[:]) {
     if index < 0 { command_error(e,command,"No such command"); return; }
     let spec = keys::TYPABLE[index];
     let cmd = spec.name;
+    hxlog::record(hxlog::TRACE,"helix_term::commands::typed",cmd);
     var params = reg::Values {};
     var args = reg::Values {};
     var err: u8[>..] = [];

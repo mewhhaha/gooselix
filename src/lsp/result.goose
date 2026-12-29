@@ -8,6 +8,7 @@ import event.lib;
 import lsp.lib;
 
 struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
+struct ResourceFile { path_a: i64, path_b: i64, overwrite: bool }
 struct RenameFile { old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool }
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
@@ -23,6 +24,8 @@ root struct Result {
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
     renames: RenameFile[>..] = [],
+    creates: ResourceFile[>..] = [],
+    deletes: ResourceFile[>..] = [],
     workspace_provider: i64 = 0, workspace_id: u8[>..] = [],
     command_provider: i64 = 0, after_command: u8[>..] = [],
     data: u8[>..] = [],
@@ -52,6 +55,8 @@ fn clear_result() {
     result.edits.clear();
     result.files.clear();
     result.renames.clear();
+    result.creates.clear();
+    result.deletes.clear();
     result.workspace_provider = 0;
     result.workspace_id.clear();
     result.command_provider = 0;
@@ -62,7 +67,8 @@ fn clear_result() {
 }
 
 fn has_workspace_edits() -> bool {
-    result.edits.len > 0 || result.files.len > 0 || result.renames.len > 0
+    result.edits.len > 0 || result.files.len > 0 || result.renames.len > 0 ||
+    result.creates.len > 0 || result.deletes.len > 0
 }
 
 fn busy() -> bool {

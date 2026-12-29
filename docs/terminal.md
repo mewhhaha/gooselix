@@ -49,14 +49,34 @@ support. A second query verifies the active flags. Incomplete support
 restores the original keyboard mode. The `"enabled"` and `"disabled"`
 settings force the corresponding behavior.
 
-The file picker highlights matching graphemes using the same matcher that
-ranks candidates. A pane wider than 72 columns can show the selected file,
-directory, or a message for missing, binary, and oversized files. Open
-documents use their unsaved text. Disk previews reuse up to 32 entries
-and 32 MiB, rechecking file metadata before reuse. Individual previews are
-limited to 10 MiB. Directory previews show at most 256 entries. Files above
-1 MiB use lexical highlighting in the preview. The reader accepts UTF-8,
-UTF-16, and UTF-32 byte-order marks before checking for binary data.
+## Pickers
+
+`Space f` browses files, `Space b` lists open buffers, and `Space /` searches
+project contents. In the search picker `hello %path src` finds lines matching
+the regular expression `hello` and filters the displayed locations with the
+fuzzy query `src`. Escape a literal percent with `\%`. A prefix such as
+`%p` also selects the path column. Repeated filters for one column are joined
+by a space. The buffer picker searches paths by default and offers `%id` and
+`%flags`. The jump picker also accepts `%contents`. The heading follows the
+caret position, and matching graphemes use the same matcher that ranks rows.
+While new rows arrive, `(running)` appears next to the match count.
+
+Use `Tab` and `Shift-Tab` to move by row, `Ctrl-d` and `Ctrl-u` to move by
+page, `Home` and `End` to jump to the first and last matches, and `Ctrl-t`
+to toggle the preview. `Alt-Enter` opens a selection and keeps the picker
+open. `Ctrl-s` and `Ctrl-v` open horizontal and vertical splits.
+
+A pane wider than 72 columns can show the selected file, directory, or a
+message for missing, binary, and oversized files. Open documents use their
+unsaved text. Disk previews reuse up to 32 entries and 32 MiB, rechecking
+file metadata before reuse. Individual disk previews are limited to 10 MiB.
+Directory previews show at most 256 entries. When no line is selected, a
+large file preview reads a 64 KiB prefix. Jumping to a search result reloads
+the complete file if needed, centers the matching range and highlights
+every line in that range. Prefix previews and targeted previews above 1 MiB
+use the lexical highlighter with up to 4 KiB of preceding context. A comment
+or string opened earlier can therefore be miscolored. The reader accepts
+UTF-8, UTF-16, and UTF-32 byte-order marks before checking for binary data.
 Non-UTF-8 text uses the same `iconv` conversion as the document loader.
 
 ## Appearance
@@ -208,7 +228,8 @@ the last preceding leaf, and following siblings.
 The lexical fallback recognizes literal query tokens and common language
 constructs. It cannot reproduce a full parse. The native protocol limits
 source and response payloads to 32 MiB and bounds nested injections to
-eight levels and 128 layers. Very large responses, incompatible grammars,
+eight levels and 128 rendering layers. Commands that also request language
+metadata for missing grammars can retain up to 2,048 layers. Very large responses, incompatible grammars,
 and unsupported queries can fall back to lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing and directory reads run synchronously. The first jump deep into a

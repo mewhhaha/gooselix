@@ -82,7 +82,11 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
                 return;
             }
             reply.append("{\"applied\":true}");
-        } else { reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"}"); }
+        } else {
+            reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"");
+            if failed_change >= 0 { format(reply, ",\"failedChange\":", failed_change); }
+            reply.push('}');
+        }
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
         register_capabilities(c, params, method == req::RegisterCapability);
     } else if method == req::ShowDocument {

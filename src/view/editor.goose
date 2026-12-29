@@ -2,6 +2,7 @@
 // the shared undo arena and registers. A view identifies its own selection
 // independently of the document it is currently displaying.
 namespace editor;
+import term.logging;
 import os;
 import core.selection;
 import core.graphemes;
@@ -33,7 +34,10 @@ struct Choice {
 
 // A successful create has no old path, closing a buffer has no new
 // path and a disk rename has both. Notify servers between input events.
-struct FileEvent { first: i64, middle: i64, end: i64 }
+struct FileEvent {
+    first: i64, middle: i64, end: i64,
+    deleted: bool, overwritten: bool,
+}
 
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
@@ -175,6 +179,7 @@ fn message(e: Editor&, msg: const u8[:]) {
 }
 
 fn fail(e: Editor&, msg: const u8[:]) {
+    hxlog::record(hxlog::WARN,"helix_view::editor",msg);
     message(e,msg);
     e.error = true;
     if e.strict { e.exit_code = 1; }
@@ -233,12 +238,14 @@ fn checkpoint(e: Editor&) {
     }
 }
 
-fn queue_file_event(e: Editor&, old: const u8[:], new: const u8[:]) {
+fn queue_file_event(e: Editor&, old: const u8[:], new: const u8[:],
+                    deleted: bool = false, overwritten: bool = false) {
     if !e.service_active || (old.len == 0 && new.len == 0) { return; }
     let at = e.event_paths.len;
     e.event_paths.append(old);
     e.event_paths.append(new);
-    e.file_events.push(FileEvent { first:at,middle:at+old.len,end:e.event_paths.len });
+    e.file_events.push(FileEvent { first:at,middle:at+old.len,end:e.event_paths.len,
+                                   deleted:deleted,overwritten:overwritten });
 }
 
 fn unregister_file(e: Editor&, id: i64, destination: const u8[:] = "") {
@@ -296,6 +303,7 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     hx::index_lines(e.text,e.docs[doc].revision);
     e.serial += 1;
     e.docs[doc].last_access = e.serial;
+    hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
     var index = state_index(e,view,doc);
     if index < 0 && old == doc { index = state_index(e,old_view,doc); }
     if index < 0 {

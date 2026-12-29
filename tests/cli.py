@@ -54,6 +54,23 @@ class CLI(Sandbox):
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
 
+    def test_logging(self):
+        path = self.root / "logs/sample.log"
+        for verbosity, last in enumerate(["WARN", "INFO", "DEBUG", "TRACE"]):
+            extra = ["-" + "v" * verbosity] if verbosity else []
+            keys = "iINSERTED-TEXT<esc>:echo my-argument<ret>:bogus<ret>"
+            self.snapshot(keys, "--log", str(path), *extra)
+            log = path.read_text()
+            self.assertRegex(log, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} helix_")
+            self.assertIn(f"[{last}]", log)
+            self.assertEqual(log.count("[WARN]"), verbosity + 1)
+            self.assertNotIn("my-argument", log)
+            self.assertNotIn("INSERTED-TEXT", log)
+            if verbosity < 3:
+                self.assertNotIn("[TRACE]", log)
+        self.assertIn("Starting Gooselix", self.snapshot(":log-open<ret>", "--log", str(path))["text"])
+        self.assertIn(b"initialize logging", self.invoke("--log", ".", "--headless", rc=1))
+
     def test_headless(self):
         original = "hello 👩‍💻\n".encode()
         self.assertEqual(self.invoke("--headless", "-", data=original), original)
