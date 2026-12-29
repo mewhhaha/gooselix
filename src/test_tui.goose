@@ -49,6 +49,9 @@ fn main() {
     test_highlighting();
     test_highlight_cache();
     test_long_lines();
+    test_markdown_syntax();
+    test_diagnostic_options();
+    test_inline_diagnostics();
     print("TUI tests passed");
 }
 
@@ -525,5 +528,108 @@ fn test_long_lines() {
         assert(f.lexical_points.len > 0 && f.syntax_spans.len > 0);
         let comment = tui::get_style(f.theme,"comment.block");
         assert((f.syntax_spans[0].style == comment) == (i < 6));
+    }
+}
+
+fn test_markdown_syntax() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,90,30,"default");
+    var doc = tui::Markdown {};
+    tui::render_markdown(f,doc,"# Sample\n~~~rust,no_run\nfn sample() {}\n~~~\nEnd");
+    assert(doc.code.len == 1 && doc.text == "Sample\nfn sample() {}\nEnd");
+    let at = find(doc.text,"sample");
+    var cursor = tui::OverlayCursor {};
+    let style = tui::overlay_at(cursor,doc.spans,at);
+    assert(style.fg == tui::get_style(f.theme,"function").fg);
+    assert(f.syntax_spans.len == 0);
+    tui::render_markdown(f,doc,"~~~goose\nfn sample() {}\n~~~\n~~~python\ndef x(): pass\n~~~");
+    assert(doc.code.len == 2 && doc.spans.len > 4);
+}
+
+fn test_diagnostic_options() {
+    var opts = tui::Options {};
+    var out: u8[>..] = [];
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.cursor-line","get","",out));
+    assert(out == "warning");
+    out.clear();
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.other-lines","get","",out));
+    assert(out == "disable");
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.min-diagnostic-width","set","8",out));
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.max-wrap","set","7",out));
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.max-diagnostics","set","4",out));
+    assert(tui::diagnostic_option(opts,"inline-diagnostics.prefix-len","set","3",out));
+    assert(tui::diagnostic_option(opts,"end-of-line-diagnostics","set","info",out));
+    assert(!tui::diagnostic_option(opts,"inline-diagnostics.cursor-line","set","note",out));
+    assert(!tui::diagnostic_option(opts,"inline-diagnostics.max-diagnostics","set","-1",out));
+    assert(opts.diagnostics.end_of_line == 3 && opts.diagnostics.min_diagnostic_width == 8);
+    assert(opts.diagnostics.max_wrap == 7 && opts.diagnostics.max_diagnostics == 4);
+    assert(opts.diagnostics.prefix_len == 3 && opts.diagnostics.cursor_line == 2);
+}
+
+fn test_inline_diagnostics() {
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    var out: u8[>..] = [];
+    let text = "abcdefghijx\nZ";
+    var primary = [hx::point(0)];
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    opts.diagnostics.min_diagnostic_width = 7;
+    opts.diagnostics.other_lines = 2;
+    opts.max_wrap = 0;
+    opts.follow_cursor = false;
+    // Port of virtual_swatch_does_not_consume_a_diagnostic_anchor.
+    for wrapped in [false,true] {
+        opts.soft_wrap = wrapped;
+        view.left = if wrapped { 0 } else { 11 };
+        tui::begin_frame(f,11,8,"default");
+        tui::inlay(f,10,"■");
+        tui::diagnostic(f,0,10,11,2,"!");
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        let source_y = if wrapped { 1 } else { 0 };
+        let col = if wrapped { 3 } else { 0 };
+        assert(tui::cell_at(f,col,source_y).glyph == 'x');
+        assert(tui::cell_at(f,col+2,source_y+1).glyph == '!');
+        assert(tui::source_byte(f,col+2,source_y+1) == 10);
+        if wrapped { assert(tui::cell_at(f,0,source_y+2).glyph == 'Z'); } else { assert(tui::source_byte(f,0,source_y+2) == 13); }
+    }
+    opts.soft_wrap = false;
+    opts.follow_cursor = true;
+    opts.diagnostics = tui::InlineDiagnostics {};
+    tui::begin_frame(f,70,12,"default");
+    tui::diagnostic(f,0,4,5,4,"lower\nhint");
+    tui::diagnostic(f,0,1,2,2,"warning");
+    tui::diagnostic(f,0,1,2,1,"failure");
+    tui::diagnostic(f,1,12,13,1,"below");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"lower  hint") >= 0);
+    assert(find(out,"├─") >= 0 && find(out,"└─") >= 0);
+    assert(find(out,"warning") >= 0 && find(out,"failure") >= 0);
+    assert(find(out,"Z  below") >= 0 && tui::source_byte(f,4,3) == 13);
+    out.clear();
+    tui::begin_frame(f,18,8,"default");
+    opts.diagnostics.min_diagnostic_width = 11;
+    tui::diagnostic(f,0,9,10,1,"branch");
+    tui::diagnostic(f,0,10,11,2,"second");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"┌──┴┘") >= 0 && find(out,"branch") >= 0 && find(out,"second") >= 0);
+    assert(tui::cell_at(f,0,4).glyph == 'Z');
+    // Clipped diagnostic stacks preserve the document cursor and following row.
+    primary[0] = hx::point(12);
+    opts.diagnostics.other_lines = 2;
+    tui::begin_frame(f,18,5,"default");
+    tui::diagnostic(f,0,1,2,1,"first\nsecond\nthird\nfourth\nfifth\nlast");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a","insert",false,true,opts);
+    assert(f.cursor.x == 0 && f.cursor.y == 3 && tui::cell_at(f,0,3).glyph == 'Z');
+    assert(tui::source_byte(f,5,0) == 1);
+    // Diagnostics are clipped against the pane, even when it is narrower
+    // than a message, when the anchor is hidden, or when wrapping is on.
+    for width in 1..36 {
+        tui::begin_frame(f,45,9,"default");
+        tui::diagnostic(f,0,4,5,1,"界\nlong detail\nseveral lines");
+        tui::diagnostic(f,0,9,10,3,"a rather long end-of-line message");
+        tui::draw_view(f,tui::rect(2,0,width,9),view,text,primary,0,"a","insert",false,true,opts);
+        assert(tui::cell_at(f,3+width,1).glyph == ' ');
     }
 }

@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def main():
@@ -31,7 +32,7 @@ def main():
         server = subprocess.Popen([sys.executable, "-B", "-m", "debugpy.adapter", "--host", host,
                                    "--port", str(port)], cwd=directory, env=env)
         try:
-            subprocess.run([ROOT / "build/test_services", "--allow-files", "/",
+            subprocess.run([SERVICES, "--allow-files", "/",
                             "--allow-env", "*", "--"], cwd=ROOT, env=env,
                            check=True, timeout=30)
         finally:

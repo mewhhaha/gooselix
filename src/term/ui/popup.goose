@@ -37,7 +37,7 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
 
 fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
     var doc = Markdown {};
-    parse_markdown(doc,f.theme,body,f.color_swatches,f.color_values);
+    render_markdown(f,doc,body);
     var rows: TextLine[>..] = [];
     let margin = if title.len == 0 { 2 } else { 4 };
     let max_width = min(f.bounds.width - 2,120) - margin;

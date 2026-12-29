@@ -8,7 +8,7 @@ import core.search.matcher;
 import core.search.compiler;
 
 struct Step { kind: i64, id: i64 = -1, text: const u8[:] = "" }
-struct RawCapture { id: i64, start: i64, end: i64, row: i64, end_row: i64, kind: const u8[:], child_first: i64, child_end: i64 }
+struct RawCapture { id: i64, start: i64, end: i64, row: i64, end_row: i64, kind: const u8[:], child_first: i64, child_end: i64, omit: bool = false }
 struct Group {
     pattern: i64, first: i64, past: i64, next: i64, keep: bool = true,
     range_start: i64 = -1, range_end: i64 = -1,
@@ -51,6 +51,18 @@ fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[
     let other = if args.len > 1 && args[1].kind == 1 { argument(raw,group,args[1].id) } else { -1 };
     let value = if other >= 0 { text[raw[other].start..raw[other].end] }
         else if args.len > 1 { args[1].text } else { "" };
+    if op == "select-adjacent!" && other >= 0 {
+        // Go backwards through the documentation run. A blank line
+        // separates earlier comments from the definition being tagged.
+        var row = raw[other].row;
+        for j in group.past-group.first {
+            let item .= raw[group.past-j-1];
+            if item.id != args[0].id { continue; }
+            if item.end_row+1 < row || item.row > row { item.omit = true; }
+            else { row = item.row; }
+        }
+        return true;
+    }
     let negative = starts_with(op,"not-");
     for i in group.first..group.past {
         let c .= raw[i];
@@ -65,7 +77,17 @@ fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[
         else if op == "same-line?" || op == "not-same-line?" {
             pass = other >= 0 && c.row == raw[other].row;
         } else if op == "one-line?" || op == "not-one-line?" { pass = c.row == c.end_row; }
-        else if op == "trim!" {
+        else if op == "strip!" && args.len >= 2 {
+            // Shipped tag queries remove comment delimiters at the
+            // boundaries. Keep the remaining byte range in source space.
+            let prefix = hxre::find_match(regex,machine,word,0,word.len,false);
+            if prefix.start == 0 { c.start += prefix.end; }
+            let suffix = hxre::find_match(regex,machine,word,max(0,prefix.end),word.len,false);
+            if prefix.start > 0 && prefix.end == word.len { c.end -= prefix.end-prefix.start; }
+            else if suffix.start >= 0 && suffix.end == word.len {
+                c.end = max(c.start,c.end-(suffix.end-suffix.start));
+            }
+        } else if op == "trim!" {
             while c.start < c.end && is_space(text[c.start]) { c.start += 1; }
             while c.end > c.start && is_space(text[c.end-1]) { c.end -= 1; }
         } else if op == "offset!" && args.len == 5 {
@@ -108,7 +130,7 @@ fn apply_predicates(text: const u8[:], raw: RawCapture[:], groups: Group[:],
                 continue;
             }
             if op == "make-range!" && args.len >= 3 { pattern.range = args[0].text; }
-            if (op == "match?" || op == "not-match?") && args.len >= 2 {
+            if (op == "match?" || op == "not-match?" || op == "strip!") && args.len >= 2 {
                 error.clear();
                 let _ = hxre::compile(regex,args[1].text,false,false,error);
             }
@@ -162,7 +184,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         for _ in count {
             var item = RawCapture { id: number(r), start: number(r), end: number(r),
                                     row: number(r), end_row: number(r), kind: bytes(r),
-                                    child_first: children.len, child_end: children.len };
+                                    child_first: children.len, child_end: children.len, .. };
             // Indent queries observe the hypothetical line break before
             // the editor has inserted it into the source document.
             if newline >= 0 {

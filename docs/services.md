@@ -1,0 +1,93 @@
+# Language servers, debugging, Git and local reviews
+
+Run `build/hx` in a terminal to use language servers and debug adapters. Gooselix starts the executables listed in [languages.toml](../languages.toml) when available on `PATH`. Install the servers and debuggers for the languages you use separately. Headless key replay can exercise Git and local completion, but it does not wait for background protocol replies.
+
+## Configuration
+
+The compiled defaults come from [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406). The registry includes 202 language-server definitions and debugger defaults for nine languages. User settings come from `$XDG_CONFIG_HOME/helix/languages.toml` and `$XDG_CONFIG_HOME/gooselix/languages.toml`, falling back to `~/.config` for the config directory. Project-local `.helix/languages.toml` requires workspace trust.
+
+For example, this configuration sends Python diagnostics to one server while retaining navigation and completion from another.
+
+```toml
+[[language]]
+name = "python"
+language-servers = [
+  { name = "ruff", only-features = ["diagnostics", "code-action"] },
+  { name = "pylsp", except-features = ["diagnostics"] },
+]
+
+[language-server.pylsp]
+command = "pylsp"
+timeout = 20
+environment = { PYTHONUTF8 = "1" }
+```
+
+A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`. These variables take an executable path or name. An empty `GOOSELIX_LSP` disables automatic language-server startup.
+
+## What runs in the editor
+
+| Area | Source | Behavior |
+| --- | --- | --- |
+| Event loop | [event](../src/event), [transport](../src/lsp/transport.goose) | Nonblocking reads and writes, partial frames, cancellation, timeouts, revision checks, debounced updates and redraw requests |
+| LSP | [lsp](../src/lsp), [lsp_types](../src/lsp_types) | Full and incremental synchronization, UTF-8/16/32 offsets, multiple providers, definitions, declarations, implementations, type definitions, references, highlights, symbol pickers, hover, signature help, document links, rename, code actions, formatting and workspace commands |
+| Diagnostics | [diagnostics](../src/lsp/diagnostics.goose), [decorations](../src/lsp/decorations.goose) | Push and pull diagnostics, picker and motions, diagnostic yank, inlay hints and document colors |
+| Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variables, transforms and tabstops |
+| DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, lazy variable expansion, evaluation, stepping, pause, restart and termination |
+| Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
+
+The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
+
+For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
+
+## Local review threads
+
+The source fork exposes reviews through `hx review`. [The Goose CLI](../src/term/review.goose) uses the same JSON sidecars and lock paths as the Rust implementation. For a tracked file on a branch based on `main`, try
+
+```sh
+build/hx review start src/main.goose --target main
+build/hx review add src/main.goose --line 1 --body "Check this change."
+build/hx review list src/main.goose
+build/hx review status . --all
+build/hx review clean . --dry-run
+```
+
+`start` records the target, merge base, current commit and content hashes. `add` rejects a stale snapshot. Lines and columns start at one. Columns count Unicode characters and an explicit end column is exclusive. Use `--side base` for removed lines. A new snapshot preserves thread IDs and anchors. `list` uses quote and context matching to relocate comments after edits. The other mutation commands are `reply`, `edit`, `resolve`, `reopen` and `remove`. Run `build/hx review --help` for their arguments.
+
+Comments stay in `FILE.review.json`. Edits take an exclusive lock on `FILE.review.json.lock`, validate the session and atomically replace the sidecar. Legacy stores migrate on write. The commands do not publish comments to GitHub.
+
+## Checks and regeneration
+
+Build with goose-to-wasm and wtime using the repository Makefile. The following tests use temporary directories, local processes and loopback sockets.
+
+```sh
+make build/hx build/test_services build/test_review
+build/test_services --allow-files / --allow-env '*' --
+python3 -B tests/services/integration.py
+python3 -B tests/services/editor.py
+python3 -B tests/services/review.py --editor build/hx
+```
+
+The integration suite runs Git, two language servers with different offset encodings, a fragmented stdio debugger and a TCP parent/child debugger. The editor suite exercises key sequences and the actual terminal using a pseudo-terminal. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+
+```sh
+python3 -B tests/services/pylsp.py
+python3 -B tests/services/debugpy_loopback.py
+```
+
+For differential review tests, build `hx` from the matching Rust checkout. The harness compares JSON, sidecars and concurrent writes by Rust and Goose processes. Regeneration requires Python 3.11 or newer.
+
+```sh
+python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
+python3 -B tests/services/generate.py ../helix
+```
+
+The generator reads protocol constants, error codes, server defaults, debugger templates and review help from the Rust checkout. Protocol state, handlers and algorithms are implemented in Goose.
+
+## Current limits
+
+- The service loop follows the focused document. Switching documents closes the previous LSP document and can restart servers when language or workspace changes. A session supports up to five language servers and five debug adapters.
+- Workspace edits support text changes. Resource create, rename and delete operations are rejected. Watched-file notifications cover editor events without a system-wide file watcher.
+- Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
+- DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests are declined. Breakpoints persist across debugging sessions for the lifetime of the editor.
+- Git uses the installed Git CLI. Status and baseline reads run synchronously. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.
+- Review locking requires Linux `/proc/self/fd`. Sidecar IDs and numeric positions use signed 64-bit integers.

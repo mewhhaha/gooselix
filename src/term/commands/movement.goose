@@ -44,7 +44,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         opts.tab_width = width;
         for &r in e.ranges {
             if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
-            else { r = hx::move_vertically(e.text,r,delta,ext,width); }
+            else { r = hx::move_vertically(e.text,r,delta,ext,width,e.docs[e.doc].revision); }
         }
     } else if (starts_with(op,"next_") || starts_with(op,"prev_")) &&
               (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
@@ -116,7 +116,7 @@ fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
         if cmd == "align_view_bottom" { vp.top = max(0,line-height+1); }
         if cmd == "align_view_center" { vp.top = max(0,line-height/2); }
         if cmd == "align_view_middle" {
-            vp.left = max(0,hx::visual_col(e.text,cursor(e),e.docs[e.doc].tab_width)-vp.width/2);
+            vp.left = max(0,hx::visual_col(e.text,cursor(e),e.docs[e.doc].tab_width,e.docs[e.doc].revision)-vp.width/2);
         }
     } else if starts_with(cmd,"scroll_") || starts_with(cmd,"page_") || starts_with(cmd,"half_page_") {
         let sign = if ends_with(cmd,"up") { -1 } else { 1 };
@@ -129,7 +129,7 @@ fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
             else { clamp(line,vp.top+off,vp.top+height-1-off) };
         if target != line {
             for &r in e.ranges {
-                r = hx::move_vertically(e.text,r,target-line,e.mode == Mode.Select,e.docs[e.doc].tab_width);
+                r = hx::move_vertically(e.text,r,target-line,e.mode == Mode.Select,e.docs[e.doc].tab_width,e.docs[e.doc].revision);
             }
             normalize(e);
         }
@@ -145,10 +145,13 @@ fn copy_selection(e: Editor&, forward: bool) {
     let len = e.ranges.len;
     let primary = e.primary;
     for i in len {
+        // Helix constructs a fresh selection by merging the originals
+        // with their copies. That discards the saved vertical column.
+        e.ranges[i].old_col = -1;
         let r = e.ranges[i];
         let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
-        let a = hx::visual_coords_at_pos(e.text,anchor,tab);
-        let h = hx::visual_coords_at_pos(e.text,hx::cursor(e.text,r),tab);
+        let a = hx::visual_coords_at_pos(e.text,anchor,tab,e.docs[e.doc].revision);
+        let h = hx::visual_coords_at_pos(e.text,hx::cursor(e.text,r),tab,e.docs[e.doc].revision);
         let height = abs(h.row-a.row)+1;
         var added = 0;
         var offset = 0;
@@ -157,9 +160,9 @@ fn copy_selection(e: Editor&, forward: bool) {
             let ar = max(0,a.row+offset);
             let hr = max(0,h.row+offset);
             if ar >= lines || hr >= lines { break; }
-            let left = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,ar,e.docs[e.doc].revision),a.col,tab);
-            let right = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,hr,e.docs[e.doc].revision),h.col,tab);
-            if hx::visual_col(e.text,left,tab) == a.col && hx::visual_col(e.text,right,tab) == h.col {
+            let left = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,ar,e.docs[e.doc].revision),a.col,tab,e.docs[e.doc].revision);
+            let right = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,hr,e.docs[e.doc].revision),h.col,tab,e.docs[e.doc].revision);
+            if hx::visual_col(e.text,left,tab,e.docs[e.doc].revision) == a.col && hx::visual_col(e.text,right,tab,e.docs[e.doc].revision) == h.col {
                 if i == primary { e.primary = e.ranges.len; }
                 e.ranges.push(hx::put_cursor(e.text,hx::point(left),right,true));
                 added += 1;

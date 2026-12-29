@@ -6,12 +6,18 @@ import std;
 import core.line_ending;
 import tui.widgets.paragraph;
 import term.ui.color;
+import term.ui.syntax;
+import core.syntax.layers;
+import core.syntax;
+
+struct FencedCode { first: i64, past: i64, language: u8[..64] = "" }
 
 root struct Markdown {
     swatches: bool = false,
     values: bool = false,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
+    code: FencedCode[>..] = [],
 }
 
 fn append_markdown(doc: Markdown&, text: const u8[:], style: Style) {
@@ -111,6 +117,7 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
                   swatches: bool = false, values: bool = false) {
     doc.text.clear();
     doc.spans.clear();
+    doc.code.clear();
     doc.swatches = swatches;
     doc.values = values;
     if (swatches || values) && parse_css_color(body) >= 0 {
@@ -138,7 +145,17 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
                 if close { break; }
                 past = b;
             }
+            let at = doc.text.len;
             color_code(doc,theme,body[start..past],language,get_style(theme,"markup.raw.block"));
+            let tag,_,_ = split_once(language,',');
+            // Inline swatches insert virtual glyphs and already carry color
+            // styling. Retain offsets only for unchanged code blocks.
+            if tag.len > 0 && tag.len <= 64 && at < doc.text.len && past-start == doc.text.len-at {
+                var code = FencedCode { first: at, past: doc.text.len, .. };
+                code.language.append(tag);
+                to_lower(code.language);
+                doc.code.push(code);
+            }
             continue;
         }
         var level = 0;
@@ -158,4 +175,37 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
             append_markdown(doc,"────────",get_style(theme,"ui.background.separator"));
         } else { inline_markdown(doc,theme,line,Style {}); }
     }
+}
+
+// Reuse document syntax for language-tagged examples in hover messages
+// and completion details. Restrict native parsing to a single code sample
+// so a large documentation page cannot displace every open language.
+fn render_markdown(f: Frame&, doc: Markdown&, body: const u8[:]) {
+    parse_markdown(doc,f.theme,body,f.color_swatches,f.color_values);
+    if doc.code.len == 0 || f.syntax_spans.len > 0 { return; }
+    var budget = 131072;
+    for &code,i in doc.code {
+        let text = doc.text[code.first..code.past];
+        if i >= 16 || text.len > budget { break; }
+        budget -= text.len;
+        if code.language == "plaintext" || code.language == "text" { continue; }
+        var opts = Options {};
+        if code.language == "goose" { opts.language.append("goose"); }
+        else {
+            let id = ts::injection_language(code.language);
+            if id < 0 { continue; }
+            opts.language.append(syntax::language_name(id));
+        }
+        let native = doc.code.len == 1;
+        if native { opts.revision = preview_revision(f,text); }
+        var cache = LineCache {};
+        highlight_document(f,"",text,0,text.len,cache,opts,native);
+        let order = doc.spans.len;
+        for span in f.syntax_spans {
+            doc.spans.push(Highlight { start: code.first+span.start, end: code.first+span.end,
+                                      style: span.style, order: order+span.order });
+        }
+        f.syntax_spans.clear();
+    }
+    sort(doc.spans) { a,b => a.start < b.start };
 }

@@ -45,6 +45,15 @@ python3 -B tests/helix.py
 
 The exporter works in a temporary copy. It replaces the final assertion helpers with a writer so Rust evaluates the original test strings, configured pairs and selection annotations. The generated JSON Lines files keep inputs apart from expected results. The Goose test executable receives only the inputs. The Python harness checks every expected field and reports the originating test name on failure.
 
+To compare additional generated sequences directly against Helix, run
+
+```sh
+python3 scripts/differential.py ../helix
+python3 scripts/differential.py ../helix --random 18000 --seed 4221
+```
+
+This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
+
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
 
 ```sh

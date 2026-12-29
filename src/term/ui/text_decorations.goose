@@ -58,6 +58,7 @@ fn prepare_decorations(f: Frame&) {
         sort(f.inlays) { a, b => a.pos < b.pos };
         for &hint in f.inlays { hint.columns = text_width(f.labels[hint.start..hint.end]); }
     }
+    if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
     // More severe diagnostics override lesser ones on overlapping ranges.
     for j in 4 {
         let severity = 4 - j;

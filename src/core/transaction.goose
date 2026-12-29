@@ -104,7 +104,8 @@ fn insertion_offset(data: const u8[:], assoc: Assoc) -> i64 {
 
 struct Mapping { index: i64 = 0, offset: i64 = 0 }
 
-fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64, assoc: Assoc) -> i64 {
+fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64, assoc: Assoc,
+                originals: const i64[:] = []) -> i64 {
     while m.index < t.edits.len {
         let op = t.edits[m.index];
         if pos < op.start { break; }
@@ -120,15 +121,19 @@ fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64,
             // Rust's sticky association compares Unicode scalar counts, not
             // UTF-8 byte lengths. Preserve the ordinal even across case folds.
             if assoc == Assoc.AfterSticky {
-                var old = op.start;
+                // A committed history entry keeps the original bytes of
+                // changed spans only. Live transactions use the full text.
+                let start = if originals.len > 0 { originals[m.index] } else { op.start };
+                let source = text[start..start+op.end-op.start];
+                var old = 0;
                 var new_pos = 0;
                 var relative = 0;
-                while old < op.end && new_pos < inserted.len {
-                    if old == pos { relative = new_pos; }
-                    old = next_char(text,old);
+                while old < source.len && new_pos < inserted.len {
+                    if old == pos-op.start { relative = new_pos; }
+                    old = next_char(source,old);
                     new_pos = next_char(inserted,new_pos);
                 }
-                if old == op.end && new_pos == inserted.len { return base+relative; }
+                if old == source.len && new_pos == inserted.len { return base+relative; }
             }
             return base+insertion_offset(inserted,assoc);
         }
@@ -145,11 +150,11 @@ fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> 
 
 // The two endpoints of a nonempty selection stick to the selected text.
 // Walking sorted ranges and edits together avoids a quadratic multi-edit.
-fn map_ranges(text: const u8[:], t: const Transaction&, ranges: Range[:]) {
+fn map_ranges(text: const u8[:], t: const Transaction&, ranges: Range[:], originals: const i64[:] = []) {
     var m = Mapping {};
     for &r in ranges {
-        let left = map_endpoint(text,t,m,lo(r),Assoc.AfterSticky);
-        let right = if r.anchor == r.head { left } else { map_endpoint(text,t,m,hi(r),Assoc.BeforeSticky) };
+        let left = map_endpoint(text,t,m,lo(r),Assoc.AfterSticky,originals);
+        let right = if r.anchor == r.head { left } else { map_endpoint(text,t,m,hi(r),Assoc.BeforeSticky,originals) };
         r = if r.anchor > r.head { range(right,left) } else { range(left,right) };
     }
 }

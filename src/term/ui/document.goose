@@ -11,6 +11,7 @@ import core.selection;
 import core.match_brackets;
 import term.ui.formatter;
 import term.ui.text_decorations;
+import term.ui.text_decorations.diagnostics;
 import view.gutter;
 
 struct ViewContext {
@@ -114,9 +115,20 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
     var overlay = OverlayCursor {};
     var syntax_cursor = OverlayCursor {};
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+    var diagnostics = DiagnosticLayout {};
+    if !v.preview {
+        measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts);
+    }
+    var next_y = v.body.y-diagnostics.skip;
     for row, i in rows {
-        if i >= v.body.height { break; }
-        let y = v.body.y + i;
+        if i >= v.body.height || next_y >= bottom(v.body) { break; }
+        let y = next_y;
+        let note = if i < diagnostics.lines.len { diagnostics.lines[i] } else { DiagnosticLine {} };
+        next_y += note.height+1;
+        if y < v.body.y {
+            draw_diagnostics(f,diagnostics,note,v.body,v.gutter,y,0,opts.diagnostics);
+            continue;
+        }
         let selected = v.focused && line_has_cursor(text, ranges, row.line_start, row.line_end);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
@@ -187,6 +199,22 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             }
             col += width;
             p = next;
+        }
+        if note.height > 0 || note.eol >= 0 {
+            draw_diagnostics(f,diagnostics,note,v.body,v.gutter,y,col-v.left,opts.diagnostics);
+        }
+        if !v.preview {
+            // Mouse targeting on a virtual or wrapped row must never fall
+            // back to a logical row inferred from the physical screen.
+            let line_start = y*f.bounds.width;
+            let trailing = if row.end > row.line_end { row.line_end }
+                else { hx::prev_grapheme(text,row.end) };
+            for x in v.body.x-v.gutter..v.body.x { f.cells[line_start+x].source = row.line_start; }
+            for x in v.body.x..right(v.body) {
+                let cell .= f.cells[line_start+x];
+                if cell.source < 0 { cell.source = if x < v.body.x+row.prefix-v.left { row.start }
+                    else { trailing }; }
+            }
         }
     }
 }

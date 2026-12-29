@@ -55,6 +55,7 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
         let pattern .= patterns[group.pattern];
         for j in group.first..group.past {
             let c = raw[j];
+            if c.omit { continue; }
             append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,c.child_first,c.child_end);
         }
         if group.range_start >= 0 && group.range_end >= group.range_start {

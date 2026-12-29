@@ -33,12 +33,15 @@ fn offset_lines(text: const u8[:], pos: i64, delta: i64) -> i64 {
     return start;
 }
 
-fn move_vertically(text: const u8[:], r: Range, delta: i64, extend: bool, tab_width: i64) -> Range {
+fn move_vertically(text: const u8[:], r: Range, delta: i64, extend: bool, tab_width: i64,
+                   revision: i64 = -1) -> Range {
     let pos = cursor(text, r);
-    let col = if r.old_col < 0 { visual_col(text, pos, tab_width) } else { r.old_col };
-    let start = offset_lines(text, pos, delta);
+    let col = if r.old_col < 0 { visual_col(text,pos,tab_width,revision) } else { r.old_col };
+    let start = if lines_indexed(text.len,revision) {
+        line_pos(text,clamp(line_number(text,pos,revision)+delta,0,line_count(text,revision)-1),revision)
+    } else { offset_lines(text, pos, delta) };
     if extend && start == text.len { return r; }
-    var result = put_cursor(text, r, pos_at_visual_col(text, start, col, tab_width), extend);
+    var result = put_cursor(text, r, pos_at_visual_col(text,start,col,tab_width,revision), extend);
     result.old_col = col;
     return result;
 }

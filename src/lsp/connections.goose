@@ -77,6 +77,43 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
 
 var server_language: u8[>..] = [];
 
+fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
+    if only.len == 0 { return true; }
+    for entry in split(only, ' ') { if entry == name { return true; } }
+    false
+}
+
+fn unknown_servers(arg: const u8[:], restart: bool) -> bool {
+    if arg.len == 0 { return false; }
+    var user: u8[>..] = [];
+    var names: u8[>..] = [];
+    if restart {
+        lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+        lsp::server_names(user, buffer.language, names);
+    }
+    var missing: u8[>..] = [];
+    var count = 0;
+    for name in split(arg, ' ') {
+        if name.len == 0 { continue; }
+        var found = false;
+        for c in connections {
+            if c.wire.handle > 0 && c.client.name == name { found = true; break; }
+        }
+        if !found {
+            for entry in split(names, '\x00') { if entry == name { found = true; break; } }
+        }
+        if found { continue; }
+        if count > 0 { missing.append(", "); }
+        count++;
+        missing.append(name);
+    }
+    if count == 0 { return false; }
+    var message: u8[>..] = [];
+    format(message, if count > 1 { "Unknown language servers: " } else { "Unknown language server: " }, missing);
+    status(message, event::Severity.Error);
+    true
+}
+
 fn start_servers(only: const u8[:] = "") {
     if buffer.path.len == 0 || !lsp_enabled { return; }
     var user: u8[>..] = [];
@@ -112,7 +149,7 @@ fn start_servers(only: const u8[:] = "") {
     lsp::server_names(user, buffer.language, names);
     var next = 0;
     for name in split(names, '\x00') {
-        if name.len == 0 || (only.len > 0 && name != only) { continue; }
+        if name.len == 0 || !matches_server(only, name) { continue; }
         while next < connections.len && connections[next].wire.handle > 0 { next++; }
         if next == connections.len { break; }
         var plan = lsp::ServerConfig {};

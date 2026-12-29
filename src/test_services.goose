@@ -13,6 +13,8 @@ import std;
 
 
 
+
+
 import lsp.decorations;
 import lsp.symbols;
 import lsp.diagnostics;
@@ -760,8 +762,8 @@ fn test_symbols() {
     svc::clear_result();
 }
 
-fn wait_service(kind: const u8[:]) {
-    let until = rpc::now() + 3000;
+fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
+    let until = rpc::now() + timeout;
     while rpc::now() < until {
         let _ = svc::poll();
         if kind == "response" && svc::busy() { return; }
@@ -777,10 +779,10 @@ fn wait_service(kind: const u8[:]) {
     assert(false);
 }
 
-fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5) {
+fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5, timeout: i64 = 3000) {
     svc::clear_result();
     assert(svc::command(name, arg, cursor, 5, 7));
-    wait_service("response");
+    wait_service("response", timeout);
 }
 
 fn test_language_server(root: const u8[:]) {
@@ -797,6 +799,14 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::diagnostic_at(6) == "Check pr");
     assert(svc::diagnostic_at(9) == "Pull diagnostic");
     assert(svc::hints.items[0].pos == 7 && svc::hints.labels == ": u32");
+    svc::clear_result();
+    assert(!svc::document_link(7, 7));
+    assert(svc::document_link(5, 6, 1));
+    assert(ends_with(svc::result.path, "second.rs") && svc::result.split == 1);
+    svc::clear_result();
+    assert(svc::document_link(8, 8, 2));
+    wait_service("response");
+    assert(svc::result.path == file && svc::result.split == 2);
     issue("signature_help");
     assert(svc::result.popup == "pr(input)\n\nShow input");
     issue("goto_definition");
@@ -838,8 +848,17 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.menu == "No\nYes");
     svc::clear_result();
     svc::accept(1);
+    issue("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}");
+    assert(svc::result.menu == "No\nYes");
+    svc::clear_result();
+    svc::accept(1);
     issue("completion", "", 7);
     assert(starts_with(svc::result.menu, "print  function"));
+    svc::clear_result();
+    svc::accept(1);
+    wait_service("response");
+    assert(svc::result.data == "println()");
+    issue("completion", "", 7);
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
@@ -972,7 +991,7 @@ fn test_debugpy(arg: const u8[:]) {
     let at = hx::line_pos(text, 1);
     svc::clear_result();
     assert(svc::command("dap_toggle_breakpoint", "", at, at, at + 1));
-    issue("debug-remote", arg);
+    issue("debug-remote", arg, 5, 10000);
     assert(dap::stopped() && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified);
     issue("debug-eval", "x + 1");
@@ -1141,7 +1160,59 @@ fn test_multiple_providers(directory: const u8[:]) {
     print("Multiple language server integration passed");
 }
 
+fn test_nested_completions() {
+    svc::clear_result();
+    svc::update_buffer("/source", "f", "rust", "/", true);
+    svc::insert_completion(1, hx::range(0, 1), "foo(${1:bar}, ${3:baz})$0", true, null);
+    assert(svc::result.data == "foo(bar, baz)");
+    svc::clear_result();
+    svc::update_buffer("/source", "foo(bar, baz)", "rust", "/", false);
+    svc::insert_completion(7, hx::range(4, 7), "print(${1:x})$0", true, null);
+    assert(svc::result.selections[0] == hx::range(10, 11));
+    svc::clear_result();
+    svc::update_buffer("/source", "foo(print(x), baz)", "rust", "/", false);
+    assert(svc::tabstop(true, 10) && svc::result.selections[0] == hx::point(12));
+    svc::clear_result();
+    assert(svc::tabstop(true, 12) && svc::result.selections[0] == hx::range(14, 17));
+    svc::clear_result();
+    assert(svc::before_insert([hx::range(14, 17)], true));
+    assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 14 && svc::result.edits[0].end == 17);
+    svc::clear_result();
+    svc::update_buffer("/source", "foo(print(x), )", "rust", "/", false);
+    assert(svc::tabstop(true, 14) && svc::result.selections[0] == hx::point(15));
+    assert(!snippet::running(svc::active));
+    svc::clear_result();
+    svc::update_buffer("/source", "ab ab", "rust", "/", true);
+    svc::selections([hx::point(2), hx::point(5)], 1, false, 1);
+    svc::insert_completion(5, hx::range(3, 5), "${1:foo} $1 $0", true, null);
+    assert(svc::result.primary == 2 && svc::result.selections.len == 4);
+    svc::clear_result();
+    svc::update_buffer("/source", "foo foo  foo foo ", "rust", "/", false);
+    assert(svc::tabstop(true, 9) && svc::result.primary == 1 && svc::result.selections.len == 2);
+    svc::clear_result();
+}
+
+fn test_pylsp(file: const u8[:]) {
+    var text: u8[>..] = [];
+    assert(read_file(file, text));
+    let offset = find(text, "identity(42)");
+    assert(offset > 0);
+    svc::sync(file, text, "python", path::parent(file));
+    issue("hover", "", offset + 2, 10000);
+    assert(find(svc::result.popup, "Return argument unchanged") >= 0);
+    issue("goto_definition", "", offset + 2, 10000);
+    assert(svc::result.selections.len > 0 && svc::result.selections[0].anchor == 4);
+    issue("symbol_picker", "", 0, 10000);
+    assert(find(svc::result.menu, "identity") >= 0);
+    issue("completion", "", offset + 4, 10000);
+    assert(find(svc::result.menu, "identity") >= 0 && svc::menu.items[0].provider > 0);
+    svc::stop();
+    print("Python language server integration passed");
+}
+
 fn main() {
+    var python_file: u8[>..] = [];
+    if env("GOOSELIX_TEST_PYLSP", python_file) { test_pylsp(python_file); return; }
     var pair: u8[>..] = [];
     if env("GOOSELIX_TEST_PAIR", pair) { test_multiple_providers(pair); return; }
     test_registry();
@@ -1179,5 +1250,6 @@ fn main() {
     var child: u8[>..] = [];
     if env("GOOSELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
     test_language_filters();
+    test_nested_completions();
     print("Service tests passed");
 }

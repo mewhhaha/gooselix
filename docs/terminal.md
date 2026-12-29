@@ -1,0 +1,155 @@
+# Terminal, themes, and syntax
+
+Run `make` and open a file with `build/hx path/to/file`. The terminal UI, bundled
+themes, language detection, and lexical coloring work offline. The optional
+Tree-sitter setup below enables query-based coloring and syntax-aware motions.
+
+## How a frame is drawn
+
+| Original Helix code | Goose implementation |
+| --- | --- |
+| `helix-view/src/{graphics,input,tree,gutter,theme}.rs` | `src/view/` covers coordinates, normalized keys, split navigation, gutters, and the theme loader. |
+| `helix-tui/src/{buffer,terminal,layout,text}.rs` | `src/tui/` builds cells, diffs consecutive frames, and writes changed runs. |
+| `helix-tui/src/backend/` | `src/tui/backend/` encodes terminal control sequences and Kitty graphics. |
+| `helix-tui/src/widgets/` | `src/tui/widgets/` draws borders, paragraphs, lists, and tables with grapheme-aware reflow. |
+| `helix-core/src/doc_formatter.rs` and `helix-view/src/view.rs` | `src/term/ui/formatter.goose` translates logical lines to wrapped screen rows, including tabs and inlay widths. |
+| `helix-term/src/ui/` | `src/term/ui/` draws documents, prompts, pickers, completions, popups, status lines, color previews, and cursor effects. |
+| `helix-core/src/syntax.rs` and `syntax/` | `src/core/syntax/` loads queries, runs predicates, resolves embedded languages and local references, and exposes captures and trees. `src/term/ui/syntax.goose` maps capture names to theme styles and provides the lexical fallback. |
+| `helix-loader/src/grammar.rs` | `src/loader/grammar.goose` reads grammar sources, fetches pinned revisions, and builds native parsers. |
+
+The editor uses UTF-8 byte offsets. Each terminal cell keeps its source byte
+so mouse clicks and selections survive wide glyphs, soft wraps, indentation,
+and inlay hints. A final newline leaves an editable empty row. A view keeps
+its own vertical and horizontal scroll anchors. The shared frame caches up
+to four highlighted viewport ranges, keyed by document revision, language,
+range, and rainbow setting. Changing themes invalidates the cached styles.
+
+The terminal accepts UTF-8, traditional control and Alt keys, SS3 and CSI
+function keys, Kitty keyboard reports, SGR mouse events, focus events, and
+bracketed paste. The input decoder leaves incomplete sequences buffered.
+Text from files and popups passes through the cell renderer, which displays
+control characters as glyphs.
+
+The file picker highlights matching graphemes using the same matcher that
+ranks candidates. A pane wider than 72 columns can show the selected file,
+directory, or a message for missing, binary, and oversized files. Open
+documents use their unsaved text. Disk previews reuse up to 32 entries
+and 32 MiB, rechecking file metadata before reuse. Individual previews are
+limited to 10 MiB. Directory previews show at most 256 entries. Files above
+1 MiB use lexical highlighting in the preview.
+
+## Appearance
+
+Use `:theme` to see the current name and `:theme NAME` to switch. Theme
+sources include `theme.toml`, `base16_theme.toml`, and `runtime/themes/`.
+Custom files are searched in the following order.
+
+1. `$XDG_CONFIG_HOME/helix/themes` and `$XDG_CONFIG_HOME/gooselix/themes`
+2. The `themes` directories under `GOOSELIX_RUNTIME` and `HELIX_RUNTIME`
+3. The `runtime/themes` directories under the Gooselix and Helix config directories
+4. The bundled themes
+
+`XDG_CONFIG_HOME` defaults to `$HOME/.config`. The two default themes are
+built in. A theme can inherit from a same-named file in a lower-priority
+directory. Cycles with no remaining candidate fail before changing the
+active theme. The loader merges palettes before resolving style scopes.
+
+A short `config.toml` example enables wrapping, rainbow brackets, and the
+fork's optional graphical cursor.
+
+```toml
+theme = "default"
+
+[editor]
+rainbow-brackets = true
+
+[editor.soft-wrap]
+enable = true
+
+[editor.cursor-smear]
+enabled = true
+duration = 120
+frame-rate = 60
+max-distance = 40
+
+[editor.statusline]
+left = ["mode", "file-name", "file-modification-indicator", "version-control"]
+right = ["diagnostics", "selections", "position", "file-encoding"]
+```
+
+Cursor smear requires a directly connected Kitty or Ghostty terminal that
+reports cell pixel dimensions. It stays off in tmux and GNU Screen. The
+backend uses Kitty graphics with chunked RGBA frames. Supported Ghostty
+1.4 or newer releases can play a bounded clip in the terminal. Other
+supported terminals receive timed updates from the editor.
+
+## Optional native grammars
+
+The following example fetches and builds four grammars for the current
+user. Omit `GOOSELIX_GRAMMARS` to honor the `use-grammars` setting and
+build the full configured set. Building the full set requires many Git
+downloads and considerable compiler time.
+
+```sh
+export GOOSELIX_GRAMMARS=rust,python,javascript,html
+build/hx -g fetch
+build/hx -g build
+build/hx example.py
+```
+
+The build uses Git, curl, tar, sha256sum, find, sort, a C compiler called
+`cc`, and `c++` for grammars with C++ scanners. It consumes generated
+`src/parser.c` files. Grammar source settings come from the embedded
+`languages.toml`, then user `helix/languages.toml` and
+`gooselix/languages.toml`. A grammar may specify a local source path.
+Use trusted sources and runtime directories. The build compiles and
+executes native code with the user's permissions. Project-local language
+files cannot select sources for this build.
+
+The runtime is the first configured value of `GOOSELIX_RUNTIME` or
+`HELIX_RUNTIME`, falling back to `$XDG_CONFIG_HOME/gooselix/runtime`.
+Sources go under `grammars/sources`. Shared libraries and a versioned
+helper go under `grammars`. The helper can also load compatible grammar
+libraries from `$XDG_CONFIG_HOME/helix/runtime/grammars`. Files in
+`queries/<language>/<kind>.scm` under the runtime override bundled queries.
+After adding or removing bundled files, run `python3 scripts/import_themes.py`
+and `python3 scripts/import_highlights.py` to refresh the embed lists.
+
+The statically compiled wtime host cannot load a grammar with `dlopen`.
+The native adapter in `src/core/syntax/bridge.c` owns the C parser, tree,
+and query handles in a separate process. The build uses Tree-sitter sources
+from `tree-house-bindings` 0.3.2 and verifies the downloaded archive against
+the checksum in the original Helix lockfile. The Goose side sends source
+bytes, included ranges, and query text over local pipes. It receives byte
+offsets and capture metadata. Language selection, query inheritance,
+predicate evaluation, nested injections, local names, rainbow brackets,
+and styling run in Goose. The adapter can reuse the previous tree after
+an edit. A pool retains up to six active language processes.
+
+## Verification and limits
+
+- `make test` exercises the offline path, including input, rendering,
+  previews, theme loading, clipping, split movement, and grammar settings.
+  `tests/tui_cursor.py` independently decodes the generated Kitty packets
+  with Python's base64 and zlib implementations.
+- `make test-grammars` builds Rust, Python, JavaScript, and HTML parsers in
+  `build/ts_check`. `make test-grammars-extended` adds TypeScript, TSX,
+  Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, and Lua.
+  Both targets require network access on the first run.
+- `make build/test_tui_bench` builds a rendering benchmark. Run
+  `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
+  repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
+  to repeat with the native Rust grammar after the integration tests.
+  Timings depend on the machine and the selected runtime.
+
+The lexical fallback recognizes literal query tokens and common language
+constructs. It cannot reproduce a full parse. The native protocol limits
+source and response payloads to 32 MiB and bounds nested injections to
+eight levels and 128 layers. Very large responses, incompatible grammars,
+and unsupported queries can fall back to lexical or structural behavior.
+The integration suite covers a subset of the grammar catalog. Initial
+parsing and directory reads run synchronously. Extremely long soft-wrapped
+lines still require layout work across the logical line. Popup Markdown
+implements common documentation formatting and color previews. It does
+not implement all CommonMark extensions. The renderer currently supports
+one ruler and all-or-none whitespace markers.

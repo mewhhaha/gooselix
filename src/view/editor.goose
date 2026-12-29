@@ -42,7 +42,8 @@ root struct Editor {
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
     doc: i64 = -1,
-    saved_doc: i64 = -1,
+    saved_docs: i64[>..] = [],
+    save_due: i64 = -1,
     text: u8[>..] = [],
     ranges: hx::Range[>..] = [],
     primary: i64 = 0,
@@ -65,6 +66,7 @@ root struct Editor {
     ask_trust: bool = false,
     trust_stale: bool = false,
     config_changed: bool = false,
+    root_changed: bool = false,
     synced_doc: i64 = -1,
     synced_revision: i64 = -1,
     request_count: i64 = 0,
@@ -198,7 +200,12 @@ fn refresh_pairs(e: Editor&) {
 }
 
 fn checkpoint(e: Editor&) {
-    if e.doc >= 0 { hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary); }
+    if e.doc < 0 || !e.docs[e.doc].branch.pending { return; }
+    let id = e.docs[e.doc].branch.current;
+    hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary);
+    if id == e.docs[e.doc].branch.current {
+        map_committed(e.jumps,e.doc,e.history,id,e.text);
+    }
 }
 
 fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
@@ -306,6 +313,7 @@ fn changed(e: Editor&) {
     e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     e.docs[e.doc].last_edit = e.serial;
+    if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
     e.syntax_stack.clear();
     e.follow = true;
 }
@@ -319,18 +327,19 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
-        map_views(e.views,e.jumps,e.tree.focus,e.doc,e.text,t,true);
+        map_panes(e.views,e.tree.focus,e.doc,e.text,t,true);
         changed(e);
     }
     hx::apply_changes(e.text,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(e.text,t,before,e.docs[e.doc].revision);
-        map_views(e.views,e.jumps,e.tree.focus,e.doc,e.text,t,false);
+        map_panes(e.views,e.tree.focus,e.doc,e.text,t,false);
     }
     return true;
 }
 
 fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false) {
+    checkpoint(e);
     let moved = hx::travel_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before => map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
     };
@@ -359,6 +368,7 @@ fn jump_to(e: Editor&, state: ViewState) {
 }
 
 fn jump(e: Editor&, delta: i64) {
+    checkpoint(e);
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
     if index < 0 { return; }

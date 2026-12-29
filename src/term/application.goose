@@ -70,12 +70,20 @@ fn app_key(e: Editor&, key: const u8[:]) {
         let action = if key == "tab" { "goto_next_tabstop" } else { "goto_prev_tabstop" };
         if invoke_service(e,action,"") { return; }
     }
+    if e.mode == Mode.Insert && svc::before_insert(e.ranges,keys::character(key) >= 0) {
+        service_result(e);
+        sync_services(e);
+    }
     handle_key(e,key);
+    if e.root_changed {
+        e.root_changed = false;
+        let _ = configure(e,!e.headless);
+    }
     if e.request.len > 0 { handle_request(e); }
     if !e.headless || e.service_active { sync_services(e); }
     if !e.headless && e.mode == Mode.Insert && before != e.revision && e.config.auto_completion &&
        keys::character(key) >= 0 && !e.completion {
-        e.completion_due = clock_ns()+100000000;
+        e.completion_due = clock_ns()+e.config.completion_timeout*1000000;
     }
 }
 

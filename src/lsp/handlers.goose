@@ -20,6 +20,27 @@ fn pull_diagnostics(c: Connection, value: json::Node?) {
     }
 }
 
+// Retain the original completion until resolution succeeds. A server may
+// decline to resolve an item or time out after the user has accepted it.
+fn resolved(c: Connection, r: rpc::Request, value: json::Node?) {
+    if r.id != c.client.resolving { return; }
+    c.client.resolving = 0;
+    buffer.encoding = c.client.encoding;
+    if r.version == buffer.version {
+        if rpc::object(value) && rpc::string(value, "label").len > 0 {
+            apply_completion(value, r.cursor);
+        } else {
+            var bytes: u8[>..] = [];
+            bytes.append(c.client.fallback_item);
+            var parsed: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let original, err = json::parse(bytes, parsed, decoded);
+            if err.len == 0 { apply_completion(original, r.cursor); }
+        }
+    }
+    c.client.fallback_item.clear();
+}
+
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
@@ -53,8 +74,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::Completion {
         complete(value, r.cursor, r.context == 1, c.client.id);
     } else if method == req::ResolveCompletionItem {
-        buffer.encoding = c.client.encoding;
-        apply_completion(value, r.cursor);
+        resolved(c, r, value);
     } else if method == req::CodeActionRequest {
         action_picker(c, value);
     } else if method == req::CodeActionResolveRequest {
@@ -80,6 +100,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
+    if r.method == req::ResolveCompletionItem { resolved(c, r, null); return; }
     if r.method == req::Initialize { c.wire.failed = true; }
     if r.method == req::Completion { complete(null, r.cursor, r.context == 1); }
     let code = rpc::integer(error, "code");
@@ -121,6 +142,7 @@ fn poll_connection(c: Connection) {
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 {
         if expired.method == req::Initialize { c.wire.failed = true; }
+        if expired.method == req::ResolveCompletionItem { resolved(c, expired, null); }
         if expired.generation > 0 { collect(c, expired, null); }
         var message: u8[>..] = [];
         format(message, c.client.name, ": request timed out: ", expired.method);
@@ -136,6 +158,10 @@ fn poll_connection(c: Connection) {
         var message: u8[>..] = [];
         format(message, c.client.name, ": language server exited");
         status(message, event::Severity.Warning);
+        if c.client.resolving > 0 && !busy() {
+            let item = rpc::take_request(c.wire, c.client.resolving);
+            if item.id > 0 { resolved(c, item, null); }
+        }
         remove_diagnostics(c.client.id);
         clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
@@ -160,12 +186,18 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
         let meta = rpc::Request { cursor: item.index, version: buffer.version, .. };
         let data = rpc::nonnull(json::member(value, "data"));
         if item.kind == ItemKind.Completion {
-            if data && c.client.resolve_completion {
-                let _ = rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta);
-            } else {
-                buffer.encoding = c.client.encoding;
-                apply_completion(value, item.index);
+            if c.client.resolve_completion {
+                if c.client.resolving > 0 { let _ = rpc::cancel(c.wire, c.client.resolving); }
+                let id = rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta);
+                c.client.fallback_item.clear();
+                if id > 0 {
+                    c.client.fallback_item.append(bytes);
+                    c.client.resolving = id;
+                    return true;
+                }
             }
+            buffer.encoding = c.client.encoding;
+            apply_completion(value, item.index);
         } else if data && c.client.resolve_action && !rpc::nonnull(json::member(value, "edit")) {
             let _ = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
         } else { perform_action(c, value); }

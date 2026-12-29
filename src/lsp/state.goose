@@ -45,6 +45,32 @@ fn trust(allow: bool) {
 }
 var active = snippet::Active {};
 var inserted_version: i64 = -1;
+var placeholder_pending = false;
+
+// Only the first literal key after entering a placeholder replaces its
+// default. Motion or an unrelated selection change leaves the text intact.
+fn before_insert(ranges: const hx::Range[:], printable: bool) -> bool {
+    if !placeholder_pending { return false; }
+    placeholder_pending = false;
+    if !printable || !snippet::running(active) || busy() { return false; }
+    var stops: hx::Range[>..] = [];
+    snippet::selections(active, stops);
+    if stops.len != ranges.len || stops.len == 0 { return false; }
+    var previous = 0;
+    for stop, i in stops {
+        if stop.anchor < previous || stop.head > buffer.text.len { return false; }
+        if hx::lo(ranges[i]) != stop.anchor { return false; }
+        if stop.head > stop.anchor && hx::hi(ranges[i]) != stop.head { return false; }
+        previous = stop.head;
+    }
+    var removed = 0;
+    for stop in stops {
+        if stop.head > stop.anchor { edit(stop.anchor, stop.head, ""); }
+        select(hx::point(stop.anchor - removed));
+        removed += stop.head - stop.anchor;
+    }
+    true
+}
 
 fn document() -> lsp::Document {
     lsp::Document { buffer.text, buffer.starts, buffer.encoding }
@@ -62,6 +88,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
                  cwd: const u8[:], switched: bool) {
     if switched {
         snippet::clear(active);
+        placeholder_pending = false;
         dismiss();
         buffer.path.clear();
         buffer.path.append(pathname);
@@ -75,6 +102,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
         buffer.tab_width = spec.tab_width;
         buffer.spaces = spec.spaces;
     } else if snippet::running(active) && inserted_version != buffer.version {
+        placeholder_pending = false;
         var changes: diff::Change[>..] = [];
         diff::compare_ropes(buffer.text, text, changes);
         snippet::map_changes(active, changes);
@@ -93,8 +121,10 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
 fn tabstop(forward: bool, cursor: i64) -> bool {
     if !snippet::valid(active, cursor) { snippet::clear(active); return false; }
     if !snippet::advance(active, forward) { return false; }
+    result.primary = snippet::primary(active, cursor);
     snippet::selections(active, result.selections);
-    if !snippet::running(active) { snippet::clear(active); }
+    placeholder_pending = snippet::running(active);
+    if !placeholder_pending { snippet::clear(active); }
     event::request_redraw(redraw);
     true
 }

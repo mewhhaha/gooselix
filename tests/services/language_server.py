@@ -32,6 +32,7 @@ def server():
         "definitionProvider": True,
         "declarationProvider": True,
         "documentHighlightProvider": True,
+        "documentLinkProvider": {"resolveProvider": True},
         "completionProvider": {"resolveProvider": True},
         "documentSymbolProvider": True,
         "workspaceSymbolProvider": True,
@@ -96,6 +97,12 @@ def server():
                 {"range": span(1, 0, 2), "severity": 1, "message": "Pull diagnostic"}]}
         elif method == "textDocument/inlayHint":
             reply = [{"position": span()["end"], "label": ": u32"}]
+        elif method == "textDocument/documentLink":
+            assert p == {"textDocument": {"uri": source}}
+            reply = [{"range": span(), "target": other}, {"range": span(1, 0, 2), "data": {"id": 77}}]
+        elif method == "documentLink/resolve":
+            assert p["data"] == {"id": 77}
+            reply = {**p, "target": source}
         elif method == "textDocument/hover":
             assert p["position"] == span()["start"], p
             hover_count += 1
@@ -140,14 +147,20 @@ def server():
             reply = {"title": p["title"], "edit": {"documentChanges": [
                 {"textDocument": {"uri": source, "version": version}, "edits": [{"range": span(), "newText": "print"}]}]}}
         elif method == "workspace/executeCommand":
-            assert p == {"command": "fixture.apply"}
+            assert p["command"] == "fixture.apply"
+            if "arguments" in p:
+                assert p["arguments"] == [10, True, "hello world", [1, 2], {"a": "x"}], p
             send(method="window/showMessageRequest", params={"message": "Proceed?", "type": 3,
                  "actions": [{"title": "No"}, {"title": "Yes"}]}, id="prompt")
         elif method == "textDocument/completion":
             assert p["position"] == span()["end"]
             reply = {"isIncomplete": False, "items": [
-                {"label": "print", "kind": 3, "insertTextFormat": 2, "data": {"item": 1}}]}
+                {"label": "print", "kind": 3, "insertTextFormat": 2, "data": {"item": 1}},
+                {"label": "println", "kind": 3, "insertText": "println()"}]}
         elif method == "completionItem/resolve":
+            if p["label"] == "println":
+                send(id=identifier, error={"code": -32603, "message": "Resolution unavailable"})
+                continue
             assert p["data"] == {"item": 1}
             reply = {**p, "textEdit": {"range": span(), "newText": "print(${1:input})$0"}}
         elif method == "$/cancelRequest":

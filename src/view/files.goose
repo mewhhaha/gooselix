@@ -199,19 +199,25 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
         set_language(saved,syntax::detect(name,e.text));
         refresh_pairs(e);
     }
-    e.saved_doc = e.doc;
+    e.saved_docs.push(e.doc);
     clear_status(e);
     let lines = hx::line_count(e.text,e.docs[e.doc].revision)-(if ends_with(e.text,"\n") { 1 } else { 0 });
     format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",data.len,"B");
     return true;
 }
 
-fn save_all(e: Editor&, force: bool, format_on_save: bool = true) -> bool {
+fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true) -> bool {
+    let mode = e.mode;
+    let restore = e.restore_cursor;
+    let follow = e.follow;
     let current = e.doc;
     var ok = true;
     var errors: u8[>..] = [];
+    var access: i64[>..] = [];
+    for d in e.docs { access.push(d.last_access); }
     for i in e.docs.len {
         if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
+        if !scratch && e.docs[i].path.len == 0 { continue; }
         if e.doc != i { switch(e,i); }
         if !save(e,"",force,format_on_save) {
             if errors.len > 0 { errors.append(", "); }
@@ -220,6 +226,10 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true) -> bool {
         }
     }
     if e.doc != current { switch(e,current); }
+    for n,i in access { e.docs[i].last_access = n; }
+    e.mode = mode;
+    e.restore_cursor = restore;
+    e.follow = follow;
     if !ok { fail(e,errors); }
     return ok;
 }

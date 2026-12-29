@@ -55,17 +55,37 @@ fn resolve_grammar(language: const u8[:]) -> const u8[:] {
     language
 }
 
+fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
+    if !grammar::identifier(name) || !installed() { return false; }
+    format(args,path::parent(helper),"/",name,".so");
+    if file_exists(args) { return true; }
+    args.clear();
+    if !grammar::configuration(args) { return false; }
+    format(args,"/helix/runtime/grammars/",name,".so");
+    file_exists(args)
+}
+
+// Finding injection candidates should not evict the host parser before
+// any of the winning candidates have actually been queried.
+fn available(language: const u8[:]) -> bool {
+    if !grammar::identifier(language) { return false; }
+    for &parser in parsers {
+        if parser.language == language { return parser.handle >= 0; }
+    }
+    var path: u8[>..] = [];
+    if library_path(resolve_grammar(language),path) { return true; }
+    if parsers.len < 512 {
+        var missing = Parser { handle: -1, .. };
+        missing.language.append(language);
+        parsers.push(missing);
+    }
+    false
+}
+
 fn start(language: const u8[:]) -> i64 {
     let name = resolve_grammar(language);
-    if !grammar::identifier(name) { return -1; }
     var args: u8[>..] = [];
-    format(args,path::parent(helper),"/",name,".so");
-    if !file_exists(args) {
-        args.clear();
-        if !grammar::configuration(args) { return -1; }
-        format(args,"/helix/runtime/grammars/",name,".so");
-        if !file_exists(args) { return -1; }
-    }
+    if !library_path(name,args) { return -1; }
     args.append("\0tree_sitter_");
     for ch in name { args.push(if ch == '-' { '_' } else { ch }); }
     return proc::spawn(helper,args,"");

@@ -10,6 +10,7 @@ import view.document;
 import view.jump;
 import view.tree;
 import stdx.path;
+import lsp.links;
 import term.args;
 
 fn unsaved(e: Editor&) -> bool {
@@ -92,6 +93,7 @@ fn open_selection(e: Editor&, split: i64) {
     let path_name = e.docs[e.doc].path;
     var dest: u8[>..] = [];
     let r = e.ranges[e.primary];
+    if e.service_active && svc::document_link(hx::lo(r),hx::hi(r),split) { return; }
     let name,pos = cli::parse_file(trim(hx::fragment(e.text,r)));
     if name.len == 0 { return; }
     if starts_with(name,"file://") { dest.append(name[7..]); }

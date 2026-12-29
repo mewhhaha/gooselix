@@ -11,6 +11,7 @@ import traceback
 from peer import read, write
 
 ROOT = Path(__file__).resolve().parents[2]
+SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def server(log):
@@ -100,7 +101,7 @@ TEST_NAME = 'Second'
 """)
         env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_PAIR=directory)
         env.pop("GOOSELIX_LSP", None)
-        result = subprocess.run([ROOT / "build/test_services", "--allow-files", "/",
+        result = subprocess.run([SERVICES, "--allow-files", "/",
                                  "--allow-env", "*", "--"], cwd=ROOT, env=env, timeout=15)
         for name, count in (("First", 1), ("Second", 2)):
             log = root / (name + ".log")

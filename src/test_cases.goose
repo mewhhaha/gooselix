@@ -9,7 +9,8 @@ import core.syntax.transport;
 import view.document;
 import view.editor;
 import view.register;
-import term.input;
+import term.application;
+import lsp.services;
 import term.keymap;
 import term.settings;
 import term.state;
@@ -39,7 +40,6 @@ fn fixture(s: const u8[:]) {
     }
     var e = editor::Editor { config:cfg, history:history, registers:registers, headless:true, .. };
     editor::init(e);
-    defer { editor::release(e); }
     // Upstream AppBuilder opens the file before injecting the annotated text.
     let id = editor::new_buffer(e,rpc::string(root,"file"),"");
     editor::switch(e,id);
@@ -52,10 +52,13 @@ fn fixture(s: const u8[:]) {
     }
     e.primary = rpc::integer(root,"primary",0);
     editor::normalize(e);
-    let _ = editor::feed(e,rpc::string(root,"keys"));
+    assert(editor::run_keys(e,rpc::string(root,"keys")));
+    if e.service_active { let _ = editor::service_tick(e); }
     var out: u8[>..] = [];
     editor::snapshot_json(e,out);
     write_stdout(out);
+    if e.service_active { svc::stop(); }
+    editor::release(e);
 }
 
 fn main() {

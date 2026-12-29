@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Compare Goose editor state with Helix's real Rust terminal key handler.
+
+Only the reference executable depends on Cargo. Build it in a temporary
+source copy. The comparison never writes to the original Helix checkout.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = ("text", "selections", "index", "mode")
+
+# Reuse the fork's Application and integration backend. Expose one private
+# event handler in the temporary copy so no terminal painting or idle timer
+# is needed. The test only inserts the initial state and observes the result.
+ORACLE = r"""
+//! Optional editor oracle for the Goose port, compiled only in a local copy of Helix.
+#![cfg(feature = "integration")]
+#![allow(dead_code)]
+#[path = "test/helpers.rs"] mod helpers;
+use helix_core::{Range,Selection,Transaction};
+use helix_loader::workspace_trust::WorkspaceTrust;
+use helix_term::application::Application;
+use helix_view::{input::parse_macro, current, current_ref};
+use std::io::{BufRead, Write};
+use termina::event::{Event, KeyEvent};
+
+fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    let mut app = Application::new(Default::default(),helpers::test_config(),Default::default(),
+                                   WorkspaceTrust::fully_trusted())?;
+    let text = spec["input"].as_str().unwrap_or_default();
+    let ranges = spec["ranges"].as_array().unwrap();
+    let to_char = |n: &serde_json::Value| text[..n.as_u64().unwrap() as usize].chars().count();
+    let primary = spec["primary"].as_u64().unwrap_or_default() as usize;
+    let selection = Selection::new(ranges.iter().map(|r| Range::new(to_char(&r[0]),to_char(&r[1]))).collect(),primary);
+    let (view, doc) = current!(app.editor);
+    let sel = doc.selection(view.id).clone();
+    let trans = Transaction::change_by_selection(doc.text(),&sel, |_| {
+        (0, doc.text().len_chars(), Some(text.into()))
+    }).with_selection(selection);
+    doc.apply(&trans,view.id);
+    doc.append_changes_to_history(view);
+    doc.history.set(Default::default());
+    doc.reset_modified();
+    view.apply(&Transaction::new(doc.text()),doc);
+    for key in parse_macro(spec["keys"].as_str().unwrap())? {
+        app.handle_terminal_event(Ok(Event::Key(KeyEvent::from(key))));
+    }
+    let (view,doc) = current_ref!(app.editor);
+    let sel = doc.selection(view.id);
+    let bytes = |i| doc.text().char_to_byte(i);
+    let ranges: Vec<_> = sel.iter().map(|r| [bytes(r.anchor),bytes(r.head)]).collect();
+    Ok(serde_json::json!({
+        "text": doc.text().to_string(), "selections":ranges, "index":sel.primary_index(),
+        "mode":format!("{:?}",app.editor.mode()).to_lowercase(),
+        "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default()
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread",worker_threads = 1)]
+async fn gooselix() -> anyhow::Result<()> {
+    let input = std::fs::File::open(std::env::var("GOOSELIX_INPUT")?)?;
+    let mut output = std::fs::File::create(std::env::var("GOOSELIX_OUTPUT")?)?;
+    for line in std::io::BufReader::new(input).lines() {
+        let spec = serde_json::from_str(&line?)?;
+        let state = main_case(&spec).map_err(|e| anyhow::anyhow!("{spec}: {e}"))?;
+        writeln!(output,"{}",state)?;
+        tokio::task::yield_now().await;
+    }
+    Ok(())
+}
+"""
+
+KEYS = """
+    h l j k 2j 2k 5l 3h f<space> F<space> t<space> T<space> f<space><A-.> 2f<space> rA r<ret> r<tab> ~ ` <A-`> <home> <end>
+    w b e W B E 2w 2b 2e 3W 3B 3E vw vb ve vW vB vE vj vk vh vl vgl vgh vge vgg
+    2G gg g| 4g| 4gg 4ge ge gh gl gs gk gj 4gj g. 2gk
+    iX<esc> IX<esc> aX<esc> AX<esc> oX<esc> OX<esc> cX<esc> o<esc> O<esc> 2oX<esc> 2OX<esc>
+    i<esc> a<esc> A<esc> I<esc> 3iX<esc> 3aX<esc> 2cX<esc> iX<esc>. aX<esc>. cw<esc>. iX<esc>2. iX<esc>u iX<esc>uU
+    i<ret><esc> a<ret><esc> i<tab><esc> i<backspace><esc> i<del><esc> i<C-w><esc> i<C-u><esc> i<C-k><esc> i<C-h><esc> i<C-d><esc> i<C-t><esc>
+    i(<ret><esc> i"<esc> i'<esc> i[<esc> i<space><esc> i<right>X<left>Y<esc> i<end>X<home>Y<esc>
+    d du duU 2d <A-d> C <A-C> 3C <A-s> <A-minus> <A-_> ; <A-;> % x X <A-x> 2x 2X 2<A-x> xx xxx vx vX v<A-x> v2x
+    mm ms( ms" mr([ md( mi( ma( miw maw miW maW mip map mi" ma" [p ]p 2[p 2]p [<space> ]<space> 2[<space> 2]<space>
+    yP yp yR y2p y2P dp dP xp xyp xyP xdp xddP ygp p P R <gt> 2<gt> <lt> J 2J <A-J> , <A-,> & _ ( ) 2( 2) <A-(> <A-)> 2<A-(> 2<A-)> <A-:> <esc> <C-c> <C-a> <C-x> 3<C-a> 3<C-x> <C-s>ggj<C-o> ge<C-o> ge<C-o><C-i>
+    s.<ret> S<space><ret> %s\\w+<ret> %s\\w+<ret>cX<esc> %S<space><ret> K.<ret> <A-K>.<ret> /o<ret> ?o<ret> /o<ret>n /o<ret>N *n *N <A-*>n /o<esc>
+    :sort<ret> :sort<space>-r<ret> :reverse<ret> :reflow<ret> :line-ending<space>crlf<ret> :line-ending<space>lf<ret> :2<ret> :goto<space>3<ret> :toggle<space>cursorline<ret>
+""".split()
+
+# Weights are intentional. The sequences stay within modal text editing.
+ACTIONS = """
+    h l j k 3j 2h w w w e b W E B 2w 2b 3e x X % ; v <esc> <A-;> <A-:> ~
+    f<space> ge gh gl gg gs gj gk 3G <gt> <lt> iX<esc> aY<esc> o<esc> O<esc>
+    cabc<esc> d J y y p P R u U <C-s> <C-o> <C-i> <A-s> r- C <A-C> , <A-,>
+    ( ) <A-(> <A-)> <C-c> i<ret><esc> i<backspace><esc> i<tab><esc>
+    [<space> ]<space> miw maw ms( mm [p ]p <C-a> <C-x> *n n
+""".split()
+
+
+def initial_states():
+    for text in ("one two three\nfour five\n\nabc def\n", "", "word",
+                 '  abc  (b c) "d" \n \t p_q \n', "one\r\ntwo\r\nthree\r\n",
+                 "äßéÉ αβ👩‍💻\n中。\né\n", " \n\n\t\n\n\n end\n",
+                 "01 -124 0xab_bf 2018-03-13 \n1  2015\n"):
+        size = len(text.encode())
+        offsets = [len(text[:i].encode()) for i, c in enumerate(text)
+                   if c != "\n" or not i or text[i-1] != "\r"]
+        count = len(offsets)
+        ranges = [[[0, 0]], [[size, size]]]
+        if count > 5:
+            mid = offsets[count // 2]
+            ranges += [
+                [[offsets[2], offsets[3]]],
+                [[offsets[4], offsets[3]]],
+                [[0, offsets[4]]],
+                [[size, 0]],
+                [[mid, mid]],
+                [[0, offsets[1]], [offsets[4], offsets[3]]],
+                [[offsets[2], 0], [offsets[3], offsets[5]]],
+            ]
+        for group in ranges:
+            yield dict(input=text, ranges=group, primary=len(group)-1)
+
+
+def generate(count, seed):
+    states = list(initial_states())
+    for state in states:
+        for keys in KEYS:
+            yield dict(**state, keys=keys)
+    rng = random.Random(seed)
+    for _ in range(count):
+        actions = rng.choices(ACTIONS, k=rng.randint(2, 12))
+        yield dict(**rng.choice(states), keys="".join(actions))
+
+
+def build(source, work):
+    tree = work / "helix"
+    shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
+    app = tree / "helix-term/src/application.rs"
+    text = app.read_text()
+    private = "    fn handle_terminal_event("
+    if text.count(private) != 1:
+        raise RuntimeError("Unexpected source. Check the pinned Helix revision.")
+    app.write_text(text.replace(private, "    pub fn handle_terminal_event("))
+    (tree / "helix-term/tests/gooselix.rs").write_text(ORACLE)
+    env = dict(os.environ, HELIX_DISABLE_AUTO_GRAMMAR_BUILD="1")
+    env.setdefault("CARGO_TARGET_DIR", str(ROOT / "build/reference"))
+    proc = subprocess.run(
+        ["cargo", "test", "--locked", "--features", "integration", "--test",
+         "gooselix", "--no-run", "--message-format=json-render-diagnostics"],
+        env=env, cwd=tree, stdout=subprocess.PIPE, check=True,
+    )
+    for line in proc.stdout.splitlines():
+        item = json.loads(line)
+        if item.get("target", {}).get("name") == "gooselix" and item.get("executable"):
+            return Path(item["executable"]).resolve()
+    raise RuntimeError("Cargo did not report the reference test executable")
+
+
+def wire(cases):
+    return b"".join((json.dumps(c, ensure_ascii=False) + "\n").encode() for c in cases)
+
+
+def reference(oracle, cases, work):
+    # Application creates global event hooks. Bound each test process so
+    # long runs do not accumulate hooks on the same document id.
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        path = Path(directory)
+        (path / "in").write_bytes(wire(cases))
+        env = dict(os.environ, GOOSELIX_INPUT=str(path / "in"),
+                   GOOSELIX_OUTPUT=str(path / "out"), HELIX_LOG_LEVEL="off")
+        try:
+            subprocess.run([oracle, "--nocapture"], env=env, cwd=path, check=True,
+                           timeout=30, stdout=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            if len(cases) < 2:
+                raise
+            mid = len(cases) // 2
+            return reference(oracle, cases[:mid], work) + reference(oracle, cases[mid:], work)
+        rows = (path / "out").read_bytes().splitlines()
+        assert len(rows) == len(cases)
+        return [json.loads(row) for row in rows]
+
+
+def compare(args, work, oracle):
+    cases = list(generate(args.random, args.seed))
+    binary = ROOT / "build/test_cases"
+    proc = subprocess.run([binary, "--allow-files", "/", "--allow-env", "*", "--"],
+                          cwd=work, input=wire(cases), stdout=subprocess.PIPE,
+                          timeout=300, check=True)
+    actual = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert len(actual) == len(cases)
+    chunks = [cases[i:i+100] for i in range(0, len(cases), 100)]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        groups = pool.map(lambda group: reference(oracle, group, work), chunks)
+        expected = [entry for group in groups for entry in group]
+
+    def project(state):
+        return {key: state[key] for key in FIELDS}
+
+    errors = 0
+    variants = 0
+    for case, got, ref in zip(cases, actual, expected, strict=True):
+        if project(got) == project(ref):
+            continue
+        # The fork constructs '*' patterns by iterating a Rust HashSet.
+        # Overlapping alternatives can be returned in either order. Report
+        # any such case separately and require actual evidence for that state.
+        if "*" in case["keys"] and len(case["ranges"]) > 1:
+            repeats = reference(oracle, [case] * 24, work)
+            if any(project(got) == project(item) for item in repeats):
+                print("VARIABLE Rust result", case)
+                variants += 1
+                continue
+        errors += 1
+        print("FAIL", case, "\n  Helix", project(ref), "\n  Goose", project(got))
+    print(f"{len(cases)} cases, {errors} failures, {variants} variable Rust results")
+    return int(errors > 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="Checkout of mewhhaha/helix")
+    parser.add_argument("--random", type=int, default=4500, help="Extra mixed command sequences")
+    parser.add_argument("--seed", type=int, default=1337)
+    parser.add_argument("-j", "--jobs", type=int, default=2)
+    args = parser.parse_args()
+    subprocess.run(["make", "build/test_cases"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        return compare(args, work, build(args.source, work))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

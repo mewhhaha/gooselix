@@ -4,6 +4,7 @@
 namespace hx;
 import os;
 import core.transaction;
+import core.history.compose;
 import core.selection;
 
 struct State {
@@ -15,6 +16,7 @@ struct State {
 struct Revision {
     parent: i64 = -1,
     last_child: i64 = -1,
+    previous_child: i64 = -1,
     prev: i64 = -1,
     next: i64 = -1,
     timestamp: i64 = 0,
@@ -31,16 +33,6 @@ struct Branch {
     saved: i64 = -1,
     pending: bool = false,
 }
-
-struct Patch {
-    old_start: i64,
-    new_start: i64,
-    deleted: i64,
-    inserted: i64,
-    end: i64,
-}
-
-struct Step { first: i64, end: i64 }
 
 // A session owns one set of arenas. Each buffer has its own root and Branch.
 // Preserve edited bytes instead of copying a large document on every key.
@@ -80,10 +72,11 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     if !branch.pending {
         let id = h.revisions.len;
         let before = snapshot(h,ranges,primary);
+        let previous_child = h.revisions[branch.current].last_child;
         h.revisions[branch.current].last_child = id;
         h.revisions[branch.latest].next = id;
         h.revisions.push(Revision {
-            parent:branch.current, prev:branch.latest, timestamp:clock_ns(),
+            parent:branch.current, prev:branch.latest, previous_child:previous_child, timestamp:clock_ns(),
             first:h.steps.len, before:before, ..
         });
         branch.latest = id;
@@ -112,8 +105,55 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     h.revisions[branch.current].end = h.steps.len;
 }
 
+fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
+    let first = h.revisions[revision].first;
+    let base = h.steps[first].first;
+    let pos = h.patches[base].deleted;
+    h.steps.pop_n(h.steps.len-first);
+    h.patches.pop_n(h.patches.len-base);
+    h.data.pop_n(h.data.len-pos);
+    h.data.append(batch.data);
+    for p in batch.patches {
+        h.patches.push(Patch { old_start:p.old_start, new_start:p.new_start,
+            deleted:pos+p.deleted, inserted:pos+p.inserted, end:pos+p.end });
+    }
+    h.steps.push(Step { first:base,end:h.patches.len });
+    h.revisions[revision].end = h.steps.len;
+}
+
+fn compose_revision(h: History&, id: i64) {
+    let rev = h.revisions[id];
+    // Switching documents always checkpoints the old one. Keep independent
+    // histories safe for callers that interleaved two pending branches.
+    if rev.end != h.steps.len || rev.end == rev.first+1 { return; }
+    var a = Batch {};
+    var b = Batch {};
+    combine_steps(h.steps[rev.first..rev.end],h.patches,h.data,a);
+    while a.steps.len > 1 {
+        combine_steps(a.steps,a.patches,a.data,b);
+        if b.steps.len == 1 { replace_steps(h,id,b); return; }
+        combine_steps(b.steps,b.patches,b.data,a);
+    }
+    replace_steps(h,id,a);
+}
+
 fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64) {
     if !branch.pending { return; }
+    compose_revision(h,branch.current);
+    let r = h.revisions[branch.current];
+    if r.end == r.first+1 && h.steps[r.first].first == h.steps[r.first].end &&
+       branch.current == h.revisions.len-1 && r.end == h.steps.len {
+        // A run of typing followed by backspaces can cancel itself.
+        h.revisions[r.parent].last_child = r.previous_child;
+        h.revisions[r.prev].next = -1;
+        h.steps.pop_n(1);
+        h.revisions.pop_n(1);
+        if h.ranges.len == r.before.start+r.before.count { h.ranges.pop_n(r.before.count); }
+        branch.current = r.parent;
+        branch.latest = r.prev;
+        branch.pending = false;
+        return;
+    }
     let s = snapshot(h,ranges,primary);
     h.revisions[branch.current].after = s;
     h.revisions[branch.current].timestamp = clock_ns();

@@ -21,6 +21,7 @@ import tui.buffer;
 import tui.terminal;
 import tui.widgets.list;
 import term.application;
+import term.handlers.auto_save;
 import term.application.handlers;
 import term.commands.edit;
 import term.commands.insert;
@@ -179,9 +180,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool) -
         if key == "paste" { pasted(e,bytes[offset+6..offset+n-6]); }
         else if key == "focus" || key == "blur" {
             frame.terminal_focused = key == "focus";
-            if key == "blur" && e.config.auto_save && dirty(e) && e.docs[e.doc].path.len > 0 {
-                let _ = save(e,"",false);
-            }
+            if key == "blur" { let _ = auto_save(e,true); }
             if key == "focus" { tui::invalidate(frame); }
         } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
         else if key.len > 0 { dispatch(e,key); }
@@ -232,6 +231,7 @@ fn interactive(e: Editor&) -> bool {
             dirty = true;
         }
         if service_tick(e) { dirty = true; }
+        if auto_save(e,false) { sync_services(e); dirty = true; }
         if dirty || e.redraw {
             out.clear();
             if tty.mouse != e.config.mouse {
@@ -250,6 +250,7 @@ fn interactive(e: Editor&) -> bool {
         // ever treating a partial bracketed paste as editor commands.
         let escape = input.len > 0 && !starts_with(input,"\x1b[200~");
         var timeout = if escape { 22 } else { 40 };
+        timeout = save_timeout(e,timeout);
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }
         let ready = unix::hx_poll(tty.input,tty.signals,1,timeout);

@@ -210,6 +210,18 @@ struct StatusConfig {
     workspace_diagnostics: u8[..64] = [1,0],
 }
 
+// Filters use LSP severity numbers. Zero disables a filter and levels
+// from one to four enable messages up through the requested severity.
+struct InlineDiagnostics {
+    cursor_line: i64 = 2,
+    other_lines: i64 = 0,
+    end_of_line: i64 = 4,
+    min_diagnostic_width: i64 = 40,
+    prefix_len: i64 = 1,
+    max_wrap: i64 = 20,
+    max_diagnostics: i64 = 10,
+}
+
 struct Options {
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
@@ -244,6 +256,7 @@ struct Options {
     tabs: bool = false,
     crlf: bool = false,
     status: StatusConfig = StatusConfig {},
+    diagnostics: InlineDiagnostics = InlineDiagnostics {},
     workspace_diagnostics: i64[4] = [0;4],
     code_action_hint: bool = false,
     spinner_ms: i64 = -1,
@@ -310,5 +323,36 @@ fn status_option(v: Options&, name: const u8[:], op: const u8[:],
     if name == "statusline.mode.normal" { return status_text(c.normal,op,value,out); }
     if name == "statusline.mode.insert" { return status_text(c.insert,op,value,out); }
     if name == "statusline.mode.select" { return status_text(c.select,op,value,out); }
+    false
+}
+
+fn diagnostic_filter(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    let filters = ["disable","error","warning","info","hint"];
+    if op == "get" { out.append(filters[clamp(dst+0,0,4)]); return true; }
+    if op != "set" { return false; }
+    for filter,i in filters { if filter == value { dst = i; return true; } }
+    false
+}
+
+fn diagnostic_number(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { format(out,dst); return true; }
+    let n,ok = parse_int(value);
+    if op != "set" || !ok || n < 0 || n > 65535 { return false; }
+    dst = n;
+    true
+}
+
+fn diagnostic_option(v: Options&, name: const u8[:], op: const u8[:],
+                     value: const u8[:], out: u8[>..]&) -> bool {
+    let d .= v.diagnostics;
+    if name == "end-of-line-diagnostics" { return diagnostic_filter(d.end_of_line,op,value,out); }
+    if !starts_with(name,"inline-diagnostics.") { return false; }
+    let key = name[19..];
+    if key == "cursor-line" { return diagnostic_filter(d.cursor_line,op,value,out); }
+    if key == "other-lines" { return diagnostic_filter(d.other_lines,op,value,out); }
+    if key == "min-diagnostic-width" { return diagnostic_number(d.min_diagnostic_width,op,value,out); }
+    if key == "prefix-len" { return diagnostic_number(d.prefix_len,op,value,out); }
+    if key == "max-wrap" { return diagnostic_number(d.max_wrap,op,value,out); }
+    if key == "max-diagnostics" { return diagnostic_number(d.max_diagnostics,op,value,out); }
     false
 }

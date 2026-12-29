@@ -3,6 +3,7 @@
 namespace editor;
 import std;
 import core.selection;
+import core.history;
 import core.transaction;
 import view.document;
 
@@ -87,14 +88,40 @@ fn map_state(s: ViewState&, text: const u8[:], t: const hx::Transaction&, before
     store_selection(s,mapped,primary);
 }
 
-fn map_views(views: ViewState[:], jumps: JumpList[:], view: i64, doc: i64,
+fn map_panes(views: ViewState[:], view: i64, doc: i64,
              text: const u8[:], t: const hx::Transaction&, before: bool) {
     for &s in views {
         if s.doc == doc && s.view > 0 && s.view != view { map_state(s,text,t,before); }
     }
+}
+
+fn map_views(views: ViewState[:], jumps: JumpList[:], view: i64, doc: i64,
+             text: const u8[:], t: const hx::Transaction&, before: bool) {
+    map_panes(views,view,doc,text,t,before);
     for &list in jumps {
         for &s in list.entries {
             if s.doc == doc { map_state(s,text,t,before); }
+        }
+    }
+}
+
+// Helix updates the jumplist when pending changes enter history. Applying
+// each keystroke separately would move a jump at the start of a replacement
+// to the end of the inserted string.
+fn map_committed(jumps: JumpList[:], doc: i64, history: const hx::History&, id: i64, text: const u8[:]) {
+    let rev = history.revisions[id];
+    let step = history.steps[rev.first];
+    var t = hx::Transaction {};
+    var offsets: i64[>..] = [];
+    for p in history.patches[step.first..step.end] {
+        hx::change(t,p.old_start,p.old_start+p.inserted-p.deleted,history.data[p.inserted..p.end]);
+        offsets.push(p.deleted);
+    }
+    for &list in jumps {
+        for &s in list.entries {
+            if s.doc != doc { continue; }
+            hx::map_ranges(history.data,t,stored_ranges(s),offsets);
+            map_state(s,text,t,false);
         }
     }
 }

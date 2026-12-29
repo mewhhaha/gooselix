@@ -124,6 +124,32 @@ class Terminal(Sandbox):
         self.send(b"\x1b[I:qa!\r")
         self.finish()
 
+    def test_save_all_on_focus_loss(self):
+        a = self.file("a.txt", b"a\n")
+        b = self.file("b.txt", b"b\n")
+        self.start(a.name, b.name)
+        self.send(b":set auto-save.focus-lost true\riX\x1b[27u:bn\riY\x1b[27u:new\riZ\x1b[27u\x1b[O")
+        self.expect(b"written")
+        self.assertEqual(a.read_bytes(), b"Xa\n")
+        self.assertEqual(b.read_bytes(), b"Yb\n")
+        self.send(b":w scratch.txt\r:qa!\r")
+        self.finish()
+        self.assertEqual((self.root / "scratch.txt").read_bytes(), b"Z\n")
+
+    def test_delayed_save_waits_for_normal_mode(self):
+        path = self.file("active.txt", b"line\n")
+        self.file("delayed.toml", b"[editor.auto-save.after-delay]\nenable = true\ntimeout = 50\n")
+        self.start("-c", "delayed.toml", path.name)
+        self.send(b"iDELAYED")
+        self.expect(b"DELAYED")
+        time.sleep(0.13)
+        self.assertEqual(path.read_bytes(), b"line\n")
+        self.send(b"\x1b[27u")
+        self.expect(b"written")
+        self.assertEqual(path.read_bytes(), b"DELAYEDline\n")
+        self.send(b":qa!\r")
+        self.finish()
+
 
 if __name__ == "__main__":
     unittest.main()

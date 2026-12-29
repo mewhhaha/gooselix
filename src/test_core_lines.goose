@@ -2,6 +2,8 @@ import std;
 import core.line_ending;
 import core.line_index;
 import core.transaction;
+import core.graphemes;
+import core.position;
 
 fn naive_row(text: const u8[:], pos: i64) -> i64 {
     var row = 0;
@@ -35,8 +37,73 @@ fn verify(text: const u8[:], revision: i64, seed: rng&) {
     }
 }
 
+fn walk(text: const u8[:], start: i64, pos: i64, visual: i64, tab: i64) -> hx::Column {
+    var col = hx::Column { byte:start, .. };
+    let end = hx::line_end(text,start);
+    while col.byte < end {
+        let next = hx::next_grapheme(text,col.byte);
+        let width = hx::grapheme_width(text,col.byte,col.visual,tab);
+        if next > pos || col.visual+width > visual { break; }
+        if text[col.byte] != ' ' && text[col.byte] != '\t' { col.leading = false; }
+        col.byte = next;
+        col.visual += width;
+        col.raw += 1;
+    }
+    return col;
+}
+
+fn checkpoint_tests(seed: rng&) {
+    var text: u8[>..] = [];
+    for _ in 12 {
+        text.append("         \t  ");
+        for _ in 100 { text.append("simple text é 👨🏾‍🚒\t🦑好🇮🇸"); }
+        text.append("\r\n");
+    }
+    var revision = 10000;
+    hx::index_lines(text,revision);
+    var t = hx::Transaction {};
+    for pass in 120 {
+        let row = rand_int(seed,12);
+        let start = hx::line_pos(text,row,revision);
+        let end = hx::line_end(text,start);
+        let tab = if pass%3 == 0 { 8 } else { 4 };
+        for _ in 8 {
+            let at = rand_range(seed,start,end-start+1);
+            let col = rand_int(seed,4000);
+            let actual = hx::column_at_byte(text,start,at,tab,revision);
+            let want = walk(text,start,at,10000000,tab);
+            assert(actual == want);
+            assert(hx::column_at_visual(text,start,col,tab,revision) == walk(text,start,text.len,col,tab));
+            assert(hx::pos_at_visual_col(text,start,want.visual,tab,revision) == want.byte);
+            assert(hx::raw_col(text,at,revision) == want.raw);
+        }
+        let p = hx::floor_grapheme(text,rand_range(seed,start,end-start+1));
+        hx::reset(t);
+        if pass%3 == 0 { hx::change(t,p,p,"́"); }
+        else if p < end { hx::change(t,p,hx::next_grapheme(text,p),"\t"); }
+        else { hx::change(t,p,p,"✮"); }
+        assert(hx::prepare(t,text.len));
+        hx::apply_text(text,t);
+        hx::update_lines(text,t,revision,revision+1);
+        revision += 1;
+        assert(hx::column_at_byte(text,start,text.len,tab,revision) == walk(text,start,text.len,10000000,tab));
+    }
+    hx::invalidate_lines();
+    text.clear();
+    text.resize(600000,' ');
+    text.append("\tX\r\n");
+    hx::index_lines(text,revision);
+    let far = hx::column_at_byte(text,0,text.len,4,revision);
+    assert(far.raw == 600002 && far.visual == 600005 && !far.leading);
+    assert(hx::column_at_byte(text,0,65535,4,revision).raw == 65535);
+    let tab = hx::column_at_visual(text,0,600003,4,revision);
+    assert(tab.raw == 600000 && tab.visual == 600000 && tab.leading);
+    hx::invalidate_lines();
+}
+
 fn main() {
     var seed = rng { s: 58954 };
+    checkpoint_tests(seed);
     var text: u8[>..] = [];
     var t = hx::Transaction {};
     var insert: u8[>..] = [];

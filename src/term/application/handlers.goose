@@ -28,23 +28,23 @@ import term.ui.line;
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
     let doc = e.docs[e.doc];
-    if e.synced_doc != e.doc || e.synced_revision != doc.revision || e.config_changed || e.saved_doc >= 0 {
-        if e.synced_doc != e.doc || e.config_changed || e.saved_doc >= 0 {
+    if e.synced_doc != e.doc || e.synced_revision != doc.revision || e.config_changed || e.saved_docs.len > 0 {
+        if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
             var root: u8[>..] = [];
             if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
             svc::trust(e.local_trust && root == e.root);
             svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
-            svc::set_completion(e.config.word_completion);
+            svc::set_completion(e.config.word_completion,e.config.path_completion);
             e.config_changed = false;
         }
         svc::sync(doc.path,e.text,syntax::language_name(doc.language),e.cwd);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
-        if e.saved_doc >= 0 {
-            if e.saved_doc == e.doc { svc::saved(); }
-            else { svc::file_event(e.docs[e.saved_doc].path,2); }
-            e.saved_doc = -1;
+        for id in e.saved_docs {
+            if id == e.doc { svc::saved(); }
+            else { svc::file_event(e.docs[id].path,2); }
         }
+        e.saved_docs.clear();
         e.service_active = true;
     }
 }
@@ -98,11 +98,16 @@ fn service_edits(e: Editor&) -> bool {
 
 fn service_result(e: Editor&) {
     defer { svc::clear_result(); }
-    if svc::result.status.len > 0 { message(e,svc::result.status); }
+    if svc::result.status.len > 0 {
+        if svc::result.error { fail(e,svc::result.status); }
+        else { message(e,svc::result.status); }
+    }
     if svc::result.path.len > 0 {
+        if svc::result.split > 0 { e.picker_split = svc::result.split; }
         service_jump(e,svc::result.path,svc::result.row,svc::result.col);
     }
     if svc::result.edits.len > 0 || svc::result.files.len > 0 || svc::result.selections.len > 0 {
+        if svc::result.push_jump { push_jump(e); }
         if !service_edits(e) { return; }
     }
     if svc::result.yank.len > 0 {

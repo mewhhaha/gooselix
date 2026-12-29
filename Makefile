@@ -23,9 +23,9 @@ SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
        runtime/tutor src/tui/goose_highlights.scm src/term/usage.txt Makefile
-UNITS := platform transaction core core_lines core_command_line core_fuzzy core_loader core_syntax \
+UNITS := platform transaction history core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) core_walk cases services)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) core_walk core_parity cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
 .PHONY: all bootstrap clean check run test test-grammars test-grammars-extended install
@@ -70,11 +70,13 @@ run: $(BUILD)/gooselix
 test: check all $(TESTS)
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
 	$(PYTHON) -B tests/core_walk.py
+	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/tui_cursor.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/services/integration.py
+	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx
 
 # Networked, optional tests with pinned native grammars.

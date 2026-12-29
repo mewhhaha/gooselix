@@ -11,6 +11,7 @@ import multiple
 
 
 ROOT = Path(__file__).resolve().parents[2]
+SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def repository(path):
@@ -56,7 +57,7 @@ def main():
             host, port = listener.getsockname()
             env["GOOSELIX_TEST_DAP_CHILD"] = f"{host}:{port} {{}}"
             child = pool.submit(child_adapter.run, listener)
-            result = subprocess.run([ROOT / "build/test_services", "--allow-files", "/",
+            result = subprocess.run([SERVICES, "--allow-files", "/",
                                      "--allow-env", "*", "--"], cwd=ROOT, env=env,
                                     timeout=30)
             if result.returncode == 0:

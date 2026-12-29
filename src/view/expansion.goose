@@ -24,7 +24,7 @@ let VARIABLES: const u8[:][11] = [
 fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     let r = e.ranges[e.primary];
     if name == "cursor_line" { format(out,hx::line_number(e.text,editor::cursor(e),e.docs[e.doc].revision) + 1); }
-    else if name == "cursor_column" { format(out,hx::raw_col(e.text,editor::cursor(e)) + 1); }
+    else if name == "cursor_column" { format(out,hx::raw_col(e.text,editor::cursor(e),e.docs[e.doc].revision) + 1); }
     else if name == "selection" { out.append(hx::fragment(e.text,r)); }
     else if name == "selection_line_start" || name == "selection_line_end" {
         let a,b = hx::line_range(e.text,r);

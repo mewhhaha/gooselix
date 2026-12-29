@@ -1,0 +1,166 @@
+"""Optional Helix test adapters for core_parity.py.
+
+Each adapter only invokes the reference crate and serializes its public
+results. It runs in a temporary directory, using pre-built dependencies.
+"""
+import os
+import subprocess
+
+CORE = r"""
+use helix_core::{
+    doc_formatter::TextFormat, movement::*, regex::RegexBuilder,
+    text_annotations::TextAnnotations, wrap::reflow_hard_wrap, Range, RopeSlice,
+};
+use std::io::{self, Read, Write};
+use helix_core::{Selection, selection::split_on_newline, textobject::*};
+
+fn movement(op: usize, code: &str, text: &str) -> (usize,usize) {
+    let input = RopeSlice::from(text);
+    let params: Vec<usize> = code.split(',').map(|s| s.parse().unwrap()).collect();
+    let r = Range::new(input.byte_to_char(params[0]), input.byte_to_char(params[1]));
+    let count = params[2];
+    let words = [
+        move_next_word_start, move_next_word_end, move_prev_word_start, move_prev_word_end,
+        move_next_long_word_start, move_next_long_word_end,
+        move_prev_long_word_start, move_prev_long_word_end,
+        move_next_sub_word_start, move_next_sub_word_end,
+        move_prev_sub_word_start, move_prev_sub_word_end,
+    ];
+    let dir = if op % 4 < 2 { Direction::Forward } else { Direction::Backward };
+    let behavior = if op % 2 == 1 { Movement::Extend } else { Movement::Move };
+    let fmt = TextFormat { tab_width: 4, ..Default::default() };
+    let mut ann = TextAnnotations::default();
+    let res = match op {
+        0..=11 => words[op](input,r,count),
+        12..=15 => move_horizontally(input,r,dir,count,behavior,&fmt,&mut ann),
+        16..=19 => move_vertically(input,r,dir,count,behavior,&fmt,&mut ann),
+        20..=21 => move_next_paragraph(input,r,count,behavior),
+        _ => move_prev_paragraph(input,r,count,behavior),
+    };
+    (input.char_to_byte(res.anchor), input.char_to_byte(res.head))
+}
+
+fn object(op: usize, code: &str, text: &str) -> (usize,usize) {
+    let input = RopeSlice::from(text);
+    let params: Vec<usize> = code.split(',').map(|s| s.parse().unwrap()).collect();
+    let r = Range::new(input.byte_to_char(params[0]), input.byte_to_char(params[1]));
+    let t = if op % 2 == 1 { TextObject::Around } else { TextObject::Inside };
+    let count = params[2];
+    let pairs = ['(','[','{','<','«','"','\'','|'];
+    let res = match op {
+        0..=3 => textobject_word(input,r,t,count,op >= 2),
+        4..=5 => textobject_paragraph(input,r,t,count),
+        6..=21 => textobject_pair_surround(None,input,r,t,pairs[op/2-3],count),
+        _ => textobject_pair_surround_closest(None,input,r,t,count),
+    };
+    (input.char_to_byte(res.anchor), input.char_to_byte(res.head))
+}
+
+fn selection(op: usize, code: &str, text: &str) -> Selection {
+    let input = RopeSlice::from(text);
+    let (primary,ranges) = code.split_once(',').unwrap();
+    let sel = Selection::new(ranges.split(';').map(|pair| {
+        let (a,b) = pair.split_once(',').unwrap();
+        Range::new(input.byte_to_char(a.parse().unwrap()), input.byte_to_char(b.parse().unwrap()))
+    }).collect(),primary.parse().unwrap());
+    match op {
+        1 => sel.merge_ranges(),
+        2 => sel.merge_consecutive_ranges(),
+        3 => sel.ensure_invariants(input),
+        4 => split_on_newline(input,&sel),
+        _ => sel,
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    for line in buf.split_terminator('\0') {
+        let (kind,rest) = line.split_once('\t').unwrap();
+        let (num,rest) = rest.split_once('\t').unwrap();
+        let n: usize = num.parse().unwrap();
+        if kind == "W" {
+            write!(out,"{}",reflow_hard_wrap(rest,n))?;
+        } else if kind == "O" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            let (anchor,head) = object(n,params,text);
+            write!(out,"{anchor},{head}")?;
+        } else if kind == "S" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            let sel = selection(n,params,text);
+            let input = RopeSlice::from(text);
+            write!(out,"{}",sel.primary_index())?;
+            for range in &sel {
+                write!(out,";{},{}",input.char_to_byte(range.anchor),input.char_to_byte(range.head))?;
+            }
+        } else if kind == "M" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            let (anchor,head) = movement(n,params,text);
+            write!(out,"{anchor},{head}")?;
+        } else {
+            let (pattern,text) = rest.split_once('\t').unwrap();
+            let re = RegexBuilder::new(pattern).multi_line(true).crlf(n != 0).build();
+            if let Ok(re) = re {
+                for hit in re.captures_iter(text) {
+                    for (i,c) in hit.iter().enumerate() {
+                        if i > 0 { write!(out,":")?; }
+                        if let Some(c) = c { write!(out,"{},{}",c.start(),c.end())?; }
+                        else { write!(out,"-1,-1")?; }
+                    }
+                    write!(out,";")?;
+                }
+            } else {
+                write!(out,"!")?;
+            }
+        }
+        write!(out,"\0")?;
+    }
+    out.flush()
+}
+"""
+
+FUZZY = r"""
+use nucleo_matcher::{pattern::{CaseMatching,Normalization,Pattern}, Matcher, Utf32Str};
+use unicode_segmentation::UnicodeSegmentation;
+use std::io::{BufRead,stdin};
+
+fn main() {
+    let mut matcher = Matcher::default();
+    let mut buf = Vec::new();
+    for line in stdin().lock().lines().map(Result::unwrap) {
+        let (query,word) = line.split_once('\t').unwrap();
+        let p = Pattern::parse(query,CaseMatching::Smart,Normalization::Smart);
+        let mut indices = Vec::new();
+        let score = p.indices(Utf32Str::new(word,&mut buf),&mut matcher,&mut indices);
+        indices.sort();
+        indices.dedup();
+        print!("{}",score.map_or(-1,i64::from));
+        if score.is_some() {
+            for i in indices {
+                print!(",{}",word.grapheme_indices(true).nth(i as usize).unwrap().0);
+            }
+        }
+        println!();
+    }
+}
+"""
+
+
+def compile_adapters(deps, tmp):
+    def adapter(name, source, libraries):
+        path = tmp / f"{name}.rs"
+        path.write_text(source)
+        cmd = [os.environ.get("RUSTC", "rustc"), "--edition=2021", "-L", f"dependency={deps}"]
+        for lib in libraries:
+            entries = list(deps.glob(f"lib{lib}-*.rlib"))
+            if len(entries) != 1:
+                raise ValueError(f"{deps} needs exactly one compiled {lib} library")
+            cmd.extend(["--extern", f"{lib}={entries[0]}"])
+        subprocess.run([*cmd, path, "-o", tmp / name], cwd=tmp, check=True)
+        return tmp / name
+
+    return (
+        adapter("core_cases", CORE, ["helix_core"]),
+        adapter("fuzzy_cases", FUZZY, ["nucleo_matcher", "unicode_segmentation"]),
+    )

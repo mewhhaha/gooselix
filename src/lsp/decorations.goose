@@ -6,19 +6,25 @@ import tui.buffer;
 fn decorate(frame: tui::Frame&, file: const u8[:]) {
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) == file {
-            tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level);
+            tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
+                            diagnostic::field(diagnostics, entry.message));
         }
     }
     let current = dap::current_line(file);
     let source = dap::find_source(file);
-    var active = false;
+    var has_breakpoint = false;
     for point in dap::points.entries {
         if point.source != source { continue; }
         tui::breakpoint(frame, point.line, point.verified, point.line == current);
-        if point.line == current { active = true; }
+        if point.line == current { has_breakpoint = true; }
     }
-    if current >= 0 && !active { tui::breakpoint(frame, current, true, true); }
+    if current >= 0 && !has_breakpoint { tui::breakpoint(frame, current, true, true); }
     if file != buffer.path { return; }
+    if snippet::running(active) {
+        for stop in active.stops {
+            if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }
+        }
+    }
     for h in git_diff.hunks {
         tui::hunk(frame, h.after_start, h.after_end, vcs::kind(h));
     }

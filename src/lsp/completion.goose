@@ -158,7 +158,9 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     var delta = 0;
     var last = 0;
     var index = 0;
-    snippet::clear(active);
+    var inserted = snippet::Active {};
+    var primary_pos = cursor;
+    placeholder_pending = false;
     for e in edits {
         if e.start < last { continue; }
         last = e.end;
@@ -167,9 +169,13 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             delta += e.replacement.len - (e.end - e.start);
             continue;
         }
+        if e.start == target.anchor {
+            result.primary = index;
+            primary_pos = e.start + delta;
+        }
         var rendered = snippet::Rendered {};
         if is_snippet && snippet::render(e.replacement, snippet_context(e.start, index), rendered) {
-            snippet::insert(active, rendered, e.start + delta);
+            snippet::insert(inserted, rendered, e.start + delta);
             edit(e.start, e.end, rendered.text);
             delta += rendered.text.len - (e.end - e.start);
         } else {
@@ -179,11 +185,24 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         }
         index++;
     }
-    if active.stops.len > 0 {
-        snippet::activate(active);
+    if inserted.stops.len > 0 {
+        snippet::activate(inserted);
+        if snippet::running(active) {
+            var changes: diff::Change[>..] = [];
+            for change in result.edits {
+                changes.push(diff::Change { change.start, change.end, change.a, change.b });
+            }
+            snippet::map_changes(active, changes);
+        }
+        snippet::insert_subsnippet(active, inserted);
+        result.primary = snippet::primary(active, primary_pos);
         snippet::selections(active, result.selections);
         if !snippet::running(active) { snippet::clear(active); }
-        else { inserted_version = buffer.version; placeholder_choices(); }
+        else {
+            inserted_version = buffer.version;
+            placeholder_pending = true;
+            placeholder_choices();
+        }
     }
 }
 

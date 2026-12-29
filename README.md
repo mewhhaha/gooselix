@@ -63,7 +63,13 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make test-grammars` | Networked integration with four pinned grammars |
 | `make test-grammars-extended` | Networked integration with fifteen grammars, including injections |
 
-The offline suite uses Git, iconv, a shell, a pseudo-terminal, and local loopback sockets. Its 772 source integration cases come from the Rust test generators. Only initial state and inputs go into the Goose runner. A separate Python process compares the resulting text, selections, primary indices, and command messages. See [the porting notes](docs/porting.md) for the source layout and how to regenerate the tables and fixtures.
+The offline suite uses Git, iconv, a shell, a pseudo-terminal, and local loopback sockets. Its 772 source integration cases come from the Rust test generators. Only initial state and inputs go into the Goose runner. A separate Python process compares the resulting text, selections, primary indices, and command messages. [The porting notes](docs/porting.md) describe the source layout, generated fixtures, and optional live comparisons against the original Rust editor.
+
+### Implementation guides
+
+- [Editing core and differential testing](docs/core.md)
+- [Terminal, themes, and native syntax support](docs/terminal.md)
+- [Language servers, debugging, Git and local review](docs/services.md)
 
 ## Compatibility
 

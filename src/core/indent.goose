@@ -280,8 +280,9 @@ fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[
                                 injections: bool) -> const u8[:] {
     let outer = get_comment_token(text,start,tokens);
     if !injections || ts::active.len == 0 { return outer; }
-    let first = first_non_whitespace(text,start);
-    if first >= text.len || text[first] == '\n' { return outer; }
+    let end = line_end(text,start);
+    let first = skip_space(text,start,end);
+    if first >= end { return outer; }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
     if !ts::layers(ts::active,text,first,first+1,-1,layers,spans) { return outer; }

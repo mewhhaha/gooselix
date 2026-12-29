@@ -85,7 +85,7 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     for &capture,i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
         let name = if id >= 0 { syntax::language_name(id) } else { capture.property[..] };
-        if name.len == 0 || name.len > 64 || parser_for(name) < 0 { continue; }
+        if !available(name) { continue; }
         var c = Candidate { start: capture.start, end: capture.end,
                             index: first + i, pattern: capture.pattern, .. };
         c.language.append(name);
@@ -105,8 +105,35 @@ fn include_content(c: const Capture&, spans: Span[>..]&) {
     if c.end > start { spans.push(Span { start: start, end: c.end, .. }); }
 }
 
+// A nested injection must not reintroduce a portion of text deliberately
+// omitted by its host, such as a template interpolation between two spans.
+fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
+    if host.first == host.past ||
+       (host.first+1 == host.past && spans[host.first].start == host.start &&
+        spans[host.first].end == host.end) { return; }
+    var clipped: Span[>..] = [];
+    var j = host.first;
+    for s in spans[first..] {
+        while j < host.past && spans[j].end <= s.start { j += 1; }
+        var k = j;
+        while k < host.past && spans[k].start < s.end {
+            let from = max(s.start,spans[k].start);
+            let to = min(s.end,spans[k].end);
+            if from < to { clipped.push(Span { start: from, end: to, .. }); }
+            k += 1;
+        }
+    }
+    spans.pop_n(spans.len-first);
+    spans.append(clipped);
+}
+
+fn visible_content(spans: const Span[:], first: i64, past: i64) -> bool {
+    for s in spans { if s.end > first && s.start < past { return true; } }
+    false
+}
+
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
-                layers: Layer[>..]&, spans: Span[>..]&) {
+                layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64) {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
@@ -139,8 +166,12 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layer.end = other.end;
             }
         }
+        restrict_spans(host,spans,layer.first);
         layer.past = spans.len;
-        if layer.first == layer.past { continue; }
+        if !visible_content(spans[layer.first..],view_start,view_end) {
+            spans.pop_n(spans.len-layer.first);
+            continue;
+        }
         var ancestor = parent;
         var cycle = false;
         while ancestor >= 0 {
@@ -151,7 +182,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             }
             ancestor = outer.parent;
         }
-        if !cycle { layers.push(layer); }
+        if !cycle { layers.push(layer); } else { spans.pop_n(spans.len-layer.first); }
     }
 }
 
@@ -167,7 +198,21 @@ fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revis
         let layer = out[i];
         results.clear();
         if layer.depth < 8 && layer_query(layer,spans,text,"injections",first,past,revision,results) {
-            add_children(i,text,results,out,spans);
+            // Combined injections form a single parse across non-contiguous
+            // source ranges. A viewport crossing one of these ranges needs
+            // its siblings, even when they lie outside the current screen.
+            var combined = false;
+            if first > layer.start || past < layer.end {
+                for &c in results { if c.combined { combined = true; break; } }
+            }
+            if combined {
+                results.clear();
+                if !layer_query(layer,spans,text,"injections",layer.start,layer.end,revision,results) {
+                    results.clear();
+                    let _ = layer_query(layer,spans,text,"injections",first,past,revision,results);
+                }
+            }
+            add_children(i,text,results,out,spans,first,past);
         }
         i += 1;
     }

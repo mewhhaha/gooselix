@@ -129,21 +129,3 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     e.prefix.append(e.sticky);
     finish_action(e);
 }
-
-// The caller may instead interleave next_replay with asynchronous events.
-fn key_event(e: Editor&, key: const u8[:]) {
-    handle_key(e,key);
-    var replay: u8[>..] = [];
-    while !e.quit && next_replay(e,replay) { handle_key(e,replay); }
-}
-
-fn feed(e: Editor&, input: const u8[:]) -> bool {
-    var p = 0;
-    var key: u8[>..] = [];
-    while p < input.len && !e.quit {
-        p = keys::parse_macro(input,p,key);
-        if p < 0 { fail(e,"Invalid key sequence"); return false; }
-        key_event(e,key);
-    }
-    return true;
-}

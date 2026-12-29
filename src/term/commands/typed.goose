@@ -99,6 +99,10 @@ fn command_option(e: Editor&, cmd: const u8[:], key: const u8[:], value: const u
     if op == "toggle" { out.clear(); let _ = config::option(e.config,key,"get","",out); }
     if out.len > 0 { message(e,out); }
     if key == "auto-pairs" { refresh_pairs(e); }
+    if op != "get" {
+        e.config_changed = true;
+        if !e.config.save_after_delay { e.save_due = -1; }
+    }
     e.redraw = true;
 }
 

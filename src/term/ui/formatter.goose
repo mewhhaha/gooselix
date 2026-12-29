@@ -43,23 +43,31 @@ fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const O
     let reuse = opts.revision >= 0 && c.revision == opts.revision && c.size == text.len;
     if !reuse {
         c = LineCache { revision: opts.revision, size: text.len, lines: hx::line_count(text,opts.revision), .. };
-        if hx::lines_indexed(text.len,opts.revision) {
-            c.row = hx::line_number(text,cursor,opts.revision);
+    }
+    let same_line = reuse && cursor >= c.start && cursor <= c.end;
+    let indexed = hx::lines_indexed(text.len,opts.revision);
+    if !same_line {
+        if indexed || !reuse { c.row = hx::line_number(text,cursor,opts.revision); }
+        else if cursor >= c.cursor { c.row += hx::line_number(text[c.cursor..cursor], cursor - c.cursor); }
+        else { c.row -= hx::line_number(text[cursor..c.cursor], c.cursor - cursor); }
+        if indexed {
             c.start = hx::line_pos(text,c.row,opts.revision);
             let next = hx::line_pos(text,c.row+1,opts.revision);
             c.end = c.start + hx::end_without_line_ending(text[c.start..next]);
-            c.cursor = c.start;
-        } else { c.end = hx::line_end(text, 0); }
-    }
-    let same_line = cursor >= c.start && cursor <= c.end;
-    if !same_line {
-        if !reuse { c.row = hx::line_number(text,cursor,opts.revision); }
-        else if cursor >= c.cursor { c.row += hx::line_number(text[c.cursor..cursor], cursor - c.cursor); }
-        else { c.row -= hx::line_number(text[cursor..c.cursor], c.cursor - cursor); }
-        c.start = hx::line_start(text, cursor);
-        c.end = hx::line_end(text, cursor);
+        } else {
+            c.start = hx::line_start(text, cursor);
+            c.end = hx::line_end(text, cursor);
+        }
     }
     if !same_line || c.tab_width != opts.tab_width { c.horizontal = ColumnCheckpoint {}; }
+    if indexed {
+        let checkpoint = hx::column_at_byte(text,c.start,cursor,opts.tab_width,opts.revision);
+        c.visual_column = checkpoint.visual;
+        c.raw_column = checkpoint.raw;
+        c.cursor = cursor;
+        c.tab_width = opts.tab_width;
+        return;
+    }
     var p = c.start;
     if same_line && c.tab_width == opts.tab_width && cursor >= c.cursor {
         p = c.cursor;
@@ -203,8 +211,10 @@ fn horizontal_window(row: VisualLine&, text: const u8[:], vp: Viewport&, tab_wid
     if row.line_end-row.line_start <= 4096 { return; }
     let left = vp.left / 1024 * 1024;
     var seek = vp.cache.horizontal;
-    if seek.line != row.line || seek.column > left {
-        seek = ColumnCheckpoint { line: row.line, byte: row.start, .. };
+    if seek.line != row.line || seek.column > left || seek.column + 1024 <= left {
+        let c = hx::column_at_visual(text,row.start,left,tab_width,vp.cache.revision);
+        seek = ColumnCheckpoint { line: row.line, byte: c.byte, column: c.visual,
+                                  raw_column: c.raw, leading: c.leading };
     }
     while seek.byte < row.line_end && seek.column < left {
         let w = hx::grapheme_width(text,seek.byte,seek.column,tab_width);

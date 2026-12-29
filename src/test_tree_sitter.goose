@@ -114,6 +114,7 @@ fn rendering() {
 }
 
 fn additional_languages() {
+    combined_layers();
     for language in ["typescript","tsx","markdown","markdown.inline","css","json",
                      "go","bash","toml","yaml","lua"] {
         ts::activate(language);
@@ -132,6 +133,7 @@ fn additional_languages() {
 }
 
 fn main() {
+    bounded_ranges();
     var source: u8[>..] = [];
     assert(ts::read_query("javascript","highlights",source));
     assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
@@ -149,6 +151,7 @@ fn main() {
     fixture("python",python,"module",python,"test_sum","a");
     incremental();
     long_function();
+    javascript_predicates();
     rendering();
     if arg_count() > 2 { additional_languages(); }
     ts::shutdown();
@@ -171,4 +174,58 @@ fn long_function() {
         assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
         assert(ts::prefix_revision == 111+i && ts::prefix_source.len > 0);
     }
+}
+
+fn javascript_predicates() {
+    ts::activate("javascript");
+    let text = "// unrelated\n\n// first\n// last\nfunction f(console) { return console; }\nconsole.log(0);";
+    let tags = ts::captures(text,"tags");
+    var first = false;
+    var last = false;
+    for &tag in tags {
+        if tag.name == "doc" {
+            let label = text[tag.start..tag.end];
+            if label == "first" { first = true; }
+            else if label == "last" { last = true; }
+            else { print("Unexpected tag ", label); assert(false); }
+        }
+    }
+    assert(first && last);
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("javascript",text,0,text.len,220,0,marks));
+    assert(scope_count(text,marks,"variable.parameter","console") == 2);
+    assert(scope_count(text,marks,"variable.builtin","console") == 1);
+}
+
+fn bounded_ranges() {
+    var ranges: ts::Span[>..] = [
+        ts::Span { start: 0, end: 10, .. },
+        ts::Span { start: 17, end: 25, .. },
+        ts::Span { start: 2, end: 20, .. },
+    ];
+    let layer = ts::Layer { start: 0, end: 25, first: 0, past: 2, .. };
+    ts::restrict_spans(layer,ranges,2);
+    assert(ranges.len == 4 && ranges[2].start == 2 && ranges[2].end == 10);
+    assert(ranges[3].start == 17 && ranges[3].end == 20);
+    var out: ts::Mark[>..] = [];
+    let m = ts::Mark { start: 5, end: 22, name: "string", pattern: 3, .. };
+    ts::include_mark(out,ranges[2..],m);
+    assert(out.len == 2 && out[0].start == 5 && out[0].end == 10);
+    assert(out[1].start == 17 && out[1].end == 20);
+}
+
+fn combined_layers() {
+    let source = "<div>\n\nsome text\n\n</div>\n";
+    var layers: ts::Layer[>..] = [];
+    var ranges: ts::Span[>..] = [];
+    let left = find(source,"</div>");
+    assert(ts::layers("markdown",source,left,source.len,320,layers,ranges));
+    var html = false;
+    for layer in layers {
+        if layer.language != "html" { continue; }
+        assert(layer.start == 0 && layer.end >= left+6 && layer.past-layer.first >= 2);
+        assert(ranges[layer.first].end <= find(source,"some text"));
+        html = true;
+    }
+    assert(html);
 }

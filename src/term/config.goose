@@ -40,6 +40,9 @@ fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bo
 fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
     if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
+    if starts_with(name,"inline-diagnostics.") || name == "end-of-line-diagnostics" {
+        return tui::diagnostic_option(v,name,op,value,out);
+    }
     if name == "mouse" { return boolean(c.mouse,op,value,out); }
     if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
     if name == "auto-pairs" { return boolean(c.auto_pairs,op,value,out); }
@@ -47,9 +50,13 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "smart-tab.supersede-menu" { return boolean(c.tab_supersede,op,value,out); }
     if name == "continue-comments" { return boolean(c.continue_comments,op,value,out); }
     if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
+    if name == "path-completion" { return boolean(c.path_completion,op,value,out); }
+    if name == "completion-timeout" { return integer(c.completion_timeout,op,value,out,0,2147483647); }
     if name == "word-completion.enable" { return boolean(c.word_completion,op,value,out); }
     if name == "auto-format" { return boolean(c.auto_format,op,value,out); }
     if name == "auto-save" || name == "auto-save.focus-lost" { return boolean(c.auto_save,op,value,out); }
+    if name == "auto-save.after-delay.enable" { return boolean(c.save_after_delay,op,value,out); }
+    if name == "auto-save.after-delay.timeout" { return integer(c.save_timeout,op,value,out,0,2147483647); }
     if name == "auto-info" { return boolean(c.auto_info,op,value,out); }
     if name == "atomic-save" { return boolean(c.atomic_save,op,value,out); }
     if name == "insert-final-newline" { return boolean(c.insert_final_newline,op,value,out); }
@@ -108,6 +115,13 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "gutters.line-numbers.min-width" { return integer(v.min_line_width,op,value,out,1,20); }
     if name == "soft-wrap.max-wrap" { return integer(v.max_wrap,op,value,out,0,65535); }
     if name == "soft-wrap.max-indent-retain" { return integer(v.max_indent_retain,op,value,out,0,65535); }
+    if name == "indent-heuristic" {
+        if op == "get" { out.append(c.indent_heuristic); return true; }
+        if value != "hybrid" && value != "tree-sitter" && value != "simple" { return false; }
+        c.indent_heuristic.clear();
+        c.indent_heuristic.append(value);
+        return true;
+    }
     if name == "line-number" {
         if op == "get" { out.append(if v.relative { "relative" } else { "absolute" }); }
         else if op == "toggle" { v.relative = !v.relative; }
@@ -293,6 +307,7 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.tab_smart = src.tab_smart;
     c.tab_supersede = src.tab_supersede;
     c.continue_comments = src.continue_comments;
+    c.indent_heuristic = src.indent_heuristic;
     c.wrap_search = src.wrap_search;
     c.smart_case = src.smart_case;
     c.clipboard = src.clipboard;
@@ -302,6 +317,8 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.yank_register = src.yank_register;
     c.text_width = src.text_width;
     c.auto_save = src.auto_save;
+    c.save_after_delay = src.save_after_delay;
+    c.save_timeout = src.save_timeout;
     c.auto_format = src.auto_format;
     c.atomic_save = src.atomic_save;
     c.default_crlf = src.default_crlf;
@@ -333,6 +350,8 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.display_hints = src.display_hints;
     c.lsp = src.lsp;
     c.auto_completion = src.auto_completion;
+    c.path_completion = src.path_completion;
+    c.completion_timeout = src.completion_timeout;
     c.trigger_len = src.trigger_len;
     c.word_completion = src.word_completion;
     c.shell.clear(); c.shell.append(src.shell);

@@ -3,6 +3,7 @@ namespace snippet;
 
 import core.snippets.render;
 import core.diff;
+import dictionary;
 
 root struct Active {
     spans: hx::Range[>..] = [],
@@ -55,6 +56,81 @@ fn selections(active: const Active&, ranges: hx::Range[>..]&) {
     }
 }
 
+// Preserve the primary insertion when placeholders have multiple mirrors.
+fn primary(active: const Active&, pos: i64) -> i64 {
+    if active.current < 0 || active.current >= active.stops.len { return 0; }
+    for span in active.spans {
+        if pos < span.anchor || pos > span.head { continue; }
+        let id = active.stops[active.current].id;
+        for i in active.current..active.stops.len {
+            let item = active.stops[i];
+            if item.id != id { break; }
+            if item.start >= span.anchor && item.end <= span.head { return i - active.current; }
+        }
+        break;
+    }
+    0
+}
+
+fn nested_in(outer: const Active&, inner: const Active&) -> bool {
+    if !running(outer) || outer.spans.len == 0 || inner.spans.len == 0 || inner.spans.len % outer.spans.len != 0 { return false; }
+    let per_cursor = inner.spans.len / outer.spans.len;
+    for span, i in inner.spans {
+        let parent = outer.spans[i / per_cursor];
+        if span.anchor < parent.anchor || span.head > parent.head { return false; }
+    }
+    true
+}
+
+// Splice a completed snippet into the current tabstop while keeping earlier
+// and later placeholders live. The embedded $0 becomes a regular tabstop.
+fn insert_subsnippet(outer: Active&, inner: const Active&) {
+    if !nested_in(outer, inner) {
+        clear(outer);
+        outer.spans.append(inner.spans);
+        outer.stops.append(inner.stops);
+        outer.choices.append(inner.choices);
+        outer.current = inner.current;
+        return;
+    }
+    let current = outer.stops[outer.current];
+    var old_ids = dictionary<i64,i64> {};
+    var new_ids = dictionary<i64,i64> {};
+    let _ = old_ids.get_or_insert(0, 0);
+    var next = 1;
+    for stop in outer.stops {
+        if stop.id == current.id {
+            if new_ids.count == 0 {
+                for child in inner.stops {
+                    if new_ids.get_or_insert(child.id, next) == next { next++; }
+                }
+            }
+        } else if old_ids.get_or_insert(stop.id, next) == next { next++; }
+    }
+    let parent = old_ids.get_or_insert(current.parent, -1);
+    let _ = old_ids.get_or_insert(current.id, parent);
+    var updated: Stop[>..] = [];
+    for stop in outer.stops {
+        if stop.id == current.id { continue; }
+        var s = stop;
+        s.id = old_ids.get_or_insert(stop.id, -1);
+        s.parent = old_ids.get_or_insert(stop.parent, -1);
+        updated.push(s);
+    }
+    for stop in inner.stops {
+        var s = stop;
+        s.id = new_ids.get_or_insert(stop.id, -1);
+        s.parent = new_ids.get_or_insert(stop.parent, parent);
+        s.choice_start += outer.choices.len;
+        s.choice_end += outer.choices.len;
+        updated.push(s);
+    }
+    sort(updated) { a, b => earlier(a, b) };
+    outer.stops.clear();
+    outer.stops.append(updated);
+    outer.choices.append(inner.choices);
+}
+
 fn advance(active: Active&, forward: bool) -> bool {
     if !running(active) { return false; }
     var p = active.current;
@@ -92,9 +168,17 @@ fn map_changes(active: Active&, changes: const diff::Change[:]) {
         if span.head > span.anchor { empty = false; }
     }
     if empty { clear(active); return; }
-    let current = active.stops[active.current].id;
+    // Placeholders containing the active placeholder grow with it.
+    var parents = dictionary<i64,i64> {};
+    for stop in active.stops { let _ = parents.get_or_insert(stop.id, stop.parent); }
+    var ancestors = dictionary<i64,bool> {};
+    var id = active.stops[active.current].id;
+    while id >= 0 && ancestors.get(id) == null {
+        let _ = ancestors.get_or_insert(id, true);
+        id = parents.get_or_insert(id, -1);
+    }
     for &s in active.stops {
-        let after = s.id == current || s.start == s.end;
+        let after = ancestors.get(s.id) != null || s.start == s.end;
         s.start = mapped(s.start, changes, true);
         s.end = max(s.start, mapped(s.end, changes, after));
     }

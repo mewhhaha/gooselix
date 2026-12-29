@@ -25,7 +25,8 @@ fn breakable(text: const u8[:], p: i64) -> bool {
     ch != 0xa0 && ch != 0x202f && hx::char_is_space(ch)
 }
 
-fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>..]&) -> i64 {
+fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>..]&,
+             max_wrap: i64 = -1) -> i64 {
     rows.clear();
     if width <= 0 { return 0; }
     var widest = 0;
@@ -47,7 +48,9 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
                 let is_space = breakable(text, p);
                 if is_space && !space { break_at = p; break_width = col; }
                 if col + w > width {
-                    if break_at > start { p = break_at; col = break_width; }
+                    if break_at > start && (max_wrap < 0 || col-break_width <= max_wrap) {
+                        p = break_at; col = break_width;
+                    }
                     else if p == start { p = hx::next_grapheme(text,p); }
                     break;
                 }

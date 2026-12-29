@@ -21,7 +21,7 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
         box = rect(0,if above > below { 0 } else { available.height - h },available.width,h);
     }
     var doc = Markdown {};
-    parse_markdown(doc,f.theme,documentation);
+    render_markdown(f,doc,documentation);
     var rows: TextLine[>..] = [];
     let width = wrap_text(doc.text,box.width - 2,false,rows);
     box.width = min(box.width,width + 2);

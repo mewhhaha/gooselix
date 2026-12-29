@@ -49,7 +49,8 @@ fn identifier_bucket(text: const u8[:]) -> i64 {
     hash
 }
 
-fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i64, out: Mark[>..]&) {
+fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i64,
+              out: Mark[>..]&, locals: Span[>..]&) {
     var order: Ordered[>..] = [];
     source_order(captures,order);
     var scopes: Scope[>..] = [Scope { end: text.len, barrier: 0 }];
@@ -77,6 +78,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         let scope = scopes[scopes.len-1];
         let bucket = identifier_bucket(word);
         if definition >= 0 {
+            if end > first && start < past { locals.push(Span { start: start, end: end, .. }); }
             defs.push(Definition { first: start, past: end, scope_end: scope.end,
                                    kind: definition, next: buckets[bucket] });
             buckets[bucket] = defs.len-1;
@@ -86,6 +88,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
                 let def = defs[n];
                 if def.first < scope.barrier { break; }
                 if def.scope_end >= end && def.past <= start && text[def.first..def.past] == word {
+                    locals.push(Span { start: start, end: end, .. });
                     mark(out,start,end,captures[def.kind].name[17..],1000000);
                     break;
                 }
@@ -187,19 +190,55 @@ fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: 
     false
 }
 
+fn local_identifier(locals: const Span[:], start: i64, end: i64) -> bool {
+    var low = 0;
+    var high = locals.len;
+    while low < high {
+        let mid = low + (high-low)/2;
+        if locals[mid].start < start { low = mid+1; } else { high = mid; }
+    }
+    while low < locals.len && locals[low].start == start {
+        if locals[low].end == end { return true; }
+        low += 1;
+    }
+    false
+}
+
+// A token may span several included ranges. Highlight only the included
+// source bytes, leaving host-language holes to the outer highlighter.
+fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
+    if ranges.len == 0 { out.push(m); return; }
+    var low = 0;
+    var high = ranges.len;
+    while low < high {
+        let mid = low + (high-low)/2;
+        if ranges[mid].end <= m.start { low = mid+1; } else { high = mid; }
+    }
+    while low < ranges.len && ranges[low].start < m.end {
+        var clipped = m;
+        clipped.start = max(m.start,ranges[low].start);
+        clipped.end = min(m.end,ranges[low].end);
+        if clipped.start < clipped.end { out.push(clipped); }
+        low += 1;
+    }
+}
+
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
                revision: i64, colors: i64, out: Mark[>..]&) -> bool {
-    var captures: Capture[>..] = [];
-    if !layer_query(layer,spans,text,"highlights",first,past,revision,captures) { return false; }
+    var highlights: Capture[>..] = [];
+    if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
     var marks: Mark[>..] = [];
-    for &c in captures {
-        if c.end > first && c.start < past { mark(marks,c.start,c.end,c.name,c.pattern); }
-    }
-    captures.clear();
+    var captures: Capture[>..] = [];
+    var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
     if local_captures(layer,spans,text,first,past,revision,captures) {
-        references(text,captures,first,past,marks);
+        references(text,captures,first,past,marks,locals);
+    }
+    for &c in highlights {
+        if c.end <= first || c.start >= past { continue; }
+        if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
+        mark(marks,c.start,c.end,c.name,c.pattern);
     }
     captures.clear();
     if colors > 0 && layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
@@ -209,9 +248,10 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         a.start < b.start || (a.start == b.start && (a.end > b.end ||
         (a.end == b.end && (a.pattern < b.pattern || (a.pattern == b.pattern && a.index < b.index)))))
     };
+    let ranges = layer_ranges(layer,spans);
     for &m,i in marks {
         if i+1 < marks.len && marks[i+1].start == m.start && marks[i+1].end == m.end { continue; }
-        if !starts_with(m.name,"_") { out.push(m); }
+        if !starts_with(m.name,"_") { include_mark(out,ranges,m); }
     }
     true
 }

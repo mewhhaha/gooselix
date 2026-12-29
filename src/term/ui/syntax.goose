@@ -326,6 +326,21 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
     }
 }
 
+// Keep temporary preview identities separate from real document
+// revisions. A path alone is insufficient for unsaved document text.
+var preview_serial: i64 = 4611686018427387904;
+
+fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
+    if text.len > 1048576 { return -1; }
+    if f.preview_source != text {
+        preview_serial += 1;
+        f.preview_revision = preview_serial;
+        f.preview_source.clear();
+        f.preview_source.append(text);
+    }
+    f.preview_revision
+}
+
 fn native_highlights(f: Frame&, language: const u8[:], text: const u8[:],
                      first: i64, past: i64, opts: const Options&) -> bool {
     if !ts::installed() || language.len == 0 || language.len > 64 { return false; }

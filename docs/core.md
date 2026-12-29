@@ -1,0 +1,74 @@
+# Editing core
+
+The source reference is [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406/helix-core/src).
+The table maps the Rust files to the implementation used by the editor. It describes the port's scope. A row is not a claim that the two implementations agree on every input.
+
+## Representation and invariants
+
+* The active document holds a contiguous UTF-8 byte array. A position is a gap between bytes, from zero through the byte length. Rust Helix uses Ropey character indices in many of the corresponding APIs. Convert offsets at protocol boundaries, including UTF-16 LSP positions.
+* A range keeps its direction. `anchor` stays fixed while extending, and `head` moves. The selected bytes are `lo(r)..hi(r)`. In a forward selection the visible block cursor is on the grapheme immediately before `head`. Normalization sorts ranges, merges overlaps and preserves the primary selection. `ensure_invariants` also snaps endpoints to grapheme boundaries and supplies minimum-width selections where possible.
+* Lines and columns start at zero. The default Helix LF and CRLF conventions apply. A final line ending creates an empty last line. CRLF occupies two bytes and forms one grapheme. The optional Rust `unicode-lines` feature is outside this port.
+* Raw columns count graphemes. Visual columns expand tabs from the current cell, account for wide characters and keep combining sequences together. A range can remember a target column during vertical movement.
+* Text queries accept slices. The default revision of `-1` bypasses the document index. Pass a revision only with the complete active buffer and its matching editor revision. `index_lines` prepares the index, `update_lines` receives a prepared transaction and the resulting text, and `invalidate_lines` drops state when changing buffers. Each indexed chunk stores its cumulative byte and LF counts. Normal chunks cover about 2 KiB. Checkpoints for eight recently visited lines store both grapheme and cell columns. Edits invalidate affected checkpoints.
+
+## File map
+
+Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` on the right. Paths starting with `src/` are relative to the repository root.
+
+| Rust source | Goose implementation | Scope |
+| --- | --- | --- |
+| `chars`, `graphemes` | `chars`, `graphemes`, `unicode_tables` | UTF-8 decoding, character categories, forward and reverse extended grapheme boundaries, display widths |
+| `line_ending`, `position` | `line_ending`, `line_index`, `position` | EOL detection, line offsets, column conversion, revisioned indexes |
+| `selection`, `movement` | `selection`, `movement`, `src/term/commands/movement` | Directed ranges, primary selection, horizontal and vertical motions, words, subwords and paragraphs |
+| `textobject`, `object` | `textobject`, `object`, `structure` | Word, paragraph and pair objects, syntax selections, query captures and object navigation |
+| `surround`, `match_brackets` | `surround`, `match_brackets`, `object` | Matching, enclosing pairs, quoted text and syntax-aware matching |
+| `auto_pairs`, `comment` | `auto_pairs`, `comment` | Pair insertion, skipping and deletion, line and block comment transactions |
+| `indent` | `indent`, `indent/query` | Detection, indentation commands, opening lines, splitting pairs, comment continuation and syntax indentation |
+| `case_conversion` | `case_conversion`, `chars` | Case mapping, word boundaries and identifier style conversions |
+| `increment/mod`, `increment/integer`, `increment/date_time` | `increment`, `increment/integer`, `increment/date_time` | Signed 128-bit arithmetic, exponent-free integer formats, separators, calendar and clock increments |
+| `wrap` | `wrap` | Hard reflow with prefix handling, ASCII space separation and optimal-fit line penalties |
+| `doc_formatter`, `doc_formatter/test`, `text_annotations` | `src/term/ui/document`, `src/term/ui/formatter`, `src/lsp/decorations`, `src/test_tui` | Viewport layout, soft wrapping, annotations, display coordinates and rendering tests |
+| `search`, regex operations in `selection` | `search`, `search/{program,classes,parser,compiler,matcher,unicode}` | Find and till, regex matching, backward search, select, split, keep, remove and substitution |
+| `command_line` | `command_line`, `src/view/expansion`, `src/term/commands/typed` | Tokenization, quoting, escaping, register, Unicode, variable and shell expansion, command dispatch |
+| `fuzzy` | `fuzzy`, `fuzzy_normalize`, `src/term/ui/picker_match` | Nucleo pattern atoms, smart case and normalization, scores, ranking and highlighted byte positions |
+| `editor_config` | `editor_config`, `src/loader/editorconfig`, `src/loader/glob` | Section globs, inherited and unset properties, document defaults |
+| `transaction`, `history` | `transaction`, `history`, `history/compose` | Edit preparation and application, selection mapping, undo and redo branches |
+| `syntax`, `syntax/config`, `config` | `syntax`, `syntax/config`, `syntax/{tree_sitter,transport,layers,query,query_sources,query_result,predicates}`, `src/term/config` | Language table, configuration, parsing, injections and query evaluation |
+| `syntax/display`, `syntax/rainbow` | `syntax/highlighter`, `src/term/ui/syntax`, `src/tui/buffer` | Highlight spans, rainbow brackets and display cache |
+| `syntax/textobject_cache` | `syntax/textobject_cache` | Per-revision indexes for grouped captures, with layer and query precedence |
+| `completion`, `diagnostic`, `diff` | `completion`, `diagnostic`, `diff` | Completion edits, diagnostic ranges and diffs |
+| `snippets`, `snippets/{active,elaborate,parser,render}` | `snippets`, `snippets/{active,elaborate,parser,render}` | Snippet syntax, expansion, rendering and tab stops |
+| `uri` | `src/lsp/lib`, `src/stdx/path` | File URI escaping, decoding and local paths |
+| `lib`, `macros`, `rope_reader` | Imports, helper functions and UTF-8 slices at call sites | Rust crate wiring and Ropey reader adapters have no separate runtime modules |
+| `test` | `helix_vectors`, `unicode_tests`, `src/test_core*`, `tests/helix.py` | Translated unit vectors, regression tests and editor-level fixtures |
+
+See [the terminal guide](terminal.md) for grammar setup and [the services guide](services.md) for protocol and snippet coverage. The [porting guide](porting.md) covers the other crates and how to regenerate tables.
+
+## Compatibility boundaries
+
+The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
+
+Search uses a prioritized Thompson automaton with Unicode properties, captures, anchors, word boundaries, character class operations and scoped flags. It uses the document's EOL setting when supplied. Parser errors and resource limits can differ from Rust's regex crate. `search/program` bounds programs at 32,768 nodes, recursive parsing at 96 levels, repetition counts at 10,000 and capture groups at 1,024. The fuzzy matcher processes labels synchronously. Its scoring and highlight traceback follow `nucleo-matcher` 0.3.1.
+
+Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 data used by the pinned width library. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
+
+## Verification
+
+Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
+
+Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.
+
+```sh
+GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" python3 -B tests/core_indent.py ../helix
+```
+
+That test visits 18,752 source lines in 31 files. As in Helix's indentation suite, it excludes `health.rs`. The expected value defaults to the existing indentation. `tests/core_indent.txt` records the lines where the fork's `treesitter_indent_for_pos` returned a different width.
+
+For a local microbenchmark, run
+
+```sh
+make build/test_core_bench
+build/test_core_bench --
+```
+
+The benchmark alternates prepared inserts and inverse removals, first without indexing and then with index maintenance. It reports nanoseconds per operation and per lookup. On a development x86-64 machine the indexed 8 MiB document took about 110 µs per edit at the start, 56 µs halfway through and 0.3 µs at EOF. Indexed lookups near EOF took less than 1 µs each. These timings exclude command dispatch, parsing, history and rendering. Edits that change byte length must still move the suffix of the contiguous buffer. Large documents with edits near the beginning are the main case where a rope or piece tree can reduce copying.

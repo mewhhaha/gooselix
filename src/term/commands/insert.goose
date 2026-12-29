@@ -108,7 +108,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
             indent.clear();
             let at = if start == 0 { 0 } else { hx::prev_grapheme(e.text,start) };
             if doc.language >= 0 {
-                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent);
+                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent,e.config.indent_heuristic);
             }
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t,start,start,indent);
@@ -126,7 +126,7 @@ fn open_lines(e: Editor&, below: bool, comments: bool) {
     let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
     var t = hx::Transaction {};
     hx::open_lines(e.text,e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
-                   doc.language >= 0,tokens,t);
+                   doc.language >= 0,tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments);
     e.mode = Mode.Insert;
     let _ = apply(e,t);
 }
@@ -225,7 +225,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
         if cmd == "insert_newline" {
             let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
             hx::insert_newline(e.text,e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            doc.language >= 0,tokens,e.pairs,t);
+                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments);
         } else if cmd == "indent" || cmd == "unindent" {
             hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
                              doc.indent,doc.tab_width,t);

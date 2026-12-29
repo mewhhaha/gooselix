@@ -34,8 +34,15 @@ fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
     e.config_changed = true;
     e.cwd.clear();
     let _ = unix::cwd(e.cwd);
-    e.root.clear();
-    path::workspace(e.cwd,e.root);
+    var root: u8[>..] = [];
+    path::workspace(e.cwd,root);
+    if e.root != root {
+        e.root.clear();
+        e.root.append(root);
+        e.root_changed = true;
+        e.local_trust = false;
+        e.server_trust = false;
+    }
     message(e,e.cwd);
 }
 

@@ -4,6 +4,7 @@ namespace hx;
 import std;
 import core.line_ending;
 import core.transaction;
+import core.position;
 
 fn shift_line_chunk(text: const u8[:], t: const Transaction&) -> bool {
     if t.edits.len != 1 || line_boundaries.len == 0 { return false; }
@@ -71,6 +72,7 @@ fn update_lines(text: const u8[:], t: const Transaction&, old_revision: i64, new
         index_lines(text,new_revision);
         return;
     }
+    if t.edits.len > 0 { invalidate_columns(t.edits[0].start,old_revision,new_revision); }
     if t.edits.len > 0 && !shift_line_chunk(text,t) { replace_line_chunks(text,t); }
     line_revision = new_revision;
     line_size = text.len;

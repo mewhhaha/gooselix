@@ -28,6 +28,8 @@ struct Diagnostic {
     start: i64,
     end: i64,
     severity: i64,
+    message_start: i64 = 0,
+    message_end: i64 = 0,
 }
 
 struct Hunk { first: i64, past: i64, added: bool, removed: bool }
@@ -143,9 +145,13 @@ root struct Frame {
     color_values: bool = false,
 }
 
-fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64) {
+fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
+              message: const u8[:] = "") {
+    let at = f.labels.len;
+    f.labels.append(message);
     f.diagnostics.push(Diagnostic {
-        line: line, start: start, end: max(end, start + 1), severity: clamp(severity, 1, 4)
+        line: line, start: start, end: max(end, start + 1), severity: clamp(severity, 1, 4),
+        message_start: at, message_end: f.labels.len
     });
 }
 

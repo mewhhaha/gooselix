@@ -204,37 +204,73 @@ fn execute(c: Connection, command: const u8[:], args: json::Node?) {
     let _ = rpc::request(c.wire, req::ExecuteCommand, p);
 }
 
+// Helix accepts a stream of JSON values following the command. An array
+// is one argument, even when it is the only value in the stream.
+fn workspace_arguments(raw: const u8[:], out: u8[>..]&) -> bool {
+    var reader = json::reader(raw);
+    out.push('[');
+    var first = true;
+    loop {
+        reader.pos = json::skip_space(raw, reader.pos);
+        if reader.pos >= raw.len { break; }
+        let start = reader.pos;
+        json::skip(reader);
+        if reader.error.len > 0 || reader.pos == start { return false; }
+        if !first { out.push(','); }
+        first = false;
+        out.append(raw[start..reader.pos]);
+    }
+    out.push(']');
+    true
+}
+
 fn workspace_commands(arg: const u8[:]) {
     let split_at = find(arg, " ");
     let name = if split_at < 0 { arg } else { arg[..split_at] };
-    var args: json::Node?[..1] = [];
-    var arg_nodes: json::Node[>..] = [];
-    var bytes: u8[>..] = [];
-    if split_at >= 0 {
-        let raw, err = json::parse(trim(arg[split_at + 1..]), arg_nodes, bytes);
-        if err.len != 0 { status("Invalid JSON argument", event::Severity.Error); return; }
-        args.push(raw);
-    }
     if name.len == 0 { begin_menu("Workspace commands"); }
-    for c in connections {
+    var provider = -1;
+    var duplicates = false;
+    for c, i in connections {
         if !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
         var parsed: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
-        let provider .= json::member(caps, "executeCommandProvider");
-        var cmd .= rpc::first(json::member(provider, "commands"));
+        let options .= json::member(caps, "executeCommandProvider");
+        var cmd .= rpc::first(json::member(options, "commands"));
         while cmd {
             if name.len == 0 {
                 add_item(rpc::text(cmd), Item { kind: ItemKind.Execute, provider: c.client.id, .. }, rpc::text(cmd));
             } else if name == rpc::text(cmd) {
-                if args.len == 0 { execute(c, name, null); }
-                else { execute(c, name, args[0]); }
-                return;
+                if provider >= 0 { duplicates = true; }
+                provider = i;
             }
             cmd .= cmd.next;
         }
     }
-    if name.len > 0 || menu.items.len == 0 { status("No matching workspace command"); }
+    if name.len == 0 {
+        if menu.items.len == 0 { status("No matching workspace command"); }
+        return;
+    }
+    if provider < 0 || duplicates {
+        var message: u8[>..] = [];
+        format(message, "`", name, if duplicates {
+            "` supported by multiple language servers"
+        } else { "` is not supported for any language server" });
+        status(message);
+        return;
+    }
+    if split_at < 0 { execute(connections[provider], name, null); return; }
+    var values: u8[>..] = [];
+    if !workspace_arguments(arg[split_at + 1..], values) {
+        status("Failed to parse arguments", event::Severity.Error);
+        return;
+    }
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let args, err = json::parse(values, nodes, strings);
+    if err.len > 0 { status(err, event::Severity.Error); return; }
+    if rpc::first(args) == null { execute(connections[provider], name, null); }
+    else { execute(connections[provider], name, args); }
 }
 
 fn action_picker(c: Connection, items: json::Node?) {
@@ -286,11 +322,10 @@ fn initializing() -> bool {
 
 fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if name == "lsp-restart" || name == "lsp-stop" {
+        if unknown_servers(arg, name == "lsp-restart") { return true; }
         deferred.version = -1;
-        var found = false;
         for c in connections {
-            if c.wire.handle <= 0 || (arg.len > 0 && arg != c.client.name) { continue; }
-            found = true;
+            if c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
             remove_diagnostics(c.client.id);
             clear_links(c.client.id);
             lsp::remove_hints(hints, c.client.id);
@@ -298,7 +333,6 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             c.files.watchers.clear();
             c.files.bytes.clear();
         }
-        if arg.len > 0 && !found { status("No matching language server"); return true; }
         if name == "lsp-restart" {
             if arg.len == 0 { stop_servers(); }
             start_servers(arg);

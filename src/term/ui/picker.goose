@@ -71,8 +71,6 @@ fn preview_message(f: Frame&, a: Rect, text: const u8[:]) {
     let _ = set_centered(f,line,text,themed(f,"ui.text.inactive"));
 }
 
-var preview_serial: i64 = 4611686018427387904;
-
 fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
                   line: i64, options: const Options&) {
     let inner = bordered(f,a,path,f.base,themed(f,"ui.background.separator"));
@@ -91,18 +89,8 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         opts.language.append(syntax::language_name(language));
         opts.tab_width = max(1,syntax::LANGUAGES[language].tab_width);
     }
-    // Preview identities are distinct from real document revisions. Do
-    // not use a file path alone as a key: open documents can be modified.
-    let native = text.len <= 1048576;
-    if native {
-        if f.preview_source != text {
-            preview_serial += 1;
-            f.preview_revision = preview_serial;
-            f.preview_source.clear();
-            f.preview_source.append(text);
-        }
-        opts.revision = f.preview_revision;
-    } else { opts.revision = -1; }
+    opts.revision = preview_revision(f,text);
+    let native = opts.revision >= 0;
     let target = max(0,line);
     var row = max(0,target-content.height/2);
     var pos = hx::line_pos(text,row);

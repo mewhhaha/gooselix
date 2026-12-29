@@ -228,7 +228,7 @@ fn align_selections(e: Editor&) {
     var index = 0;
     var offset = 0;
     for r in e.ranges {
-        let p = hx::visual_coords_at_pos(e.text,r.head,tab);
+        let p = hx::visual_coords_at_pos(e.text,r.head,tab,e.docs[e.doc].revision);
         if p.row != hx::line_number(e.text,r.anchor,e.docs[e.doc].revision) { fail(e,"align cannot work with multi line selections"); return; }
         if p.row != prev { index = 0; offset = 0; prev = p.row; }
         if widths.len == index { widths.push(0); }
