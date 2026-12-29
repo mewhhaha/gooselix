@@ -1,0 +1,236 @@
+// helix-term/src/commands.rs -- insert mode and the insert submodule.
+namespace editor;
+import std;
+import core.auto_pairs;
+import core.chars;
+import core.graphemes;
+import core.history;
+import core.indent;
+import core.line_ending;
+import core.movement;
+import core.position;
+import core.selection;
+import core.transaction;
+import view.document;
+import view.editor;
+
+fn shifted(r: hx::Range, delta: i64) -> hx::Range {
+    return hx::range(max(0,r.anchor+delta),max(0,r.head+delta));
+}
+
+// As in Transaction::change_by_and_with_selection, first map the selection
+// through its own edit, then account for earlier cursors' changes.
+fn insert_char(e: Editor&, ch: i64) {
+    var t = hx::Transaction {};
+    var inserted: u8[>..] = [];
+    for r in e.ranges {
+        inserted.clear();
+        let pos = hx::cursor(e.text,r);
+        let pair,handled = hx::auto_pair_insert(e.text,r,ch,inserted,e.pairs);
+        var next = pair;
+        if !handled {
+            push_utf8(inserted,ch);
+            let len = inserted.len;
+            if r.head > r.anchor && r.anchor < pos { next = hx::range(r.anchor,r.head+len); }
+            else { next = shifted(r,len); }
+        }
+        t.selection.push(shifted(next,t.offset));
+        hx::change(t,pos,pos,inserted);
+    }
+    let _ = apply(e,t);
+}
+
+fn insert_mode(e: Editor&, append: bool) {
+    e.mode = Mode.Insert;
+    e.restore_cursor = append;
+    if append {
+        let last = e.ranges[e.ranges.len-1];
+        if last.anchor != last.head && hx::hi(last) == e.text.len {
+            var t = hx::Transaction {};
+            hx::change(t,e.text.len,e.text.len,eol(e.docs[e.doc]));
+            let _ = apply(e,t);
+        }
+        for &r in e.ranges {
+            r = hx::range(hx::lo(r),hx::next_grapheme(e.text,hx::hi(r)));
+        }
+    } else {
+        for &r in e.ranges { r = hx::range(hx::hi(r),hx::lo(r)); }
+    }
+    normalize(e);
+}
+
+fn try_restore_indent(e: Editor&) {
+    let branch = e.docs[e.doc].branch;
+    if !branch.pending || e.ranges.len != 1 { return; }
+    let rev = e.history.revisions[branch.current];
+    if rev.end != rev.first+1 { return; }
+    let step = e.history.steps[rev.first];
+    if step.end != step.first+1 { return; }
+    let patch = e.history.patches[step.first];
+    if patch.deleted != patch.inserted || patch.old_start == 0 { return; }
+    let pos = cursor(e);
+    if patch.old_start+patch.end-patch.inserted != pos || pos >= e.text.len { return; }
+    let start = hx::line_start(e.text,pos);
+    if start <= patch.old_start || pos != hx::line_end(e.text,pos) || pos == start { return; }
+    if !hx::str_is_line_ending(e.text[patch.old_start..start]) { return; }
+    if trim(e.text[start..pos]).len != 0 { return; }
+    var t = hx::Transaction {};
+    hx::delete(t,start,pos);
+    let _ = apply(e,t);
+}
+
+fn normal_mode(e: Editor&) {
+    if e.mode == Mode.Normal { return; }
+    e.mode = Mode.Normal;
+    try_restore_indent(e);
+    if e.restore_cursor {
+        for &r in e.ranges {
+            let head = if r.head > r.anchor { hx::prev_grapheme(e.text,r.head) } else { hx::hi(r) };
+            r = hx::range(hx::lo(r),head);
+        }
+        normalize(e);
+        e.restore_cursor = false;
+    }
+    checkpoint(e);
+}
+
+fn insert_with_indent(e: Editor&, end_of_line: bool) {
+    let ext = e.mode == Mode.Select;
+    e.mode = Mode.Insert;
+    var t = hx::Transaction {};
+    var indent: u8[>..] = [];
+    let doc .= e.docs[e.doc];
+    for r in e.ranges {
+        let pos = hx::cursor(e.text,r);
+        let start = hx::line_start(e.text,pos);
+        let end = hx::line_end(e.text,pos);
+        if start == end {
+            indent.clear();
+            let at = if start == 0 { 0 } else { hx::prev_grapheme(e.text,start) };
+            if doc.language >= 0 {
+                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent);
+            }
+            t.selection.push(hx::point(t.offset+start+indent.len));
+            hx::change(t,start,start,indent);
+        } else {
+            var target = if end_of_line { end } else { hx::first_non_whitespace(e.text,pos) };
+            if !end_of_line && target == end { target = start; }
+            t.selection.push(shifted(hx::put_cursor(e.text,r,target,ext),t.offset));
+        }
+    }
+    let _ = apply(e,t);
+}
+
+fn open_lines(e: Editor&, below: bool, comments: bool) {
+    let doc .= e.docs[e.doc];
+    let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
+    var t = hx::Transaction {};
+    hx::open_lines(e.text,e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
+                   doc.language >= 0,tokens,t);
+    e.mode = Mode.Insert;
+    let _ = apply(e,t);
+}
+
+fn add_newline(e: Editor&, below: bool) {
+    var t = hx::Transaction {};
+    var lines: u8[>..] = [];
+    for _ in count(e) { lines.append(eol(e.docs[e.doc])); }
+    for r in e.ranges {
+        let last = max(hx::lo(r),hx::prev_grapheme(e.text,hx::hi(r)));
+        let pos = if below { hx::next_line(e.text,last) } else { hx::line_start(e.text,hx::lo(r)) };
+        hx::change(t,pos,pos,lines);
+    }
+    let _ = apply(e,t);
+}
+
+fn delete_mapping(pos: i64, left: i64, right: i64) -> i64 {
+    if pos < left { pos } else if pos < right { left } else { pos-(right-left) }
+}
+
+fn backspace(e: Editor&) {
+    var t = hx::Transaction {};
+    let doc .= e.docs[e.doc];
+    var last = 0;
+    var removed = 0;
+    for r in e.ranges {
+        let pos = hx::cursor(e.text,r);
+        let dedent = hx::dedent(e.text,pos,doc.indent,doc.tab_width);
+        var left = if dedent >= 0 { dedent } else { hx::offset_graphemes(e.text,pos,-count(e)) };
+        var right = pos;
+        var next = hx::range(delete_mapping(r.anchor,left,right),delete_mapping(r.head,left,right));
+        if pos > 0 && dedent < 0 {
+            let deletion,selection,handled = hx::auto_pair_delete(e.text,r,e.pairs);
+            if handled { left = hx::lo(deletion); right = hx::hi(deletion); next = selection; }
+        }
+        t.selection.push(shifted(next,-removed));
+        removed += max(0,right-max(last,left));
+        last = max(last,right);
+        hx::delete(t,left,right);
+    }
+    let _ = apply(e,t);
+}
+
+fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
+    var t = hx::Transaction {};
+    let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
+    var newline = false;
+    for &r in e.ranges {
+        let pos = hx::cursor(e.text,r);
+        var left = pos;
+        var right = pos;
+        if cmd == "kill_to_line_start" {
+            let start = hx::line_start(e.text,pos);
+            let first = hx::first_non_whitespace(e.text,pos);
+            left = if pos == start { hx::prev_grapheme(e.text,start) } else if first < pos { first } else { start };
+        } else if cmd == "kill_to_line_end" {
+            let end = hx::line_end(e.text,pos);
+            right = if end == pos { hx::next_grapheme(e.text,end) } else { end };
+        } else if cmd == "delete_word_backward" {
+            left = min(pos,hx::lo(hx::move_word(e.text,r,count(e),false,false,0,false)));
+        } else if cmd == "delete_word_forward" {
+            right = hx::hi(hx::move_word(e.text,r,count(e),true,true,0,false));
+        } else { right = hx::offset_graphemes(e.text,pos,count(e)); }
+        hx::delete(t,left,right);
+        if forward && r.head > r.anchor {
+            newline = newline || right == e.text.len;
+            r.head = if r.head == e.text.len { r.head+1 } else { hx::next_grapheme(e.text,r.head) };
+        }
+    }
+    if newline { hx::change(t,e.text.len,e.text.len,eol(e.docs[e.doc])); }
+    let _ = apply(e,t);
+}
+
+fn tab_jumps(e: const Editor&) -> bool {
+    if !e.config.tab_smart { return false; }
+    for r in e.ranges {
+        let pos = hx::cursor(e.text,r);
+        if trim(e.text[hx::line_start(e.text,pos)..pos]).len != 0 { return true; }
+    }
+    return false;
+}
+
+fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
+    if cmd == "normal_mode" { normal_mode(e); }
+    else if cmd == "insert_mode" || cmd == "append_mode" { insert_mode(e,cmd == "append_mode"); }
+    else if cmd == "insert_at_line_start" || cmd == "insert_at_line_end" { insert_with_indent(e,cmd == "insert_at_line_end"); }
+    else if cmd == "open_below" || cmd == "open_above" { open_lines(e,cmd == "open_below",true); }
+    else if cmd == "add_newline_above" || cmd == "add_newline_below" { add_newline(e,cmd == "add_newline_below"); }
+    else if cmd == "commit_undo_checkpoint" { checkpoint(e); }
+    else if cmd == "delete_char_backward" { backspace(e); }
+    else if cmd == "delete_char_forward" || cmd == "delete_word_backward" || cmd == "delete_word_forward" ||
+            cmd == "kill_to_line_start" || cmd == "kill_to_line_end" { delete_in_insert(e,cmd); }
+    else if cmd == "insert_newline" || cmd == "smart_tab" || cmd == "insert_tab" || cmd == "indent" || cmd == "unindent" {
+        var t = hx::Transaction {};
+        let doc .= e.docs[e.doc];
+        if cmd == "insert_newline" {
+            let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
+            hx::insert_newline(e.text,e.ranges,eol(doc),doc.indent,doc.tab_width,
+                            doc.language >= 0,tokens,e.pairs,t);
+        } else if cmd == "indent" || cmd == "unindent" {
+            hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
+                             doc.indent,doc.tab_width,t);
+        } else { hx::insert_tab(e.text,e.ranges,1,doc.indent,t); }
+        let _ = apply(e,t);
+    } else { return false; }
+    return true;
+}

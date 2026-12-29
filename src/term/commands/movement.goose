@@ -1,0 +1,251 @@
+// helix-term/src/commands.rs -- movements and selection transformations.
+namespace editor;
+import std;
+import core.chars;
+import core.graphemes;
+import core.position;
+import core.line_ending;
+import core.movement;
+import core.selection;
+import core.search;
+import core.history;
+import view.editor;
+import view.document;
+import view.graphics;
+import term.ui.formatter;
+
+fn last_row(text: const u8[:]) -> i64 {
+    return hx::line_number(text,max(0,text.len-1));
+}
+
+fn goto_position(e: Editor&, pos: i64, extend: bool) {
+    push_jump(e);
+    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,extend); }
+    normalize(e);
+}
+
+fn goto_line(e: Editor&, row: i64, extend: bool) {
+    let pos = hx::line_pos(e.text,clamp(row,0,last_row(e.text)));
+    goto_position(e,pos,extend);
+}
+
+fn motion(e: Editor&, cmd: const u8[:]) -> bool {
+    let n = count(e);
+    let ext = starts_with(cmd,"extend_");
+    let width = e.docs[e.doc].tab_width;
+    let op = if ext { cmd[7..] } else if starts_with(cmd,"move_") { cmd[5..] } else { cmd };
+    if op == "char_left" || op == "char_right" {
+        let delta = if op == "char_left" { -n } else { n };
+        for &r in e.ranges { r = hx::move_horizontally(e.text,r,delta,ext); }
+    } else if op == "line_up" || op == "line_down" || op == "visual_line_up" || op == "visual_line_down" {
+        let delta = if ends_with(op,"_up") { -n } else { n };
+        let vp = e.tree.nodes[e.tree.focus].vp;
+        var opts = e.config.view;
+        opts.tab_width = width;
+        for &r in e.ranges {
+            if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
+            else { r = hx::move_vertically(e.text,r,delta,ext,width); }
+        }
+    } else if (starts_with(op,"next_") || starts_with(op,"prev_")) &&
+              (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
+        let kind = if find(op,"_long_") >= 0 { hx::LONG_WORD }
+            else if find(op,"_sub_") >= 0 { hx::SUB_WORD } else { hx::WORD };
+        for &r in e.ranges {
+            r = hx::move_word(e.text,r,n,starts_with(op,"next_"),ends_with(op,"_end"),kind,ext);
+        }
+    } else if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" {
+        let delta = if cmd == "goto_next_paragraph" { n } else { -n };
+        for &r in e.ranges { r = hx::move_paragraph(e.text,r,delta,e.mode == Mode.Select); }
+    } else if cmd == "goto_line" || cmd == "goto_file_start" || cmd == "extend_to_file_start" {
+        if cmd != "goto_line" || e.count > 0 { goto_line(e,n-1,ext); }
+    } else if cmd == "goto_last_line" || cmd == "extend_to_last_line" {
+        goto_position(e,hx::line_start(e.text,max(0,e.text.len-1)),ext);
+    } else if cmd == "goto_file_end" || cmd == "extend_to_file_end" {
+        goto_position(e,e.text.len,ext);
+    } else if cmd == "goto_last_modification" {
+        let rev = e.history.revisions[e.docs[e.doc].branch.current];
+        if rev.parent >= 0 { goto_position(e,rev.last_pos,e.mode == Mode.Select); }
+    } else if cmd == "goto_line_start" || cmd == "extend_to_line_start" ||
+              cmd == "goto_line_end" || cmd == "extend_to_line_end" ||
+              cmd == "goto_line_end_newline" || cmd == "extend_to_line_end_newline" ||
+              cmd == "goto_first_nonwhitespace" || cmd == "extend_to_first_nonwhitespace" ||
+              cmd == "goto_column" || cmd == "extend_to_column" {
+        let column = ends_with(cmd,"_column");
+        if column { push_jump(e); }
+        for &r in e.ranges {
+            let at = hx::cursor(e.text,r);
+            let start = hx::line_start(e.text,at);
+            let end = hx::line_end(e.text,at);
+            var pos = start;
+            if ends_with(cmd,"_line_end") { pos = max(start,hx::prev_grapheme(e.text,end)); }
+            if ends_with(cmd,"_newline") { pos = end; }
+            if ends_with(cmd,"_nonwhitespace") {
+                pos = hx::first_non_whitespace(e.text,at);
+                if pos >= end { continue; }
+            }
+            if column { pos = hx::offset_graphemes(e.text[..end],start,n-1); }
+            r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select));
+        }
+    } else if starts_with(cmd,"goto_window_") {
+        let vp = e.tree.nodes[e.tree.focus].vp;
+        let off = min(e.config.view.scrolloff,max(0,(vp.height-1)/2));
+        let row = if ends_with(cmd,"top") { off+n-1 }
+            else if ends_with(cmd,"bottom") { vp.height-off-n } else { vp.height/2 };
+        let p = hx::line_pos(e.text,min(last_row(e.text),vp.top+max(0,row)));
+        goto_position(e,hx::first_non_whitespace(e.text,p),e.mode == Mode.Select);
+    } else { return false; }
+    normalize(e);
+    return true;
+}
+
+fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
+    let delta = if find(cmd,"prev") < 0 { n } else { -n };
+    let extend = starts_with(cmd,"extend");
+    let inclusive = find(cmd,"till") < 0;
+    for &r in e.ranges { r = hx::find_char(e.text,r,ch,delta,inclusive,extend); }
+    normalize(e);
+}
+
+fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
+    let n = count(e);
+    let vp .= e.tree.nodes[e.tree.focus].vp;
+    let height = max(1,vp.height);
+    let line = hx::line_number(e.text,cursor(e));
+    if starts_with(cmd,"align_view_") {
+        if cmd == "align_view_top" { vp.top = line; }
+        if cmd == "align_view_bottom" { vp.top = max(0,line-height+1); }
+        if cmd == "align_view_center" { vp.top = max(0,line-height/2); }
+        if cmd == "align_view_middle" {
+            vp.left = max(0,hx::visual_col(e.text,cursor(e),e.docs[e.doc].tab_width)-vp.width/2);
+        }
+    } else if starts_with(cmd,"scroll_") || starts_with(cmd,"page_") || starts_with(cmd,"half_page_") {
+        let sign = if ends_with(cmd,"up") { -1 } else { 1 };
+        let amount = if starts_with(cmd,"scroll_") { 1 }
+            else if find(cmd,"half") >= 0 { max(1,height/2) } else { max(1,height-2) };
+        let delta = n*sign*amount;
+        vp.top = clamp(vp.top+delta,0,last_row(e.text));
+        let off = min(e.config.view.scrolloff,(height-1)/2);
+        let target = if find(cmd,"cursor") >= 0 { line+delta }
+            else { clamp(line,vp.top+off,vp.top+height-1-off) };
+        if target != line {
+            for &r in e.ranges {
+                r = hx::move_vertically(e.text,r,target-line,e.mode == Mode.Select,e.docs[e.doc].tab_width);
+            }
+            normalize(e);
+        }
+    } else { return false; }
+    e.follow = false;
+    return true;
+}
+
+fn copy_selection(e: Editor&, forward: bool) {
+    let n = count(e);
+    let tab = e.docs[e.doc].tab_width;
+    let lines = hx::line_count(e.text);
+    let len = e.ranges.len;
+    let primary = e.primary;
+    for i in len {
+        let r = e.ranges[i];
+        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
+        let a = hx::visual_coords_at_pos(e.text,anchor,tab);
+        let h = hx::visual_coords_at_pos(e.text,hx::cursor(e.text,r),tab);
+        let height = abs(h.row-a.row)+1;
+        var added = 0;
+        var offset = 0;
+        while added < n {
+            offset += if forward { height } else { -height };
+            let ar = max(0,a.row+offset);
+            let hr = max(0,h.row+offset);
+            if ar >= lines || hr >= lines { break; }
+            let left = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,ar),a.col,tab);
+            let right = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,hr),h.col,tab);
+            if hx::visual_col(e.text,left,tab) == a.col && hx::visual_col(e.text,right,tab) == h.col {
+                if i == primary { e.primary = e.ranges.len; }
+                e.ranges.push(hx::put_cursor(e.text,hx::point(left),right,true));
+                added += 1;
+            }
+            if ar == 0 && hr == 0 { break; }
+        }
+    }
+    normalize(e);
+}
+
+fn line_selection(text: const u8[:], r: hx::Range, cmd: const u8[:], n: i64, below: bool) -> hx::Range {
+    let from = hx::lo(r);
+    let to = hx::hi(r);
+    let last = max(from,hx::prev_grapheme(text,to));
+    let start = hx::line_start(text,from);
+    let end = hx::next_line(text,last);
+    let forward = r.head >= r.anchor;
+    if cmd == "extend_to_line_bounds" { return hx::with_direction(hx::range(start,end),forward); }
+    if cmd == "shrink_to_line_bounds" {
+        if hx::line_start(text,last) == start { return r; }
+        let a = if from == start { start } else { hx::next_line(text,start) };
+        let b = if to == end { end } else { hx::line_start(text,last) };
+        return hx::with_direction(hx::range(a,b),forward);
+    }
+    let distance = if from == start && to == end { n } else { n-1 };
+    if starts_with(cmd,"select_line_") {
+        let anchor = if forward { start } else { last };
+        let head = if forward { last } else { start };
+        let pos = hx::offset_lines(text,head,if below { distance } else { -distance });
+        let a = hx::line_start(text,anchor);
+        if pos > a || (pos == a && below) { return hx::range(a,hx::next_line(text,pos)); }
+        return hx::range(hx::next_line(text,a),pos);
+    }
+    if !below { return hx::range(end,hx::offset_lines(text,start,-distance)); }
+    return hx::range(start,hx::next_line(text,hx::offset_lines(text,last,distance)));
+}
+
+fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
+    let n = count(e);
+    let len = e.ranges.len;
+    if cmd == "select_mode" {
+        for &r in e.ranges {
+            if r.head == r.anchor && r.head == e.text.len { r.anchor = hx::prev_grapheme(e.text,r.head); }
+        }
+        e.mode = Mode.Select;
+    } else if cmd == "exit_select_mode" { e.mode = Mode.Normal; }
+    else if cmd == "select_all" { select(e,hx::range(0,e.text.len)); }
+    else if cmd == "keep_primary_selection" { select(e,e.ranges[e.primary]); }
+    else if cmd == "remove_primary_selection" {
+        if len > 1 {
+            for i in e.primary..len-1 { e.ranges[i] = e.ranges[i+1]; }
+            let _ = e.ranges.pop();
+            e.primary = min(e.primary,len-2);
+        }
+    } else if cmd == "rotate_selections_forward" { e.primary = (e.primary+n)%len; }
+    else if cmd == "rotate_selections_backward" { e.primary = (e.primary+len-n%len)%len; }
+    else if cmd == "rotate_selections_first" { e.primary = 0; }
+    else if cmd == "rotate_selections_last" { e.primary = len-1; }
+    else if cmd == "split_selection_on_newline" { hx::split_on_newline(e.text,e.ranges,e.primary); }
+    else if cmd == "merge_selections" { hx::merge_ranges(e.ranges,e.primary); }
+    else if cmd == "merge_consecutive_selections" { hx::merge_consecutive_ranges(e.ranges,e.primary); }
+    else if cmd == "collapse_selection" {
+        for &r in e.ranges { r = hx::point(hx::cursor(e.text,r)); }
+    } else if cmd == "flip_selections" {
+        for &r in e.ranges { r = hx::flip(r); }
+    } else if cmd == "ensure_selections_forward" {
+        for &r in e.ranges { r = hx::with_direction(r,true); }
+    } else if cmd == "copy_selection_on_next_line" || cmd == "copy_selection_on_prev_line" {
+        copy_selection(e,cmd == "copy_selection_on_next_line");
+    } else if cmd == "trim_selections" {
+        var kept: hx::Range[>..] = [];
+        for r in e.ranges {
+            var a = hx::lo(r);
+            var b = hx::hi(r);
+            while a < b && hx::char_is_space(hx::char_at(e.text,a)) { a = hx::next_grapheme(e.text,a); }
+            while b > a && hx::char_is_space(hx::char_before(e.text,b)) { b = hx::prev_grapheme(e.text,b); }
+            if a < b { kept.push(hx::with_direction(hx::range(a,b),r.head >= r.anchor)); }
+        }
+        if kept.len > 0 { e.ranges.clear(); e.ranges.append(kept); e.primary = 0; }
+    } else if cmd == "extend_line" || cmd == "extend_line_above" || cmd == "extend_line_below" ||
+              cmd == "select_line_above" || cmd == "select_line_below" ||
+              cmd == "extend_to_line_bounds" || cmd == "shrink_to_line_bounds" {
+        let main = e.ranges[e.primary];
+        let below = if cmd == "extend_line" { main.head >= main.anchor } else { ends_with(cmd,"below") };
+        for &r in e.ranges { r = line_selection(e.text,r,cmd,n,below); }
+    } else { return false; }
+    normalize(e);
+    return true;
+}

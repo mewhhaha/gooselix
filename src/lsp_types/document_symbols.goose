@@ -1,0 +1,35 @@
+// helix-lsp-types/src/document_symbols.rs. Both flat SymbolInformation and
+// hierarchical DocumentSymbol responses use these names and target ranges.
+namespace lsp;
+
+import lsp.lib;
+
+fn symbol_kind(kind: i64) -> const u8[:] {
+    let labels: const u8[:][27] = [
+        "", "file", "module", "namespace", "package", "class", "method", "property", "field",
+        "constructor", "enum", "interface", "function", "variable", "constant", "string", "number",
+        "boolean", "array", "object", "key", "null", "enum member", "struct", "event", "operator",
+        "type parameter"
+    ];
+    if kind <= 0 || kind >= labels.len { return ""; }
+    labels[kind]
+}
+
+fn each_symbol<F>(items: json::Node?, uri: const u8[:]) {
+    var parents: json::Node?[>..<] = [];
+    var node .= rpc::first(items);
+    while node {
+        let location .= json::member(node, "location");
+        let target = if location != null { read_location(location) }
+            else { Location { uri, read_range(json::member(node, "selectionRange")) } };
+        F(rpc::string(node, "name"), symbol_kind(rpc::integer(node, "kind")), target);
+        let child .= rpc::first(json::member(node, "children"));
+        if child {
+            parents.push(node.next);
+            node .= child;
+        } else {
+            node .= node.next;
+            while node == null && parents.len > 0 { node .= parents.pop(); }
+        }
+    }
+}

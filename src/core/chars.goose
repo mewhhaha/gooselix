@@ -1,0 +1,166 @@
+// Port of helix-core/src/chars.rs. Scalars and byte offsets use i64 so -1 can
+// stand for EOF, outside the Unicode range. Ill-formed bytes remain editable.
+namespace hx;
+
+import std;
+import core.unicode_tables;
+
+fn decode_char(text: const u8[:], pos: i64) -> i64, i64 {
+    if pos < 0 || pos >= text.len { return -1, clamp(pos, 0, text.len); }
+    let b: i64 = text[pos];
+    if b < 128 { return b, pos + 1; }
+    if b < 194 || b > 244 { return 0xFFFD, pos + 1; }
+    let size = if b < 224 { 2 } else if b < 240 { 3 } else { 4 };
+    if pos + size > text.len { return 0xFFFD, pos + 1; }
+    var cp = b & (127 >> size);
+    for i in 1..size {
+        let c: i64 = text[pos + i];
+        if (c & 192) != 128 { return 0xFFFD, pos + 1; }
+        cp = (cp << 6) | (c & 63);
+    }
+    if (size == 3 && cp < 0x800) || (size == 4 && cp < 0x10000) ||
+       (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF {
+        return 0xFFFD, pos + 1;
+    }
+    return cp, pos + size;
+}
+
+fn char_at(text: const u8[:], pos: i64) -> i64 {
+    if pos >= 0 && pos < text.len && text[pos] < 128 { return text[pos]; }
+    let ch, _ = decode_char(text, pos);
+    return ch;
+}
+
+fn next_char(text: const u8[:], pos: i64) -> i64 {
+    if pos >= 0 && pos < text.len && text[pos] < 128 { return pos + 1; }
+    let _, p = decode_char(text, pos);
+    return p;
+}
+
+fn prev_char(text: const u8[:], pos: i64) -> i64 {
+    let end = min(pos, text.len);
+    if end <= 0 { return 0; }
+    var p = end - 1;
+    if text[p] < 128 { return p; }
+    while p > 0 && end - p < 4 && (text[p] & 192) == 128 { p -= 1; }
+    if next_char(text, p) >= end { return p; }
+    return end - 1;
+}
+
+fn floor_char(text: const u8[:], pos: i64) -> i64 {
+    if pos >= text.len { return text.len; }
+    if pos <= 0 { return 0; }
+    if (text[pos] & 192) != 128 { return pos; }
+    return prev_char(text, pos + 1);
+}
+
+fn char_before(text: const u8[:], pos: i64) -> i64 {
+    if pos <= 0 { return -1; }
+    return char_at(text, prev_char(text, pos));
+}
+
+// Return the greatest index whose start is <= ch, or -1 if none.
+fn table_index(starts: const i32[:], ch: i64) -> i64 {
+    var a = 0;
+    var b = starts.len;
+    while a < b {
+        let m = (a + b) / 2;
+        if starts[m] <= ch { a = m + 1; } else { b = m; }
+    }
+    return a - 1;
+}
+
+fn unicode_attrs(ch: i64) -> i64 {
+    if ch < 0 || ch > 0x10FFFF { return 0; }
+    return ucd::ATTRS[table_index(ucd::STARTS, ch)];
+}
+
+fn char_category_id(ch: i64) -> i64 { (unicode_attrs(ch) >> 16) & 31 }
+fn char_script_id(ch: i64) -> i64 { (unicode_attrs(ch) >> 21) & 255 }
+fn char_is_lowercase(ch: i64) -> bool {
+    if ch < 128 { return ch >= 'a' && ch <= 'z'; }
+    return (unicode_attrs(ch) & 256) != 0;
+}
+
+fn char_is_uppercase(ch: i64) -> bool {
+    if ch < 128 { return ch >= 'A' && ch <= 'Z'; }
+    return (unicode_attrs(ch) & 512) != 0;
+}
+
+fn char_is_alphabetic(ch: i64) -> bool {
+    if ch < 128 { return char_is_lowercase(ch) || char_is_uppercase(ch); }
+    return (unicode_attrs(ch) & 128) != 0;
+}
+
+fn char_is_numeric(ch: i64) -> bool {
+    if ch < 128 { return ch >= '0' && ch <= '9'; }
+    let gc = char_category_id(ch);
+    return gc >= 9 && gc <= 11;
+}
+
+fn char_is_word(ch: i64) -> bool {
+    ch == '_' || char_is_alphabetic(ch) || char_is_numeric(ch)
+}
+
+fn char_is_line_ending(ch: i64) -> bool { ch == '\n' }
+
+// char::is_whitespace() in Rust includes line endings.
+fn char_is_space(ch: i64) -> bool {
+    if ch < 128 { return ch == ' ' || (ch >= '\t' && ch <= '\r'); }
+    return (unicode_attrs(ch) & 1024) != 0;
+}
+
+// Helix's non-line-breaking definition includes zero-width spaces.
+fn char_is_whitespace(ch: i64) -> bool {
+    if ch < 128 { return ch == '\t' || ch == ' '; }
+    return ch == 0xA0 || ch == 0x180E || ch == 0x202F || ch == 0x205F ||
+           ch == 0x3000 || ch == 0xFEFF || (ch >= 0x2000 && ch <= 0x200B);
+}
+
+fn char_is_punctuation(ch: i64) -> bool {
+    if ch < 128 {
+        return ch >= '!' && ch <= '~' && !char_is_alphabetic(ch) && !char_is_numeric(ch);
+    }
+    // All punctuation categories plus math, currency and modifier symbols.
+    let gc = char_category_id(ch);
+    return gc >= 12 && gc <= 21;
+}
+
+enum CharCategory { Whitespace, Eol, Word, Punctuation, Unknown }
+
+fn categorize_char(ch: i64) -> CharCategory {
+    if char_is_line_ending(ch) { return CharCategory.Eol; }
+    if char_is_space(ch) { return CharCategory.Whitespace; }
+    if char_is_word(ch) { return CharCategory.Word; }
+    if char_is_punctuation(ch) { return CharCategory.Punctuation; }
+    return CharCategory.Unknown;
+}
+
+fn case_mapping(ch: i64, src: const i32[:], dst: const i32[:]) -> i64 {
+    let i = table_index(src, ch);
+    if i >= 0 && src[i] == ch { return dst[i]; }
+    return ch;
+}
+
+fn simple_case_fold(ch: i64) -> i64 {
+    if ch < 128 { return if char_is_uppercase(ch) { ch + 32 } else { ch }; }
+    return case_mapping(ch, ucd::FOLD_SRC, ucd::FOLD_DST);
+}
+
+fn append_mapping(out: u8[>..]&, mapped: i64, expansions: const i32[:]) {
+    if mapped >= 0 { push_utf8(out, mapped); return; }
+    let i = -1 - mapped;
+    for j in expansions[i] { push_utf8(out, expansions[i + j + 1]); }
+}
+
+fn append_uppercase(out: u8[>..]&, ch: i64) {
+    if ch < 0 { return; }
+    if ch < 128 { out.push((if char_is_lowercase(ch) { ch - 32 } else { ch }) as u8); return; }
+    append_mapping(out, case_mapping(ch, ucd::UPPER_SRC, ucd::UPPER_DST), ucd::UPPER_EXPANSIONS);
+}
+
+fn append_lowercase(out: u8[>..]&, ch: i64) {
+    if ch < 0 { return; }
+    if ch < 128 { out.push(simple_case_fold(ch) as u8); return; }
+    append_mapping(out, case_mapping(ch, ucd::LOWER_SRC, ucd::LOWER_DST), ucd::LOWER_EXPANSIONS);
+}

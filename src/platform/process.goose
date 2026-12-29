@@ -1,0 +1,190 @@
+// Shared child process support for jobs and the LSP/DAP transports.
+// Callers pass NUL-separated arguments *without* argv[0]. Only explicit
+// shell commands pass through a shell.
+namespace proc;
+import os;
+import platform.linux;
+
+struct Child { pid: i64, io: i64, err: i64 }
+var children: Child[>..] = [];
+
+fn which(program: const u8[:], out: u8[>..]&) -> bool {
+    if program.len == 0 { return false; }
+    for ch in program {
+        if ch == 0 { return false; }
+        if ch == '/' {
+            if unix::hx_access(program,1) != 0 { return false; }
+            out.append(program);
+            return true;
+        }
+    }
+    var path: u8[>..] = [];
+    if !env("PATH",path) { path.append("/usr/local/bin:/usr/bin:/bin"); }
+    var candidate: u8[>..] = [];
+    var start = 0;
+    for i in path.len+1 {
+        if i < path.len && path[i] != ':' { continue; }
+        candidate.clear();
+        if start != i { candidate.append(path[start..i]); candidate.push('/'); }
+        candidate.append(program);
+        if unix::hx_access(candidate,1) == 0 && !is_dir(candidate) {
+            out.append(candidate);
+            return true;
+        }
+        start = i+1;
+    }
+    return false;
+}
+
+fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:]) -> i64 {
+    var cmd: u8[>..] = [];
+    if !which(program,cmd) { return -2; }
+    cmd.push(0);
+    if arguments.len > 0 {
+        cmd.append(arguments);
+        if arguments[arguments.len-1] != 0 { cmd.push(0); }
+    }
+    var fds: i32[2] = [-1,-1];
+    let pid = unix::hx_spawn(cmd,cwd,fds[..]);
+    if pid <= 0 { return pid; }
+    let child = Child { pid:pid, io:fds[0], err:fds[1] };
+    return track(child);
+}
+
+fn track(child: Child) -> i64 {
+    for old,i in children {
+        if old.pid == 0 { children[i] = child; return i+1; }
+    }
+    children.push(child);
+    return children.len;
+}
+
+fn alive(handle: i64) -> bool {
+    handle > 0 && handle <= children.len && children[handle-1].pid != 0
+}
+
+// At most one packet per call to keep the UI responsive to keystrokes.
+// Zero means "try later", -1 is EOF.
+fn drain(fd: i64, out: u8[>..]&) -> i64 {
+    var buf: u8[32768] = [0;32768];
+    let n = unix::hx_receive(buf[..],fd);
+    if n > 0 { out.append(buf[..n]); return n; }
+    return if n == -11 { 0 } else { -1 };
+}
+
+fn receive(handle: i64, out: u8[>..]&) -> i64 {
+    if !alive(handle) { return -1; }
+    let c = children[handle-1];
+    var errors: u8[>..] = [];
+    if c.err >= 0 { let _ = drain(c.err,errors); }
+    return drain(c.io,out);
+}
+
+fn send(handle: i64, data: const u8[:]) -> bool {
+    if !alive(handle) { return false; }
+    let c = children[handle-1];
+    var pos = 0;
+    var errors: u8[>..] = [];
+    let until = clock_ns()+5000000000;
+    while pos < data.len {
+        let n = unix::hx_send(data[pos..],c.io);
+        if n > 0 { pos += n; continue; }
+        if n != -11 || clock_ns() >= until { return false; }
+        errors.clear();
+        if c.err >= 0 { let _ = drain(c.err,errors); }
+        let _ = unix::hx_poll(c.io,-1,4,50);
+    }
+    return true;
+}
+
+fn release(handle: i64) {
+    let c = children[handle-1];
+    let _ = unix::hx_close(c.io);
+    if c.err >= 0 { let _ = unix::hx_close(c.err); }
+    children[handle-1].pid = 0;
+}
+
+fn close(handle: i64) {
+    if !alive(handle) { return; }
+    let c = children[handle-1];
+    release(handle);
+    if c.pid < 0 { return; }
+    if unix::hx_wait(c.pid,0) != -11 { return; }
+    let _ = unix::hx_stop(c.pid,0);
+    for _ in 20 {
+        if unix::hx_wait(c.pid,0) != -11 { return; }
+        sleep_ms(5);
+    }
+    let _ = unix::hx_stop(c.pid,1);
+    let _ = unix::hx_wait(c.pid,1);
+}
+
+// Multiplex writes, stdout and stderr. Waiting for all input to be consumed
+// before reading output would deadlock on a filter larger than a socket buffer.
+fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
+       input: const u8[:], out: u8[>..]&, errors: u8[>..]&) -> i64 {
+    let h = spawn(program,arguments,cwd);
+    if h <= 0 { return h; }
+    let c = children[h-1];
+    var pos = 0;
+    var eof = false;
+    var done = false;
+    var err_done = false;
+    while !done || !err_done {
+        if !eof && pos == input.len { let _ = unix::hx_eof(c.io); eof = true; }
+        if !eof {
+            let n = unix::hx_send(input[pos..],c.io);
+            if n > 0 { pos += n; }
+            else if n != -11 { eof = true; }
+        }
+        if !done { done = drain(c.io,out) < 0; }
+        if !err_done { err_done = drain(c.err,errors) < 0; }
+        if done && err_done { break; }
+        if out.len > 268435456 || errors.len > 16777216 { close(h); return -27; }
+        if !eof && pos == input.len { continue; }
+        let ready = unix::hx_poll(if done { -1 } else { c.io }, if err_done { -1 } else { c.err },
+                                  if eof { 1 } else { 5 }, -1);
+        if ready < 0 { close(h); return ready; }
+    }
+    release(h);
+    return unix::hx_wait(c.pid,1);
+}
+
+fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
+       input: const u8[:], out: u8[>..]&) -> i64 {
+    var err: u8[>..] = [];
+    return run(program,arguments,cwd,input,out,err);
+}
+
+// A transport that keeps its own queue can make progress without blocking.
+// Return zero for EAGAIN, a negative errno on failure or the bytes written.
+fn try_send(handle: i64, data: const u8[:]) -> i64 {
+    if !alive(handle) { return -9; }
+    let n = unix::hx_send(data,children[handle-1].io);
+    return if n == -11 { 0 } else { n };
+}
+
+fn free_port() -> i64 { unix::hx_free_port() }
+
+fn tcp(host: const u8[:], port: i64) -> i64 {
+    var address = 0;
+    if host == "localhost" { address = 0x7f000001; }
+    else {
+        var count = 0;
+        for part in split(host,'.') {
+            if part.len == 0 || part.len > 3 || count > 3 { return -22; }
+            var value = 0;
+            for digit in part {
+                if digit < '0' || digit > '9' { return -22; }
+                value = value*10+digit-'0';
+            }
+            if value > 255 { return -22; }
+            address = (address << 8) | value;
+            count += 1;
+        }
+        if count != 4 { return -22; }
+    }
+    let fd = unix::hx_tcp(address,port);
+    if fd < 0 { return fd; }
+    return track(Child { pid:-1, io:fd, err:-1 });
+}

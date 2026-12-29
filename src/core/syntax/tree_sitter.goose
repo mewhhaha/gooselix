@@ -1,0 +1,100 @@
+// Syntax and textobject API. The active language belongs to the command
+// target. Rendering other documents always passes an explicit language.
+namespace ts;
+import std;
+import core.syntax.query_result;
+import core.syntax.transport;
+import core.syntax.layers;
+
+var active: u8[..64] = [];
+var tree_nodes: Node[>..] = [];
+var query_captures: Capture[>..] = [];
+
+fn activate(language: const u8[:]) {
+    active.clear();
+    if language.len <= active.cap { active.append(language); }
+}
+
+fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&) -> bool {
+    if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",0,layer.end-layer.start,
+                       -1,layer_ranges(layer,spans),layer.start) { return false; }
+    var r = Read {};
+    while r.at < reply.len {
+        var node = Node { start: layer.start + number(r), end: layer.start + number(r),
+                          parent: number(r)-1, named: number(r) != 0, .. };
+        let kind = bytes(r);
+        let field = bytes(r);
+        if r.failed || node.end > layer.end || node.start > node.end || node.parent >= out.len ||
+           out.len >= 300000 || (node.parent < 0 && out.len > 0) {
+            out.clear();
+            return false;
+        }
+        node.kind.append(kind[..min(kind.len,node.kind.cap)]);
+        node.field.append(field[..min(field.len,node.field.cap)]);
+        out.push(node);
+    }
+    out.len > 0
+}
+
+// Replace an opaque content leaf (e.g. HTML raw_text) with its embedded
+// syntax tree. The outer parent and field stay intact. Retain the host's
+// structural nodes for overlapping injections such as a template literal.
+fn merge_tree(layer: Layer, host: Node[>..]&, child: const Node[:]) {
+    var at = -1;
+    for &node,i in host {
+        if node.start > layer.start { break; }
+        if node.start == layer.start && node.end == layer.end &&
+           (i+1 == host.len || host[i+1].parent != i) { at = i; break; }
+    }
+    if at < 0 || child.len == 0 || host.len + child.len > 300000 { return; }
+    let old = host[at];
+    let len = host.len;
+    for _ in 1..child.len { host.push(old); }
+    for n in len-at-1 {
+        let i = len - 1 - n;
+        var item = host[i];
+        if item.parent > at { item.parent += child.len-1; }
+        host[i+child.len-1] = item;
+    }
+    for c,i in child {
+        host[at+i] = c;
+        if i == 0 { host[at].parent = old.parent; host[at].field = old.field; }
+        else { host[at+i].parent += at; }
+    }
+}
+
+fn nodes(text: const u8[:]) -> const Node[:] {
+    tree_nodes.clear();
+    var stack: Layer[>..] = [];
+    var spans: Span[>..] = [];
+    if layers(active,text,0,text.len,-1,stack,spans) && layer_nodes(stack[0],spans,text,tree_nodes) {
+        var child: Node[>..] = [];
+        for i in 1..stack.len {
+            child.clear();
+            if layer_nodes(stack[i],spans,text,child) { merge_tree(stack[i],tree_nodes,child); }
+        }
+    }
+    tree_nodes[..]
+}
+
+fn captures(text: const u8[:], kind: const u8[:]) -> const Capture[:] {
+    query_captures.clear();
+    let _ = query(active,text,kind,0,text.len,query_captures);
+    query_captures[..]
+}
+
+fn objects(text: const u8[:]) -> const Capture[:] {
+    query_captures.clear();
+    var stack: Layer[>..] = [];
+    var spans: Span[>..] = [];
+    if layers(active,text,0,text.len,-1,stack,spans) {
+        for layer in stack {
+            let at = query_captures.len;
+            let base = if at > 0 { query_captures[at-1].group + 1 } else { 0 };
+            if layer_query(layer,spans,text,"textobjects",0,text.len,-1,query_captures) {
+                for j in at..query_captures.len { query_captures[j].group += base; }
+            }
+        }
+    }
+    query_captures[..]
+}

@@ -1,0 +1,245 @@
+/*
+ * Native Tree-sitter ABI for the wtime host, which cannot dlopen. This
+ * child owns a single TSLanguage, TSParser, incremental tree and query
+ * handles. No native address crosses the boundary. All editor policy,
+ * query interpretation, predicates and styling live in Goose.
+ *
+ * Wire format: little-endian uint32_t's (Linux x64 / arm64) and byte
+ * strings prefixed by a uint32_t length. A request sends the query slot,
+ * byte range, source length, query length, included range count, then
+ * source bytes, range pairs and query bytes.
+ * UINT32_MAX reuses the previous tree, zero query bytes reuse its slot.
+ * Responses contain status, byte count and node or query records.
+ */
+#include <tree_sitter/api.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { MAX_BYTES = 32 * 1024 * 1024, SLOTS = 16 };
+static char *buffer;
+static uint32_t size, capacity;
+static bool full;
+
+static void put(const void *src, uint32_t len) {
+    if (full || len > MAX_BYTES - size) { full = true; return; }
+    if (!len) return;
+    if (size + len > capacity) {
+        capacity = (size + len) * 2;
+        if (capacity > MAX_BYTES) capacity = MAX_BYTES;
+        buffer = realloc(buffer, capacity);
+        if (!buffer) exit(3);
+    }
+    memcpy(buffer + size, src, len);
+    size += len;
+}
+static void number(uint32_t n) { put(&n, 4); }
+static void string(const char *s, uint32_t n) { number(n); put(s, n); }
+static void name(const char *s) { string(s, s ? strlen(s) : 0); }
+
+static void nodes(TSNode root) {
+    TSTreeCursor cursor = ts_tree_cursor_new(root);
+    uint32_t *parents = NULL;
+    uint32_t depth = 0, cap = 0, index = 0;
+    for (;;) {
+        TSNode node = ts_tree_cursor_current_node(&cursor);
+        number(ts_node_start_byte(node));
+        number(ts_node_end_byte(node));
+        number(depth ? parents[depth - 1] : 0); /* One-based, zero at the root. */
+        number(ts_node_is_named(node));
+        name(ts_node_type(node));
+        name(ts_tree_cursor_current_field_name(&cursor));
+        if (full) break;
+        ++index;
+        if (ts_tree_cursor_goto_first_child(&cursor)) {
+            if (depth == cap) {
+                cap = (cap + 16) * 2;
+                parents = realloc(parents, cap * sizeof(*parents));
+                if (!parents) exit(3);
+            }
+            parents[depth++] = index;
+            continue;
+        }
+        while (!ts_tree_cursor_goto_next_sibling(&cursor)) {
+            if (!ts_tree_cursor_goto_parent(&cursor)) goto done;
+            --depth;
+        }
+    }
+done:
+    free(parents);
+    ts_tree_cursor_delete(&cursor);
+}
+
+static void metadata(const TSQuery *query) {
+    const uint32_t names = ts_query_capture_count(query);
+    number(names);
+    for (uint32_t i = 0; i < names; ++i) {
+        uint32_t len;
+        const char *s = ts_query_capture_name_for_id(query, i, &len);
+        string(s, len);
+    }
+    const uint32_t patterns = ts_query_pattern_count(query);
+    number(patterns);
+    for (uint32_t i = 0; i < patterns; ++i) {
+        uint32_t count;
+        const TSQueryPredicateStep *steps = ts_query_predicates_for_pattern(query, i, &count);
+        number(count);
+        for (uint32_t j = 0; j < count; ++j) {
+            number(steps[j].type);
+            if (steps[j].type == TSQueryPredicateStepTypeString) {
+                uint32_t len;
+                const char *str = ts_query_string_value_for_id(query, steps[j].value_id, &len);
+                string(str, len);
+            } else if (steps[j].type == TSQueryPredicateStepTypeCapture) number(steps[j].value_id);
+        }
+    }
+}
+
+static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, bool injection) {
+    metadata(query);
+    TSQueryCursor *cursor = ts_query_cursor_new();
+    ts_query_cursor_set_byte_range(cursor, first, past);
+    ts_query_cursor_exec(cursor, query, root);
+    TSQueryMatch match;
+    while (!full && ts_query_cursor_next_match(cursor, &match)) {
+        number(match.pattern_index);
+        number(match.capture_count);
+        for (uint16_t i = 0; i < match.capture_count; ++i) {
+            TSNode node = match.captures[i].node;
+            number(match.captures[i].index);
+            number(ts_node_start_byte(node));
+            number(ts_node_end_byte(node));
+            number(ts_node_start_point(node).row);
+            number(ts_node_end_point(node).row);
+            name(ts_node_type(node));
+            if (injection) {
+                uint32_t children = ts_node_child_count(node);
+                number(children);
+                if (children) {
+                    TSTreeCursor child = ts_tree_cursor_new(node);
+                    ts_tree_cursor_goto_first_child(&child);
+                    do {
+                        TSNode item = ts_tree_cursor_current_node(&child);
+                        number(ts_node_start_byte(item));
+                        number(ts_node_end_byte(item));
+                        number(ts_node_is_named(item));
+                    } while (!full && ts_tree_cursor_goto_next_sibling(&child));
+                    ts_tree_cursor_delete(&child);
+                }
+            }
+        }
+    }
+    ts_query_cursor_delete(cursor);
+}
+
+static TSPoint point(TSPoint p, const char *text, uint32_t from, uint32_t to) {
+    for (uint32_t i = from; i < to; ++i) {
+        if (text[i] == '\n') { ++p.row; p.column = 0; } else ++p.column;
+    }
+    return p;
+}
+
+static void include_ranges(TSParser *parser, const char *text, uint32_t len, uint32_t n) {
+    if (n > MAX_BYTES / sizeof(TSRange)) exit(4);
+    TSRange *ranges = n ? calloc(n, sizeof(*ranges)) : NULL;
+    if (n && !ranges) exit(3);
+    TSPoint p = {0};
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t pair[2];
+        if (fread(pair, sizeof(pair), 1, stdin) != 1 ||
+            pair[0] < at || pair[1] < pair[0] || pair[1] > len) exit(4);
+        p = point(p, text, at, pair[0]);
+        ranges[i].start_point = p;
+        p = point(p, text, pair[0], pair[1]);
+        ranges[i].end_point = p;
+        ranges[i].start_byte = pair[0];
+        ranges[i].end_byte = at = pair[1];
+    }
+    if (!ts_parser_set_included_ranges(parser, ranges, n)) exit(4);
+    free(ranges);
+}
+
+static TSTree *parse(TSParser *parser, TSTree *old, const char *before, uint32_t old_len,
+                     const char *text, uint32_t len) {
+    if (old) {
+        uint32_t a = 0, b = old_len, c = len;
+        while (a < b && a < c && before[a] == text[a]) ++a;
+        if (a == b && a == c) return old;
+        while (b > a && c > a && before[b-1] == text[c-1]) { --b; --c; }
+        TSPoint start = point((TSPoint){0}, text, 0, a);
+        TSInputEdit edit = {a, b, c, start, point(start, before, a, b), point(start, text, a, c)};
+        ts_tree_edit(old, &edit);
+    }
+    TSTree *tree = ts_parser_parse_string(parser, old, text, len);
+    if (old) ts_tree_delete(old);
+    return tree;
+}
+
+static char *read_bytes(uint32_t n) {
+    if (n > MAX_BYTES) exit(4);
+    char *bytes = malloc(n + 1);
+    if (!bytes || fread(bytes, 1, n, stdin) != n) exit(4);
+    bytes[n] = 0;
+    return bytes;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3 || argv[1][0] != '/') return 1;
+    void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 1;
+    const TSLanguage *(*language)(void) = dlsym(lib, argv[2]);
+    TSParser *parser = ts_parser_new();
+    if (!language || !ts_parser_set_language(parser, language())) return 1;
+
+    TSQuery *queries[SLOTS] = {0};
+    TSTree *tree = NULL;
+    char *text = NULL;
+    uint32_t len = 0, msg[6];
+    bool layered = false;
+    while (fread(msg, sizeof(msg), 1, stdin) == 1) {
+        uint32_t slot = msg[0], status = 0;
+        if (slot >= SLOTS) return 2;
+        size = 0;
+        full = false;
+        if (msg[3] != UINT32_MAX) {
+            char *current = read_bytes(msg[3]);
+            if (layered || msg[5]) {
+                if (tree) ts_tree_delete(tree);
+                tree = NULL;
+                include_ranges(parser, current, msg[3], msg[5]);
+                layered = msg[5] != 0;
+            }
+            tree = parse(parser, tree, text, len, current, msg[3]);
+            free(text);
+            text = current;
+            len = msg[3];
+        }
+        if (msg[4]) {
+            uint32_t offset;
+            TSQueryError error;
+            char *src = read_bytes(msg[4]);
+            if (queries[slot]) ts_query_delete(queries[slot]);
+            queries[slot] = ts_query_new(language(), src, msg[4], &offset, &error);
+            free(src);
+            if (!queries[slot]) { status = 2; number(error); number(offset); }
+        }
+        if (!tree) status = 1;
+        if (!status) {
+            if (!slot) nodes(ts_tree_root_node(tree));
+            else if (!queries[slot]) status = 2;
+            else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot == 4);
+        }
+        if (full) { status = 3; size = 0; }
+        if (fwrite(&status, 4, 1, stdout) != 1 || fwrite(&size, 4, 1, stdout) != 1 ||
+            (size && fwrite(buffer, 1, size, stdout) != size) || fflush(stdout)) break;
+    }
+    for (int i = 0; i < SLOTS; ++i) if (queries[i]) ts_query_delete(queries[i]);
+    if (tree) ts_tree_delete(tree);
+    ts_parser_delete(parser);
+    dlclose(lib);
+    free(text);
+    free(buffer);
+    return 0;
+}

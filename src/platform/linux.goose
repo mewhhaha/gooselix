@@ -1,0 +1,50 @@
+// Imports provided by the second Wasm module in host/. All return values
+// below zero are Linux errors. Slice lengths are in elements.
+namespace unix;
+
+extern fn hx_close(fd: i64) -> i64;
+extern fn hx_read(data: u8[:], fd: i64) -> i64;
+extern fn hx_write(data: const u8[:], fd: i64) -> i64;
+extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;
+extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
+extern fn hx_tty_open() -> i64;
+extern fn hx_signals(on: i64) -> i64;
+extern fn hx_suspend() -> i64;
+extern fn hx_pid() -> i64;
+extern fn hx_getcwd(data: u8[:]) -> i64;
+extern fn hx_chdir(path: const u8[:]) -> i64;
+extern fn hx_stat(path: const u8[:], data: u8[:], flags: i64) -> i64;
+extern fn hx_readlink(path: const u8[:], data: u8[:]) -> i64;
+extern fn hx_access(path: const u8[:], mode: i64) -> i64;
+extern fn hx_open(path: const u8[:], flags: i64, mode: i64) -> i64;
+extern fn hx_lock(fd: i64, flags: i64) -> i64;
+extern fn hx_fchmod(fd: i64, mode: i64) -> i64;
+extern fn hx_ftruncate(fd: i64, len: i64) -> i64;
+extern fn hx_fsync(fd: i64) -> i64;
+extern fn hx_spawn(command: const u8[:], dir: const u8[:], fds: i32[:]) -> i64;
+extern fn hx_send(data: const u8[:], fd: i64) -> i64;
+extern fn hx_receive(data: u8[:], fd: i64) -> i64;
+extern fn hx_eof(fd: i64) -> i64;
+extern fn hx_wait(pid: i64, blocking: i64) -> i64;
+extern fn hx_stop(pid: i64, force: i64) -> i64;
+
+fn write_all(fd: i64, data: const u8[:]) -> bool {
+    var pos = 0;
+    while pos < data.len {
+        let n = hx_write(data[pos..],fd);
+        if n <= 0 { return false; }
+        pos += n;
+    }
+    return true;
+}
+
+fn cwd(out: u8[>..]&) -> bool {
+    var buf: u8[4096] = [0;4096];
+    let n = hx_getcwd(buf[..]);
+    if n <= 0 { return false; }
+    out.append(buf[..n-1]);
+    return true;
+}
+
+extern fn hx_tcp(address: i64, port: i64) -> i64;
+extern fn hx_free_port() -> i64;

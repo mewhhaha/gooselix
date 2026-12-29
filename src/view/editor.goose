@@ -1,0 +1,358 @@
+// helix-view/src/editor.rs. A session owns all editor state, including
+// the shared undo arena and registers. A view identifies its own selection
+// independently of the document it is currently displaying.
+namespace editor;
+import os;
+import core.selection;
+import core.graphemes;
+import core.position;
+import core.line_ending;
+import core.history;
+import core.transaction;
+import core.syntax;
+import core.syntax.config;
+import core.auto_pairs;
+import term.settings;
+import view.document;
+import view.graphics;
+import view.register;
+import view.tree;
+import stdx.path;
+import platform.linux;
+
+struct Choice {
+    doc: i64 = -1,
+    jump: i64 = -1,
+    a: i64 = 0,
+    b: i64 = 0,
+    row: i64 = -1,
+    start: i64 = -1,
+    end: i64 = -1,
+}
+
+struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
+
+struct Jump { view: i64, doc: i64, selection: hx::State }
+
+root struct Editor {
+    config: Config&,
+    history: hx::History&,
+    registers: reg::Registers&,
+    docs: Document[>..] = [],
+    tree: tui::Tree = tui::Tree {},
+    views: ViewState[>..] = [],
+    doc: i64 = -1,
+    saved_doc: i64 = -1,
+    text: u8[>..] = [],
+    ranges: hx::Range[>..] = [],
+    primary: i64 = 0,
+    mode: Mode = Mode.Normal,
+    restore_cursor: bool = false,
+    revision: i64 = 0,
+    serial: i64 = 0,
+    cwd: u8[>..] = [],
+    root: u8[>..] = [],
+    dirs: u8[>..] = [],
+    pairs: hx::Pair[>..] = [],
+    jumps: Jump[>..] = [],
+    jump_pos: i64 = 0,
+    status: u8[>..] = [],
+    error: bool = false,
+    quit: bool = false,
+    exit_code: i32 = 0,
+    strict: bool = false,
+    local_trust: bool = false,
+    server_trust: bool = true,
+    ask_trust: bool = false,
+    trust_stale: bool = false,
+    config_changed: bool = false,
+    synced_doc: i64 = -1,
+    synced_revision: i64 = -1,
+    request_count: i64 = 0,
+    request_reg: i64 = -1,
+    completion_due: i64 = -1,
+    service_active: bool = false,
+    headless: bool = false,
+    suspended: bool = false,
+    redraw: bool = true,
+    follow: bool = true,
+    count: i64 = 0,
+    register: i64 = -1,
+    pending: u8[>..] = [],
+    pending_ch: i64 = -1,
+    prefix: u8[>..] = [],
+    sticky: u8[>..] = [],
+    last_motion: u8[>..] = [],
+    last_char: i64 = -1,
+    last_count: i64 = 1,
+    last_insert: u8[>..] = [],
+    insert_count: i64 = 1,
+    recording: i64 = -1,
+    macro_keys: u8[>..] = [],
+    record_start: i64 = 0,
+    replaying: Replay[>..] = [],
+    queued: u8[>..] = [],
+    prompt: u8[>..] = [],
+    prompt_pos: i64 = 0,
+    prompt_kind: u8[>..] = [],
+    prompt_label: u8[>..] = [],
+    prompt_ranges: hx::Range[>..] = [],
+    prompt_primary: i64 = 0,
+    prompt_history: i64 = -1,
+    prompt_register: bool = false,
+    prompt_saved: u8[>..] = [],
+    prompt_options: u8[>..] = [],
+    prompt_complete: i64 = -1,
+    prompt_base: i64 = 0,
+    search_reverse: bool = false,
+    picker: u8[>..] = [],
+    picker_root: u8[>..] = [],
+    picker_pos: i64 = 0,
+    picker_count: i64 = 0,
+    picker_reg: i64 = -1,
+    picker_total: i64 = 0,
+    picker_preview: bool = true,
+    preview: u8[>..] = [],
+    preview_line: i64 = -1,
+    preview_name: u8[>..] = [],
+    preview_index: i64 = -1,
+    choice_data: u8[>..] = [],
+    targets: Choice[>..] = [],
+    picker_split: i64 = 0,
+    title: u8[>..] = [],
+    choices: u8[>..] = [],
+    filtered: u8[>..] = [],
+    candidates: i64[>..] = [],
+    choice: i64 = 0,
+    query: u8[>..] = [],
+    popup: u8[>..] = [],
+    popup_offset: i64 = 0,
+    request: u8[>..] = [],
+    request_arg: u8[>..] = [],
+    last_picker: u8[>..] = [],
+    last_choices: u8[>..] = [],
+    completion: bool = false,
+    completion_start: i64 = 0,
+    completion_items: u8[>..] = [],
+    completion_selected: i64 = -1,
+    drag_anchor: i64 = -1,
+    labels: hx::Range[>..] = [],
+    alphabet: i64[>..] = [],
+    label_first: i64 = -1,
+    label_extend: bool = false,
+    syntax_stack: hx::State[>..] = [],
+}
+
+fn init(e: Editor&) {
+    let _ = unix::cwd(e.cwd);
+    path::workspace(e.cwd,e.root);
+    tui::resize(e.tree,tui::screen(120,40));
+}
+
+fn clear_status(e: Editor&) { e.status.clear(); e.error = false; }
+
+fn message(e: Editor&, msg: const u8[:]) {
+    clear_status(e);
+    e.status.append(msg);
+}
+
+fn fail(e: Editor&, msg: const u8[:]) {
+    message(e,msg);
+    e.error = true;
+    if e.strict { e.exit_code = 1; }
+}
+
+fn normalize(e: Editor&) { hx::ensure_invariants(e.text,e.ranges,e.primary); }
+
+fn select(e: Editor&, r: hx::Range) {
+    e.ranges.clear();
+    e.ranges.push(r);
+    e.primary = 0;
+    normalize(e);
+}
+
+fn cursor(e: const Editor&) -> i64 { hx::cursor(e.text,e.ranges[e.primary]) }
+fn count(e: const Editor&) -> i64 { max(1,e.count) }
+fn selected_register(e: const Editor&, fallback: i64) -> i64 {
+    if e.register >= 0 { e.register } else { fallback }
+}
+fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
+
+fn read_register(e: const Editor&, name: i64, out: reg::Values&) {
+    reg::read(e.registers,name,e.text,e.ranges,path::relative(e.docs[e.doc].path,e.cwd),out);
+}
+
+fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
+    if reg::write(e.registers,name,values) { return true; }
+    if name == '+' || name == '*' { fail(e,"No working clipboard provider"); }
+    else { fail(e,"Register does not support writing"); }
+    return false;
+}
+
+fn refresh_pairs(e: Editor&) {
+    e.pairs.clear();
+    if !e.config.auto_pairs { return; }
+    let id = e.docs[e.doc].language;
+    if id >= 0 && syntax::LANGUAGES[id].pairs != "default" {
+        load_pairs(syntax::LANGUAGES[id].pairs,e.pairs);
+    } else { load_pairs(e.config.pairs,e.pairs); }
+}
+
+fn checkpoint(e: Editor&) {
+    if e.doc >= 0 { hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary); }
+}
+
+fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
+    let id = e.docs.len;
+    let doc .= e.docs.push(Document {});
+    if name.len <= doc.path.cap { doc.path.append(name); }
+    doc.branch = hx::new_history(e.history);
+    e.revision += 1;
+    doc.revision = e.revision;
+    detect(doc,text);
+    if text.len == 0 { doc.crlf = e.config.default_crlf; }
+    store_text(doc,text);
+    return id;
+}
+
+fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {
+    for s,i in e.views {
+        if s.view == view && s.doc == doc { return i; }
+    }
+    return -1;
+}
+
+fn save_view(e: Editor&) {
+    if e.doc < 0 || e.tree.count == 0 { return; }
+    checkpoint(e);
+    let view = e.tree.focus;
+    var index = state_index(e,view,e.doc);
+    if index < 0 {
+        index = e.views.len;
+        e.views.push(ViewState { view:view, doc:e.doc, .. });
+    }
+    store_selection(e.views[index],e.ranges,e.primary);
+    e.views[index].vp = e.tree.nodes[view].vp;
+}
+
+fn activate(e: Editor&, view: i64, doc: i64) {
+    let old = e.doc;
+    let old_view = e.tree.focus;
+    if old != doc {
+        if old >= 0 && e.docs[old].active { store_text(e.docs[old],e.text); }
+        e.text.clear();
+        e.text.append(stored_text(e.docs[doc]));
+        release_text(e.docs[doc]);
+    }
+    e.tree.focus = view;
+    e.tree.nodes[view].doc = doc;
+    e.doc = doc;
+    e.serial += 1;
+    e.docs[doc].last_access = e.serial;
+    var index = state_index(e,view,doc);
+    if index < 0 && old == doc { index = state_index(e,old_view,doc); }
+    if index < 0 {
+        for s,i in e.views { if s.doc == doc && s.view > 0 { index = i; break; } }
+    }
+    if index >= 0 {
+        let s = e.views[index];
+        e.tree.nodes[view].vp = s.vp;
+        e.ranges.clear();
+        e.ranges.append(stored_ranges(s));
+        e.primary = s.primary;
+        normalize(e);
+    } else {
+        e.tree.nodes[view].vp = tui::Viewport {};
+        select(e,hx::point(0));
+    }
+    e.syntax_stack.clear();
+    e.mode = Mode.Normal;
+    e.restore_cursor = false;
+    e.follow = true;
+    refresh_pairs(e);
+}
+
+fn switch(e: Editor&, doc: i64, split: i64 = 0) {
+    if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
+    save_view(e);
+    var view = e.tree.focus;
+    if split != 0 || view == 0 { view = tui::split(e.tree,doc,split == 1); }
+    activate(e,view,doc);
+}
+
+fn focus(e: Editor&, view: i64) {
+    if view == e.tree.focus || !tui::is_view(e.tree,view) { return; }
+    save_view(e);
+    activate(e,view,e.tree.nodes[view].doc);
+}
+
+fn release(e: Editor&) {
+    for &d in e.docs { release_text(d); }
+    for &s in e.views { release_state(s); }
+    reg::clear(e.registers,-1);
+}
+
+fn changed(e: Editor&) {
+    e.revision += 1;
+    e.serial += 1;
+    e.docs[e.doc].revision = e.revision;
+    e.docs[e.doc].last_edit = e.serial;
+    e.syntax_stack.clear();
+    e.follow = true;
+}
+
+// Update secondary views and jump selections with the same endpoint
+// affinities as the focused selection.
+fn map_views(e: Editor&, t: const hx::Transaction&) {
+    for &s in e.views {
+        if s.doc != e.doc || s.view <= 0 || s.view == e.tree.focus { continue; }
+        hx::map_ranges(e.text,t,stored_ranges(s));
+    }
+    for j in e.jumps {
+        if j.doc != e.doc { continue; }
+        let state = j.selection;
+        hx::map_ranges(e.text,t,e.history.ranges[state.start..state.start+state.count]);
+    }
+}
+
+fn apply(e: Editor&, t: hx::Transaction&) -> bool {
+    if !hx::prepare(t,e.text.len) {
+        fail(e,"Overlapping or invalid edits");
+        return false;
+    }
+    if t.edits.len > 0 {
+        hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
+        map_views(e,t);
+        changed(e);
+    }
+    hx::apply_changes(e.text,e.ranges,e.primary,t);
+    return true;
+}
+
+fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false) {
+    if !hx::travel(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
+        message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
+        return;
+    }
+    changed(e);
+}
+
+fn push_jump(e: Editor&) {
+    checkpoint(e);
+    if e.jump_pos < e.jumps.len { e.jumps.pop_n(e.jumps.len-e.jump_pos); }
+    let pos = hx::snapshot(e.history,e.ranges,e.primary);
+    e.jumps.push(Jump { view:e.tree.focus, doc:e.doc, selection:pos });
+    e.jump_pos = e.jumps.len;
+}
+
+fn jump(e: Editor&, delta: i64) {
+    if e.jumps.len == 0 { return; }
+    if e.jump_pos == e.jumps.len && delta < 0 { push_jump(e); e.jump_pos -= 1; }
+    let target = clamp(e.jump_pos+delta,0,e.jumps.len-1);
+    let j = e.jumps[target];
+    if !e.docs[j.doc].active { return; }
+    if j.doc != e.doc { switch(e,j.doc); }
+    hx::restore(e.history,j.selection,e.ranges,e.primary);
+    normalize(e);
+    e.jump_pos = target;
+}

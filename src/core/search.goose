@@ -1,0 +1,370 @@
+// Port of helix-core/src/search.rs and the find/till and regex motions
+// from helix-term/src/commands.rs. Byte gaps are the unit throughout.
+namespace hx;
+
+import std;
+import core.chars;
+import core.graphemes;
+import core.line_ending;
+import core.movement;
+import core.selection;
+import core.search.compiler;
+import core.search.matcher;
+import core.search.program;
+
+// Forward searches include the character at pos. Backward searches
+// start with the one immediately before pos.
+fn find_nth_char(text: const u8[:], ch: i64, pos: i64, delta: i64) -> i64 {
+    if pos < 0 || pos > text.len || ch < 0 { return -1; }
+    var n = delta;
+    var p = pos;
+    while n > 0 && p < text.len {
+        let c, next = decode_char(text, p);
+        if c == ch {
+            n -= 1;
+            if n == 0 { return p; }
+        }
+        p = next;
+    }
+    while n < 0 && p > 0 {
+        p = prev_char(text, p);
+        if char_at(text, p) == ch {
+            n += 1;
+            if n == 0 { return p; }
+        }
+    }
+    return -1;
+}
+
+fn find_line_ending(text: const u8[:], pos: i64, delta: i64, inclusive: bool) -> i64 {
+    if delta > 0 {
+        var p = line_end(text, pos);
+        var n = delta - 1;
+        if p == pos || (!inclusive && p == next_grapheme(text, pos)) { n += 1; }
+        while n > 0 && p < text.len {
+            p = line_end(text, next_grapheme(text, p));
+            n -= 1;
+        }
+        if p >= text.len { return -1; }
+        if inclusive { return p; }
+        return prev_grapheme(text, p);
+    }
+    var p = line_start(text, pos);
+    var n = delta;
+    if !inclusive && p < pos { n += 1; }
+    while n < 0 && p > 0 {
+        n += 1;
+        if n == 0 && inclusive { return prev_grapheme(text, p); }
+        p = line_start(text, p - 1);
+    }
+    if n < 0 || p == 0 { return -1; }
+    return p;
+}
+
+fn find_char(text: const u8[:], r: Range, ch: i64, delta: i64, inclusive: bool, extend: bool) -> Range {
+    if delta == 0 { return r; }
+    let pos = cursor(text, r);
+    var dest = -1;
+    if ch == '\n' || ch == '\r' {
+        dest = find_line_ending(text, pos, delta, inclusive);
+    } else {
+        var start = if delta > 0 { next_grapheme(text, pos) } else { pos };
+        // t and T must skip a target adjacent to the cursor, otherwise
+        // repeating the command would remain at the same position.
+        if !inclusive {
+            start = if delta > 0 { next_char(text, start) } else { prev_char(text, start) };
+        }
+        dest = find_nth_char(text, ch, start, delta);
+        if !inclusive && dest >= 0 {
+            dest = if delta > 0 { prev_char(text, dest) } else { next_char(text, dest) };
+        }
+    }
+    if dest < 0 { return r; }
+    return put_cursor(text, if extend { r } else { point(pos) }, floor_grapheme(text, dest), true);
+}
+
+const MAX_REVERSE_MATCHES = 4096;
+
+// Reuse a forward scan when stepping backwards repeatedly through the
+// same document and pattern. A ring bounds the number of retained hits.
+root struct ReverseSearchCache {
+    end: i64 = -1,
+    size: i64 = 0,
+    first: i64 = 0,
+    capacity: i64 = 4096,
+    hits: hxre::Hit[>..] = [],
+}
+
+fn clear_reverse(cache: ReverseSearchCache&) {
+    cache.end = -1;
+    cache.size = 0;
+    cache.first = 0;
+}
+
+fn reverse_hit(cache: const ReverseSearchCache&, index: i64) -> hxre::Hit {
+    if index < 0 || index >= cache.size { return hxre::Hit {}; }
+    return cache.hits[(cache.first + index) % cache.capacity];
+}
+
+fn cache_hit(cache: ReverseSearchCache&, hit: hxre::Hit) {
+    if cache.size == cache.capacity {
+        cache.hits[cache.first] = hit;
+        cache.first = (cache.first + 1) % cache.capacity;
+        return;
+    }
+    let slot = (cache.first + cache.size) % cache.capacity;
+    if slot == cache.hits.len { cache.hits.push(hit); }
+    else { cache.hits[slot] = hit; }
+    cache.size += 1;
+}
+
+// A smaller end can truncate a greedy match or create an empty one.
+// Replay the latest match ending before that boundary, falling back
+// to the beginning if the seed cannot be reproduced.
+fn reverse_find(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::Machine&,
+                text: const u8[:], end: i64) -> hxre::Hit {
+    if cache.end == end { return reverse_hit(cache,cache.size-1); }
+    cache.capacity = clamp(cache.capacity, 2, MAX_REVERSE_MATCHES);
+    var seed = hxre::Hit {};
+    if end < cache.end {
+        while cache.size > 0 {
+            let item = reverse_hit(cache,cache.size-1);
+            cache.size -= 1;
+            if item.end <= end { seed = item; break; }
+        }
+    }
+    var it = hxre::Iter {};
+    if seed.start >= 0 {
+        it.at = seed.start;
+        let first = hxre::next_match(p,m,text,it,end,false);
+        if first.start == seed.start && first.end == seed.end { cache_hit(cache,first); }
+        else { clear_reverse(cache); it = hxre::Iter {}; }
+    } else { clear_reverse(cache); }
+    while it.at <= end {
+        let hit = hxre::next_match(p,m,text,it,end,false);
+        if hit.start < 0 { break; }
+        cache_hit(cache,hit);
+    }
+    cache.end = end;
+    return reverse_hit(cache,cache.size-1);
+}
+
+fn last_match(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
+              start: i64, end: i64) -> hxre::Hit {
+    var it = hxre::Iter { at: start, .. };
+    var last = hxre::Hit {};
+    while it.at <= end {
+        let hit = hxre::next_match(p,m,text,it,end,false);
+        if hit.start < 0 { break; }
+        last = hit;
+    }
+    return last;
+}
+
+fn compile_search(p: hxre::Program&, text: const u8[:], pattern: const u8[:],
+                  smart_case: bool, err: u8[>..]&) -> bool {
+    return hxre::compile(p,pattern,smart_case,auto_detect_line_ending(text) == "\r\n",err);
+}
+
+fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+          delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&) -> bool {
+    var program = hxre::Program {};
+    var machine = hxre::Machine {};
+    var cache = ReverseSearchCache {};
+    if !compile_search(program,text,pattern,smart_case,err) || ranges.len == 0 { return false; }
+    let forward = delta > 0;
+    var n = delta;
+    var moved = false;
+    while n != 0 {
+        let r = ranges[primary];
+        let length = ranges.len;
+        let start = if forward { ceil_grapheme(text,hi(r)) } else { floor_grapheme(text,lo(r)) };
+        var hit = hxre::Hit {};
+        if forward { hit = hxre::find_match(program,machine,text,start,text.len,false); }
+        else { hit = reverse_find(cache,program,machine,text,start); }
+        if hit.start < 0 && wrap {
+            clear_reverse(cache);
+            if forward { hit = hxre::find_match(program,machine,text,0,text.len,false); }
+            else { hit = last_match(program,machine,text,start,text.len); }
+        }
+        if hit.end <= 0 { break; }
+        let next = with_direction(range(hit.start,hit.end),r.anchor <= r.head);
+        if extend {
+            primary = ranges.len;
+            ranges.push(next);
+        } else { ranges[primary] = next; }
+        normalize(ranges,primary);
+        ensure_invariants(text,ranges,primary);
+        moved = true;
+        if ranges.len == length && ranges[primary] == r { break; }
+        n += if forward { -1 } else { 1 };
+    }
+    return moved;
+}
+
+enum RegexAction { Select, Split, Keep, Remove }
+
+// Selections are matched using their document context. Anchors may match
+// an edge of the document or line, never an artificial slice boundary.
+fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+                    action: RegexAction, smart_case: bool, err: u8[>..]&) -> bool {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    if !compile_search(p,text,pattern,smart_case,err) { return false; }
+    var result: Range[>..] = [];
+    for r in ranges {
+        var start = lo(r);
+        let end = hi(r);
+        if action == RegexAction.Keep || action == RegexAction.Remove {
+            let hit = hxre::find_match(p,m,text,start,end,false);
+            if (hit.start >= 0) != (action == RegexAction.Remove) { result.push(r); }
+            continue;
+        }
+        if action == RegexAction.Split && start == end { result.push(r); continue; }
+        var it = hxre::Iter { at: start, .. };
+        while it.at <= end {
+            let hit = hxre::next_match(p,m,text,it,end,false);
+            if hit.start < 0 { break; }
+            if action == RegexAction.Split {
+                result.push(range(start,hit.start));
+                start = hit.end;
+            } else if hit.start != end || hit.end != end {
+                result.push(range(hit.start,hit.end));
+            }
+        }
+        if action == RegexAction.Split && start < end { result.push(range(start,end)); }
+    }
+    if result.len == 0 { return false; }
+    ranges.clear();
+    ranges.append(result);
+    primary = 0;
+    normalize(ranges,primary);
+    ensure_invariants(text,ranges,primary);
+    return true;
+}
+
+fn select_on_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+                     smart_case: bool, err: u8[>..]&) -> bool {
+    return regex_selections(text,ranges,primary,pattern,RegexAction.Select,smart_case,err);
+}
+
+fn split_on_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+                    smart_case: bool, err: u8[>..]&) -> bool {
+    return regex_selections(text,ranges,primary,pattern,RegexAction.Split,smart_case,err);
+}
+
+fn keep_or_remove_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+                          remove: bool, smart_case: bool, err: u8[>..]&) -> bool {
+    let action = if remove { RegexAction.Remove } else { RegexAction.Keep };
+    return regex_selections(text,ranges,primary,pattern,action,smart_case,err);
+}
+
+fn escape_pattern(text: const u8[:], out: u8[>..]&) {
+    for ch in text {
+        if contains("\\.+*?()|[]{}^$#&-~",ch) { out.push('\\'); }
+        out.push(ch);
+    }
+}
+
+fn search_selection_pattern(text: const u8[:], ranges: const Range[:],
+                            detect_boundaries: bool, out: u8[>..]&) {
+    var pieces: Range[>..] = [];
+    var pattern: u8[>..] = [];
+    for r in ranges {
+        pattern.clear();
+        let start = lo(r);
+        let end = hi(r);
+        if detect_boundaries && !char_is_word(char_before(text,start)) && char_is_word(char_at(text,start)) {
+            pattern.append("\\b");
+        }
+        escape_pattern(text[start..end],pattern);
+        if detect_boundaries && end < text.len && char_is_word(char_before(text,end)) && !char_is_word(char_at(text,end)) {
+            pattern.append("\\b");
+        }
+        var unique = true;
+        for previous in pieces {
+            if out[previous.anchor..previous.head] == pattern { unique = false; break; }
+        }
+        if !unique { continue; }
+        if pieces.len != 0 { out.push('|'); }
+        let offset = out.len;
+        out.append(pattern);
+        pieces.push(range(offset,out.len));
+    }
+}
+
+fn append_capture(p: const hxre::Program&, m: const hxre::Machine&, text: const u8[:],
+                  hit: hxre::Hit, name: const u8[:], out: u8[>..]&) {
+    var index = 0;
+    for c in name {
+        if c < '0' || c > '9' {
+            index = hxre::name_index(p,name);
+            break;
+        }
+        if index > p.groups.len { return; }
+        index = index * 10 + (c - '0');
+    }
+    if index == 0 { out.append(text[hit.start..hit.end]); }
+    else if index > 0 && index < p.groups.len {
+        let a = m.slots[2*index];
+        let b = m.slots[2*index+1];
+        if a >= 0 && b >= a { out.append(text[a..b]); }
+    }
+}
+
+fn append_replacement(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
+                      hit: hxre::Hit, replacement: const u8[:], out: u8[>..]&) {
+    if p.groups.len > 1 { hxre::capture_slots(m,hit.trail,p.groups.len); }
+    var i = 0;
+    while i < replacement.len {
+        let c = replacement[i];
+        i += 1;
+        if c == '\\' && i < replacement.len {
+            let next = replacement[i];
+            i += 1;
+            if next >= '0' && next <= '9' { append_capture(p,m,text,hit,replacement[i-1..i],out); }
+            else if next == 'n' { out.push('\n'); }
+            else if next == 'r' { out.push('\r'); }
+            else if next == 't' { out.push('\t'); }
+            else { out.push(next); }
+        } else if c == '$' && i < replacement.len {
+            if replacement[i] == '$' { out.push('$'); i += 1; continue; }
+            let braced = replacement[i] == '{';
+            if braced { i += 1; }
+            let start = i;
+            if braced {
+                while i < replacement.len && replacement[i] != '}' { i += 1; }
+            } else {
+                while i < replacement.len && (ascii::is_alnum(replacement[i]) || replacement[i] == '_') { i += 1; }
+            }
+            if i == start || (braced && i == replacement.len) {
+                out.push('$');
+                i = if braced { start - 1 } else { start };
+                continue;
+            }
+            append_capture(p,m,text,hit,replacement[start..i],out);
+            if braced { i += 1; }
+        } else { out.push(c); }
+    }
+}
+
+fn substitute(text: const u8[:], pattern: const u8[:], replacement: const u8[:],
+              global: bool, smart_case: bool, out: u8[>..]&, err: u8[>..]&) -> i64 {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    if !compile_search(p,text,pattern,smart_case,err) { return -1; }
+    var it = hxre::Iter {};
+    var copied = 0;
+    var count = 0;
+    while it.at <= text.len {
+        let hit = hxre::next_match(p,m,text,it,text.len,p.groups.len > 1);
+        if hit.start < 0 { break; }
+        out.append(text[copied..hit.start]);
+        append_replacement(p,m,text,hit,replacement,out);
+        copied = hit.end;
+        count += 1;
+        if !global { break; }
+    }
+    out.append(text[copied..]);
+    return count;
+}

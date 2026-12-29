@@ -1,0 +1,155 @@
+import os;
+import core.syntax.transport;
+import core.syntax.highlighter;
+import core.syntax.tree_sitter;
+import core.object;
+import core.selection;
+import term.ui.editor;
+
+fn scope_count(text: const u8[:], marks: const ts::Mark[:], scope: const u8[:],
+               word: const u8[:]) -> i64 {
+    var count = 0;
+    for &m in marks {
+        if m.name == scope && text[m.start..m.end] == word { count += 1; }
+    }
+    count
+}
+
+fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
+           function: const u8[:], name: const u8[:], param: const u8[:]) {
+    ts::activate(language);
+    let nodes = ts::nodes(text);
+    assert(nodes.len > 8 && nodes[0].kind == root && nodes[0].parent == -1);
+    var named = false;
+    var anonymous = false;
+    for &node,i in nodes {
+        assert(node.start >= 0 && node.end <= text.len && node.end >= node.start);
+        if i > 0 {
+            assert(node.parent >= 0 && node.parent < i);
+            assert(nodes[node.parent].start <= node.start && nodes[node.parent].end >= node.end);
+        }
+        if node.field == "name" && text[node.start..node.end] == name { named = true; }
+        if !node.named { anonymous = true; }
+        assert(node.kind != "raw_text");
+    }
+    assert(named && anonymous);
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights(language,text,0,text.len,-1,4,marks));
+    assert(scope_count(text,marks,"function",name) == 1);
+    assert(scope_count(text,marks,"variable.parameter",param) >= 2);
+    assert(scope_count(text,marks,"rainbow.0","(") >= 1);
+    var hits: hx::Range[>..] = [];
+    hx::object_captures(text,'f',1,hits);
+    assert(hits.len == 1 && text[hx::lo(hits[0])..hx::hi(hits[0])] == function);
+    for kind in ["highlights","textobjects","locals","injections","indents","rainbows","tags"] {
+        let cs = ts::captures(text,kind);
+        if ts::last_error.len > 0 { print(language,"/",kind," ",ts::last_error); }
+        assert(ts::last_error.len == 0);
+        var group = -1;
+        for &c in cs {
+            assert(c.start <= c.end && c.end <= text.len && c.group >= group);
+            group = c.group;
+        }
+    }
+}
+
+fn incremental() {
+    ts::activate("python");
+    let samples = [
+        "def test_a(a):\n    return a",
+        "def test_b(b):\n    return b",
+        "def test_猫(猫):\n    return 猫",
+        "\n\ndef helper(y):\n    return y + 1\n",
+        "def broken(\n",
+        "",
+    ];
+    for text,i in samples {
+        var seen = false;
+        for c in ts::objects(text) { if c.name == "test.around" { seen = true; } }
+        assert(seen == (i < 3));
+        var marks: ts::Mark[>..] = [];
+        assert(ts::highlights("python",text,0,text.len,i,0,marks));
+        if i == 2 { assert(scope_count(text,marks,"variable.parameter","猫") == 2); }
+        let count = marks.len;
+        marks.clear();
+        assert(ts::highlights("python",text,0,text.len,i,0,marks) && marks.len == count);
+    }
+    // A real multi-range parse, excluding a non-JavaScript interpolation.
+    let mixed = "let a = 1; *!@!#* let b = 2;";
+    var ranges: ts::Span[>..] = [
+        ts::Span { start: 0, end: 10, .. },
+        ts::Span { start: 18, end: mixed.len, .. },
+    ];
+    var filtered: ts::Capture[>..] = [];
+    assert(ts::query_ranges("javascript",mixed,"highlights",0,mixed.len,filtered,-1,ranges,0));
+    var identifiers = 0;
+    for c in filtered {
+        assert(c.end <= 10 || c.start >= 18);
+        if c.name == "variable" { identifiers += 1; }
+    }
+    assert(identifiers == 2);
+}
+
+fn rendering() {
+    var f = tui::Frame {};
+    var opts = tui::Options { revision: 55, .. };
+    opts.language.append("python");
+    var cache = tui::LineCache {};
+    let text = "def product(x):\n    return x * x\n";
+    for _ in 2 {
+        tui::begin_frame(f,50,5,"default");
+        tui::highlight_document(f,"example.py",text,0,text.len,cache,opts);
+        assert(f.native_cache.revision == opts.revision && f.native_cache.first == 0);
+        var function = false;
+        for span in f.syntax_spans {
+            if span.start == 4 && span.end == 11 {
+                assert(span.style == tui::get_style(f.theme,"function"));
+                function = true;
+            }
+        }
+        assert(function);
+    }
+    tui::begin_frame(f,50,5,"base16_default");
+    assert(f.native_cache.revision < 0);
+}
+
+fn additional_languages() {
+    for language in ["typescript","tsx","markdown","markdown.inline","css","json",
+                     "go","bash","toml","yaml","lua"] {
+        ts::activate(language);
+        let text = "a = 1";
+        assert(ts::nodes(text).len > 0);
+        for kind in ["highlights","textobjects","locals","injections","indents","rainbows","tags"] {
+            let _ = ts::captures(text,kind);
+            if ts::last_error.len > 0 { print(language,"/",kind," ",ts::last_error); }
+            assert(ts::last_error.len == 0);
+        }
+    }
+    let markdown = "# **Code**\n\n~~~python\ndef f(a):\n    return a\n~~~\n";
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("markdown",markdown,0,markdown.len,-1,0,marks));
+    assert(scope_count(markdown,marks,"function","f") == 1);
+}
+
+fn main() {
+    var source: u8[>..] = [];
+    assert(ts::read_query("javascript","highlights",source));
+    assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
+    assert(!ts::read_query("../rust","highlights",source));
+    ts::activate("unknown");
+    assert(ts::nodes("hello").len == 0);
+    if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
+    assert(ts::installed());
+    let rust = "fn sum(x: i32) -> i32 { x + 1 }";
+    let js = "function add(x, y) { return x + y; }";
+    let python = "def test_sum(a, b):\n    return a + b";
+    fixture("rust",rust,"source_file",rust,"sum","x");
+    fixture("javascript",js,"program",js,"add","x");
+    fixture("html","<script>function add(x, y) { return x + y; }</script>","document",js,"add","x");
+    fixture("python",python,"module",python,"test_sum","a");
+    incremental();
+    rendering();
+    if arg_count() > 2 { additional_languages(); }
+    ts::shutdown();
+    print("Tree-sitter integration tests passed");
+}

@@ -1,0 +1,202 @@
+// Wtime cannot dlopen native libraries. A bounded pool of children owns
+// the native parser handles. Each receives only text and query byte strings,
+// and returns serialized syntax data. No helper is needed for plain editing.
+namespace ts;
+import os;
+import core.syntax;
+import core.syntax.query;
+import platform.process;
+import platform.linux;
+import stdx.path;
+import loader.grammar;
+
+const MAX_PAYLOAD = 33554432;
+const MAX_PARSERS = 6;
+struct Span { start: i64, end: i64, named: bool = false }
+var no_ranges: Span[>..] = [];
+var children: Span[>..] = [];
+struct Parser {
+    language: u8[..64] = "",
+    handle: i64 = 0,
+    used: i64 = 0,
+    revision: i64 = -1,
+    loaded: i64 = 0,
+    unavailable: i64 = 0,
+}
+
+var parsers: Parser[>..] = [];
+var helper: u8[>..] = [];
+var checked: bool = false;
+var reply: u8[>..] = [];
+var last_error: u8[>..] = [];
+
+fn shutdown() {
+    for p in parsers { proc::close(p.handle); }
+    parsers.clear();
+    helper.clear();
+    checked = false;
+    reply.clear();
+}
+
+fn installed() -> bool {
+    if !checked {
+        checked = true;
+        if grammar::runtime(helper) {
+            format(helper,"/grammars/",grammar::EXECUTABLE);
+            if unix::hx_access(helper,1) != 0 { helper.clear(); }
+        } else { helper.clear(); }
+    }
+    helper.len > 0
+}
+
+fn resolve_grammar(language: const u8[:]) -> const u8[:] {
+    let id = syntax::language_id(language);
+    if id >= 0 && syntax::LANGUAGES[id].grammar.len > 0 { return syntax::LANGUAGES[id].grammar; }
+    language
+}
+
+fn start(language: const u8[:]) -> i64 {
+    let name = resolve_grammar(language);
+    if !grammar::identifier(name) { return -1; }
+    var args: u8[>..] = [];
+    format(args,path::parent(helper),"/",name,".so");
+    if !file_exists(args) {
+        args.clear();
+        if !grammar::configuration(args) { return -1; }
+        format(args,"/helix/runtime/grammars/",name,".so");
+        if !file_exists(args) { return -1; }
+    }
+    args.append("\0tree_sitter_");
+    for ch in name { args.push(if ch == '-' { '_' } else { ch }); }
+    return proc::spawn(helper,args,"");
+}
+
+fn parser_for(language: const u8[:]) -> i64 {
+    if !grammar::identifier(language) || !installed() { return -1; }
+    var live = 0;
+    var oldest = -1;
+    var id = -1;
+    for &p,i in parsers {
+        if p.language == language {
+            if p.handle < 0 { return -1; }
+            if p.handle > 0 { p.used = clock_ns(); return i; }
+            id = i;
+        }
+        if p.handle > 0 {
+            live += 1;
+            if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
+        }
+    }
+    let h = start(language);
+    if id < 0 { id = parsers.len; parsers.push(Parser {}); }
+    if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
+        proc::close(parsers[oldest].handle);
+        parsers[oldest].handle = 0;
+    }
+    parsers[id] = Parser { handle: h, used: clock_ns(), .. };
+    parsers[id].language.append(language);
+    return if h > 0 { id } else { -1 };
+}
+
+fn put_u32(data: u8[>..]&, value: i64) {
+    for i in 4 { data.push(((value >> (i*8)) & 255) as u8); }
+}
+
+struct Read {
+    at: i64 = 8,
+    failed: bool = false,
+}
+
+fn number(r: Read&) -> i64 {
+    if r.at + 4 > reply.len { r.failed = true; return 0; }
+    let n = path::number(reply,r.at,4);
+    r.at += 4;
+    n
+}
+
+fn bytes(r: Read&) -> const u8[:] {
+    let n = number(r);
+    if r.at + n > reply.len { r.failed = true; return ""; }
+    r.at += n;
+    reply[r.at-n..r.at]
+}
+
+fn receive(handle: i64) -> bool {
+    reply.clear();
+    let deadline = clock_ns() + 2000000000;
+    var size = -1;
+    while clock_ns() < deadline {
+        let n = proc::receive(handle,reply);
+        if n < 0 { return false; }
+        if size < 0 && reply.len >= 8 {
+            size = 8 + path::number(reply,4,4);
+            if size > MAX_PAYLOAD + 8 { return false; }
+        }
+        if size >= 0 && reply.len >= size { return size == reply.len; }
+        if n == 0 { let _ = unix::hx_poll(proc::children[handle-1].io,-1,1,25); }
+    }
+    false
+}
+
+fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
+           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64) -> bool {
+    last_error.clear();
+    let id = slot(kind);
+    if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
+    let index = parser_for(language);
+    if index < 0 { return false; }
+    let p .= parsers[index];
+    let flag = 1 << id;
+    if (p.unavailable & flag) != 0 { return false; }
+    var query: u8[>..] = [];
+    if id != 0 && (p.loaded & flag) == 0 {
+        if !read_query(language,kind,query) {
+            p.unavailable |= flag;
+            return false;
+        }
+    }
+    let reuse = revision >= 0 && p.revision == revision && ranges.len == 0;
+    var header: u8[>..] = [];
+    put_u32(header,id);
+    put_u32(header,first);
+    put_u32(header,past);
+    put_u32(header,if reuse { 4294967295 } else { text.len });
+    put_u32(header,query.len);
+    put_u32(header,ranges.len);
+    var encoded: u8[>..] = [];
+    var last = base;
+    for span in ranges {
+        if span.start < last || span.end < span.start || span.end > base + text.len { return false; }
+        put_u32(encoded,span.start - base);
+        put_u32(encoded,span.end - base);
+        last = span.end;
+    }
+    let handle = p.handle;
+    if !proc::send(handle,header) || (!reuse && !proc::send(handle,text)) ||
+       !proc::send(handle,encoded) || !proc::send(handle,query) || !receive(handle) {
+        proc::close(handle);
+        p.handle = -1;
+        format(last_error,"Unable to parse ",language," with Tree-sitter");
+        return false;
+    }
+    let status = path::number(reply,0,4);
+    if status != 0 {
+        if status == 2 {
+            p.unavailable |= flag;
+            var r = Read {};
+            let code = number(r);
+            let offset = number(r);
+            format(last_error,language,"/",kind,".scm error ",code," at byte ",offset);
+        } else { format(last_error,"Tree-sitter status ",status); }
+        p.revision = -1;
+        return false;
+    }
+    p.loaded |= flag;
+    p.revision = if ranges.len == 0 { revision } else { -1 };
+    true
+}
+
+fn request(language: const u8[:], text: const u8[:], kind: const u8[:],
+           first: i64, past: i64, revision: i64 = -1) -> bool {
+    return request_ranges(language,text,kind,first,past,revision,no_ranges,0);
+}

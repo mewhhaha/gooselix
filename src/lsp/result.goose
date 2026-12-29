@@ -1,0 +1,154 @@
+// Editor handoff for both protocols. Each poll yields at most one action
+// that changes the document, so offsets always refer to a single revision.
+namespace svc;
+
+import std;
+import core.selection;
+import event.lib;
+import lsp.lib;
+
+struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
+struct Edit { start: i64, end: i64, a: i64, b: i64 }
+
+root struct Result {
+    status: u8[>..] = [],
+    popup: u8[>..] = [],
+    prompt: u8[>..] = [], yank: u8[>..] = [],
+    title: u8[>..] = [],
+    menu: u8[>..] = [],
+    path: u8[>..] = [],
+    row: i64 = 0, col: i64 = 0,
+    completion: bool = false,
+    edits: Edit[>..] = [],
+    files: FileEdit[>..] = [],
+    data: u8[>..] = [],
+    selections: hx::Range[>..] = [],
+    primary: i64 = 0,
+}
+
+var result = Result {};
+var redraw = event::Redraw {};
+var messages = event::Status {};
+
+fn clear_result() {
+    result.status.clear();
+    result.popup.clear();
+    result.prompt.clear();
+    result.yank.clear();
+    result.title.clear();
+    result.menu.clear();
+    result.path.clear();
+    result.row = 0;
+    result.col = 0;
+    result.completion = false;
+    result.edits.clear();
+    result.files.clear();
+    result.data.clear();
+    result.selections.clear();
+    result.primary = 0;
+}
+
+fn busy() -> bool {
+    result.path.len > 0 || result.edits.len > 0 || result.files.len > 0 || result.selections.len > 0 ||
+    result.menu.len > 0 || result.popup.len > 0 || result.prompt.len > 0 || result.yank.len > 0
+}
+
+fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
+    if message.len == 0 { return; }
+    let _ = event::report(messages, message, severity);
+    event::request_redraw(redraw);
+}
+
+fn present() -> bool {
+    if result.status.len == 0 {
+        let _, ok = event::receive(messages, result.status);
+        if ok { event::request_redraw(redraw); }
+    }
+    return event::start_frame(redraw) || busy();
+}
+
+fn select(r: hx::Range) {
+    result.selections.push(r);
+    event::request_redraw(redraw);
+}
+
+fn show(title: const u8[:], content: const u8[:]) {
+    result.title.append(title);
+    result.popup.append(content);
+    event::request_redraw(redraw);
+}
+
+fn jump(path: const u8[:], line: i64, col: i64) {
+    result.path.append(path);
+    result.row = max(line, 0);
+    result.col = max(col, 0);
+    event::request_redraw(redraw);
+}
+
+fn edit(start: i64, end: i64, replacement: const u8[:]) {
+    let a = result.data.len;
+    result.data.append(replacement);
+    result.edits.push(Edit { start, end, a, result.data.len });
+    event::request_redraw(redraw);
+}
+
+fn apply_edits(doc: lsp::Document, edits: const lsp::TextEdit[:]) {
+    var changes: diff::Change[>..] = [];
+    var replacement: u8[>..] = [];
+    lsp::generate_transaction_from_edits(doc, edits, changes, replacement);
+    for c in changes { edit(c.start, c.end, replacement[c.a..c.b]); }
+}
+
+enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Variables, Exception, Execute, Symbol, ServerMessage, Template }
+
+struct Item {
+    kind: ItemKind = ItemKind.Jump,
+    a: i64 = 0, b: i64 = 0,
+    start: i64 = -1, end: i64 = -1,
+    row: i64 = 0, col: i64 = 0,
+    index: i64 = 0, provider: i64 = 0,
+}
+
+root struct Menu {
+    items: Item[>..] = [],
+    data: u8[>..] = [],
+    version: i64 = -1,
+}
+
+var menu = Menu {};
+
+// Dismissing an old popup invalidates its actions without consuming a new
+// status line or document transaction already waiting for the editor.
+fn dismiss() {
+    menu.items.clear();
+    menu.data.clear();
+    menu.version = -1;
+}
+
+fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
+    dismiss();
+    menu.version = version;
+    result.title.clear();
+    result.title.append(title);
+    result.menu.clear();
+    result.completion = completion;
+}
+
+fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
+    if menu.items.len != 0 { result.menu.push('\n'); }
+    for c in label {
+        if c < 32 || c == 127 { result.menu.push(' '); } else { result.menu.push(c); }
+    }
+    if label.len == 0 { result.menu.push(' '); }
+    var item = action;
+    item.a = menu.data.len;
+    menu.data.append(payload);
+    item.b = menu.data.len;
+    menu.items.push(item);
+    event::request_redraw(redraw);
+}
+
+fn open_item(item: Item, payload: const u8[:]) {
+    if item.start >= 0 { select(hx::range(item.start, item.end)); }
+    else { jump(payload, item.row, item.col); }
+}

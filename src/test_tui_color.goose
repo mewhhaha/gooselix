@@ -1,0 +1,94 @@
+import std;
+import term.ui.color;
+import term.ui.editor;
+import term.ui.markdown;
+import core.selection;
+
+fn main() {
+    assert(tui::parse_css_color("#abc") == 0xaabbcc);
+    assert(tui::parse_css_color("rgb(100% 0% 0%)") == 0xff0000);
+    assert(tui::parse_css_color("hsl(.5turn 100% 50%)") == 0x00ffff);
+    assert(tui::parse_css_color("ReBeccaPurple") == 0x663399);
+    assert(tui::parse_css_color("rgb(255 0 0 / 50%)",0x0000ff) == 0x800080);
+    assert(tui::parse_css_color("rgb(\r255\t0\x0c0\n/\t50%)",0x0000ff) == 0x800080);
+    for color in ["oklch(63.7% 0.237 25.331)","oklab(0.5 0.1 0.1)","lab(50% 20 30)",
+                  "lch(50% 40 30)","hwb(0 0% 0%)"] {
+        assert(tui::parse_css_color(color) >= 0);
+    }
+    for bad in ["bad","beef","ff0000","currentColor","var(--red)","#abcde","rgb(1 2)",
+                "red blue","hsv(0 1 1)","rgb(1\n2)","#ab\nc"] {
+        assert(tui::parse_css_color(bad) == tui::INHERIT);
+    }
+    test_ranges();
+    test_display();
+    print("CSS color tests passed");
+}
+
+fn check_css(source: const u8[:], expected: const u8[:]) {
+    var colors: tui::CssColor[>..] = [];
+    tui::css_color_ranges(source,tui::INHERIT,colors);
+    var values: u8[>..] = [];
+    for c,i in colors {
+        if i > 0 { values.push('|'); }
+        values.append(source[c.start..c.end]);
+    }
+    if expected != values { print("Expected ",expected,", got ",values); }
+    assert(expected == values);
+}
+
+fn test_ranges() {
+    check_css(".bg-red-500 { background-color: var(--color-red-500) /* oklch(63.7% 0.237 25.331) = #fb2c36 */; }\n.text-blue-600\\/50 { color: color-mix(in oklab, var(--color-blue-600) /* oklch(54.6% 0.245 262.881) = #155dfc */ 50%, transparent); }",
+        "oklch(63.7% 0.237 25.331)|#fb2c36|oklch(54.6% 0.245 262.881)|#155dfc|transparent");
+    check_css(".x { color: var(--red /* #f00 */); background: linear-gradient(red, rgb(0 0 255)); }",
+        "#f00|red|rgb(0 0 255)");
+    check_css("#abc, red:blue { content: '#fff red'; background: url(#abc); color: var(--red, #f00); --red-500: currentColor; border: red-500; animation: bad; color: #ff0000foo; }","");
+    check_css("red:blue\n{ content: red-500; }","");
+    check_css(".x { color: var(--red, #f00","");
+    check_css("#abc:hover { color: red; /* red is a keyword; #abcd is explicit */ }","red|#abcd");
+    check_css(".é {\n --color: oklch(\n63.7% 0.237 25.331\n);\n color: #abc;\n}",
+        "oklch(\n63.7% 0.237 25.331\n)|#abc");
+    check_css(".x { content: \"escaped \\\" #abc\"; color: blue; }","blue");
+    check_css(".x { animation-name: red; font-family: blue; border-style: red; background: red; border: 1px solid blue; outline-color: green; --custom: purple; fill: orange; box-shadow: 0 0 2px teal; background-image: linear-gradient(red, blue); filter: drop-shadow(0 0 2px navy); }",
+        "red|blue|green|purple|orange|teal|red|blue|navy");
+    check_css(".x { extension: #f00 rgb(0 0 255); }","#f00|rgb(0 0 255)");
+    check_css(".x { color/*comment*/: #f00; background/**/: blue; co/**/lor: #0f0; }","#f00|blue");
+    assert(tui::parse_css_color("#ff000080",0xff) == 0x80007f);
+    assert(tui::parse_css_color("#f008",0x0000ff) == 0x880077);
+    assert(tui::parse_css_color("transparent",0x234567) == 0x234567);
+    assert(tui::parse_css_color("oklch(63.7% 0.237 25.331)") == 0xfb2c36);
+    assert(tui::parse_css_color("hwb(240 0% 0%)") == 0x0000ff);
+    assert(tui::parse_css_color("hsl(120deg 100% 50%)") == 0x00ff00);
+    assert(tui::parse_css_color("rgba(0,255,255,0.5)",0xff0000) == 0x808080);
+    for c in tui::CSS_COLORS { assert(tui::parse_css_color(c.name) == c.rgb); }
+}
+
+fn test_display() {
+    var f = tui::Frame {};
+    var doc = tui::Markdown {};
+    var view = tui::Viewport {};
+    let text = "color: red;";
+    let ranges: hx::Range[1] = [hx::range(0,1)];
+    for swatches in [false,true] {
+        for values in [false,true] {
+            tui::begin_frame(f,50,5,"default");
+            let opts = tui::Options { line_numbers: false, color_swatches: swatches, color_values: values, .. };
+            tui::document_color(f,7,10,1.0,0.0,0.0,1.0);
+            tui::draw_view(f,tui::rect(0,0,50,4),view,text,ranges,0,"a.css","normal",false,true,opts);
+            var row: u8[>..] = [];
+            tui::snapshot(f,tui::rect(0,0,50,1),row);
+            assert((find(row,"■ ") >= 0) == swatches);
+            assert(f.colors.len == 0);
+            let col = view.gutter + 7;
+            let at = col + (if swatches { 2 } else { 0 });
+            if swatches { assert(tui::cell_at(f,col,0).style.fg == 0xff0000); }
+            assert((tui::cell_at(f,at,0).style.bg == 0xff0000) == values);
+            tui::parse_markdown(doc,f.theme,"```css\ncolor: red;\n```",swatches,values);
+            assert(doc.text == (if swatches { "color: ■ red;" } else { text }));
+            var red = false;
+            for span in doc.spans { if span.style.bg == 0xff0000 { red = true; } }
+            assert(red == values);
+            tui::parse_markdown(doc,f.theme,"`#abc`",swatches,values);
+            assert(doc.text == (if swatches { "■ #abc" } else { "#abc" }));
+        }
+    }
+}

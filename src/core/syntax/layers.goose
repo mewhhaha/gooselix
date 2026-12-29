@@ -1,0 +1,175 @@
+// Port of tree-house's injection query traversal. Each layer owns a span
+// of the original source. Disjoint combined ranges are parsed together, with
+// interpolation nodes excluded unless a pattern requests their inclusion.
+namespace ts;
+import std;
+import core.syntax;
+import core.syntax.query_result;
+import core.syntax.transport;
+import core.search.matcher;
+import core.search.compiler;
+
+struct Layer {
+    language: u8[..64] = "",
+    start: i64,
+    end: i64,
+    parent: i64 = -1,
+    depth: i64 = 0,
+    first: i64 = 0,
+    past: i64 = 0,
+}
+
+struct Candidate {
+    language: u8[..64] = "",
+    start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
+}
+struct Alias { name: u8[..96] = "", language: i64 }
+var aliases: Alias[>..] = [];
+
+fn injection_language(name: const u8[:]) -> i64 {
+    if name.len == 0 || name.len > 96 { return -1; }
+    let id = syntax::language_id(name);
+    if id >= 0 { return id; }
+    for seen in aliases { if seen.name == name { return seen.language; } }
+    var regex = hxre::Program {};
+    var machine = hxre::Machine {};
+    var err: u8[>..] = [];
+    var best = -1;
+    var longest = 0;
+    for lang,i in syntax::LANGUAGES {
+        if lang.injection_regex.len == 0 { continue; }
+        err.clear();
+        if !hxre::compile(regex,lang.injection_regex,false,false,err) { continue; }
+        let hit = hxre::find_match(regex,machine,name,0,name.len,false);
+        if hit.start >= 0 && hit.end - hit.start > longest {
+            longest = hit.end - hit.start;
+            best = i;
+        }
+    }
+    if aliases.len < 512 {
+        var entry = Alias { language: best, .. };
+        entry.name.append(name);
+        aliases.push(entry);
+    }
+    best
+}
+
+fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
+    if layer.past == layer.first { return spans[..0]; }
+    if layer.past == layer.first + 1 && spans[layer.first].start == layer.start &&
+       spans[layer.first].end == layer.end { return spans[..0]; }
+    return spans[layer.first..layer.past];
+}
+
+fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: const u8[:],
+               first: i64, past: i64, revision: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
+    let a = max(first,layer.start);
+    let b = min(past,layer.end);
+    if b < a { return false; }
+    return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
+                        out,if layer.parent < 0 { revision } else { -1 },
+                        layer_ranges(layer,spans),layer.start,newline);
+}
+
+fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&) {
+    var id = -1;
+    for &capture in group {
+        if capture.name == "injection.filename" {
+            id = syntax::detect(text[capture.start..capture.end],"");
+        } else if capture.name == "injection.shebang" {
+            id = syntax::detect("",text[capture.start..capture.end]);
+        } else if capture.name == "injection.language" {
+            id = injection_language(trim(text[capture.start..capture.end]));
+        }
+    }
+    for &capture,i in group {
+        if capture.name != "injection.content" || capture.end <= capture.start { continue; }
+        let name = if id >= 0 { syntax::language_name(id) } else { capture.property[..] };
+        if name.len == 0 || name.len > 64 || parser_for(name) < 0 { continue; }
+        var c = Candidate { start: capture.start, end: capture.end,
+                            index: first + i, pattern: capture.pattern, .. };
+        c.language.append(name);
+        out.push(c);
+    }
+}
+
+fn include_content(c: const Capture&, spans: Span[>..]&) {
+    var start = c.start;
+    if !c.include_children {
+        for child in children[c.child_first..c.child_end] {
+            if !child.named && c.include_unnamed { continue; }
+            if child.start > start { spans.push(Span { start: start, end: child.start, .. }); }
+            start = max(start,child.end);
+        }
+    }
+    if c.end > start { spans.push(Span { start: start, end: c.end, .. }); }
+}
+
+fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
+                layers: Layer[>..]&, spans: Span[>..]&) {
+    var queue: Candidate[>..] = [];
+    var first = 0;
+    while first < results.len {
+        var past = first + 1;
+        while past < results.len && results[past].group == results[first].group { past += 1; }
+        candidates(text,results[first..past],first,queue);
+        first = past;
+    }
+    // A later matching pattern supersedes a general language injection,
+    // such as a named template macro superseding the enclosing Rust grammar.
+    sort(queue) { a,b => a.start < b.start || (a.start == b.start && a.pattern > b.pattern) };
+    var end = -1;
+    for &c in queue {
+        if c.start < end { c.used = true; }
+        else { end = c.end; }
+    }
+    let host = layers[parent];
+    for c,i in queue {
+        if c.used || layers.len >= 128 { continue; }
+        let item .= results[c.index];
+        var layer = Layer { language: c.language, start: c.start, end: c.end, parent: parent,
+                            depth: host.depth + 1, first: spans.len, .. };
+        include_content(item,spans);
+        if item.combined {
+            for j in i+1..queue.len {
+                let other .= queue[j];
+                if other.used || other.language != c.language || other.pattern != c.pattern { continue; }
+                include_content(results[other.index],spans);
+                other.used = true;
+                layer.end = other.end;
+            }
+        }
+        layer.past = spans.len;
+        if layer.first == layer.past { continue; }
+        var ancestor = parent;
+        var cycle = false;
+        while ancestor >= 0 {
+            let outer .= layers[ancestor];
+            if outer.language == layer.language && outer.start == layer.start && outer.end == layer.end {
+                cycle = true;
+                break;
+            }
+            ancestor = outer.parent;
+        }
+        if !cycle { layers.push(layer); }
+    }
+}
+
+fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
+          out: Layer[>..]&, spans: Span[>..]&) -> bool {
+    if text.len > MAX_PAYLOAD || parser_for(language) < 0 { return false; }
+    var root = Layer { start: 0, end: text.len, .. };
+    root.language.append(language);
+    out.push(root);
+    var i = 0;
+    var results: Capture[>..] = [];
+    while i < out.len {
+        let layer = out[i];
+        results.clear();
+        if layer.depth < 8 && layer_query(layer,spans,text,"injections",first,past,revision,results) {
+            add_children(i,text,results,out,spans);
+        }
+        i += 1;
+    }
+    true
+}

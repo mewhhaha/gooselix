@@ -1,0 +1,244 @@
+// Port of helix-tui/src/buffer.rs. A cell owns its glyph in this frame's
+// byte arena. Single-byte glyphs are stored inline. A width of zero means
+// the cell is covered by the preceding wide grapheme.
+namespace tui;
+import std;
+import core.chars;
+import view.graphics;
+import term.ui.cursor_graphics;
+import view.theme;
+import tui.queries;
+
+struct Cell {
+    style: Style = Style {},
+    glyph: i64 = 32,
+    size: i64 = 1,
+    width: i64 = 1,
+    source: i64 = -1,
+}
+
+struct Cursor {
+    x: i64 = -1,
+    y: i64 = -1,
+    kind: i64 = NO_CURSOR,
+}
+
+struct Diagnostic {
+    line: i64,
+    start: i64,
+    end: i64,
+    severity: i64,
+}
+
+struct Hunk { first: i64, past: i64, added: bool, removed: bool }
+struct Breakpoint { line: i64, verified: bool, active: bool }
+struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
+// Only a nonnegative, globally unique document revision may be reused.
+// Matching both viewport boundaries also handles resizes and soft wrapping.
+struct HighlightCache {
+    revision: i64 = -1,
+    language: u8[..64] = "",
+    first: i64 = 0,
+    past: i64 = 0,
+    rainbow: bool = false,
+    spans: Highlight[>..] = [],
+}
+
+struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64 }
+struct Inlay { pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT }
+
+root struct Frame {
+    bounds: Rect = Rect {},
+    cursor: Cursor = Cursor {},
+    presented: Cursor = Cursor {},
+    terminal_focused: bool = true,
+    cursor_target: CursorTarget = CursorTarget {},
+    graphics: CursorGraphics = CursorGraphics {},
+    force_clear: bool = true,
+    list_area: Rect = Rect {},
+    list_offset: i64 = 0,
+    list_count: i64 = 0,
+    theme: Theme = Theme {},
+    base: Style = Style {},
+    queries: captures::Index = captures::Index {},
+    syntax_spans: Highlight[>..] = [],
+    native_cache: HighlightCache = HighlightCache {},
+    cells: Cell[>..] = [],
+    glyphs: u8[>..] = [],
+    previous: Cell[>..] = [],
+    prev_glyphs: u8[>..] = [],
+    // Per-document decorations consumed by the next draw_view.
+    diagnostics: Diagnostic[>..] = [],
+    hunks: Hunk[>..] = [],
+    breakpoints: Breakpoint[>..] = [],
+    highlights: Highlight[>..] = [],
+    inlays: Inlay[>..] = [],
+    labels: u8[>..] = [],
+    colors: ColorSample[>..] = [],
+    color_swatches: bool = true,
+    color_values: bool = false,
+}
+
+fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64) {
+    f.diagnostics.push(Diagnostic {
+        line: line, start: start, end: max(end, start + 1), severity: clamp(severity, 1, 4)
+    });
+}
+
+fn hunk(f: Frame&, first: i64, past: i64, kind: const u8[:]) {
+    f.hunks.push(Hunk {
+        first: first, past: max(first + 1, past),
+        added: kind == "add", removed: kind == "delete" || first == past
+    });
+}
+
+fn breakpoint(f: Frame&, line: i64, verified: bool, active: bool) {
+    f.breakpoints.push(Breakpoint { line: line, verified: verified, active: active });
+}
+
+fn highlight_style(f: Frame&, start: i64, end: i64, style: Style) {
+    if end > start { f.highlights.push(Highlight { start: start, end: end, style: style, .. }); }
+}
+
+fn highlight(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
+    highlight_style(f, start, end, get_style(f.theme, scope));
+}
+
+fn document_color(f: Frame&, start: i64, end: i64, r: f64, g: f64, b: f64, a: f64) {
+    if start < 0 || end <= start { return; }
+    f.colors.push(ColorSample { start: start, end: end, r: r, g: g, b: b, a: a });
+}
+
+fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT) {
+    if label.len == 0 { return; }
+    let start = f.labels.len;
+    f.labels.append(label);
+    f.inlays.push(Inlay { pos: pos, start: start, end: f.labels.len, color: color, .. });
+}
+
+fn clear_decorations(f: Frame&) {
+    f.syntax_spans.clear();
+    f.diagnostics.clear();
+    f.hunks.clear();
+    f.breakpoints.clear();
+    f.highlights.clear();
+    f.inlays.clear();
+    f.labels.clear();
+    f.colors.clear();
+}
+
+fn themed(f: const Frame&, scope: const u8[:]) -> Style {
+    patch(f.base, get_style(f.theme, scope))
+}
+
+fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
+    // Limit memory even if a terminal reports a bogus 65535x65535 geometry.
+    let width = clamp(cols, 0, 65535);
+    let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
+    if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
+    if f.theme.name != theme_name { f.native_cache.revision = -1; }
+    if !load_theme(f.theme, theme_name) { let _ = load_theme(f.theme, "default"); }
+    f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
+        get_style(f.theme, "ui.text"));
+    f.cursor = Cursor {};
+    f.cursor_target = CursorTarget {};
+    f.list_area = Rect {};
+    f.list_count = 0;
+    f.cells.clear();
+    f.cells.resize(area(bounds), Cell { style: f.base, .. });
+    f.glyphs.clear();
+    clear_decorations(f);
+}
+
+fn cell_at(f: const Frame&, x: i64, y: i64) -> Cell {
+    if !inside(f.bounds, x, y) { return Cell {}; }
+    f.cells[y * f.bounds.width + x]
+}
+
+fn source_byte(f: const Frame&, x: i64, y: i64) -> i64 {
+    cell_at(f, x, y).source
+}
+
+fn set_cursor(f: Frame&, x: i64, y: i64, kind: i64) {
+    if inside(f.bounds, x, y) {
+        f.cursor = Cursor { x: x, y: y, kind: kind };
+        f.cursor_target = CursorTarget {};
+    }
+}
+
+// Overwriting either half of a wide glyph erases the entire old glyph.
+// This matters for popups appearing over text and then disappearing.
+fn erase_overlap(f: Frame&, index: i64) {
+    if f.cells[index].width == 1 { return; }
+    var head = index;
+    while head > 0 && f.cells[head].width == 0 { head -= 1; }
+    let end = min(f.cells.len, head + f.cells[head].width);
+    for j in head..end { f.cells[j] = Cell { style: f.cells[j].style, .. }; }
+}
+
+// glyph is one complete grapheme, never an escape sequence. Control bytes,
+// including those in filenames or a language server message, cannot reach
+// the terminal as control commands.
+fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, source: i64 = -1) {
+    if !inside(f.bounds, x, y) || width <= 0 || width > f.bounds.width - x { return; }
+    let index = y * f.bounds.width + x;
+    for i in index..index + width { erase_overlap(f, i); }
+    var cell = Cell { style: style, width: width, source: source, .. };
+    if glyph.len == 1 && glyph[0] >= 32 && glyph[0] < 127 { cell.glyph = glyph[0]; }
+    else if glyph.len > 0 {
+        cell.glyph = f.glyphs.len;
+        let ch = hx::char_at(glyph, 0);
+        if ch < 32 { push_utf8(f.glyphs, 0x2400 + ch); }
+        else if ch == 127 { push_utf8(f.glyphs, 0x2421); }
+        else if (ch >= 128 && ch < 160) || ch == 0xfffd { push_utf8(f.glyphs, 0xfffd); }
+        else { f.glyphs.append(glyph); }
+        cell.size = f.glyphs.len - cell.glyph;
+    }
+    f.cells[index] = cell;
+    for i in index + 1..index + width {
+        f.cells[i] = Cell { style: style, width: 0, source: source, .. };
+    }
+}
+
+fn fill(f: Frame&, r: Rect, style: Style) {
+    let a = intersection(f.bounds, r);
+    if a.width == 0 { return; }
+    for y in a.y..bottom(a) {
+        let start = y * f.bounds.width + a.x;
+        let end = start + a.width;
+        erase_overlap(f, start);
+        erase_overlap(f, end - 1);
+        for i in start..end { f.cells[i] = Cell { style: style, .. }; }
+    }
+}
+
+fn set_style(f: Frame&, r: Rect, style: Style) {
+    let a = intersection(f.bounds, r);
+    for y in a.y..bottom(a) {
+        let start = y * f.bounds.width + a.x;
+        for i in start..start + a.width { f.cells[i].style = patch(f.cells[i].style, style); }
+    }
+}
+
+fn append_glyph(out: u8[>..]&, cell: Cell, data: const u8[:]) {
+    if cell.width == 0 { return; }
+    if cell.size == 1 { out.push(cell.glyph as u8); }
+    else { out.append(data[cell.glyph..cell.glyph + cell.size]); }
+}
+
+fn same_cell(f: const Frame&, index: i64) -> bool {
+    let a = f.cells[index];
+    let b = f.previous[index];
+    if a.style != b.style || a.size != b.size || a.width != b.width { return false; }
+    if a.size == 1 { return a.glyph == b.glyph; }
+    f.glyphs[a.glyph..a.glyph + a.size] == f.prev_glyphs[b.glyph..b.glyph + b.size]
+}
+
+fn snapshot(f: const Frame&, area: Rect, out: u8[>..]&) {
+    let a = intersection(f.bounds, area);
+    for y in a.y..bottom(a) {
+        if y != a.y { out.push('\n'); }
+        let start = y * f.bounds.width + a.x;
+        for i in start..start + a.width { append_glyph(out, f.cells[i], f.glyphs); }
+    }
+}

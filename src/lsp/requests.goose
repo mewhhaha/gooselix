@@ -1,0 +1,116 @@
+// Server-to-client requests from helix-term/src/application/handlers/lsp.rs.
+namespace svc;
+
+import lsp.commands;
+
+namespace req = lsp_request;
+namespace notify = lsp_notification;
+
+var prompt_provider: i64 = 0;
+var prompt_id: u8[>..] = [];
+
+fn answer_prompt(choice: const u8[:]) {
+    if prompt_provider == 0 { return; }
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let id, _ = json::parse(prompt_id, parsed, decoded);
+    for c in connections {
+        if c.client.id == prompt_provider && c.wire.handle > 0 {
+            let _ = rpc::reply(c.wire, id, choice);
+            break;
+        }
+    }
+    prompt_id.clear();
+    prompt_provider = 0;
+}
+
+fn show_message(c: Connection, id: json::Node?, params: json::Node?) -> bool {
+    var title: u8[>..] = [];
+    title.append(rpc::string(params, "message"));
+    var action .= rpc::first(json::member(params, "actions"));
+    if id != null && action != null && prompt_provider == 0 {
+        prompt_provider = c.client.id;
+        rpc::value(prompt_id, id);
+        begin_menu(title);
+        while action {
+            var bytes: u8[>..] = [];
+            rpc::value(bytes, action);
+            add_item(rpc::string(action, "title"), Item { kind: ItemKind.ServerMessage, provider: c.client.id, .. }, bytes);
+            action .= action.next;
+        }
+        return true;
+    }
+    let level = rpc::integer(params, "type");
+    if level == 1 { status(title, event::Severity.Error); }
+    else if level == 2 { status(title, event::Severity.Warning); }
+    else { status(title); }
+    false
+}
+
+fn register_capabilities(c: Connection, params: json::Node?, enable: bool) {
+    var entries .= json::member(params, if enable { "registrations" } else { "unregisterations" });
+    if entries == null && !enable { entries .= json::member(params, "unregistrations"); }
+    var entry .= rpc::first(entries);
+    while entry {
+        if rpc::string(entry, "method") == notify::DidChangeWatchedFiles {
+            let key = rpc::string(entry, "id");
+            if enable { lsp::register(c.files, key, json::member(entry, "registerOptions")); }
+            else { lsp::unregister(c.files, key); }
+        }
+        entry .= entry.next;
+    }
+}
+
+fn language_request(c: Connection, id: json::Node?, method: const u8[:], params: json::Node?) {
+    var reply: u8[>..] = [];
+    var error: i64 = 0;
+    if method == req::WorkspaceConfiguration { lsp::configuration(c.client, params, reply); }
+    else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client, reply); }
+    else if method == req::WorkDoneProgressCreate {
+        var token: u8[>..] = [];
+        format(token, c.client.id, ":");
+        rpc::value(token, json::member(params, "token"));
+        let _ = rpc::create_progress(progress, token);
+    } else if method == req::ShowMessageRequest {
+        if show_message(c, id, params) { return; }
+    } else if method == req::ApplyWorkspaceEdit {
+        if workspace_edit(c, json::member(params, "edit")) { reply.append("{\"applied\":true}"); }
+        else { reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"}"); }
+    } else if method == req::RegisterCapability || method == req::UnregisterCapability {
+        register_capabilities(c, params, method == req::RegisterCapability);
+    } else if method == req::ShowDocument {
+        var file: u8[>..] = [];
+        let uri = rpc::string(params, "uri");
+        if !rpc::boolean(params, "external") && lsp::decode_uri(uri, file) {
+            let selection .= json::member(params, "selection");
+            if rpc::nonnull(selection) {
+                let loc = lsp::Location { uri, lsp::read_range(selection) };
+                open_location(location_item(c, loc, file), file);
+            } else { jump(file, 0, 0); }
+            reply.append("{\"success\":true}");
+        } else { reply.append("{\"success\":false}"); }
+    } else if method == req::WorkspaceDiagnosticRefresh || method == req::InlayHintRefreshRequest {
+        event::schedule(c.client.refresh, rpc::now(), 25);
+    } else if method != req::CodeLensRefresh && method != req::SemanticTokensRefresh {
+        error = rpc::METHOD_NOT_FOUND;
+        format(reply, "Unsupported client method ", method);
+    }
+    let _ = rpc::reply(c.wire, id, reply, error);
+}
+
+fn language_notification(c: Connection, method: const u8[:], params: json::Node?) {
+    if method == notify::PublishDiagnostics {
+        receive_diagnostics(c, rpc::string(params, "uri"), rpc::integer(params, "version", -1),
+                            "", json::member(params, "diagnostics"));
+    } else if method == notify::ShowMessage {
+        let _ = show_message(c, null, params);
+    } else if method == notify::Progress {
+        let value .= json::member(params, "value");
+        var token: u8[>..] = [];
+        format(token, c.client.id, ":");
+        rpc::value(token, json::member(params, "token"));
+        var message: u8[>..] = [];
+        rpc::update_progress(progress, token, rpc::string(value, "kind"), value, message);
+        status(message);
+    }
+}

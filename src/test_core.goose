@@ -1,0 +1,615 @@
+import core.helix_vectors;
+import core.wrap;
+import core.increment.date_time;
+import core.increment;
+import core.increment.integer;
+import core.object;
+import core.structure;
+import std;
+import core.search.matcher;
+import core.search.compiler;
+import core.search.parser;
+import core.search.classes;
+import core.indent;
+import core.comment;
+import core.transaction;
+import core.auto_pairs;
+import core.case_conversion;
+import core.match_brackets;
+import core.search;
+import core.surround;
+import core.textobject;
+import core.movement;
+import core.selection;
+import core.position;
+import core.graphemes;
+import core.unicode_tests;
+import core.chars;
+import core.line_ending;
+
+fn main() {
+    upstream_vectors();
+    wrap_tests();
+    date_tests();
+    increment_tests();
+    syntax_tests();
+    var symbols: hx::Symbol[>..] = [];
+    hx::syntax_symbols("fn foo(x: usize) -> usize { x }\n",symbols);
+    assert(symbols.len == 1 && symbols[0].name_start == 3);
+    reverse_tests();
+    search_tests();
+    pattern_tests();
+    var program = hxre::Program {};
+    var err: u8[>..] = [];
+    assert(hxre::compile(program,"(?i)A[0-9]+|b{3,5}",true,false,err));
+    indent_tests();
+    comment_tests();
+    pair_tests();
+    assert(hx::textobject_pair("(hello)", hx::point(2), 40, false, 1) == hx::range(1,6));
+    assert(hx::find_char("abc",hx::point(0),99,1,true,false) == hx::range(0,3));
+    assert(hx::move_word("abc def", hx::point(0), 1, true, false, 0, false) == hx::range(0,4));
+    assert(hx::move_paragraph("abc\n\ndef", hx::point(0), 1, false) == hx::range(0,5));
+    assert(hx::move_vertically("abc\nde", hx::point(0), 1, false, 4).head == 4);
+    selection_tests();
+    grapheme_conformance();
+    assert(hx::char_at("👩", 0) == 0x1F469);
+    assert(hx::char_is_word(hx::char_at("字", 0)));
+    var s: u8[>..] = [];
+    hx::append_uppercase(s, 0xDF);
+    hx::append_lowercase(s, 0x130);
+    assert(s == "SSi̇");
+    assert(hx::line_start("hello", 2) == 0);
+    assert(hx::next_line("hello", 2) == 5);
+    assert(hx::line_end("hello\r\n", 2) == 5);
+    assert(hx::line_pos("hi\n", 1) == 3);
+    print("ok");
+}
+
+fn check_breaks(text: const u8[:], expected: const i64[:]) {
+    var p = 0;
+    for start in expected {
+        assert(start == p);
+        p = hx::next_grapheme(text, p);
+    }
+    assert(p == text.len);
+    for i in expected.len {
+        p = hx::prev_grapheme(text, p);
+        assert(expected[expected.len - 1 - i] == p);
+    }
+    assert(p == 0);
+}
+
+fn grapheme_conformance() {
+    var text: u8[>..] = [];
+    var expected: i64[>..] = [];
+    var n = 0;
+    for value in ucd::GRAPHEME_TESTS {
+        if value == -1 {
+            check_breaks(text, expected);
+            text.clear();
+            expected.clear();
+            n += 1;
+        } else if value >= 0x110000 {
+            expected.push(text.len);
+            push_utf8(text, value - 0x110000);
+        } else {
+            push_utf8(text, value);
+        }
+    }
+    print(n, " Unicode 17 grapheme break vectors passed");
+}
+
+fn selection_tests() {
+    var ranges: hx::Range[>..] = [hx::range(10,12), hx::range(6,7), hx::range(4,5), hx::range(3,4),
+                                  hx::range(0,6), hx::range(7,8), hx::range(9,13), hx::range(13,14)];
+    var primary = 0;
+    hx::normalize(ranges, primary);
+    assert(ranges.len == 5 && primary == 3);
+    assert(ranges[0] == hx::range(0,6) && ranges[3] == hx::range(9,13));
+    hx::merge_consecutive_ranges(ranges, primary);
+    assert(ranges.len == 2 && primary == 1 && ranges[1] == hx::range(9,14));
+    hx::merge_ranges(ranges, primary);
+    assert(ranges.len == 1 && primary == 0 && ranges[0] == hx::range(0,14));
+    let text = "a\r\nb\nc";
+    hx::ensure_invariants(text, ranges, primary);
+    hx::split_on_newline(text, ranges, primary);
+    assert(ranges.len == 3 && ranges[0] == hx::range(0,1) && ranges[1] == hx::range(3,4));
+    let col = hx::visual_col("\té字a", 6, 4);
+    assert(col == 7);
+    assert(hx::pos_at_visual_col("\té字a", 0, 6, 4) == 3);
+}
+
+fn pair_tests() {
+    var out: u8[>..] = [];
+    let r, ok = hx::auto_pair_insert("foo\r\n", hx::range(3,5), '(', out);
+    assert(ok && out == "()" && r == hx::range(4,5));
+    out.clear();
+    let r1, ok1 = hx::auto_pair_insert("foo()\r\n", r, ')', out);
+    assert(ok1 && out.len == 0 && r1 == hx::range(5,7));
+    let del, r2, ok2 = hx::auto_pair_delete("foo()\r\n", r);
+    assert(ok2 && del == hx::range(3,5) && r2 == hx::range(3,5));
+    let r3, ok3 = hx::auto_pair_insert("foo()\r\n", r, ' ', out);
+    assert(ok3 && out == "  " && r3 == hx::range(5,6));
+    let del1, r4, ok4 = hx::auto_pair_delete("foo(  )\r\n", r3);
+    assert(ok4 && del1 == hx::range(4,6) && r4 == r);
+    out.clear();
+    let _, ok5 = hx::auto_pair_insert("foo", hx::point(2), '"', out);
+    assert(!ok5 && out.len == 0);
+    hx::to_camel_case("OttO_boTTO", out);
+    assert(out == "ottoBotto");
+    out.clear();
+    hx::to_pascal_case("a_b_c", out);
+    assert(out == "ABC");
+    out.clear();
+    hx::switch_case("aStraßeİ", out);
+    assert(out == "AsTRASSEi̇");
+    out.clear();
+    hx::to_lower_case("ΟΣ ΣΟ", out);
+    assert(out == "ος σο");
+}
+
+fn check_comment(original: const u8[:], token: const u8[:], expected: const u8[:]) {
+    var s: u8[>..] = [];
+    s.append(original);
+    var t = hx::Transaction {};
+    hx::toggle_line_comments(s, [hx::range(0,s.len)], token, t);
+    assert(hx::prepare(t, s.len));
+    hx::apply_text(s,t);
+    assert(s == expected);
+}
+
+fn comment_tests() {
+    check_comment("  1\n\n  2\n  3", "", "  # 1\n\n  # 2\n  # 3");
+    check_comment("  # 1\n\n  # 2\n  # 3", "", "  1\n\n  2\n  3");
+    check_comment("// a\n  // b", "//", "a\n  b");
+    check_comment("\t// a\n \t // b", "//", "\ta\n \t b");
+    check_comment("── alpha\n  ── β", "──", "alpha\n  β");
+    check_comment("§alpha\n  §β", "§", "alpha\n  β");
+    check_comment("  #1\n\n  #2\n  #3", "", "  1\n\n  2\n  3");
+    check_comment("#", "", "");
+    assert(hx::get_comment_token("    /// amogus", 0, "///\n//") == "///");
+    assert(hx::get_comment_token("··", 0, "///\n//") == "");
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    text.append("1\n2\n3");
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text == "/* 1\n2\n3 */");
+    hx::reset(t);
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text == "1\n2\n3");
+    hx::reset(t);
+    text.clear();
+    text.append("/* */");
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text.len == 0);
+}
+
+fn indent_tests() {
+    assert(hx::auto_detect_indent_style("x\n  a\n    b\n  z\n") == 2);
+    assert(hx::auto_detect_indent_style("x\n\ta\n\t\tb\n  z\n") == 0);
+    assert(hx::auto_detect_indent_style("hello\n") == -1);
+    assert(hx::indent_level_for_line("        fn new", 4, 4) == 2);
+    assert(hx::indent_level_for_line("\t\t\tfn new", 4, 4) == 3);
+    assert(hx::indent_level_for_line("\t    \tfn new", 4, 4) == 3);
+    assert(hx::indent_level_for_line("                                fn new",16,16) == 2);
+    var unit: u8[>..] = [];
+    assert(hx::normalize_indentation("X", "\t  abc", unit, 0, 4) == 3 && unit == "\t ");
+    assert(hx::dedent("a\n    x", 6, 4, 4) == 2);
+    assert(hx::dedent("\t  x", 3, 4, 4) == 1);
+    assert(hx::dedent(" a ", 3, 4, 4) == -1);
+    var text: u8[>..] = [];
+    text.append("fn f() {}\r\n");
+    var t = hx::Transaction {};
+    hx::insert_newline(text, [hx::range(9,8)], "\r\n", 4, 4, true, "//", hx::DEFAULT_PAIRS, t);
+    assert(hx::prepare(t, text.len));
+    hx::apply_text(text,t);
+    assert(text == "fn f() {\r\n    \r\n}\r\n");
+    assert(t.selection[0] == hx::range(15,14));
+    hx::reset(t);
+    text.clear();
+    text.append("  /// docs     \n");
+    hx::insert_newline(text, [hx::range(16,15)], "\n", 4, 4, true, "//\n///", hx::DEFAULT_PAIRS, t);
+    assert(hx::prepare(t, text.len));
+    hx::apply_text(text,t);
+    assert(text == "  /// docs\n  /// \n");
+    hx::reset(t);
+    hx::open_lines(text, [hx::range(0,1)], false, 1, "\n", 4, 4, true, "//\n///", t);
+    assert(hx::prepare(t, text.len));
+    hx::apply_text(text,t);
+    assert(text == "  /// \n  /// docs\n  /// \n");
+    hx::reset(t);
+    text.clear();
+    text.append("a\n  b\n c\n");
+    hx::indent_lines(text, [hx::range(0,text.len)], 1, 4, 4, t);
+    assert(hx::prepare(t, text.len));
+    hx::apply_text(text,t);
+    assert(text == "    a\n    b\n    c\n");
+    hx::reset(t);
+    hx::indent_lines(text, [hx::range(0,text.len)], -1, 4, 4, t);
+    assert(hx::prepare(t, text.len));
+    hx::apply_text(text,t);
+    assert(text == "a\nb\nc\n");
+    hx::reset(t);
+    hx::insert_tab(text, [hx::range(1,2)], 1, 4, t);
+    assert(t.data == "   ");
+}
+
+fn check_match(input: const u8[:], pat: const u8[:], expected: const u8[:]) {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    let ok = hxre::compile(p,pat,false,true,err);
+    if !ok { print(pat, " ", err); }
+    assert(ok);
+    let hit = hxre::find_match(p,m,input,0,input.len,true);
+    if hit.start < 0 || input[hit.start..hit.end] != expected {
+        print("pattern failed \"",pat,"\" in \"",input,"\" -> ",hit.start,"..",hit.end);
+        if hit.start >= 0 { print("got: ", input[hit.start..hit.end]); }
+        assert(false);
+    }
+}
+
+fn pattern_tests() {
+    check_match("abcabcabc","abc","abc");
+    check_match("abcabcabc","(ab+c)+?","abc");
+    check_match("abcabcabc","(ab+c)+","abcabcabc");
+    check_match("xxfoo123BARxx","(?i)FOO\\d+bar","foo123BAR");
+    check_match("xxfoo123BARxx","(?i:FOO)[0-9]{2,3}BAR","foo123BAR");
+    check_match("xx Straße","\\b\\w+\\b","xx");
+    check_match("école 12🏠","\\p{L}+","école");
+    check_match("xx Straße","\\bS\\w+\\b","Straße");
+    check_match("a\nβ自🏠123","[\\p{Greek}\\p{Han}]+","β自");
+    check_match("aaB_B2","[[:upper:]]+[[:word:]]+","B_B2");
+    check_match("abcαβγq","[\\p{Letter}&&[^a-z]]+","αβγ");
+    check_match("Hi Bob","(?i)[a-z--[h]]+","i");
+    check_match("xb\r\ny\r\nz","^y$","y");
+    check_match("aβγ","(?s).{2}","aβ");
+    check_match("abba","a|ab","a");
+    check_match("abba","ab|a","ab");
+    check_match("aaaaa","a{1,4}","aaaa");
+    check_match("aβ😀","\\x{3b2}\\U0001F600","β😀");
+    check_match("ab","a*ab|a*c?","ab");
+    check_match("abc","(?:a?)*b","ab");
+    check_match("你好","(?P<g>\\p{Han}+)","你好");
+}
+
+fn search_tests() {
+    var err: u8[>..] = [];
+    var result: u8[>..] = [];
+    var primary = 0;
+    let text: const u8[:] = "Foo, así, foo, 42\r\n";
+    var ranges: hx::Range[>..] = [hx::range(0,text.len)];
+    assert(hx::select_on_matches(text,ranges,primary,"\\w+",true,err));
+    assert(ranges.len == 4 && hx::fragment(text,ranges[1]) == "así");
+    assert(hx::keep_or_remove_matches(text,ranges,primary,"\\d+",true,false,err));
+    assert(ranges.len == 3 && primary == 0);
+    assert(hx::keep_or_remove_matches(text,ranges,primary,"^foo",false,true,err));
+    assert(ranges.len == 1 && ranges[0] == hx::range(0,3));
+    assert(hx::search(text,ranges,primary,"foo",-1,false,true,false,err));
+    assert(ranges.len == 1 && hx::fragment(text,ranges[0]) == "foo");
+    assert(hx::search(text,ranges,primary,"foo",1,true,true,true,err));
+    assert(ranges.len == 2 && primary == 0);
+    hx::search_selection_pattern(text,ranges,true,result);
+    assert(result == "\\bFoo\\b|\\bfoo\\b");
+    result.clear();
+    ranges.clear();
+    ranges.push(hx::range(0,text.len));
+    assert(hx::split_on_matches(text,ranges,primary,",\\s*|\\r?\\n",false,err));
+    assert(ranges.len == 4 && hx::fragment(text,ranges[3]) == "42");
+    assert(hx::substitute(text,"(?P<word>\\w+)(,)?","$word-$1$2",true,false,result,err) == 4);
+    assert(result == "Foo-Foo, así-así, foo-foo, 42-42\r\n");
+    assert(err.len == 0);
+    assert(!hx::select_on_matches(text,ranges,primary,"[z-a]",true,err));
+    assert(err.len > 0 && ranges.len == 4);
+    let watch = "aa ⌚aa \r\n aa";
+    assert(hx::find_nth_char(watch,'a',7,1) == 7);
+    assert(hx::find_nth_char(watch,'a',7,2) == 12);
+    assert(hx::find_nth_char(watch,'a',7,-1) == 6);
+    assert(hx::find_nth_char(watch,'a',7,-3) == 0);
+}
+
+// ReverseSearchCache tests from helix-core/src/search.rs. Replay every
+// UTF-8 scalar boundary, even those inside a greedy or empty match.
+fn reverse_comparison(text: const u8[:], pattern: const u8[:]) {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    assert(hxre::compile(p, pattern, false, true, err));
+    var cache = hx::ReverseSearchCache { capacity: 8, .. };
+    for pass in 2 {
+        var end = if pass == 0 { text.len } else { 0 };
+        while true {
+            let expected = hx::last_match(p,m,text,0,end);
+            let actual = hx::reverse_find(cache,p,m,text,end);
+            if actual != expected { print("reverse mismatch: ", pattern, " at ", end); }
+            assert(actual == expected && cache.size <= 8);
+            assert(hx::reverse_find(cache,p,m,text,end) == expected);
+            if pass == 0 {
+                if end == 0 { break; }
+                end = hx::prev_char(text,end);
+            } else {
+                if end == text.len { break; }
+                end = hx::next_char(text,end);
+            }
+        }
+    }
+}
+
+fn counted_reverse(text: const u8[:], pattern: const u8[:], n: i64, wrap: bool, extend: bool) {
+    var expected: hx::Range[>..] = [hx::point(text.len)];
+    var actual: hx::Range[>..] = [hx::point(text.len)];
+    var e = 0;
+    var a = 0;
+    var err: u8[>..] = [];
+    for _ in n { let _ = hx::search(text,expected,e,pattern,-1,extend,wrap,true,err); }
+    let _ = hx::search(text,actual,a,pattern,-n,extend,wrap,true,err);
+    assert(err.len == 0);
+    assert(expected == actual && e == a);
+}
+
+fn reverse_tests() {
+    let texts: const u8[:][3] = ["aaaaaaaaa b aaa\nfoo foo\r\nαβ é 🇵🇱\n", "baa baab aaaaaa", "abc\r\ndef\nabc\n"];
+    let patterns: const u8[:][19] = [
+        "a{1,4}", "a+", "a*", "a*|b", "a+|", "", ".*", ".+?", "[a-z]+",
+        "(?s).{0,3}", "(?m)^", "(?m)$", "\\A|\\z", "\\b", "\\b[a-z]+\\b",
+        "(?m)^abc$", "(?:aa|a)", "(?:a|aa)", "α|e\\p{M}*|🇵🇱",
+    ];
+    for txt in texts {
+        for pat in patterns { reverse_comparison(txt,pat); }
+    }
+    reverse_comparison("aa baaa baa","a{1,1000}");
+    reverse_comparison("aa baaa baa","b|a*");
+    reverse_comparison("aa baaa baa","a+|$");
+    counted_reverse("needle x needle\nneedle\n","needle",12,true,false);
+    counted_reverse("aaaaa b aaaaaaaaa\n","a{1,4}",7,true,false);
+    counted_reverse("baa baab aaaaaa\n","a*|b",8,true,false);
+    counted_reverse("abc\r\ndef\nabc\n","(?m)^|$",12,false,false);
+    counted_reverse("αβ é 🇵🇱 α é\n","α|e\\p{M}*|🇵🇱",12,true,true);
+    counted_reverse("aaaaa\n","aa",9,true,true);
+    var repeated: u8[>..] = [];
+    for _ in 5000 { repeated.append("aa "); }
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var cache = hx::ReverseSearchCache {};
+    var err: u8[>..] = [];
+    var out: u8[>..] = [];
+    assert(hxre::compile(p,"aa",false,true,err));
+    var end = repeated.len;
+    for _ in 5000 {
+        let hit = hx::reverse_find(cache,p,m,repeated,end);
+        assert(hit.start == end - 3 && hit.end == end - 1);
+        assert(cache.size <= hx::MAX_REVERSE_MATCHES);
+        end = hit.start;
+    }
+    assert(end == 0);
+    assert(hx::substitute(repeated,"(aa )+","$1",true,false,out,err) == 1 && out == "aa ");
+}
+
+fn syntax_tests() {
+    let s = "fn foo() -> &'static str { \"(hello world)\" }\n";
+    assert(hx::find_matching_bracket_fuzzy(s,34) == 41);
+    assert(hx::find_matching_bracket(s,41) == 27);
+    assert(hx::find_matching_bracket_fuzzy("fn foo() {\n    foo::<bar<>> \n}\n",22) == 26);
+    assert(hx::find_matching_bracket("let f = |x, y| 1;\n",8) == 13);
+    assert(hx::find_matching_bracket("x | y | z",2) == -1);
+    let macro = "\\\nfn foo() {\n    if let Some(_) = None {\n        testing!(\"foo)\");\n    }\n}\n";
+    let r = hx::range(61,60);
+    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,false,1)) == "foo)");
+    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,2)) == "(\"foo)\")");
+    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,3)) == "{\n        testing!(\"foo)\");\n    }");
+    let list = "let a = [\n    1,\n    2,\n    3,\n    4,\n    5,\n];\n";
+    var ranges: hx::Range[>..] = [hx::range(8,46)];
+    var primary = 0;
+    hx::select_all_children(list,ranges,primary);
+    assert(ranges.len == 5 && ranges[1] == hx::range(21,22));
+    ranges.pop_n(4);
+    ranges.push(hx::range(28,36));
+    hx::select_all_siblings(list,ranges,primary);
+    assert(ranges.len == 2 && primary == 1 && ranges[0] == hx::range(4,5) && ranges[1] == hx::range(8,46));
+    let code = "fn foo() {\n    let result = if true {\n        \"yes\"\n    } else {\n        \"no\"\n    }\n}\n";
+    let moved = hx::move_parent_node_end(code,hx::range(73,77),false,true);
+    let moved2 = hx::move_parent_node_end(code,moved,false,true);
+    assert(moved == hx::range(73,74) && moved2 == hx::range(73,63));
+    assert(hx::move_parent_node_end(code,moved2,false,true) == hx::range(73,58));
+    assert(hx::move_parent_node_end(code,hx::range(77,78),true,false) == hx::range(83,84));
+    let fns = "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n";
+    assert(hx::goto_object(fns,hx::range(0,1),'f',1) == hx::range(15,50));
+    assert(hx::goto_object(fns,hx::range(0,1),'f',2) == hx::range(66,101));
+    assert(hx::goto_object(fns,hx::range(15,101),'f',-1) == hx::range(15,50));
+    assert(hx::textobject_syntax(fns,hx::range(43,44),'f',true) == hx::range(15,50));
+    assert(hx::textobject_syntax(fns,hx::range(43,44),'f',false) == hx::range(41,50));
+    let html = "<script>let x = 1;</script>\n";
+    assert(hx::expand_selection(html,hx::range(13,12)) == hx::range(17,12));
+    assert(hx::expand_selection(html,hx::range(18,8)) == hx::range(27,0));
+    assert(hx::shrink_selection(html,hx::range(17,12)) == hx::range(13,12));
+    assert(hx::select_sibling(html,hx::range(13,12),true) == hx::range(14,15));
+    assert(hx::select_sibling(html,hx::range(13,12),false) == hx::range(11,8));
+}
+
+fn check_increment(text: const u8[:], amount: i64, expected: const u8[:]) {
+    var out: u8[>..] = [];
+    if !hx::increment(text,amount,out) || out != expected {
+        print(text," ",amount," expected ",expected," got ",out);
+        assert(false);
+    }
+}
+
+fn increment_tests() {
+    check_increment("170141183460469231731687303715884105727",1,"170141183460469231731687303715884105727");
+    check_increment("-170141183460469231731687303715884105728",-1,"-170141183460469231731687303715884105728");
+    check_increment("0xffffffffffffffffffffffffffffffff",1,"0x00000000000000000000000000000000");
+    check_increment("0x7fffffffffffffffffffffffffffffff",1,"0x7fffffffffffffffffffffffffffffff");
+    check_increment("-0001",2,"0001");
+    var out: u8[>..] = [];
+    assert(!hx::increment("170141183460469231731687303715884105728",1,out));
+    assert(!hx::increment("_9",1,out));
+    assert(!hx::increment("9_",1,out));
+    check_increment("100",1,"101");
+    check_increment("100",-1,"99");
+    check_increment("99",1,"100");
+    check_increment("100",1000,"1100");
+    check_increment("100",-1000,"-900");
+    check_increment("-1",1,"0");
+    check_increment("-1",2,"1");
+    check_increment("1",-1,"0");
+    check_increment("1",-2,"-1");
+    check_increment("0x0100",1,"0x0101");
+    check_increment("0x0100",-1,"0x00ff");
+    check_increment("0x0001",-1,"0x0000");
+    check_increment("0x0000",-1,"0x0000");
+    check_increment("0xffffffffffffffff",1,"0x10000000000000000");
+    check_increment("0xffffffffffffffff",2,"0x10000000000000001");
+    check_increment("0xffffffffffffffff",-1,"0xfffffffffffffffe");
+    check_increment("0xABCDEF1234567890",1,"0xABCDEF1234567891");
+    check_increment("0xabcdef1234567890",1,"0xabcdef1234567891");
+    check_increment("0o0107",1,"0o0110");
+    check_increment("0o0110",-1,"0o0107");
+    check_increment("0o0001",-1,"0o0000");
+    check_increment("0o7777",1,"0o10000");
+    check_increment("0o1000",-1,"0o0777");
+    check_increment("0o0107",10,"0o0121");
+    check_increment("0o0000",-1,"0o0000");
+    check_increment("0o1777777777777777777777",1,"0o2000000000000000000000");
+    check_increment("0o1777777777777777777777",2,"0o2000000000000000000001");
+    check_increment("0o1777777777777777777777",-1,"0o1777777777777777777776");
+    check_increment("0b00000100",1,"0b00000101");
+    check_increment("0b00000100",-1,"0b00000011");
+    check_increment("0b00000100",2,"0b00000110");
+    check_increment("0b00000100",-2,"0b00000010");
+    check_increment("0b00000001",-1,"0b00000000");
+    check_increment("0b00111111",10,"0b01001001");
+    check_increment("0b11111111",1,"0b100000000");
+    check_increment("0b10000000",-1,"0b01111111");
+    check_increment("0b0000",-1,"0b0000");
+    check_increment("0b1111111111111111111111111111111111111111111111111111111111111111",1,"0b10000000000000000000000000000000000000000000000000000000000000000");
+    check_increment("0b1111111111111111111111111111111111111111111111111111111111111111",2,"0b10000000000000000000000000000000000000000000000000000000000000001");
+    check_increment("0b1111111111111111111111111111111111111111111111111111111111111111",-1,"0b1111111111111111111111111111111111111111111111111111111111111110");
+    check_increment("999_999",1,"1_000_000");
+    check_increment("1_000_000",-1,"999_999");
+    check_increment("-999_999",-1,"-1_000_000");
+    check_increment("0x0000_0000_0001",8589869056,"0x0001_ffff_0001");
+    check_increment("0x0000_0000",-1,"0x0000_0000");
+    check_increment("0x0000_0000_0000",-1,"0x0000_0000_0000");
+    check_increment("0b01111111_11111111",1,"0b10000000_00000000");
+    check_increment("0b11111111_11111111",1,"0b1_00000000_00000000");
+    check_increment("999__999",1,"1__000__000");
+    check_increment("999__999__999",1,"1__000__000__000");
+    check_increment("-999__999",-1,"-1__000__000");
+    check_increment("-99__999",-1,"-100__000");
+    check_increment("0xFFFF__FFFF",1,"0x1__0000__0000");
+    check_increment("0o777__777",1,"0o1__000__000");
+    check_increment("0b1111__1111",1,"0b1__0000__0000");
+    check_increment("0___1",1,"0___2");
+    check_increment("0___1",-2,"-0___1");
+    check_increment("01__002",1,"01__003");
+}
+
+fn date_tests() {
+    check_increment("2020-02-28",1,"2020-02-29");
+    check_increment("2020-02-29",1,"2020-03-01");
+    check_increment("2020-01-31",1,"2020-02-01");
+    check_increment("2020-01-20",1,"2020-01-21");
+    check_increment("2021-01-01",-1,"2020-12-31");
+    check_increment("2021-01-31",-2,"2021-01-29");
+    check_increment("2020-02-28",1,"2020-02-29");
+    check_increment("2021-02-28",1,"2021-03-01");
+    check_increment("2021-03-01",-1,"2021-02-28");
+    check_increment("2020-02-29",-1,"2020-02-28");
+    check_increment("2020-02-20",-1,"2020-02-19");
+    check_increment("2021-03-01",-1,"2021-02-28");
+    check_increment("1980/12/21",100,"1981/03/31");
+    check_increment("1980/12/21",-100,"1980/09/12");
+    check_increment("1980/12/21",1000,"1983/09/17");
+    check_increment("1980/12/21",-1000,"1978/03/27");
+    check_increment("2021-11-24 07:12:23",1,"2021-11-24 07:13:23");
+    check_increment("2021-11-24 07:12",1,"2021-11-24 07:13");
+    check_increment("Wed Nov 24 2021",1,"Thu Nov 25 2021");
+    check_increment("24-Nov-2021",1,"25-Nov-2021");
+    check_increment("2021 Nov 24",1,"2021 Nov 25");
+    check_increment("Nov 24, 2021",1,"Nov 25, 2021");
+    check_increment("7:21:53 am",1,"7:22:53 am");
+    check_increment("7:21:53 AM",1,"7:22:53 AM");
+    check_increment("7:21 am",1,"7:22 am");
+    check_increment("23:24:23",1,"23:25:23");
+    check_increment("23:24",1,"23:25");
+    check_increment("23:59",1,"00:00");
+    check_increment("23:59:59",1,"00:00:59");
+    var out: u8[>..] = [];
+    assert(!increment::date_time("0000-00-00",1,out));
+    assert(!increment::date_time("1980-2-21",1,out));
+    assert(!increment::date_time("1980-12-1",1,out));
+    assert(!increment::date_time("12345",1,out));
+    assert(!increment::date_time("2020-02-30",1,out));
+    assert(!increment::date_time("1999-12-32",1,out));
+    assert(!increment::date_time("19-12-32",1,out));
+    assert(!increment::date_time("1-2-3",1,out));
+    assert(!increment::date_time("0000/00/00",1,out));
+    assert(!increment::date_time("1980/2/21",1,out));
+    assert(!increment::date_time("1980/12/1",1,out));
+    assert(!increment::date_time("12345",1,out));
+    assert(!increment::date_time("2020/02/30",1,out));
+    assert(!increment::date_time("1999/12/32",1,out));
+    assert(!increment::date_time("19/12/32",1,out));
+    assert(!increment::date_time("1/2/3",1,out));
+    assert(!increment::date_time("123:456:789",1,out));
+    assert(!increment::date_time("11:61",1,out));
+    assert(!increment::date_time("2021-55-12 08:12:54",1,out));
+}
+
+fn check_wrap(text: const u8[:], width: i64, expected: const u8[:]) {
+    var out: u8[>..] = [];
+    hx::reflow_hard_wrap(text,width,out);
+    if out != expected {
+        print(text," ",width," expected ",expected," got ",out);
+        assert(false);
+    }
+}
+
+fn wrap_tests() {
+    check_wrap("foo bar baz",5,"foo\nbar\nbaz");
+    check_wrap("foo\r\nbar\r\n",5,"foo\nbar\n");
+    check_wrap("> Memory\n> safety without garbage\n> collection.\n",20,"> Memory safety\n> without garbage\n> collection.\n");
+    check_wrap("📖 abc def",6,"📖 abc\ndef");
+    check_wrap("a bcdefgh",4,"a\nbcde\nfgh");
+    check_wrap("one\ntwo   three",18,"one two   three");
+}
+
+fn run_vector(v: vectors::Case) -> hx::Range {
+    let r = hx::range(v.a,v.b);
+    if v.op == "grapheme_aligned" { return hx::grapheme_aligned(v.text,r); }
+    if v.op == "min_width_1" { return hx::min_width_1(v.text,r); }
+    if v.op == "put_cursor" { return hx::put_cursor(v.text,r,v.arg,true); }
+    if v.op == "cursor" { return hx::point(hx::cursor(v.text,r)); }
+    if v.op == "find_char" { return hx::point(hx::find_nth_char(v.text,v.arg,v.a,v.count)); }
+    if v.op == "line_range" {
+        let start,end = hx::line_range(v.text,r);
+        return hx::range(start,end);
+    }
+    if v.op == "paragraph" { return hx::move_paragraph(v.text,r,v.count,v.arg != 0); }
+    if v.op == "paragraph_object" { return hx::textobject_paragraph(v.text,r,v.arg != 0,v.count); }
+    if starts_with(v.op,"word_") { return hx::textobject_word(v.text,r,v.op == "word_around",false); }
+    if starts_with(v.op,"pair_") { return hx::textobject_pair(v.text,r,v.arg,v.op == "pair_around",v.count); }
+    assert(starts_with(v.op,"next_") || starts_with(v.op,"prev_"));
+    let kind = if find(v.op,"_sub_") >= 0 { hx::SUB_WORD }
+               else if find(v.op,"_long_") >= 0 { hx::LONG_WORD } else { hx::WORD };
+    return hx::move_word(v.text,r,v.count,starts_with(v.op,"next_"),ends_with(v.op,"_end"),kind,false);
+}
+
+fn upstream_vectors() {
+    var failed = 0;
+    for v,i in vectors::CASES {
+        let actual = run_vector(v);
+        if actual.anchor != v.c || actual.head != v.d {
+            print("case ",i," ",v.op," expected ",v.c,",",v.d," got ",actual.anchor,",",actual.head);
+            failed += 1;
+        }
+    }
+    assert(failed == 0);
+    print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
+}

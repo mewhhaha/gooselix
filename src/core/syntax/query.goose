@@ -1,0 +1,99 @@
+// Port of helix-core/src/syntax.rs read_query. Runtime files can override
+// the embedded queries without rebuilding the editor. Expand each inherits
+// directive where it occurs, preserving the original pattern precedence.
+namespace ts;
+import os;
+import core.syntax.query_sources;
+import loader.grammar;
+
+fn slot(kind: const u8[:]) -> i64 {
+    for name,i in ["nodes","highlights","textobjects","indents","injections","tags",
+                   "locals","rainbows","folds","fold","context"] {
+        if kind == name { return i; }
+    }
+    -1
+}
+
+fn embedded_query(sources: const captures::Source[:], key: const u8[:]) -> const u8[:] {
+    var lo = 0;
+    var hi = sources.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let cmp = compare(sources[mid].language,key);
+        if cmp < 0 { lo = mid + 1; }
+        else if cmp > 0 { hi = mid; }
+        else { return sources[mid].text; }
+    }
+    ""
+}
+
+fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
+    var path: u8[>..] = [];
+    if grammar::runtime(path) {
+        format(path,"/queries/",language,"/",kind,".scm");
+        if file_exists(path) && read_file(path,out) { return; }
+    }
+    if kind == "highlights" {
+        out.append(embedded_query(captures::SOURCES,language));
+    } else {
+        var key: u8[>..] = [];
+        format(key,language,"/",kind);
+        out.append(embedded_query(captures::QUERIES,key));
+    }
+}
+
+struct QueryStep { language: u8[..64] = "", pos: i64 = -1, end: i64 = -1 }
+
+fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
+    if slot(kind) <= 0 || !grammar::identifier(language) { return false; }
+    var tasks: QueryStep[>..] = [];
+    var source: u8[>..] = [];
+    var initial = QueryStep {};
+    initial.language.append(language);
+    tasks.push(initial);
+    while tasks.len > 0 {
+        if tasks.len > 128 || source.len > 4194304 { return false; }
+        var task = tasks.pop();
+        if task.pos < 0 {
+            var cycle = false;
+            for step in tasks {
+                if step.pos >= 0 && step.language == task.language { cycle = true; break; }
+            }
+            if cycle { continue; }
+            task.pos = source.len;
+            load_query(task.language,kind,source);
+            task.end = source.len;
+        }
+        while task.pos < task.end {
+            let start = task.pos;
+            while task.pos < task.end && source[task.pos] != '\n' { task.pos += 1; }
+            let line = source[start..task.pos];
+            task.pos += 1;
+            var directive = trim(line);
+            if starts_with(directive,";") {
+                while starts_with(directive,";") { directive = trim(directive[1..]); }
+                if starts_with(directive,"inherits") {
+                    directive = trim(directive[8..]);
+                    if starts_with(directive,":") { directive = trim(directive[1..]); }
+                    tasks.push(task);
+                    var last = directive.len;
+                    for off in directive.len + 1 {
+                        let j = directive.len - off;
+                        if j > 0 && directive[j-1] != ',' { continue; }
+                        let name = trim(directive[j..last]);
+                        if grammar::identifier(name) {
+                            var parent = QueryStep {};
+                            parent.language.append(name);
+                            tasks.push(parent);
+                        }
+                        last = j - 1;
+                    }
+                    break;
+                }
+            }
+            out.append(line);
+            out.push('\n');
+        }
+    }
+    return trim(out).len > 0;
+}

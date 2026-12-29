@@ -1,0 +1,299 @@
+// helix-lsp/src/client.rs. All outbound messages share one ordered transport.
+namespace lsp;
+
+import lsp.config;
+import lsp.transport;
+import event.debounce;
+import platform.linux;
+
+namespace req = lsp_request;
+namespace notify = lsp_notification;
+
+root struct Client {
+    id: i64 = 0,
+    name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
+    settings: u8[>..] = [],
+    capabilities: u8[>..] = [],
+    initialized: bool = false,
+    uri: u8[>..] = [], previous: u8[>..] = [], version: i64 = -1,
+    encoding: OffsetEncoding = OffsetEncoding.Utf16,
+    sync_kind: i64 = 1, send_save: bool = true, save_text: bool = false,
+    resolve_completion: bool = false,
+    resolve_action: bool = false,
+    triggers: u8[>..] = [],
+    identifier: u8[>..] = [],
+    hints: bool = false, colors: bool = false,
+    diagnostic: bool = false,
+    changed: event::Debounce = event::Debounce {},
+    refresh: event::Debounce = event::Debounce {},
+}
+
+fn reset(client: Client&) {
+    client.name.clear();
+    client.cwd.clear();
+    client.folder.clear();
+    client.settings.clear();
+    client.capabilities.clear();
+    client.initialized = false;
+    client.uri.clear();
+    client.previous.clear();
+    client.version = -1;
+    client.encoding = OffsetEncoding.Utf16;
+    client.sync_kind = 1;
+    client.send_save = true;
+    client.save_text = false;
+    client.resolve_completion = false;
+    client.resolve_action = false;
+    client.triggers.clear();
+    client.identifier.clear();
+    client.hints = false;
+    client.colors = false;
+    client.diagnostic = false;
+    event::dismiss(client.changed);
+    event::dismiss(client.refresh);
+}
+
+fn workspace_folders(client: const Client&, out: u8[>..]&) {
+    out.append("[{\"uri\":");
+    json::format_string(out, client.folder);
+    out.append(",\"name\":");
+    json::format_string(out, path::basename(client.cwd));
+    out.append("}]");
+}
+
+fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
+    var p: u8[>..] = [];
+    format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\"},\"rootUri\":");
+    json::format_string(p, client.folder);
+    p.append(",\"rootPath\":");
+    json::format_string(p, client.cwd);
+    p.append(",\"workspaceFolders\":");
+    workspace_folders(client, p);
+    p.append(",\"initializationOptions\":");
+    p.append(if client.settings.len > 0 { client.settings[..] } else { "null" });
+    p.append(",\"capabilities\":{");
+    p.append("\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-32\",\"utf-16\"]},");
+    p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
+    p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
+    p.append("\"workspaceEdit\":{\"documentChanges\":true},\"diagnostics\":{\"refreshSupport\":true},");
+    p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
+    p.append("\"textDocument\":{\"synchronization\":{\"didSave\":true},");
+    p.append("\"completion\":{\"completionItem\":{\"snippetSupport\":true,\"insertReplaceSupport\":true,");
+    p.append("\"documentationFormat\":[\"markdown\",\"plaintext\"],");
+    p.append("\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}},");
+    p.append("\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},");
+    p.append("\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"markdown\",\"plaintext\"]}},");
+    p.append("\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},");
+    p.append("\"implementation\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},");
+    p.append("\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},");
+    p.append("\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"source\"]}},");
+    p.append("\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},");
+    p.append("\"publishDiagnostics\":{\"versionSupport\":true,\"tagSupport\":{\"valueSet\":[1,2]}},");
+    p.append("\"diagnostic\":{\"relatedDocumentSupport\":true},\"inlayHint\":{},\"colorProvider\":{}}}}");
+    return rpc::request(wire, req::Initialize, p) > 0;
+}
+
+fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd: const u8[:]) -> bool {
+    if plan.program.len == 0 || !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
+    reset(client);
+    client.id++;
+    client.name.append(plan.name);
+    client.cwd.append(cwd);
+    encode_uri(cwd, client.folder);
+    client.settings.append(plan.settings);
+    wire.timeout_ms = plan.timeout * 1000;
+    return initialize(client, wire) && rpc::flush(wire);
+}
+
+fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> bool {
+    let caps .= json::member(result, "capabilities");
+    if !rpc::object(caps) { return false; }
+    rpc::value(client.capabilities, caps);
+    client.encoding = offset_encoding(rpc::string(caps, "positionEncoding"));
+    let sync .= json::member(caps, "textDocumentSync");
+    client.sync_kind = if rpc::object(sync) { rpc::integer(sync, "change", 1) } else { rpc::number(sync, 1) };
+    client.send_save = !rpc::object(sync) || rpc::enabled(sync, "save");
+    client.save_text = rpc::boolean(json::member(sync, "save"), "includeText");
+    let completion .= json::member(caps, "completionProvider");
+    client.resolve_completion = rpc::boolean(completion, "resolveProvider");
+    client.resolve_action = rpc::boolean(json::member(caps, "codeActionProvider"), "resolveProvider");
+    var trigger .= rpc::first(json::member(completion, "triggerCharacters"));
+    while trigger {
+        client.triggers.append(rpc::text(trigger));
+        client.triggers.push(0);
+        trigger .= trigger.next;
+    }
+    client.hints = rpc::enabled(caps, "inlayHintProvider");
+    client.colors = rpc::enabled(caps, "colorProvider");
+    client.diagnostic = rpc::enabled(caps, "diagnosticProvider");
+    client.identifier.append(rpc::string(json::member(caps, "diagnosticProvider"), "identifier"));
+    client.initialized = true;
+    if !rpc::notification(wire, notify::Initialized, "{}") { return false; }
+    if client.settings.len > 0 && client.settings != "null" {
+        var settings: u8[>..] = [];
+        format(settings, "{\"settings\":", client.settings, "}");
+        if !rpc::notification(wire, notify::DidChangeConfiguration, settings) { return false; }
+    }
+    true
+}
+
+fn supports(client: const Client&, method: const u8[:]) -> bool {
+    if !client.initialized { return false; }
+    var key: const u8[:] = "";
+    if method == req::Formatting { key = "documentFormattingProvider"; }
+    else if method == req::RangeFormatting { key = "documentRangeFormattingProvider"; }
+    else if method == req::GotoDefinition { key = "definitionProvider"; }
+    else if method == req::GotoDeclaration { key = "declarationProvider"; }
+    else if method == req::GotoTypeDefinition { key = "typeDefinitionProvider"; }
+    else if method == req::GotoImplementation { key = "implementationProvider"; }
+    else if method == req::References { key = "referencesProvider"; }
+    else if method == req::DocumentHighlightRequest { key = "documentHighlightProvider"; }
+    else if method == req::HoverRequest { key = "hoverProvider"; }
+    else if method == req::SignatureHelpRequest { key = "signatureHelpProvider"; }
+    else if method == req::Completion { key = "completionProvider"; }
+    else if method == req::DocumentSymbolRequest { key = "documentSymbolProvider"; }
+    else if method == req::WorkspaceSymbolRequest { key = "workspaceSymbolProvider"; }
+    else if method == req::CodeActionRequest { key = "codeActionProvider"; }
+    else if method == req::Rename { key = "renameProvider"; }
+    else if method == req::ExecuteCommand { key = "executeCommandProvider"; }
+    else if method == req::CallHierarchyPrepare { key = "callHierarchyProvider"; }
+    else if method == req::DocumentLinkRequest { key = "documentLinkProvider"; }
+    else if method == req::InlayHintRequest { return client.hints; }
+    else if method == req::DocumentDiagnosticRequest { return client.diagnostic; }
+    else { return true; }
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let caps, _ = json::parse(client.capabilities, parsed, decoded);
+    return rpc::enabled(caps, key);
+}
+
+fn text_document(out: u8[>..]&, uri: const u8[:], version: i64 = -1) {
+    out.append("{\"textDocument\":{\"uri\":");
+    json::format_string(out, uri);
+    if version >= 0 { format(out, ",\"version\":", version); }
+}
+
+fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
+            text: const u8[:], version: i64) -> bool {
+    if !client.initialized || uri.len == 0 { return false; }
+    var p: u8[>..] = [];
+    text_document(p, uri, version);
+    p.append(",\"languageId\":");
+    json::format_string(p, language);
+    p.append(",\"text\":");
+    json::format_string(p, text);
+    p.append("}}");
+    if !rpc::notification(wire, notify::DidOpenTextDocument, p) { return false; }
+    client.uri.append(uri);
+    client.version = version;
+    if client.sync_kind == 2 { client.previous.append(text); }
+    event::schedule(client.refresh, rpc::now(), 0);
+    true
+}
+
+fn between_crlf(text: const u8[:], pos: i64) -> bool {
+    pos > 0 && pos < text.len && text[pos - 1] == '\r' && text[pos] == '\n'
+}
+
+fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) {
+    let prefix, suffix = diff::equal_edges(old, text);
+    // Expand a shared edge if it splits a CRLF. LSP has no position between
+    // the two bytes of a single line ending.
+    let a = prefix - (if between_crlf(old, prefix) || between_crlf(text, prefix) { 1 } else { 0 });
+    let b = suffix - (if between_crlf(old, old.len - suffix) || between_crlf(text, text.len - suffix) { 1 } else { 0 });
+    let start = advance_position(Position {}, old[..a], encoding);
+    let end = advance_position(start, old[a..old.len - b], encoding);
+    out.append("\"range\":");
+    write_range(out, Range { start, end });
+    out.append(",\"text\":");
+    json::format_string(out, text[a..text.len - b]);
+}
+
+fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64) -> bool {
+    event::dismiss(client.changed);
+    if client.uri.len == 0 || version <= client.version { return false; }
+    client.version = version;
+    if client.sync_kind == 0 { return true; }
+    var p: u8[>..] = [];
+    text_document(p, client.uri, version);
+    p.append("},\"contentChanges\":[{");
+    if client.sync_kind == 2 {
+        incremental_change(p, client.previous, text, client.encoding);
+        client.previous.clear();
+        client.previous.append(text);
+    } else {
+        p.append("\"text\":");
+        json::format_string(p, text);
+    }
+    p.append("}]}");
+    event::schedule(client.refresh, rpc::now(), 120);
+    return rpc::notification(wire, notify::DidChangeTextDocument, p, client.sync_kind == 1);
+}
+
+fn did_save(client: Client&, wire: rpc::Transport&, text: const u8[:]) -> bool {
+    if !client.initialized || !client.send_save || client.uri.len == 0 { return false; }
+    var p: u8[>..] = [];
+    text_document(p, client.uri);
+    p.push('}');
+    if client.save_text {
+        p.append(",\"text\":");
+        json::format_string(p, text);
+    }
+    p.push('}');
+    event::schedule(client.refresh, rpc::now(), 30);
+    rpc::notification(wire, notify::DidSaveTextDocument, p)
+}
+
+fn did_close(client: Client&, wire: rpc::Transport&) {
+    if client.uri.len == 0 { return; }
+    var p: u8[>..] = [];
+    text_document(p, client.uri);
+    p.append("}}");
+    let _ = rpc::notification(wire, notify::DidCloseTextDocument, p);
+    client.uri.clear();
+    client.previous.clear();
+    client.version = -1;
+    event::dismiss(client.changed);
+    event::dismiss(client.refresh);
+}
+
+fn shutdown(client: Client&, wire: rpc::Transport&) {
+    if wire.handle > 0 && !wire.failed && !wire.eof {
+        did_close(client, wire);
+        let _ = rpc::request(wire, req::Shutdown, "");
+        let _ = rpc::notification(wire, notify::Exit, "");
+        // Fire and forget. A stalled server cannot hold up :quit.
+        let until = rpc::now() + 80;
+        var body: u8[>..] = [];
+        while rpc::now() < until && !wire.failed && !wire.eof {
+            let _ = rpc::flush(wire);
+            let _ = rpc::receive(wire, body);
+            if !wire.eof { sleep_ms(1); }
+        }
+    }
+    rpc::disconnect(wire);
+    reset(client);
+}
+
+fn config_value(settings: json::Node?, section: const u8[:]) -> json::Node? {
+    if section.len == 0 { return settings; }
+    var group: json::Node? = settings;
+    for name in split(section, '.') { group .= json::member(group, name); }
+    return group;
+}
+
+fn configuration(client: const Client&, params: json::Node?, out: u8[>..]&) {
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let settings, _ = json::parse(client.settings, parsed, decoded);
+    out.push('[');
+    var item .= rpc::first(json::member(params, "items"));
+    var first = true;
+    while item {
+        if !first { out.push(','); }
+        first = false;
+        rpc::value(out, config_value(settings, rpc::string(item, "section")));
+        item .= item.next;
+    }
+    out.push(']');
+}

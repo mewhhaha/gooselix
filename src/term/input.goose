@@ -1,0 +1,148 @@
+// helix-term/src/ui/editor.rs -- one keymap for terminal input, recorded
+// macros, command-line keys and the upstream integration-test driver.
+namespace editor;
+import std;
+import core.syntax;
+import core.syntax.tree_sitter;
+import term.keymap;
+import term.keymap.default;
+import term.commands;
+import term.commands.insert;
+import term.commands.macros;
+import term.commands.word;
+import term.prompt;
+import term.picker;
+import view.document;
+import view.editor;
+
+fn finish_action(e: Editor&) {
+    if e.pending.len > 0 || e.prompt_kind.len > 0 { return; }
+    if e.mode != Mode.Insert { checkpoint(e); }
+    e.count = 0;
+    e.register = -1;
+}
+
+fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
+    let mode = mode_name(e.mode);
+    let custom = keys::override_index(e.config,mode,e.prefix,key);
+    if custom >= 0 {
+        let binding = e.config.bindings[custom];
+        out.append(e.config.commands[binding.first..binding.end]);
+        return true,false;
+    }
+    let index = keys::lookup(mode,e.prefix,key);
+    if index < 0 { return false,false; }
+    let binding = keys::BINDINGS[index];
+    out.append(binding.command);
+    return true,binding.sticky;
+}
+
+fn handle_key(e: Editor&, key: const u8[:]) {
+    if key.len == 0 || e.quit || e.doc < 0 { return; }
+    ts::activate(syntax::language_name(e.docs[e.doc].language));
+    if e.recording >= 0 && e.replaying.len == 0 {
+        e.record_start = e.macro_keys.len;
+        keys::encode(key,e.macro_keys);
+    }
+    e.follow = true;
+    if e.picker.len > 0 {
+        var selected: u8[>..] = [];
+        picker_key(e,key,selected);
+        if selected.len > 0 { execute(e,selected); finish_action(e); }
+        return;
+    }
+    if e.popup.len > 0 {
+        if key == "C-d" { e.popup_offset += 1; return; }
+        if key == "C-u" { e.popup_offset = max(0,e.popup_offset-1); return; }
+        e.popup.clear();
+        if key == "esc" || key == "C-c" { return; }
+    }
+    if e.prompt_kind.len > 0 {
+        prompt_key(e,key);
+        finish_action(e);
+        return;
+    }
+    clear_status(e);
+    if e.labels.len > 0 { label_key(e,key); return; }
+    let mode = e.mode;
+    if mode == Mode.Insert { keys::encode(key,e.last_insert); }
+    if e.pending.len > 0 {
+        if !character_callback(e,key) { finish_action(e); }
+        return;
+    }
+    if key == "esc" && e.prefix.len > 0 {
+        e.prefix.clear();
+        e.sticky.clear();
+        finish_action(e);
+        return;
+    }
+    var action: u8[>..] = [];
+    let found,sticky = input_binding(e,key,action);
+    let ch = keys::character(key);
+    if mode != Mode.Insert {
+        if ch >= '0' && ch <= '9' && (e.count > 0 || (ch != '0' && !found)) {
+            let n = 10*e.count+ch-'0';
+            if n <= 100000000 { e.count = n; }
+            return;
+        }
+        if key == "." && e.prefix.len == 0 {
+            var repeat: u8[>..] = [];
+            repeat.append(e.last_insert);
+            queue_macro(e,-3,repeat,count(e));
+            finish_action(e);
+            return;
+        }
+    }
+    if found && action.len == 0 {
+        if e.prefix.len > 0 { e.prefix.push(' '); }
+        e.prefix.append(key);
+        if sticky {
+            e.sticky.clear();
+            e.sticky.append(e.prefix);
+        }
+        return;
+    }
+    if found {
+        for cmd in split(action,0) {
+            execute(e,cmd);
+            if e.quit { break; }
+        }
+    } else if mode == Mode.Insert {
+        if e.prefix.len > 0 {
+            for part in split(e.prefix,' ') {
+                let c = keys::character(part);
+                if c >= 0 { insert_char(e,c); }
+            }
+        }
+        if ch >= 0 { insert_char(e,ch); }
+    }
+    if e.mode == Mode.Insert && mode != Mode.Insert {
+        e.last_insert.clear();
+        if e.prefix.len > 0 {
+            for part in split(e.prefix,' ') { keys::encode(part,e.last_insert); }
+        }
+        keys::encode(key,e.last_insert);
+    }
+    e.prefix.clear();
+    if e.mode != mode { e.sticky.clear(); }
+    e.prefix.append(e.sticky);
+    finish_action(e);
+}
+
+// The caller may instead interleave next_replay with asynchronous events.
+fn key_event(e: Editor&, key: const u8[:]) {
+    handle_key(e,key);
+    var replay: u8[>..] = [];
+    while !e.quit && next_replay(e,replay) { handle_key(e,replay); }
+}
+
+fn feed(e: Editor&, input: const u8[:]) -> bool {
+    var p = 0;
+    var key: u8[>..] = [];
+    while p < input.len && !e.quit {
+        p = keys::parse_macro(input,p,key);
+        if p < 0 { fail(e,"Invalid key sequence"); return false; }
+        key_event(e,key);
+    }
+    return true;
+}

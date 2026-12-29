@@ -1,0 +1,154 @@
+// Port of the tree-house highlighter used by helix-core. Resolve nested
+// scope precedence, local references and rainbow brackets in source order.
+// Expose scope names to the renderer so theme changes need no reparse.
+namespace ts;
+import std;
+import core.syntax.layers;
+import core.syntax.query_result;
+
+struct Mark {
+    start: i64, end: i64,
+    name: u8[..96] = "",
+    pattern: i64,
+    index: i64 = 0,
+}
+
+struct Ordered {
+    start: i64, end: i64, pattern: i64, index: i64,
+}
+
+fn ordered(a: Ordered, b: Ordered) -> bool {
+    if a.start != b.start { return a.start < b.start; }
+    if a.end != b.end { return a.end > b.end; }
+    if a.pattern != b.pattern { return a.pattern < b.pattern; }
+    return a.index < b.index;
+}
+
+fn source_order(caps: const Capture[:], order: Ordered[>..]&) {
+    for &c,i in caps {
+        if c.start < c.end {
+            order.push(Ordered { start: c.start, end: c.end, pattern: c.pattern, index: i });
+        }
+    }
+    sort(order) { a,b => ordered(a,b) };
+}
+
+fn mark(out: Mark[>..]&, start: i64, end: i64, name: const u8[:], pattern: i64) {
+    if start >= end || name.len == 0 || name.len > 96 { return; }
+    var token = Mark { start: start, end: end, pattern: pattern, index: out.len, .. };
+    token.name.append(name);
+    out.push(token);
+}
+
+struct Scope { end: i64, barrier: i64 }
+struct Definition { first: i64, past: i64, scope_end: i64, kind: i64, next: i64 }
+
+fn identifier_bucket(text: const u8[:]) -> i64 {
+    var hash = 0;
+    for c in text { hash = (hash * 33 + c) & 1023; }
+    hash
+}
+
+fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i64, out: Mark[>..]&) {
+    var order: Ordered[>..] = [];
+    source_order(captures,order);
+    var scopes: Scope[>..] = [Scope { end: text.len, barrier: 0 }];
+    var defs: Definition[>..] = [];
+    var buckets: i64[1024] = [-1;1024];
+    var i = 0;
+    while i < order.len {
+        let start = order[i].start;
+        let end = order[i].end;
+        while scopes.len > 1 && start >= scopes[scopes.len-1].end { scopes.pop_n(1); }
+        var reference = false;
+        var definition = -1;
+        while i < order.len && order[i].start == start && order[i].end == end {
+            let at = order[i].index;
+            let cap .= captures[at];
+            if cap.name == "local.scope" {
+                let barrier = if cap.property == "false" { start } else { scopes[scopes.len-1].barrier };
+                scopes.push(Scope { end: end, barrier: barrier });
+            } else if cap.name == "local.reference" { reference = true; }
+            else if starts_with(cap.name,"local.definition.") { definition = at; }
+            else if cap.name == "_" { reference = false; }
+            i += 1;
+        }
+        let word = text[start..end];
+        let scope = scopes[scopes.len-1];
+        let bucket = identifier_bucket(word);
+        if definition >= 0 {
+            defs.push(Definition { first: start, past: end, scope_end: scope.end,
+                                   kind: definition, next: buckets[bucket] });
+            buckets[bucket] = defs.len-1;
+        } else if reference && end > first && start < past {
+            var n = buckets[bucket];
+            while n >= 0 {
+                let def = defs[n];
+                if def.first < scope.barrier { break; }
+                if def.scope_end >= end && def.past <= start && text[def.first..def.past] == word {
+                    mark(out,start,end,captures[def.kind].name[17..],1000000);
+                    break;
+                }
+                n = def.next;
+            }
+        }
+    }
+}
+
+fn rainbows(captures: const Capture[:], colors: i64, out: Mark[>..]&) {
+    var order: Ordered[>..] = [];
+    source_order(captures,order);
+    var ends: i64[>..] = [];
+    var name: u8[>..] = [];
+    for entry in order {
+        let cap .= captures[entry.index];
+        while ends.len > 0 && ends[ends.len-1] <= cap.start { ends.pop_n(1); }
+        if cap.name == "rainbow.scope" { ends.push(cap.end); }
+        else if cap.name == "rainbow.bracket" && ends.len > 0 {
+            name.clear();
+            format(name,"rainbow.",(ends.len-1) % colors);
+            mark(out,cap.start,cap.end,name,2000000);
+        }
+    }
+}
+
+fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
+               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
+    var captures: Capture[>..] = [];
+    if !layer_query(layer,spans,text,"highlights",first,past,revision,captures) { return false; }
+    var marks: Mark[>..] = [];
+    for &c in captures {
+        if c.end > first && c.start < past { mark(marks,c.start,c.end,c.name,c.pattern); }
+    }
+    captures.clear();
+    // Resolve definitions before the viewport. The root and enclosing
+    // local scopes are included by Tree-sitter's overlapping byte range.
+    if layer_query(layer,spans,text,"locals",layer.start,past,revision,captures) {
+        references(text,captures,first,past,marks);
+    }
+    captures.clear();
+    if colors > 0 && layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
+        rainbows(captures,colors,marks);
+    }
+    sort(marks) { a,b =>
+        a.start < b.start || (a.start == b.start && (a.end > b.end ||
+        (a.end == b.end && (a.pattern < b.pattern || (a.pattern == b.pattern && a.index < b.index)))))
+    };
+    for &m,i in marks {
+        if i+1 < marks.len && marks[i+1].start == m.start && marks[i+1].end == m.end { continue; }
+        if !starts_with(m.name,"_") { out.push(m); }
+    }
+    true
+}
+
+fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
+              revision: i64, colors: i64, out: Mark[>..]&) -> bool {
+    var stack: Layer[>..] = [];
+    var spans: Span[>..] = [];
+    if !layers(language,text,first,past,revision,stack,spans) { return false; }
+    var parsed = false;
+    for layer in stack {
+        if layer_marks(layer,spans,text,first,past,revision,colors,out) { parsed = true; }
+    }
+    parsed
+}

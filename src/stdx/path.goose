@@ -1,0 +1,153 @@
+// helix-stdx/src/path.rs and env.rs, Linux path semantics.
+namespace path;
+import os;
+import platform.linux;
+
+fn last_separator(name: const u8[:], sep: u8) -> i64 {
+    for n in name.len {
+        let i = name.len-1-n;
+        if name[i] == sep { return i; }
+    }
+    return -1;
+}
+
+fn parent(name: const u8[:]) -> const u8[:] {
+    var end = name.len;
+    while end > 1 && name[end-1] == '/' { end -= 1; }
+    let i = last_separator(name[..end],'/');
+    if i < 0 { return "."; }
+    return name[..max(1,i)];
+}
+
+fn basename(name: const u8[:]) -> const u8[:] {
+    name[last_separator(name,'/')+1..]
+}
+
+fn extension(name: const u8[:]) -> const u8[:] {
+    let file = basename(name);
+    let dot = last_separator(file,'.');
+    return if dot < 1 { "" } else { file[dot+1..] };
+}
+
+fn join(dir: const u8[:], name: const u8[:], out: u8[>..]&) {
+    if name.len == 0 || name[0] != '/' {
+        out.append(dir);
+        if dir.len > 0 && dir[dir.len-1] != '/' { out.push('/'); }
+    }
+    out.append(name);
+}
+
+fn expand_tilde(name: const u8[:], out: u8[>..]&) {
+    if (name == "~" || starts_with(name,"~/")) && env("HOME",out) {
+        out.append(name[1..]);
+    } else { out.append(name); }
+}
+
+// Preserve symlink identity when normalizing file arguments. The last
+// component need not exist yet, for example when using :open on a new file.
+fn canonicalize(name: const u8[:], out: u8[>..]&) -> bool {
+    if name.len == 0 { return false; }
+    var expanded: u8[>..] = [];
+    expand_tilde(name,expanded);
+    var full: u8[>..] = [];
+    if expanded.len == 0 || expanded[0] != '/' {
+        if !unix::cwd(full) { return false; }
+        full.push('/');
+    }
+    full.append(expanded);
+    var result: u8[>..] = [];
+    for part in split(full,'/') {
+        if part.len == 0 || part == "." { continue; }
+        if part == ".." {
+            let at = last_separator(result,'/');
+            if at >= 0 { result.pop_n(result.len-at); }
+            continue;
+        }
+        for b in part { if b == 0 { return false; } }
+        result.push('/');
+        result.append(part);
+    }
+    if result.len == 0 { result.push('/'); }
+    if result.len >= 4096 { return false; }
+    out.append(result);
+    return true;
+}
+
+fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
+    if cwd == "/" && starts_with(name,"/") && name.len > 1 { return name[1..]; }
+    if cwd.len > 0 && name.len > cwd.len && starts_with(name,cwd) && name[cwd.len] == '/' {
+        return name[cwd.len+1..];
+    }
+    return name;
+}
+
+fn mkdir_all(dir: const u8[:]) -> bool {
+    if dir.len == 0 || is_dir(dir) { return true; }
+    for i in 1..dir.len {
+        if dir[i] == '/' && !is_dir(dir[..i]) && !make_dir(dir[..i]) { return false; }
+    }
+    return is_dir(dir) || make_dir(dir);
+}
+
+fn workspace(start: const u8[:], out: u8[>..]&) {
+    var dir = start;
+    var candidate: u8[>..] = [];
+    loop {
+        for marker in [".git",".helix",".hg",".jj",".svn"] {
+            candidate.clear();
+            join(dir,marker,candidate);
+            if is_dir(candidate) || file_exists(candidate) { out.append(dir); return; }
+        }
+        let up = parent(dir);
+        if up == dir || up == "." { break; }
+        dir = up;
+    }
+    out.append(start);
+}
+
+// statx has the same layout on x64 and arm64.
+struct Metadata {
+    exists: bool = false,
+    mode: i64 = 0,
+    links: i64 = 0,
+    uid: i64 = 0,
+    gid: i64 = 0,
+    inode: i64 = 0,
+    size: i64 = 0,
+    mtime: i64 = 0,
+}
+
+fn number(data: const u8[:], start: i64, size: i64) -> i64 {
+    var n = 0;
+    for i in size { n = (n << 8) | data[start+size-i-1]; }
+    return n;
+}
+
+fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
+    var data: u8[256] = [0;256];
+    if unix::hx_stat(name,data[..],if follow { 0 } else { 256 }) < 0 { return Metadata {}; }
+    return Metadata {
+        exists:true, mode:number(data,28,2), links:number(data,16,4),
+        uid:number(data,20,4), gid:number(data,24,4), inode:number(data,32,8),
+        size:number(data,40,8), mtime:number(data,112,8)*1000000000+number(data,120,4),
+    };
+}
+
+fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
+
+fn resolve_target(name: const u8[:], out: u8[>..]&) -> bool {
+    var current: u8[>..] = [];
+    current.append(name);
+    var link: u8[4096] = [0;4096];
+    var target: u8[>..] = [];
+    for _ in 40 {
+        let n = unix::hx_readlink(current,link[..]);
+        if n == -22 || n == -2 { out.append(current); return true; }
+        if n <= 0 || n >= link.len { return false; }
+        target.clear();
+        join(parent(current),link[..n],target);
+        current.clear();
+        current.append(target);
+    }
+    return false;
+}

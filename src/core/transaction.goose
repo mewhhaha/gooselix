@@ -1,0 +1,196 @@
+// helix-core/src/transaction.rs
+// An edit always addresses the *old* text. Store insertion bytes in a single
+// arena so the operation list is cheap to copy, sort and invert.
+namespace hx;
+import std;
+import core.chars;
+import core.selection;
+
+struct Edit {
+    start: i64,
+    end: i64,
+    a: i64,
+    b: i64,
+}
+
+root struct Transaction {
+    edits: Edit[>..] = [],
+    data: u8[>..] = [],
+    selection: Range[>..] = [],
+    primary: i64 = -1,
+    offset: i64 = 0,
+}
+
+fn change(t: Transaction&, start: i64, end: i64, insert: const u8[:]) {
+    if start == end && insert.len == 0 { return; }
+    let a = t.data.len;
+    t.data.append(insert);
+    t.edits.push(Edit { start:start, end:end, a:a, b:t.data.len });
+    t.offset += insert.len - (end-start);
+}
+
+fn delete(t: Transaction&, start: i64, end: i64) {
+    if start < end { change(t,start,end,""); }
+}
+
+fn reset(t: Transaction&) {
+    t.edits.clear();
+    t.data.clear();
+    t.selection.clear();
+    t.primary = -1;
+    t.offset = 0;
+}
+
+// Stable order is important when two selections paste at the same line
+// boundary. Coalesce intersecting deletions, reject ambiguous replacements.
+fn prepare(t: Transaction&, len: i64) -> bool {
+    for i in t.edits.len {
+        let op = t.edits[i];
+        if op.start < 0 || op.end < op.start || op.end > len { return false; }
+        var j = i;
+        while j > 0 && t.edits[j-1].start > op.start {
+            t.edits[j] = t.edits[j-1];
+            j -= 1;
+        }
+        t.edits[j] = op;
+    }
+    var n = 0;
+    var offset = 0;
+    for op in t.edits {
+        if n > 0 {
+            let prev = t.edits[n-1];
+            if prev.end > op.start || (prev.end == op.start && prev.a == prev.b && op.a == op.b) {
+                if prev.a != prev.b || op.a != op.b { return false; }
+                let end = max(prev.end,op.end);
+                t.edits[n-1].end = end;
+                offset -= end-prev.end;
+                continue;
+            }
+            if prev.start == op.start && prev.end == op.end && prev.b == op.a {
+                t.edits[n-1].b = op.b;
+                offset += op.b-op.a;
+                continue;
+            }
+        }
+        t.edits[n] = op;
+        n += 1;
+        offset += op.b-op.a-(op.end-op.start);
+    }
+    t.edits.pop_n(t.edits.len-n);
+    t.offset = offset;
+    return true;
+}
+
+enum Assoc { Before, After, BeforeSticky, AfterSticky, BeforeWord, AfterWord }
+
+fn insertion_offset(data: const u8[:], assoc: Assoc) -> i64 {
+    if assoc == Assoc.Before || assoc == Assoc.BeforeSticky { return 0; }
+    if assoc == Assoc.AfterWord {
+        var i = 0;
+        while i < data.len && char_is_word(char_at(data,i)) { i = next_char(data,i); }
+        return i;
+    }
+    if assoc == Assoc.BeforeWord {
+        var i = data.len;
+        while i > 0 && char_is_word(char_before(data,i)) { i = prev_char(data,i); }
+        return i;
+    }
+    return data.len;
+}
+
+struct Mapping { index: i64 = 0, offset: i64 = 0 }
+
+fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64, assoc: Assoc) -> i64 {
+    while m.index < t.edits.len {
+        let op = t.edits[m.index];
+        if pos < op.start { break; }
+        let base = op.start+m.offset;
+        if op.start == op.end && pos == op.start {
+            return base+insertion_offset(t.data[op.a..op.b],assoc);
+        }
+        if pos < op.end {
+            if op.a == op.b || (pos == op.start && assoc != Assoc.BeforeWord && assoc != Assoc.AfterWord) {
+                return base;
+            }
+            let inserted = t.data[op.a..op.b];
+            // Rust's sticky association compares Unicode scalar counts, not
+            // UTF-8 byte lengths. Preserve the ordinal even across case folds.
+            if assoc == Assoc.AfterSticky {
+                var old = op.start;
+                var new_pos = 0;
+                var relative = 0;
+                while old < op.end && new_pos < inserted.len {
+                    if old == pos { relative = new_pos; }
+                    old = next_char(text,old);
+                    new_pos = next_char(inserted,new_pos);
+                }
+                if old == op.end && new_pos == inserted.len { return base+relative; }
+            }
+            return base+insertion_offset(inserted,assoc);
+        }
+        m.offset += op.b-op.a-(op.end-op.start);
+        m.index += 1;
+    }
+    return pos+m.offset;
+}
+
+fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> i64 {
+    var m = Mapping {};
+    return map_endpoint(text,t,m,pos,assoc);
+}
+
+// The two endpoints of a nonempty selection stick to the selected text.
+// Walking sorted ranges and edits together avoids a quadratic multi-edit.
+fn map_ranges(text: const u8[:], t: const Transaction&, ranges: Range[:]) {
+    var m = Mapping {};
+    for &r in ranges {
+        let left = map_endpoint(text,t,m,lo(r),Assoc.AfterSticky);
+        let right = if r.anchor == r.head { left } else { map_endpoint(text,t,m,hi(r),Assoc.BeforeSticky) };
+        r = if r.anchor > r.head { range(right,left) } else { range(left,right) };
+    }
+}
+
+// One memmove for ordinary typing. For many cursors build the new text in
+// a single forward pass instead of shifting the tail once per selection.
+fn apply_text(text: u8[>..]&, t: const Transaction&) {
+    if t.edits.len == 0 { return; }
+    if t.edits.len == 1 {
+        let op = t.edits[0];
+        let length = text.len;
+        if t.offset > 0 { text.resize(length+t.offset,0); }
+        if t.offset != 0 && op.end < length {
+            text[op.end+t.offset..length+t.offset].move_from(text[op.end..length]);
+        }
+        if t.offset < 0 { text.pop_n(-t.offset); }
+        text[op.start..op.end+t.offset].move_from(t.data[op.a..op.b]);
+        return;
+    }
+    var next: u8[>..] = [];
+    var at = 0;
+    for op in t.edits {
+        next.append(text[at..op.start]);
+        next.append(t.data[op.a..op.b]);
+        at = op.end;
+    }
+    next.append(text[at..]);
+    text.clear();
+    text.append(next);
+}
+
+fn apply_changes(text: u8[>..]&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
+    if t.selection.len == 0 { map_ranges(text,t,ranges[..]); }
+    else {
+        ranges.clear();
+        ranges.append(t.selection);
+        if t.primary >= 0 { primary = t.primary; }
+    }
+    apply_text(text,t);
+    ensure_invariants(text,ranges,primary);
+}
+
+fn invert(text: const u8[:], t: const Transaction&, inverse: Transaction&) {
+    for op in t.edits {
+        let start = op.start-inverse.offset;
+        change(inverse,start,start+op.b-op.a,text[op.start..op.end]);
+    }
+}

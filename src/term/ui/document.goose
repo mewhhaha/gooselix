@@ -1,0 +1,191 @@
+// Port of helix-term/src/ui/document.rs. Paint visible graphemes and their
+// cell mappings in order, preserving byte positions through tabs, wide
+// clusters, wrapped rows, inlay hints and the selectable final EOF cell.
+namespace tui;
+import term.ui.color;
+import term.ui.cursor_graphics;
+import std;
+import core.chars;
+import core.graphemes;
+import core.selection;
+import core.match_brackets;
+import term.ui.formatter;
+import term.ui.text_decorations;
+import view.gutter;
+
+struct ViewContext {
+    body: Rect,
+    gutter: i64,
+    left: i64,
+    cursor: i64,
+    current_row: i64,
+    current_col: i64,
+    matching: i64,
+    focused: bool,
+    primary: i64,
+    insert: bool,
+    paint: Paint,
+}
+
+fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
+                 row: VisualLine, y: i64, selected: bool) {
+    let line = rect(v.body.x, y, v.body.width, 1);
+    if selected && opts.cursorline {
+        let key: const u8[:] = if row.line == v.current_row { "ui.cursorline.primary" }
+            else { "ui.cursorline.secondary" };
+        set_style(f, line, get_style(f.theme, key));
+    }
+    for bp in f.breakpoints {
+        if bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
+    }
+    if opts.cursorcolumn && v.focused {
+        let x = line.x + v.current_col - v.left;
+        if inside(line, x, y) { set_style(f, rect(x,y,1,1), get_style(f.theme, "ui.cursorcolumn.primary")); }
+    }
+    if opts.ruler > 0 {
+        let x = line.x + opts.ruler - 1 - v.left;
+        if inside(line, x, y) { set_style(f, rect(x,y,1,1), get_style(f.theme, "ui.virtual.ruler")); }
+    }
+    if row.part > 0 {
+        let _ = set_string(f, line.x + row.prefix - 2, y, "↪ ", 2, themed(f, "ui.virtual.wrap"));
+    }
+}
+
+fn draw_hint(f: Frame&, hint: Inlay, x: i64, y: i64, line: Rect, style: Style) {
+    // The label belongs to this frame's arena. Copy only the visible label
+    // while drawing, keeping terminal text and decoration storage distinct.
+    var p = hint.start;
+    var at = x;
+    while p < hint.end && at < right(line) {
+        let end = hx::next_grapheme(f.labels[..hint.end], p);
+        let width = hx::grapheme_width(f.labels[..hint.end], p, at - x, 4);
+        if at >= line.x && at + width <= right(line) {
+            put(f, at, y, f.labels[p..end], width, style, hint.pos);
+        }
+        at += width;
+        p = end;
+    }
+}
+
+fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, style: Style,
+            x: i64, y: i64, width: i64, pos: i64, leading: bool) {
+    let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+    for at in max(view.body.x, x)..min(right(view.body), x + width) {
+        let column = at - view.body.x + view.left;
+        if opts.whitespace && at == x {
+            put(f, at, y, "→", 1, patch(style, view.paint.whitespace), pos);
+        } else if opts.indent_guides && leading && column % indent == 0 {
+            put(f, at, y, "│", 1, patch(style, view.paint.guide), pos);
+        } else { put(f, at, y, " ", 1, style, pos); }
+    }
+}
+
+fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i64, y: i64,
+                    width: i64, style: Style) -> Style {
+    let resolved = patch(style,v.paint.primary_cursor);
+    let fg = if resolved.fg >= 0 { resolved.fg } else if f.base.fg >= 0 { f.base.fg } else { 0xffffff };
+    let bg = if resolved.bg >= 0 { resolved.bg } else if f.base.bg >= 0 { f.base.bg } else { 0 };
+    let reversed = (resolved.add & REVERSED) != 0;
+    var rgb = if reversed { fg } else { bg };
+    let foreground = if reversed { bg } else { fg };
+    let i = scope_exact(f.theme,"ui.cursor.smear");
+    if i >= 0 {
+        let smear = f.theme.entries[i].style;
+        if smear.bg >= 0 { rgb = smear.bg; }
+        else if smear.fg >= 0 { rgb = smear.fg; }
+    }
+    let target = cursor_target(opts,v.body,x,y,v.paint.cursor_kind,width,rgb);
+    if target.rgb < 0 { return style; }
+    set_cursor(f,x,y,NO_CURSOR);
+    f.cursor_target = target;
+    var result = style;
+    if v.paint.cursor_kind == BLOCK {
+        // Kitty z=-1 places the image between the glyph and its cell background.
+        if (style.add & REVERSED) != 0 { result.bg = foreground; }
+        else { result.fg = foreground; }
+    }
+    return result;
+}
+
+fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
+                 rows: const VisualLine[:], v: const ViewContext&, opts: const Options&) {
+    var selection = 0;
+    var overlay = OverlayCursor {};
+    var syntax_cursor = OverlayCursor {};
+    let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+    for row, i in rows {
+        if i >= v.body.height { break; }
+        let y = v.body.y + i;
+        let selected = v.focused && line_has_cursor(text, ranges, row.line_start, row.line_end);
+        if v.gutter > 0 {
+            gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
+                selected && f.terminal_focused,row.part == 0,row.line_start == text.len,
+                opts.relative && !v.insert && v.focused);
+        }
+        decorate_line(f, v, opts, row, y, selected);
+        var col = row.prefix;
+        var p = row.start;
+        var leading = row.part == 0;
+        var hint = first_inlay(f.inlays, p);
+        while p < row.end && col < v.left + v.body.width {
+            while hint < f.inlays.len && f.inlays[hint].pos <= p {
+                let h = f.inlays[hint];
+                if h.pos == p {
+                    let hint_x = v.body.x + col - v.left;
+                    let hint_style = if h.color >= 0 {
+                        color_swatch(cell_at(f,max(v.body.x,hint_x),y).style,h.color)
+                    } else { patch(f.base,v.paint.inlay) };
+                    draw_hint(f,h,hint_x,y,v.body,hint_style);
+                    col += h.columns;
+                }
+                hint += 1;
+            }
+            let x = v.body.x + col - v.left;
+            let newline = p == row.line_end;
+            let next = if newline { row.end } else { hx::next_grapheme(text, p) };
+            let width = if newline { 1 } else { hx::grapheme_width(text, p, col, opts.tab_width) };
+            if !newline && text[p] != ' ' && text[p] != '\t' { leading = false; }
+            if x + width > v.body.x && x < right(v.body) {
+                let base = cell_at(f, max(v.body.x, x), y).style;
+                var style = base;
+                if f.syntax_spans.len != 0 { style = patch(style, overlay_at(syntax_cursor, f.syntax_spans, p)); }
+                if f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
+                if v.focused {
+                    let original = style;
+                    style = patch(style, selection_at(text, ranges, v.primary, selection, p,
+                        v.insert, f.terminal_focused, v.paint));
+                    if p == v.matching { style = patch(style, v.paint.match_bracket); }
+                    if p == v.cursor {
+                        var kind = v.paint.cursor_kind;
+                        if kind == BLOCK { kind = if f.terminal_focused { NO_CURSOR } else { UNDERLINE }; }
+                        set_cursor(f, max(v.body.x, x), y, kind);
+                        if opts.cursor_smear && f.terminal_focused {
+                            let under = if v.paint.cursor_kind == BLOCK { original } else { style };
+                            let cell = graphical_cursor(f,opts,v,max(v.body.x,x),y,width,under);
+                            if f.cursor_target.rgb >= 0 { style = cell; }
+                        }
+                    }
+                }
+                if newline {
+                    if opts.whitespace && p < text.len {
+                        put(f, x, y, "⏎", 1, patch(style, v.paint.whitespace), p);
+                    } else { put(f, x, y, " ", 1, style, p); }
+                } else if text[p] == '\t' {
+                    draw_tab(f, v, opts, style, x, y, width, p, leading);
+                } else if x < v.body.x || x + width > right(v.body) {
+                    for j in max(x,v.body.x)..min(x + width,right(v.body)) {
+                        put(f, j, y, " ", 1, style, p);
+                    }
+                } else if text[p] == ' ' && opts.whitespace {
+                    put(f, x, y, "·", 1, patch(style, v.paint.whitespace), p);
+                } else if leading && opts.indent_guides && col % indent == 0 {
+                    put(f, x, y, "│", 1, patch(style, v.paint.guide), p);
+                } else {
+                    put(f, x, y, text[p..next], width, style, p);
+                }
+            }
+            col += width;
+            p = next;
+        }
+    }
+}

@@ -1,0 +1,158 @@
+// helix-lsp/src/lib.rs registry. Each process owns separate I/O stacks.
+// Keep the language's configured order when choosing a feature provider.
+namespace svc;
+
+import lsp.client;
+import lsp.file_event;
+import lsp.state;
+import lsp_types.progress;
+import lsp_types.document_diagnostic;
+
+struct Connection {
+    client: lsp::Client&,
+    wire: rpc::Transport&,
+    files: lsp::Watchers&,
+}
+
+var server1 = lsp::Client {};
+var server2 = lsp::Client {};
+var server3 = lsp::Client {};
+var server4 = lsp::Client {};
+var server5 = lsp::Client {};
+var transport1 = rpc::Transport {};
+var transport2 = rpc::Transport {};
+var transport3 = rpc::Transport {};
+var transport4 = rpc::Transport {};
+var transport5 = rpc::Transport {};
+var files1 = lsp::Watchers {};
+var files2 = lsp::Watchers {};
+var files3 = lsp::Watchers {};
+var files4 = lsp::Watchers {};
+var files5 = lsp::Watchers {};
+
+var connections = [
+    Connection { server1, transport1, files1 },
+    Connection { server2, transport2, files2 },
+    Connection { server3, transport3, files3 },
+    Connection { server4, transport4, files4 },
+    Connection { server5, transport5, files5 },
+];
+
+var next_server = 1;
+var lsp_enabled = true;
+var inlay_hints = false;
+var diagnostics = diagnostic::Diagnostics {};
+var progress: rpc::Progress[>..] = [];
+
+struct Override { a: i64, program: i64, args: i64, b: i64 }
+var overrides: Override[>..] = [];
+var override_bytes: u8[>..] = [];
+
+fn language_server(language: const u8[:], program: const u8[:], arguments: const u8[:]) {
+    let a = override_bytes.len;
+    override_bytes.append(language);
+    let command = override_bytes.len;
+    override_bytes.append(program);
+    let args = override_bytes.len;
+    override_bytes.append(arguments);
+    overrides.push(Override { a, command, args, override_bytes.len });
+}
+
+fn diagnostic_at(cursor: i64) -> const u8[:] {
+    let i = diagnostic::at(diagnostics, buffer.path, cursor);
+    if i < 0 { return ""; }
+    diagnostic::field(diagnostics, diagnostics.entries[i].message)
+}
+
+fn current_document(c: Connection) -> lsp::Document {
+    return lsp::Document { buffer.text, buffer.starts, c.client.encoding };
+}
+
+fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:]) -> bool {
+    if !lsp::start(c.client, c.wire, plan, dir) { return false; }
+    c.client.id = next_server;
+    next_server++;
+    true
+}
+
+fn start_servers() {
+    if buffer.path.len == 0 || !lsp_enabled { return; }
+    let lang = lsp::language(buffer.language);
+    var dir: u8[>..] = [];
+    lsp::find_workspace(buffer.path, buffer.cwd, lang.roots, dir);
+    // Session-local overrides outrank user config and the default registry.
+    for j in overrides.len {
+        let o = overrides[overrides.len - j - 1];
+        if override_bytes[o.a..o.program] != buffer.language { continue; }
+        var plan = lsp::ServerConfig {};
+        plan.name.append(buffer.language);
+        plan.program.append(override_bytes[o.program..o.args]);
+        plan.arguments.append(override_bytes[o.args..o.b]);
+        let _ = start_connection(connections[0], plan, dir);
+        return;
+    }
+    var override: u8[>..] = [];
+    if env("GOOSELIX_LSP", override) {
+        if override.len > 0 {
+            var plan = lsp::ServerConfig {};
+            plan.name.append(buffer.language);
+            plan.program.append(override);
+            let _ = start_connection(connections[0], plan, dir);
+        }
+        return;
+    }
+    var user: u8[>..] = [];
+    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    var names: u8[>..] = [];
+    lsp::server_names(user, buffer.language, names);
+    var next = 0;
+    for name in split(names, '\x00') {
+        if name.len == 0 { continue; }
+        var plan = lsp::ServerConfig {};
+        lsp::configure(user, name, plan);
+        if start_connection(connections[next], plan, dir) {
+            next++;
+            if next == connections.len { break; }
+        }
+    }
+}
+
+fn stop_servers() {
+    for c in connections {
+        lsp::shutdown(c.client, c.wire);
+        c.files.watchers.clear();
+        c.files.bytes.clear();
+    }
+    diagnostic::clear(diagnostics);
+    progress.clear();
+    event::request_redraw(redraw);
+}
+
+fn open_document(c: Connection) {
+    let lang = lsp::language(buffer.language);
+    let _ = lsp::did_open(c.client, c.wire, buffer.uri, lang.id, buffer.text, buffer.version);
+}
+
+fn send_changes(c: Connection) {
+    if c.client.initialized && c.client.uri == buffer.uri && c.client.version != buffer.version {
+        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version);
+    }
+}
+
+fn cancel_stale(c: Connection) {
+    var i = 0;
+    while i < c.wire.pending.len {
+        let pending = c.wire.pending[i];
+        if pending.version >= 0 && pending.version != buffer.version {
+            let _ = rpc::cancel(c.wire, pending.id);
+        } else { i++; }
+    }
+}
+
+fn file_event(file: const u8[:], kind: i64) {
+    var path: u8[>..] = [];
+    path.append(file);
+    for c in connections {
+        if c.client.initialized { lsp::file_event(c.wire, c.files, path, kind); }
+    }
+}

@@ -1,0 +1,203 @@
+// Prioritized NFA evaluation. At each UTF-8 scalar boundary the first
+// thread reaching an instruction wins, keeping memory bounded by program
+// size instead of exploring a backtracking tree. Every assertion sees the
+// original document, including when a search is limited to one selection.
+namespace hxre;
+
+import std;
+import core.chars;
+import core.search.classes;
+import core.search.compiler;
+import core.search.program;
+
+struct Thread { pc: i64, start: i64, trail: i64 = -1 }
+struct Capture { slot: i64, pos: i64, prev: i64 }
+struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
+struct Iter { at: i64 = 0, last_end: i64 = -1 }
+
+root struct Machine {
+    queue: Thread[>..] = [],
+    pending: Thread[>..] = [],
+    seen: i64[>..] = [],
+    epoch: i64 = 0,
+    saved: Capture[>..] = [],
+    compact: Capture[>..] = [],
+    slots: i64[>..] = [],
+}
+
+fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bool {
+    if predicate == BEGIN_TEXT { return at == 0; }
+    if predicate == END_TEXT { return at == text.len; }
+    let left = hx::char_before(text, at);
+    let right = hx::char_at(text, at);
+    if predicate == BEGIN_LINE {
+        if at == 0 { return true; }
+        if (flags & MULTILINE) == 0 { return false; }
+        if (flags & CRLF) != 0 && left == '\r' { return right != '\n'; }
+        return left == '\n';
+    }
+    if predicate == END_LINE {
+        if at == text.len { return true; }
+        if (flags & MULTILINE) == 0 { return false; }
+        if (flags & CRLF) != 0 { return right == '\r' || (right == '\n' && left != '\r'); }
+        return right == '\n';
+    }
+    let a = word_char(left, (flags & ASCII) != 0);
+    let b = word_char(right, (flags & ASCII) != 0);
+    if predicate == BOUNDARY { return a != b; }
+    if predicate == NOT_BOUNDARY { return a == b; }
+    if predicate == BEGIN_WORD { return !a && b; }
+    if predicate == END_WORD { return a && !b; }
+    if predicate == BEGIN_HALF { return !a; }
+    if predicate == END_HALF { return !b; }
+    return false;
+}
+
+fn consumes(p: const Program&, op: Op, ch: i64) -> bool {
+    if op.kind == Kind.Literal { return op.value == fold(ch,op.flags); }
+    if op.kind == Kind.Dot {
+        return (op.flags & DOT_ALL) != 0 || (ch != '\n' && ((op.flags & CRLF) == 0 || ch != '\r'));
+    }
+    if op.kind == Kind.Class { return member_matches(p,op.value,ch,op.flags); }
+    return false;
+}
+
+// Traverse epsilon transitions in priority order. Delaying the second arm
+// of each split on a stack avoids recursion for deep or nullable repeats.
+fn enqueue(p: const Program&, m: Machine&, text: const u8[:], at: i64,
+           initial: Thread, capture: bool) {
+    var thread = initial;
+    while true {
+        while m.seen[thread.pc] != m.epoch {
+            m.seen[thread.pc] = m.epoch;
+            let op = p.ops[thread.pc];
+            if op.kind == Kind.Split {
+                if m.seen[op.value] != m.epoch {
+                    m.pending.push(Thread { pc: op.value, start: thread.start, trail: thread.trail });
+                }
+            } else if op.kind == Kind.Look {
+                if !check_assertion(text,at,op.value,op.flags) { break; }
+            } else if op.kind == Kind.Save {
+                if capture {
+                    m.saved.push(Capture { slot: op.value, pos: at, prev: thread.trail });
+                    thread.trail = m.saved.len - 1;
+                }
+            } else {
+                m.queue.push(thread);
+                break;
+            }
+            thread.pc = op.next;
+        }
+        if m.pending.len == 0 { break; }
+        thread = m.pending.pop();
+    }
+}
+
+fn capture_slots(m: Machine&, trail: i64, count: i64) {
+    m.slots.clear();
+    m.slots.resize(count * 2, -1);
+    var index = trail;
+    while index >= 0 {
+        let c = m.saved[index];
+        if m.slots[c.slot] < 0 { m.slots[c.slot] = c.pos; }
+        index = c.prev;
+    }
+}
+
+fn compact_one(m: Machine&, trail: i64, count: i64) -> i64 {
+    capture_slots(m,trail,count);
+    var next = -1;
+    for value, slot in m.slots {
+        if value < 0 { continue; }
+        m.compact.push(Capture { slot: slot, pos: value, prev: next });
+        next = m.compact.len - 1;
+    }
+    return next;
+}
+
+// Drop superseded capture writes on long repeats. A capture history then
+// costs at most two entries per group per live thread.
+fn compact_captures(m: Machine&, best: Hit&, count: i64) {
+    if m.saved.len <= 8192 || m.saved.len <= 4 * (m.queue.len + 1) * count { return; }
+    m.compact.clear();
+    best.trail = compact_one(m,best.trail,count);
+    for i in m.queue.len {
+        let old = m.queue[i].trail;
+        let fresh = compact_one(m,old,count);
+        m.queue[i].trail = fresh;
+    }
+    m.saved.clear();
+    m.saved.append(m.compact);
+}
+
+fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> Hit {
+    var n = 0;
+    for i in start..end {
+        var b = text[i];
+        if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
+        while n > 0 && b != p.literal[n] { n = p.failures[n - 1]; }
+        if b == p.literal[n] { n += 1; }
+        if n == p.literal.len { return Hit { start: i + 1 - n, end: i + 1, .. }; }
+    }
+    return Hit {};
+}
+
+fn find_match(p: const Program&, m: Machine&, text: const u8[:],
+              start: i64, end: i64, capture: bool) -> Hit {
+    if start < 0 || start > end || end > text.len || p.error.len > 0 { return Hit {}; }
+    if p.literal.len != 0 { return find_literal(p,text,start,end); }
+    m.queue.clear();
+    m.saved.clear();
+    if m.seen.len < p.ops.len { m.seen.resize(p.ops.len,0); }
+    m.epoch += 1;
+    var at = start;
+    var best = Hit {};
+    while at <= end {
+        if best.start < 0 {
+            enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
+        }
+        let ch, following = hx::decode_char(text, at);
+        let active = m.queue.len;
+        m.epoch += 1;
+        for i in active {
+            let thread = m.queue[i];
+            let op = p.ops[thread.pc];
+            if op.kind == Kind.Accept {
+                best = Hit { start: thread.start, end: at, trail: thread.trail };
+                // Threads already queued for the next scalar have higher
+                // priority and may extend this match. All the rest lose.
+                break;
+            }
+            if at < end && following <= end && consumes(p,op,ch) {
+                enqueue(p,m,text,following,
+                        Thread { pc: op.next, start: thread.start, trail: thread.trail }, capture);
+            }
+        }
+        if at == end || following <= at { break; }
+        let live = m.queue.len - active;
+        if live == 0 && best.start >= 0 { break; }
+        for i in live { m.queue[i] = m.queue[active + i]; }
+        m.queue.pop_n(active);
+        if capture { compact_captures(m,best,p.groups.len); }
+        at = following;
+    }
+    return best;
+}
+
+// Suppress empty matches touching the preceding match. All empty matches
+// advance to the next scalar, including a final empty match at EOF.
+fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+              end: i64, capture: bool) -> Hit {
+    while it.at <= end {
+        let hit = find_match(p,m,text,it.at,end,capture);
+        if hit.start < 0 { break; }
+        if hit.start == hit.end {
+            it.at = if hit.end >= end { end + 1 } else { hx::next_char(text,hit.end) };
+            if hit.end == it.last_end { continue; }
+        } else { it.at = hit.end; }
+        it.last_end = hit.end;
+        return hit;
+    }
+    it.at = end + 1;
+    return Hit {};
+}

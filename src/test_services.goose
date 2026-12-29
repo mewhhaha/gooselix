@@ -1,0 +1,1016 @@
+import dap.stack;
+import dap.breakpoints;
+import dap.client;
+import dap.config;
+import lsp.services;
+import lsp.handlers;
+import lsp.requests;
+import lsp.commands;
+import std;
+
+
+
+import lsp.decorations;
+import lsp.symbols;
+import lsp.diagnostics;
+import lsp_types.signature_help;
+import lsp.connections;
+import lsp.file_event;
+import lsp_types.progress;
+import lsp.client;
+import lsp.config;
+import lsp.completion;
+import vcs.service;
+import core.snippets;
+import core.snippets.elaborate;
+import lsp.result;
+import lsp_types.document_diagnostic;
+import lsp.lib;
+import lsp.transport;
+import dap.transport;
+import lsp.protocol;
+import lsp.jsonrpc;
+import vcs.lib;
+import os;
+import vcs.diff.worker;
+
+import core.diff;
+import event.lib;
+import lsp.registry;
+import dap.registry;
+import lsp_types.request;
+import lsp_types.notification;
+import lsp_types.error_codes;
+import dap_types.lib;
+
+fn test_registry() {
+    assert(lsp::language("rust").servers == "rust-analyzer");
+    assert(lsp::server("typescript-language-server").args == "--stdio");
+    assert(lsp::server("buf").args == "lsp\x00serve\x00--timeout\x000");
+    assert(dap::adapter("rust").program == "lldb-dap");
+    assert(dap_types::StepIn == "stepIn");
+    assert(lsp_request::GotoDefinition == "textDocument/definition");
+    assert(lsp_notification::Exit == "exit");
+    assert(lsp_errors::REQUEST_CANCELLED == -32800);
+}
+
+fn test_events() {
+    var controller = event::TaskController {};
+    let old = event::restart(controller);
+    assert(event::cancel(controller));
+    assert(!event::cancel(controller));
+    assert(event::is_canceled(controller, old));
+    let active = event::restart(controller);
+    let cloned = event::retain(controller, active);
+    assert(!event::finish(controller, old));
+    assert(event::finish(controller, cloned));
+    assert(event::is_running(controller));
+    assert(event::finish(controller, active));
+    assert(!event::is_running(controller));
+
+    var timer = event::Debounce {};
+    event::schedule(timer, 10, 96);
+    event::schedule(timer, 20, 96);
+    assert(!event::due(timer, 115));
+    assert(event::due(timer, 116));
+    assert(!event::due(timer, 120));
+
+    var redraw = event::Redraw {};
+    event::lock_frame(redraw);
+    event::request_redraw(redraw);
+    event::request_redraw(redraw);
+    assert(!event::start_frame(redraw));
+    event::unlock_frame(redraw);
+    assert(event::start_frame(redraw));
+    assert(!event::start_frame(redraw));
+
+    var messages = event::Status {};
+    var out: u8[>..] = [];
+    for i in 128 { assert(event::report(messages, "a")); }
+    assert(!event::report(messages, "b"));
+    for i in 300 {
+        let level, ok = event::receive(messages, out);
+        assert(level == event::Severity.Info && ok);
+        assert(event::report(messages, "c"));
+    }
+    assert(out.len == 300 && out[127] == 'a' && out[128] == 'c');
+    for i in 128 { let _, ok = event::receive(messages, out); assert(ok); }
+    assert(event::pending(messages) == 0);
+
+    var registry = event::Registry {};
+    assert(event::register_event(registry, "Event3"));
+    assert(event::register_event(registry, "Event4"));
+    assert(!event::register_event(registry, "Event3"));
+    assert(event::register_dynamic_hook(registry, "Event3", 2));
+    assert(event::register_dynamic_hook(registry, "Event4", 3));
+    assert(!event::register_dynamic_hook(registry, "bad", 10));
+    var total = 0;
+    for name in ["Event3", "Event4", "Event3"] {
+        let ok = event::dispatch(registry, name, total) { token, value => value += token; };
+        assert(ok);
+    }
+    assert(total == 7);
+}
+
+fn check_diff(a: const u8[:], b: const u8[:]) {
+    var changes: diff::Change[>..] = [];
+    diff::compare_ropes(a, b, changes);
+    var pos = 0;
+    var result: u8[>..] = [];
+    for c in changes {
+        assert(pos <= c.start && c.start <= c.end);
+        assert(c.a <= c.b && c.b <= b.len);
+        if c.start < a.len { assert(!diff::continuation(a[c.start])); }
+        if c.end < a.len { assert(!diff::continuation(a[c.end])); }
+        result.append(a[pos..c.start]);
+        result.append(b[c.a..c.b]);
+        pos = c.end;
+    }
+    result.append(a[pos..]);
+    assert(result == b);
+}
+
+fn test_diff() {
+    check_diff("", "foo");
+    check_diff("foo", "");
+    check_diff("foo", "foo");
+    check_diff("foo\n", "foo");
+    check_diff("foo", "foo\n");
+    check_diff("à😀\r\nold\r\nend", "á😁\r\nnew\r\nend");
+    check_diff("Ѐtail", "Ԁtail");
+    check_diff("one\r\ntwo\r\nthree", "ONE\r\ntwo\nTHREE");
+    check_diff("é", "e");
+    var a: u8[>..] = [];
+    var b: u8[>..] = [];
+    for i in 20000 { a.append("界é"); }
+    b.append(a);
+    let mid = a.len;
+    a.append("à");
+    b.append("á");
+    for i in 1000 { a.append("😀\r\n"); b.append("😀\r\n"); }
+    var changes: diff::Change[>..] = [];
+    diff::compare_ropes(a, b, changes);
+    assert(changes.len == 1 && changes[0] == diff::Change { mid, mid + 2, mid, mid + 2 });
+    a.clear(); b.clear();
+    a.append("prefix"); b.append("prefix");
+    for i in diff::MAX_CHAR_DIFF_CHARS { a.push('x'); b.append("界"); }
+    a.append("suffix"); b.append("suffix");
+    diff::compare_ropes(a, b, changes);
+    assert(changes.len == 1 && changes[0].start == 6 && changes[0].end == 6 + diff::MAX_CHAR_DIFF_CHARS);
+    check_diff(a, b);
+    check_diff(b, a);
+}
+
+// Dynamic programming is intentionally confined to a tiny independent oracle.
+fn min_diff_cost(a: const u8[:], b: const u8[:]) -> i64 {
+    var row: i64[>..] = [];
+    for i in b.len + 1 { row.push(i); }
+    for ca, i in a {
+        var diag = row[0];
+        row[0] = i + 1;
+        for cb, j in b {
+            let prev = row[j + 1];
+            row[j + 1] = if ca == cb { diag } else { 1 + min(prev, row[j]) };
+            diag = prev;
+        }
+    }
+    row[b.len]
+}
+
+fn random_text(random: rng&, lines: bool, out: u8[>..]&) {
+    let count = rand_int(random, 32);
+    for j in count {
+        let c = rand_int(random, 4);
+        out.push(('a' + c) as u8);
+        if lines {
+            if c == 1 { out.append("😀"); }
+            if c == 2 { out.append("é\r"); }
+            out.push('\n');
+        }
+    }
+}
+
+fn test_random_diff() {
+    var random = rng { 54321 };
+    for trial in 2000 {
+        var a: u8[>..] = [];
+        var b: u8[>..] = [];
+        let lines = trial % 2 == 0;
+        random_text(random, lines, a);
+        random_text(random, lines, b);
+        check_diff(a, b);
+        if !lines {
+            var changes: diff::Change[>..] = [];
+            diff::compare_ropes(a, b, changes);
+            var cost = 0;
+            for h in changes { cost += h.end - h.start + h.b - h.a; }
+            assert(cost == min_diff_cost(a, b));
+        }
+    }
+}
+
+fn test_hunks() {
+    var worker = vcs::DiffWorker {};
+    let before = "a\nb\nc\nd\ne\n";
+    let after = "a\nB\nc\ne\nf\n";
+    vcs::update_diff_base(worker, before, 0);
+    vcs::update_document(worker, 0, false);
+    vcs::update_document(worker, 20, false);
+    assert(!vcs::poll(worker, after, 96));
+    assert(vcs::poll(worker, after, 116));
+    assert(worker.valid && worker.generation == 1 && worker.hunks.len == 3);
+    assert(worker.hunks[0] == vcs::Hunk { 1, 2, 1, 2 });
+    assert(worker.hunks[1] == vcs::Hunk { 3, 4, 3, 3 });
+    assert(worker.hunks[2] == vcs::Hunk { 5, 5, 4, 5 });
+    assert(vcs::kind(worker.hunks[0]) == "change");
+    assert(vcs::kind(worker.hunks[1]) == "delete");
+    assert(vcs::kind(worker.hunks[2]) == "add");
+    assert(vcs::nth_hunk(worker.hunks, 1, true) == vcs::Hunk { 3, 3, 3, 4 });
+    assert(vcs::next_hunk(worker.hunks, 1) == 1);
+    assert(vcs::next_hunk(worker.hunks, 4) == -1);
+    assert(vcs::prev_hunk(worker.hunks, 1) == -1);
+    assert(vcs::prev_hunk(worker.hunks, 3) == 0);
+    assert(vcs::prev_hunk(worker.hunks, 4) == 1);
+    assert(vcs::hunk_at(worker.hunks, 3) == 1);
+    assert(vcs::hunk_at(worker.hunks, 3, false) == -1);
+    var hits: i64[>..] = [];
+    vcs::hunks_intersecting_line_ranges(worker.hunks, [vcs::LineRange { 0, 3 }, vcs::LineRange { 3, 4 }], hits);
+    assert(hits.len == 3);
+    vcs::update_document(worker, 200, true);
+    assert(!vcs::poll(worker, before, 200));
+    assert(vcs::poll(worker, before, 201));
+    assert(worker.generation == 2 && worker.hunks.len == 0);
+    assert(vcs::diff_hunks(before, after, worker.hunks));
+    assert(worker.hunks.len == 3);
+}
+
+fn test_status() {
+    var count = 0;
+    let ok = vcs::parse_status("RM moved name\x00old\x00?? a\nb\x00UU conflict\x00") { c =>
+        if count == 0 {
+            assert(c.path == "moved name" && c.from == "old");
+            assert(c.staged == vcs::ChangeKind.Renamed && c.unstaged == vcs::ChangeKind.Modified);
+        } else if count == 1 {
+            assert(c.path == "a\nb" && c.staged == vcs::ChangeKind.None);
+            assert(vcs::label(c.unstaged) == "untracked");
+        } else {
+            assert(c.path == "conflict" && c.unstaged == vcs::ChangeKind.Conflict);
+        }
+        count++;
+        true
+    };
+    assert(ok && count == 3);
+    assert(vcs::dirname("/file") == "/" && vcs::dirname("file") == ".");
+}
+
+// Optional real-Git fixture is created by tests/services/integration.py.
+fn test_repository(dir: const u8[:]) {
+    var file: u8[>..] = [];
+    format(file, dir, "/sub/-file *.txt");
+    var base: u8[>..] = [];
+    var head: u8[>..] = [];
+    assert(vcs::prepare_vcs(file, base, head));
+    assert(base == "feature\n" && head == "feature");
+    base.clear();
+    var revision = vcs::ReviewRevision {};
+    assert(vcs::get_review_base(file, "main", revision, base));
+    assert(base == "base\n" && revision.branch == "feature");
+    assert(revision.base_commit == revision.target_commit && revision.head_commit != revision.base_commit);
+    var id: u8[>..] = [];
+    assert(vcs::get_head_commit(file, id) && id == revision.head_commit);
+    base.clear();
+    assert(vcs::get_revision_file(file, "HEAD~1", base) && base == "base\n");
+    assert(!vcs::get_revision_file(file, "nonexistent", base));
+    file.clear(); format(file, dir, "/added");
+    base.clear();
+    assert(vcs::get_review_base(file, "main", revision, base) && base.len == 0);
+    file.clear(); format(file, dir, "/untracked");
+    assert(!vcs::get_diff_base(file, base));
+    var count = 0;
+    let ok = vcs::for_each_changed_file(dir) { c =>
+        if c.path == "sub/-file *.txt" {
+            assert(c.staged == vcs::ChangeKind.Modified && c.unstaged == vcs::ChangeKind.Modified);
+            count++;
+        }
+        if c.path == "untracked" { assert(c.unstaged == vcs::ChangeKind.Untracked); count++; }
+        true
+    };
+    assert(ok && count == 2);
+    print("Repository tests passed");
+}
+
+fn check_kind(s: const u8[:], expected: rpc::Kind) {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(s, doc, decoded);
+    assert(err.len == 0 && rpc::classify(root) == expected);
+}
+
+fn test_jsonrpc() {
+    check_kind("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null,\"extra\":true}", rpc::Kind.Success);
+    check_kind("{\"id\":4.0,\"result\":[{\"label\":\"résumé\",\"data\":[1,2]}]}", rpc::Kind.Success);
+    check_kind("{\"id\":null,\"method\":\"request\",\"params\":{\"value\":3}}", rpc::Kind.Request);
+    check_kind("{\"method\":\"notify\",\"params\":[1,2]}", rpc::Kind.Notification);
+    check_kind("{\"method\":\"notify\",\"params\":null}", rpc::Kind.Notification);
+    check_kind("{\"id\":3,\"result\":42,\"error\":{\"code\":-32603,\"message\":\"failure\"}}", rpc::Kind.Failure);
+    check_kind("{\"id\":3,\"result\":42,\"error\":null}", rpc::Kind.Success);
+    check_kind("{\"id\":3,\"method\":\"invalid\",\"params\":42}", rpc::Kind.Invalid);
+    check_kind("{\"jsonrpc\":\"bad\",\"id\":3,\"method\":\"invalid\"}", rpc::Kind.Invalid);
+    check_kind("{}", rpc::Kind.Invalid);
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let s = "{\"id\":4.0,\"more\":[true,null,{},[],{\"title\":\"résumé\\n文\"}]}";
+    let root, err = json::parse(s, doc, decoded);
+    assert(err.len == 0 && rpc::integer(root, "id", -1) == 4);
+    var encoded: u8[>..] = [];
+    rpc::value(encoded, root);
+    assert(encoded == s);
+    encoded.clear();
+    rpc::response(encoded, json::member(root, "id"), "true");
+    check_kind(encoded, rpc::Kind.Success);
+    encoded.clear();
+    rpc::message(encoded, "textDocument/completion", "{}", 99);
+    check_kind(encoded, rpc::Kind.Request);
+}
+
+fn test_framing() {
+    let input = "\nstarting server\n\r\ncontent-length: 2\r\nX-Trace: ignored\r\n\r\n{}Content-Length: 4\r\n\r\nnull";
+    let a, n = rpc::read_frame(input);
+    assert(n == 2 && input[a..a + n] == "{}");
+    for i in a + n {
+        let off, _ = rpc::read_frame(input[..i]);
+        assert(off == 0);
+    }
+    let b, m = rpc::read_frame(input[a + n..]);
+    assert(m == 4 && a + n + b + m == input.len);
+    for value in ["67108865", "18446744073709551615", "9999999999999999999999999", "-1"] {
+        var msg: u8[>..] = [];
+        format(msg, "Content-Length: ", value, "\r\n\r\n");
+        let p, _ = rpc::read_frame(msg);
+        assert(p < 0);
+    }
+    for bad in ["Content-Length: 2\r\n", "Content-Length: 4\r\n\r\n{}",
+                "Content-Type: application/json\r\n\r\n",
+                "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}"] {
+        let p, _ = rpc::read_frame(bad, true);
+        assert(p < 0);
+    }
+    var long: u8[>..] = [];
+    long.resize(rpc::MAX_HEADER_BYTES + 1, '\n');
+    let off, _ = rpc::read_frame(long);
+    assert(off < 0);
+}
+
+fn test_transport() {
+    var wire = rpc::Transport {};
+    assert(rpc::request(wire, "blocked", "{}") < 0);
+    wire.handle = 1;
+    let method = lsp_notification::DidChangeTextDocument;
+    for i in 100 {
+        var params: u8[>..] = [];
+        format(params, "{\"version\":", i, "}");
+        assert(rpc::notification(wire, method, params, true));
+    }
+    assert(wire.packets.len == 1 && find(wire.output, "\"version\":99") >= 0);
+    let id = rpc::request(wire, "hover", "{}");
+    assert(id > 0 && wire.pending.len == 1);
+    assert(rpc::notification(wire, method, "{}", true));
+    assert(wire.packets.len == 3);
+    assert(rpc::cancel(wire, id) && wire.packets[1].canceled);
+    assert(rpc::take_request(wire, id).id == 0);
+    let id2 = rpc::request(wire, "definition", "{}");
+    wire.next = wire.packets.len;
+    rpc::compact(wire);
+    assert(rpc::cancel(wire, id2));
+    assert(wire.packets.len == 1 && find(wire.output, "$/cancelRequest") >= 0);
+    let id3 = rpc::request(wire, "format", "{}");
+    let timed_out = rpc::expire(wire, rpc::now() + 30000);
+    assert(timed_out.id == id3 && wire.pending.len == 0);
+    let d = dap::request(wire, dap_types::Threads, "{}");
+    assert(d > 0 && rpc::take_request(wire, d).method == "threads");
+    assert(find(wire.output, "\"command\":\"threads\"") >= 0);
+    wire.handle = 0;
+    rpc::disconnect(wire);
+    assert(wire.output.len == 0 && wire.pending.len == 0);
+}
+
+fn check_position(text: const u8[:], row: i64, col: i64, expected: i64) {
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    for encoding in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
+        let doc = lsp::Document { text, starts, encoding };
+        assert(lsp::lsp_pos_to_pos(doc, lsp::Position { row, col }) == expected);
+    }
+}
+
+fn test_positions() {
+    check_position("", 0, 0, 0);
+    check_position("", 1, 0, 0);
+    check_position("\n\n", 1, 1, 1);
+    check_position("\n\n", 3, 0, 2);
+    check_position("test\n\n\n\ncase", 4, 3, 11);
+    check_position("test\n\n\n\ncase", 4, 5, 12);
+    check_position("", 4294967295, 4294967295, 0);
+    check_position("a\r\nb\rc", 0, 8, 1);
+    check_position("a\r\nb\rc", 2, 0, 5);
+    let text = "é🐈😀🦆\r\nαβ́\r文\n";
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    for encoding in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
+        let doc = lsp::Document { text, starts, encoding };
+        for c, i in text {
+            if (c & 192) == 128 || (c == '\n' && i > 0 && text[i - 1] == '\r') { continue; }
+            let p = lsp::pos_to_lsp_pos(doc, i);
+            assert(lsp::lsp_pos_to_pos(doc, p) == i);
+            assert(lsp::advance_position(lsp::Position {}, text[..i], encoding) == p);
+        }
+    }
+    var url: u8[>..] = [];
+    var file: u8[>..] = [];
+    lsp::encode_uri("/a b/🐈#?.rs", url);
+    assert(url == "file:///a%20b/%F0%9F%90%88%23%3F.rs");
+    assert(lsp::decode_uri(url, file) && file == "/a b/🐈#?.rs");
+    assert(!lsp::decode_uri("file:///bad%00name", file));
+    assert(!lsp::decode_uri("https://example.com", file));
+    assert(lsp::find_completion_range("hello 🐈alphabet", true, 12) == hx::range(10, 18));
+}
+
+fn edit(x: i64, y: i64, a: i64, b: i64, value: const u8[:]) -> lsp::TextEdit {
+    lsp::TextEdit { lsp::Range { lsp::Position { x, y }, lsp::Position { a, b } }, value }
+}
+
+fn check_edits(text: const u8[:], edits: const lsp::TextEdit[:], expected: const u8[:]) {
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf16 };
+    var changes: diff::Change[>..] = [];
+    var data: u8[>..] = [];
+    lsp::generate_transaction_from_edits(doc, edits, changes, data);
+    var out: u8[>..] = [];
+    var pos = 0;
+    for c in changes {
+        out.append(text[pos..c.start]);
+        out.append(data[c.a..c.b]);
+        pos = c.end;
+    }
+    out.append(text[pos..]);
+    assert(out == expected);
+}
+
+fn test_edits() {
+    check_edits("[\n\"🇺🇸\",\n\"🎄\",\n]", [edit(0, 1, 1, 0, "\n  "), edit(1, 7, 2, 0, "\n  ")],
+                "[\n  \"🇺🇸\",\n  \"🎄\",\n]");
+    check_edits("abcdef", [edit(0, 4, 0, 5, "Z"), edit(0, 0, 0, 3, "X"), edit(0, 2, 0, 4, "Y")], "XdZf");
+    check_edits("abcdef", [edit(0, 4, 0, 5, "Y"), edit(0, 0, 0, 1, "X")], "XbcdYf");
+    check_edits("abcdef", [edit(0, 0, 0, 6, "abc-def")], "abc-def");
+    check_edits("x", [edit(0, 0, 0, 0, "a"), edit(0, 0, 0, 0, "b")], "abx");
+}
+
+fn test_diagnostics() {
+    var records = diagnostic::Diagnostics {};
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"message\":\"broken\",\"severity\":1,\"tags\":[1,2],\"code\":9,\"source\":\"test\",\"data\":{\"a\":true}}]", doc, decoded);
+    assert(err.len == 0);
+    let starts = [0];
+    let text = lsp::Document { "abc", starts, lsp::OffsetEncoding.Utf16 };
+    lsp::diagnostics(root, text, "/a", 10, "", records);
+    lsp::diagnostics(root, text, "/a", 10, "pull", records);
+    lsp::diagnostics(root, text, "/b", 10, "", records);
+    assert(records.entries.len == 3);
+    lsp::diagnostics(null, text, "/a", 10, "", records);
+    assert(records.entries.len == 2);
+    let i = diagnostic::at(records, "/a", 1);
+    assert(i >= 0 && diagnostic::at(records, "/a", 2) == -1);
+    let d = records.entries[i];
+    assert(d.unnecessary && d.deprecated && diagnostic::label(d.level) == "error");
+    assert(diagnostic::field(records, d.message) == "broken");
+    assert(diagnostic::nearest(records, "/a", 0, true) == i);
+    var out: u8[>..] = [];
+    lsp::diagnostic_to_lsp_diagnostic(out, text, records, d);
+    assert(find(out, "\"tags\":[1,2]") > 0 && find(out, "\"data\":{\"a\":true}") > 0);
+    svc::begin_menu("Symbols");
+    svc::add_item("a\nb", svc::Item { start: 1, end: 2, .. });
+    svc::add_item("c", svc::Item {});
+    assert(svc::present() && svc::result.menu == "a b\nc");
+    svc::clear_result();
+    svc::open_item(svc::menu.items[0], "");
+    assert(svc::present() && svc::result.selections[0] == hx::range(1, 2));
+    svc::clear_result();
+    svc::dismiss();
+    svc::status("message");
+    assert(svc::present() && svc::result.status == "message");
+    svc::clear_result();
+}
+
+fn test_snippet_parser() {
+    var nodes: snippet::Element[>..] = [];
+    let src = "$1 ${1:foo ${2:bar}}$0";
+    assert(snippet::parse(src, nodes));
+    snippet::elaborate(nodes);
+    assert(nodes[0].definition == 2);
+    assert(nodes[2].past == nodes.len - 1);
+    nodes.clear();
+    assert(!snippet::parse("${1:broken", nodes));
+    nodes.clear();
+    let transform = "${TM_FILENAME/(.*)\\.rs$/${1:/pascalcase}/}";
+    assert(snippet::parse(transform, nodes));
+    assert(nodes.len == 1 && nodes[0].kind == snippet::Kind.Transform);
+    var result: u8[>..] = [];
+    snippet::transform(result, transform, nodes[0], "my-file.rs");
+    assert(result == "MyFile");
+    result.clear();
+    snippet::choices("first,second\\,third,\\|") { choice => result.append(choice); };
+    assert(result == "firstsecond,third|");
+}
+
+fn test_snippets() {
+    var result = snippet::Rendered {};
+    let ctx = snippet::Context { indent: "\t", .. };
+    let src = "macro_rules! ${1:name} {\n\t($3) => {\n\t\t$2\n\t};\n}";
+    assert(snippet::render(src, ctx, result));
+    assert(result.text == "macro_rules! name {\n\t    () => {\n\t        \n\t    };\n\t}");
+    assert(result.stops.len == 4 && result.stops[0].start == 13 && result.stops[0].end == 17);
+    assert(result.stops[1].start == 42 && result.stops[2].start == 26 && result.stops[3].start == 53);
+    var zero = snippet::Rendered {};
+    assert(snippet::render("sizeof(${0:expression-or-type})", ctx, zero));
+    assert(zero.text == "sizeof()" && zero.stops.len == 1 && zero.stops[0].start == 7);
+    var nested = snippet::Rendered {};
+    let options = snippet::Context { path: "/source/my-file.rs", .. };
+    assert(snippet::render("${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}($1 ${1:foo ${2:bar}})", options, nested));
+    assert(nested.text == "MyFile(foo bar foo bar)");
+    assert(nested.stops.len == 5 && nested.stops[2].parent == 1);
+    var active = snippet::Active {};
+    snippet::insert(active, nested, 4);
+    snippet::activate(active);
+    assert(snippet::valid(active, 4));
+    var sels: hx::Range[>..] = [];
+    snippet::selections(active, sels);
+    assert(sels.len == 2 && sels[0] == hx::range(11, 18));
+    assert(snippet::advance(active, true) && snippet::advance(active, false));
+    assert(!snippet::advance(active, false));
+    snippet::map_changes(active, [diff::Change { 4, 4 + nested.text.len, 0, 0 }]);
+    assert(!snippet::running(active) && !snippet::valid(active, 4));
+    var cyclic = snippet::Rendered {};
+    assert(!snippet::render("${1:self $1}", ctx, cyclic));
+    var multi = snippet::Rendered {};
+    assert(snippet::render("${DUMMY:fallback}\n\t$TM_FILENAME", snippet::Context {
+        path: "/x.rs", indent: "  ", newline: "\r\n", tab_width: 2, ..
+    }, multi));
+    assert(multi.text == "fallback\r\n    x.rs");
+}
+
+fn test_git_commands() {
+    let text = "a\nB\nc\ne\nf\n";
+    svc::update_buffer("/file", text, "rust", "/", true);
+    assert(svc::document().text == text && svc::head().len == 0);
+    vcs::update_diff_base(svc::git_diff, "a\nb\nc\nd\ne\n", 0);
+    svc::selections([hx::range(0, 1), hx::range(5, 6)], 0, false, 1);
+    assert(svc::git_command("goto_next_change", 0, 0, 1));
+    assert(svc::result.selections.len == 2);
+    assert(svc::result.selections[0] == hx::range(2, 4));
+    assert(svc::result.selections[1] == hx::range(6, 7));
+    svc::clear_result();
+    svc::selections([hx::range(2, 4)], 0, false, 1);
+    assert(svc::git_command("diffget", 2, 2, 4));
+    assert(svc::result.edits.len == 1 && svc::result.data == "b\n");
+    svc::clear_result();
+    svc::update_buffer("", "demo", "text", "/", true);
+    assert(!svc::tabstop(true, 0));
+}
+
+fn test_completions() {
+    var edits: hx::Range[>..] = [];
+    completion::word_edits("prin\n", [hx::point(2), hx::point(4)], 0, edits);
+    assert(edits.len == 1 && edits[0] == hx::range(0, 2));
+    edits.clear();
+    completion::word_edits("éx\nhi \nhi.\n", [hx::point(3), hx::point(7), hx::point(11)], 0, edits);
+    assert(edits.len == 3 && edits[0] == hx::range(0, 3) && edits[1] == hx::point(7) && edits[2] == hx::point(11));
+    assert(completion::source_filename_len("file:///a%2fb.rs") == 4);
+    svc::update_buffer("", "print print pr", "rust", "/", true);
+    svc::complete(null, 14);
+    assert(svc::result.menu == "print" && svc::menu.items.len == 1);
+    let word = svc::menu.items[0];
+    svc::clear_result();
+    svc::local_completion(word, "print");
+    assert(svc::result.edits[0].start == 12 && svc::result.selections[0] == hx::point(17));
+    svc::clear_result();
+
+    svc::update_buffer("/test.rs", "pr pr", "rust", "/", true);
+    svc::selections([hx::point(2), hx::point(5)], 0, false, 1);
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"kind\":3,\"insertTextFormat\":2,\"insertText\":\"print(${1:arg})$0\"}]}", doc, decoded);
+    assert(err.len == 0);
+    svc::complete(root, 2);
+    assert(svc::result.menu == "print  function" && svc::result.completion);
+    svc::clear_result();
+    svc::apply_completion(rpc::first(json::member(root, "items")), 2);
+    assert(svc::result.edits.len == 2 && svc::result.data == "print(arg)print(arg)");
+    assert(svc::result.selections.len == 2 && svc::result.selections[1] == hx::range(17, 20));
+    svc::clear_result();
+    svc::update_buffer("/test.rs", "print(arg) print(arg)", "rust", "/", false);
+    assert(svc::tabstop(true, 7));
+    assert(svc::result.selections[0] == hx::point(10) && svc::result.selections[1] == hx::point(21));
+    svc::clear_result();
+}
+
+fn test_server_config() {
+    let user = "[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n";
+    var names: u8[>..] = [];
+    lsp::server_names(user, "foo", names);
+    assert(names == "my-lsp\x00second");
+    var plan = lsp::ServerConfig {};
+    lsp::configure(user, "my-lsp", plan);
+    assert(plan.name == "my-lsp" && plan.program == "fake");
+    assert(plan.arguments == "--stdio\x00foo bar" && plan.timeout == 11);
+    assert(plan.settings == "{\"editor\":{\"check\":true,\"rules\":[1,2,3]}}");
+    var inline_plan = lsp::ServerConfig {};
+    lsp::configure("[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }", "hello", inline_plan);
+    assert(inline_plan.program == "example" && inline_plan.arguments == "ok");
+    assert(inline_plan.settings == "{\"one\":\"foo\"}");
+    var workspace: u8[>..] = [];
+    lsp::find_workspace("/a/b/file.txt", "/a", "", workspace);
+    assert(workspace == "/a");
+}
+
+fn test_client() {
+    var client = lsp::Client {};
+    var wire = rpc::Transport {};
+    wire.handle = 1;
+    client.cwd.append("/workspace");
+    client.folder.append("file:///workspace");
+    client.settings.append("{\"editor\":{\"check\":true}}");
+    assert(lsp::initialize(client, wire));
+    let p, len = rpc::read_frame(wire.output);
+    check_kind(wire.output[p..p + len], rpc::Kind.Request);
+    var doc: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
+    assert(lsp::initialized(client, wire, init));
+    assert(client.sync_kind == 2 && client.save_text && client.triggers == ".\x00");
+    assert(lsp::supports(client, lsp_request::HoverRequest) && !lsp::supports(client, lsp_request::Rename));
+    assert(lsp::did_open(client, wire, "file:///test", "rust", "😀a\r\n", 1));
+    assert(lsp::did_change(client, wire, "😀b\r\n", 2));
+    assert(find(wire.output, "\"character\":2") >= 0);
+    assert(find(wire.output, "\"text\":\"b\"") >= 0);
+    assert(lsp::did_save(client, wire, "😀b\r\n"));
+    lsp::did_close(client, wire);
+    assert(wire.packets.len == 7 && client.uri.len == 0);
+    for packet in wire.packets {
+        let start, size = rpc::read_frame(wire.output[packet.start..packet.end]);
+        assert(start > 0 && start + size == packet.end - packet.start);
+        let body = wire.output[packet.start + start..packet.end];
+        check_kind(body, if packet.request > 0 { rpc::Kind.Request } else { rpc::Kind.Notification });
+    }
+    var params: json::Node[>..] = [];
+    var bytes: u8[>..] = [];
+    let query, _ = json::parse("{\"items\":[{\"section\":\"editor.check\"},{\"section\":\"missing\"}]}", params, bytes);
+    var out: u8[>..] = [];
+    lsp::configuration(client, query, out);
+    assert(out == "[true,null]");
+    wire.handle = 0;
+    lsp::shutdown(client, wire);
+}
+
+fn test_file_events() {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("{\"watchers\":[{\"globPattern\":{\"baseUri\":\"file:///src\",\"pattern\":\"**/*.{rs,toml}\"},\"kind\":3}],\"filters\":[{\"scheme\":\"file\",\"pattern\":{\"glob\":\"**/*.rs\",\"matches\":\"file\",\"options\":{\"ignoreCase\":true}}}]}", doc, decoded);
+    assert(err.len == 0 && lsp::has_interest(root, "src/MAIN.RS", false));
+    assert(!lsp::has_interest(root, "src/main.rs", true));
+    var watchers = lsp::Watchers {};
+    lsp::register(watchers, "a", root);
+    lsp::register(watchers, "b", root);
+    lsp::unregister(watchers, "a");
+    assert(lsp::watched(watchers, "/src/main.rs", 1));
+    assert(lsp::watched(watchers, "/src/main/Cargo.toml", 2));
+    assert(!lsp::watched(watchers, "/src/main.rs", 3));
+    assert(!lsp::watched(watchers, "/other/main.rs", 2));
+    var wire = rpc::Transport {};
+    wire.handle = 1;
+    lsp::file_event(wire, watchers, "/src/foo.rs", 2);
+    assert(find(wire.output, "workspace/didChangeWatchedFiles") > 0);
+    lsp::unregister(watchers, "b");
+    assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
+}
+
+fn test_progress() {
+    var tasks: rpc::Progress[>..] = [];
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, _ = json::parse("{\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
+    var message: u8[>..] = [];
+    rpc::update_progress(tasks, "1", "begin", root, message);
+    assert(tasks.len == 1 && message == "Compile - file (40%)");
+    message.clear();
+    rpc::update_progress(tasks, "1", "end", null, message, true);
+    assert(tasks.len == 0 && message == "Debug: Compile - file");
+}
+
+fn test_connections() {
+    svc::update_buffer("", "demo", "text", "/", true);
+    svc::set_enabled(false);
+    svc::start_servers();
+    svc::stop_servers();
+    assert(svc::diagnostic_at(0) == "");
+    assert(svc::connections.len == 5);
+    svc::set_enabled(true);
+}
+
+fn test_service_responses() {
+    var doc: json::Node[>..] = [];
+    var bytes: u8[>..] = [];
+    let root, err = json::parse("{\"contents\":[{\"language\":\"rust\",\"value\":\"fn aa()\"},\"doc\"],\"signatures\":[{\"label\":\"abc()\"}],\"hints\":[{\"position\":{\"line\":0,\"character\":2},\"label\":[{\"value\":\": int\"}]}],\"changes\":{\"file:///test\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"xy\"}]}}", doc, bytes);
+    assert(err.len == 0);
+    var out: u8[>..] = [];
+    lsp::hover(root, out);
+    assert(find(out, "fn aa()") > 0 && ends_with(out, "doc"));
+    out.clear();
+    lsp::signature_help(root, out);
+    assert(out == "abc()");
+    svc::update_buffer("/test", "abc", "rust", "/", true);
+    let c = svc::connections[0];
+    lsp::inlay_hints(svc::document(), json::member(root, "hints"), c.client.id, svc::hints);
+    assert(svc::hints.labels == ": int");
+    assert(svc::workspace_edit(c, root));
+    assert(svc::result.edits.len == 1 && svc::result.data == "xy");
+    svc::clear_result();
+    svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
+    assert(svc::diagnostic_motion("goto_next_diag", 0));
+}
+
+fn test_symbols() {
+    svc::update_buffer("/test.rs", "fn abc() { }\n", "rust", "/", true);
+    svc::syntax_picker(false);
+    assert(starts_with(svc::result.menu, "abc"));
+    svc::clear_result();
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"name\":\"abc\",\"kind\":12,\"selectionRange\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"location\":{\"uri\":\"file:///test.rs\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}}}]", doc, decoded);
+    assert(err.len == 0);
+    svc::symbol_picker(svc::connections[0], root, false);
+    assert(svc::result.menu == "abc  function  1");
+    svc::clear_result();
+    svc::goto_locations(svc::connections[0], json::member(rpc::first(root), "location"));
+    assert(svc::result.selections[0] == hx::range(3, 6));
+    svc::clear_result();
+}
+
+fn wait_service(kind: const u8[:]) {
+    let until = rpc::now() + 3000;
+    while rpc::now() < until {
+        let _ = svc::poll();
+        if kind == "response" && svc::busy() { return; }
+        if kind == "saved" && svc::result.status == "Saved" { return; }
+        if kind == "diagnostics" && svc::diagnostics.entries.len == 2 && svc::hints.items.len == 1 { return; }
+        if svc::result.status.len > 0 {
+            print("service status: ", svc::result.status);
+            svc::result.status.clear();
+        }
+        sleep_ms(1);
+    }
+    print("timed out waiting for ", kind);
+    assert(false);
+}
+
+fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5) {
+    svc::clear_result();
+    assert(svc::command(name, arg, cursor, 5, 7));
+    wait_service("response");
+}
+
+fn test_language_server(root: const u8[:]) {
+    var file: u8[>..] = [];
+    format(file, root, "/💡 test.rs");
+    svc::set_enabled(true, true);
+    svc::clear_result();
+    svc::sync(file, "💡 pr\npr\n", "rust", root);
+    // This first command arrives while the server is initializing.
+    issue("hover");
+    assert(svc::result.popup == "💡 help");
+    svc::clear_result();
+    wait_service("diagnostics");
+    assert(svc::diagnostic_at(6) == "Check pr");
+    assert(svc::diagnostic_at(9) == "Pull diagnostic");
+    assert(svc::hints.items[0].pos == 7 && svc::hints.labels == ": u32");
+    issue("signature_help");
+    assert(svc::result.popup == "pr(input)\n\nShow input");
+    issue("goto_definition");
+    assert(svc::result.selections[0] == hx::range(5, 7));
+    issue("goto_declaration");
+    assert(ends_with(svc::result.path, "second.rs") && svc::result.col == 5);
+    issue("goto_reference");
+    assert(svc::menu.items.len == 2);
+    svc::clear_result();
+    svc::accept(1);
+    assert(svc::result.selections[0] == hx::range(8, 10));
+    issue("select_references_to_symbol_under_cursor", "", 8);
+    assert(svc::result.selections.len == 2 && svc::result.primary == 1);
+    issue("rename_symbol", "print");
+    assert(svc::result.edits.len == 1 && svc::result.files.len == 1);
+    let ext = svc::result.files[0];
+    assert(svc::result.data[ext.new_a..ext.new_b] == "💡 print\n");
+    issue("format");
+    assert(svc::result.data == "PR");
+    issue("format_selections");
+    assert(svc::result.data == "PR");
+    issue("symbol_picker");
+    assert(svc::result.menu == "pr  function  1");
+    issue("workspace_symbol_picker", "p");
+    assert(find(svc::result.menu, "second.rs:1") > 0);
+    issue("code_action");
+    assert(svc::result.menu == "Fix pr");
+    svc::clear_result();
+    svc::accept(0);
+    wait_service("response");
+    assert(svc::result.data == "print" && svc::result.edits[0].start == 5);
+    issue("lsp-workspace-command");
+    assert(svc::result.menu == "fixture.apply");
+    svc::clear_result();
+    svc::accept(0);
+    wait_service("response");
+    assert(svc::result.menu == "No\nYes");
+    svc::clear_result();
+    svc::accept(1);
+    issue("completion", "", 7);
+    assert(starts_with(svc::result.menu, "print  function"));
+    svc::clear_result();
+    svc::accept(0);
+    wait_service("response");
+    assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7);
+    assert(svc::result.data == "print(input)" && svc::result.selections[0] == hx::range(11, 16));
+    svc::clear_result();
+    assert(svc::command("hover", "", 5, 5, 7));
+    let _ = svc::poll();
+    svc::sync(file, "💡 print(input)\npr\n", "rust", root);
+    assert(svc::command("goto_next_tabstop", "", 11, 11, 16));
+    assert(svc::result.selections[0] == hx::point(17));
+    assert(svc::diagnostic_at(9) == "Check pr");
+    svc::clear_result();
+    svc::saved();
+    wait_service("saved");
+    assert(svc::result.popup.len == 0);
+    svc::stop();
+    svc::clear_result();
+    print("Language server integration passed");
+}
+
+fn test_adapter_config() {
+    var c = dap::Config {};
+    dap::configure(c, "rust", "");
+    assert(dap::start_params(c, "binary '/bin/demo app'", false, "/test.rs", "/project"));
+    assert(c.request == "launch" && c.params == "{\"cwd\":\"/project\",\"program\":\"/bin/demo app\"}");
+    var d = dap::Config {};
+    dap::configure(d, "rust", "");
+    assert(dap::start_params(d, "localhost:12345 attach 187", true, "/test.rs", "/project"));
+    assert(d.tcp && d.host == "localhost" && d.port == 12345 && d.request == "attach");
+    assert(d.params == "{\"cwd\":\"/project\",\"pid\":187}");
+    var go = dap::Config {};
+    dap::configure(go, "go", "");
+    var args: u8[>..] = [];
+    dap::tcp_args(go, 2345, args);
+    assert(args == "dap\x00-l\x00127.0.0.1:2345");
+    var user = dap::Config {};
+    dap::configure(user, "custom", "[[language]]\nname='custom'\n[language.debugger]\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
+    assert(user.program == "fixture" && user.arguments == "debug");
+    assert(dap::start_params(user, "run main", false, "/test.rs", "/project"));
+    assert(user.params == "{\"cwd\":\"/project\",\"commands\":[\"load main\",\"run\"]}");
+}
+
+fn test_adapter(root: const u8[:]) {
+    svc::set_enabled(false);
+    var file: u8[>..] = [];
+    format(file, root, "/💡 test.rs");
+    svc::sync(file, "💡 pr\npr\n", "rust", root);
+    svc::clear_result();
+    issue("dap_launch");
+    assert(starts_with(svc::result.menu, "binary"));
+    svc::clear_result();
+    svc::accept(0);
+    assert(svc::result.prompt == "debug-start binary ");
+    svc::clear_result();
+    assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
+    assert(svc::command("dap_edit_condition", "x > 0", 8, 8, 9));
+    assert(svc::command("dap_edit_log", "x={x}", 8, 8, 9));
+    assert(dap::points.entries.len == 1 && dap::breakpoint_value(false, 8) == "x={x}");
+    issue("debug-start");
+    assert(dap::stopped() && dap::session.thread == 11 && dap::session.frames.len == 2);
+    assert(svc::result.selections[0] == hx::range(8, 9) && dap::current_line(file) == 1);
+    assert(dap::points.entries[0].verified && dap::points.entries[0].id == 99);
+    assert(dap::session.progress.len == 0);
+    issue("dap_switch_stack_frame");
+    assert(svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
+    svc::clear_result();
+    svc::accept(1);
+    assert(svc::result.selections[0] == hx::range(5, 6) && dap::current_line(file) == 0);
+    issue("dap_switch_thread");
+    assert(svc::menu.items.len == 2);
+    svc::clear_result();
+    svc::accept(1);
+    wait_service("response");
+    assert(dap::session.thread == 12 && dap::session.selected == 0);
+    issue("dap_variables");
+    assert(svc::result.menu == "▸ values: list = [42]");
+    svc::clear_result();
+    svc::accept(0);
+    wait_service("response");
+    assert(svc::result.menu == "0: int = 42");
+    issue("debug-eval", "x * 2");
+    assert(svc::result.popup == "84");
+    svc::clear_result();
+    assert(svc::command("dap_enable_exceptions", "", 8, 8, 9));
+    assert(svc::command("dap_disable_exceptions", "", 8, 8, 9));
+    assert(svc::command("debug-eval", "stale", 8, 8, 9));
+    for cmd in ["dap_next", "dap_step_in", "dap_step_out", "dap_restart"] {
+        issue(cmd);
+        assert(svc::result.popup.len == 0 && svc::result.selections.len == 1);
+    }
+    svc::clear_result();
+    assert(svc::command("dap_continue", "", 8, 8, 9));
+    let until = rpc::now() + 3000;
+    while rpc::now() < until && dap::session.stage != dap::Stage.Running {
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(dap::session.stage == dap::Stage.Running);
+    issue("dap_pause");
+    assert(dap::stopped() && dap::session.thread == 11);
+    svc::clear_result();
+    assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
+    assert(dap::points.entries.len == 0);
+    assert(svc::command("dap_terminate", "", 8, 8, 9));
+    let timeout = rpc::now() + 3000;
+    while rpc::now() < timeout && dap::running() {
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(!dap::running());
+    svc::stop();
+    svc::clear_result();
+    print("Debug adapter integration passed");
+}
+
+fn test_debugpy(arg: const u8[:]) {
+    var file: u8[>..] = [];
+    var cwd: u8[>..] = [];
+    assert(env("GOOSELIX_TEST_DAP_PATH", file));
+    var text: u8[>..] = [];
+    assert(read_file(file, text));
+    cwd.append(path::parent(file));
+    svc::set_enabled(false);
+    svc::sync(file, text, "python", cwd);
+    let at = hx::line_pos(text, 1);
+    svc::clear_result();
+    assert(svc::command("dap_toggle_breakpoint", "", at, at, at + 1));
+    issue("debug-remote", arg);
+    assert(dap::stopped() && dap::current_line(file) == 1);
+    assert(dap::points.entries[0].verified);
+    issue("debug-eval", "x + 1");
+    assert(svc::result.popup == "42");
+    svc::clear_result();
+    assert(svc::command("dap_continue", "", at, at, at + 1));
+    let until = rpc::now() + 5000;
+    while rpc::now() < until && dap::running() {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(!dap::running());
+    svc::stop();
+    print("Debugpy loopback integration passed");
+}
+
+fn main() {
+    test_registry();
+    test_events();
+    test_diff();
+    test_random_diff();
+    test_hunks();
+    test_status();
+    var repository: u8[>..] = [];
+    if env("GOOSELIX_TEST_REPOSITORY", repository) { test_repository(repository); }
+    test_framing();
+    test_jsonrpc();
+    test_transport();
+    test_positions();
+    test_edits();
+    test_diagnostics();
+    test_snippet_parser();
+    test_snippets();
+    test_git_commands();
+    test_completions();
+    test_server_config();
+    test_client();
+    test_file_events();
+    test_progress();
+    test_connections();
+    test_service_responses();
+    test_symbols();
+    if repository.len > 0 { test_language_server(repository); }
+    test_adapter_config();
+    if repository.len > 0 { test_adapter(repository); }
+    var remote: u8[>..] = [];
+    if env("GOOSELIX_TEST_DAP_ADDR", remote) { test_debugpy(remote); }
+    print("Service tests passed");
+}

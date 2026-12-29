@@ -1,0 +1,149 @@
+// Unix process transport for git, formatters, language servers and shell
+// commands. A separate socket for stderr keeps protocol bytes unambiguous.
+fn socket_pair(pair: u8[:]) -> i64 {
+    return call(sys::SOCKETPAIR, 1, 0x80001, 0, host_address(pair)); // AF_UNIX, STREAM | CLOEXEC
+}
+
+fn pair_close(pair: u8[:]) {
+    let _ = hx_close(host_load32(host_address(pair)));
+    let _ = hx_close(host_load32(host_address(pair)+4));
+}
+
+// Index NUL-terminated strings. Neither guest offsets nor native addresses
+// cross the execve boundary except as the two arrays of checked strings.
+fn index_strings(data: u8[:], out: u8[:]) -> bool {
+    if data.len != 0 && data[data.len-1] != 0 { return false; }
+    var n: i64 = 0;
+    for b, i in data {
+        if i == 0 || data[i-1] == 0 {
+            if n + 16 > out.len { return false; }
+            host_store64(host_address(out)+n, host_address(data)+i);
+            n += 8;
+        }
+    }
+    host_store64(host_address(out)+n, 0);
+    return true;
+}
+
+fn environment(buf: u8[:]) -> i64 {
+    let path: u8[19] = "/proc/self/environ\0";
+    let fd = call(sys::OPENAT,-100,host_address(path[..]),0x80000);
+    if fd < 0 { return fd; }
+    var n: i64 = 0;
+    while n < buf.len {
+        let rc = call(sys::READ, fd, host_address(buf)+n, buf.len-n);
+        if rc == 0 { break; }
+        if rc < 0 { n = rc; break; }
+        n += rc;
+    }
+    let _ = hx_close(fd);
+    if n == buf.len { return -7; }
+    return n;
+}
+
+fn child_exit(code: i64) { let _ = call(sys::EXIT,code); }
+
+export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64) -> i64 {
+    if len <= 1 || len > 262144 || count != 2 { return -7; }
+    let descriptors = span(fds,8);
+    var cwd: u8[4096] = [0;4096];
+    if size != 0 && !path_string(dir,size,cwd[..]) { return -22; }
+    var command: u8[262144] = [0;262144];
+    var argv: u8[65536] = [0;65536];
+    host_copy(host_address(command[..]),span(ptr,len),len);
+    if command[0] == 0 || !index_strings(command[..len],argv[..]) { return -22; }
+    var env: u8[262144] = [0;262144];
+    var envp: u8[65536] = [0;65536];
+    let env_len = environment(env[..]);
+    if env_len < 0 { return env_len; }
+    if !index_strings(env[..env_len], envp[..]) { return -7; }
+
+    var io: u8[8] = [0;8];
+    var err: u8[8] = [0;8];
+    let rc = socket_pair(io[..]);
+    if rc < 0 { return rc; }
+    let rc2 = socket_pair(err[..]);
+    if rc2 < 0 { pair_close(io[..]); return rc2; }
+    let child = host_load32(host_address(io[..])+4);
+    let errors = host_load32(host_address(err[..])+4);
+    // SIGCHLD with no shared state is fork on both architectures.
+    let pid = call(sys::CLONE,17);
+    if pid < 0 { pair_close(io[..]); pair_close(err[..]); return pid; }
+    if pid == 0 {
+        let _ = signal_mask(false);
+        if size != 0 && call(sys::CHDIR,host_address(cwd[..])) < 0 { child_exit(126); }
+        if call(sys::DUP3,child,0) < 0 || call(sys::DUP3,child,1) < 0 ||
+            call(sys::DUP3,errors,2) < 0 { child_exit(126); }
+        let status = call(sys::EXECVE, host_address(command[..]),host_address(argv[..]),host_address(envp[..]));
+        child_exit(if status == -2 { 127 } else { 126 });
+        return -1;
+    }
+    let _ = hx_close(child);
+    let _ = hx_close(errors);
+    host_store32(descriptors,host_load32(host_address(io[..])));
+    host_store32(descriptors+4,host_load32(host_address(err[..])));
+    return pid;
+}
+
+export fn hx_send(ptr: i64, len: i64, fd: i64) -> i64 {
+    return call(sys::SENDTO,fd,span(ptr,len),len,0x4040); // MSG_NOSIGNAL | DONTWAIT
+}
+export fn hx_receive(ptr: i64, len: i64, fd: i64) -> i64 {
+    return call(sys::RECVFROM,fd,span(ptr,len),len,0x40);
+}
+export fn hx_eof(fd: i64) -> i64 { call(sys::SHUTDOWN,fd,1) }
+
+export fn hx_wait(pid: i64, blocking: i64) -> i64 {
+    if pid <= 0 { return -22; }
+    var result: u8[8] = [0;8];
+    let p = host_address(result[..]);
+    let rc = call(sys::WAIT4,pid,p,if blocking != 0 { 0 } else { 1 });
+    if rc < 0 { return rc; }
+    if rc == 0 { return -11; }
+    let status = host_load32(p);
+    if (status & 127) != 0 { return 128 + (status & 127); }
+    return (status >> 8) & 255;
+}
+
+export fn hx_stop(pid: i64, force: i64) -> i64 {
+    if pid <= 0 { return -22; }
+    return call(sys::KILL,pid,if force != 0 { 9 } else { 15 });
+}
+
+// Debug adapters can use TCP instead of stdio. Bind only the loopback
+// address when selecting a port for an adapter started by the editor.
+export fn hx_free_port() -> i64 {
+    let fd = call(sys::SOCKET,2,0x80001,0);
+    if fd < 0 { return fd; }
+    var addr: u8[16] = [2,0,0,0,127,0,0,1,0,0,0,0,0,0,0,0];
+    var size: u8[4] = [16,0,0,0];
+    let p = host_address(addr[..]);
+    var rc = call(sys::BIND,fd,p,16);
+    if rc == 0 { rc = call(sys::GETSOCKNAME,fd,p,host_address(size[..])); }
+    let _ = hx_close(fd);
+    if rc < 0 { return rc; }
+    return ((addr[2] as i64) << 8) | addr[3];
+}
+
+export fn hx_tcp(address: i64, port: i64) -> i64 {
+    if port < 1 || port > 65535 { return -22; }
+    var addr: u8[16] = [0;16];
+    addr[0] = 2;
+    addr[2] = (port >> 8) as u8;
+    addr[3] = (port & 255) as u8;
+    for i in 4 { addr[4+i] = ((address >> ((3-i)*8)) & 255) as u8; }
+    let fd = call(sys::SOCKET,2,0x80801,0);
+    if fd < 0 { return fd; }
+    var rc = call(sys::CONNECT,fd,host_address(addr[..]),16);
+    if rc == -115 {
+        let ready = hx_poll(fd,-1,4,1500);
+        if ready > 0 {
+            var error: u8[4] = [0;4];
+            var size: u8[4] = [4,0,0,0];
+            rc = call(sys::GETSOCKOPT,fd,1,4,host_address(error[..]),host_address(size[..]));
+            if rc == 0 { rc = -host_load32(host_address(error[..])); }
+        } else { rc = if ready < 0 { ready } else { -110 }; }
+    }
+    if rc < 0 { let _ = hx_close(fd); return rc; }
+    return fd;
+}

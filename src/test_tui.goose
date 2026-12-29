@@ -1,0 +1,434 @@
+import tui.queries;
+import tui.layout;
+import tui.widgets.table;
+import tui.widgets.borders;
+import tui.widgets.paragraph;
+import term.ui.editor;
+import term.ui.formatter;
+import term.ui.statusline;
+import term.ui.prompt;
+import tui.terminal;
+import tui.text;
+import view.theme;
+import view.input;
+import view.tree;
+import view.graphics;
+
+fn test_geometry() {
+    let a = tui::rect(0, 0, 3, 5);
+    let b = tui::rect(1, 2, 4, 6);
+    assert(tui::intersection(a,b) == tui::rect(1, 2, 2, 3));
+    assert(tui::union(a,b) == tui::rect(0, 0, 5, 8));
+    assert(tui::intersects(a,b));
+    assert(tui::area(tui::clip_left(a,9)) == 0);
+    assert(tui::clip_top(a,9).y == 5);
+    assert(tui::inner(a,tui::Margin { horizontal: 2, .. }) == tui::Rect {});
+    assert(tui::from_hex("#012") == 0x001122);
+    assert(tui::from_hex("#c0ffEE") == 0xc0ffee);
+    assert(tui::from_hex("#abcg") == tui::INHERIT);
+    assert(tui::from_hex("#abcdeg") == tui::INHERIT);
+    let style = tui::patch(tui::Style { fg: 42, add: tui::BOLD | tui::ITALIC, .. },
+        tui::Style { bg: 37, sub: tui::ITALIC, .. });
+    assert(style.fg == 42 && style.bg == 37 && style.add == tui::BOLD);
+}
+
+fn main() {
+    test_geometry();
+    test_tree();
+    test_input();
+    test_themes();
+    test_terminal();
+    test_chrome();
+    test_formatter();
+    test_document();
+    test_widgets();
+    test_picker();
+    test_popup();
+    test_queries();
+    test_highlighting();
+    print("TUI tests passed");
+}
+
+fn test_tree() {
+    var t = tui::Tree {};
+    tui::resize(t, tui::screen(180, 81));
+    let l0 = tui::split(t, 11, true);
+    let r0 = tui::split(t, 22, true);
+    assert(t.nodes[l0].area == tui::rect(0,0,90,80));
+    assert(t.nodes[r0].area == tui::rect(91,0,89,80));
+    t.focus = l0;
+    let l1 = tui::split(t, 33, false);
+    t.focus = l0;
+    let l2 = tui::split(t, 44, true);
+    // Reproduce helix-view/src/tree.rs's directional navigation examples.
+    // | L0 | L2 |    |
+    // |    L1   | R0 |
+    assert(tui::neighbor(t, "left") == l0);
+    assert(tui::neighbor(t, "right") == r0);
+    assert(tui::neighbor(t, "down") == l1);
+    assert(tui::neighbor(t, "up") == l2);
+    assert(tui::neighbor(t, "next") == l1);
+    assert(tui::neighbor(t, "prev") == l0);
+    t.focus = r0;
+    assert(tui::neighbor(t, "left") == l2);
+    assert(tui::neighbor(t, "next") == l0);
+    t.focus = l0;
+    assert(tui::neighbor(t, "prev") == r0);
+    tui::swap_views(t, l1);
+    assert(t.focus == l0 && t.nodes[l0].doc == 11);
+    assert(tui::neighbor(t, "up") == l1);
+    assert(tui::neighbor(t, "right") == r0);
+    tui::swap_views(t, r0);
+    assert(tui::neighbor(t, "right") == l0);
+    assert(tui::neighbor(t, "down") == l0);
+    assert(tui::view_at(t, 172, 20) == l0);
+    t.focus = l2;
+    tui::swap_views(t, l1);
+    assert(tui::neighbor(t, "right") == l1);
+    tui::swap_views(t, l1);
+    assert(tui::neighbor(t, "left") == l1);
+    tui::remove(t, l1);
+    tui::remove(t, l2);
+    assert(t.count == 2 && t.nodes[r0].area == tui::rect(0,0,90,80));
+    tui::transpose(t);
+    assert(t.nodes[r0].area == tui::rect(0,0,180,40));
+    let keep = t.focus;
+    tui::only(t);
+    assert(t.count == 1 && t.focus == keep && t.nodes[keep].area == t.area);
+    tui::remove(t, keep);
+    assert(t.focus == 0 && t.count == 0);
+    for i in 200 {
+        let x = tui::split(t, i, true);
+        tui::remove(t, x);
+    }
+    assert(t.nodes.len == 7);
+}
+
+fn check_key(input: const u8[:], expected: const u8[:]) {
+    var key: u8[>..] = [];
+    let n = tui::decode(input, true, key);
+    if n != input.len || key != expected {
+        print("Key mismatch: expected ",expected,", got ",key,", consumed ",n," of ",input.len);
+    }
+    assert(n == input.len && key == expected);
+}
+
+fn test_input() {
+    check_key(":", ":");
+    check_key("\x17", "C-w");
+    check_key("\x08", "C-h");
+    check_key("\x7f", "backspace");
+    check_key("\x1b", "esc");
+    check_key("\x1b-", "A--");
+    check_key("\x1bX", "A-X");
+    check_key("\t", "tab");
+    check_key("\r", "ret");
+    check_key("\x1b[Z", "S-tab");
+    check_key("\x1b[A", "up");
+    check_key("\x1b[1;5D", "C-left");
+    check_key("\x1b[1;4B", "A-S-down");
+    check_key("\x1b[3;3~", "A-del");
+    check_key("\x1b[24~", "F12");
+    check_key("\x1bOP", "F1");
+    check_key("\x1b[27u", "esc");
+    check_key("\x1b[27;5;105~", "C-i");
+    check_key("\x1b[119;5u", "C-w");
+    check_key("\x1b[119:87;4u", "A-W");
+    check_key("\x1b[119;5:3u", "");
+    check_key("\x1b[?1;2c", "");
+    check_key("\x1b[<0;4;3M", "mouse-left:3:2");
+    check_key("\x1b[<0;4;3m", "mouse-release:3:2");
+    check_key("\x1b[<65;4;3M", "mouse-scroll-down:3:2");
+    let kind, x, y = tui::parse_mouse("mouse-drag:14:451");
+    assert(kind == "drag" && x == 14 && y == 451);
+    check_key("🥭", "🥭");
+    check_key("\x1b界", "A-界");
+    check_key("\x1b[I", "focus");
+    check_key("\x1b[O", "blur");
+    var key: u8[>..] = [];
+    let paste: const u8[:] = "\x1b[200~a\x1b:b\r😺\x1b[201~";
+    for i in paste.len { assert(tui::decode(paste[..i],false,key) == 0 && key.len == 0); }
+    assert(tui::decode(paste,true,key) == paste.len && key == "paste");
+    assert(tui::decode("\x1b[200~:q\r",true,key) == 0);
+    assert(tui::decode("\x1b[4",false,key) == 0);
+    assert(tui::decode("\x1b[At",false,key) == 3 && key == "up");
+    assert(tui::decode("\xe2\x82",false,key) == 0);
+    assert(tui::decode("\xe2\x82x",false,key) == 2 && key == "�");
+    assert(tui::decode("\x1b\x1b",true,key) == 1 && key == "esc");
+}
+
+fn test_themes() {
+    var theme = tui::Theme {};
+    var names: u8[>..] = [];
+    tui::theme_names(names);
+    assert(tui::has_theme("default") && !tui::has_theme("no-such-theme"));
+    assert(tui::load_theme(theme, "default"));
+    assert(tui::get_style(theme,"ui.text").fg == 0xa4a0e8);
+    assert(tui::get_style(theme,"ui.text.no.such.scope") == tui::get_style(theme,"ui.text"));
+    assert(tui::get_style(theme,"ui.selection.primary").bg == 0x540099);
+    assert(tui::get_style(theme,"diagnostic.error").underline == 3);
+    assert(tui::get_style(theme,"ui.cursor").add == tui::REVERSED);
+    assert(tui::load_theme_source(theme, "custom", "inherits = 'default'\n[palette]\nlavender = '#abcdef'\n"));
+    assert(tui::get_style(theme,"ui.text").fg == 0xabcdef);
+    assert(!tui::load_theme_source(theme, "invalid", "inherits = 'no-such-theme'"));
+    assert(theme.name == "custom");
+    assert(tui::load_theme(theme, "base16_default"));
+    assert(tui::get_style(theme,"keyword").fg == tui::INDEXED + 5);
+    for source in tui::THEME_SOURCES {
+        assert(tui::load_theme(theme, source.name));
+        assert(theme.name == source.name && theme.rainbow_length > 0);
+        assert(theme.entries.len > 10);
+        assert(find(names,source.name) >= 0);
+    }
+}
+
+fn test_terminal() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::enter(out,true);
+    assert(find(out,"\x1b[?1049h") >= 0);
+    out.clear();
+    for i in 3 {
+        tui::begin_frame(f,8,3,"default");
+        assert(tui::set_string(f,0,0,"a界é",8,f.base) == 4);
+        tui::set_cursor(f,1,0,tui::BAR);
+        tui::end_frame(f,out);
+        if i == 0 {
+            assert(find(out,"a界é") >= 0 && find(out,"\x1b[6 q") >= 0);
+            out.clear();
+        } else { assert(out.len == 0); }
+    }
+    tui::put(f,2,0,"|",1,f.base);
+    tui::snapshot(f,tui::rect(0,0,4,1),out);
+    assert(out == "a |é");
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out," |") >= 0 && find(out,"a界") < 0);
+    out.clear();
+    tui::set_cursor(f,3,1,tui::UNDERLINE);
+    tui::end_frame(f,out);
+    assert(find(out,"\x1b[2;4H") >= 0 && find(out,"\x1b[4 q") >= 0);
+    out.clear();
+    tui::begin_frame(f,5,2,"default");
+    let _ = tui::set_string(f,0,0,"\x1b[2J",4,f.base);
+    tui::snapshot(f,tui::rect(0,0,4,1),out);
+    assert(out == "␛[2J");
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out,"␛[2J") >= 0);
+    out.clear();
+    tui::leave(out);
+    assert(find(out,"\x1b[?25h") >= 0 && find(out,"\x1b[?1049l") >= 0);
+}
+
+fn test_chrome() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    let opts = tui::Options {};
+    tui::begin_frame(f,50,5,"default");
+    assert(tui::gutter_width(1001,true,50,opts) == 8);
+    assert(tui::gutter_width(99,true,7,opts) == 0);
+    tui::diagnostic(f,3,7,8,2);
+    tui::diagnostic(f,3,8,9,1);
+    tui::hunk(f,3,4,"add");
+    tui::gutter(f,tui::rect(0,0,7,1),3,5,false,true,false,true);
+    tui::snapshot(f,tui::rect(0,0,7,1),out);
+    assert(out == "●   2 ▍");
+    assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"error").fg);
+    out.clear();
+    tui::statusline(f,tui::rect(0,3,50,1),"hello.txt","insert",true,true,13,16,2,1,opts);
+    tui::snapshot(f,tui::rect(0,3,50,1),out);
+    assert(starts_with(out," INS   hello.txt [+]") && ends_with(out," 2/2 sels  14:17 "));
+    out.clear();
+    tui::message(f,"Oops",true,"gg");
+    tui::snapshot(f,tui::rect(0,4,50,1),out);
+    assert(starts_with(out,"Oops") && out[35..37] == "gg");
+    tui::prompt(f,":","wq",2);
+    assert(f.cursor.x == 3 && f.cursor.y == 4);
+    tui::begin_frame(f,5,2,"default");
+    tui::prompt(f,"/","世界a",7);
+    assert(f.cursor.x == 4);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,1,5,1),out);
+    assert(out == "/界a ");
+}
+
+fn test_formatter() {
+    var rows: tui::VisualLine[>..] = [];
+    let hints: tui::Inlay[0] = [];
+    let opts = tui::Options { scrolloff: 0, soft_wrap: true, .. };
+    let text: const u8[:] = "  abcdefgh xx longwordsthatneedwrapping\nz\n";
+    var vp = tui::Viewport { width: 12, height: 3, .. };
+    let first = tui::visible_rows(rows,text,vp,opts,0,0,3,hints);
+    assert(first == 0 && rows.len > 5);
+    assert(rows[0].end == 11 && rows[1].prefix == 4 && rows[1].start == 11);
+    for row in rows {
+        assert(row.end > row.start);
+        if row.line == 0 && row.part != 0 { assert(row.prefix == 4); }
+    }
+    let r = tui::move_visual(text,hx::point(5),1,false,vp,opts);
+    assert(r.head == 12 && r.old_col == 5);
+    let back = tui::move_visual(text,r,-1,false,vp,opts);
+    assert(back.head == 5);
+    rows.clear();
+    let offset = tui::visible_rows(rows,text,vp,opts,text.len,2,3,hints);
+    assert(tui::in_row(rows[offset+2],text.len));
+    assert(vp.wrap_offset > 0);
+    rows.clear();
+    let crlf: const u8[:] = "ab\r\ncdefghijklmn\r\n";
+    let p = tui::visible_rows(rows,crlf,vp,opts,0,0,3,hints);
+    assert(p == 0 && rows[0].line_end == 2 && rows[1].start == 4);
+    assert(rows[2].start == 16 && rows[2].end == 17 && rows[3].start == 18);
+}
+
+fn test_document() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    let text: const u8[:] = "a\t中é\r\n(next)\n";
+    var ranges = [hx::range(0,5), hx::point(10)];
+    var opts = tui::Options { revision: 1, .. };
+    tui::begin_frame(f,50,8,"default");
+    tui::diagnostic(f,1,10,12,1);
+    tui::hunk(f,1,1,"delete");
+    tui::highlight(f,0,1,"keyword");
+    tui::inlay(f,10,"abc ");
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,0,"file.txt","normal",false,true,opts);
+    assert(vp.gutter == 7 && vp.width == 43 && vp.height == 6);
+    assert(f.cursor.x == 11 && f.cursor.y == 0 && f.cursor.kind == tui::NO_CURSOR);
+    assert(tui::source_byte(f,12,0) == 2);
+    assert(tui::source_byte(f,14,0) == 8);
+    assert(tui::cell_at(f,7,0).style.bg == 0x540099);
+    assert((tui::cell_at(f,11,0).style.add & tui::REVERSED) != 0);
+    tui::snapshot(f,tui::rect(0,0,15,3),out);
+    assert(out == "    1  a   中é \n●   2 ▔abc (nex\n    ~          ");
+    assert(f.highlights.len == 0 && f.diagnostics.len == 0 && f.inlays.len == 0);
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out," NOR   file.txt") >= 0);
+    assert(find(out,"1/2 sels  1:3") >= 0);
+    tui::begin_frame(f,50,8,"default");
+    opts.cursor_insert = tui::BAR;
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.txt","insert",true,true,opts);
+    assert(f.cursor.x == 7 && f.cursor.y == 1 && f.cursor.kind == tui::BAR);
+    assert(vp.cache.row == 1 && vp.cache.raw_column == 0);
+    assert(tui::cell_at(f,12,1).style.bg == 0x6c6999);
+    tui::begin_frame(f,8,2,"default");
+    tui::draw_view(f,tui::screen(8,2),vp,text,ranges,0,"","normal",false,true,opts);
+    assert(vp.height == 0);
+    tui::begin_frame(f,5,4,"default");
+    ranges[0] = hx::point(8);
+    tui::draw_view(f,tui::screen(5,4),vp,text,ranges,0,"","normal",false,true,opts);
+    assert(vp.gutter == 0 && f.cursor.x < 5 && vp.cache.row == 0 && vp.cache.raw_column == 4);
+    tui::begin_frame(f,0,0,"default");
+    tui::draw_view(f,tui::screen(0,0),vp,text,ranges,0,"","normal",false,true,opts);
+}
+
+fn test_widgets() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    var chunks: tui::Rect[>..] = [];
+    let parts: tui::Constraint[2] = [tui::Constraint.Ratio { numerator: 1, denominator: 3 },
+        tui::Constraint.Min { cells: 2 }];
+    tui::split_area(tui::rect(0,0,9,2),true,parts,chunks);
+    assert(chunks[0].width == 3 && chunks[1].width == 6);
+    tui::begin_frame(f,24,7,"default");
+    let a = tui::bordered(f,tui::rect(0,0,24,7),"Menu",f.base,f.base);
+    var rows: tui::TextLine[>..] = [];
+    let text: const u8[:] = "aa\tone\nb\ttwo\n中\tthree";
+    tui::item_lines(text,rows);
+    tui::table(f,a,text,rows,2,"",true);
+    assert(tui::item_at(f,2,3) == 2 && tui::item_at(f,2,4) == -1);
+    tui::snapshot(f,tui::rect(1,3,11,1),out);
+    assert(out == " > 中 three");
+    let body: const u8[:] = "alpha βeta\n\n0123456789";
+    assert(tui::wrap_text(body,5,false,rows) == 5 && rows.len == 5);
+    let spans: tui::Highlight[0] = [];
+    tui::paragraph(f,a,body,rows,0,f.base,spans);
+    out.clear();
+    tui::snapshot(f,tui::rect(1,4,5,2),out);
+    assert(out == "01234\n56789");
+}
+
+fn test_picker() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,92,16,"default");
+    tui::picker(f,"Files","src","src/main.goose\nsrc/lib.goose",1,12,-1,"fn main() {}", "main.goose");
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Files") >= 0 && find(out,"2/12") >= 0);
+    assert(find(out," > src/lib.goose") >= 0);
+    assert(find(out,"fn main() {}") >= 0);
+    assert(tui::item_at(f,2,4) == 1 && tui::item_at(f,52,4) < 0);
+    assert(f.cursor.x == 5 && f.cursor.y == 1);
+    out.clear();
+    tui::begin_frame(f,80,40,"default");
+    tui::key_info(f,"select","g");
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Goto") >= 0 && find(out,"Extend to") >= 0);
+    assert(tui::spinner(80) == "⣽" && tui::spinner(-1) == " ");
+}
+
+fn test_popup() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,80,24,"default");
+    tui::set_cursor(f,10,4,tui::BAR);
+    tui::completion(f,"foo\tfn\nbar\tvar\nbaz\tfn",1,"# Type\nUses **bar** and `foo`");
+    assert(tui::item_at(f,11,6) == 1);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"bar var") >= 0 && find(out,"Uses bar and foo") >= 0);
+    out.clear();
+    tui::set_cursor(f,70,21,tui::BAR);
+    let a = tui::popup_area(f,100,10,false);
+    assert(tui::bottom(a) == 21 && tui::right(a) <= 80);
+    tui::popup(f,"Documentation","cat\n- one\n- two\n[link](https://example.com)\n***\n```goose\nfn main()\n```");
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Documentation") >= 0 && find(out,"• one") >= 0);
+    assert(find(out,"link") >= 0 && find(out,"example.com") < 0);
+    assert(find(out,"fn main()") >= 0);
+    for width in 0..15 {
+        for height in 0..10 {
+            tui::begin_frame(f,width,height,"default");
+            tui::popup(f,"tiny","A long message\nwith lots of lines\nand words.");
+            tui::picker(f,"Pick","ab","a\nb\nc",0);
+            tui::completion(f,"abc\nxyz",1);
+            tui::info(f,"Help","viewport limits");
+        }
+    }
+}
+
+fn test_queries() {
+    var idx = captures::Index {};
+    let rust = captures::compile(idx,"rust");
+    assert(captures::scope(idx,rust,"fn") == "keyword.function");
+    assert(captures::scope(idx,rust,"mut") == "keyword.storage.modifier.mut");
+    assert(captures::scope(idx,rust,"if") == "keyword.control.conditional");
+    let py = captures::compile(idx,"python");
+    assert(captures::scope(idx,py,"len") == "function.builtin");
+    let js = captures::compile(idx,"typescript");
+    assert(captures::scope(idx,js,"return") == "keyword.control.return");
+    let go = captures::compile(idx,"go");
+    assert(captures::scope(idx,go,"uint64") == "type.builtin");
+    for src, i in captures::SOURCES { assert(captures::compile(idx,src.language) == i); }
+    assert(idx.rules.len > 5000);
+    print("Literal captures: ",idx.rules.len);
+}
+
+fn test_highlighting() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    let opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 1, .. };
+    let text: const u8[:] = "fn main() {\n  let value = 42; /* hello\n  comment */\n}\n";
+    var ranges = [hx::point(2)];
+    tui::begin_frame(f,50,5,"default");
+    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
+    assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"keyword").fg);
+    assert(tui::cell_at(f,3,0).style.fg == tui::get_style(f.theme,"function").fg);
+    assert(tui::cell_at(f,14,1).style.fg == tui::get_style(f.theme,"constant.numeric").fg);
+    assert(tui::cell_at(f,5,2).style.fg == tui::get_style(f.theme,"comment").fg);
+    ranges[0] = hx::point(text.len);
+    tui::begin_frame(f,50,5,"default");
+    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
+    assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
+}

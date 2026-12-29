@@ -1,0 +1,114 @@
+// Trusted Linux host for wtime-aot. Keep native addresses on this side of
+// the ABI. Every guest slice is checked, including writable kernel buffers.
+extern fn guest_check(offset: i64, size: i64);
+extern fn guest_address(offset: i64) -> i64;
+extern fn host_address(data: u8[:]) -> i64;
+extern fn host_syscall(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64;
+extern fn host_copy(to: i64, from: i64, count: i64);
+extern fn host_load32(address: i64) -> i64;
+extern fn host_load64(address: i64) -> i64;
+extern fn host_store32(address: i64, value: i64);
+extern fn host_store64(address: i64, value: i64);
+
+fn span(ptr: i64, len: i64) -> i64 {
+    guest_check(ptr, len);
+    return guest_address(ptr);
+}
+
+fn call(n: i64, a: i64 = 0, b: i64 = 0, c: i64 = 0, d: i64 = 0, e: i64 = 0, f: i64 = 0) -> i64 {
+    loop {
+        let rc = host_syscall(n, a, b, c, d, e, f);
+        if rc != -4 { return rc; } // EINTR
+    }
+}
+
+fn path_string(ptr: i64, len: i64, buf: u8[:]) -> bool {
+    if len <= 0 || len >= buf.len { return false; }
+    host_copy(host_address(buf), span(ptr, len), len);
+    for b in buf[..len] { if b == 0 { return false; } }
+    buf[len] = 0;
+    return true;
+}
+
+export fn hx_close(fd: i64) -> i64 { host_syscall(sys::CLOSE, fd, 0, 0, 0, 0, 0) }
+export fn hx_read(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::READ, fd, span(ptr, len), len) }
+export fn hx_write(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::WRITE, fd, span(ptr, len), len) }
+
+export fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64 {
+    var fds: u8[16] = [0;16];
+    let p = host_address(fds[..]);
+    host_store32(p, fd);
+    host_store32(p+4, events & 0xffff);
+    host_store32(p+8, other);
+    host_store32(p+12, 1);
+    var ts: u8[16] = [0;16];
+    let t = host_address(ts[..]);
+    host_store64(t, timeout / 1000);
+    host_store64(t+8, timeout % 1000 * 1000000);
+    let rc = call(sys::PPOLL, p, 2, if timeout < 0 { 0 } else { t }, 0, 8);
+    if rc <= 0 { return rc; }
+    return (if host_load32(p+4) >> 16 != 0 { 1 } else { 0 }) |
+        (if host_load32(p+12) >> 16 != 0 { 2 } else { 0 });
+}
+
+export fn hx_tty(ptr: i64, len: i64, fd: i64, op: i64) -> i64 {
+    // TCGETS and TCSETS use the Linux kernel termios (36 bytes).
+    if op == 0x5413 { if len != 8 { return -22; } }
+    else if (op != 0x5401 && op != 0x5402) || len != 36 { return -22; }
+    return call(sys::IOCTL, fd, op, span(ptr,len));
+}
+
+export fn hx_tty_open() -> i64 {
+    let path: u8[9] = "/dev/tty\0";
+    return call(sys::OPENAT, -100, host_address(path[..]), 0x80002);
+}
+
+// Read shutdown requests through a descriptor. This lets the main loop
+// restore terminal state from ordinary Goose code before exiting.
+fn signal_mask(on: bool) -> i64 {
+    var bytes: u8[8] = [0;8];
+    let p = host_address(bytes[..]);
+    host_store64(p, 1 | 2 | (1 << 14) | (1 << 27)); // HUP, INT, TERM, WINCH
+    let rc = call(sys::RT_SIGPROCMASK, if on { 0 } else { 1 }, p, 0, 8);
+    if rc < 0 || !on { return rc; }
+    return call(sys::SIGNALFD4, -1, p, 8, 0x80800);
+}
+
+export fn hx_signals(on: i64) -> i64 { signal_mask(on != 0) }
+export fn hx_suspend() -> i64 { call(sys::KILL, call(sys::GETPID), 19) }
+export fn hx_pid() -> i64 { call(sys::GETPID) }
+export fn hx_getcwd(ptr: i64, len: i64) -> i64 { call(sys::GETCWD, span(ptr,len),len) }
+
+export fn hx_chdir(ptr: i64, len: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::CHDIR, host_address(path[..]));
+}
+
+export fn hx_stat(ptr: i64, len: i64, out: i64, size: i64, nofollow: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if size != 256 || !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::STATX, -100, host_address(path[..]), nofollow & 256, 0x7ff, span(out,size));
+}
+
+export fn hx_readlink(ptr: i64, len: i64, out: i64, size: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::READLINKAT,-100,host_address(path[..]),span(out,size),size);
+}
+
+export fn hx_access(ptr: i64, len: i64, mode: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::FACCESSAT,-100,host_address(path[..]),mode);
+}
+
+export fn hx_open(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,-100,host_address(path[..]),flags | 0x80000,mode & 0x1ff);
+}
+export fn hx_lock(fd: i64, flags: i64) -> i64 { call(sys::FLOCK,fd,flags) }
+export fn hx_fchmod(fd: i64, mode: i64) -> i64 { call(sys::FCHMOD,fd,mode & 0x1ff) }
+export fn hx_ftruncate(fd: i64, len: i64) -> i64 { call(sys::FTRUNCATE,fd,len) }
+export fn hx_fsync(fd: i64) -> i64 { call(sys::FSYNC,fd) }

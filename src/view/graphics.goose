@@ -1,0 +1,217 @@
+// Port of helix-view/src/graphics.rs. All coordinates are terminal cells.
+// Rectangles are half-open. An empty intersection is a valid drawing area.
+namespace tui;
+import std;
+
+struct Rect {
+    x: i64 = 0,
+    y: i64 = 0,
+    width: i64 = 0,
+    height: i64 = 0,
+}
+
+struct Margin { horizontal: i64 = 0, vertical: i64 = 0 }
+
+fn rect(x: i64, y: i64, width: i64, height: i64) -> Rect {
+    Rect { x: x, y: y, width: max(0, width), height: max(0, height) }
+}
+
+// The last terminal row belongs to the prompt, messages and pending keys.
+fn screen(cols: i64, rows: i64) -> Rect { rect(0, 0, cols, rows - 1) }
+fn area(r: Rect) -> i64 { r.width * r.height }
+fn right(r: Rect) -> i64 { r.x + r.width }
+fn bottom(r: Rect) -> i64 { r.y + r.height }
+fn inside(r: Rect, x: i64, y: i64) -> bool {
+    x >= r.x && x < right(r) && y >= r.y && y < bottom(r)
+}
+
+fn clip_left(r: Rect, amount: i64) -> Rect {
+    let n = clamp(amount, 0, r.width);
+    rect(r.x + n, r.y, r.width - n, r.height)
+}
+
+fn clip_top(r: Rect, amount: i64) -> Rect {
+    let n = clamp(amount, 0, r.height);
+    rect(r.x, r.y + n, r.width, r.height - n)
+}
+
+fn clip_right(r: Rect, amount: i64) -> Rect {
+    rect(r.x, r.y, r.width - max(0, amount), r.height)
+}
+
+fn clip_bottom(r: Rect, amount: i64) -> Rect {
+    rect(r.x, r.y, r.width, r.height - max(0, amount))
+}
+
+fn inner(r: Rect, m: Margin) -> Rect {
+    if r.width < 2 * m.horizontal || r.height < 2 * m.vertical { return Rect {}; }
+    rect(r.x + m.horizontal, r.y + m.vertical,
+        r.width - 2 * m.horizontal, r.height - 2 * m.vertical)
+}
+
+fn intersection(a: Rect, b: Rect) -> Rect {
+    let x = max(a.x, b.x);
+    let y = max(a.y, b.y);
+    rect(x, y, min(right(a), right(b)) - x, min(bottom(a), bottom(b)) - y)
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    let x = min(a.x, b.x);
+    let y = min(a.y, b.y);
+    rect(x, y, max(right(a), right(b)) - x, max(bottom(a), bottom(b)) - y)
+}
+
+fn intersects(a: Rect, b: Rect) -> bool {
+    a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a)
+}
+
+// Colors are either inherited, reset to the terminal default, RGB, or ANSI
+// palette indices. Explicit reset must be distinct from an absent color.
+let INHERIT = -2;
+let RESET = -1;
+let INDEXED = 0x1000000;
+
+fn nibble(b: u8) -> i64 {
+    if 'a' <= b && b <= 'f' { return b - 'a' + 10; }
+    if 'A' <= b && b <= 'F' { return b - 'A' + 10; }
+    if '0' <= b && b <= '9' { return b - '0'; }
+    -1
+}
+
+fn from_hex(s: const u8[:]) -> i64 {
+    if (s.len != 4 && s.len != 7) || s[0] != '#' { return INHERIT; }
+    var color = 0;
+    for i in 1..s.len {
+        let n = nibble(s[i]);
+        if n < 0 { return INHERIT; }
+        color = if s.len == 4 { color * 256 + n * 17 } else { color * 16 + n };
+    }
+    color
+}
+
+let BOLD = 1;
+let DIM = 2;
+let ITALIC = 4;
+let SLOW_BLINK = 16;
+let RAPID_BLINK = 32;
+let REVERSED = 64;
+let HIDDEN = 128;
+let CROSSED_OUT = 256;
+
+// Underline style is encoded as its SGR 4:n variant. Like colors, omission
+// and explicit removal have distinct meanings.
+struct Style {
+    fg: i64 = INHERIT,
+    bg: i64 = INHERIT,
+    underline_color: i64 = INHERIT,
+    underline: i64 = -1,
+    add: i64 = 0,
+    sub: i64 = 0,
+}
+
+fn patch(base: Style, overlay: Style) -> Style {
+    var s = base;
+    if overlay.fg != INHERIT { s.fg = overlay.fg; }
+    if overlay.bg != INHERIT { s.bg = overlay.bg; }
+    if overlay.underline_color != INHERIT { s.underline_color = overlay.underline_color; }
+    if overlay.underline >= 0 { s.underline = overlay.underline; }
+    s.add = (s.add & ~overlay.sub) | overlay.add;
+    s.sub = (s.sub & ~overlay.add) | overlay.sub;
+    s
+}
+
+fn base_style() -> Style {
+    Style { fg: RESET, bg: RESET, underline_color: RESET, underline: 0, .. }
+}
+
+let BLOCK = 2;
+let UNDERLINE = 4;
+let BAR = 6;
+let NO_CURSOR = 0;
+
+fn cursor_kind(value: const u8[:]) -> i64 {
+    if value == "bar" { return BAR; }
+    if value == "underline" { return UNDERLINE; }
+    if value == "hidden" { return NO_CURSOR; }
+    BLOCK
+}
+
+// Per-view checkpoints are valid only for a particular document revision.
+// A negative revision opts out when the caller has no stable version ID.
+struct LexicalState {
+    comment_depth: i64 = 0,
+    quote: u8 = 0,
+    triple: bool = false,
+    bracket_depth: i64 = 0,
+    in_tag: bool = false,
+    fenced: bool = false,
+}
+
+struct LineCache {
+    revision: i64 = -1,
+    size: i64 = -1,
+    lines: i64 = 0,
+    row: i64 = 0,
+    start: i64 = 0,
+    end: i64 = 0,
+    cursor: i64 = 0,
+    raw_column: i64 = 0,
+    visual_column: i64 = 0,
+    tab_width: i64 = 0,
+    first_line: i64 = 0,
+    first_byte: i64 = 0,
+    syntax_start: i64 = 0,
+    syntax_query: i64 = -2,
+    syntax_state: LexicalState = LexicalState {},
+}
+
+// top is a logical (zero-based) line, left is a display column.
+// wrap_offset counts extra visual lines skipped within the top line.
+struct Viewport {
+    top: i64 = 0,
+    left: i64 = 0,
+    wrap_offset: i64 = 0,
+    width: i64 = 0,
+    height: i64 = 0,
+    gutter: i64 = 0,
+    cache: LineCache = LineCache {},
+}
+
+struct Options {
+    tab_width: i64 = 4,
+    scrolloff: i64 = 5,
+    line_numbers: bool = true,
+    min_line_width: i64 = 3,
+    relative: bool = false,
+    cursorline: bool = false,
+    cursorcolumn: bool = false,
+    color_modes: bool = false,
+    cursor_normal: i64 = BLOCK,
+    cursor_insert: i64 = BLOCK,
+    cursor_select: i64 = BLOCK,
+    cursor_smear: bool = false,
+    cursor_identity: i64 = 0,
+    smear_duration: i64 = 120,
+    smear_frame_rate: i64 = 60,
+    smear_max_distance: i64 = 40,
+    cell_width: i64 = 0,
+    cell_height: i64 = 0,
+    soft_wrap: bool = false,
+    max_wrap: i64 = 20,
+    max_indent_retain: i64 = 40,
+    indent_guides: bool = false,
+    indent_width: i64 = 0,
+    ruler: i64 = 0,
+    whitespace: bool = false,
+    color_swatches: bool = true,
+    color_values: bool = false,
+    read_only: bool = false,
+    branch: u8[..256] = "",
+    spinner_ms: i64 = -1,
+    syntax: bool = true,
+    language: u8[..64] = "",
+    revision: i64 = -1,
+    rainbow_brackets: bool = false,
+    register: i64 = 0,
+    follow_cursor: bool = true,
+}

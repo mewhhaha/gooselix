@@ -1,0 +1,210 @@
+// Ignore sources used by helix-term/src/ui/mod.rs and global search.
+// Higher-priority sources win over lower ones regardless of directory
+// level. Within one source, a closer or later pattern takes precedence.
+namespace walk;
+
+import os;
+import loader.glob;
+import stdx.path;
+import term.settings;
+
+const GLOBAL = 1;
+const EXCLUDE = 2;
+const GIT = 3;
+const IGNORE = 4;
+const CUSTOM = 5;
+
+struct Options {
+    hidden: bool,
+    follow: bool,
+    dedup: bool,
+    parents: bool,
+    ignore: bool,
+    git_ignore: bool,
+    git_global: bool,
+    git_exclude: bool,
+    depth: i64,
+    explorer: bool,
+    flatten: bool,
+}
+
+fn options(c: const editor::Config&, explorer: bool) -> Options {
+    if explorer {
+        return Options { hidden:c.explorer_hidden,follow:c.explorer_follow_symlinks,
+                         dedup:false,parents:c.explorer_parents,ignore:c.explorer_ignore,
+                         git_ignore:c.explorer_git_ignore,git_global:c.explorer_git_global,
+                         git_exclude:c.explorer_git_exclude,depth:1,explorer:true,flatten:c.explorer_flatten_dirs };
+    }
+    return Options { hidden:c.hidden,follow:c.follow_symlinks,dedup:c.deduplicate_links,
+                     parents:c.parents,ignore:c.ignore,git_ignore:c.git_ignore,git_global:c.git_global,
+                     git_exclude:c.git_exclude,depth:c.max_depth,explorer:false,flatten:false };
+}
+
+struct Rule {
+    pattern: glob::Pattern,
+    base: i64,
+    source: i64,
+    directory: bool,
+    anchored: bool,
+    negate: bool,
+}
+
+root struct Rules {
+    patterns: glob::Set&,
+    list: Rule[>..] = [],
+    options: Options,
+}
+
+fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
+    var start = 0;
+    var end = raw.len;
+    if end > 0 && raw[end - 1] == '\r' { end -= 1; }
+    while end > 0 && raw[end - 1] == ' ' && (end == 1 || raw[end - 2] != '\\') { end -= 1; }
+    if end == 0 || raw[0] == '#' { return; }
+    let negate = raw[0] == '!';
+    if negate { start += 1; }
+    let directory = raw[end - 1] == '/';
+    if directory { end -= 1; }
+    if start >= end { return; }
+    let leading = raw[start] == '/';
+    if leading { start += 1; }
+    if start >= end { return; }
+    let spec = raw[start..end];
+    let anchored = leading || glob::relative(spec);
+    let pattern,ok = glob::compile(r.patterns,spec,false);
+    if !ok { return; }
+    r.list.push(Rule { pattern:pattern,base:base,source:source,directory:directory,
+                       anchored:anchored,negate:negate });
+}
+
+fn load_rules(r: Rules&, file: const u8[:], base: i64, source: i64) {
+    if !path::regular(path::metadata(file)) { return; }
+    var data: u8[>..] = [];
+    if !read_file(file,data) { return; }
+    let start = if starts_with(data,"\xef\xbb\xbf") { 3 } else { 0 };
+    for line in split(data[start..],'\n') { add_pattern(r,line,base,source); }
+}
+
+fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git_root: i64) -> bool {
+    var priority = 0;
+    var skip = false;
+    for offset in r.list.len {
+        let rule = r.list[r.list.len - offset - 1];
+        if rule.source <= priority || (rule.directory && !directory) { continue; }
+        if rule.source <= GIT && (git_root < 0 || (rule.source > GLOBAL && rule.base < git_root)) { continue; }
+        let start = if rule.base == 1 { 1 } else { rule.base + 1 };
+        let candidate = if rule.anchored { full[min(start,full.len)..] } else { name };
+        if glob::matches(r.patterns,rule.pattern,candidate) {
+            skip = !rule.negate;
+            priority = rule.source;
+            if priority == CUSTOM { break; }
+        }
+    }
+    if priority > 0 { return skip; }
+    return r.options.hidden && name.len > 0 && name[0] == '.';
+}
+
+// A linked worktree's .git file points to its private directory. The
+// commondir file there points back to the shared repository metadata.
+fn git_excludes(r: Rules&, dir: const u8[:], dot: const u8[:], file: bool) {
+    var git: u8[>..] = [];
+    var temp: u8[>..] = [];
+    var contents: u8[>..] = [];
+    if file {
+        if !read_file(dot,contents) || !starts_with(contents,"gitdir:") { return; }
+        path::join(dir,trim(contents[7..]),git);
+        path::join(git,"commondir",temp);
+        contents.clear();
+        if read_file(temp,contents) {
+            temp.clear();
+            path::join(git,trim(contents),temp);
+            git.clear();
+            git.append(temp);
+        }
+    } else { git.append(dot); }
+    temp.clear();
+    path::join(git,"info/exclude",temp);
+    load_rules(r,temp,dir.len,EXCLUDE);
+}
+
+// Return the nearest repository base. Its rules shadow the containing
+// repository when walking into a nested worktree.
+fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64) -> i64 {
+    var git = parent_git;
+    var pathbuf: u8[>..] = [];
+    if r.options.git_ignore || r.options.git_exclude || r.options.git_global {
+        path::join(dir,".git",pathbuf);
+        let meta = path::metadata(pathbuf);
+        if meta.exists {
+            git = dir.len;
+            if r.options.git_exclude { git_excludes(r,dir,pathbuf,path::regular(meta)); }
+        } else {
+            pathbuf.clear();
+            path::join(dir,".jj",pathbuf);
+            if is_dir(pathbuf) { git = dir.len; }
+        }
+    }
+    if r.options.git_ignore && git >= 0 {
+        pathbuf.clear();
+        path::join(dir,".gitignore",pathbuf);
+        load_rules(r,pathbuf,dir.len,GIT);
+    }
+    if r.options.ignore {
+        pathbuf.clear();
+        path::join(dir,".ignore",pathbuf);
+        load_rules(r,pathbuf,dir.len,IGNORE);
+    }
+    pathbuf.clear();
+    path::join(dir,".helix/ignore",pathbuf);
+    load_rules(r,pathbuf,dir.len,CUSTOM);
+    return git;
+}
+
+fn configured_excludes(config_file: const u8[:], out: u8[>..]&) -> bool {
+    var contents: u8[>..] = [];
+    if !read_file(config_file,contents) { return false; }
+    var key: u8[>..] = [];
+    for line in split(contents,'\n') {
+        let a,b,ok = split_once(line,'=');
+        if !ok { continue; }
+        key.clear();
+        key.append(trim(a));
+        to_lower(key);
+        if key != "excludesfile" && key != "core.excludesfile" { continue; }
+        let value = trim(b);
+        if value.len >= 2 && value[0] == '"' && value[value.len - 1] == '"' {
+            path::expand_tilde(value[1..value.len - 1],out);
+        } else { path::expand_tilde(value,out); }
+        return true;
+    }
+    return false;
+}
+
+fn initial_rules(r: Rules&, root: const u8[:]) -> i64 {
+    var home: u8[>..] = [];
+    var xdg: u8[>..] = [];
+    var file: u8[>..] = [];
+    let _ = env("HOME",home);
+    if !env("XDG_CONFIG_HOME",xdg) || xdg.len == 0 { path::join(home,".config",xdg); }
+    if r.options.git_global {
+        var excluded: u8[>..] = [];
+        path::join(home,".gitconfig",file);
+        if !configured_excludes(file,excluded) {
+            file.clear();
+            path::join(xdg,"git/config",file);
+            if !configured_excludes(file,excluded) { path::join(xdg,"git/ignore",excluded); }
+        }
+        load_rules(r,excluded,root.len,GLOBAL);
+    }
+    file.clear();
+    path::join(xdg,"helix/ignore",file);
+    load_rules(r,file,root.len,CUSTOM);
+    var git = -1;
+    if r.options.parents && root.len > 1 {
+        git = directory_rules(r,"/",git);
+        for i in 1..root.len {
+            if root[i] == '/' { git = directory_rules(r,root[..i],git); }
+        }
+    }
+    return git;
+}

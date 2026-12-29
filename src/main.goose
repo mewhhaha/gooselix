@@ -1,0 +1,81 @@
+// helix-term/src/main.rs. One entry point for the interactive editor and
+// the headless driver, compiled to WebAssembly and linked by wtime-aot.
+import os;
+import core.history;
+import loader.grammar;
+import platform.linux;
+import term.application;
+import term.args;
+import term.config;
+import term.configuration;
+import term.health;
+import term.settings;
+import term.startup;
+import term.state;
+import term.terminal;
+import view.editor;
+import view.register;
+
+let VERSION = "gooselix 0.1.0 (Helix 25.07.1, a4148d28)\n";
+let USAGE: const u8[:] = embed_file("term/usage.txt");
+
+fn report(msg: const u8[:]) -> i32 {
+    write_stderr("gooselix: ");
+    write_stderr(msg);
+    write_stderr("\n");
+    return 1;
+}
+
+fn edit(a: const cli::Args&) -> i32 {
+    var cfg = editor::Config {};
+    config::paths(cfg,a.config_file,a.log_file);
+    if a.health { return cli::health(cfg,a.category); }
+    if a.grammar.len > 0 { return if grammar::run(a.grammar) { 0 } else { 1 }; }
+    if a.working_dir.len > 0 {
+        if unix::hx_chdir(a.working_dir) < 0 { return report("Could not change working directory"); }
+    } else if a.files.len > 0 && is_dir(a.files[0].path) {
+        if unix::hx_chdir(a.files[0].path) < 0 { return report("Could not enter directory"); }
+    }
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:cfg, history:history, registers:registers, strict:a.strict, headless:a.headless, .. };
+    editor::init(e);
+    let code = session(e,a);
+    editor::stop(e);
+    return code;
+}
+
+fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
+    if a.verbose > 0 { editor::log_message(e,"Starting Gooselix"); }
+    if !editor::configure(e,!a.headless) {
+        editor::log_message(e,e.status);
+        if a.strict { return report(e.status); }
+    }
+    if !editor::startup(e,a) { return report(e.status); }
+    if a.headless {
+        if !editor::run_keys(e,a.keys) { e.exit_code = 1; }
+        if a.json {
+            var out: u8[>..] = [];
+            editor::snapshot_json(e,out);
+            write_stdout(out);
+        } else {
+            if e.error { let _ = report(e.status); }
+            write_stdout(e.text);
+        }
+    } else if !editor::interactive(e) { return report(e.status); }
+    return e.exit_code;
+}
+
+fn run() -> i32 {
+    let argv = args();
+    var opts = cli::Args {};
+    if !cli::parse(opts,argv) { return report(opts.error); }
+    if opts.help { write_stdout(USAGE); return 0; }
+    if opts.version { write_stdout(VERSION); return 0; }
+    return edit(opts);
+}
+
+fn main() {
+    let code = run();
+    if code != 0 { exit(code); }
+}

@@ -1,0 +1,59 @@
+// Port of helix-term/src/ui/editor.rs. Each view is composed into the
+// shared terminal buffer. Entry points never write to the terminal directly.
+namespace tui;
+import std;
+import core.line_ending;
+import core.selection;
+import core.match_brackets;
+import view.tree;
+import view.gutter;
+import tui.terminal;
+import term.ui.document;
+import term.ui.statusline;
+import term.ui.prompt;
+import term.ui.picker;
+import term.ui.info;
+import term.ui.completion;
+import term.ui.syntax;
+import term.ui.color;
+
+fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
+             ranges: const hx::Range[:], primary: i64, path: const u8[:],
+             mode: const u8[:], modified: bool, focused: bool, opts: const Options&) {
+    let a = intersection(area, f.bounds);
+    if a.width <= 0 || a.height <= 0 { clear_decorations(f); return; }
+    let index = clamp(primary, 0, max(0, ranges.len - 1));
+    let cursor = if ranges.len == 0 { 0 } else { hx::cursor(text, ranges[index]) };
+    measure_document(text, vp.cache, cursor, opts);
+    let lines = vp.cache.lines;
+    let last_empty = text.len == 0 || text[text.len - 1] == '\n';
+    vp.gutter = gutter_width(lines, last_empty, a.width, opts);
+    let body = clip_left(clip_bottom(a, 1), vp.gutter);
+    vp.width = body.width;
+    vp.height = body.height;
+    if vp.width > 0 && vp.height > 0 {
+        decorate_colors(f,text.len,opts);
+        prepare_decorations(f);
+        var rows: VisualLine[>..] = [];
+        let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays);
+        if first < rows.len {
+            let last = min(rows.len,first + body.height) - 1;
+            highlight_document(f,path,text,rows[first].line_start,min(text.len,rows[last].end),vp.cache,opts);
+        }
+        let ctx = ViewContext {
+            body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
+            current_row: vp.cache.row, current_col: vp.cache.visual_column,
+            matching: if focused { hx::find_matching_bracket_plaintext(text, cursor) } else { -1 },
+            focused: focused, primary: index, insert: mode == "insert",
+            paint: document_paint(f, opts, mode)
+        };
+        draw_document(f, text, ranges, rows[first..], ctx, opts);
+    }
+    if right(a) < f.bounds.width {
+        let border = themed(f, "ui.window");
+        for y in a.y..bottom(a) { put(f, right(a), y, "│", 1, border); }
+    }
+    statusline(f, rect(a.x, bottom(a) - 1, a.width, 1), path, mode, modified,
+        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts);
+    clear_decorations(f);
+}

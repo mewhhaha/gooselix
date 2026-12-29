@@ -1,0 +1,341 @@
+// helix-term/src/config.rs and helix-view/src/editor.rs. The editor uses
+// the same option handlers at startup and for :set, :toggle and :get.
+namespace config;
+import os;
+import core.chars;
+import term.settings;
+import term.keymap;
+import loader.toml;
+import stdx.path;
+import view.graphics;
+
+fn boolean(target: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { out.append(if target { "true" } else { "false" }); }
+    else if op == "toggle" { target = !target; }
+    else if value == "true" { target = true; }
+    else if value == "false" { target = false; }
+    else { return false; }
+    return true;
+}
+
+fn integer(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&, lo: i64, hi: i64) -> bool {
+    if op == "get" { format(out,target); return true; }
+    let n,ok = parse_int(value);
+    if !ok || n < lo || n > hi { return false; }
+    target = n;
+    return true;
+}
+
+fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" {
+        out.append(if target == tui::BAR { "bar" } else if target == tui::UNDERLINE { "underline" }
+            else if target == tui::NO_CURSOR { "hidden" } else { "block" });
+    } else {
+        if value != "bar" && value != "underline" && value != "block" && value != "hidden" { return false; }
+        target = tui::cursor_kind(value);
+    }
+    return true;
+}
+
+fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    let v .= c.view;
+    if name == "mouse" { return boolean(c.mouse,op,value,out); }
+    if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
+    if name == "auto-pairs" { return boolean(c.auto_pairs,op,value,out); }
+    if name == "smart-tab.enable" || name == "smart-tab" { return boolean(c.tab_smart,op,value,out); }
+    if name == "smart-tab.supersede-menu" { return boolean(c.tab_supersede,op,value,out); }
+    if name == "continue-comments" { return boolean(c.continue_comments,op,value,out); }
+    if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
+    if name == "word-completion.enable" { return boolean(c.word_completion,op,value,out); }
+    if name == "auto-format" { return boolean(c.auto_format,op,value,out); }
+    if name == "auto-save" || name == "auto-save.focus-lost" { return boolean(c.auto_save,op,value,out); }
+    if name == "auto-info" { return boolean(c.auto_info,op,value,out); }
+    if name == "atomic-save" { return boolean(c.atomic_save,op,value,out); }
+    if name == "insert-final-newline" { return boolean(c.insert_final_newline,op,value,out); }
+    if name == "trim-final-newlines" { return boolean(c.trim_final,op,value,out); }
+    if name == "trim-trailing-whitespace" { return boolean(c.trim_trailing,op,value,out); }
+    if name == "editor-config" { return boolean(c.editor_config,op,value,out); }
+    if name == "file-picker.follow-symlinks" { return boolean(c.follow_symlinks,op,value,out); }
+    if name == "file-picker.deduplicate-links" { return boolean(c.deduplicate_links,op,value,out); }
+    if name == "file-picker.parents" { return boolean(c.parents,op,value,out); }
+    if name == "file-picker.ignore" { return boolean(c.ignore,op,value,out); }
+    if name == "file-picker.git-global" { return boolean(c.git_global,op,value,out); }
+    if name == "file-picker.git-exclude" { return boolean(c.git_exclude,op,value,out); }
+    if name == "file-picker.max-depth" { return integer(c.max_depth,op,value,out,-1,65536); }
+    if name == "file-explorer.hidden" { return boolean(c.explorer_hidden,op,value,out); }
+    if name == "file-explorer.follow-symlinks" { return boolean(c.explorer_follow_symlinks,op,value,out); }
+    if name == "file-explorer.parents" { return boolean(c.explorer_parents,op,value,out); }
+    if name == "file-explorer.ignore" { return boolean(c.explorer_ignore,op,value,out); }
+    if name == "file-explorer.git-ignore" { return boolean(c.explorer_git_ignore,op,value,out); }
+    if name == "file-explorer.git-global" { return boolean(c.explorer_git_global,op,value,out); }
+    if name == "file-explorer.git-exclude" { return boolean(c.explorer_git_exclude,op,value,out); }
+    if name == "file-explorer.flatten-dirs" { return boolean(c.explorer_flatten_dirs,op,value,out); }
+    if name == "file-picker.hidden" { return boolean(c.hidden,op,value,out); }
+    if name == "file-picker.git-ignore" { return boolean(c.git_ignore,op,value,out); }
+    if name == "search.smart-case" { return boolean(c.smart_case,op,value,out); }
+    if name == "search.wrap-around" { return boolean(c.wrap_search,op,value,out); }
+    if name == "workspace-trust.level" {
+        if op == "get" { out.append(if c.trust_level == 2 { "insecure" } else if c.trust_level == 0 { "none" } else { "servers" }); }
+        else if value == "insecure" { c.trust_level = 2; }
+        else if value == "none" { c.trust_level = 0; }
+        else if value == "servers" { c.trust_level = 1; }
+        else { return false; }
+        return true;
+    }
+    if name == "workspace-trust.prompt" { return boolean(c.trust_prompt,op,value,out); }
+    if name == "lsp.display-inlay-hints" { return boolean(c.display_hints,op,value,out); }
+    if name == "rainbow-brackets" { return boolean(v.rainbow_brackets,op,value,out); }
+    if name == "lsp.enable" { return boolean(c.lsp,op,value,out); }
+    if name == "lsp.display-color-values" { return boolean(v.color_values,op,value,out); }
+    if name == "lsp.display-color-swatches" { return boolean(v.color_swatches,op,value,out); }
+    if name == "cursorline" { return boolean(v.cursorline,op,value,out); }
+    if name == "cursorcolumn" { return boolean(v.cursorcolumn,op,value,out); }
+    if name == "color-modes" { return boolean(v.color_modes,op,value,out); }
+    if name == "soft-wrap.enable" { return boolean(v.soft_wrap,op,value,out); }
+    if name == "indent-guides.render" { return boolean(v.indent_guides,op,value,out); }
+    if name == "cursor-smear.enabled" { return boolean(v.cursor_smear,op,value,out); }
+    if name == "cursor-smear.duration" { return integer(v.smear_duration,op,value,out,1,10000); }
+    if name == "cursor-smear.max-distance" { return integer(v.smear_max_distance,op,value,out,1,10000); }
+    if name == "cursor-smear.frame-rate" { return integer(v.smear_frame_rate,op,value,out,1,240); }
+    if name == "cursor-shape.insert" { return shape(v.cursor_insert,op,value,out); }
+    if name == "cursor-shape.normal" { return shape(v.cursor_normal,op,value,out); }
+    if name == "cursor-shape.select" { return shape(v.cursor_select,op,value,out); }
+    if name == "scrolloff" { return integer(v.scrolloff,op,value,out,0,65535); }
+    if name == "scroll-lines" { return integer(c.scroll_lines,op,value,out,-65535,65535); }
+    if name == "text-width" { return integer(c.text_width,op,value,out,1,65535); }
+    if name == "completion-trigger-len" { return integer(c.trigger_len,op,value,out,1,255); }
+    if name == "gutters.line-numbers.min-width" { return integer(v.min_line_width,op,value,out,1,20); }
+    if name == "soft-wrap.max-wrap" { return integer(v.max_wrap,op,value,out,0,65535); }
+    if name == "soft-wrap.max-indent-retain" { return integer(v.max_indent_retain,op,value,out,0,65535); }
+    if name == "line-number" {
+        if op == "get" { out.append(if v.relative { "relative" } else { "absolute" }); }
+        else if op == "toggle" { v.relative = !v.relative; }
+        else if value == "relative" || value == "absolute" { v.relative = value == "relative"; }
+        else { return false; }
+        return true;
+    }
+    if name == "whitespace.render" {
+        if op == "get" { out.append(if v.whitespace { "all" } else { "none" }); }
+        else if op == "toggle" { v.whitespace = !v.whitespace; }
+        else { v.whitespace = value == "all"; }
+        return true;
+    }
+    if name == "default-line-ending" {
+        if op == "get" { out.append(if c.default_crlf { "crlf" } else { "lf" }); }
+        else { c.default_crlf = value == "crlf"; }
+        return true;
+    }
+    if name == "default-yank-register" {
+        if op == "get" { push_utf8(out,c.yank_register); }
+        else if hx::next_char(value,0) == value.len && value.len > 0 { c.yank_register = hx::char_at(value,0); }
+        else { return false; }
+        return true;
+    }
+    if name == "jump-label-alphabet" {
+        if op == "get" { out.append(c.labels); }
+        else if value.len >= 2 { c.labels.clear(); c.labels.append(value); }
+        else { return false; }
+        return true;
+    }
+    return false;
+}
+
+struct MapNode {
+    prefix: u8[..192] = "",
+    key: u8[..64] = "",
+    raw: const u8[:],
+}
+
+fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:],
+           raw: const u8[:]) -> bool {
+    if key.len > 64 || prefix.len > 192 { return false; }
+    var tasks: MapNode[>..] = [];
+    let root .= tasks.push(MapNode { raw:raw, .. });
+    root.key.append(key);
+    root.prefix.append(prefix);
+    var index = 0;
+    while index < tasks.len {
+        let task = tasks[index];
+        index += 1;
+        if task.raw.len == 0 { return false; }
+        var action: u8[>..] = [];
+        if task.raw[0] == '{' {
+            for item in toml::elements(task.raw) {
+                let at = toml::key_end(item,0,'=');
+                var child: u8[>..] = [];
+                if at < 0 || !toml::decode(item[..at],child) { return false; }
+                let name = keys::alias(child);
+                if task.prefix.len+task.key.len+1 > 192 || name.len > 64 { return false; }
+                let node .= tasks.push(MapNode { raw:trim(item[at+1..]), .. });
+                node.prefix.append(task.prefix);
+                if node.prefix.len > 0 { node.prefix.push(' '); }
+                node.prefix.append(task.key);
+                node.key.append(name);
+            }
+        } else if task.raw[0] == '[' {
+            if !toml::array(task.raw,action,0) { return false; }
+        } else if !toml::decode(task.raw,action) { return false; }
+        if !keys::bind(c,mode,task.prefix,task.key,action) { return false; }
+    }
+    return true;
+}
+
+fn load_pairs(c: editor::Config&, name: const u8[:], raw: const u8[:]) -> bool {
+    if c.pairs == "default" { c.pairs.clear(); }
+    var val: u8[>..] = [];
+    if !toml::decode(raw,val) || name.len == 0 || val.len == 0 || hx::next_char(name,0) != name.len ||
+        hx::next_char(val,0) != val.len { return false; }
+    c.pairs.append(name);
+    c.pairs.append(val);
+    return true;
+}
+
+fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
+    var r = toml::Reader {};
+    var value: u8[>..] = [];
+    var name: u8[>..] = [];
+    var ignored: u8[>..] = [];
+    while toml::next(text,r) {
+        if r.header { continue; }
+        let raw = text[r.start..r.end];
+        if starts_with(r.section,"keys.") {
+            let mode,rest,_ = split_once(r.section[5..],'.');
+            var prefix: u8[>..] = [];
+            if rest.len > 0 {
+                for node in split(rest,'.') {
+                    if !keys::bind(c,mode,prefix,keys::alias(node),"") { return false; }
+                    if prefix.len > 0 { prefix.push(' '); }
+                    prefix.append(keys::alias(node));
+                }
+            }
+            if !mapping(c,mode,prefix,keys::alias(r.key),raw) {
+                format(err,"Invalid key binding ",r.key);
+                return false;
+            }
+            continue;
+        }
+        if r.section.len == 0 && r.key == "theme" {
+            c.theme.clear();
+            if !toml::decode(raw,c.theme) { return false; }
+            continue;
+        }
+        if r.section == "editor.auto-pairs" {
+            if !load_pairs(c,r.key,raw) { return false; }
+            continue;
+        }
+        name.clear();
+        if r.section.len > 0 { format(name,r.section,"."); }
+        name.append(r.key);
+        if !starts_with(name,"editor.") { continue; }
+        let key = name[7..];
+        if key == "workspace-trust.trusted" {
+            c.trusted.clear();
+            if !toml::array(raw,c.trusted,0) { return false; }
+        } else if key == "shell" {
+            var shell: u8[>..] = [];
+            if !toml::array(raw,shell,0) { return false; }
+            let program,rest,_ = split_once(shell,0);
+            c.shell.clear();
+            c.shell.append(program);
+            c.shell_args.clear();
+            c.shell_args.append(rest);
+        } else if key == "rulers" {
+            for item in toml::elements(raw) { let _ = integer(c.view.ruler,"set",item,ignored,0,65535); break; }
+        } else if key == "gutters" || key == "gutters.layout" {
+            c.view.line_numbers = find(raw,"line-numbers") >= 0;
+        } else if key == "auto-pairs" && raw[0] == '{' {
+            for item in toml::elements(raw) {
+                let at = toml::key_end(item,0,'=');
+                var left: u8[>..] = [];
+                if at < 0 || !toml::decode(item[..at],left) || !load_pairs(c,left,item[at+1..]) { return false; }
+            }
+        } else {
+            value.clear();
+            if !toml::decode(raw,value) { return false; }
+            let _ = option(c,key,"set",value,ignored);
+        }
+    }
+    if r.error { format(err,"Malformed TOML near byte ",r.pos); return false; }
+    return true;
+}
+
+fn user_dir(out: u8[>..]&) {
+    if !env("XDG_CONFIG_HOME",out) || out.len == 0 { let _ = env("HOME",out); out.append("/.config"); }
+    out.append("/helix");
+}
+
+fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
+    if config.len > 0 { c.config_file.append(config); }
+    else { user_dir(c.config_file); c.config_file.append("/config.toml"); }
+    if log.len > 0 { c.log_file.append(log); }
+    else {
+        if !env("XDG_CACHE_HOME",c.log_file) || c.log_file.len == 0 {
+            let _ = env("HOME",c.log_file);
+            c.log_file.append("/.cache");
+        }
+        c.log_file.append("/helix/gooselix.log");
+    }
+}
+
+// Publish a validated configuration only after both config files parsed.
+// Root structures own their arrays, so copy the variable-length fields.
+fn install(c: editor::Config&, src: const editor::Config&) {
+    c.view = src.view;
+    c.theme.clear(); c.theme.append(src.theme);
+    c.theme_source.clear(); c.theme_source.append(src.theme_source);
+    c.config_file.clear(); c.config_file.append(src.config_file);
+    c.log_file.clear(); c.log_file.append(src.log_file);
+    c.bindings.clear(); c.bindings.append(src.bindings);
+    c.commands.clear(); c.commands.append(src.commands);
+    c.pairs.clear(); c.pairs.append(src.pairs);
+    c.auto_pairs = src.auto_pairs;
+    c.tab_smart = src.tab_smart;
+    c.tab_supersede = src.tab_supersede;
+    c.continue_comments = src.continue_comments;
+    c.wrap_search = src.wrap_search;
+    c.smart_case = src.smart_case;
+    c.clipboard = src.clipboard;
+    c.mouse = src.mouse;
+    c.middle_click_paste = src.middle_click_paste;
+    c.scroll_lines = src.scroll_lines;
+    c.yank_register = src.yank_register;
+    c.text_width = src.text_width;
+    c.auto_save = src.auto_save;
+    c.auto_format = src.auto_format;
+    c.atomic_save = src.atomic_save;
+    c.default_crlf = src.default_crlf;
+    c.insert_final_newline = src.insert_final_newline;
+    c.trim_trailing = src.trim_trailing;
+    c.trim_final = src.trim_final;
+    c.editor_config = src.editor_config;
+    c.explorer_hidden = src.explorer_hidden;
+    c.explorer_follow_symlinks = src.explorer_follow_symlinks;
+    c.explorer_parents = src.explorer_parents;
+    c.explorer_ignore = src.explorer_ignore;
+    c.explorer_git_ignore = src.explorer_git_ignore;
+    c.explorer_git_global = src.explorer_git_global;
+    c.explorer_git_exclude = src.explorer_git_exclude;
+    c.explorer_flatten_dirs = src.explorer_flatten_dirs;
+    c.hidden = src.hidden;
+    c.git_ignore = src.git_ignore;
+    c.follow_symlinks = src.follow_symlinks;
+    c.deduplicate_links = src.deduplicate_links;
+    c.parents = src.parents;
+    c.ignore = src.ignore;
+    c.git_global = src.git_global;
+    c.git_exclude = src.git_exclude;
+    c.max_depth = src.max_depth;
+    c.auto_info = src.auto_info;
+    c.trust_level = src.trust_level;
+    c.trust_prompt = src.trust_prompt;
+    c.trusted.clear(); c.trusted.append(src.trusted);
+    c.display_hints = src.display_hints;
+    c.lsp = src.lsp;
+    c.auto_completion = src.auto_completion;
+    c.trigger_len = src.trigger_len;
+    c.word_completion = src.word_completion;
+    c.shell.clear(); c.shell.append(src.shell);
+    c.shell_args.clear(); c.shell_args.append(src.shell_args);
+    c.labels.clear(); c.labels.append(src.labels);
+    c.settings.clear(); c.settings.append(src.settings);
+}

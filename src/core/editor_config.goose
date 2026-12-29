@@ -1,0 +1,116 @@
+// Port of helix-core/src/editor_config.rs (EditorConfig 0.17.2).
+namespace ec;
+
+import std;
+import core.indent;
+import loader.glob;
+import stdx.path;
+
+const STYLE = 0;
+const SIZE = 1;
+const TAB_WIDTH = 2;
+const LINE_ENDING = 3;
+const CHARSET = 4;
+const TRIM = 5;
+const FINAL_NEWLINE = 6;
+const LINE_LENGTH = 7;
+
+let KEYS: const u8[:][8] = [
+    "indent_style", "indent_size", "tab_width", "end_of_line", "charset",
+    "trim_trailing_whitespace", "insert_final_newline", "max_line_length",
+];
+let ENCODINGS: const u8[:][4] = ["windows-1252","utf-8","utf-16le","utf-16be"];
+
+// A missing property inherits from the ancestor. An explicitly unset or
+// invalid one masks the ancestor and retains the document's own default.
+struct Properties {
+    assigned: bool[8] = [false;8],
+    values: i64[8] = [-1;8],
+    root: bool = false,
+}
+
+fn inherit(closer: Properties&, ancestor: Properties) {
+    for i in KEYS.len {
+        if !closer.assigned[i] && ancestor.assigned[i] {
+            closer.assigned[i] = true;
+            closer.values[i] = ancestor.values[i];
+        }
+    }
+}
+
+fn property_value(key: i64, value: const u8[:]) -> i64 {
+    if key == STYLE {
+        if value == "tab" { return 0; }
+        if value == "space" { return 1; }
+    } else if key == SIZE || key == TAB_WIDTH || key == LINE_LENGTH {
+        if key == SIZE && value == "tab" { return 0; }
+        let max_value = if key == LINE_LENGTH { 65535 } else { 255 };
+        let number,ok = parse_int(value);
+        if ok && number > 0 && number <= max_value { return number; }
+    } else if key == LINE_ENDING {
+        if value == "lf" { return 0; }
+        if value == "crlf" { return 1; }
+    } else if key == CHARSET {
+        if value == "latin1" { return 0; }
+        for encoding,i in ENCODINGS { if i > 0 && value == encoding { return i; } }
+    } else if key == TRIM || key == FINAL_NEWLINE {
+        if value == "true" { return 1; }
+        if value == "false" { return 0; }
+    }
+    return -1;
+}
+
+fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
+    var props = Properties {};
+    var preamble = true;
+    var active = false;
+    var patterns = glob::Set {};
+    var data: u8[>..] = [];
+    for raw in split(source,'\n') {
+        let line = trim(raw);
+        if line.len == 0 || line[0] == ';' || line[0] == '#' { continue; }
+        if line.len >= 2 && line[0] == '[' && line[line.len - 1] == ']' {
+            preamble = false;
+            let section = line[1..line.len - 1];
+            let pat,ok = glob::compile(patterns,section,true);
+            if !ok { return Properties {},false; }
+            let candidate = if glob::relative(section) { pathname } else { path::basename(pathname) };
+            active = glob::matches(patterns,pat,candidate);
+            continue;
+        }
+        if !preamble && !active { continue; }
+        data.clear();
+        data.append(line);
+        to_lower(data);
+        let before,after,ok = split_once(data,'=');
+        if !ok { continue; }
+        let key = trim(before);
+        let value = trim(after);
+        if preamble {
+            if key == "root" { props.root = value == "true"; }
+            continue;
+        }
+        for name,i in KEYS {
+            if name == key {
+                props.assigned[i] = true;
+                props.values[i] = property_value(i,value);
+                break;
+            }
+        }
+    }
+    return props,true;
+}
+
+fn indent_settings(props: Properties) -> i64,i64 {
+    let size = props.values[SIZE];
+    var tabs = props.values[TAB_WIDTH];
+    if tabs < 0 && size > 0 { tabs = size; }
+    var indent = props.values[STYLE];
+    if indent == 1 {
+        indent = 4;
+        if size > 0 { indent = size; }
+        else if size == 0 && tabs > 0 { indent = tabs; }
+        indent = clamp(indent,1,hx::MAX_INDENT);
+    }
+    return indent,tabs;
+}

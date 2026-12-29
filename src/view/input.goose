@@ -1,0 +1,268 @@
+// Port of helix-view/src/input.rs and keyboard.rs. Decode one terminal event
+// from a byte stream, leaving any subsequent events for the next iteration.
+// Keys are kept in the same spelling used by the command trie.
+namespace tui;
+import std;
+
+let SHIFT = 1;
+let ALT = 2;
+let CONTROL = 4;
+let SUPER = 8;
+let PASTE_START: const u8[:] = "\x1b[200~";
+let PASTE_END: const u8[:] = "\x1b[201~";
+
+fn modifiers(key: u8[>..]&, bits: i64) {
+    if (bits & SUPER) != 0 { key.append("Meta-"); }
+    if (bits & ALT) != 0 { key.append("A-"); }
+    if (bits & CONTROL) != 0 { key.append("C-"); }
+    if (bits & SHIFT) != 0 { key.append("S-"); }
+}
+
+fn character(key: u8[>..]&, cp: i64, bits: i64) {
+    if cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return; }
+    if cp == 0 { modifiers(key, bits | CONTROL); key.append("space"); return; }
+    if cp == 9 { modifiers(key, bits); key.append("tab"); return; }
+    if cp == 13 { modifiers(key, bits); key.append("ret"); return; }
+    if cp == 27 { modifiers(key, bits); key.append("esc"); return; }
+    if cp == 127 { modifiers(key, bits); key.append("backspace"); return; }
+    if cp == 32 { modifiers(key, bits); key.append("space"); return; }
+    if cp < 32 {
+        modifiers(key, bits | CONTROL);
+        push_utf8(key, if cp <= 26 { cp + 96 } else { cp + 64 });
+        return;
+    }
+    // A shifted printable character is itself the key. Kitty supplies the
+    // shifted scalar explicitly. Some older terminals only supply the base.
+    modifiers(key, bits & ~SHIFT);
+    if (bits & SHIFT) != 0 && cp >= 'a' && cp <= 'z' { push_utf8(key, cp - 32); }
+    else { push_utf8(key, cp); }
+}
+
+// UTF-8 input can cross read boundaries. Incomplete scalars wait for more
+// bytes. Invalid input consumes only the bad prefix, never the following key.
+fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64) -> i64 {
+    let c: i64 = bytes[0];
+    if c < 128 { character(key, c, bits); return 1; }
+    var n = 1;
+    var cp = 0xfffd;
+    var lo = 0x80;
+    var hi = 0xbf;
+    if c >= 0xc2 && c <= 0xdf { n = 2; cp = c & 31; }
+    else if c >= 0xe0 && c <= 0xef {
+        n = 3; cp = c & 15;
+        if c == 0xe0 { lo = 0xa0; }
+        if c == 0xed { hi = 0x9f; }
+    } else if c >= 0xf0 && c <= 0xf4 {
+        n = 4; cp = c & 7;
+        if c == 0xf0 { lo = 0x90; }
+        if c == 0xf4 { hi = 0x8f; }
+    }
+    for i in 1..n {
+        if i >= bytes.len && !final { return 0; }
+        if i >= bytes.len || bytes[i] < lo || bytes[i] > hi {
+            character(key, 0xfffd, bits);
+            return i;
+        }
+        let b: i64 = bytes[i];
+        cp = cp * 64 + (b & 63);
+        lo = 0x80; hi = 0xbf;
+    }
+    character(key, cp, bits);
+    n
+}
+
+fn function_key(key: u8[>..]&, code: i64, bits: i64) {
+    let name: const u8[:] = match code {
+        1, 7 => "home",
+        2 => "ins",
+        3 => "del",
+        4, 8 => "end",
+        5 => "pageup",
+        6 => "pagedown",
+        11 => "F1",
+        12 => "F2",
+        13 => "F3",
+        14 => "F4",
+        15 => "F5",
+        17 => "F6",
+        18 => "F7",
+        19 => "F8",
+        20 => "F9",
+        21 => "F10",
+        23 => "F11",
+        24 => "F12",
+        25 => "F13",
+        26 => "F14",
+        28 => "F15",
+        29 => "F16",
+        31 => "F17",
+        32 => "F18",
+        33 => "F19",
+        34 => "F20",
+        _ => "",
+    };
+    if name.len != 0 { modifiers(key, bits); key.append(name); }
+}
+
+fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, bits: i64) {
+    if cp < 57344 || cp > 63743 {
+        if (bits & SHIFT) != 0 && shifted > 0 { character(key, shifted, bits & ~SHIFT); }
+        else { character(key, cp, bits); }
+        return;
+    }
+    if cp >= 57364 && cp <= 57398 {
+        modifiers(key, bits);
+        format(key, "F", cp - 57363);
+        return;
+    }
+    if cp >= 57399 && cp <= 57408 { character(key, cp - 57399 + 48, bits); return; }
+    let name: const u8[:] = match cp {
+        57344 => "esc", 57345, 57414 => "ret", 57346 => "tab",
+        57347 => "backspace", 57348, 57425 => "ins", 57349, 57426 => "del",
+        57350, 57417 => "left", 57351, 57418 => "right",
+        57352, 57419 => "up", 57353, 57420 => "down",
+        57354, 57421 => "pageup", 57355, 57422 => "pagedown",
+        57356, 57423 => "home", 57357, 57424 => "end",
+        57358 => "capslock", 57359 => "scrolllock", 57360 => "numlock",
+        57361 => "printscreen", 57362 => "pause", 57363 => "menu",
+        57409 => ".", 57410 => "/", 57411 => "*", 57412 => "-",
+        57413 => "+", 57415 => "=", 57416 => ",", 57427 => "keypadbegin",
+        57428 => "play", 57429 => "pausemedia", 57430 => "playpause",
+        57431 => "reverse", 57432 => "stop", 57433 => "fastforward",
+        57434 => "rewind", 57435 => "tracknext", 57436 => "trackprevious",
+        57437 => "record", 57438 => "lowervolume", 57439 => "raisevolume",
+        57440 => "mutevolume", 57441 => "leftshift", 57442 => "leftcontrol",
+        57443 => "leftalt", 57444 => "leftsuper", 57445 => "lefthyper",
+        57446 => "leftmeta", 57447 => "rightshift", 57448 => "rightcontrol",
+        57449 => "rightalt", 57450 => "rightsuper", 57451 => "righthyper",
+        57452 => "rightmeta", 57453 => "isolevel3shift", 57454 => "isolevel5shift",
+        _ => "",
+    };
+    if name.len != 0 { modifiers(key, bits); key.append(name); }
+}
+
+fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
+    if x < 1 || y < 1 { return; }
+    let button = code & 3;
+    key.append("mouse-");
+    if (code & 64) != 0 {
+        key.append(match button {
+            0 => "scroll-up", 1 => "scroll-down", 2 => "scroll-left", _ => "scroll-right",
+        });
+    } else if released || (button == 3 && (code & 32) == 0) { key.append("release"); }
+    else if (code & 32) != 0 { key.append(if button == 3 { "move" } else { "drag" }); }
+    else { key.append(match button { 0 => "left", 1 => "middle", _ => "right", }); }
+    format(key, ":", x - 1, ":", y - 1);
+}
+
+fn parse_mouse(key: const u8[:]) -> const u8[:], i64, i64 {
+    if !starts_with(key, "mouse-") { return "", -1, -1; }
+    let name, xy, ok = split_once(key[6..], ':');
+    let xs, ys, ok2 = split_once(xy, ':');
+    let x, valid_x = parse_int(xs);
+    let y, valid_y = parse_int(ys);
+    if ok && ok2 && valid_x && valid_y && x >= 0 && y >= 0 { return name, x, y; }
+    return "", -1, -1;
+}
+
+// Parse CSI, SS3, xterm modifyOtherKeys and Kitty progressive enhancement
+// parameters. Unknown terminal responses are consumed as a unit.
+fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
+    let mouse = body.len != 0 && body[0] == '<';
+    var fields: i64[3] = [0, 0, 0];
+    var field = 0;
+    var extra = 0;
+    var shifted = 0;
+    var event = 0;
+    for i in (if mouse { 1 } else { 0 })..body.len {
+        let c = body[i];
+        if c == ';' { field += 1; extra = 0; }
+        else if c == ':' { extra += 1; }
+        else if c >= '0' && c <= '9' {
+            let digit: i64 = c - '0';
+            if field < 3 && extra == 0 {
+                fields[field] = min(9999999, fields[field] * 10 + digit);
+            } else if field == 0 && extra == 1 { shifted = min(9999999, shifted * 10 + digit); }
+            else if field == 1 && extra == 1 { event = min(9999999, event * 10 + digit); }
+        } else { return; }
+    }
+    if event == 3 { return; } // Key release
+    if mouse {
+        if last == 'M' || last == 'm' {
+            mouse_event(key, fields[0], fields[1], fields[2], last == 'm');
+        }
+        return;
+    }
+    if last == 'M' && field == 2 && fields[0] >= 32 {
+        mouse_event(key, fields[0] - 32, fields[1], fields[2], false);
+        return;
+    }
+    let bits = max(0, fields[1] - 1) | (if alt { ALT } else { 0 });
+    if last == 'u' && fields[0] != 0 { kitty_key(key, fields[0], shifted, bits); return; }
+    if last == '~' {
+        if fields[0] == 27 && field == 2 { character(key, fields[2], bits); }
+        else { function_key(key, fields[0], bits); }
+        return;
+    }
+    if last == 'Z' { modifiers(key, bits | SHIFT); key.append("tab"); return; }
+    if last == 'R' && fields[0] > 1 { return; } // Cursor position report
+    let name: const u8[:] = match last {
+        'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
+        'F' => "end", 'H' => "home", 'E' => "keypadbegin",
+        'I' => "focus", 'O' => "blur",
+        'P' => "F1", 'Q' => "F2", 'R' => "F3", 'S' => "F4", _ => "",
+    };
+    if name.len != 0 { modifiers(key, bits); key.append(name); }
+}
+
+// Returns the byte count consumed, or zero when another read is required.
+// final resolves an isolated ESC on timeout. A bracketed paste always waits
+// for its closing delimiter so a stalled paste can never execute commands.
+fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
+    key.clear();
+    if bytes.len == 0 { return 0; }
+    if bytes[0] != 27 { return decode_char(bytes, final, key, 0); }
+    if bytes.len == 1 {
+        if !final { return 0; }
+        key.append("esc"); return 1;
+    }
+    if starts_with(bytes, PASTE_START) {
+        let end = find(bytes[PASTE_START.len..], PASTE_END);
+        if end < 0 { return 0; }
+        key.append("paste");
+        return PASTE_START.len + end + PASTE_END.len;
+    }
+    // Traditional Alt-prefixed arrows are ESC followed by ESC [ <key>.
+    let alt = bytes.len >= 3 && bytes[1] == 27 && bytes[2] == '[';
+    let start = if alt { 2 } else { 1 };
+    if bytes[start] == 27 { key.append("esc"); return 1; }
+    if bytes[start] != '[' && bytes[start] != 'O' {
+        let n = decode_char(bytes[start..], final, key, ALT);
+        return if n == 0 { 0 } else { start + n };
+    }
+    if bytes.len == start + 1 {
+        if !final { return 0; }
+        character(key, bytes[start], ALT);
+        return start + 1;
+    }
+    if bytes[start] == '[' && bytes[start + 1] == 'M' {
+        if bytes.len < start + 5 { return if final { bytes.len } else { 0 }; }
+        let code: i64 = bytes[start + 2];
+        let x: i64 = bytes[start + 3];
+        let y: i64 = bytes[start + 4];
+        if code >= 32 { mouse_event(key, code - 32, x - 32, y - 32, false); }
+        return start + 5;
+    }
+    if bytes[start] == 'O' && bytes[start + 1] == 'M' { key.append("ret"); return start + 2; }
+    for i in (start + 1)..min(128, bytes.len) {
+        let c = bytes[i];
+        if c >= 0x40 && c <= 0x7e {
+            control_sequence(bytes[start + 1..i], c, key, alt);
+            return i + 1;
+        }
+        if c < 0x20 || c > 0x3f { return i; }
+    }
+    if bytes.len >= 128 { return 128; }
+    if final { return bytes.len; }
+    0
+}

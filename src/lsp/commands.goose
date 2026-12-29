@@ -1,0 +1,296 @@
+// helix-term/src/commands/lsp.rs and the LSP commands in commands/typed.rs.
+namespace svc;
+
+import lsp.symbols;
+import lsp.completion;
+
+namespace req = lsp_request;
+
+root struct Deferred {
+    name: u8[>..] = [], arg: u8[>..] = [],
+    cursor: i64 = 0, start: i64 = 0, end: i64 = 0, version: i64 = -1,
+}
+
+var deferred = Deferred {};
+
+fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
+    for ch in split(c.client.triggers, '\x00') {
+        if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
+    }
+    ""
+}
+
+fn completion_trigger(cursor: i64, min_length: i64) -> bool {
+    if cursor <= 0 || cursor > buffer.text.len { return false; }
+    var provider = word_completion;
+    for c in connections {
+        if !c.client.initialized { continue; }
+        if trigger_character(c, cursor).len > 0 { return true; }
+        if !provider && lsp::supports(c.client, req::Completion) { provider = true; }
+    }
+    if path_completion && find(completion::path_prefix(buffer.text, cursor), "/") >= 0 { return true; }
+    if !provider { return false; }
+    var pos = cursor;
+    var n = 0;
+    while pos > 0 && hx::char_is_word(hx::char_before(buffer.text, pos)) {
+        pos = hx::prev_char(buffer.text, pos);
+        n++;
+        if n >= min_length { return true; }
+    }
+    false
+}
+
+fn method_for(name: const u8[:]) -> const u8[:] {
+    if name == "goto_definition" { return req::GotoDefinition; }
+    if name == "goto_declaration" { return req::GotoDeclaration; }
+    if name == "goto_type_definition" { return req::GotoTypeDefinition; }
+    if name == "goto_implementation" { return req::GotoImplementation; }
+    if name == "goto_reference" { return req::References; }
+    if name == "select_references_to_symbol_under_cursor" { return req::DocumentHighlightRequest; }
+    if name == "hover" { return req::HoverRequest; }
+    if name == "signature_help" { return req::SignatureHelpRequest; }
+    if name == "completion" || name == "auto_completion" { return req::Completion; }
+    if name == "symbol_picker" || name == "lsp_or_syntax_symbol_picker" { return req::DocumentSymbolRequest; }
+    if name == "workspace_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
+        return req::WorkspaceSymbolRequest;
+    }
+    if name == "code_action" { return req::CodeActionRequest; }
+    if name == "rename_symbol" { return req::Rename; }
+    if name == "format_selections" { return req::RangeFormatting; }
+    if name == "format" || name == "fmt" { return req::Formatting; }
+    if name == "lsp-workspace-command" { return req::ExecuteCommand; }
+    ""
+}
+
+fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
+                  cursor: i64, start: i64, end: i64, p: u8[>..]&, auto: bool = false) {
+    if method == req::WorkspaceSymbolRequest {
+        p.append("{\"query\":");
+        json::format_string(p, arg);
+        p.push('}');
+        return;
+    }
+    let doc = current_document(c);
+    lsp::text_document(p, buffer.uri);
+    p.push('}');
+    if method == req::RangeFormatting || method == req::CodeActionRequest || method == req::InlayHintRequest {
+        p.append(",\"range\":");
+        lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
+    }
+    if method == req::Formatting || method == req::RangeFormatting {
+        format(p, ",\"options\":{\"tabSize\":", buffer.tab_width, ",\"insertSpaces\":");
+        json::format_bool(p, buffer.spaces);
+        p.push('}');
+    } else if method == req::CodeActionRequest {
+        p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
+        diagnostic_context(c, start, end, p);
+        p.append("]}");
+    } else if method == req::DocumentDiagnosticRequest {
+        if c.client.identifier.len > 0 {
+            p.append(",\"identifier\":");
+            json::format_string(p, c.client.identifier);
+        }
+    } else if method != req::DocumentSymbolRequest && method != req::InlayHintRequest && method != req::DocumentColor {
+        p.append(",\"position\":");
+        lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
+        if method == req::References { p.append(",\"context\":{\"includeDeclaration\":true}"); }
+        if method == req::Completion {
+            let trigger = trigger_character(c, cursor);
+            if auto && trigger.len > 0 {
+                p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
+                json::format_string(p, trigger);
+                p.push('}');
+            } else { p.append(",\"context\":{\"triggerKind\":1}"); }
+        }
+        if method == req::Rename {
+            p.append(",\"newName\":");
+            json::format_string(p, arg);
+        }
+    }
+    p.push('}');
+}
+
+fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
+                cursor: i64, start: i64, end: i64, auto: bool = false) -> bool {
+    var params: u8[>..] = [];
+    request_params(c, method, arg, cursor, start, end, params, auto);
+    send_changes(c);
+    // Each fresh interactive request supersedes a pending one of the same kind.
+    var i = 0;
+    while i < c.wire.pending.len {
+        let r = c.wire.pending[i];
+        if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
+        else { i++; }
+    }
+    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: if auto { 1 } else { 0 }, .. };
+    return rpc::request(c.wire, method, params, meta) > 0;
+}
+
+fn execute(c: Connection, command: const u8[:], args: json::Node?) {
+    if command.len == 0 { return; }
+    var p: u8[>..] = [];
+    p.append("{\"command\":");
+    json::format_string(p, command);
+    if rpc::array(args) { p.append(",\"arguments\":"); rpc::value(p, args); }
+    p.push('}');
+    send_changes(c);
+    let _ = rpc::request(c.wire, req::ExecuteCommand, p);
+}
+
+fn workspace_commands(arg: const u8[:]) {
+    let split_at = find(arg, " ");
+    let name = if split_at < 0 { arg } else { arg[..split_at] };
+    var args: json::Node?[..1] = [];
+    var arg_nodes: json::Node[>..] = [];
+    var bytes: u8[>..] = [];
+    if split_at >= 0 {
+        let raw, err = json::parse(trim(arg[split_at + 1..]), arg_nodes, bytes);
+        if err.len != 0 { status("Invalid JSON argument", event::Severity.Error); return; }
+        args.push(raw);
+    }
+    if name.len == 0 { begin_menu("Workspace commands"); }
+    for c in connections {
+        if !c.client.initialized { continue; }
+        var parsed: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
+        let provider .= json::member(caps, "executeCommandProvider");
+        var cmd .= rpc::first(json::member(provider, "commands"));
+        while cmd {
+            if name.len == 0 {
+                add_item(rpc::text(cmd), Item { kind: ItemKind.Execute, provider: c.client.id, .. }, rpc::text(cmd));
+            } else if name == rpc::text(cmd) {
+                if args.len == 0 { execute(c, name, null); }
+                else { execute(c, name, args[0]); }
+                return;
+            }
+            cmd .= cmd.next;
+        }
+    }
+    if name.len > 0 || menu.items.len == 0 { status("No matching workspace command"); }
+}
+
+fn action_picker(c: Connection, items: json::Node?) {
+    begin_menu("Code actions", buffer.version);
+    var action .= rpc::first(items);
+    while action {
+        if !rpc::nonnull(json::member(action, "disabled")) {
+            var bytes: u8[>..] = [];
+            rpc::value(bytes, action);
+            add_item(rpc::string(action, "title"), Item { kind: ItemKind.CodeAction, provider: c.client.id, .. }, bytes);
+        }
+        action .= action.next;
+    }
+    if menu.items.len == 0 { status("No code actions available"); }
+}
+
+fn perform_action(c: Connection, action: json::Node?) {
+    let changes .= json::member(action, "edit");
+    if rpc::nonnull(changes) && !workspace_edit(c, changes) {
+        status("Failed to apply workspace edit", event::Severity.Error);
+        return;
+    }
+    let command .= json::member(action, "command");
+    if rpc::object(command) {
+        execute(c, rpc::string(command, "command"), json::member(command, "arguments"));
+    } else { execute(c, rpc::text(command), json::member(action, "arguments")); }
+}
+
+fn select_references(c: Connection, items: json::Node?, cursor: i64) {
+    var item .= rpc::first(items);
+    while item {
+        let r = lsp::lsp_range_to_range(current_document(c), lsp::read_range(json::member(item, "range")));
+        if r.anchor >= 0 && r.head >= 0 {
+            if cursor >= hx::lo(r) && cursor < hx::hi(r) { result.primary = result.selections.len; }
+            select(r);
+        }
+        item .= item.next;
+    }
+}
+
+fn refresh(c: Connection) {
+    if c.client.uri.len == 0 || c.client.uri != buffer.uri { return; }
+    if c.client.hints && inlay_hints {
+        let _ = send_request(c, req::InlayHintRequest, "", 0, 0, buffer.text.len);
+    }
+    if c.client.colors { let _ = send_request(c, req::DocumentColor, "", 0, 0, 0); }
+    if c.client.diagnostic {
+        let _ = send_request(c, req::DocumentDiagnosticRequest, "", 0, 0, buffer.text.len);
+    }
+}
+
+fn initializing() -> bool {
+    for c in connections { if c.wire.handle > 0 && !c.client.initialized { return true; } }
+    false
+}
+
+fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
+    if name == "lsp-restart" || name == "lsp-stop" {
+        deferred.version = -1;
+        var found = false;
+        for c in connections {
+            if c.wire.handle <= 0 || (arg.len > 0 && arg != c.client.name) { continue; }
+            found = true;
+            remove_diagnostics(c.client.id);
+            lsp::remove_hints(hints, c.client.id);
+            lsp::shutdown(c.client, c.wire);
+        }
+        if arg.len > 0 && !found { status("No matching language server"); return true; }
+        if name == "lsp-restart" {
+            stop_servers();
+            start_servers();
+            status("Language servers restarted");
+        } else {
+            if arg.len == 0 { stop_servers(); }
+            status("Language servers stopped");
+        }
+        return true;
+    }
+    if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
+        syntax_picker(name == "syntax_workspace_symbol_picker");
+        return true;
+    }
+    let method = method_for(name);
+    if method.len == 0 { return false; }
+    if method == req::Rename && arg.len == 0 { status("Expected new symbol name"); return true; }
+    if method != req::ExecuteCommand {
+        for c in connections {
+            if lsp::supports(c.client, method) {
+                if !send_request(c, method, arg, cursor, start, end, name == "auto_completion") { status("Language server unavailable"); }
+                return true;
+            }
+        }
+    }
+    if initializing() {
+        deferred.name.clear();
+        deferred.name.append(name);
+        deferred.arg.clear();
+        deferred.arg.append(arg);
+        deferred.cursor = cursor;
+        deferred.start = start;
+        deferred.end = end;
+        deferred.version = buffer.version;
+        return true;
+    }
+    if method == req::ExecuteCommand { workspace_commands(arg); }
+    else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
+    else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
+        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
+    } else {
+        var message: u8[>..] = [];
+        format(message, "No configured language server supports ", method);
+        status(message, event::Severity.Warning);
+    }
+    true
+}
+
+fn resume_command() {
+    if deferred.version == buffer.version && !initializing() && !busy() {
+        deferred.version = -1;
+        var name: u8[>..] = [];
+        var arg: u8[>..] = [];
+        name.append(deferred.name);
+        arg.append(deferred.arg);
+        let _ = language_command(name, arg, deferred.cursor, deferred.start, deferred.end);
+    }
+}

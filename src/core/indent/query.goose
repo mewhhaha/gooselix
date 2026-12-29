@@ -1,0 +1,285 @@
+// Port of the syntax indentation engine in helix-core/src/indent.rs.
+// A query is evaluated in the language at the proposed edit. Captures use
+// byte ranges and node indices, including for embedded language layers.
+namespace hx;
+
+import std;
+import core.chars;
+import core.graphemes;
+import core.line_ending;
+import core.position;
+import core.syntax.layers;
+import core.syntax.query_result;
+import core.syntax.transport;
+import core.syntax.tree_sitter;
+
+const INCREASE = 1;
+const DECREASE = 2;
+const INDENT_ALWAYS = 4;
+const OUTDENT_ALWAYS = 8;
+const HEADER_SCOPE = 16;
+const EXTEND_SCOPE = 32;
+const PREVENT_ONCE = 64;
+const OPAQUE = 128;
+
+struct Indentation {
+    levels: i64 = 0,
+    anchor: i64 = -1,
+    opaque: bool = false,
+}
+struct IndentNode {
+    flags: i64 = 0,
+    anchor: i64 = -1,
+    next: i64 = -1,
+    last: i64 = -1,
+}
+root struct IndentTree {
+    nodes: ts::Node[>..] = [],
+    info: IndentNode[>..] = [],
+    layers: ts::Layer[>..] = [],
+    spans: ts::Span[>..] = [],
+    captures: ts::Capture[>..] = [],
+    changed: i64[>..] = [],
+    active: i64 = 0,
+}
+
+fn indent_flag(name: const u8[:]) -> i64 {
+    if name == "indent" { return INCREASE; }
+    if name == "indent.always" { return INDENT_ALWAYS; }
+    if name == "outdent" { return DECREASE; }
+    if name == "outdent.always" { return OUTDENT_ALWAYS; }
+    if name == "extend" { return EXTEND_SCOPE; }
+    if name == "extend.prevent-once" { return PREVENT_ONCE; }
+    if name == "opaque" { return OPAQUE; }
+    return 0;
+}
+
+// Nodes are emitted in preorder. Find the deepest candidate starting no
+// later than the cursor, then walk to its first containing ancestor.
+fn last_node_before(nodes: const ts::Node[:], pos: i64) -> i64 {
+    var a = 0;
+    var b = nodes.len;
+    while a < b {
+        let mid = (a + b) / 2;
+        if nodes[mid].start <= pos { a = mid + 1; }
+        else { b = mid; }
+    }
+    return a - 1;
+}
+
+fn capture_node(nodes: const ts::Node[:], start: i64, end: i64) -> i64 {
+    var i = last_node_before(nodes,start);
+    while i >= 0 && nodes[i].start == start {
+        if nodes[i].end == end { return i; }
+        i = nodes[i].parent;
+    }
+    return -1;
+}
+
+fn attach_capture(tree: IndentTree&, capture: const ts::Capture&, anchor: i64) {
+    var flag = indent_flag(capture.name);
+    if flag == 0 && capture.name != "align" { return; }
+    let i = capture_node(tree.nodes,capture.start,capture.end);
+    if i < 0 { return; }
+    if tree.info[i].flags == 0 && tree.info[i].anchor < 0 { tree.changed.push(i); }
+    if capture.property == "header" && (flag == INCREASE || flag == INDENT_ALWAYS) {
+        flag |= HEADER_SCOPE;
+    }
+    tree.info[i].flags |= flag;
+    if capture.name == "align" && anchor >= 0 { tree.info[i].anchor = anchor; }
+}
+
+fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, newline: i64) -> bool {
+    for idx in tree.changed {
+        tree.info[idx].flags = 0;
+        tree.info[idx].anchor = -1;
+    }
+    tree.changed.clear();
+    tree.captures.clear();
+    let layer = tree.layers[tree.active];
+    if !ts::layer_query(layer,tree.spans,text,"indents",first,past,-1,tree.captures,newline) { return false; }
+    var i = 0;
+    while i < tree.captures.len {
+        let start = i;
+        var anchor = -1;
+        while i < tree.captures.len && tree.captures[i].group == tree.captures[start].group {
+            if tree.captures[i].name == "anchor" { anchor = tree.captures[i].start; }
+            i += 1;
+        }
+        for j in start..i {
+            let item = tree.captures[j];
+            attach_capture(tree,item,anchor);
+        }
+    }
+    return true;
+}
+
+fn layer_contains(layer: ts::Layer, spans: const ts::Span[:], pos: i64) -> bool {
+    if layer.start > pos || layer.end <= pos { return false; }
+    if layer.first == layer.past { return true; }
+    for span in spans[layer.first..layer.past] {
+        if span.start <= pos && pos < span.end { return true; }
+    }
+    return false;
+}
+
+fn load_indent_tree(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
+    if ts::active.len == 0 || text.len == 0 { return false; }
+    tree.layers.clear();
+    tree.spans.clear();
+    tree.active = 0;
+    let first = if pos == text.len { pos - 1 } else { pos };
+    if !ts::layers(ts::active,text,first,min(text.len,pos + 1),-1,tree.layers,tree.spans) { return false; }
+    for layer,i in tree.layers {
+        if layer.language != ts::active && layer_contains(layer,tree.spans,pos) &&
+           layer.depth > tree.layers[tree.active].depth { tree.active = i; }
+    }
+    tree.nodes.clear();
+    if !ts::layer_nodes(tree.layers[tree.active],tree.spans,text,tree.nodes) { return false; }
+    tree.info.clear();
+    tree.changed.clear();
+    for node,i in tree.nodes {
+        tree.info.push(IndentNode {});
+        if node.parent >= 0 {
+            let prior = tree.info[node.parent].last;
+            if prior >= 0 { tree.info[prior].next = i; }
+            tree.info[node.parent].last = i;
+        }
+    }
+    return true;
+}
+
+fn indent_line_level(text: const u8[:], pos: i64, tab_width: i64, unit: i64) -> i64 {
+    let start = line_start(text,pos);
+    var p = start;
+    var width = 0;
+    while p < text.len {
+        if text[p] == '\t' { width += tab_width_at(width,tab_width); }
+        else if text[p] == ' ' { width += 1; }
+        else { break; }
+        p += 1;
+    }
+    return width / max(1,unit);
+}
+
+fn injection_base_level(tree: const IndentTree&, text: const u8[:], pos: i64,
+                        tab_width: i64, unit: i64) -> i64 {
+    if tree.active == 0 { return 0; }
+    let layer = tree.layers[tree.active];
+    var start = layer.start;
+    var end = layer.end;
+    for span in tree.spans[layer.first..layer.past] {
+        if span.start <= pos && pos < span.end { start = span.start; end = span.end; break; }
+    }
+    while start < end && char_is_space(char_at(text,start)) { start = next_char(text,start); }
+    return indent_line_level(text,if start < end { start } else { pos },tab_width,unit);
+}
+
+// A header-scoped body includes the line starting at its first token. The
+// preceding node's immediate next sibling is the only possible candidate.
+fn candidate_body(tree: const IndentTree&, prior: i64, pos: i64) -> i64 {
+    var n = prior;
+    while n >= 0 && tree.nodes[n].end <= pos {
+        let next = tree.info[n].next;
+        if next >= 0 && tree.nodes[next].start >= pos { return next; }
+        n = tree.nodes[n].parent;
+    }
+    return -1;
+}
+
+fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, newline: bool,
+                     tab_width: i64, unit: i64) -> i64 {
+    let prior = last_node_before(tree.nodes,pos);
+    if prior < 0 { return -1; }
+    var node = prior;
+    while node > 0 && tree.nodes[node].end <= pos { node = tree.nodes[node].parent; }
+    if prior == node { return node; }
+    if newline {
+        let body = candidate_body(tree,prior,pos);
+        if body >= 0 && (tree.info[body].flags & HEADER_SCOPE) != 0 { return body; }
+    }
+    var i = prior;
+    var prevent = false;
+    let start = line_start(text,pos);
+    while i >= 0 && i != node {
+        let flags = tree.info[i].flags;
+        if (flags & PREVENT_ONCE) != 0 { prevent = true; }
+        if (flags & EXTEND_SCOPE) != 0 {
+            if prevent { prevent = false; }
+            else if tree.nodes[i].end >= start || indent_line_level(text,pos,tab_width,unit) >
+                       indent_line_level(text,tree.nodes[i].start,tab_width,unit) { return i; }
+        }
+        i = tree.nodes[i].parent;
+    }
+    return node;
+}
+
+fn indent_scope_flags(tree: const IndentTree&, pos: i64, flag: i64) -> bool {
+    var i = last_node_before(tree.nodes,pos);
+    while i >= 0 && tree.nodes[i].start == pos {
+        if (tree.info[i].flags & flag) != 0 { return true; }
+        i = tree.nodes[i].parent;
+    }
+    return false;
+}
+
+// Compare byte boundaries to the beginning of the target line. For a
+// hypothetical split, a node starting at the split moves to the next line
+// while an exclusive end there stays on the previous line.
+fn containment_accounting(tree: const IndentTree&, text: const u8[:], pos: i64, newline: bool,
+                          tab_width: i64, unit: i64) -> Indentation {
+    var node = indent_start_node(tree,text,pos,newline,tab_width,unit);
+    let start = line_start(text,pos);
+    let end = next_line(text,start);
+    let at = if newline { pos } else { start };
+    var levels = 0;
+    var outdent = 0;
+    var anchor = -1;
+    var counted = -1;
+    while node >= 0 {
+        let item = tree.nodes[node];
+        let info = tree.info[node];
+        let flags = info.flags;
+        node = item.parent;
+        if flags == 0 && info.anchor < 0 { continue; }
+        if (flags & OPAQUE) != 0 && item.start < start && pos < item.end {
+            return Indentation { anchor:first_non_whitespace(text,start),opaque:true, .. };
+        }
+        let header = (flags & HEADER_SCOPE) != 0 && item.parent >= 0;
+        let begin = if header { tree.nodes[item.parent].start } else { item.start };
+        let within = begin < at && (item.end > at || (!newline && item.end == at));
+        let opens_here = item.start >= at && item.start < end;
+        let increases = (flags & (INCREASE | INDENT_ALWAYS)) != 0;
+        let decreases = (flags & (DECREASE | OUTDENT_ALWAYS)) != 0;
+        if increases != decreases {
+            if within && (flags & INCREASE) != 0 {
+                let row = line_start(text,begin);
+                if row != counted { levels += 1; counted = row; }
+            }
+            if within && (flags & INDENT_ALWAYS) != 0 { levels += 1; }
+            if opens_here && (flags & DECREASE) != 0 { outdent += 1; }
+            if opens_here && (flags & OUTDENT_ALWAYS) != 0 { outdent += 1; }
+        }
+        if within && anchor < 0 && info.anchor >= 0 { anchor = info.anchor; }
+    }
+    if anchor >= 0 { levels = 0; }
+    levels += injection_base_level(tree,text,pos,tab_width,unit);
+    return Indentation { levels:levels - outdent,anchor:anchor, .. };
+}
+
+fn alignment_prefix(text: const u8[:], indent: Indentation) -> const u8[:] {
+    if indent.anchor < 0 { return text[..0]; }
+    return text[line_start(text,indent.anchor)..indent.anchor];
+}
+
+fn whitespace_with_same_width(text: const u8[:], out: u8[>..]&) {
+    var p = 0;
+    while p < text.len {
+        if text[p] == '\t' { out.push('\t'); }
+        else {
+            let width = grapheme_width(text,p,0,1);
+            for _ in width { out.push(' '); }
+        }
+        p = next_grapheme(text,p);
+    }
+}

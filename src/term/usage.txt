@@ -1,0 +1,20 @@
+Gooselix — a Goose port of Helix
+
+Usage: gooselix [OPTIONS] [file[:row[:col]] ...]
+       gooselix review <COMMAND> <file> [OPTIONS]
+
+  -h, --help                  Print this help
+  -V, --version               Print version information
+      --tutor                 Open the interactive tutorial
+      --health [CATEGORY]     Check the setup or a language, clipboard, languages or all
+  -g, --grammar fetch|build   Fetch or build Tree-sitter grammars
+  -c, --config PATH           Use a different config.toml
+  -w, --working-dir PATH      Change working directory
+      --log PATH              Use a different log file
+  -v                          Enable startup logging
+      --vsplit, --hsplit      Open files in vertical or horizontal splits
+      --strict                Return an error on command failures
+      --headless              Read files or stdin and print the active buffer
+      --keys KEYS             Run Helix key notation in headless mode
+      --json                  Print a JSON snapshot in headless mode
+      +[N]                    Start at line N, or at the last line

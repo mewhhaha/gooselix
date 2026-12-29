@@ -1,0 +1,331 @@
+// Port of helix-loader/src/grammar.rs. Grammar sources are executable code.
+// Only the embedded languages.toml and the user's config may select sources.
+// Workspace language files can never cause a fetch, build or native load.
+namespace grammar;
+import os;
+import stdx.path;
+import loader.toml;
+import platform.process;
+import platform.linux;
+
+let DEFAULTS: const u8[:] = embed_file("../../languages.toml");
+let BRIDGE: const u8[:] = embed_file("../core/syntax/bridge.c");
+const EXECUTABLE = "gooselix-tree-sitter-2";
+// Match the exact tree-house-bindings version in Helix's Cargo.lock. Its
+// vendor/ directory holds the C implementation used by the source editor.
+const BINDINGS = "tree-house-bindings-0.3.2";
+const ARCHIVE = "https://static.crates.io/crates/tree-house-bindings/tree-house-bindings-0.3.2.crate";
+const DIGEST = "6f5d0eed0db98578618e598b8f6f413f7c172bade1f12f8242d71c38dd5deb0f";
+
+struct Source {
+    name: u8[..64] = "",
+    remote: u8[..1024] = "",
+    rev: u8[..128] = "",
+    subpath: u8[..512] = "",
+    local: u8[..4096] = "",
+}
+
+root struct Plan {
+    grammars: Source[>..] = [],
+    selection: u8[>..] = [],
+    only: bool = false,
+}
+
+fn identifier(name: const u8[:]) -> bool {
+    if name.len == 0 || name.len > 64 || name[0] == '.' { return false; }
+    for ch in name {
+        if !ascii::is_alnum(ch) && ch != '-' && ch != '_' && ch != '+' && ch != '.' { return false; }
+    }
+    true
+}
+
+fn configuration(out: u8[>..]&) -> bool {
+    if env("XDG_CONFIG_HOME",out) && out.len > 0 && out[0] == '/' { return true; }
+    out.clear();
+    if !env("HOME",out) || out.len == 0 || out[0] != '/' { return false; }
+    out.append("/.config");
+    true
+}
+
+fn runtime(out: u8[>..]&) -> bool {
+    for name in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
+        var dir: u8[>..] = [];
+        if env(name,dir) && dir.len > 0 { return path::canonicalize(dir,out); }
+    }
+    if !configuration(out) { return false; }
+    out.append("/gooselix/runtime");
+    true
+}
+
+fn member(filter: const u8[:], name: const u8[:]) -> bool {
+    for item in split(filter,',') {
+        if trim(item) == name { return true; }
+    }
+    false
+}
+
+fn selected(plan: const Plan&, name: const u8[:], filter: const u8[:]) -> bool {
+    if filter.len > 0 { return member(filter,name); }
+    return member(plan.selection,name) == plan.only;
+}
+
+fn insert(plan: Plan&, source: const Source&) -> bool {
+    if !identifier(source.name) { return false; }
+    if source.local.len == 0 {
+        if source.remote.len == 0 || source.rev.len == 0 || source.remote[0] == '-' ||
+           source.rev[0] == '-' || starts_with(source.subpath,"/") { return false; }
+        for part in split(source.subpath,'/') { if part == ".." { return false; } }
+    }
+    for &entry in plan.grammars {
+        if entry.name == source.name { entry = source; return true; }
+    }
+    plan.grammars.push(source);
+    true
+}
+
+fn configure(plan: Plan&, text: const u8[:]) -> bool {
+    var r = toml::Reader {};
+    var entry = Source {};
+    var in_grammar = false;
+    var value: u8[>..] = [];
+    while toml::next(text,r) {
+        if r.header {
+            if in_grammar && r.section != "grammar.source" {
+                if !insert(plan,entry) { return false; }
+                entry = Source {};
+                in_grammar = false;
+            }
+            if r.section == "grammar" && r.list { in_grammar = true; }
+            continue;
+        }
+        let raw = text[r.start..r.end];
+        if r.section == "" && r.key == "use-grammars" {
+            let only = toml::field(raw,"only");
+            plan.only = only.len > 0;
+            plan.selection.clear();
+            if !toml::array(if plan.only { only } else { toml::field(raw,"except") },plan.selection,',') {
+                return false;
+            }
+            continue;
+        }
+        if !in_grammar { continue; }
+        if r.section == "grammar" && r.key == "name" {
+            value.clear();
+            if !toml::decode(raw,value) || !identifier(value) { return false; }
+            entry.name.append(value);
+            continue;
+        }
+        for key in ["git","rev","subpath","path"] {
+            let field = if r.section == "grammar.source" {
+                if key == r.key { raw } else { "" }
+            } else { toml::field(raw,key) };
+            if field.len == 0 { continue; }
+            value.clear();
+            if !toml::decode(field,value) { return false; }
+            for b in value { if b == 0 { return false; } }
+            if key == "git" && value.len <= entry.remote.cap { entry.remote.append(value); }
+            else if key == "rev" && value.len <= entry.rev.cap { entry.rev.append(value); }
+            else if key == "subpath" && value.len <= entry.subpath.cap { entry.subpath.append(value); }
+            else if key == "path" && value.len <= entry.local.cap { entry.local.append(value); }
+            else { return false; }
+        }
+    }
+    return !r.error && (!in_grammar || insert(plan,entry));
+}
+
+fn settings(plan: Plan&) -> bool {
+    if !configure(plan,DEFAULTS) { return false; }
+    var dir: u8[>..] = [];
+    if configuration(dir) {
+        for file in ["helix/languages.toml","gooselix/languages.toml"] {
+            var name: u8[>..] = [];
+            path::join(dir,file,name);
+            if path::regular(path::metadata(name)) {
+                var text: u8[>..] = [];
+                if !read_file(name,text) || !configure(plan,text) { return false; }
+            }
+        }
+    }
+    true
+}
+
+fn command(program: const u8[:], args: const u8[:], dir: const u8[:], data: const u8[:],
+           out: u8[>..]&) -> bool {
+    var err: u8[>..] = [];
+    let status = proc::run(program,args,dir,data,out,err);
+    if status == 0 { return true; }
+    print(program," failed (",status,") ",trim(err));
+    false
+}
+
+fn execute(program: const u8[:], args: const u8[:], dir: const u8[:], data: const u8[:] = "") -> bool {
+    var out: u8[>..] = [];
+    return command(program,args,dir,data,out);
+}
+
+fn fetch_bindings(dir: const u8[:]) -> bool {
+    var source: u8[>..] = [];
+    format(source,dir,"/",BINDINGS,"/vendor/src/lib.c");
+    if file_exists(source) { return true; }
+    var bytes: u8[>..] = [];
+    var args: u8[>..] = [];
+    format(args,"-q\0-fsSL\0--retry\0",2,"\0",ARCHIVE);
+    if !command("curl",args,dir,"",bytes) { return false; }
+    var digest: u8[>..] = [];
+    if !command("sha256sum","",dir,bytes,digest) || !starts_with(digest,DIGEST) {
+        print("Tree-sitter source checksum mismatch");
+        return false;
+    }
+    args.clear();
+    format(args,"-xzf\0-\0",BINDINGS,"/vendor");
+    return execute("tar",args,dir,bytes);
+}
+
+fn fetch(source: const Source&, dir: const u8[:]) -> bool {
+    if source.local.len > 0 { return is_dir(dir); }
+    if !path::mkdir_all(dir) { return false; }
+    let raw = source.rev[..];
+    let sha256 = starts_with(raw,"sha256:") || (raw.len == 64 && !starts_with(raw,"sha1:"));
+    let rev = if starts_with(raw,"sha256:") { raw[7..] }
+        else if starts_with(raw,"sha1:") { raw[5..] } else { raw };
+    var git: u8[>..] = [];
+    path::join(dir,".git",git);
+    if is_dir(git) {
+        var head: u8[>..] = [];
+        if proc::run("git","rev-parse\0HEAD",dir,"",head) == 0 && trim(head) == rev { return true; }
+    } else {
+        let flags = if sha256 { "init\0--quiet\0--object-format=sha256" } else { "init\0--quiet" };
+        if !execute("git",flags,dir) { return false; }
+    }
+    var args: u8[>..] = [];
+    format(args,"fetch\0--quiet\0--no-tags\0--depth=1\0--\0",source.remote,"\0",rev);
+    return execute("git",args,dir) && execute("git","checkout\0--quiet\0--detach\0FETCH_HEAD",dir);
+}
+
+fn temporary(name: const u8[:]) -> u8[>..] {
+    var tmp: u8[>..] = [];
+    format(tmp,name,".",unix::hx_pid(),".",clock_ns(),".tmp");
+    return tmp;
+}
+
+fn compile_driver(src: const u8[:], dest: const u8[:]) -> bool {
+    var dir: u8[>..] = [];
+    format(dir,src,"/",BINDINGS,"/vendor");
+    if !is_dir(dir) { print("Run -g fetch to install the parser runtime first"); return false; }
+    var driver: u8[>..] = [];
+    path::join(dest,EXECUTABLE,driver);
+    let temp = temporary(driver);
+    var stamp: u8[>..] = [];
+    format(stamp,driver,".stamp");
+    var old: u8[>..] = [];
+    if file_exists(driver) && read_file(stamp,old) && old == BRIDGE { return true; }
+    var args: u8[>..] = [];
+    format(args,"-std=c11\0-O2\0-D_DEFAULT_SOURCE\0-D_POSIX_C_SOURCE=200809L\0",
+        "-Isrc\0-Iinclude\0src/lib.c\0-x\0c\0-\0-ldl\0-o\0",temp);
+    if !execute("cc",args,dir,BRIDGE) || !rename_file(temp,driver) {
+        let _ = delete_file(temp);
+        return false;
+    }
+    return write_file_atomic(stamp,BRIDGE);
+}
+
+// Include all generated headers, even nested ones, and the shared headers
+// used by grammars with multiple entry points (TypeScript, Markdown, ...).
+fn fingerprint(src: const u8[:], root_dir: const u8[:], stamp: u8[>..]&) -> bool {
+    var paths: u8[>..] = [];
+    paths.append(src);
+    var common: u8[>..] = [];
+    path::join(root_dir,"common",common);
+    if is_dir(common) { paths.push(0); paths.append(common); }
+    paths.append("\0-type\0f\0-print0");
+    var files: u8[>..] = [];
+    if !command("find",paths,root_dir,"",files) { return false; }
+    var ordered: u8[>..] = [];
+    if !command("sort","-z",root_dir,files,ordered) { return false; }
+    stamp.append("cc -fPIC -shared -std=c11 -O2 c++14 v1\n");
+    return ordered.len > 0 && command("sha256sum",ordered,root_dir,"",stamp);
+}
+
+fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
+    var src: u8[>..] = [];
+    path::join(dir,source.subpath,src);
+    if src[src.len-1] != '/' { src.push('/'); }
+    src.append("src");
+    var parser: u8[>..] = [];
+    path::join(src,"parser.c",parser);
+    if !file_exists(parser) { print("Missing ",parser,". Run -g fetch first"); return false; }
+    var lib: u8[>..] = [];
+    format(lib,dest,"/",source.name,".so");
+    var stamp_path: u8[>..] = [];
+    format(stamp_path,lib,".stamp");
+    var stamp: u8[>..] = [];
+    if !fingerprint(src,dir,stamp) { return false; }
+    var old: u8[>..] = [];
+    if file_exists(lib) && read_file(stamp_path,old) && old == stamp { return true; }
+    let tmp = temporary(lib);
+    var object: u8[>..] = [];
+    format(object,tmp,".o");
+    var args: u8[>..] = [];
+    format(args,"-fPIC\0-shared\0-O2\0-std=c11\0-I\0",src,"\0-o\0",tmp,
+        "\0-Wl,-z,relro,-z,now\0",parser);
+    var cpp = false;
+    for name in ["scanner.c","scanner.cc","scanner.cpp"] {
+        var scanner: u8[>..] = [];
+        path::join(src,name,scanner);
+        if !file_exists(scanner) { continue; }
+        if name == "scanner.c" { args.push(0); args.append(scanner); }
+        else {
+            var cc: u8[>..] = [];
+            format(cc,"-fPIC\0-O2\0-fno-exceptions\0-std=c++14\0-I\0",src,
+                "\0-c\0",scanner,"\0-o\0",object);
+            if !execute("c++",cc,dir) { let _ = delete_file(object); return false; }
+            format(args,"\0",object,"\0-lstdc++");
+            cpp = true;
+        }
+        break;
+    }
+    let ok = execute("cc",args,dir) && rename_file(tmp,lib);
+    if cpp { let _ = delete_file(object); }
+    if !ok { let _ = delete_file(tmp); return false; }
+    return write_file_atomic(stamp_path,stamp);
+}
+
+fn run(action: const u8[:], languages: const u8[:] = "") -> bool {
+    if action != "fetch" && action != "build" { print("Expected fetch or build"); return false; }
+    var dir: u8[>..] = [];
+    if !runtime(dir) { print("Cannot locate runtime directory"); return false; }
+    dir.append("/grammars");
+    var sources: u8[>..] = [];
+    path::join(dir,"sources",sources);
+    if !path::mkdir_all(sources) { print("Cannot create ",sources); return false; }
+    var plan = Plan {};
+    if !settings(plan) { print("Invalid grammar configuration"); return false; }
+    var filter: u8[>..] = [];
+    if languages.len > 0 { filter.append(languages); }
+    else { let _ = env("GOOSELIX_GRAMMARS",filter); }
+    for item in split(filter,',') {
+        if trim(item).len == 0 { continue; }
+        var found = false;
+        for &source in plan.grammars { if source.name == trim(item) { found = true; break; } }
+        if !found { print("Unknown grammar ",item); return false; }
+    }
+    if action == "fetch" {
+        if !fetch_bindings(sources) { return false; }
+    } else if !compile_driver(sources,dir) { return false; }
+    var total = 0;
+    var failed = 0;
+    for &source in plan.grammars {
+        if !selected(plan,source.name,filter) { continue; }
+        var cwd: u8[>..] = [];
+        if source.local.len > 0 {
+            if !path::canonicalize(source.local,cwd) { return false; }
+        } else { path::join(sources,source.name,cwd); }
+        print(action," ",source.name);
+        flush_stdout();
+        let ok = if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dir) };
+        if !ok { print(action," failed for ",source.name); failed += 1; }
+        total += 1;
+    }
+    print(total - failed,"/",total," grammars ready");
+    return failed == 0;
+}

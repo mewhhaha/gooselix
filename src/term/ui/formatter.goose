@@ -1,0 +1,286 @@
+// Port of the screen-row logic in helix-core/src/doc_formatter.rs and
+// helix-view/src/view.rs. Terminal coordinates, byte gaps, logical rows and
+// wrapped rows are distinct. A final newline or EOF always owns a cell.
+namespace tui;
+import std;
+import core.chars;
+import core.graphemes;
+import core.line_ending;
+import core.movement;
+import core.position;
+import core.selection;
+import view.graphics;
+import tui.buffer;
+import tui.text;
+
+struct VisualLine {
+    line: i64,
+    part: i64,
+    start: i64,
+    end: i64,
+    line_start: i64,
+    line_end: i64,
+    prefix: i64,
+}
+
+fn last_part(row: VisualLine) -> bool { row.end > row.line_end }
+fn in_row(row: VisualLine, pos: i64) -> bool { pos >= row.start && pos < row.end }
+
+fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && width > 10 }
+
+fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64) -> i64 {
+    var p = start;
+    var col = 0;
+    while p < end && (text[p] == ' ' || text[p] == '\t') {
+        col += hx::grapheme_width(text, p, col, tab_width);
+        p += 1;
+    }
+    col
+}
+
+fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const Options&) {
+    let reuse = opts.revision >= 0 && c.revision == opts.revision && c.size == text.len;
+    if !reuse {
+        c = LineCache { revision: opts.revision, size: text.len, lines: hx::line_count(text), .. };
+        c.end = hx::line_end(text, 0);
+    }
+    let same_line = cursor >= c.start && cursor <= c.end;
+    if !same_line {
+        if cursor >= c.cursor { c.row += hx::line_number(text[c.cursor..cursor], cursor - c.cursor); }
+        else { c.row -= hx::line_number(text[cursor..c.cursor], c.cursor - cursor); }
+        c.start = hx::line_start(text, cursor);
+        c.end = hx::line_end(text, cursor);
+    }
+    var p = c.start;
+    if same_line && c.tab_width == opts.tab_width && cursor >= c.cursor {
+        p = c.cursor;
+    } else {
+        c.raw_column = 0;
+        c.visual_column = 0;
+    }
+    while p < cursor {
+        c.visual_column += hx::grapheme_width(text, p, c.visual_column, opts.tab_width);
+        c.raw_column += 1;
+        p = hx::next_grapheme(text, p);
+    }
+    c.cursor = cursor;
+    c.tab_width = opts.tab_width;
+}
+
+fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64) -> i64 {
+    if revision < 0 || cache.size != text.len || cache.revision != revision { return hx::line_pos(text, row); }
+    if row == cache.first_line { return cache.first_byte; }
+    let near_view = row - cache.first_line;
+    let near_cursor = row - cache.row;
+    if abs(near_cursor) < abs(near_view) && abs(near_cursor) < 256 {
+        cache.first_byte = hx::offset_lines(text, cache.start, near_cursor);
+    } else if abs(near_view) < 256 {
+        cache.first_byte = hx::offset_lines(text, cache.first_byte, near_view);
+    } else {
+        cache.first_byte = hx::line_pos(text, row);
+    }
+    cache.first_line = row;
+    cache.first_byte
+}
+
+fn first_inlay(hints: const Inlay[:], pos: i64) -> i64 {
+    var lo = 0;
+    var hi = hints.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if hints[mid].pos < pos { lo = mid + 1; } else { hi = mid; }
+    }
+    lo
+}
+
+fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64) -> i64 {
+    var width = 0;
+    while index < hints.len && hints[index].pos <= pos {
+        if hints[index].pos == pos { width += hints[index].columns; }
+        index += 1;
+    }
+    width
+}
+
+fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
+               end: i64, width: i64, opts: const Options&, hints: const Inlay[:]) {
+    if !wraps(width, opts) {
+        rows.push(VisualLine {
+            line: line, part: 0, start: start, end: end + 1,
+            line_start: start, line_end: end, prefix: 0
+        });
+        return;
+    }
+    let indent = indent_columns(text, start, end, opts.tab_width);
+    let retained = if indent <= min(opts.max_indent_retain, width * 2 / 5) { indent } else { 0 };
+    let max_wrap = clamp(opts.max_wrap, 0, width / 4);
+    var first = start;
+    var part = 0;
+    loop {
+        let prefix = if part == 0 { 0 } else { 2 + retained };
+        var p = first;
+        var col = prefix;
+        var word = first;
+        var word_col = col;
+        var hint = first_inlay(hints, first);
+        while p <= end {
+            let at = col + inlay_width(hints, hint, p);
+            let width_here = if p == end { 1 } else { hx::grapheme_width(text, p, at, opts.tab_width) };
+            if at + width_here > width && p > first {
+                // Short unfinished words move as a unit. Long words can
+                // break at a grapheme boundary. Never split a wide glyph.
+                if word > first && word < p && col - word_col <= max_wrap { p = word; }
+                break;
+            }
+            col = at + width_here;
+            if p == end { p += 1; break; }
+            let boundary = !hx::char_is_word(hx::char_at(text, p));
+            p = hx::next_grapheme(text, p);
+            if boundary { word = p; word_col = col; }
+        }
+        rows.push(VisualLine {
+            line: line, part: part, start: first, end: p,
+            line_start: start, line_end: end, prefix: prefix
+        });
+        if p > end { break; }
+        first = p;
+        part += 1;
+    }
+}
+
+fn column_in_row(text: const u8[:], row: VisualLine, pos: i64,
+                 tab_width: i64, hints: const Inlay[:]) -> i64 {
+    var i = first_inlay(hints, row.start);
+    var p = row.start;
+    var col = row.prefix;
+    while p < pos && p < row.line_end {
+        col += inlay_width(hints, i, p);
+        col += hx::grapheme_width(text, p, col, tab_width);
+        p = hx::next_grapheme(text, p);
+    }
+    col + inlay_width(hints, i, p)
+}
+
+fn byte_in_row(text: const u8[:], row: VisualLine, column: i64, tab_width: i64) -> i64 {
+    var p = row.start;
+    var col = row.prefix;
+    while p < row.line_end && col < column {
+        let w = hx::grapheme_width(text, p, col, tab_width);
+        let next = hx::next_grapheme(text, p);
+        if col + w > column || next >= row.end { break; }
+        p = next;
+        col += w;
+    }
+    p
+}
+
+fn scroll_to(offset: i64, cursor: i64, span: i64, scrolloff: i64) -> i64 {
+    let before = clamp(scrolloff, 0, max(0, span - 1) / 2);
+    let after = clamp(scrolloff, 0, span / 2);
+    if cursor < offset + before { return max(0, cursor - before); }
+    if cursor + after >= offset + span { return max(0, cursor + after - span + 1); }
+    max(0, offset)
+}
+
+// Return the index of the first row to draw. Non-wrapped documents format
+// just the visible rows. For wrapping we only need one screenful of logical
+// lines on each side of the cursor to determine the exact scroll anchor.
+fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: const Options&,
+                cursor: i64, current: i64, lines: i64, hints: const Inlay[:]) -> i64 {
+    let wrapped = wraps(vp.width, opts);
+    let height = max(1, vp.height);
+    vp.top = clamp(vp.top, 0, lines - 1);
+    if !wrapped {
+        vp.wrap_offset = 0;
+        if opts.follow_cursor {
+            vp.top = scroll_to(vp.top, current, height, opts.scrolloff);
+            var col = vp.cache.visual_column;
+            if hints.len != 0 || vp.cache.size != text.len || vp.cache.cursor != cursor ||
+               vp.cache.revision != opts.revision {
+                let row = VisualLine {
+                    line: current, part: 0, start: hx::line_start(text, cursor),
+                    end: cursor + 1, line_start: 0, line_end: cursor, prefix: 0
+                };
+                col = column_in_row(text, row, cursor, opts.tab_width, hints);
+            }
+            vp.left = scroll_to(vp.left, col, max(1, vp.width), opts.scrolloff);
+            let w = hx::grapheme_width(text, cursor, col, opts.tab_width);
+            if w <= vp.width { vp.left = max(vp.left, col + w - vp.width); }
+        }
+    } else { vp.left = 0; }
+
+    let track = wrapped && opts.follow_cursor;
+    let first = if track { max(0, current - height) } else { vp.top };
+    let past = min(lines, if track { current + height } else { first + height });
+    var pos = cached_line_at(text, vp.cache, first, opts.revision);
+    var anchor = if vp.top >= past { -1 } else { 0 };
+    var cursor_row = 0;
+    for line in first..past {
+        let end = if line == current && vp.cache.size == text.len &&
+            vp.cache.start == pos && vp.cache.revision == opts.revision {
+            vp.cache.end
+        } else { hx::line_end(text, pos) };
+        let before = rows.len;
+        format_line(rows, text, line, pos, end, vp.width, opts, hints);
+        if line == vp.top { anchor = before + clamp(vp.wrap_offset, 0, rows.len - before - 1); }
+        if line == current {
+            cursor_row = before;
+            while cursor_row + 1 < rows.len && !in_row(rows[cursor_row], cursor) { cursor_row += 1; }
+        }
+        pos = if end < text.len { hx::next_grapheme(text, end) } else { end };
+    }
+    if !wrapped { return 0; }
+    if track {
+        if anchor < 0 { anchor = rows.len; }
+        anchor = scroll_to(anchor, cursor_row, height, opts.scrolloff);
+    }
+    anchor = clamp(anchor, 0, max(0, rows.len - 1));
+    if rows.len > 0 {
+        vp.top = rows[anchor].line;
+        vp.wrap_offset = rows[anchor].part;
+    }
+    anchor
+}
+
+// Visual motion preserves the requested screen column across shorter rows.
+// Logical-line motions still use hx::move_vertically directly.
+fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
+               vp: Viewport, opts: const Options&) -> hx::Range {
+    if !wraps(vp.width, opts) { return hx::move_vertically(text, r, delta, extend, opts.tab_width); }
+    let cursor = hx::cursor(text, r);
+    var start = hx::line_start(text, cursor);
+    var rows: VisualLine[>..] = [];
+    let hints: Inlay[0] = [];
+    format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+    var at = 0;
+    while at + 1 < rows.len && !in_row(rows[at], cursor) { at += 1; }
+    let col = if r.old_col >= 0 { r.old_col }
+        else { column_in_row(text, rows[at], cursor, opts.tab_width, hints) };
+    var remain = delta;
+    while remain > 0 {
+        let step = min(remain, rows.len - at - 1);
+        at += step;
+        remain -= step;
+        if remain == 0 || rows[at].line_end == text.len { break; }
+        start = hx::next_grapheme(text, rows[at].line_end);
+        rows.clear();
+        format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+        at = 0;
+        remain -= 1;
+    }
+    while remain < 0 {
+        let step = min(-remain, at);
+        at -= step;
+        remain += step;
+        if remain == 0 || start == 0 { break; }
+        start = hx::line_start(text, start - 1);
+        rows.clear();
+        format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+        at = rows.len - 1;
+        remain += 1;
+    }
+    if extend && rows[at].start == text.len { return r; }
+    var result = hx::put_cursor(text, r, byte_in_row(text, rows[at], col, opts.tab_width), extend);
+    result.old_col = col;
+    result
+}

@@ -1,0 +1,122 @@
+// helix-term/src/commands.rs -- static command dispatch and key callbacks.
+namespace editor;
+import std;
+import core.chars;
+import core.selection;
+import core.syntax;
+import core.syntax.tree_sitter;
+import view.document;
+import view.editor;
+import view.register;
+import term.keymap;
+import term.commands.edit;
+import term.commands.insert;
+import term.commands.macros;
+import term.commands.movement;
+import term.commands.search;
+import term.commands.syntax;
+import term.commands.transform;
+import term.commands.typed;
+import term.commands.windows;
+import term.commands.word;
+import term.prompt;
+import term.picker;
+
+fn is_find(cmd: const u8[:]) -> bool {
+    return starts_with(cmd,"find_") || cmd == "extend_next_char" || cmd == "extend_prev_char" ||
+        cmd == "till_prev_char" || cmd == "extend_till_char" || cmd == "extend_till_prev_char";
+}
+
+fn needs_char(cmd: const u8[:]) -> bool {
+    return is_find(cmd) || cmd == "replace" || starts_with(cmd,"surround_") ||
+        starts_with(cmd,"select_textobject_") || cmd == "select_register" || cmd == "insert_register" ||
+        cmd == "copy_between_registers" || cmd == "insert_char_interactive" || cmd == "append_char_interactive";
+}
+
+fn remember(e: Editor&, cmd: const u8[:], ch: i64) {
+    e.last_motion.clear();
+    e.last_motion.append(cmd);
+    e.last_char = ch;
+    e.last_count = count(e);
+}
+
+fn repeat_motion(e: Editor&) {
+    if e.last_motion.len == 0 { return; }
+    var cmd: u8[>..] = [];
+    cmd.append(e.last_motion);
+    for _ in count(e) {
+        if is_find(cmd) { find_motion(e,cmd,e.last_char,e.last_count); }
+        else if starts_with(cmd,"select_textobject_") { select_object(e,e.last_char,ends_with(cmd,"around"),e.last_count); }
+        else { let _ = syntax_command(e,cmd); }
+    }
+}
+
+fn character_callback(e: Editor&, key: const u8[:]) -> bool {
+    var cmd: u8[>..] = [];
+    cmd.append(e.pending);
+    e.pending.clear();
+    let ch = keys::character(key);
+    if ch < 0 { e.pending_ch = -1; return false; }
+    if cmd == "select_register" { e.register = ch; return true; }
+    if cmd == "insert_register" { paste_register(e,ch,Paste.Cursor); }
+    else if is_find(cmd) {
+        find_motion(e,cmd,ch,count(e));
+        remember(e,cmd,ch);
+    } else if cmd == "replace" { replace_char(e,ch); }
+    else if cmd == "copy_between_registers" || cmd == "surround_replace" {
+        if e.pending_ch < 0 {
+            e.pending_ch = ch;
+            e.pending.append(cmd);
+            return true;
+        }
+        let source = e.pending_ch;
+        e.pending_ch = -1;
+        if cmd == "surround_replace" { surround(e,cmd,source,ch); }
+        else {
+            var values = reg::Values {};
+            read_register(e,source,values);
+            if values.items.len == 0 { fail(e,"Register is empty"); }
+            else { let _ = write_register(e,ch,values); }
+        }
+    } else if starts_with(cmd,"surround_") { surround(e,cmd,ch); }
+    else if starts_with(cmd,"select_textobject_") {
+        if ch == 'g' { request(e,"select_change",""); }
+        else { select_object(e,ch,ends_with(cmd,"around"),count(e)); remember(e,cmd,ch); }
+    } else if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
+        let mode = e.mode;
+        insert_mode(e,cmd == "append_char_interactive");
+        if ch == '\n' { let _ = insert_command(e,"insert_newline"); }
+        else if ch == '\t' { let _ = insert_command(e,"insert_tab"); }
+        else { for _ in count(e) { insert_char(e,ch); } }
+        normal_mode(e);
+        e.mode = mode;
+    }
+    return false;
+}
+
+fn execute(e: Editor&, cmd: const u8[:]) {
+    if cmd.len == 0 || cmd == "no_op" { return; }
+    if cmd[0] == ':' { typed(e,cmd[1..]); return; }
+    if cmd[0] == '@' { queue_macro(e,-2,cmd[1..],count(e)); return; }
+    if needs_char(cmd) {
+        e.pending.clear();
+        e.pending.append(cmd);
+        e.pending_ch = -1;
+        return;
+    }
+    if cmd == "goto_word" || cmd == "extend_to_word" { word_jump(e,cmd == "extend_to_word"); return; }
+    if cmd == "record_macro" { record_macro(e); return; }
+    if cmd == "replay_macro" { replay_macro(e); return; }
+    if cmd == "repeat_last_motion" { repeat_motion(e); return; }
+    if cmd == "increment" || cmd == "decrement" { increment(e,if cmd == "increment" { 1 } else { -1 }); return; }
+    if cmd == "suspend" { e.suspended = true; return; }
+    if picker_command(e,cmd) || start_prompt(e,cmd) { return; }
+    if syntax_command(e,cmd) {
+        if cmd != "match_brackets" && cmd != "smart_tab" { remember(e,cmd,-1); }
+        return;
+    }
+    if insert_command(e,cmd) || motion(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
+       edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) { return; }
+    if keys::static_id(cmd) >= 0 { request(e,cmd,""); }
+    else { fail(e,"Unknown command"); }
+}

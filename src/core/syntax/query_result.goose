@@ -1,0 +1,70 @@
+// Tree-sitter syntax and query results use UTF-8 byte offsets, like the rest
+// of the editor. Returned slices are valid until the next parser operation.
+namespace ts;
+import std;
+import core.syntax.transport;
+import core.syntax.predicates;
+
+struct Node {
+    start: i64,
+    end: i64,
+    parent: i64,
+    named: bool,
+    kind: u8[..96] = "",
+    field: u8[..64] = "",
+}
+
+struct Capture {
+    start: i64,
+    end: i64,
+    name: u8[..96] = "",
+    group: i64,
+    pattern: i64 = 0,
+    property: u8[..96] = "",
+    combined: bool = false,
+    include_children: bool = false,
+    negative_local: bool = false,
+    include_unnamed: bool = false,
+    child_first: i64 = 0,
+    child_end: i64 = 0,
+}
+
+fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
+                  group: i64, id: i64, pattern: const Pattern&,
+                  child_first: i64 = 0, child_end: i64 = 0) {
+    if name.len == 0 || name.len > 96 { return; }
+    var value = Capture { start: start, end: end, group: group, pattern: id,
+        combined: pattern.combined, include_children: pattern.include_children,
+        negative_local: pattern.negative_local, include_unnamed: pattern.include_unnamed,
+        child_first: child_first, child_end: child_end, .. };
+    value.name.append(name);
+    if pattern.property.len <= value.property.cap { value.property.append(pattern.property); }
+    out.push(value);
+}
+
+fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
+         out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1) -> bool {
+    if !request_ranges(language,text,kind,first,past,revision,ranges,base) { return false; }
+    var names: const u8[:][>..] = [];
+    var patterns: Pattern[>..] = [];
+    var raw: RawCapture[>..] = [];
+    var groups: Group[>..] = [];
+    if !matches(text,names,patterns,raw,groups,kind == "injections",base,newline-base) { return false; }
+    for group,i in groups {
+        if !group.keep { continue; }
+        let pattern .= patterns[group.pattern];
+        for j in group.first..group.past {
+            let c = raw[j];
+            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,c.child_first,c.child_end);
+        }
+        if group.range_start >= 0 && group.range_end >= group.range_start {
+            append_capture(out,pattern.range,base+group.range_start,base+group.range_end,i,group.pattern,pattern);
+        }
+    }
+    true
+}
+
+fn query(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
+         out: Capture[>..]&, revision: i64 = -1) -> bool {
+    return query_ranges(language,text,kind,first,past,out,revision,no_ranges,0);
+}

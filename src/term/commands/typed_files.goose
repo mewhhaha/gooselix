@@ -1,0 +1,151 @@
+// helix-term/src/commands/typed.rs -- file, window and directory commands.
+namespace editor;
+import os;
+import core.chars;
+import core.history;
+import core.position;
+import core.selection;
+import core.transaction;
+import platform.linux;
+import stdx.path;
+import view.document;
+import view.editor;
+import view.files;
+import view.register;
+import term.args;
+import term.commands.windows;
+
+let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
+
+fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
+    var name: u8[>..] = [];
+    var last = -1;
+    if cmd == "pop-directory" {
+        if e.dirs.len == 0 { fail(e,"Directory stack is empty"); return; }
+        last = path::last_separator(e.dirs,0);
+        name.append(e.dirs[last+1..]);
+    } else if !path::canonicalize(dest,name) { fail(e,"Invalid directory"); return; }
+    if unix::hx_chdir(name) != 0 { fail(e,"Could not change directory"); return; }
+    if cmd == "push-directory" {
+        if e.dirs.len > 0 { e.dirs.push(0); }
+        e.dirs.append(e.cwd);
+    }
+    if cmd == "pop-directory" { e.dirs.pop_n(e.dirs.len-max(0,last)); }
+    e.config_changed = true;
+    e.cwd.clear();
+    let _ = unix::cwd(e.cwd);
+    e.root.clear();
+    path::workspace(e.cwd,e.root);
+    message(e,e.cwd);
+}
+
+fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
+    var full: u8[>..] = [];
+    if path::canonicalize(name,full) {
+        let id = document_id(e,full);
+        if id >= 0 { return id; }
+    }
+    var candidate = -1;
+    for doc,i in e.docs {
+        if doc.active && path::basename(doc.path) == name {
+            if candidate >= 0 { return -1; }
+            candidate = i;
+        }
+    }
+    return candidate;
+}
+
+fn read_into_selection(e: Editor&, file: const u8[:]) {
+    var name: u8[>..] = [];
+    if !path::canonicalize(file,name) { fail(e,"Invalid path"); return; }
+    var text: u8[>..] = [];
+    var enc: u8[>..] = [];
+    var bom = false;
+    let doc = e.docs[e.doc];
+    if !read_document(e,name,path::metadata(name),doc.encoding,text,enc,bom) { return; }
+    var t = hx::Transaction {};
+    for r in e.ranges {
+        let p = r.head;
+        hx::change(t,p,p,text);
+    }
+    let _ = apply(e,t);
+}
+
+fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_on_save: bool, skip_visible: bool) -> bool {
+    let force = ends_with(name,"!");
+    let cmd = if force { name[..name.len-1] } else { name };
+    let arg = reg::get(args,0);
+    if cmd == "quit" || cmd == "quit-all" || cmd == "cquit" {
+        var code = 1;
+        if cmd == "cquit" && arg.len > 0 {
+            let n,ok = parse_int(arg);
+            if !ok || n < 0 || n > 255 { fail(e,"Invalid exit code"); return true; }
+            code = n;
+        }
+        close(e,cmd != "quit",force);
+        if e.quit && cmd == "cquit" { e.exit_code = code as i32; }
+    } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
+              cmd == "exit" || cmd == "update" {
+        let needed = (cmd != "exit" && cmd != "update") || dirty(e) || arg.len > 0;
+        if needed && !save(e,arg,force,format_on_save) { return true; }
+        if cmd == "write-quit" || cmd == "exit" { close(e,false,force); }
+        if cmd == "write-buffer-close" { let _ = close_buffer(e,e.doc,force); }
+    } else if cmd == "write-all" || cmd == "write-quit-all" {
+        if save_all(e,force,format_on_save) && cmd == "write-quit-all" { close(e,true,force); }
+    } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {
+        let split = if cmd == "new" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
+        switch(e,new_buffer(e,"",""),split);
+    } else if cmd == "open" || cmd == "vsplit" || cmd == "hsplit" {
+        let split = if cmd == "open" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
+        if args.items.len == 0 { switch(e,e.doc,split); }
+        for _,i in args.items {
+            let file,pos = cli::parse_file(reg::get(args,i));
+            if !open_path(e,file,pos,split) { break; }
+        }
+    } else if cmd == "buffer-next" || cmd == "buffer-previous" {
+        cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });
+    } else if cmd == "buffer-close" {
+        if args.items.len == 0 { let _ = close_buffer(e,e.doc,force); }
+        for _,i in args.items {
+            let id = find_buffer(e,reg::get(args,i));
+            if !close_buffer(e,id,force) { break; }
+        }
+    } else if cmd == "buffer-close-others" || cmd == "buffer-close-all" {
+        let current = e.doc;
+        let size = e.docs.len;
+        for i in size {
+            if !e.docs[i].active || (cmd == "buffer-close-others" && i == current) { continue; }
+            if skip_visible {
+                var shown = false;
+                for node in e.tree.nodes { if node.view && node.doc == i { shown = true; break; } }
+                if shown { continue; }
+            }
+            let _ = close_buffer(e,i,force);
+        }
+    } else if cmd == "tutor" { switch(e,new_buffer(e,"",TUTOR)); }
+    else if cmd == "move" { let _ = move_file(e,arg,force); }
+    else if cmd == "read" { read_into_selection(e,arg); }
+    else if cmd == "reload" { let _ = reload(e); }
+    else if cmd == "reload-all" {
+        let current = e.doc;
+        for i in e.docs.len {
+            if !e.docs[i].active || e.docs[i].path.len == 0 { continue; }
+            if e.doc != i { switch(e,i); }
+            if !reload(e) { break; }
+        }
+        if e.doc != current { switch(e,current); }
+    } else if cmd == "encoding" { set_encoding(e,arg); }
+    else if cmd == "show-directory" { message(e,e.cwd); }
+    else if cmd == "show-directory-stack" {
+        message(e,e.cwd);
+        for dir in split(e.dirs,0) { if dir.len > 0 { format(e.status," ",dir); } }
+    } else if cmd == "change-current-directory" || cmd == "push-directory" || cmd == "pop-directory" {
+        change_directory(e,cmd,arg);
+    } else if cmd == "config-open" || cmd == "log-open" || cmd == "config-open-workspace" {
+        var file: u8[>..] = [];
+        if cmd == "config-open-workspace" { path::join(e.root,".helix/config.toml",file); }
+        else { file.append(if cmd == "config-open" { e.config.config_file[..] } else { e.config.log_file[..] }); }
+        let _ = open_path(e,file,hx::Position {});
+    } else { return false; }
+    return true;
+}

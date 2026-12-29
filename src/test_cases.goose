@@ -1,0 +1,66 @@
+// Run upstream Helix integration fixtures through the real key dispatcher.
+// The input contains only user operations and the initial document state.
+// Expected text, selection direction and status are checked by tests/helix.py.
+import os;
+import json;
+import core.history;
+import core.selection;
+import core.syntax.transport;
+import view.document;
+import view.editor;
+import view.register;
+import term.input;
+import term.keymap;
+import term.settings;
+import term.state;
+import lsp.jsonrpc;
+
+fn fixture(s: const u8[:]) {
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let root,err = json::parse(s,nodes,strings);
+    assert(err.len == 0);
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var cfg = editor::Config {};
+    cfg.lsp = false;
+    cfg.auto_pairs = rpc::boolean(root,"pairs",true);
+    var pair .= rpc::first(json::member(root,"pairs"));
+    if pair { cfg.pairs.clear(); }
+    while pair {
+        cfg.pairs.append(pair.key);
+        cfg.pairs.append(rpc::text(pair));
+        pair .= pair.next;
+    }
+    var binding .= rpc::first(json::member(root,"bindings"));
+    while binding {
+        assert(keys::bind(cfg,"insert","",binding.key,rpc::text(binding)));
+        binding .= binding.next;
+    }
+    var e = editor::Editor { config:cfg, history:history, registers:registers, headless:true, .. };
+    editor::init(e);
+    defer { editor::release(e); }
+    // Upstream AppBuilder opens the file before injecting the annotated text.
+    let id = editor::new_buffer(e,rpc::string(root,"file"),"");
+    editor::switch(e,id);
+    e.text.append(rpc::string(root,"input"));
+    var r .= rpc::first(json::member(root,"ranges"));
+    if r { e.ranges.clear(); }
+    while r {
+        e.ranges.push(hx::range(rpc::number(rpc::nth(r,0)),rpc::number(rpc::nth(r,1))));
+        r .= r.next;
+    }
+    e.primary = rpc::integer(root,"primary",0);
+    editor::normalize(e);
+    let _ = editor::feed(e,rpc::string(root,"keys"));
+    var out: u8[>..] = [];
+    editor::snapshot_json(e,out);
+    write_stdout(out);
+}
+
+fn main() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') { if line.len > 0 { fixture(line); } }
+    ts::shutdown();
+}
