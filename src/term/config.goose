@@ -2,6 +2,7 @@
 // the same option handlers at startup and for :set, :toggle and :get.
 namespace config;
 import os;
+import json;
 import core.chars;
 import term.settings;
 import term.keymap;
@@ -35,6 +36,34 @@ fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bo
         target = tui::cursor_kind(value);
     }
     return true;
+}
+
+fn text_field(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { out.append(target); }
+    else if op == "set" && !contains(value,0) { target.clear(); target.append(value); }
+    else { return false; }
+    true
+}
+
+fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" {
+        out.push('[');
+        if target.len > 0 {
+            var first = true;
+            for arg in split(target,0) {
+                if !first { out.append(", "); }
+                first = false;
+                json::format_string(out,arg);
+            }
+        }
+        out.push(']');
+        return true;
+    }
+    var args: u8[>..] = [];
+    if op != "set" || !toml::array(value,args,0) { return false; }
+    target.clear();
+    target.append(args);
+    true
 }
 
 fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
@@ -91,6 +120,10 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
         return true;
     }
     if name == "workspace-trust.prompt" { return boolean(c.trust_prompt,op,value,out); }
+    if name == "terminal.command" { return text_field(c.terminal_command,op,value,out); }
+    if name == "terminal.args" { return arguments(c.terminal_args,op,value,out); }
+    if name == "lsp.auto-signature-help" { return boolean(c.auto_signature_help,op,value,out); }
+    if name == "lsp.display-signature-help-docs" { return boolean(c.display_signature_docs,op,value,out); }
     if name == "lsp.display-inlay-hints" { return boolean(c.display_hints,op,value,out); }
     if name == "rainbow-brackets" { return boolean(v.rainbow_brackets,op,value,out); }
     if name == "lsp.enable" { return boolean(c.lsp,op,value,out); }
@@ -129,11 +162,9 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
         else { return false; }
         return true;
     }
-    if name == "whitespace.render" {
-        if op == "get" { out.append(if v.whitespace { "all" } else { "none" }); }
-        else if op == "toggle" { v.whitespace = !v.whitespace; }
-        else { v.whitespace = value == "all"; }
-        return true;
+    if name == "gutters" || name == "gutters.layout" || name == "rulers" || starts_with(name,"whitespace.") ||
+       starts_with(name,"indent-guides.") || starts_with(name,"soft-wrap.") {
+        return tui::display_option(v,name,op,value,out);
     }
     if name == "default-line-ending" {
         if op == "get" { out.append(if c.default_crlf { "crlf" } else { "lf" }); }
@@ -205,11 +236,64 @@ fn load_pairs(c: editor::Config&, name: const u8[:], raw: const u8[:]) -> bool {
     return true;
 }
 
+// A TOML inline table and an ordinary section have identical semantics.
+// Iterate a pending list so arbitrarily nested groups need no recursion.
+struct PendingOption { key: u8[..512] = "", raw: const u8[:] }
+
+fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> bool {
+    if name.len > 512 { return false; }
+    var first = PendingOption { raw:input, .. };
+    first.key.append(name);
+    var pending: PendingOption[>..] = [];
+    pending.push(first);
+    var value: u8[>..] = [];
+    var ignored: u8[>..] = [];
+    var i = 0;
+    while i < pending.len {
+        let current = pending[i];
+        i += 1;
+        let key = current.key[..];
+        let raw = current.raw;
+        if raw.len == 0 { return false; }
+        if raw[0] == '{' && key != "auto-pairs" && key != "whitespace.render" {
+            for item in toml::elements(raw) {
+                let at = toml::key_end(item,0,'=');
+                if at < 0 { return false; }
+                var next = PendingOption { key:current.key,raw:trim(item[at+1..]) };
+                if !toml::dotted(item[..at],next.key) { return false; }
+                pending.push(next);
+            }
+            continue;
+        }
+        if key == "workspace-trust.trusted" {
+            c.trusted.clear();
+            if !toml::array(raw,c.trusted,0) { return false; }
+        } else if key == "shell" {
+            var shell: u8[>..] = [];
+            if !toml::array(raw,shell,0) { return false; }
+            let program,rest,_ = split_once(shell,0);
+            c.shell.clear();
+            c.shell.append(program);
+            c.shell_args.clear();
+            c.shell_args.append(rest);
+        } else if key == "auto-pairs" && raw[0] == '{' {
+            for item in toml::elements(raw) {
+                let at = toml::key_end(item,0,'=');
+                var left: u8[>..] = [];
+                if at < 0 || !toml::decode(item[..at],left) || !load_pairs(c,left,item[at+1..]) { return false; }
+            }
+        } else {
+            value.clear();
+            if !toml::decode(raw,value) { return false; }
+            let _ = option(c,key,"set",value,ignored);
+        }
+    }
+    true
+}
+
 fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
     var r = toml::Reader {};
-    var value: u8[>..] = [];
     var name: u8[>..] = [];
-    var ignored: u8[>..] = [];
     while toml::next(text,r) {
         if r.header { continue; }
         let raw = text[r.start..r.end];
@@ -241,34 +325,12 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
         name.clear();
         if r.section.len > 0 { format(name,r.section,"."); }
         name.append(r.key);
-        if !starts_with(name,"editor.") { continue; }
-        let key = name[7..];
-        if key == "workspace-trust.trusted" {
-            c.trusted.clear();
-            if !toml::array(raw,c.trusted,0) { return false; }
-        } else if key == "shell" {
-            var shell: u8[>..] = [];
-            if !toml::array(raw,shell,0) { return false; }
-            let program,rest,_ = split_once(shell,0);
-            c.shell.clear();
-            c.shell.append(program);
-            c.shell_args.clear();
-            c.shell_args.append(rest);
-        } else if key == "rulers" {
-            for item in toml::elements(raw) { let _ = integer(c.view.ruler,"set",item,ignored,0,65535); break; }
-        } else if key == "gutters" || key == "gutters.layout" {
-            c.view.line_numbers = find(raw,"line-numbers") >= 0;
-        } else if key == "auto-pairs" && raw[0] == '{' {
-            for item in toml::elements(raw) {
-                let at = toml::key_end(item,0,'=');
-                var left: u8[>..] = [];
-                if at < 0 || !toml::decode(item[..at],left) || !load_pairs(c,left,item[at+1..]) { return false; }
-            }
-        } else {
-            value.clear();
-            if !toml::decode(raw,value) { return false; }
-            let _ = option(c,key,"set",value,ignored);
+        if name == "editor" && raw[0] == '{' {
+            if !load_option(c,"",raw) { err.append("Invalid editor settings"); return false; }
+            continue;
         }
+        if !starts_with(name,"editor.") { continue; }
+        if !load_option(c,name[7..],raw) { format(err,"Invalid value for ",name); return false; }
     }
     if r.error { format(err,"Malformed TOML near byte ",r.pos); return false; }
     return true;
@@ -348,6 +410,10 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.trust_prompt = src.trust_prompt;
     c.trusted.clear(); c.trusted.append(src.trusted);
     c.display_hints = src.display_hints;
+    c.auto_signature_help = src.auto_signature_help;
+    c.display_signature_docs = src.display_signature_docs;
+    c.terminal_command.clear(); c.terminal_command.append(src.terminal_command);
+    c.terminal_args.clear(); c.terminal_args.append(src.terminal_args);
     c.lsp = src.lsp;
     c.auto_completion = src.auto_completion;
     c.path_completion = src.path_completion;

@@ -49,16 +49,17 @@ fn main() {
     measure("scroll ",12,lines,false,true,data,revision,view,f);
     measure("edit   ",5,lines,true,false,data,revision,view,f);
     ts::shutdown();
-    giant_line();
+    giant_line(false);
+    giant_line(true);
 }
 
-fn giant_line() {
+fn giant_line(wrapped: bool) {
     var data: u8[>..] = [];
     for _ in 30000 { data.append("alpha+beta+2+"); }
     var view = tui::Viewport {};
     var f = tui::Frame {};
     var out: u8[>..] = [];
-    let opts = tui::Options { language: "goose", revision: 1024, .. };
+    let opts = tui::Options { soft_wrap: wrapped, language: "goose", revision: 1024, .. };
     hx::index_lines(data,opts.revision);
     for label,i in ["first ","repeat","left  ","right "] {
         let start = clock_ns();
@@ -71,6 +72,6 @@ fn giant_line() {
             out.clear();
             tui::end_frame(f,out);
         }
-        print("one long line ",label," ",(clock_ns()-start)/1000/frames," us/frame");
+        print(if wrapped { "wrapped line " } else { "one long line " },label," ",(clock_ns()-start)/1000/frames," us/frame");
     }
 }

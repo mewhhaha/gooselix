@@ -7,6 +7,7 @@ import lsp_types.completion;
 import view.encoding;
 
 fn read_target(file: const u8[:], out: u8[>..]&) -> bool {
+    if cached_text(file, out) { return true; }
     let metadata = path::metadata(file);
     if !path::regular(metadata) || metadata.size > 32 * 1024 * 1024 { return false; }
     var data: u8[>..] = [];
@@ -51,7 +52,12 @@ fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::No
         apply_edits(current_document(c), edits);
         return true;
     }
-    if version >= 0 { return false; }
+    if version >= 0 {
+        let index = document_index(path);
+        if index < 0 || documents[index].version != version || !associated(documents[index], c.client.id) {
+            return false;
+        }
+    }
     return external_edits(path, c.client.encoding, edits);
 }
 

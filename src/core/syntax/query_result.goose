@@ -43,8 +43,9 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
 }
 
 fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
-         out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1) -> bool {
-    if !request_ranges(language,text,kind,first,past,revision,ranges,base) { return false; }
+         out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1,
+         layer_id: i64 = -1) -> bool {
+    if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id) { return false; }
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];

@@ -14,6 +14,60 @@ root struct Deferred {
 
 var deferred = Deferred {};
 
+// helix-term/src/handlers/signature_help.rs. A trigger starts a 120ms
+// debounce. Further typing retriggers only the active signature session.
+struct Signature {
+    version: i64 = -1, cursor: i64 = -1, provider: i64 = 0, active: bool = false,
+    timer: event::Debounce = event::Debounce {},
+}
+var signature = Signature {};
+var signature_docs = true;
+
+fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
+    for ch in split(c.client.signature_triggers, '\x00') {
+        if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
+    }
+    ""
+}
+
+fn cancel_signature() {
+    if signature.provider == 0 { return; }
+    for c in connections {
+        if c.client.id != signature.provider { continue; }
+        for r in c.wire.pending {
+            if r.method == req::SignatureHelpRequest && r.context == 1 {
+                let _ = rpc::cancel(c.wire, r.id);
+                break;
+            }
+        }
+    }
+    signature = Signature {};
+}
+
+fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true) {
+    signature_docs = show_docs;
+    if !enabled || cursor <= 0 || cursor > buffer.text.len { cancel_signature(); return; }
+    for c in connections {
+        if !c.client.focused || !c.client.initialized || c.client.signature_triggers.len == 0 ||
+           !lsp::has_feature(c.client, "signature-help") { continue; }
+        if signature.provider != c.client.id { cancel_signature(); }
+        if signature.version != buffer.version || signature.cursor != cursor {
+            if !signature.active && signature.timer.deadline < 0 && signature_trigger(c, cursor).len == 0 { return; }
+            signature.provider = c.client.id;
+            signature.version = buffer.version;
+            signature.cursor = cursor;
+            event::schedule(signature.timer, rpc::now(), 120);
+        }
+        if event::due(signature.timer, rpc::now()) {
+            if !send_request(c, req::SignatureHelpRequest, "", cursor, cursor, cursor, true) {
+                cancel_signature();
+            }
+        }
+        return;
+    }
+    cancel_signature();
+}
+
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(c.client.triggers, '\x00') {
         if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
@@ -25,7 +79,7 @@ fn completion_trigger(cursor: i64, min_length: i64) -> bool {
     if cursor <= 0 || cursor > buffer.text.len { return false; }
     var provider = word_completion;
     for c in connections {
-        if !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
+        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
         if !provider && lsp::supports(c.client, req::Completion) { provider = true; }
     }
@@ -104,6 +158,17 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
                 json::format_string(p, trigger);
                 p.push('}');
             } else { p.append(",\"context\":{\"triggerKind\":1}"); }
+        }
+        if method == req::SignatureHelpRequest {
+            let trigger = signature_trigger(c, cursor);
+            p.append(",\"context\":{\"triggerKind\":");
+            if auto && trigger.len > 0 {
+                p.append("2,\"triggerCharacter\":");
+                json::format_string(p, trigger);
+            } else { p.push(if auto { '3' } else { '1' }); }
+            p.append(",\"isRetrigger\":");
+            json::format_bool(p, auto && signature.active);
+            p.push('}');
         }
         if method == req::Rename {
             p.append(",\"newName\":");
@@ -231,7 +296,7 @@ fn workspace_commands(arg: const u8[:]) {
     var provider = -1;
     var duplicates = false;
     for c, i in connections {
-        if !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
+        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
         var parsed: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
@@ -316,7 +381,7 @@ fn refresh(c: Connection) {
 }
 
 fn initializing() -> bool {
-    for c in connections { if c.wire.handle > 0 && !c.client.initialized { return true; } }
+    for c in connections { if c.client.focused && c.wire.handle > 0 && !c.client.initialized { return true; } }
     false
 }
 
@@ -325,26 +390,26 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         if unknown_servers(arg, name == "lsp-restart") { return true; }
         deferred.version = -1;
         for c in connections {
-            if c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
+            if !c.client.focused || c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
             remove_diagnostics(c.client.id);
             clear_links(c.client.id);
             lsp::remove_hints(hints, c.client.id);
-            lsp::shutdown(c.client, c.wire);
-            c.files.watchers.clear();
-            c.files.bytes.clear();
+            close_connection(c);
         }
         if name == "lsp-restart" {
-            if arg.len == 0 { stop_servers(); }
             start_servers(arg);
             status("Language servers restarted");
         } else {
-            if arg.len == 0 { stop_servers(); }
             status("Language servers stopped");
         }
         return true;
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
         syntax_picker(name == "syntax_workspace_symbol_picker");
+        return true;
+    }
+    if name == "format_selections" && buffer.ranges.len > 1 {
+        status("format_selections only supports a single selection for now", event::Severity.Error);
         return true;
     }
     let method = method_for(name);

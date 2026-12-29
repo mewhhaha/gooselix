@@ -48,6 +48,7 @@ fn main() {
     comment_tests();
     pair_tests();
     assert(hx::textobject_pair("(hello)", hx::point(2), 40, false, 1) == hx::range(1,6));
+    assert(hx::textobject_pair("a[{2]}\na_", hx::range(0,1), -1, true, 1) == hx::range(0,1));
     assert(hx::find_char("abc",hx::point(0),99,1,true,false) == hx::range(0,3));
     assert(hx::move_word("abc def", hx::point(0), 1, true, false, 0, false) == hx::range(0,4));
     assert(hx::move_paragraph("abc\n\ndef", hx::point(0), 1, false) == hx::range(0,5));
@@ -69,9 +70,17 @@ fn main() {
 
 fn check_breaks(text: const u8[:], expected: const i64[:]) {
     var p = 0;
+    var state = hx::GraphemeBoundaryCursor {};
     for start in expected {
         assert(start == p);
         p = hx::next_grapheme(text, p);
+        assert(hx::next_grapheme(text,start,true) == p);
+        assert(hx::prev_grapheme(text,p,true) == start);
+        for i in start..p {
+            let a,b = hx::boundary_bounds(text,state,i);
+            assert(a == start && b == (if i == start { start } else { p }));
+            assert(hx::boundary_next(text,state,i) == p);
+        }
     }
     assert(p == text.len);
     for i in expected.len {
@@ -79,6 +88,39 @@ fn check_breaks(text: const u8[:], expected: const i64[:]) {
         assert(expected[expected.len - 1 - i] == p);
     }
     assert(p == 0);
+}
+
+// Dense cursors, sparse gaps and temporary endpoints beyond EOF from
+// helix-core/src/selection.rs. Compare independently aligned ranges.
+fn batched_alignment(text: const u8[:]) {
+    var expected: hx::Range[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    var index = 0;
+    var pos = 0;
+    while pos <= text.len {
+        let end = hx::next_char(text,pos);
+        let r = if index%2 == 0 { hx::range(pos,end) } else { hx::range(end,pos) };
+        ranges.push(r);
+        expected.push(hx::grapheme_aligned(text,hx::min_width_1(text,r)));
+        if end == text.len { break; }
+        pos = hx::next_char(text,hx::next_char(text,end));
+        index += 1;
+    }
+    var a = ranges.len/2;
+    var b = a;
+    hx::normalize(expected,a);
+    hx::ensure_invariants(text,ranges,b);
+    assert(a == b && ranges == expected);
+    let tail = hx::prev_char(text,text.len);
+    let start = hx::prev_grapheme(text,text.len);
+    for r in [hx::range(tail,text.len+1),hx::range(text.len+1,tail)] {
+        ranges.clear();
+        ranges.push(hx::point(0));
+        ranges.push(r);
+        b = 1;
+        hx::ensure_invariants(text,ranges,b);
+        assert(ranges[1] == hx::with_direction(hx::range(start,text.len),r.anchor <= r.head));
+    }
 }
 
 fn grapheme_conformance() {
@@ -98,6 +140,17 @@ fn grapheme_conformance() {
             push_utf8(text, value);
         }
     }
+    for sample in ["🇦","👩‍💻é\r\n","क्‍ष","؀á🇦🇧"] {
+        text.clear();
+        for _ in 513 { text.append(sample); }
+        batched_alignment(text);
+    }
+    text.clear();
+    text.resize(2000,'x');
+    text.append("é\r\n");
+    for _ in 257 { text.append("🇦"); }
+    text.append("👩‍💻");
+    batched_alignment(text);
     print(n, " Unicode 17 grapheme break vectors passed");
 }
 
@@ -160,7 +213,25 @@ fn check_comment(original: const u8[:], token: const u8[:], expected: const u8[:
     assert(s == expected);
 }
 
+fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[:],
+                         left: const u8[:], right: const u8[:], expected: const u8[:]) {
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    text.append(initial);
+    hx::comment_command(text,[hx::range(0,text.len)],cmd,line,left,right,"/*\n*/\n/**\n*/",t);
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text == expected);
+}
+
 fn comment_tests() {
+    check_comment_command("/* one */\n/** two */","toggle_comments","//","/*","*/","one\ntwo");
+    check_comment_command("/* one\n   two */","toggle_comments","//","/*","*/","one\n   two");
+    check_comment_command("one\n   two","toggle_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two","toggle_line_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two","toggle_block_comments","#","","","# one\n#    two");
+    check_comment_command("one\n   two","toggle_block_comments","//","/*","*/","/* one\n   two */");
+    check_comment_command("x","toggle_comments","","","","# x");
     check_comment("  1\n\n  2\n  3", "", "  # 1\n\n  # 2\n  # 3");
     check_comment("  # 1\n\n  # 2\n  # 3", "", "  1\n\n  2\n  3");
     check_comment("// a\n  // b", "//", "a\n  b");
@@ -272,9 +343,17 @@ fn pattern_tests() {
     check_match("aab","a++b","aab");
     check_match("aaabb","(?i)(.*?)+","");
     check_match("abc","[a~~]","a");
+    check_match("-012z","[--a-z]+","-");
+    check_match("b+-a","[a----b]","a");
+    check_match("_a","[]-a]","a");
+    check_match("α","(?x) \\b{ start } \\p{ Gr eek }","α");
+    check_match("aB","(?x) \\x{000 000 00 61} \\x4 2","aB");
+    check_match("aaa","(?x)a{ 1, } ?","a");
     var p = hxre::Program {};
     var m = hxre::Machine {};
     var err: u8[>..] = [];
+    assert(hxre::compile(p,"(a){0}(b)(c){0}",false,false,err));
+    assert(p.groups.len == 3);
     assert(hxre::compile(p,"((a?)*)",false,false,err));
     let empty = hxre::find_match(p,m,"b",0,1,true);
     hxre::capture_slots(m,empty.trail,p.groups.len);
@@ -283,7 +362,8 @@ fn pattern_tests() {
     let repeated = hxre::find_match(p,m,"abc",0,3,true);
     hxre::capture_slots(m,repeated.trail,p.groups.len);
     assert(repeated.end == 3 && m.slots[2] == 0 && m.slots[3] == 3);
-    for invalid in ["(?-u:.)","(?-u:[é])","(?-u:\\D)","(?-u:\\xFF)","\\p{^Greek}"] {
+    for invalid in ["(?-u:.)","(?-u:[é])","(?-u:\\D)","(?-u:\\xFF)","\\p{^Greek}",
+                    "(?<१>.)","[\\>]","\\😀"] {
         err.clear();
         assert(!hxre::compile(p,invalid,false,false,err) && err.len > 0);
     }
@@ -337,7 +417,7 @@ fn search_tests() {
     assert(result == "Foo-Foo, así-así, foo-foo, 42-42\r\n");
     assert(err.len == 0);
     assert(!hx::select_on_matches(text,ranges,primary,"[z-a]",true,err));
-    assert(err.len > 0 && ranges.len == 4);
+    assert(err == "error parsing pattern 0" && ranges.len == 4);
     let mixed = "a\nb\r\n";
     err.clear();
     ranges.clear();
@@ -427,6 +507,20 @@ fn reverse_tests() {
     }
     assert(end == 0);
     assert(hx::substitute(repeated,"(aa )+","$1",true,false,out,err) == 1 && out == "aa ");
+    var ranges: hx::Range[>..] = [hx::point(repeated.len)];
+    var primary = 0;
+    assert(hx::search(repeated,ranges,primary,"aa",-1,false,false,false,err,"\n",500));
+    assert(hx::search_reverse.size == hx::MAX_REVERSE_MATCHES);
+    assert(hx::search(repeated,ranges,primary,"aa",-1,false,false,false,err,"\n",500));
+    assert(hx::search_reverse.size == hx::MAX_REVERSE_MATCHES-1);
+    assert(!hx::search_wrapped && !hx::search_exhausted);
+    for &ch in repeated { ch = 'A'; }
+    assert(!hx::search(repeated,ranges,primary,"aa",-1,false,true,false,err,"\n",501));
+    assert(hx::search_exhausted);
+    ranges[0] = hx::point(0);
+    assert(hx::search(repeated,ranges,primary,"aa",-1,false,true,true,err,"\n",501));
+    assert(hx::search_wrapped && !hx::search_exhausted);
+    assert(ranges[0] == hx::range(repeated.len-2,repeated.len));
 }
 
 fn syntax_tests() {

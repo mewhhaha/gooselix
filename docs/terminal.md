@@ -23,6 +23,17 @@ and inlay hints. A final newline leaves an editable empty row. A view keeps
 its own vertical and horizontal scroll anchors. The shared frame caches up
 to four highlighted viewport ranges, keyed by document revision, language,
 range, and rainbow setting. Changing themes invalidates the cached styles.
+On minified files, the renderer highlights separate visible byte ranges
+instead of requesting a continuous span through the hidden columns. For
+long wrapped lines, it retains up to 4,096 complete-row checkpoints across
+16 line layouts. The cache skips lines containing transient inlays.
+
+LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
+wrapped messages below source lines. The cursor line shows warnings and
+errors inline by default. Other messages use the available space at line
+end. The renderer accounts for inline hints and color swatches when
+locating message anchors. Stacked messages reserve physical rows, including
+the clipped portion of a stack above the viewport.
 
 The terminal accepts UTF-8, traditional control and Alt keys, SS3 and CSI
 function keys, Kitty keyboard reports, SGR mouse events, focus events, and
@@ -62,9 +73,24 @@ theme = "default"
 
 [editor]
 rainbow-brackets = true
+gutters = ["diagnostics", "spacer", "line-numbers", "spacer", "diff"]
+rulers = [80, 100]
+end-of-line-diagnostics = "info"
+
+[editor.inline-diagnostics]
+cursor-line = "warning"
+other-lines = "error"
+
+[editor.whitespace.render]
+tab = "all"
+newline = "all"
+
+[editor.whitespace.characters]
+tabpad = "·"
 
 [editor.soft-wrap]
 enable = true
+wrap-indicator = "↪ "
 
 [editor.cursor-smear]
 enabled = true
@@ -132,6 +158,9 @@ an edit. A pool retains up to six active language processes.
   previews, theme loading, clipping, split movement, and grammar settings.
   `tests/tui_cursor.py` independently decodes the generated Kitty packets
   with Python's base64 and zlib implementations.
+- `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
+  standard TOML parser across every bundled theme and scope. This test
+  requires Python 3.11 or newer.
 - `make test-grammars` builds Rust, Python, JavaScript, and HTML parsers in
   `build/ts_check`. `make test-grammars-extended` adds TypeScript, TSX,
   Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, and Lua.
@@ -148,8 +177,9 @@ source and response payloads to 32 MiB and bounds nested injections to
 eight levels and 128 layers. Very large responses, incompatible grammars,
 and unsupported queries can fall back to lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
-parsing and directory reads run synchronously. Extremely long soft-wrapped
-lines still require layout work across the logical line. Popup Markdown
-implements common documentation formatting and color previews. It does
-not implement all CommonMark extensions. The renderer currently supports
-one ruler and all-or-none whitespace markers.
+parsing and directory reads run synchronously. The first jump deep into a
+long wrapped line must establish line breaks up to the target. Popup Markdown
+implements common documentation formatting, language-tagged code fences,
+and color previews. It covers a subset of CommonMark extensions. Diagnostic
+messages are laid out during drawing. Commands that move by screen rows
+currently count wrapped source rows and skip diagnostic-only rows.

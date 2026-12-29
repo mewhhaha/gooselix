@@ -292,7 +292,7 @@ fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[
         if layer.depth <= depth || !layer_contains(layer,spans,first) { continue; }
         let id = syntax::language_id(layer.language);
         if id < 0 { continue; }
-        let token = get_comment_token(text,start,syntax::LANGUAGES[id].comment_tokens);
+        let token = get_comment_token(text,start,syntax::language(id).comment_tokens);
         if token.len > 0 { depth = layer.depth; len = token.len; }
     }
     return text[first..first+len];

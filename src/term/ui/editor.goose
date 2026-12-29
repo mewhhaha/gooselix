@@ -36,10 +36,10 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         prepare_decorations(f);
         var rows: VisualLine[>..] = [];
         let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays);
+        draw_rulers(f,body,vp.left,opts);
         if first < rows.len {
-            let last = min(rows.len,first + body.height) - 1;
-            highlight_document(f,path,text,rows[first].line_start,min(text.len,rows[last].end),
-                               vp.cache,opts,true,rows[first].start);
+            let past = min(rows.len,first + body.height);
+            highlight_rows(f,path,text,rows[first..past],vp,opts);
         }
         let ctx = ViewContext {
             body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,

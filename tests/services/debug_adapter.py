@@ -28,7 +28,14 @@ def reply(request, **body):
 
 def server():
     launch = delayed = None
+    frame_scopes = 0
+    batch = []
     while message := read():
+        if message["type"] == "response":
+            assert message["command"] == "runInTerminal" and message["success"], message
+            assert message["body"]["processId"] > 0
+            event("initialized")
+            continue
         assert message["type"] == "request", message
         command, p = message["command"], message.get("arguments", {})
         with logs.open("a") as out:
@@ -36,6 +43,7 @@ def server():
         if command == "initialize":
             assert p["linesStartAt1"] and p["columnsStartAt1"]
             assert p["adapterID"] == "lldb-dap"
+            assert p["supportsRunInTerminalRequest"] == ("GOOSELIX_TEST_TERMINAL" in os.environ)
             reply(message, supportsTerminateRequest=True, supportsRestartRequest=True,
                   supportsConfigurationDoneRequest=True, supportsLogPoints=True,
                   supportsConditionalBreakpoints=True,
@@ -43,7 +51,12 @@ def server():
         elif command == "launch":
             assert p["program"] == source and p["cwd"] == str(root), p
             launch = message
-            event("initialized")
+            if "GOOSELIX_TEST_TERMINAL" in os.environ:
+                send(type="request", command="runInTerminal",
+                     arguments=dict(kind="external", cwd=str(root),
+                                    args=["test program", "$HOME", "literal *"]))
+            else:
+                event("initialized")
         elif command == "setBreakpoints":
             assert p["source"]["path"] == source
             if p["breakpoints"]:
@@ -69,9 +82,27 @@ def server():
             reply(message, threads=[{"name": "main", "id": 11}, {"name": "second", "id": 12}])
         elif command == "scopes":
             assert p["frameId"] == 101
-            reply(message, scopes=[{"name": "Locals", "variablesReference": 9, "expensive": False}])
+            frame_scopes += 1
+            if frame_scopes == 1:
+                reply(message, scopes=[{"name": "Locals", "variablesReference": 9, "expensive": False}])
+            else:
+                reply(message, scopes=[dict(name=f"group{i}", variablesReference=i, expensive=i == 25)
+                                       for i in range(20, 29)])
         elif command == "variables":
-            if p["variablesReference"] == 9:
+            if frame_scopes == 2:
+                ref = p["variablesReference"]
+                batch.append(message)
+                assert len(batch) <= 4 and ref in range(20, 29), batch
+                if len(batch) == 4 or ref == 28:
+                    for item in reversed(batch):
+                        i = item["arguments"]["variablesReference"]
+                        if i == 22:
+                            send(type="response", command="variables", request_seq=item["seq"],
+                                 success=False, message="scope unavailable")
+                        else:
+                            reply(item, variables=[dict(name="n", value=str(i), variablesReference=0)])
+                    batch.clear()
+            elif p["variablesReference"] == 9:
                 reply(message, variables=[{"name": "values", "type": "list", "value": "[42]", "variablesReference": 10}])
             else:
                 assert p["variablesReference"] == 10

@@ -9,12 +9,15 @@ import core.syntax.transport;
 import core.search.matcher;
 import core.search.compiler;
 
+var layer_serial: i64 = 0;
+
 struct Layer {
     language: u8[..64] = "",
     start: i64,
     end: i64,
     parent: i64 = -1,
     depth: i64 = 0,
+    id: i64 = -1,
     first: i64 = 0,
     past: i64 = 0,
 }
@@ -25,8 +28,10 @@ struct Candidate {
 }
 struct Alias { name: u8[..96] = "", language: i64 }
 var aliases: Alias[>..] = [];
+var alias_generation: i64 = -1;
 
 fn injection_language(name: const u8[:]) -> i64 {
+    if alias_generation != generation { aliases.clear(); alias_generation = generation; }
     if name.len == 0 || name.len > 96 { return -1; }
     let id = syntax::language_id(name);
     if id >= 0 { return id; }
@@ -36,7 +41,8 @@ fn injection_language(name: const u8[:]) -> i64 {
     var err: u8[>..] = [];
     var best = -1;
     var longest = 0;
-    for lang,i in syntax::LANGUAGES {
+    for i in syntax::language_count() {
+        let lang = syntax::language(i);
         if lang.injection_regex.len == 0 { continue; }
         err.clear();
         if !hxre::compile(regex,lang.injection_regex,false,false,err) { continue; }
@@ -68,7 +74,7 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
     if b < a { return false; }
     return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
                         out,if layer.parent < 0 { revision } else { -1 },
-                        layer_ranges(layer,spans),layer.start,newline);
+                        layer_ranges(layer,spans),layer.start,newline,layer.id);
 }
 
 fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&) {
@@ -182,7 +188,11 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             }
             ancestor = outer.parent;
         }
-        if !cycle { layers.push(layer); } else { spans.pop_n(spans.len-layer.first); }
+        if !cycle {
+            layer_serial += 1;
+            layer.id = layer_serial;
+            layers.push(layer);
+        } else { spans.pop_n(spans.len-layer.first); }
     }
 }
 

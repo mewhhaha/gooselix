@@ -20,6 +20,7 @@ struct Parser {
     handle: i64 = 0,
     used: i64 = 0,
     revision: i64 = -1,
+    layer_id: i64 = -1,
     loaded: i64 = 0,
     unavailable: i64 = 0,
 }
@@ -29,9 +30,13 @@ var helper: u8[>..] = [];
 var checked: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
+var generation: i64 = 0;
 
 fn shutdown() {
-    for p in parsers { proc::close(p.handle); }
+    generation += 1;
+    for p in parsers { if p.handle > 0 { proc::close(p.handle); } }
+    last_error.clear();
+    children.clear();
     parsers.clear();
     helper.clear();
     checked = false;
@@ -51,7 +56,7 @@ fn installed() -> bool {
 
 fn resolve_grammar(language: const u8[:]) -> const u8[:] {
     let id = syntax::language_id(language);
-    if id >= 0 && syntax::LANGUAGES[id].grammar.len > 0 { return syntax::LANGUAGES[id].grammar; }
+    if id >= 0 && syntax::language(id).grammar.len > 0 { return syntax::language(id).grammar; }
     language
 }
 
@@ -159,7 +164,7 @@ fn receive(handle: i64) -> bool {
 }
 
 fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
-           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64) -> bool {
+           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1) -> bool {
     last_error.clear();
     let id = slot(kind);
     if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
@@ -175,17 +180,22 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
             return false;
         }
     }
-    let reuse = revision >= 0 && p.revision == revision && ranges.len == 0;
+    // A single immutable injection layer can need highlights, locals,
+    // rainbows, and indentation. The included ranges belong to the same
+    // parsed tree throughout, even if the outer buffer has no revision.
+    let reuse = (revision >= 0 && p.revision == revision && ranges.len == 0) ||
+                (layer_id >= 0 && p.layer_id == layer_id);
     var header: u8[>..] = [];
     put_u32(header,id);
     put_u32(header,first);
     put_u32(header,past);
     put_u32(header,if reuse { 4294967295 } else { text.len });
     put_u32(header,query.len);
-    put_u32(header,ranges.len);
+    put_u32(header,if reuse { 0 } else { ranges.len });
     var encoded: u8[>..] = [];
     var last = base;
     for span in ranges {
+        if reuse { break; }
         if span.start < last || span.end < span.start || span.end > base + text.len { return false; }
         put_u32(encoded,span.start - base);
         put_u32(encoded,span.end - base);
@@ -209,9 +219,11 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
             format(last_error,language,"/",kind,".scm error ",code," at byte ",offset);
         } else { format(last_error,"Tree-sitter status ",status); }
         p.revision = -1;
+        p.layer_id = -1;
         return false;
     }
     p.loaded |= flag;
+    p.layer_id = layer_id;
     p.revision = if ranges.len == 0 { revision } else { -1 };
     true
 }

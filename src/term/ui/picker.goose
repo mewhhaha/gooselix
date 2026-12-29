@@ -87,7 +87,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let language = syntax::detect(path,text);
     if language >= 0 {
         opts.language.append(syntax::language_name(language));
-        opts.tab_width = max(1,syntax::LANGUAGES[language].tab_width);
+        opts.tab_width = max(1,syntax::language(language).tab_width);
     }
     opts.revision = preview_revision(f,text);
     let native = opts.revision >= 0;

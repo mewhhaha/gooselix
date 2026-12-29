@@ -44,21 +44,21 @@ fn pictograph_before(text: const u8[:], zwj: i64) -> bool {
     return false;
 }
 
-// GB12/GB13. Only an odd-length run of preceding regional indicators
-// prevents a break, even if a query starts in the middle of a flag.
-fn odd_ri_before(text: const u8[:], pos: i64) -> bool {
-    var p = pos;
-    var odd = false;
-    while p > 0 {
-        p = prev_char(text, p);
-        let ch = char_at(text, p);
-        if ch < 0x1F1E6 || ch > 0x1F1FF { break; }
-        odd = !odd;
-    }
-    return odd;
+fn regional_indicator(text: const u8[:], pos: i64) -> bool {
+    // U+1F1E6 through U+1F1FF share the first three UTF-8 bytes.
+    return pos >= 0 && pos+4 <= text.len && text[pos] == 0xF0 && text[pos+1] == 0x9F &&
+           text[pos+2] == 0x87 && text[pos+3] >= 0xA6 && text[pos+3] <= 0xBF;
 }
 
-fn is_grapheme_boundary(text: const u8[:], pos: i64) -> bool {
+// GB12/GB13. A known boundary in an RI run is preceded by an even
+// number of RIs. A random position must scan back to the start.
+fn odd_ri_before(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
+    var p = pos;
+    while p >= origin+4 && regional_indicator(text,p-4) { p -= 4; }
+    return ((pos-p) & 4) != 0;
+}
+
+fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
     if pos <= 0 || pos >= text.len { return pos == 0 || pos == text.len; }
     if text[pos] < 128 && text[pos - 1] < 128 {
         return text[pos - 1] != '\r' || text[pos] != '\n';
@@ -85,12 +85,12 @@ fn is_grapheme_boundary(text: const u8[:], pos: i64) -> bool {
     if ((after >> 4) & 3) == ucd::INCB_CONSONANT && indic_conjunct_before(text, pos) { return false; }
     if a == ucd::GCB_ZWJ && (after & 64) != 0 && pictograph_before(text, left) { return false; }
     if a == ucd::GCB_REGIONAL_INDICATOR && b == ucd::GCB_REGIONAL_INDICATOR {
-        return !odd_ri_before(text, pos);
+        return !odd_ri_before(text, pos, origin);
     }
     return true;
 }
 
-fn next_grapheme(text: const u8[:], pos: i64) -> i64 {
+fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
     if pos < 0 { return 0; }
     if pos >= text.len { return text.len; }
     if text[pos] < 128 {
@@ -101,11 +101,12 @@ fn next_grapheme(text: const u8[:], pos: i64) -> i64 {
         }
     }
     var p = next_char(text, floor_char(text, pos));
-    while p < text.len && !is_grapheme_boundary(text, p) { p = next_char(text, p); }
+    let origin = if aligned { pos } else { 0 };
+    while p < text.len && !is_grapheme_boundary(text,p,origin) { p = next_char(text, p); }
     return p;
 }
 
-fn prev_grapheme(text: const u8[:], pos: i64) -> i64 {
+fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
     if pos <= 0 { return 0; }
     if pos > text.len { return text.len; }
     if text[pos - 1] < 128 {
@@ -116,7 +117,9 @@ fn prev_grapheme(text: const u8[:], pos: i64) -> i64 {
         }
     }
     var p = prev_char(text, pos);
-    while p > 0 && !is_grapheme_boundary(text, p) { p = prev_char(text, p); }
+    let origin = if aligned && pos >= 8 && regional_indicator(text,pos) &&
+                    regional_indicator(text,pos-4) { pos-8 } else { 0 };
+    while p > 0 && !is_grapheme_boundary(text,p,origin) { p = prev_char(text, p); }
     return p;
 }
 
@@ -135,19 +138,51 @@ fn ceil_grapheme(text: const u8[:], pos: i64) -> i64 {
 fn offset_graphemes(text: const u8[:], pos: i64, delta: i64) -> i64 {
     var p = clamp(pos, 0, text.len);
     var n = delta;
-    while n > 0 && p < text.len { p = next_grapheme(text, p); n -= 1; }
-    while n < 0 && p > 0 { p = prev_grapheme(text, p); n += 1; }
+    while n > 0 && p < text.len { p = next_grapheme(text,p,n != delta); n -= 1; }
+    while n < 0 && p > 0 { p = prev_grapheme(text,p,n != delta); n += 1; }
     return p;
+}
+
+// Helix's batched GraphemeBoundaryCursor. Adjacent endpoints often lie
+// in the same cluster. Restart at sparse or out-of-order positions.
+struct GraphemeBoundaryCursor { previous: i64 = 0, current: i64 = 0 }
+
+fn boundary_bounds(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64, i64 {
+    let p = clamp(pos,0,text.len);
+    if p == 0 || p == text.len || (text[p] < 128 && text[p-1] < 128 &&
+       (text[p-1] != '\r' || text[p] != '\n')) {
+        state.current = p;
+        state.previous = p;
+    } else if p < state.previous || p > state.current + 256 {
+        state.current = floor_grapheme(text,p);
+        state.previous = state.current;
+    }
+    while state.current < p {
+        state.previous = state.current;
+        state.current = next_grapheme(text,state.previous,true);
+    }
+    if p == state.current || p == state.previous { return p,p; }
+    return state.previous,state.current;
+}
+
+fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
+    let _,end = boundary_bounds(text,state,pos);
+    if end > pos { return end; }
+    if state.current == pos && pos < text.len {
+        state.previous = pos;
+        state.current = next_grapheme(text,pos,true);
+    }
+    return state.current;
 }
 
 // Helix pins unicode-width 0.1.12. This version sums scalar widths and
 // honours emoji presentation sequences. A cluster with zero width still
 // occupies an editable cell. ASCII and line endings always occupy one.
-fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64) -> i64 {
+fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: i64 = -1) -> i64 {
     if pos < 0 || pos >= text.len { return 1; }
     if text[pos] == '\t' { return tab_width_at(col, tab_width); }
     if text[pos] < 128 { return 1; }
-    let end = next_grapheme(text, pos);
+    let end = if after > pos && after <= text.len { after } else { next_grapheme(text,pos) };
     var p = pos;
     var width = 0;
     while p < end {

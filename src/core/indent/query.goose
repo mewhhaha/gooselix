@@ -315,11 +315,12 @@ fn alignment_prefix(text: const u8[:], indent: Indentation) -> const u8[:] {
 fn whitespace_with_same_width(text: const u8[:], out: u8[>..]&) {
     var p = 0;
     while p < text.len {
+        let next = next_grapheme(text,p,true);
         if text[p] == '\t' { out.push('\t'); }
         else {
-            let width = grapheme_width(text,p,0,1);
+            let width = grapheme_width(text,p,0,1,next);
             for _ in width { out.push(' '); }
         }
-        p = next_grapheme(text,p);
+        p = next;
     }
 }

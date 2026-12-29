@@ -65,6 +65,7 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     format(line, "Debug adapter ", meta.method, ": ", message);
     svc::status(line, event::Severity.Error);
     if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null); }
+    else if meta.method == msg::Variables && meta.context >= 0 { receive_variables(null, meta.context); }
     else if meta.method == msg::Initialize || meta.method == msg::Launch || meta.method == msg::Attach ||
             meta.method == msg::Disconnect || meta.method == msg::Terminate {
         answer_parent(false, message);
@@ -108,14 +109,13 @@ fn dispatch(bytes: const u8[:]) {
         dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     } else if kind == "request" {
         if rpc::string(root, "command") == msg::StartDebugging { start_child(root); }
-        else {
-            // No runInTerminal support without an explicit user terminal.
-            let _ = reply(wire(), root, false, "Unsupported client request");
-        }
+        else if rpc::string(root, "command") == msg::RunInTerminal { run_terminal(wire(), root, session().cwd); }
+        else { let _ = reply(wire(), root, false, "Unsupported client request"); }
     }
 }
 
 fn poll() {
+    poll_terminals();
     for slot, i in adapters {
         if slot.state.stage == Stage.Offline { continue; }
         bind_adapter(i);

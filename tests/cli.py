@@ -160,6 +160,121 @@ class CLI(Sandbox):
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
+    def test_editor_options(self):
+        self.file("config/helix/config.toml", b'''
+[editor]
+rulers = [72, 80, 120]
+gutters = ["diagnostics", "line-numbers", "spacer"]
+soft-wrap = {enable = true, wrap-at-text-width = true, wrap-indicator = "->"}
+auto-save = {focus-lost = true, after-delay = {enable = true, timeout = 2500}}
+terminal = {command = "term", args = ["split", "two words"]}
+[editor.indent-guides]
+character = "|"
+skip-levels = 2
+[editor.whitespace]
+render = {default = "none", tab = "all"}
+[editor.lsp]
+auto-signature-help = false
+''')
+        for option, expected in {
+            "rulers": "[72, 80, 120]",
+            "gutters.layout": '["diagnostics", "line-numbers", "spacer"]',
+            "auto-save.after-delay.enable": "true",
+            "auto-save.after-delay.timeout": "2500",
+            "soft-wrap.wrap-indicator": "->",
+            "soft-wrap.wrap-at-text-width": "true",
+            "whitespace.render.tab": "all",
+            "whitespace.render.space": "none",
+            "indent-guides.character": "|",
+            "indent-guides.skip-levels": "2",
+            "terminal.command": "term",
+            "terminal.args": '["split", "two words"]',
+            "lsp.auto-signature-help": "false",
+        }.items():
+            with self.subTest(option=option):
+                self.assertEqual(self.snapshot(f":get {option}<ret>")["status"], expected)
+
+    def test_language_overrides(self):
+        self.file("config/helix/languages.toml", b'''
+[[language]]
+file-types = ["gx", {glob = "custom.{lx,go}"}, {glob = "templates/*.py"}]
+name = "custom"
+scope = "source.custom"
+shebangs = ["custom"]
+comment-tokens = ["##", "##!"]
+block-comment-tokens = [{start = "(*",end = "*)"}, {start = "{-",end = "-}"}]
+auto-format = true
+auto-pairs = { "(" = ")", "*" = "*" }
+indent = {tab-width = 3, unit = "   "}
+[language.formatter]
+command = "tr"
+args = ["a-z", "A-Z"]
+[[language]]
+name = "rust"
+comment-token = "--"
+''')
+        self.assertIn(b"custom\t", self.invoke("--health", "custom"))
+        self.file("src/templates/test.py")
+        for path in ["foo.gx", "custom.go", "custom.lx", "src/templates/test.py"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.snapshot("", path)["language"], "custom")
+        self.assertEqual(self.snapshot("", "file.go")["language"], "go")
+        self.assertEqual(self.snapshot(data=b"#!/usr/bin/env\t-S custom3.10\n")["language"], "custom")
+        self.assertEqual(self.snapshot("ix<esc><C-c>", "foo.gx")["text"], "## x")
+        self.assertEqual(self.snapshot("ix<esc>%<space>C", "foo.gx")["text"], "(* x *)")
+        self.assertEqual(self.snapshot("i{- x -}<esc>%<space>C", "foo.gx")["text"], "x")
+        self.assertEqual(self.snapshot("i(<esc>", "foo.gx")["text"], "()")
+        self.assertEqual(self.snapshot("i[<esc>", "foo.gx")["text"], "[")
+        self.assertEqual(self.snapshot("i<tab><esc>", "foo.gx")["text"], "   ")
+        self.assertEqual(self.snapshot("iword<esc>:fmt<ret>", "foo.gx")["text"], "WORD")
+        self.assertEqual(self.snapshot("ix<esc>:w<ret>", "foo.gx")["text"], "X\n")
+        self.assertEqual((self.root / "foo.gx").read_bytes(), b"X\n")
+        keys = "ix<esc>:set-language rust<ret>:config-reload<ret><C-c>"
+        self.assertEqual(self.snapshot(keys, "empty.gx")["text"], "-- x")
+        self.assertEqual(self.snapshot("i<tab><esc>", "empty.rs")["text"], "    ")
+        self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\ncomment-token="!"\n')
+        self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
+        self.assertEqual(self.snapshot("iy<esc>:fmt<ret>", "empty.gx")["text"], "Y")
+
+    def test_language_trust_and_reload(self):
+        local = self.file(".helix/languages.toml", b'''
+[[language]]
+name = "local"
+scope = "source.local"
+file-types = ["local"]
+comment-token = "!!"
+auto-format = true
+formatter = {command="tr", args=["a-z", "A-Z"]}
+''')
+        self.file("a.local", b"one\n")
+        self.file("b.local", b"two\n")
+        self.assertEqual(self.snapshot("", "a.local")["language"], "text")
+        result = self.snapshot(":workspace-trust<ret>:bn<ret>iabc<esc>:w<ret>", "a.local", "b.local")
+        self.assertEqual(result["language"], "local")
+        self.assertEqual((self.root / "b.local").read_text(), "ABCTWO\n")
+        self.assertEqual(self.snapshot(":config-reload<ret><C-c>", "a.local")["text"], "!! one\n")
+        self.file("other/.helix/config.toml", b"[editor]\n")
+        result = self.snapshot(":cd other<ret>iabc<esc>:w<ret>", "a.local")
+        self.assertEqual(result["language"], "text")
+        self.assertEqual((self.root / "a.local").read_text(), "abcone\n")
+        result = self.snapshot(":workspace-untrust<ret>ix<esc>:w<ret>", "a.local")
+        self.assertEqual(result["language"], "text")
+        self.assertEqual((self.root / "a.local").read_text(), "xabcone\n")
+        self.snapshot(":workspace-trust<ret>", "a.local")
+        local.write_bytes(local.read_bytes() + b"# changed\n")
+        self.assertEqual(self.snapshot("", "a.local")["language"], "text")
+
+    def test_language_config_errors(self):
+        self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
+        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "empty.rs", rc=1))
+        self.assertIn(b"indent.tab-width", self.invoke("--health", "rust", rc=1))
+
+    def test_search_messages(self):
+        self.assertEqual(self.snapshot("/a<ret>n", data=b"a b a\n")["status"], "Wrapped around document")
+        result = self.snapshot(":set search.wrap-around false<ret>/a<ret>n", data=b"a b a\n")
+        self.assertEqual(result["status"], "No more matches")
+        self.assertTrue(result["error"])
+
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         get = ":get line-number<ret>"

@@ -44,12 +44,20 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
         let x = line.x + v.current_col - v.left;
         if inside(line, x, y) { set_style(f, rect(x,y,1,1), get_style(f.theme, "ui.cursorcolumn.primary")); }
     }
-    if opts.ruler > 0 {
-        let x = line.x + opts.ruler - 1 - v.left;
-        if inside(line, x, y) { set_style(f, rect(x,y,1,1), get_style(f.theme, "ui.virtual.ruler")); }
+    if row.part > 0 && opts.wrap_indicator.len > 0 {
+        let width = min(row.prefix,text_width(opts.wrap_indicator));
+        let _ = set_string(f,line.x+row.prefix-width,y,opts.wrap_indicator,width,themed(f,"ui.virtual.wrap"));
     }
-    if row.part > 0 {
-        let _ = set_string(f, line.x + row.prefix - 2, y, "↪ ", 2, themed(f, "ui.virtual.wrap"));
+}
+
+fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
+    if opts.rulers.len == 0 && opts.ruler <= 0 { return; }
+    var style = get_style(f.theme,"ui.virtual.ruler");
+    if style == (Style {}) { style.bg = INDEXED+1; }
+    for i in opts.rulers.len+1 {
+        let n = if i == opts.rulers.len { opts.ruler } else { opts.rulers[i] as i64 };
+        let x = body.x+n-1-left;
+        if x >= body.x && x < right(body) { set_style(f,rect(x,body.y,1,body.height),style); }
     }
 }
 
@@ -69,16 +77,30 @@ fn draw_hint(f: Frame&, hint: Inlay, x: i64, y: i64, line: Rect, style: Style) {
     }
 }
 
+fn guide_limit(text: const u8[:], row: VisualLine, left: i64, width: i64,
+               indent: i64, opts: const Options&) -> i64 {
+    if !opts.indent_guides || row.part != 0 || !row.leading { return 0; }
+    var col = row.prefix;
+    var p = row.start;
+    while p < row.line_end && col < left+width+indent && (text[p] == ' ' || text[p] == '\t') {
+        col += hx::grapheme_width(text,p,col,opts.tab_width);
+        p = hx::next_grapheme(text,p);
+    }
+    return col/indent*indent;
+}
+
 fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, style: Style,
-            x: i64, y: i64, width: i64, pos: i64, leading: bool) {
+            x: i64, y: i64, width: i64, pos: i64, guides: i64) {
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+    let markers = show_whitespace(opts,3);
     for at in max(view.body.x, x)..min(right(view.body), x + width) {
         let column = at - view.body.x + view.left;
-        if opts.whitespace && at == x {
-            put(f, at, y, "→", 1, patch(style, view.paint.whitespace), pos);
-        } else if opts.indent_guides && leading && column % indent == 0 {
-            put(f, at, y, "│", 1, patch(style, view.paint.guide), pos);
-        } else { put(f, at, y, " ", 1, style, pos); }
+        if column < guides && column % indent == 0 && column / indent >= opts.indent_skip_levels {
+            put(f,at,y,opts.indent_character,1,patch(style,view.paint.guide),pos);
+        } else if markers {
+            let id = if at == x { 3 } else { 5 };
+            put(f,at,y,opts.whitespace_characters[id],1,patch(style,view.paint.whitespace),pos);
+        } else { put(f,at,y," ",1,style,pos); }
     }
 }
 
@@ -133,12 +155,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
                 selected && f.terminal_focused,row.part == 0,row.line_start == text.len,
-                opts.relative && !v.insert && v.focused);
+                opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
         }
         decorate_line(f, v, opts, row, y, selected);
         var col = row.prefix;
         var p = row.start;
-        var leading = row.part == 0 && row.leading;
+        let guides = guide_limit(text,row,v.left,v.body.width,indent,opts);
         var hint = if v.preview { f.inlays.len } else { first_inlay(f.inlays, p) };
         while p < row.end && col < v.left + v.body.width {
             while hint < f.inlays.len && f.inlays[hint].pos <= p {
@@ -157,7 +179,6 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             let newline = p == row.line_end;
             let next = if newline { row.end } else { hx::next_grapheme(text, p) };
             let width = if newline { 1 } else { hx::grapheme_width(text, p, col, opts.tab_width) };
-            if !newline && text[p] != ' ' && text[p] != '\t' { leading = false; }
             if x + width > v.body.x && x < right(v.body) {
                 let base = cell_at(f, max(v.body.x, x), y).style;
                 var style = base;
@@ -180,19 +201,22 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                     }
                 }
                 if newline {
-                    if opts.whitespace && p < text.len {
-                        put(f, x, y, "⏎", 1, patch(style, v.paint.whitespace), p);
+                    if show_whitespace(opts,4) && p < text.len {
+                        put(f,x,y,opts.whitespace_characters[4],1,patch(style,v.paint.whitespace),p);
                     } else { put(f, x, y, " ", 1, style, p); }
                 } else if text[p] == '\t' {
-                    draw_tab(f, v, opts, style, x, y, width, p, leading);
+                    draw_tab(f,v,opts,style,x,y,width,p,guides);
                 } else if x < v.body.x || x + width > right(v.body) {
                     for j in max(x,v.body.x)..min(x + width,right(v.body)) {
                         put(f, j, y, " ", 1, style, p);
                     }
-                } else if text[p] == ' ' && opts.whitespace {
-                    put(f, x, y, "·", 1, patch(style, v.paint.whitespace), p);
-                } else if leading && opts.indent_guides && col % indent == 0 {
-                    put(f, x, y, "│", 1, patch(style, v.paint.guide), p);
+                } else if col < guides && col % indent == 0 && col / indent >= opts.indent_skip_levels {
+                    put(f,x,y,opts.indent_character,1,patch(style,v.paint.guide),p);
+                } else if text[p..next] == " " || text[p..next] == " " || text[p..next] == " " {
+                    let id = if text[p] == ' ' { 0 } else if text[p] == 0xc2 { 1 } else { 2 };
+                    if show_whitespace(opts,id) {
+                        put(f,x,y,opts.whitespace_characters[id],1,patch(style,v.paint.whitespace),p);
+                    } else { put(f,x,y," ",1,style,p); }
                 } else {
                     put(f, x, y, text[p..next], width, style, p);
                 }

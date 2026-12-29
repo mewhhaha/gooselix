@@ -6,28 +6,7 @@ import term.review.store;
 import term.review.anchor;
 import vcs.git;
 
-fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool {
-    var root: u8[>..] = [];
-    let dir = path::parent(file);
-    if !vcs::get_root(dir, root) {
-        format(err, "failed to discover git repo: Could not find a git repository in '", dir, "' or in any of its parents");
-        return false;
-    }
-    var head: u8[>..] = [];
-    if !vcs::get_head_commit(file, head) {
-        var branch: u8[>..] = [];
-        if vcs::git_line(dir, "symbolic-ref\x00HEAD", branch) {
-            format(err, "Branch '", branch, "' does not have any commits");
-            return false;
-        }
-    }
-    var commit: u8[>..] = [];
-    if !vcs::resolve(dir, target, commit) {
-        format(err, "Cannot resolve Git revision '", target, "': couldn't parse revision: \"", target,
-               "\": The ref partially named \"", target, "\" could not be found");
-    } else { format(err, "Cannot read Git revision '", target, "'"); }
-    false
-}
+import term.review.revision;
 
 fn base_text(args: const Arguments&, s: const Store&, entry: Session, encoding_name: const u8[:],
              out: u8[>..]&, err: u8[>..]&) -> bool {

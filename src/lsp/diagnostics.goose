@@ -18,6 +18,8 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, identifier
         if version >= 0 && version != buffer.version { return; }
         lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics);
     } else {
+        let index = document_index(file);
+        if index >= 0 && version >= 0 && version != documents[index].version { return; }
         var text: u8[>..] = [];
         if rpc::first(items) != null && !read_target(file, text) { return; }
         var starts: i64[>..] = [];
@@ -102,9 +104,13 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
 // Keep diagnostic boundaries attached to words between server updates.
 // Input offsets are old document bytes and must be mapped before sync.
 fn map_diagnostics(text: const u8[:]) {
+    map_document_diagnostics(buffer.path, buffer.text, text);
+}
+
+fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:]) {
     if diagnostics.entries.len == 0 { return; }
     var changes: diff::Change[>..] = [];
-    diff::compare_ropes(buffer.text, text, changes);
+    diff::compare_ropes(old, text, changes);
     var t = hx::Transaction {};
     for h in changes { hx::change(t, h.start, h.end, text[h.a..h.b]); }
     var starts: i64[>..] = [];
@@ -114,13 +120,13 @@ fn map_diagnostics(text: const u8[:]) {
     var mapping = hx::Mapping {};
     for entry in diagnostics.entries {
         var next = entry;
-        if diagnostic::field(diagnostics, entry.path) == buffer.path {
-            next.start = hx::map_endpoint(buffer.text, t, mapping, entry.start,
+        if diagnostic::field(diagnostics, entry.path) == file {
+            next.start = hx::map_endpoint(old, t, mapping, entry.start,
                 if entry.starts_at_word { hx::Assoc.BeforeWord } else { hx::Assoc.After });
             if entry.zero_width { next.end = next.start; }
             else {
                 var right = mapping;
-                next.end = hx::map_endpoint(buffer.text, t, right, entry.end,
+                next.end = hx::map_endpoint(old, t, right, entry.end,
                     if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before });
                 if next.start >= next.end { continue; }
             }

@@ -106,8 +106,8 @@ fn has_uppercase(text: const u8[:]) -> bool {
     return false;
 }
 
-// Exact literal queries use Knuth–Morris–Pratt, including ASCII smart-case
-// when no extended scalar can match (Kelvin sign and long s fold to k, s).
+// Exact literal queries use Knuth–Morris–Pratt. Unicode simple folding
+// has just two non-ASCII inputs with ASCII equivalents (K and ſ).
 fn literal_plan(p: Program&) {
     var pc = p.entry;
     let flags = p.ops[pc].flags;
@@ -115,8 +115,10 @@ fn literal_plan(p: Program&) {
     while p.ops[pc].kind == Kind.Literal {
         let op = p.ops[pc];
         if flags != op.flags { break; }
-        if insensitive && (op.value > 127 ||
-           ((flags & ASCII) == 0 && (op.value == 'k' || op.value == 's'))) { break; }
+        if insensitive && op.value > 127 { break; }
+        if insensitive && (flags & ASCII) == 0 && (op.value == 'k' || op.value == 's') {
+            p.extended_fold = true;
+        }
         push_utf8(p.literal,op.value);
         pc = op.next;
     }
@@ -134,6 +136,49 @@ fn literal_plan(p: Program&) {
     }
 }
 
+fn leading_byte(ch: i64) -> i64 {
+    if ch < 128 { return ch; }
+    if ch < 2048 { return 0xC0 | (ch >> 6); }
+    if ch < 65536 { return 0xE0 | (ch >> 12); }
+    return 0xF0 | (ch >> 18);
+}
+
+// Before the first branch, every matching path must pass the same
+// assertions and consume the same literal or character class. Reject
+// impossible starting bytes without entering the NFA at each scalar.
+fn start_plan(p: Program&) {
+    var op = p.ops[p.entry];
+    while op.kind == Kind.Save || op.kind == Kind.Look {
+        if op.kind == Kind.Look && (op.value == BEGIN_LINE || op.value == BEGIN_TEXT) {
+            p.anchored = true;
+            p.multiline = op.value == BEGIN_LINE && (op.flags & MULTILINE) != 0;
+            p.crlf = (op.flags & CRLF) != 0;
+        }
+        op = p.ops[op.next];
+    }
+    if op.kind == Kind.Literal {
+        p.leading = [false;256];
+        p.leading[leading_byte(op.value)] = true;
+        if (op.flags & IGNORE_CASE) != 0 {
+            var other = next_fold(op.value);
+            while other != op.value {
+                if (op.flags & ASCII) == 0 || other < 128 { p.leading[leading_byte(other)] = true; }
+                other = next_fold(other);
+            }
+        }
+        p.filter_start = true;
+    } else if op.kind == Kind.Class && p.members.len <= 64 {
+        p.leading = [false;256];
+        for ch in 128 { p.leading[ch] = member_matches(p,op.value,ch,op.flags); }
+        // Unicode classes can contain non-ASCII scalars. Leave those
+        // candidates to the full evaluator, excluding continuation bytes.
+        if (op.flags & ASCII) == 0 {
+            for byte in 194..245 { p.leading[byte] = true; }
+        }
+        p.filter_start = true;
+    }
+}
+
 fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&) -> bool {
     p.at = 0;
     p.entry = 0;
@@ -147,6 +192,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.literal.clear();
     p.failures.clear();
     p.ascii_fold = false;
+    p.extended_fold = false;
+    p.filter_start = false;
+    p.anchored = false;
     let _ = add_group(p,"");
     var flags = MULTILINE;
     if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
@@ -158,6 +206,14 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         p.entry = compile_sequence(p,expression_id,accept);
     }
     if p.error.len > 0 { err.append(p.error); return false; }
+    // A zero-count repetition removes all captures inside its operand.
+    // Keep holes in the numbering but trim unused trailing groups.
+    if p.groups.len > 1 {
+        var groups = 1;
+        for op in p.ops { if op.kind == Kind.Save { groups = max(groups,op.value/2+1); } }
+        p.groups.pop_n(p.groups.len-groups);
+    }
     literal_plan(p);
+    if p.literal.len == 0 { start_plan(p); }
     return true;
 }

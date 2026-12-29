@@ -225,6 +225,14 @@ fn combined_layers() {
         if layer.language != "html" { continue; }
         assert(layer.start == 0 && layer.end >= left+6 && layer.past-layer.first >= 2);
         assert(ranges[layer.first].end <= find(source,"some text"));
+        var caps: ts::Capture[>..] = [];
+        for _ in 2 {
+            caps.clear();
+            assert(ts::layer_query(layer,ranges,source,"highlights",0,source.len,320,caps));
+            assert(caps.len > 0 && layer.id >= 0);
+            let parser = ts::parser_for("html");
+            assert(parser >= 0 && ts::parsers[parser].layer_id == layer.id);
+        }
         html = true;
     }
     assert(html);

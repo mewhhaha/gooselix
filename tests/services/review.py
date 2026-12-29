@@ -62,9 +62,9 @@ class Repo:
         return subprocess.run([*cmd, *args], input=stdin, cwd=self.root, env=self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
-    def review(self, *args, error="", stdin=b"", compare=True):
+    def review(self, *args, error="", stdin=b""):
         self.checked += 1
-        if self.reference and compare:
+        if self.reference:
             before = self.saved()
             expected = self.invoke(self.reference, args, stdin)
             after = self.saved()
@@ -73,7 +73,7 @@ class Repo:
             for file, data in before.items():
                 file.write_bytes(data)
         result = self.invoke(self.cmd, args, stdin)
-        if self.reference and compare:
+        if self.reference:
             assert result.returncode == expected.returncode, (args, expected, result)
             for a, b in ((result.stdout, expected.stdout), (result.stderr, expected.stderr)):
                 assert normalized(a) == normalized(b), (args, a[:600], b[:600])
@@ -253,10 +253,10 @@ def deleted(r):
     blob = r.git("rev-parse", "HEAD:other")
     (r.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
     r.review("add", "other", "--expected-head", r.git("rev-parse", "HEAD"), "--line", "1", "--body", "new")
-    item = r.review("list", "other", compare=False)
+    item = r.review("list", "other")
     assert item["base_errors"] and [t["status"] for t in item["threads"]] == ["base_unavailable", "open"]
     r.review("resolve", "other", "--thread", "1")
-    assert r.review("list", "other", compare=False)["threads"][0]["status"] == "resolved"
+    assert r.review("list", "other")["threads"][0]["status"] == "resolved"
 
 
 def directory(r):
@@ -289,7 +289,10 @@ def errors(r):
     r.init({"f": "x\n", "unicode": b"\xff\xfe" + "é💡\n".encode("utf-16le")})
     r.review("list", ".", error="existing parent")
     r.review("list", "f", "--review", "id", "--all", error="Use --review")
-    r.review("start", "f", "--target", "unknown", error="Cannot resolve Git revision")
+    for target in ("unknown", "HEAD^", "HEAD~2", "HEAD^2", "main..HEAD", "DEADBEEF", "invalid name"):
+        r.review("start", "f", "--target", target, error="Cannot resolve Git revision")
+    for target in ("HEAD:f", "HEAD^{tree}"):
+        r.review("start", "f", "--target", target, error="is not a commit")
     r.review("add", "f", "--line", "1", "--body", "test", error="No matching review")
     r.review("add", "f", "--body", "x", "--body-file", "-", error="exactly one")
     r.review("add", "f", "--body", "x", "--body", "y", error="Duplicate option")
@@ -311,6 +314,20 @@ def errors(r):
     r.review("start", "binary", error="binary")
     r.write("f.review.json", '{"version":3}')
     r.review("list", "f", error="Unsupported review sidecar version")
+
+
+def revisions(r):
+    r.init({"tracked": "first\n"})
+    r.write("tracked", "second\n")
+    r.git("commit", "-am", "second")
+    result = r.review("start", "tracked", "--target", "HEAD^!")
+    assert result["review"]["snapshot"]["target_commit"] == r.git("rev-parse", "HEAD")
+    r.review("start", "tracked", "--target", "HEAD~3", error="1 ancestors")
+    r.git("switch", "--orphan", "unrelated")
+    r.write("tracked", "third\n")
+    r.git("add", "tracked")
+    r.git("commit", "-m", "unrelated")
+    r.review("start", "tracked", "--target", "main", error="No common ancestor")
 
 
 def concurrent(r):
@@ -336,7 +353,7 @@ def main():
     parser.add_argument("--editor", type=Path)
     args = parser.parse_args()
     checks = 0
-    for test in (sessions, ambiguity, migration, deleted, directory, errors, concurrent):
+    for test in (sessions, ambiguity, migration, deleted, directory, errors, revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

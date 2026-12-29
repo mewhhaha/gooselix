@@ -2,7 +2,7 @@
 namespace cli;
 import os;
 import core.syntax;
-import core.syntax.config;
+import core.syntax.languages;
 import core.syntax.transport;
 import loader.grammar;
 import lsp.registry;
@@ -19,7 +19,7 @@ fn binary_status(program: const u8[:], out: u8[>..]&) {
 }
 
 fn language_status(id: i64, root: const u8[:], settings: const u8[:], out: u8[>..]&) {
-    let lang = syntax::LANGUAGES[id];
+    let lang = syntax::language(id);
     out.append(lang.name);
     out.push('\t');
     var names: u8[>..] = [];
@@ -60,9 +60,17 @@ fn health(cfg: const editor::Config&, category: const u8[:]) -> i32 {
     if category != "clipboard" {
         var user: u8[>..] = [];
         lsp::user_languages(user);
+        var profiles = syntax::Profiles {};
+        var err: u8[>..] = [];
+        if !syntax::load_profiles(profiles,user,err) {
+            write_stderr(err);
+            write_stderr("\n");
+            return 1;
+        }
+        syntax::install_profiles(profiles);
         out.append("Language\tLanguage servers\tFormatter\tTree-sitter\n");
         if all || category == "languages" || category == "all-languages" {
-            for id in syntax::LANGUAGES.len { language_status(id,root,user,out); }
+            for id in syntax::language_count() { language_status(id,root,user,out); }
         } else {
             let id = syntax::language_id(category);
             if id < 0 {

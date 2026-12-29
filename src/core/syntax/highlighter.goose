@@ -122,6 +122,7 @@ fn rainbows(captures: const Capture[:], colors: i64, out: Mark[>..]&) {
 var prefix_language: u8[..64] = [];
 var prefix_source: u8[>..] = [];
 var prefix_revision: i64 = -1;
+var prefix_generation: i64 = -1;
 var prefix_definitions: Capture[>..] = [];
 var prefix_scopes: i64[>..] = [];
 
@@ -162,6 +163,14 @@ fn scopes_match(caps: const Capture[:], edge: i64) -> bool {
 
 fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
                   past: i64, revision: i64, caps: Capture[>..]&) -> bool {
+    if prefix_generation != generation {
+        prefix_source.clear();
+        prefix_language.clear();
+        prefix_definitions.clear();
+        prefix_scopes.clear();
+        prefix_revision = -1;
+        prefix_generation = generation;
+    }
     let edge = prefix_source.len;
     let large = layer.parent < 0 && revision >= 0 && first > 16384;
     if large && prefix_language == layer.language && first >= edge && first-edge <= 16384 &&

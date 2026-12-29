@@ -10,7 +10,8 @@ namespace req = lsp_request;
 namespace notify = lsp_notification;
 
 root struct Client {
-    id: i64 = 0,
+    id: i64 = 0, focused: bool = true, last_used: i64 = 0,
+    program: u8[>..] = [], arguments: u8[>..] = [], environment: u8[>..] = [],
     name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
     settings: u8[>..] = [],
     only: u8[>..] = [], excluded: u8[>..] = [],
@@ -24,7 +25,7 @@ root struct Client {
     resolve_action: bool = false,
     prepare_rename: bool = false,
     links: bool = false, resolve_link: bool = false,
-    triggers: u8[>..] = [],
+    triggers: u8[>..] = [], signature_triggers: u8[>..] = [],
     identifier: u8[>..] = [],
     hints: bool = false, colors: bool = false,
     diagnostic: bool = false,
@@ -33,6 +34,10 @@ root struct Client {
 }
 
 fn reset(client: Client&) {
+    client.focused = true;
+    client.program.clear();
+    client.arguments.clear();
+    client.environment.clear();
     client.name.clear();
     client.cwd.clear();
     client.folder.clear();
@@ -56,6 +61,7 @@ fn reset(client: Client&) {
     client.links = false;
     client.resolve_link = false;
     client.triggers.clear();
+    client.signature_triggers.clear();
     client.identifier.clear();
     client.hints = false;
     client.colors = false;
@@ -93,7 +99,8 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"documentationFormat\":[\"markdown\",\"plaintext\"],");
     p.append("\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}},");
     p.append("\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},");
-    p.append("\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"markdown\",\"plaintext\"]}},");
+    p.append("\"signatureHelp\":{\"contextSupport\":true,\"signatureInformation\":{\"documentationFormat\":[\"markdown\",\"plaintext\"],");
+    p.append("\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true}},");
     p.append("\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},");
     p.append("\"implementation\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},");
     p.append("\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},");
@@ -123,6 +130,9 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     }
     reset(client);
     client.id++;
+    client.program.append(plan.program);
+    client.arguments.append(plan.arguments);
+    client.environment.append(plan.environment);
     client.name.append(plan.name);
     client.cwd.append(cwd);
     encode_uri(cwd, client.folder);
@@ -150,6 +160,13 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     while trigger {
         client.triggers.append(rpc::text(trigger));
         client.triggers.push(0);
+        trigger .= trigger.next;
+    }
+    let help .= json::member(caps, "signatureHelpProvider");
+    trigger .= rpc::first(json::member(help, "triggerCharacters"));
+    while trigger {
+        client.signature_triggers.append(rpc::text(trigger));
+        client.signature_triggers.push(0);
         trigger .= trigger.next;
     }
     client.links = has_feature(client, "document-links") && rpc::enabled(caps, "documentLinkProvider");
@@ -202,7 +219,7 @@ fn has_feature(client: const Client&, feature: const u8[:]) -> bool {
 }
 
 fn supports(client: const Client&, method: const u8[:]) -> bool {
-    if !client.initialized || !has_feature(client, feature(method)) { return false; }
+    if !client.focused || !client.initialized || !has_feature(client, feature(method)) { return false; }
     var key: const u8[:] = "";
     if method == req::Formatting { key = "documentFormattingProvider"; }
     else if method == req::RangeFormatting { key = "documentRangeFormattingProvider"; }
@@ -239,8 +256,8 @@ fn text_document(out: u8[>..]&, uri: const u8[:], version: i64 = -1) {
     if version >= 0 { format(out, ",\"version\":", version); }
 }
 
-fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
-            text: const u8[:], version: i64) -> bool {
+fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
+               text: const u8[:], version: i64) -> bool {
     if !client.initialized || uri.len == 0 { return false; }
     var p: u8[>..] = [];
     text_document(p, uri, version);
@@ -249,11 +266,20 @@ fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: 
     p.append(",\"text\":");
     json::format_string(p, text);
     p.append("}}");
-    if !rpc::notification(wire, notify::DidOpenTextDocument, p) { return false; }
+    return rpc::notification(wire, notify::DidOpenTextDocument, p);
+}
+
+fn attach(client: Client&, uri: const u8[:], text: const u8[:], version: i64) {
     client.uri.append(uri);
     client.version = version;
     if client.sync_kind == 2 { client.previous.append(text); }
     event::schedule(client.refresh, rpc::now(), 0);
+}
+
+fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
+            text: const u8[:], version: i64) -> bool {
+    if !notify_open(client, wire, uri, language, text, version) { return false; }
+    attach(client, uri, text, version);
     true
 }
 
@@ -275,52 +301,72 @@ fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encodi
     json::format_string(out, text[a..text.len - b]);
 }
 
-fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64) -> bool {
-    event::dismiss(client.changed);
-    if client.uri.len == 0 || version <= client.version { return false; }
-    client.version = version;
+fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
+                 previous: const u8[:], text: const u8[:], version: i64, coalesce: bool) -> bool {
     if client.sync_kind == 0 { return true; }
     var p: u8[>..] = [];
-    text_document(p, client.uri, version);
+    text_document(p, uri, version);
     p.append("},\"contentChanges\":[{");
     if client.sync_kind == 2 {
-        incremental_change(p, client.previous, text, client.encoding);
-        client.previous.clear();
-        client.previous.append(text);
+        incremental_change(p, previous, text, client.encoding);
     } else {
         p.append("\"text\":");
         json::format_string(p, text);
     }
     p.append("}]}");
-    event::schedule(client.refresh, rpc::now(), 120);
-    return rpc::notification(wire, notify::DidChangeTextDocument, p, client.sync_kind == 1);
+    return rpc::notification(wire, notify::DidChangeTextDocument, p, coalesce && client.sync_kind == 1);
 }
 
-fn did_save(client: Client&, wire: rpc::Transport&, text: const u8[:]) -> bool {
-    if !client.initialized || !client.send_save || client.uri.len == 0 { return false; }
+fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64) -> bool {
+    event::dismiss(client.changed);
+    if client.uri.len == 0 || version <= client.version { return false; }
+    if !notify_change(client, wire, client.uri, client.previous, text, version, true) { return false; }
+    client.version = version;
+    if client.sync_kind == 2 {
+        client.previous.clear();
+        client.previous.append(text);
+    }
+    event::schedule(client.refresh, rpc::now(), 120);
+    true
+}
+
+fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], text: const u8[:]) -> bool {
+    if !client.initialized || !client.send_save || uri.len == 0 { return false; }
     var p: u8[>..] = [];
-    text_document(p, client.uri);
+    text_document(p, uri);
     p.push('}');
     if client.save_text {
         p.append(",\"text\":");
         json::format_string(p, text);
     }
     p.push('}');
-    event::schedule(client.refresh, rpc::now(), 30);
     rpc::notification(wire, notify::DidSaveTextDocument, p)
 }
 
-fn did_close(client: Client&, wire: rpc::Transport&) {
-    if client.uri.len == 0 { return; }
+fn did_save(client: Client&, wire: rpc::Transport&, text: const u8[:]) -> bool {
+    event::schedule(client.refresh, rpc::now(), 30);
+    notify_save(client, wire, client.uri, text)
+}
+
+fn notify_close(wire: rpc::Transport&, uri: const u8[:]) {
+    if uri.len == 0 { return; }
     var p: u8[>..] = [];
-    text_document(p, client.uri);
+    text_document(p, uri);
     p.append("}}");
     let _ = rpc::notification(wire, notify::DidCloseTextDocument, p);
+}
+
+fn detach(client: Client&) {
     client.uri.clear();
     client.previous.clear();
     client.version = -1;
     event::dismiss(client.changed);
     event::dismiss(client.refresh);
+}
+
+fn did_close(client: Client&, wire: rpc::Transport&) {
+    notify_close(wire, client.uri);
+    detach(client);
 }
 
 fn shutdown(client: Client&, wire: rpc::Transport&) {

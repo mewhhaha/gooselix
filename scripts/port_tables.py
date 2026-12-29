@@ -133,8 +133,10 @@ def language_table(root):
         pairs = lang.get("auto-pairs")
         settings.append((lang["name"], lang["scope"], "\n".join(extensions),
                          "\n".join(globs), "\n".join(lang.get("shebangs", [])),
-                         indent.get("tab-width", 4), indent.get("unit", "    "), comments[0], "\n".join(comments),
+                         indent.get("tab-width", 4), indent.get("unit", "\t"), comments[0], "\n".join(comments),
                          blocks[0].get("start", ""), blocks[0].get("end", ""),
+                         "\n".join(token for pair in blocks if pair.get("start") and pair.get("end")
+                                   for token in (pair["start"], pair["end"])), lang.get("text-width", 0),
                          formatter.get("command", ""), "\0".join(formatter.get("args", [])),
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
@@ -143,7 +145,8 @@ def language_table(root):
     s = "const u8[:]"
     table("src/core/syntax/config.goose", "languages.toml", "syntax", "LANGUAGES", "Language",
           dict(name=s, scope=s, extensions=s, globs=s, shebangs=s, tab_width="i64", unit=s,
-               comment=s, comment_tokens=s, block_start=s, block_end=s, formatter=s, arguments=s, auto_format="bool",
+               comment=s, comment_tokens=s, block_start=s, block_end=s, block_tokens=s,
+               text_width="i64", formatter=s, arguments=s, auto_format="bool",
                pairs=s, grammar=s, injection_regex=s), settings)
 
 

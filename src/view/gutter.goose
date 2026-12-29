@@ -15,7 +15,9 @@ fn count_digits(n: i64) -> i64 {
 fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) -> i64 {
     if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };
-    let total = 4 + max(count_digits(numbered), clamp(opts.min_line_width, 1, 64));
+    let number_width = max(count_digits(numbered), clamp(opts.min_line_width, 1, 64));
+    var total = 0;
+    for id in opts.gutters { total += if id == 2 { number_width } else { 1 }; }
     if total < width { total } else { 0 }
 }
 
@@ -45,40 +47,72 @@ fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style) {
         }
     }
     var severity = 5;
-    for d in f.diagnostics { if d.line == line { severity = min(severity, d.severity); } }
+    var low = 0;
+    var high = f.diagnostics.len;
+    while low < high {
+        let mid = low+(high-low)/2;
+        if f.diagnostics[mid].line < line { low = mid+1; } else { high = mid; }
+    }
+    while low < f.diagnostics.len && f.diagnostics[low].line == line {
+        severity = min(severity,f.diagnostics[low].severity);
+        low += 1;
+    }
     if severity <= 4 {
         put(f, x, y, "●", 1, patch(base, get_style(f.theme, severity_scope(severity))));
     }
 }
 
+fn gutter_diff(f: Frame&, x: i64, y: i64, row: i64, first: bool, base: Style) {
+    var low = 0;
+    var high = f.hunks.len;
+    while low < high {
+        let mid = low+(high-low)/2;
+        if f.hunks[mid].past <= row { low = mid+1; } else { high = mid; }
+    }
+    for h in f.hunks[low..] {
+        if row < h.first { break; }
+        if row < h.past && (!h.removed || first) {
+            let name: const u8[:] = if h.removed { "diff.minus.gutter" }
+                else if h.added { "diff.plus.gutter" } else { "diff.delta.gutter" };
+            put(f,x,y,if h.removed { "▔" } else { "▍" },1,patch(base,get_style(f.theme,name)));
+            return;
+        }
+    }
+}
+
+let DEFAULT_GUTTERS: u8[5] = [0,1,2,1,3];
+
 fn gutter(f: Frame&, a: Rect, row: i64, current: i64, selected: bool,
-          first: bool, empty_last: bool, relative: bool) {
-    if a.width < 5 { return; }
+          first: bool, empty_last: bool, relative: bool,
+          layout: const u8[:] = DEFAULT_GUTTERS, code_action: bool = false) {
+    if a.width < layout.len || layout.len == 0 { return; }
     let base = themed(f, if first {
         if selected { "ui.gutter.selected" } else { "ui.gutter" }
     } else {
         if selected { "ui.gutter.selected.virtual" } else { "ui.gutter.virtual" }
     });
     fill(f, a, base);
-    if first {
-        gutter_mark(f, a.x, a.y, row, base);
-        let style = patch(base, get_style(f.theme,
-            if selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
-        let number_area = rect(a.x + 2, a.y, a.width - 4, 1);
-        fill(f, number_area, style);
-        var label: u8[>..] = [];
-        if empty_last { label.push('~'); }
-        else if relative && row != current { format(label, abs(row - current)); }
-        else { format(label, row + 1); }
-        let _ = set_right(f, number_area, label, style);
-    }
-    for h in f.hunks {
-        if row >= h.first && row < h.past && (!h.removed || first) {
-            let name: const u8[:] = if h.removed { "diff.minus.gutter" }
-                else if h.added { "diff.plus.gutter" } else { "diff.delta.gutter" };
-            put(f, right(a) - 1, a.y, if h.removed { "▔" } else { "▍" },
-                1, patch(base, get_style(f.theme, name)));
-            break;
+    var numbers = 0;
+    for id in layout { if id == 2 { numbers += 1; } }
+    let width = 1+(a.width-layout.len)/max(1,numbers);
+    var x = a.x;
+    for id in layout {
+        if id == 0 && first { gutter_mark(f,x,a.y,row,base); }
+        if id == 2 && first {
+            let style = patch(base,get_style(f.theme,
+                if selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
+            let slot = rect(x,a.y,width,1);
+            fill(f,slot,style);
+            var label: u8[>..] = [];
+            if empty_last { label.push('~'); }
+            else if relative && row != current { format(label,abs(row-current)); }
+            else { format(label,row+1); }
+            let _ = set_right(f,slot,label,style);
         }
+        if id == 3 { gutter_diff(f,x,a.y,row,first,base); }
+        if id == 4 && first && code_action && row == current {
+            put(f,x,a.y,"⋮",1,patch(base,get_style(f.theme,"ui.text")));
+        }
+        x += if id == 2 { width } else { 1 };
     }
 }

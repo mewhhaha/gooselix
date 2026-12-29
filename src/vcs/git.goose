@@ -46,7 +46,9 @@ fn git_line(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> bool {
 fn resolve(cwd: const u8[:], reference: const u8[:], out: u8[>..]&) -> bool {
     if reference.len == 0 || find(reference, "\x00") >= 0 { return false; }
     var args: u8[>..] = [];
-    format(args, "rev-parse\x00--verify\x00--end-of-options\x00", reference, "^{commit}");
+    // gix accepts the single-commit shorthand in rev_parse_single.
+    let rev = if ends_with(reference, "^!") { reference[..reference.len - 2] } else { reference };
+    format(args, "rev-parse\x00--verify\x00--end-of-options\x00", rev, "^{commit}");
     var commit: u8[>..] = [];
     if !git_line(cwd, args, commit) || (commit.len != 40 && commit.len != 64) { return false; }
     out.append(commit);

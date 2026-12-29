@@ -3,6 +3,7 @@
 Each adapter only invokes the reference crate and serializes its public
 results. It runs in a temporary directory, using pre-built dependencies.
 """
+
 import os
 import subprocess
 
@@ -13,6 +14,8 @@ use helix_core::{
 };
 use std::io::{self, Read, Write};
 use helix_core::{Selection, selection::split_on_newline, textobject::*};
+use helix_core::{Rope, auto_pairs::*, comment::*, syntax::config::BlockCommentToken};
+use helix_core::{increment, case_conversion::*, indent::{auto_detect_indent_style, IndentStyle}};
 
 fn movement(op: usize, code: &str, text: &str) -> (usize,usize) {
     let input = RopeSlice::from(text);
@@ -72,6 +75,54 @@ fn selection(op: usize, code: &str, text: &str) -> Selection {
     }
 }
 
+fn comments(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    let mut doc = Rope::from_str(text);
+    let sel = selection(3,code,text);
+    if op == 0 {
+        for range in &split_lines_of_selection(doc.slice(..),&sel) {
+            write!(out,";{},{}",doc.char_to_byte(range.anchor),doc.char_to_byte(range.head))?;
+        }
+        return Ok(());
+    }
+    let tokens = [
+        BlockCommentToken::default(),
+        BlockCommentToken { start: "/**".into(), end: "*/".into() },
+        BlockCommentToken { start: "<!--".into(), end: "-->".into() },
+    ];
+    let tx = match op {
+        1 => toggle_line_comments(&doc,&sel,Some("//")),
+        2 => toggle_line_comments(&doc,&sel,Some("§")),
+        _ => toggle_block_comments(&doc,&sel,&tokens),
+    };
+    assert!(tx.apply(&mut doc));
+    if let Some(result) = tx.selection() {
+        for range in result {
+            write!(out,";{},{}",doc.char_to_byte(range.anchor),doc.char_to_byte(range.head))?;
+        }
+    }
+    write!(out,":{doc}")
+}
+
+fn pairs(n: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    let mut doc = Rope::from_str(text);
+    let (a,b) = code.split_once(',').unwrap();
+    let r = Range::new(doc.byte_to_char(a.parse().unwrap()),doc.byte_to_char(b.parse().unwrap()));
+    let pairs = AutoPairs::default();
+    let result = if n == 0 {
+        let Some(((a,b),res)) = hook_delete(&doc,&r,&pairs) else { return Ok(()) };
+        doc.remove(a..b);
+        res
+    } else {
+        let ch = char::from_u32(n as u32).unwrap();
+        let Some(((at,_,insert),res)) = hook_insert(&doc,&r,ch,&pairs) else { return Ok(()) };
+        if let Some(s) = insert { doc.insert(at,&s); }
+        res
+    };
+    let sel = Selection::single(result.anchor,result.head).ensure_invariants(doc.slice(..));
+    let r = sel.primary();
+    write!(out,"{},{}:{doc}",doc.char_to_byte(r.anchor),doc.char_to_byte(r.head))
+}
+
 fn main() -> io::Result<()> {
     let mut buf = String::new();
     io::stdin().read_to_string(&mut buf)?;
@@ -79,9 +130,36 @@ fn main() -> io::Result<()> {
     for line in buf.split_terminator('\0') {
         let (kind,rest) = line.split_once('\t').unwrap();
         let (num,rest) = rest.split_once('\t').unwrap();
+        if kind == "I" {
+            let amount: i64 = num.parse().unwrap();
+            let result = increment::integer(rest,amount).or_else(|| increment::date_time(rest,amount));
+            write!(out,"{}\0",result.unwrap_or_default())?;
+            continue;
+        }
         let n: usize = num.parse().unwrap();
         if kind == "W" {
             write!(out,"{}",reflow_hard_wrap(rest,n))?;
+        } else if kind == "C" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            comments(n,params,text,&mut out)?;
+        } else if kind == "P" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            pairs(n,params,text,&mut out)?;
+        } else if kind == "D" {
+            let style = match auto_detect_indent_style(&Rope::from_str(rest)) {
+                Some(IndentStyle::Tabs) => 0,
+                Some(IndentStyle::Spaces(n)) => n as i32,
+                _ => -1,
+            };
+            write!(out,"{style}")?;
+        } else if kind == "K" {
+            let s = match n {
+                0 => to_pascal_case(rest.chars()).to_string(),
+                1 => to_camel_case(rest.chars()).to_string(),
+                2 => rest.to_lowercase(),
+                _ => rest.to_uppercase(),
+            };
+            write!(out,"{s}")?;
         } else if kind == "O" {
             let (params,text) = rest.split_once('\t').unwrap();
             let (anchor,head) = object(n,params,text);

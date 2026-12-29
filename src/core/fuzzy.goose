@@ -93,7 +93,7 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
         if hx::simple_case_fold(ch) != ch { fold = false; }
         if normalize(ch) != ch { plain = false; }
         m.needle.push(ch);
-        p = hx::next_grapheme(raw,p);
+        p = hx::next_grapheme(raw,p,true);
     }
     if dollar { m.needle.push('$'); }
     if m.needle.len > start {
@@ -126,7 +126,7 @@ fn prepare(m: Matcher&, label: const u8[:]) {
         m.chars.push(c);
         m.bonus.push(bonus_for(prior,class,m.paths));
         prior = class;
-        p = hx::next_grapheme(label,p);
+        p = hx::next_grapheme(label,p,true);
     }
 }
 
@@ -298,7 +298,7 @@ fn indices(m: Matcher&, label: const u8[:], out: i64[>..]&) -> i64 {
     var last = -1;
     for idx in m.positions {
         if idx == last { continue; }
-        while n < idx { p = hx::next_grapheme(label,p); n += 1; }
+        while n < idx { p = hx::next_grapheme(label,p,true); n += 1; }
         out.push(p);
         last = idx;
     }

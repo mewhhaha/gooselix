@@ -46,11 +46,15 @@ fn find_closest_pairs(text: const u8[:], r: Range, count: i64) -> i64, i64 {
         if open != close {
             if c == open { stack.push(open); }
             else if stack.len > 0 && stack[stack.len - 1] == open { let _ = stack.pop(); }
-            else if p >= last {
-                let left = find_nth_pair_side(text, open, close, p, 1, false);
-                if left >= 0 && left <= next_char(text, lo(r)) {
+            else {
+                // Helix initializes close_pos to start.saturating_sub(1)
+                // and increments it before checking each character. At
+                // byte zero this matters for mismatched nested pairs.
+                let right = if lo(r) == 0 { q } else { p };
+                let left = find_nth_pair_side(text, open, close, right, 1, false);
+                if left >= 0 && left <= next_char(text, lo(r)) && right >= last {
                     n -= 1;
-                    if n <= 0 { return left, p; }
+                    if n <= 0 { return left, right; }
                 }
             }
         }

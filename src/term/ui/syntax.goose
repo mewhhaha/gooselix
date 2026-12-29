@@ -11,6 +11,7 @@ import core.syntax.highlighter;
 import core.syntax.transport;
 import tui.queries;
 import tui.buffer;
+import term.ui.formatter;
 
 struct Lexer {
     name: const u8[:],
@@ -33,11 +34,11 @@ fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
     let name: const u8[:] = if goose { "goose" } else { syntax::language_name(id) };
     let html = name == "html" || name == "xml" || name == "vue" || name == "svelte";
     let query = captures::compile(queries,name);
-    let comment: const u8[:] = if goose { "//" } else if id >= 0 { syntax::LANGUAGES[id].comment } else { "" };
+    let comment: const u8[:] = if goose { "//" } else if id >= 0 { syntax::language(id).comment } else { "" };
     let open: const u8[:] = if goose { "/*" } else if html { "<!--" }
-        else if id >= 0 { syntax::LANGUAGES[id].block_start } else { "" };
+        else if id >= 0 { syntax::language(id).block_start } else { "" };
     let close: const u8[:] = if goose { "*/" } else if html { "-->" }
-        else if id >= 0 { syntax::LANGUAGES[id].block_end } else { "" };
+        else if id >= 0 { syntax::language(id).block_end } else { "" };
     Lexer {
         name: name, query: query, comment: comment, open: open, close: close,
         html: html, data: name == "json" || name == "jsonc" || name == "toml" ||
@@ -342,7 +343,7 @@ fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
 }
 
 fn native_highlights(f: Frame&, language: const u8[:], text: const u8[:],
-                     first: i64, past: i64, opts: const Options&) -> bool {
+                     first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
     if !ts::installed() || language.len == 0 || language.len > 64 { return false; }
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
@@ -351,8 +352,10 @@ fn native_highlights(f: Frame&, language: const u8[:], text: const u8[:],
     // Outer grammar first, then children. Rendering consumes spans by
     // position but restores this order when several styles overlap.
     sort(f.syntax_spans) { a,b => a.start < b.start };
-    cache_highlights(f.native_cache,opts.revision,language,first,past,
-                     opts.rainbow_brackets,f.syntax_spans);
+    if remember {
+        cache_highlights(f.native_cache,opts.revision,language,first,past,
+                         opts.rainbow_brackets,f.syntax_spans);
+    }
     true
 }
 
@@ -397,17 +400,30 @@ fn lexical_restore(f: Frame&, text: const u8[:], language: const u8[:], revision
     }
 }
 
+fn ensure_syntax_generation(f: Frame&) {
+    if f.syntax_generation != ts::generation {
+        clear_cache(f.native_cache);
+        f.lexical_source.clear();
+        f.lexical_points.clear();
+        f.lexical_language.clear();
+        f.lexical_revision = -1;
+        f.syntax_generation = ts::generation;
+    }
+}
+
 fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i64,
                       past: i64, cache: LineCache&, opts: const Options&, native: bool = true,
-                      display_start: i64 = -1) {
+                      display_start: i64 = -1, remember: bool = true) {
     if !opts.syntax || first >= past || first >= text.len { return; }
+    ensure_syntax_generation(f);
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
     let show_from = max(first,display_start);
-    if cached_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
+    if remember && cached_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
-    if native && native_highlights(f,lex.name,text,show_from,past,opts) { return; }
+    if native && native_highlights(f,lex.name,text,show_from,past,opts,remember) { return; }
     if lex.name == "text" { return; }
-    if cache.syntax_start > first || cache.syntax_query != lex.query {
+    if cache.syntax_start > first || cache.syntax_query != lex.query || cache.syntax_generation != ts::generation {
+        cache.syntax_generation = ts::generation;
         cache.syntax_start = 0;
         cache.syntax_query = lex.query;
         cache.syntax_state = LexicalState {};
@@ -433,6 +449,57 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         lex_line(f,text,p,end,lex,state,true,show_from);
         p = hx::next_grapheme(text,end);
     }
-    cache_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
-                     opts.rainbow_brackets,f.syntax_spans);
+    if remember {
+        cache_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
+                         opts.rainbow_brackets,f.syntax_spans);
+    }
+}
+
+// Several minified lines can put megabytes of hidden text between two
+// visible rows. Query disjoint windows and cache the assembled result as
+// one pane, preserving the four-view cache and avoiding offscreen spans.
+fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
+                  rows: const VisualLine[:], vp: Viewport&, opts: const Options&) {
+    if !opts.syntax || rows.len == 0 { return; }
+    let first = rows[0].start;
+    let past = min(text.len,rows[rows.len-1].end);
+    var gaps = false;
+    for i in 1..rows.len {
+        if rows[i].start-rows[i-1].end > 2048 { gaps = true; break; }
+    }
+    if !gaps {
+        highlight_document(f,path,text,rows[0].line_start,past,vp.cache,opts,true,first);
+        return;
+    }
+    ensure_syntax_generation(f);
+    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    let save = f.inlays.len == 0 && !wraps(vp.width,opts) && opts.revision >= 0;
+    let left = vp.left/1024*1024;
+    if save && cached_highlights(f.native_cache,opts.revision,lex.name,first,past,
+                                opts.rainbow_brackets,f.syntax_spans,left,vp.width) { return; }
+    var merged: Highlight[>..] = [];
+    var from = 0;
+    for i in 1..rows.len+1 {
+        if i < rows.len && rows[i].start-rows[i-1].end <= 2048 { continue; }
+        let start = rows[from].start;
+        let end = min(text.len,rows[i-1].end);
+        if start < end {
+            highlight_document(f,path,text,rows[from].line_start,end,vp.cache,opts,true,start,false);
+            let order = merged.len;
+            for h in f.syntax_spans {
+                let a = max(h.start,start);
+                let b = min(h.end,end);
+                if a < b {
+                    merged.push(Highlight { start: a, end: b, style: h.style, order: order+h.order });
+                }
+            }
+            f.syntax_spans.clear();
+        }
+        from = i;
+    }
+    f.syntax_spans.append(merged);
+    if save {
+        cache_highlights(f.native_cache,opts.revision,lex.name,first,past,
+                         opts.rainbow_brackets,merged,left,vp.width);
+    }
 }

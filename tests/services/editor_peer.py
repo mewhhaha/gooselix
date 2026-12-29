@@ -14,32 +14,65 @@ def span():
 def run(log):
     uri = (Path.cwd() / "main.rs").as_uri()
     other = (Path.cwd() / "more text.rs").as_uri()
+    versions = {}
+    texts = {}
     while message := read():
         method = message.get("method")
         p = message.get("params")
-        print(method, file=log, flush=True)
+        doc = (p or {}).get("textDocument", {})
+        file = doc.get("uri", "")
+        print(method, Path(file).name, file=log, flush=True)
         result = None
         if method == "initialize":
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
                                              hoverProvider=True, documentLinkProvider={},
+                                             signatureHelpProvider=dict(triggerCharacters=["(", ","]),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider={}))
         elif method == "textDocument/didOpen":
-            if p["textDocument"]["uri"] == uri:
+            assert file not in versions
+            versions[file] = doc["version"]
+            texts[file] = doc["text"]
+            if file == uri:
                 write(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",
                            params=dict(uri=uri, diagnostics=[
                                dict(range=span(), severity=2, message="Rename this call")])))
             continue
+        elif method == "textDocument/didChange":
+            assert doc["version"] > versions[file]
+            versions[file] = doc["version"]
+            texts[file] = p["contentChanges"][0]["text"]
+            continue
+        elif method == "textDocument/didClose":
+            del versions[file]
+            del texts[file]
+            continue
+        elif method == "textDocument/didSave":
+            if file == other:
+                write(dict(jsonrpc="2.0", method="window/showMessage",
+                           params=dict(type=3, message="SAVEDOTHER")))
+            continue
         elif method == "textDocument/documentLink":
             result = [dict(range=span(), target=other)] if p["textDocument"]["uri"] == uri else []
+        elif method == "textDocument/signatureHelp":
+            assert p["context"]["triggerKind"] in (2, 3)
+            assert texts[uri].startswith("pr(")
+            result = dict(signatures=[dict(label="pr(argument)", parameters=[
+                dict(label=[3, 11], documentation="SIGNATURE")])])
         elif method == "textDocument/hover":
             result = dict(contents="Display the argument")
         elif method == "textDocument/prepareRename":
             result = dict(range=span(), placeholder="oldName")
         elif method == "textDocument/rename":
             assert p["newName"] == "newName", p
-            result = dict(changes={uri: [dict(range=span(), newText="newName")],
-                                   other: [dict(range=span(), newText="newName")]})
+            edit = dict(range=span(), newText="newName")
+            if other in versions:
+                assert texts[other] == "pr(); // unsaved\n", texts[other]
+                result = dict(documentChanges=[
+                    dict(textDocument=dict(uri=key, version=versions[key]), edits=[edit])
+                    for key in (uri, other)])
+            else:
+                result = dict(changes={uri: [edit], other: [edit]})
         elif method == "textDocument/completion":
             assert p["position"] == span()["end"], p
             result = [dict(label="print", kind=3, insertTextFormat=2,

@@ -115,10 +115,24 @@ fn normalize(ranges: Range[>..]&, primary: i64&) {
 
 fn ensure_invariants(text: const u8[:], ranges: Range[>..]&, primary: i64&) {
     if ranges.len == 0 { ranges.push(point(0)); }
+    var state = GraphemeBoundaryCursor {};
     for &r in ranges {
         r.anchor = clamp(r.anchor, 0, text.len);
         r.head = clamp(r.head, 0, text.len);
-        r = grapheme_aligned(text, min_width_1(text, r));
+        if ranges.len == 1 { r = grapheme_aligned(text, min_width_1(text, r)); continue; }
+        let first = lo(r);
+        let last = hi(r);
+        let a,_ = boundary_bounds(text,state,first);
+        var b = last;
+        if first == last { b = boundary_next(text,state,last); }
+        else {
+            let _,end = boundary_bounds(text,state,last);
+            b = end;
+        }
+        let aligned = with_direction(range(a,b),r.anchor <= r.head);
+        if r.anchor != aligned.anchor { r.old_col = -1; }
+        r.anchor = aligned.anchor;
+        r.head = aligned.head;
     }
     normalize(ranges, primary);
 }

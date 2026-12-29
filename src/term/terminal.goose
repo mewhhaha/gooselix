@@ -42,7 +42,7 @@ struct Terminal {
 
 fn pixel_terminal() -> bool {
     var value: u8[>..] = [];
-    if env("TMUX",value) || env("STY",value) { return false; }
+    if env("TMUX",value) || env("STY",value) || env("ZELLIJ",value) { return false; }
     for key in ["KITTY_WINDOW_ID","GHOSTTY_RESOURCES_DIR"] {
         value.clear();
         if env(key,value) && value.len > 0 { return true; }
@@ -171,14 +171,28 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
     e.follow = true;
 }
 
-fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool) -> bool {
+fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, paste_at: i64&) -> bool {
     var key: u8[>..] = [];
     var offset = 0;
     while offset < bytes.len && !e.quit && !e.suspended {
+        if starts_with(bytes[offset..],tui::PASTE_START) {
+            // Search each new chunk once, retaining enough trailing bytes
+            // to recognize an end marker split across two tty reads.
+            let start = offset+tui::PASTE_START.len;
+            let scan = max(start,offset+paste_at);
+            let stop = find(bytes[scan..],tui::PASTE_END);
+            if stop < 0 {
+                paste_at = bytes.len-offset-tui::PASTE_END.len+1;
+                break;
+            }
+            pasted(e,bytes[start..scan+stop]);
+            paste_at = 0;
+            offset = scan+stop+tui::PASTE_END.len;
+            continue;
+        }
         let n = tui::decode(bytes[offset..],final,key);
         if n <= 0 { break; }
-        if key == "paste" { pasted(e,bytes[offset+6..offset+n-6]); }
-        else if key == "focus" || key == "blur" {
+        if key == "focus" || key == "blur" {
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
             if key == "focus" { tui::invalidate(frame); }
@@ -221,6 +235,7 @@ fn interactive(e: Editor&) -> bool {
     var signal: u8[128] = [0;128];
     var dirty = true;
     var last_byte = 0;
+    var paste_at = 0;
     while !e.quit {
         if e.suspended {
             restore(tty,frame);
@@ -248,7 +263,7 @@ fn interactive(e: Editor&) -> bool {
         }
         // Wait for the rest of a traditional ESC-prefixed key without
         // ever treating a partial bracketed paste as editor commands.
-        let escape = input.len > 0 && !starts_with(input,"\x1b[200~");
+        let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
         let tick = tui::animation_timeout(frame);
@@ -265,9 +280,9 @@ fn interactive(e: Editor&) -> bool {
             if n <= 0 { break; }
             input.append(buf[..n]);
             last_byte = clock_ns();
-            dirty = process_input(e,frame,input,false) || dirty;
+            dirty = process_input(e,frame,input,false,paste_at) || dirty;
         } else if escape && clock_ns()-last_byte >= 20000000 {
-            dirty = process_input(e,frame,input,true) || dirty;
+            dirty = process_input(e,frame,input,true,paste_at) || dirty;
         }
     }
     return true;

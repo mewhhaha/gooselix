@@ -18,37 +18,58 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
         if !inlay_hints || !enable { lsp::remove_hints(hints, -1); }
         else {
             for c in connections {
-                if c.client.initialized { event::schedule(c.client.refresh, rpc::now(), 0); }
+                if c.client.focused && c.client.initialized { event::schedule(c.client.refresh, rpc::now(), 0); }
             }
         }
         event::request_redraw(redraw);
     }
 }
 
+// Called when an editor buffer is opened or edited without changing focus,
+// including unsaved edits returned by workspace/applyEdit.
+fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
+    if file.len == 0 { return; }
+    var index = document_index(file);
+    if index >= 0 && index == foreground { return; }
+    if index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd) {
+        closed(file);
+        index = -1;
+    }
+    if index < 0 {
+        var user: u8[>..] = [];
+        lsp::language_config(cwd, file, trusted, user);
+        index = new_document(file, cwd, language, user, revision());
+        documents[index].text = retain_bytes(text);
+        bind_document(index, user, "", true);
+        return;
+    }
+    let doc = documents[index];
+    if stored(doc.text) == text { return; }
+    map_document_diagnostics(file, stored(doc.text), text);
+    let version = revision();
+    for c in connections {
+        if !associated(doc, c.client.id) || !c.client.initialized { continue; }
+        let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
+    }
+    release_bytes(doc.text);
+    documents[index].text = retain_bytes(text);
+    documents[index].version = version;
+}
+
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
     let changed = trust_changed;
     trust_changed = false;
-    let switched = changed || buffer.version == 0 || file != buffer.path || language != buffer.language || cwd != buffer.cwd;
+    let switched = changed || buffer.version == 0 || file != buffer.path || language != buffer.language ||
+                     cwd != buffer.cwd || (foreground < 0 && file.len > 0);
     if !switched && buffer.text == text { return; }
-    var restart = false;
     if switched {
-        var root: u8[>..] = [];
-        if file.len > 0 {
-            var user: u8[>..] = [];
-            lsp::language_config(cwd, file, trusted, user);
-            lsp::workspace(user, language, file, cwd, root);
+        cancel_signature();
+        suspend_current();
+        if changed { stop_servers(); }
+        let index = document_index(file);
+        if index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd) {
+            closed(file);
         }
-        restart = changed || language != buffer.language || file.len == 0 || buffer.path.len == 0;
-        var connected = false;
-        for c in connections {
-            if c.wire.handle <= 0 { continue; }
-            connected = true;
-            if c.client.cwd != root { restart = true; }
-            send_changes(c);
-            lsp::did_close(c.client, c.wire);
-        }
-        restart = restart || !connected;
-        if restart { stop_servers(); }
     } else { map_diagnostics(text); }
     clear_groups();
     clear_links();
@@ -58,19 +79,47 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     deferred.version = -1;
     if switched {
         refresh_git();
-        if restart { start_servers(); }
+        if file.len > 0 {
+            var user: u8[>..] = [];
+            lsp::language_config(cwd, file, trusted, user);
+            foreground = document_index(file);
+            if foreground < 0 {
+                foreground = new_document(file, cwd, language, user, buffer.version);
+            } else {
+                let doc = documents[foreground];
+                if stored(doc.text) == text { buffer.version = doc.version; }
+                else { map_document_diagnostics(file, stored(doc.text), text); }
+            }
+            bind_document(foreground, user, "", true);
+            release_bytes(documents[foreground].text);
+            documents[foreground].text = SavedSpan {};
+        }
     } else { vcs::update_document(git_diff, rpc::now(), false); }
+    if foreground >= 0 { documents[foreground].version = buffer.version; }
     for c in connections {
         if !c.client.initialized { continue; }
         cancel_stale(c);
-        if switched { open_document(c); }
-        else { event::schedule(c.client.changed, rpc::now(), 24); }
+        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
     }
+}
+
+fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
+    sync_hidden(file, text, language, cwd);
+    let index = document_index(file);
+    if index < 0 { return; }
+    if index == foreground { saved(); return; }
+    let doc = documents[index];
+    for c in connections {
+        if associated(doc, c.client.id) {
+            let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), text);
+        }
+    }
+    file_event(file, 2);
 }
 
 fn saved() {
     for c in connections {
-        if !c.client.initialized { continue; }
+        if !c.client.focused || !c.client.initialized { continue; }
         send_changes(c);
         let _ = lsp::did_save(c.client, c.wire, buffer.text);
     }
@@ -79,11 +128,13 @@ fn saved() {
 }
 
 fn stop() {
+    cancel_signature();
     clear_groups();
     clear_links();
     dap::shutdown();
     answer_prompt("");
     stop_servers();
+    close_documents();
     lsp::remove_hints(hints, -1);
     colors.clear();
     deferred.version = -1;

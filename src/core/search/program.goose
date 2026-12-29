@@ -77,6 +77,12 @@ root struct Program {
     literal: u8[>..] = [],
     failures: i64[>..] = [],
     ascii_fold: bool = false,
+    extended_fold: bool = false,
+    filter_start: bool = false,
+    leading: bool[256] = [false;256],
+    anchored: bool = false,
+    multiline: bool = false,
+    crlf: bool = false,
 }
 
 fn fail(p: Program&, message: const u8[:]) {

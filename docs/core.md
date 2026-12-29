@@ -22,7 +22,7 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `selection`, `movement` | `selection`, `movement`, `src/term/commands/movement` | Directed ranges, primary selection, horizontal and vertical motions, words, subwords and paragraphs |
 | `textobject`, `object` | `textobject`, `object`, `structure` | Word, paragraph and pair objects, syntax selections, query captures and object navigation |
 | `surround`, `match_brackets` | `surround`, `match_brackets`, `object` | Matching, enclosing pairs, quoted text and syntax-aware matching |
-| `auto_pairs`, `comment` | `auto_pairs`, `comment` | Pair insertion, skipping and deletion, line and block comment transactions |
+| `auto_pairs`, `comment` | `auto_pairs`, `comment`, `comment/dispatch` | Pair insertion, skipping and deletion, line and block comments, language resolution inside injections |
 | `indent` | `indent`, `indent/query` | Detection, indentation commands, opening lines, splitting pairs, comment continuation and syntax indentation |
 | `case_conversion` | `case_conversion`, `chars` | Case mapping, word boundaries and identifier style conversions |
 | `increment/mod`, `increment/integer`, `increment/date_time` | `increment`, `increment/integer`, `increment/date_time` | Signed 128-bit arithmetic, exponent-free integer formats, separators, calendar and clock increments |
@@ -55,6 +55,10 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 ## Verification
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
+
+Run `python3 -B tests/core_parity.py` for 113,687 additional, deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions. The default run is offline and only builds the Goose tests.
+
+To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 
 Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.
 

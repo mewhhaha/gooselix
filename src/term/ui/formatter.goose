@@ -27,12 +27,16 @@ struct VisualLine {
 fn last_part(row: VisualLine) -> bool { row.end > row.line_end }
 fn in_row(row: VisualLine, pos: i64) -> bool { pos >= row.start && pos < row.end }
 
-fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && width > 10 }
+fn wrap_width(width: i64, opts: const Options&) -> i64 {
+    if opts.wrap_at_text_width && opts.text_width > 0 { min(width,opts.text_width) } else { width }
+}
 
-fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64) -> i64 {
+fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && wrap_width(width,opts) > 10 }
+
+fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64, limit: i64 = 65535) -> i64 {
     var p = start;
     var col = 0;
-    while p < end && (text[p] == ' ' || text[p] == '\t') {
+    while p < end && col <= limit && (text[p] == ' ' || text[p] == '\t') {
         col += hx::grapheme_width(text, p, col, tab_width);
         p += 1;
     }
@@ -91,6 +95,11 @@ fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const O
 fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64) -> i64 {
     if revision < 0 || cache.size != text.len || cache.revision != revision { return hx::line_pos(text, row, revision); }
     if row == cache.first_line { return cache.first_byte; }
+    if hx::lines_indexed(text.len,revision) {
+        cache.first_line = row;
+        cache.first_byte = hx::line_pos(text,row,revision);
+        return cache.first_byte;
+    }
     let near_view = row - cache.first_line;
     let near_cursor = row - cache.row;
     if abs(near_cursor) < abs(near_view) && abs(near_cursor) < 256 {
@@ -123,8 +132,75 @@ fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64) -> i64 {
     width
 }
 
+// Port of helix-core/doc_formatter.rs's bounded checkpoint cache. A
+// checkpoint starts a complete visual row, after word-boundary lookahead.
+// Never store a row from a line with transient annotations. They can change
+// independently of the text revision and affect the positions of all wraps.
+const WRAP_INTERVAL = 1024;
+const WRAP_LINES = 16;
+const WRAP_POINTS = 256;
+struct WrapPoint { byte: i64 = 0, part: i64 = 0 }
+struct WrapIndex {
+    revision: i64 = -1, start: i64 = 0, end: i64 = 0,
+    width: i64 = 0, prefix: i64 = 0, tab: i64 = 0, word: i64 = 0,
+    count: i64 = 0, interval: i64 = WRAP_INTERVAL, used: i64 = 0,
+}
+var wrap_clock = 0;
+var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
+var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
+
+fn wrap_index(revision: i64, start: i64, end: i64, width: i64,
+              prefix: i64, tab: i64, word: i64) -> i64 {
+    wrap_clock += 1;
+    var oldest = 0;
+    for &entry,i in wrap_entries {
+        if entry.revision == revision && entry.start == start && entry.end == end &&
+           entry.width == width && entry.prefix == prefix && entry.tab == tab && entry.word == word {
+            entry.used = wrap_clock;
+            return i;
+        }
+        if entry.used < wrap_entries[oldest].used { oldest = i; }
+    }
+    wrap_entries[oldest] = WrapIndex { revision: revision, start: start, end: end, width: width,
+        prefix: prefix, tab: tab, word: word, count: 1, used: wrap_clock, .. };
+    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, .. };
+    oldest
+}
+
+fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
+    let base = index*WRAP_POINTS;
+    var low = 0;
+    var high = wrap_entries[index].count;
+    while low < high {
+        let mid = low+(high-low)/2;
+        let p = wrap_points[base+mid];
+        if (part >= 0 && p.part <= part) || (part < 0 && p.byte <= byte) { low = mid+1; }
+        else { high = mid; }
+    }
+    var at = max(0,low-1);
+    let cutoff = wrap_points[base+at].part-radius;
+    while at > 0 && wrap_points[base+at].part > cutoff { at -= 1; }
+    wrap_points[base+at]
+}
+
+fn record_wrap(index: i64, byte: i64, part: i64) {
+    let row .= wrap_entries[index];
+    let base = index*WRAP_POINTS;
+    if byte-wrap_points[base+row.count-1].byte < row.interval { return; }
+    if row.count == WRAP_POINTS {
+        // Preserve checkpoints all the way back to column zero, increasing
+        // their spacing instead of dropping the beginning of a long line.
+        row.count /= 2;
+        for i in row.count { wrap_points[base+i] = wrap_points[base+i*2]; }
+        row.interval *= 2;
+    }
+    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part };
+    row.count += 1;
+}
+
 fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
-               end: i64, width: i64, opts: const Options&, hints: const Inlay[:]) {
+               end: i64, width: i64, opts: const Options&, hints: const Inlay[:],
+               target: i64 = -1, target_part: i64 = -1, radius: i64 = 0) {
     if !wraps(width, opts) {
         rows.push(VisualLine {
             line: line, part: 0, start: start, end: end + 1,
@@ -132,13 +208,30 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         });
         return;
     }
-    let indent = indent_columns(text, start, end, opts.tab_width);
-    let retained = if indent <= min(opts.max_indent_retain, width * 2 / 5) { indent } else { 0 };
-    let max_wrap = clamp(opts.max_wrap, 0, width / 4);
-    var first = start;
-    var part = 0;
+    let available = wrap_width(width,opts);
+    let indent = indent_columns(text,start,end,opts.tab_width,available);
+    let retained = if indent <= min(opts.max_indent_retain, available * 2 / 5) { indent } else { 0 };
+    let marker = min(text_width(opts.wrap_indicator),available-1-retained);
+    let max_wrap = clamp(opts.max_wrap, 0, available / 4);
+    let bounded = radius > 0 && radius <= 65536 && end-start > 4096;
+    var index = -1;
+    var initial = WrapPoint { byte: start, .. };
+    if bounded && opts.revision >= 0 {
+        let next = first_inlay(hints,start);
+        if next >= hints.len || hints[next].pos > end {
+            index = wrap_index(opts.revision,start,end,available,marker+retained,opts.tab_width,max_wrap);
+            initial = wrap_start(index,target,target_part,radius);
+        }
+    }
+    var preceding: VisualLine[>..] = [];
+    var head = 0;
+    var seeking = bounded;
+    var stop = -1;
+    var first = initial.byte;
+    var part = initial.part;
     loop {
-        let prefix = if part == 0 { 0 } else { 2 + retained };
+        if index >= 0 { record_wrap(index,first,part); }
+        let prefix = if part == 0 { 0 } else { marker + retained };
         var p = first;
         var col = prefix;
         var word = first;
@@ -147,7 +240,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         while p <= end {
             let at = col + inlay_width(hints, hint, p);
             let width_here = if p == end { 1 } else { hx::grapheme_width(text, p, at, opts.tab_width) };
-            if at + width_here > width && p > first {
+            if at + width_here > available && p > first {
                 // Short unfinished words move as a unit. Long words can
                 // break at a grapheme boundary. Never split a wide glyph.
                 if word > first && word < p && col - word_col <= max_wrap { p = word; }
@@ -159,11 +252,22 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
             p = hx::next_grapheme(text, p);
             if boundary { word = p; word_col = col; }
         }
-        rows.push(VisualLine {
+        let row = VisualLine {
             line: line, part: part, start: first, end: p,
             line_start: start, line_end: end, prefix: prefix, ..
-        });
-        if p > end { break; }
+        };
+        if seeking && (p > end || (target_part < 0 && p > target) ||
+                       (target_part >= 0 && part >= target_part)) {
+            rows.append(preceding[head..]);
+            rows.append(preceding[..head]);
+            seeking = false;
+            stop = part+radius;
+        }
+        if seeking {
+            if preceding.len < radius { preceding.push(row); }
+            else { preceding[head] = row; head = (head+1)%radius; }
+        } else { rows.push(row); }
+        if p > end || part == stop { break; }
         first = p;
         part += 1;
     }
@@ -235,6 +339,15 @@ fn horizontal_window(row: VisualLine&, text: const u8[:], vp: Viewport&, tab_wid
     }
 }
 
+fn visible_line_end(text: const u8[:], row: i64, pos: i64, revision: i64) -> i64 {
+    let probe = min(text.len,pos+1024);
+    let at = hx::line_end(text[..probe],pos);
+    if at < probe || at == text.len { return at; }
+    if !hx::lines_indexed(text.len,revision) { return hx::line_end(text,at); }
+    let next = hx::line_pos(text,row+1,revision);
+    pos+hx::end_without_line_ending(text[pos..next])
+}
+
 // Return the index of the first row to draw. Non-wrapped documents format
 // just the visible rows. For wrapping we only need one screenful of logical
 // lines on each side of the cursor to determine the exact scroll anchor.
@@ -248,8 +361,9 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         if opts.follow_cursor {
             vp.top = scroll_to(vp.top, current, height, opts.scrolloff);
             var col = vp.cache.visual_column;
-            if hints.len != 0 || vp.cache.size != text.len || vp.cache.cursor != cursor ||
-               vp.cache.revision != opts.revision {
+            let h = first_inlay(hints,vp.cache.start);
+            if (h < hints.len && hints[h].pos <= cursor) || vp.cache.size != text.len ||
+               vp.cache.cursor != cursor || vp.cache.revision != opts.revision {
                 let row = VisualLine {
                     line: current, part: 0, start: hx::line_start(text, cursor),
                     end: cursor + 1, line_start: 0, line_end: cursor, prefix: 0, ..
@@ -272,11 +386,17 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         let end = if line == current && vp.cache.size == text.len &&
             vp.cache.start == pos && vp.cache.revision == opts.revision {
             vp.cache.end
-        } else { hx::line_end(text, pos) };
+        } else { visible_line_end(text,line,pos,opts.revision) };
         let before = rows.len;
-        format_line(rows, text, line, pos, end, vp.width, opts, hints);
-        if !wrapped && hints.len == 0 { horizontal_window(rows[before],text,vp,opts.tab_width); }
-        if line == vp.top { anchor = before + clamp(vp.wrap_offset, 0, rows.len - before - 1); }
+        let target = if !track || line > current { pos }
+            else if line < current { end } else { cursor };
+        let target_part = if !track && line == vp.top { vp.wrap_offset } else { -1 };
+        format_line(rows,text,line,pos,end,vp.width,opts,hints,target,target_part,height);
+        if !wrapped && end-pos > 4096 {
+            let h = first_inlay(hints,pos);
+            if h >= hints.len || hints[h].pos > end { horizontal_window(rows[before],text,vp,opts.tab_width); }
+        }
+        if line == vp.top { anchor = before + clamp(vp.wrap_offset-rows[before].part, 0, rows.len - before - 1); }
         if line == current {
             cursor_row = before;
             while cursor_row + 1 < rows.len && !in_row(rows[cursor_row], cursor) { cursor_row += 1; }
@@ -300,12 +420,17 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
 // Logical-line motions still use hx::move_vertically directly.
 fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
                vp: Viewport, opts: const Options&) -> hx::Range {
-    if !wraps(vp.width, opts) { return hx::move_vertically(text, r, delta, extend, opts.tab_width); }
+    if !wraps(vp.width, opts) { return hx::move_vertically(text,r,delta,extend,opts.tab_width,opts.revision); }
     let cursor = hx::cursor(text, r);
-    var start = hx::line_start(text, cursor);
+    var start = hx::position_line_start(text,cursor,opts.revision);
+    let radius = max(1,abs(delta));
     var rows: VisualLine[>..] = [];
     let hints: Inlay[0] = [];
-    format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+    var end = if hx::lines_indexed(text.len,opts.revision) {
+        let next = hx::line_pos(text,hx::line_number(text,cursor,opts.revision)+1,opts.revision);
+        start + hx::end_without_line_ending(text[start..next])
+    } else { hx::line_end(text,start) };
+    format_line(rows,text,0,start,end,vp.width,opts,hints,cursor,-1,radius);
     var at = 0;
     while at + 1 < rows.len && !in_row(rows[at], cursor) { at += 1; }
     let col = if r.old_col >= 0 { r.old_col }
@@ -318,7 +443,8 @@ fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
         if remain == 0 || rows[at].line_end == text.len { break; }
         start = hx::next_grapheme(text, rows[at].line_end);
         rows.clear();
-        format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+        end = hx::line_end(text,start);
+        format_line(rows,text,0,start,end,vp.width,opts,hints,start,-1,radius);
         at = 0;
         remain -= 1;
     }
@@ -327,9 +453,10 @@ fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
         at -= step;
         remain += step;
         if remain == 0 || start == 0 { break; }
-        start = hx::line_start(text, start - 1);
+        end = hx::prev_grapheme(text,start);
+        start = hx::position_line_start(text,end,opts.revision);
         rows.clear();
-        format_line(rows, text, 0, start, hx::line_end(text, start), vp.width, opts, hints);
+        format_line(rows,text,0,start,end,vp.width,opts,hints,end,-1,radius);
         at = rows.len - 1;
         remain += 1;
     }

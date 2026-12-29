@@ -37,6 +37,7 @@ struct Document {
     tab_width: i64 = 4,
     indent: i64 = 0, // DEFAULT_INDENT in Helix is a tab until detection or configuration.
     language: i64 = -1,
+    manual_language: u8[..128] = "",
     last_disk: path::Metadata = path::Metadata {},
     branch: hx::Branch = hx::Branch {},
     revision: i64 = 0,
@@ -60,8 +61,13 @@ struct ViewState {
 
 fn set_language(doc: Document&, id: i64) {
     doc.language = id;
+    doc.manual_language.clear();
+    doc.text_width = 0;
+    doc.tab_width = 4;
+    doc.indent = 0;
     if id >= 0 {
-        let lang = syntax::LANGUAGES[id];
+        let lang = syntax::language(id);
+        doc.text_width = lang.text_width;
         doc.tab_width = lang.tab_width;
         doc.indent = if lang.unit == "\t" { 0 } else { clamp(lang.unit.len,1,16) };
     }
@@ -78,12 +84,12 @@ fn eol(doc: const Document&) -> const u8[:] { if doc.crlf { "\r\n" } else { "\n"
 
 fn comment_token(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::LANGUAGES[doc.language].comment;
+    return syntax::language(doc.language).comment;
 }
 
 fn comment_tokens(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::LANGUAGES[doc.language].comment_tokens;
+    return syntax::language(doc.language).comment_tokens;
 }
 
 fn load_pairs(pairs: const u8[:], out: hx::Pair[>..]&) {

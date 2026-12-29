@@ -132,12 +132,33 @@ fn compact_captures(m: Machine&, best: Hit&, count: i64) {
 
 fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> Hit {
     var n = 0;
-    for i in start..end {
+    var i = start;
+    var converted = start;
+    while i < end {
         var b = text[i];
+        i += 1;
+        if p.extended_fold && b >= 128 {
+            if b == 0xC5 && i < end && text[i] == 0xBF {
+                b = 's';
+                i += 1;
+                converted = i;
+            } else if b == 0xE2 && i+1 < end && text[i] == 0x84 && text[i+1] == 0xAA {
+                b = 'k';
+                i += 2;
+                converted = i;
+            }
+        }
         if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
         while n > 0 && b != p.literal[n] { n = p.failures[n - 1]; }
         if b == p.literal[n] { n += 1; }
-        if n == p.literal.len { return Hit { start: i + 1 - n, end: i + 1, .. }; }
+        if n == p.literal.len {
+            var first = i-n;
+            if converted > first {
+                first = i;
+                for _ in n { first = hx::prev_char(text,first); }
+            }
+            return Hit { start:first, end:i, .. };
+        }
     }
     return Hit {};
 }
@@ -154,6 +175,16 @@ fn find_match(p: const Program&, m: Machine&, text: const u8[:],
     var best = Hit {};
     while at <= end {
         if best.start < 0 {
+            if m.queue.len == 0 && at < end {
+                if p.anchored && at > 0 {
+                    if !p.multiline { break; }
+                    while at < end && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
+                        at += 1;
+                    }
+                } else if p.filter_start {
+                    while at < end && !p.leading[text[at]] { at += 1; }
+                }
+            }
             enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
         }
         let ch, following = hx::decode_char(text, at);

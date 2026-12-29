@@ -9,7 +9,7 @@ import core.history;
 import core.line_ending;
 import core.position;
 import core.selection;
-import core.syntax.config;
+import core.comment.dispatch;
 import core.transaction;
 import view.document;
 import view.editor;
@@ -168,20 +168,8 @@ fn reorder(e: Editor&, cmd: const u8[:]) {
 }
 
 fn toggle_comments(e: Editor&, cmd: const u8[:]) {
-    let doc .= e.docs[e.doc];
     var t = hx::Transaction {};
-    let id = doc.language;
-    let block_available = id >= 0 && syntax::LANGUAGES[id].block_start.len > 0;
-    if cmd == "toggle_block_comments" || (cmd == "toggle_comments" && block_available && comment_token(doc).len == 0) {
-        let left = if block_available { syntax::LANGUAGES[id].block_start } else { "/*" };
-        let right = if block_available { syntax::LANGUAGES[id].block_end } else { "*/" };
-        hx::toggle_block_comments(e.text,e.ranges,left,right,t);
-    } else {
-        let start = hx::line_start(e.text,hx::lo(e.ranges[e.primary]));
-        let token = hx::get_comment_token(e.text,start,comment_tokens(doc));
-        let leader = if token.len > 0 { token } else { comment_token(doc) };
-        hx::toggle_line_comments(e.text,e.ranges,leader,t);
-    }
+    hx::toggle_comments(e.text,e.ranges,e.primary,cmd,e.docs[e.doc].language,t);
     let _ = apply(e,t);
     exit_select(e);
 }

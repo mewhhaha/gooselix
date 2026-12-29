@@ -43,6 +43,8 @@ root struct Editor {
     views: ViewState[>..] = [],
     doc: i64 = -1,
     saved_docs: i64[>..] = [],
+    hidden_changed: bool = false,
+    closed_paths: u8[>..] = [],
     save_due: i64 = -1,
     text: u8[>..] = [],
     ranges: hx::Range[>..] = [],
@@ -194,8 +196,8 @@ fn refresh_pairs(e: Editor&) {
     e.pairs.clear();
     if !e.config.auto_pairs { return; }
     let id = e.docs[e.doc].language;
-    if id >= 0 && syntax::LANGUAGES[id].pairs != "default" {
-        load_pairs(syntax::LANGUAGES[id].pairs,e.pairs);
+    if id >= 0 && syntax::language(id).pairs != "default" {
+        load_pairs(syntax::language(id).pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }
 }
 
@@ -208,7 +210,15 @@ fn checkpoint(e: Editor&) {
     }
 }
 
+fn unregister_file(e: Editor&, id: i64) {
+    if !e.service_active || e.docs[id].path.len == 0 { return; }
+    e.closed_paths.append(e.docs[id].path);
+    e.closed_paths.push(0);
+    if id == e.doc { e.synced_doc = -1; }
+}
+
 fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
+    e.hidden_changed = true;
     let id = e.docs.len;
     let doc .= e.docs.push(Document {});
     if name.len <= doc.path.cap { doc.path.append(name); }

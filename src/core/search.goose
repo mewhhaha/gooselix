@@ -161,19 +161,81 @@ fn last_match(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
     return last;
 }
 
+fn compile_rope_regex(p: hxre::Program&, pattern: const u8[:], smart_case: bool,
+                      crlf: bool, err: u8[>..]&) -> bool {
+    // The prompt formats regex_cursor's BuildError. Keep the underlying
+    // parser detail in p.error for users of the lower-level matcher.
+    let before = err.len;
+    if hxre::compile(p,pattern,smart_case,crlf,err) { return true; }
+    err.pop_n(err.len-before);
+    err.append("error parsing pattern 0");
+    return false;
+}
+
 fn compile_search(p: hxre::Program&, text: const u8[:], pattern: const u8[:],
                   smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
     let crlf = if line_ending.len == 0 { auto_detect_line_ending(text) == "\r\n" }
                else { line_ending == "\r\n" };
-    return hxre::compile(p,pattern,smart_case,crlf,err);
+    return compile_rope_regex(p,pattern,smart_case,crlf,err);
+}
+
+// Helix keeps the compiled expression and a bounded reverse-search ring
+// across successive n / N commands. The active buffer revision and line
+// index epoch disambiguate documents with the same length and query.
+root struct CachedSearch {
+    pattern: u8[>..] = [],
+    revision: i64 = -1,
+    epoch: i64 = -1,
+    size: i64 = -1,
+    crlf: bool = false,
+    smart: bool = false,
+    valid: bool = false,
+}
+
+var last_search = CachedSearch {};
+var search_program = hxre::Program {};
+var search_machine = hxre::Machine {};
+var search_reverse = ReverseSearchCache {};
+var search_wrapped = false;
+var search_exhausted = false;
+
+fn prepare_search(cache: CachedSearch&, text: const u8[:], pattern: const u8[:],
+                  smart_case: bool, err: u8[>..]&, line_ending: const u8[:], revision: i64) -> bool {
+    let crlf = if line_ending.len == 0 { auto_detect_line_ending(text) == "\r\n" }
+               else { line_ending == "\r\n" };
+    if !cache.valid || cache.smart != smart_case || cache.crlf != crlf || cache.pattern != pattern {
+        cache.valid = compile_rope_regex(search_program,pattern,smart_case,crlf,err);
+        if !cache.valid { return false; }
+        cache.pattern.clear();
+        cache.pattern.append(pattern);
+        cache.smart = smart_case;
+        cache.crlf = crlf;
+        cache.revision = -1;
+    }
+    if revision < 0 || cache.revision != revision || cache.size != text.len || cache.epoch != line_epoch {
+        clear_reverse(search_reverse);
+        cache.revision = revision;
+        cache.epoch = line_epoch;
+        cache.size = text.len;
+    }
+    return true;
 }
 
 fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-          delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
-    var program = hxre::Program {};
-    var machine = hxre::Machine {};
-    var cache = ReverseSearchCache {};
-    if !compile_search(program,text,pattern,smart_case,err,line_ending) || ranges.len == 0 { return false; }
+          delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&,
+          line_ending: const u8[:] = "", revision: i64 = -1) -> bool {
+    search_wrapped = false;
+    search_exhausted = false;
+    if ranges.len == 0 || !prepare_search(last_search,text,pattern,smart_case,err,line_ending,revision) {
+        return false;
+    }
+    return search_compiled(text,ranges,primary,delta,extend,wrap,
+                           search_program,search_machine,search_reverse);
+}
+
+fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
+                   delta: i64, extend: bool, wrap: bool, program: const hxre::Program&,
+                   machine: hxre::Machine&, cache: ReverseSearchCache&) -> bool {
     let forward = delta > 0;
     var n = delta;
     var moved = false;
@@ -188,7 +250,9 @@ fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const 
             clear_reverse(cache);
             if forward { hit = hxre::find_match(program,machine,text,0,text.len,false); }
             else { hit = last_match(program,machine,text,start,text.len); }
+            if hit.start >= 0 { search_wrapped = true; }
         }
+        if hit.start < 0 { search_exhausted = true; }
         if hit.end <= 0 { break; }
         let next = with_direction(range(hit.start,hit.end),r.anchor <= r.head);
         if extend {

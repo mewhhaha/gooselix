@@ -72,6 +72,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
     }
     for &s in e.views { if s.doc == id { release_state(s); } }
     for &list in e.jumps { forget_jumps(list,id); }
+    unregister_file(e,id);
     release_text(e.docs[id]);
     e.docs[id].active = false;
     return true;

@@ -55,7 +55,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         if key == "C-d" { e.popup_offset += 1; return; }
         if key == "C-u" { e.popup_offset = max(0,e.popup_offset-1); return; }
         e.popup.clear();
-        if key == "esc" || key == "C-c" { return; }
+        if (key == "esc" || key == "C-c") && !(e.mode == Mode.Insert && e.title == "Signature help") { return; }
     }
     if e.prompt_kind.len > 0 {
         prompt_key(e,key);

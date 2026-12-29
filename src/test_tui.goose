@@ -1,3 +1,4 @@
+import os;
 import tui.queries;
 import tui.layout;
 import tui.widgets.table;
@@ -33,6 +34,11 @@ fn test_geometry() {
 }
 
 fn main() {
+    if arg_count() > 1 {
+        var mode: u8[>..] = [];
+        arg(1,mode);
+        if mode == "themes" { dump_themes(); return; }
+    }
     test_geometry();
     test_tree();
     test_input();
@@ -52,6 +58,9 @@ fn main() {
     test_markdown_syntax();
     test_diagnostic_options();
     test_inline_diagnostics();
+    test_display_options();
+    test_wrap_windows();
+    test_disjoint_views();
     print("TUI tests passed");
 }
 
@@ -631,5 +640,155 @@ fn test_inline_diagnostics() {
         tui::diagnostic(f,0,9,10,3,"a rather long end-of-line message");
         tui::draw_view(f,tui::rect(2,0,width,9),view,text,primary,0,"a","insert",false,true,opts);
         assert(tui::cell_at(f,3+width,1).glyph == ' ');
+    }
+}
+
+fn test_display_options() {
+    var opts = tui::Options {};
+    var out: u8[>..] = [];
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    let primary = [hx::point(0)];
+    let text = "a\tb   c\n        d";
+    assert(tui::display_option(opts,"gutters.layout","set","['diff', 'diagnostics', 'code-action-hint']",out));
+    assert(tui::gutter_width(200,false,40,opts) == 3);
+    assert(!tui::display_option(opts,"gutters","set","['unsupported']",out));
+    assert(tui::display_option(opts,"rulers","set","[5, 12]",out));
+    assert(tui::display_option(opts,"rulers","get","",out) && out == "[5, 12]");
+    assert(!tui::display_option(opts,"rulers","set","[4, -2]",out));
+    assert(tui::display_option(opts,"whitespace.render","set","{default='all', space='none'}",out));
+    assert(tui::display_option(opts,"whitespace.characters.tabpad","set","·",out));
+    assert(tui::display_option(opts,"whitespace.characters.newline","set","$",out));
+    assert(!tui::display_option(opts,"whitespace.characters.tabpad","set","界",out));
+    assert(tui::display_option(opts,"whitespace.render.nbsp","set","all",out));
+    assert(tui::display_option(opts,"indent-guides.character","set",":",out));
+    assert(tui::display_option(opts,"indent-guides.skip-levels","set","1",out));
+    opts.indent_guides = true;
+    opts.code_action_hint = true;
+    tui::begin_frame(f,50,12,"default");
+    tui::diagnostic(f,0,1,2,2);
+    tui::hunk(f,0,1,"add");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"▍●⋮a→··b ⍽␣c$") == 0);
+    assert(find(out,"    :   d") >= 0);
+    assert(tui::cell_at(f,7,5).style == tui::themed(f,"ui.virtual.ruler"));
+    assert(tui::cell_at(f,14,5).style == tui::themed(f,"ui.virtual.ruler"));
+    assert(tui::display_option(opts,"gutters","set","[]",out));
+    assert(tui::gutter_width(200,false,40,opts) == 0);
+    assert(tui::display_option(opts,"soft-wrap.wrap-indicator","set","→",out));
+    assert(tui::display_option(opts,"soft-wrap.wrap-at-text-width","set","true",out));
+    opts.soft_wrap = true;
+    opts.text_width = 12;
+    tui::begin_frame(f,50,12,"default");
+    tui::draw_view(f,f.bounds,view,"0123456789abcdefgh",primary,0,"a","normal",false,true,opts);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"0123456789ab") == 0 && find(out,"→cdefgh") > 0);
+}
+
+fn test_wrap_windows() {
+    var text: u8[>..] = [];
+    text.append("\t");
+    for _ in 12000 { text.append("split a long line 界é\ty "); }
+    var all: tui::VisualLine[>..] = [];
+    var nearby: tui::VisualLine[>..] = [];
+    let no_hints: tui::Inlay[0] = [];
+    let opts = tui::Options { soft_wrap: true, revision: 1000, .. };
+    for width in [44,12,120,44] {
+        all.clear();
+        tui::format_line(all,text,0,0,text.len,width,opts,no_hints);
+        assert(all.len > 1000);
+        for at in [all.len-1, all.len/3, all.len/2, 0, 100, all.len-10] {
+            for by_part in [false,true] {
+                nearby.clear();
+                let target = if by_part { -1 } else { all[at].start };
+                let part = if by_part { at } else { -1 };
+                tui::format_line(nearby,text,0,0,text.len,width,opts,no_hints,target,part,13);
+                let first = max(0,at-13);
+                assert(nearby.len <= 27 && nearby.len >= 14);
+                for row,i in nearby { assert(row == all[first+i]); }
+            }
+        }
+        let here = all[all.len-20].start;
+        let next = tui::move_visual(text,hx::point(here),7,false,tui::Viewport { width: width, .. },opts);
+        assert(next.head == all[all.len-13].start);
+    }
+    var view = tui::Viewport { width: 44, height: 12, .. };
+    hx::index_lines(text,opts.revision);
+    tui::measure_document(text,view.cache,text.len,opts);
+    nearby.clear();
+    let top = tui::visible_rows(nearby,text,view,opts,text.len,0,1,no_hints);
+    assert(nearby.len <= 25 && view.wrap_offset == nearby[top].part && view.wrap_offset > 1000);
+    assert(tui::in_row(nearby[nearby.len-1],text.len));
+}
+
+fn test_disjoint_views() {
+    var text: u8[>..] = [];
+    let line = "x+2+";
+    for i in 6 {
+        for _ in 5000 { text.append(line); }
+        text.append(if i%2 == 0 { "\r\n" } else { "\n" });
+    }
+    var frame = tui::Frame {};
+    var opts = tui::Options { line_numbers: false, language: "goose", revision: 1500, .. };
+    hx::index_lines(text,opts.revision);
+    var view = tui::Viewport {};
+    var first = [hx::point(2)];
+    tui::begin_frame(frame,90,16,"default");
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    assert(frame.native_cache.entries[0].left == 0);
+    assert(frame.native_cache.spans.len < 16000);
+    for i in 6 {
+        assert(tui::source_byte(frame,0,i) == hx::line_pos(text,i,1500));
+        assert(tui::cell_at(frame,2,i).glyph == '2');
+    }
+    let initial = frame.native_cache.clock;
+    tui::begin_frame(frame,90,16,"default");
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    assert(frame.native_cache.clock == initial+1);
+    first[0] = hx::point(19802);
+    tui::begin_frame(frame,90,16,"default");
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    assert(frame.native_cache.entries[1].left > 0);
+    for i in 6 {
+        assert(tui::source_byte(frame,frame.cursor.x,i) == hx::line_pos(text,i,1500)+19802);
+        assert(tui::cell_at(frame,frame.cursor.x,i).glyph == '2');
+    }
+    // A real four-way layout should preserve the content and styles of
+    // all panes across a frame and an explicit language configuration reset.
+    var panes = [tui::Viewport {};4];
+    var docs = ["fn a() {}","fn b() {}","fn c() {}","fn d() {}"];
+    first[0] = hx::point(3);
+    for j in 3 {
+        if j == 2 { ts::shutdown(); }
+        tui::begin_frame(frame,96,18,"default");
+        for doc,i in docs {
+            opts.revision = 1700+i;
+            let x = i%2*48;
+            let y = i/2*9;
+            tui::draw_view(frame,tui::rect(x,y,47,9),panes[i],doc,first,0,"x.goose","normal",false,i==3,opts);
+            assert(tui::cell_at(frame,x+3,y).glyph == doc[3]);
+            assert(tui::cell_at(frame,x,y).style != frame.base);
+        }
+        assert(frame.cursor.x == 51 && frame.cursor.y == 9);
+        if j == 2 { assert(frame.native_cache.clock == 4); }
+        for entry in frame.native_cache.entries { assert(entry.revision >= 1700 && entry.revision < 1704); }
+    }
+}
+
+// Machine-readable output for tests/tui_themes.py. Exclude local overrides
+// so the comparison against the bundled TOML files is reproducible.
+fn dump_themes() {
+    var theme = tui::Theme {};
+    let none: tui::ThemeDirectory[0] = [];
+    for source in tui::THEME_SOURCES {
+        assert(tui::resolve_theme(theme,source.name,"",false,none));
+        for &entry in theme.entries {
+            let style = entry.style;
+            print(source.name,"|",entry.name,"|",style.fg,"|",style.bg,"|",
+                  style.underline_color,"|",style.underline,"|",style.add);
+        }
     }
 }

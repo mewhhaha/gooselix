@@ -23,7 +23,7 @@ SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
        runtime/tutor src/tui/goose_highlights.scm src/term/usage.txt Makefile
-UNITS := platform transaction history core core_lines core_command_line core_fuzzy core_loader core_syntax \
+UNITS := platform transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) core_walk core_parity cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --
@@ -72,6 +72,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/tui_cursor.py
+	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/terminal.py

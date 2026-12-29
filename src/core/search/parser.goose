@@ -7,17 +7,21 @@ import core.chars;
 import core.search.classes;
 import core.search.program;
 
-fn hex_escape(p: Program&, src: const u8[:], c: i64) -> i64 {
+fn hex_escape(p: Program&, src: const u8[:], c: i64, flags: i64) -> i64 {
     let braced = eat(p, src, '{');
-    let digits = if braced { 8 } else if c == 'x' { 2 } else if c == 'u' { 4 } else { 8 };
+    let digits = if c == 'x' { 2 } else if c == 'u' { 4 } else { 8 };
     var value = 0;
     var n = 0;
-    while n < digits && p.at < src.len {
+    skip_extended(p,src,flags);
+    // A braced escape accepts any number of leading zeros.
+    while (braced || n < digits) && p.at < src.len {
         let v = ascii::hex_value(src[p.at]);
         if v < 0 { break; }
         value = value * 16 + v;
+        if value > 0x10FFFF { break; }
         n += 1;
         p.at += 1;
+        skip_extended(p,src,flags);
     }
     if n == 0 || (!braced && n != digits) || (braced && !eat(p, src, '}')) ||
        (value >= 0xD800 && value <= 0xDFFF) || value > 0x10FFFF {
@@ -41,12 +45,23 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
     }
     if c == 'p' || c == 'P' {
         if (flags & ASCII) != 0 { fail(p,"Unicode class in ASCII mode"); }
+        skip_extended(p,src,flags);
         let braced = eat(p, src, '{');
-        let start = p.at;
+        var prop: u8[>..] = [];
         if braced {
-            while p.at < src.len && src[p.at] != '}' { p.at += 1; }
-        } else { p.at = hx::next_char(src, start); }
-        var m = unicode_property(p,src[start..p.at]);
+            skip_extended(p,src,flags);
+            while p.at < src.len && src[p.at] != '}' {
+                let at = p.at;
+                let _ = take_char(p,src);
+                prop.append(src[at..p.at]);
+                skip_extended(p,src,flags);
+            }
+        } else if p.at < src.len {
+            let at = p.at;
+            let _ = take_char(p,src);
+            prop.append(src[at..p.at]);
+        }
+        var m = unicode_property(p,prop);
         if braced && !eat(p, src, '}') { fail(p, "unterminated Unicode class"); }
         m.invert = (c == 'P') != m.invert;
         return m;
@@ -59,12 +74,13 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
     else if c == 'a' { ch = 7; }
     else if c == 'v' { ch = 11; }
     else if c == 'x' || c == 'u' || c == 'U' {
+        skip_extended(p,src,flags);
         let byte = c == 'x' && peek(p,src) != '{';
-        ch = hex_escape(p, src, c);
+        ch = hex_escape(p, src, c, flags);
         if byte && ch > 127 && (flags & ASCII) != 0 { fail(p,"escape can match invalid UTF-8"); }
     }
     else if c >= '0' && c <= '9' { fail(p,"backreferences are unsupported"); }
-    else if hx::char_is_alphabetic(c) { fail(p,"unrecognized escape"); }
+    else if c > 127 || c == '<' || c == '>' || hx::char_is_alphabetic(c) { fail(p,"unrecognized escape"); }
     return char_range(ch,ch);
 }
 
@@ -110,6 +126,11 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
     var left = -1;
     var op = Test.Union;
     var combos = 0;
+    // Only the leading dashes and the very first closing bracket
+    // are literals before range or set-operator parsing starts.
+    skip_extended(p,src,flags);
+    while eat(p,src,'-') { chain = member(p,char_range('-','-')); skip_extended(p,src,flags); }
+    if chain < 0 && eat(p,src,']') { chain = member(p,char_range(']',']')); }
     while p.error.len == 0 {
         skip_extended(p,src,flags);
         if p.at >= src.len { fail(p,"unterminated character class"); break; }
@@ -119,7 +140,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
             if inverse && result >= 0 { p.members[result].invert = !p.members[result].invert; }
             return result;
         }
-        if chain >= 0 && (peek_two(p,src,'&','&') || peek_two(p,src,'-','-') || peek_two(p,src,'~','~')) {
+        if peek_two(p,src,'&','&') || peek_two(p,src,'-','-') || peek_two(p,src,'~','~') {
             let right = class_union(p,chain);
             if left >= 0 { left = member(p,Member { kind: op, a: left, b: right, .. }); }
             else { left = right; }
@@ -144,9 +165,15 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
             } else {
                 var item = class_atom(p,src,flags);
                 skip_extended(p,src,flags);
-                if peek(p,src) == '-' && !peek_two(p,src,'-',']') && !peek_two(p,src,'-','-') {
+                var range = false;
+                if peek(p,src) == '-' {
+                    let dash = p.at;
                     p.at += 1;
                     skip_extended(p,src,flags);
+                    range = peek(p,src) != ']' && peek(p,src) != '-';
+                    if !range { p.at = dash; }
+                }
+                if range {
                     let end = class_atom(p,src,flags);
                     if item.kind != Test.Range || end.kind != Test.Range || end.a < item.a {
                         fail(p,"invalid character class range");
@@ -173,11 +200,20 @@ fn escaped_node(p: Program&, src: const u8[:], flags: i64) -> Node {
         var assertion = if c == 'A' { BEGIN_TEXT } else if c == 'z' { END_TEXT }
                         else if c == 'b' { BOUNDARY } else if c == 'B' { NOT_BOUNDARY }
                         else if c == '<' { BEGIN_WORD } else { END_WORD };
-        if c == 'b' && p.at + 1 < src.len && src[p.at] == '{' && hx::char_is_alphabetic(src[p.at+1]) {
+        if c == 'b' && p.at < src.len && src[p.at] == '{' {
+            let brace = p.at;
             p.at += 1;
-            let start = p.at;
-            while p.at < src.len && src[p.at] != '}' { p.at += 1; }
-            let name = src[start..p.at];
+            skip_extended(p,src,flags);
+            var name: u8[>..] = [];
+            while p.at < src.len && (hx::char_is_alphabetic(src[p.at]) || src[p.at] == '-') {
+                name.push(src[p.at]);
+                p.at += 1;
+                skip_extended(p,src,flags);
+            }
+            if name.len == 0 {
+                p.at = brace;
+                return Node { kind: Kind.Look, value: assertion, flags: flags, .. };
+            }
             if name == "start" { assertion = BEGIN_WORD; }
             else if name == "end" { assertion = END_WORD; }
             else if name == "start-half" { assertion = BEGIN_HALF; }
@@ -207,15 +243,17 @@ fn flag_bit(c: i64) -> i64 {
 
 // Return new flags, capture id, and whether a bare flag group ended here.
 fn group_start(p: Program&, src: const u8[:], flags: i64) -> i64, i64, bool {
+    skip_extended(p,src,flags);
     if !eat(p,src,'?') { return flags, add_group(p,""), false; }
     if eat(p,src,':') { return flags, 0, false; }
     if peek_two(p,src,'P','<') { p.at += 1; }
     if eat(p,src,'<') {
         let start = p.at;
         while p.at < src.len && src[p.at] != '>' {
+            let first = p.at == start;
             let c = take_char(p,src);
             if c != '_' && !hx::char_is_alphabetic(c) &&
-               (p.at - 1 == start || (!hx::char_is_numeric(c) && c != '.' && c != '[' && c != ']')) {
+               (first || (!hx::char_is_numeric(c) && c != '.' && c != '[' && c != ']')) {
                 fail(p,"invalid capture name");
                 break;
             }
@@ -246,13 +284,15 @@ fn group_start(p: Program&, src: const u8[:], flags: i64) -> i64, i64, bool {
     return mode, 0, false;
 }
 
-fn repeat_count(p: Program&, src: const u8[:]) -> i64 {
+fn repeat_count(p: Program&, src: const u8[:], flags: i64) -> i64 {
+    skip_extended(p,src,flags);
     while hx::char_is_space(peek(p,src)) { let _ = take_char(p,src); }
     var count = 0;
     let start = p.at;
     while p.at < src.len && src[p.at] >= '0' && src[p.at] <= '9' {
         count = count * 10 + (src[p.at] - '0');
         p.at += 1;
+        skip_extended(p,src,flags);
         if count > MAX_REPEAT { fail(p,"repetition count too large"); return 0; }
     }
     if p.at == start { fail(p,"missing repetition count"); }
@@ -268,12 +308,14 @@ fn quantify(p: Program&, src: const u8[:], flags: i64, child: i64) -> i64 {
     var low = if c == '+' { 1 } else { 0 };
     var high = if c == '?' { 1 } else { -1 };
     if c == '{' {
-        low = repeat_count(p,src);
+        low = repeat_count(p,src,flags);
         high = low;
         if eat(p,src,',') {
-            if peek(p,src) == '}' { high = -1; } else { high = repeat_count(p,src); }
+            skip_extended(p,src,flags);
+            if peek(p,src) == '}' { high = -1; } else { high = repeat_count(p,src,flags); }
         }
         if !eat(p,src,'}') || (high != -1 && high < low) { fail(p,"invalid repetition range"); }
+        skip_extended(p,src,flags);
     }
     let greedy = eat(p,src,'?') == ((flags & UNGREEDY) != 0);
     return add_node(p,Node { kind: Kind.Repeat, value: child, low: low, high: high, greedy: greedy, .. });

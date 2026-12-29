@@ -42,6 +42,9 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         let vp = e.tree.nodes[e.tree.focus].vp;
         var opts = e.config.view;
         opts.tab_width = width;
+        opts.revision = e.docs[e.doc].revision;
+        let tw = e.docs[e.doc].text_width;
+        opts.text_width = if tw > 0 { tw } else { e.config.text_width };
         for &r in e.ranges {
             if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
             else { r = hx::move_vertically(e.text,r,delta,ext,width,e.docs[e.doc].revision); }

@@ -66,6 +66,7 @@ fn set_buffer_language(e: Editor&, name: const u8[:]) {
     let id = syntax::language_id(name);
     if id < 0 && name != "text" && name != "plaintext" { fail(e,"Unknown language"); return; }
     set_language(e.docs[e.doc],id);
+    if name.len <= e.docs[e.doc].manual_language.cap { e.docs[e.doc].manual_language.append(name); }
     refresh_pairs(e);
     changed(e);
     hx::index_lines(e.text,e.docs[e.doc].revision);

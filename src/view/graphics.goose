@@ -3,6 +3,8 @@
 namespace tui;
 import std;
 import loader.toml;
+import core.chars;
+import core.graphemes;
 
 struct Rect {
     x: i64 = 0,
@@ -170,6 +172,7 @@ struct LineCache {
     first_line: i64 = 0,
     first_byte: i64 = 0,
     horizontal: ColumnCheckpoint = ColumnCheckpoint {},
+    syntax_generation: i64 = -1,
     syntax_start: i64 = 0,
     syntax_query: i64 = -2,
     syntax_state: LexicalState = LexicalState {},
@@ -222,10 +225,14 @@ struct InlineDiagnostics {
     max_diagnostics: i64 = 10,
 }
 
+let GUTTER_NAMES: const u8[:][5] = ["diagnostics","spacer","line-numbers","diff","code-action-hint"];
+let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
+
 struct Options {
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
     line_numbers: bool = true,
+    gutters: u8[..64] = [0,1,2,1,3],
     min_line_width: i64 = 3,
     relative: bool = false,
     cursorline: bool = false,
@@ -242,12 +249,20 @@ struct Options {
     cell_width: i64 = 0,
     cell_height: i64 = 0,
     soft_wrap: bool = false,
+    wrap_at_text_width: bool = false,
+    text_width: i64 = 80,
+    wrap_indicator: u8[..64] = "↪ ",
     max_wrap: i64 = 20,
     max_indent_retain: i64 = 40,
     indent_guides: bool = false,
+    indent_character: u8[..16] = "│",
+    indent_skip_levels: i64 = 0,
     indent_width: i64 = 0,
     ruler: i64 = 0,
+    rulers: u16[..64] = [],
     whitespace: bool = false,
+    render_whitespace: i64[5] = [-1;5],
+    whitespace_characters: u8[..16][6] = ["·","⍽","␣","→","⏎"," "],
     color_swatches: bool = true,
     color_values: bool = false,
     read_only: bool = false,
@@ -354,5 +369,117 @@ fn diagnostic_option(v: Options&, name: const u8[:], op: const u8[:],
     if key == "prefix-len" { return diagnostic_number(d.prefix_len,op,value,out); }
     if key == "max-wrap" { return diagnostic_number(d.max_wrap,op,value,out); }
     if key == "max-diagnostics" { return diagnostic_number(d.max_diagnostics,op,value,out); }
+    false
+}
+
+fn display_character(dst: u8[..16]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { out.append(dst); return true; }
+    if op != "set" || value.len == 0 || value.len > dst.cap || hx::char_at(value,0) < 32 ||
+       hx::next_grapheme(value,0) != value.len || hx::grapheme_width(value,0,0,4) != 1 { return false; }
+    dst.clear();
+    dst.append(value);
+    true
+}
+
+fn show_whitespace(v: const Options&, index: i64) -> bool {
+    let val = v.render_whitespace[index];
+    if val < 0 { v.whitespace } else { val == 1 }
+}
+
+fn display_rulers(v: Options&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" {
+        out.push('[');
+        for n,i in v.rulers {
+            if i > 0 { out.append(", "); }
+            format(out,n);
+        }
+        out.push(']');
+        return true;
+    }
+    if op != "set" { return false; }
+    var decoded: u8[>..] = [];
+    if starts_with(trim(value),"[") {
+        if !toml::array(value,decoded,',') { return false; }
+    } else { decoded.append(value); }
+    var columns: u16[..64] = [];
+    var first = 0;
+    for at in decoded.len+1 {
+        if at < decoded.len && decoded[at] != ',' { continue; }
+        let item = trim(decoded[first..at]);
+        first = at+1;
+        if item.len == 0 { continue; }
+        let n,ok = parse_int(item);
+        if !ok || n < 0 || n > 65535 || columns.len == columns.cap { return false; }
+        columns.push(n as u16);
+    }
+    v.ruler = 0;
+    v.rulers = columns;
+    true
+}
+
+fn display_whitespace(v: Options&, name: const u8[:], op: const u8[:],
+                      value: const u8[:], out: u8[>..]&) -> bool {
+    if name == "whitespace.render" || name == "whitespace.render.default" {
+        if op == "get" { out.append(if v.whitespace { "all" } else { "none" }); return true; }
+        if op == "toggle" { v.whitespace = !v.whitespace; }
+        else if op == "set" && starts_with(trim(value),"{") {
+            var settings: i64[5] = [-1;5];
+            var fallback = false;
+            for i in 6 {
+                let key = if i == 5 { "default" } else { WHITESPACE_NAMES[i] };
+                let raw = toml::field(value,key);
+                if raw.len == 0 { continue; }
+                var item: u8[>..] = [];
+                if !toml::decode(raw,item) || (item != "all" && item != "none") { return false; }
+                if i == 5 { fallback = item == "all"; }
+                else { settings[i] = if item == "all" { 1 } else { 0 }; }
+            }
+            v.whitespace = fallback;
+            v.render_whitespace = settings;
+            return true;
+        } else if op == "set" && (value == "all" || value == "none") { v.whitespace = value == "all"; }
+        else { return false; }
+        if name == "whitespace.render" { for &n in v.render_whitespace { n = -1; } }
+        return true;
+    }
+    if starts_with(name,"whitespace.characters.") {
+        for key,i in WHITESPACE_NAMES {
+            if key == name[22..] { return display_character(v.whitespace_characters[i],op,value,out); }
+        }
+    }
+    if starts_with(name,"whitespace.render.") {
+        for key,i in WHITESPACE_NAMES {
+            if key != name[18..] || i == 5 { continue; }
+            let show = show_whitespace(v,i);
+            if op == "get" { out.append(if show { "all" } else { "none" }); }
+            else if op == "toggle" { v.render_whitespace[i] = if show { 0 } else { 1 }; }
+            else if op == "set" && (value == "all" || value == "none") {
+                v.render_whitespace[i] = if value == "all" { 1 } else { 0 };
+            } else { return false; }
+            return true;
+        }
+    }
+    false
+}
+
+fn display_option(v: Options&, name: const u8[:], op: const u8[:],
+                  value: const u8[:], out: u8[>..]&) -> bool {
+    if name == "gutters" || name == "gutters.layout" {
+        if !status_list(v.gutters,GUTTER_NAMES,op,value,out) { return false; }
+        if op == "set" { v.line_numbers = true; }
+        return true;
+    }
+    if name == "rulers" { return display_rulers(v,op,value,out); }
+    if starts_with(name,"whitespace.") { return display_whitespace(v,name,op,value,out); }
+    if name == "indent-guides.character" { return display_character(v.indent_character,op,value,out); }
+    if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out); }
+    if name == "soft-wrap.wrap-indicator" { return status_text(v.wrap_indicator,op,value,out); }
+    if name == "soft-wrap.wrap-at-text-width" {
+        if op == "get" { out.append(if v.wrap_at_text_width { "true" } else { "false" }); }
+        else if op == "toggle" { v.wrap_at_text_width = !v.wrap_at_text_width; }
+        else if op == "set" && (value == "true" || value == "false") { v.wrap_at_text_width = value == "true"; }
+        else { return false; }
+        return true;
+    }
     false
 }

@@ -5,6 +5,10 @@ import os;
 import core.transaction;
 import core.line_ending;
 import core.line_index;
+import core.graphemes;
+import core.position;
+import core.selection;
+import core.search;
 
 fn time_edit(text: u8[>..]&, at: i64, cursors: i64, count: i64, sum: i64&, indexed: bool) -> i64 {
     var add = hx::Transaction {};
@@ -57,7 +61,46 @@ fn bench(size: i64, count: i64, indexed: bool) {
     hx::invalidate_lines();
 }
 
+fn bench_flags() {
+    var text: u8[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    var primary = 0;
+    for _ in 3000 {
+        ranges.push(hx::point(text.len));
+        text.append("🇦");
+    }
+    let start = clock_ns();
+    hx::ensure_invariants(text,ranges,primary);
+    let aligned = clock_ns();
+    let col = hx::visual_col(text,text.len,4);
+    let measured = clock_ns();
+    let end = hx::offset_graphemes(text,0,1800);
+    let front = hx::offset_graphemes(text,end,-1800);
+    let moved = clock_ns();
+    assert(ranges.len == 1500 && col == 3000 && end == text.len && front == 0);
+    print("3000 RIs ns/align ",aligned-start," ns/width ",measured-aligned," ns/roundtrip ",moved-measured);
+}
+
+fn bench_search() {
+    var text: u8[>..] = [];
+    var err: u8[>..] = [];
+    for _ in 10000 { text.append("needle 0123456789\n"); }
+    var ranges: hx::Range[>..] = [hx::point(text.len)];
+    var primary = 0;
+    let before = clock_ns();
+    assert(hx::search(text,ranges,primary,"needle",-1,false,false,true,err,"\n",90));
+    let after = clock_ns();
+    for _ in 1000 {
+        assert(hx::search(text,ranges,primary,"needle",-1,false,false,true,err,"\n",90));
+    }
+    let elapsed = clock_ns()-after;
+    assert(ranges[0].anchor == text.len-"needle 0123456789\n".len*1001);
+    print("reverse search ns/first ",after-before," ns/repeat ",elapsed/1000);
+}
+
 fn main() {
+    bench_flags();
+    bench_search();
     for enabled in [false,true] {
         print("Line index enabled = ",enabled);
         bench(4096,1000,enabled);

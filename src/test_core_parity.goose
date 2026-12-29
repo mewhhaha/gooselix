@@ -8,6 +8,12 @@ import core.search.compiler;
 import core.selection;
 import core.movement;
 import core.wrap;
+import core.increment;
+import core.case_conversion;
+import core.indent;
+import core.auto_pairs;
+import core.comment;
+import core.transaction;
 import core.textobject;
 
 fn number(raw: const u8[:]) -> i64 {
@@ -72,21 +78,75 @@ fn object(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
     format(out,result.anchor,",",result.head);
 }
 
-fn selection(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+fn ranges_from(data: const u8[:], ranges: hx::Range[>..]&) -> i64 {
     let index,tail,_ = split_once(data,',');
     var primary = number(index);
-    var ranges: hx::Range[>..] = [];
     for pair in split(tail,';') {
         let aa,bb,_ = split_once(pair,',');
         ranges.push(hx::range(number(aa),number(bb)));
     }
     hx::normalize(ranges,primary);
+    return primary;
+}
+
+fn selection(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    var ranges: hx::Range[>..] = [];
+    var primary = ranges_from(data,ranges);
     if op == 1 { hx::merge_ranges(ranges,primary); }
     else if op == 2 { hx::merge_consecutive_ranges(ranges,primary); }
     else if op == 3 { hx::ensure_invariants(text,ranges,primary); }
     else if op == 4 { hx::split_on_newline(text,ranges,primary); }
     format(out,primary);
     for r in ranges { format(out,";",r.anchor,",",r.head); }
+}
+
+fn comments(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    var ranges: hx::Range[>..] = [];
+    var primary = ranges_from(data,ranges);
+    hx::ensure_invariants(text,ranges,primary);
+    if op == 0 {
+        var lines: hx::Range[>..] = [];
+        hx::split_lines_of_selection(text,ranges,lines);
+        for r in lines { format(out,";",r.anchor,",",r.head); }
+        return;
+    }
+    var t = hx::Transaction {};
+    if op == 1 { hx::toggle_line_comments(text,ranges,"//",t); }
+    else if op == 2 { hx::toggle_line_comments(text,ranges,"§",t); }
+    else { hx::toggle_block_comments(text,ranges,"/*","*/",t,"/*\n*/\n/**\n*/\n<!--\n-->"); }
+    assert(hx::prepare(t,text.len));
+    for r in t.selection { format(out,";",r.anchor,",",r.head); }
+    out.push(':');
+    var buffer: u8[>..] = [];
+    buffer.append(text);
+    hx::apply_text(buffer,t);
+    out.append(buffer);
+}
+
+fn pairs(ch: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    let a,b,_ = split_once(data,',');
+    let r = hx::range(number(a),number(b));
+    var t = hx::Transaction {};
+    if ch == 0 {
+        let remove,new_r,ok = hx::auto_pair_delete(text,r);
+        if !ok { return; }
+        hx::delete(t,remove.anchor,remove.head);
+        t.selection.push(new_r);
+    } else {
+        var inserted: u8[>..] = [];
+        let new_r,ok = hx::auto_pair_insert(text,r,ch,inserted);
+        if !ok { return; }
+        let pos = hx::cursor(text,r);
+        hx::change(t,pos,pos,inserted);
+        t.selection.push(new_r);
+    }
+    var buffer: u8[>..] = [];
+    buffer.append(text);
+    var ranges: hx::Range[>..] = [r];
+    var primary = 0;
+    assert(hx::prepare(t,text.len));
+    hx::apply_changes(buffer,ranges,primary,t);
+    format(out,ranges[0].anchor,",",ranges[0].head,":",buffer);
 }
 
 fn main() {
@@ -101,11 +161,23 @@ fn main() {
         let nn,rest,_ = split_once(num,'\t');
         let n = number(nn);
         if kind == "W" { hx::reflow_hard_wrap(rest,n,out); }
+        else if kind == "I" {
+            let _ = hx::increment(rest,n,out);
+        } else if kind == "D" {
+            format(out,hx::auto_detect_indent_style(rest));
+        } else if kind == "K" {
+            if n == 0 { hx::to_pascal_case(rest,out); }
+            else if n == 1 { hx::to_camel_case(rest,out); }
+            else if n == 2 { hx::to_lower_case(rest,out); }
+            else { hx::to_upper_case(rest,out); }
+        }
         else {
             let code,text,_ = split_once(rest,'\t');
             if kind == "M" { movement(n,code,text,out); }
             else if kind == "O" { object(n,code,text,out); }
             else if kind == "S" { selection(n,code,text,out); }
+            else if kind == "C" { comments(n,code,text,out); }
+            else if kind == "P" { pairs(n,code,text,out); }
             else { assert(kind == "R"); regex(code,text,n != 0,out); }
         }
         results.append(out);

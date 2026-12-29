@@ -5,7 +5,7 @@ import os;
 import core.chars;
 import core.line_ending;
 import core.selection;
-import core.syntax.config;
+import core.syntax;
 import stdx.path;
 import view.document;
 import view.editor;
@@ -101,7 +101,10 @@ fn option_labels(e: Editor&) {
         tui::theme_names(themes);
         for name in split(themes,'\n') { if starts_with(name,tail) { line::add(e.prompt_options,name); } }
     } else if cmd == "set-language" {
-        for item in syntax::LANGUAGES { if starts_with(item.name,tail) { line::add(e.prompt_options,item.name); } }
+        for id in syntax::language_count() {
+            let item = syntax::language(id);
+            if starts_with(item.name,tail) { line::add(e.prompt_options,item.name); }
+        }
     } else if cmd == "open" || cmd == "vsplit" || cmd == "hsplit" || starts_with(cmd,"write") ||
               cmd == "move" || cmd == "read" || cmd == "change-current-directory" || cmd == "push-directory" {
         let start = path::last_separator(tail,' ')+1;

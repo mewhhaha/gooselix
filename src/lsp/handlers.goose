@@ -47,8 +47,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     let method = r.method;
     if method == req::Initialize {
         if !lsp::initialized(c.client, c.wire, value) { c.wire.failed = true; return; }
-        open_document(c);
-        event::schedule(c.client.refresh, rpc::now(), 25);
+        open_associated(c);
     } else if method == req::GotoDefinition || method == req::GotoDeclaration ||
               method == req::GotoImplementation || method == req::GotoTypeDefinition ||
               method == req::References {
@@ -58,7 +57,12 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::HoverRequest || method == req::SignatureHelpRequest {
         var text: u8[>..] = [];
         if method == req::HoverRequest { lsp::hover(value, text); }
-        else { lsp::signature_help(value, text); }
+        else { lsp::signature_help(value, text, signature_docs); }
+        if method == req::SignatureHelpRequest && r.context == 1 {
+            if signature.provider != c.client.id || signature.cursor != r.cursor || signature.version != r.version { return; }
+            signature.active = text.len > 0;
+            if !signature.active { return; }
+        }
         if text.len > 0 { show(if method == req::HoverRequest { "Hover" } else { "Signature help" }, text); }
         else { status("No documentation available"); }
     } else if method == req::DocumentSymbolRequest || method == req::WorkspaceSymbolRequest {
@@ -165,7 +169,7 @@ fn poll_connection(c: Connection) {
         remove_diagnostics(c.client.id);
         clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
-        lsp::shutdown(c.client, c.wire);
+        close_connection(c);
     } else if rpc::queued(c.wire) { let _ = rpc::flush(c.wire); }
 }
 

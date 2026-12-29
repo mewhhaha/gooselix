@@ -10,7 +10,9 @@ import core.selection;
 import core.snippets.active;
 import core.syntax;
 import core.transaction;
+import dap.terminal;
 import lsp.services;
+import lsp.connections;
 import lsp.result;
 import lsp.state;
 import lsp.commands;
@@ -27,22 +29,47 @@ import term.ui.line;
 
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
+    for file in split(e.closed_paths,0) { if file.len > 0 { svc::closed(file); } }
+    e.closed_paths.clear();
     let doc = e.docs[e.doc];
-    if e.synced_doc != e.doc || e.synced_revision != doc.revision || e.config_changed || e.saved_docs.len > 0 {
+    let hidden = e.hidden_changed || e.config_changed;
+    if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
         if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
             var root: u8[>..] = [];
             if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
             svc::trust(e.local_trust && root == e.root);
             svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
             svc::set_completion(e.config.word_completion,e.config.path_completion);
+            if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
             e.config_changed = false;
         }
-        svc::sync(doc.path,e.text,syntax::language_name(doc.language),e.cwd);
+        var language: u8[>..] = [];
+        language.append(syntax::language_name(doc.language));
+        svc::sync(doc.path,e.text,language,e.cwd);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
+        var snapshot: u8[>..] = [];
+        if hidden {
+            for &d,id in e.docs {
+                if id == e.doc || !d.active || d.path.len == 0 { continue; }
+                language.clear();
+                language.append(syntax::language_name(d.language));
+                snapshot.clear();
+                snapshot.append(stored_text(d));
+                svc::sync_hidden(d.path,snapshot,language,e.cwd);
+            }
+            e.hidden_changed = false;
+        }
         for id in e.saved_docs {
             if id == e.doc { svc::saved(); }
-            else { svc::file_event(e.docs[id].path,2); }
+            else if e.docs[id].active {
+                let d .= e.docs[id];
+                language.clear();
+                language.append(syntax::language_name(d.language));
+                snapshot.clear();
+                snapshot.append(stored_text(d));
+                svc::saved_hidden(d.path,snapshot,language,e.cwd);
+            }
         }
         e.saved_docs.clear();
         e.service_active = true;
@@ -92,7 +119,7 @@ fn service_edits(e: Editor&) -> bool {
         let _ = replace_document(e,svc::result.data[file.new_a..file.new_b]);
         checkpoint(e);
     }
-    if e.doc != original { switch(e,original); e.mode = mode; }
+    if e.doc != original { switch(e,original); e.mode = mode; e.hidden_changed = true; }
     return true;
 }
 
@@ -151,6 +178,9 @@ fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
         let r = e.ranges[e.primary];
         svc::focus(cursor(e),hx::lo(r),hx::hi(r));
+        let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
+                       e.picker.len == 0 && (e.popup.len == 0 || e.title == "Signature help");
+        svc::signature_context(cursor(e),enabled,e.config.display_signature_docs);
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;

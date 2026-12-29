@@ -19,6 +19,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "grammar": "b79914af478cf9df42f055cbab91ed7103cde1519f5d271781fcd7d4832885c4",
+    "increments": "fe2d71662bd83998c80aef26b48a910a07d8d6299e461a4032243605195e32b4",
+    "casing": "7ef6a5c626bdbb2df4ae1bc887ffebe72c8e1a57457b56963c834cd91b44f779",
+    "indent": "4c7f5fae01a1096252b2f8587646c4f90925f7c2da5ddeff078c5516a98c925f",
+    "comments": "4b68665f5ca58dfe5e52bd1f4cca9d16a212f5110a9e1841f97250ae7f7db3af",
+    "pairs": "c13ba5a876c3042b62dc96b344c41053bb5f7dc74f3db2166f38da5333473d6e",
+    "selections": "74373c96b299cf8404a2ee2af976e11ba44554e1b3a79de32d752860743cf761",
+    "objects": "7e996230e3224e0a91d95ee26126364339e3abab4f1cdf852234470b58115619",
     "wrap": "dc0b5b45ee07ad7f45b04d3c048755342c9cee4af97cb455abfa849bad924b08",
     "movement": "1ff0f68bb2ea88ae6fec9f25f4b6d3c6abe44684e0901fbb9ae5590054b3ba8d",
     "regex": "45fabf354957e7c8ac6edb72d1913b82a5ce8dab4913096eb139aa6afa273062",
@@ -28,6 +36,8 @@ EXPECTED = {
 }
 
 
+# Keep combinations of test characters and operators grouped for readability.
+# fmt: off
 def wrap():
     rng = random.Random(741)
     cases = []
@@ -35,21 +45,8 @@ def wrap():
         width = rng.randint(1, 60)
         prefix = rng.choice(["", "", "", "> ", "- ", "* ", "#", "// ", "    ", "- [x] ", "\t"])
         words = [
-            "a",
-            "b",
-            "foo",
-            "---",
-            "café",
-            "f🎏o",
-            "fa\u0301",
-            "好",
-            "é",
-            "\x1b[31mfoo\x1b[0m",
-            "👩🏿‍🎤",
-            "     ",
-            "quick",
-            "\t",
-            "one-two",
+            "a", "b", "foo", "---", "café", "f🎏o", "fa\u0301", "好", "é",
+            "\x1b[31mfoo\x1b[0m", "👩🏿‍🎤", "     ", "quick", "\t", "one-two",
             "z" * rng.randint(2, 27),
         ]
         lines = []
@@ -61,24 +58,9 @@ def wrap():
         cases.append(f"W\t{width}\t{text}")
     for width in [1, 3, 7, 10, 40]:
         for text in [
-            "",
-            "\n",
-            "\r\n",
-            "\n\n",
-            "aa\n\n",
-            " \n \n",
-            " - ",
-            "--",
-            ">>",
-            "a\n\nb",
-            "\nfoo",
-            "\n\n> foo\n> bar",
-            "a  ",
-            "a  b  c  ",
-            "\t\thello  world",
-            "漢字\t word",
-            "🇮🇸 sdf",
-            "jolly-fast-tree",
+            "", "\n", "\r\n", "\n\n", "aa\n\n", " \n \n", " - ", "--", ">>", "a\n\nb",
+            "\nfoo", "\n\n> foo\n> bar", "a  ", "a  b  c  ", "\t\thello  world",
+            "漢字\t word", "🇮🇸 sdf", "jolly-fast-tree",
         ]:
             cases.append(f"W\t{width}\t{text}")
     return cases
@@ -90,25 +72,8 @@ def movement():
     for i in range(5000):
         parts = rng.choices(
             [
-                "a",
-                "b",
-                "α",
-                "\t",
-                "e\u0301",
-                "好",
-                "1",
-                "_",
-                "2",
-                "Z",
-                "♥️",
-                "👨🏽‍🚒",
-                "!",
-                "/",
-                " ",
-                "  ",
-                "\n",
-                "\n",
-                "\r\n",
+                "a", "b", "α", "\t", "e\u0301", "好", "1", "_", "2", "Z", "♥️",
+                "👨🏽‍🚒", "!", "/", " ", "  ", "\n", "\n", "\r\n",
             ],
             k=rng.randint(1, 40),
         )
@@ -127,76 +92,21 @@ def regex():
     rng = random.Random(741)
     cases = []
     tokens = [
-        "a",
-        "b",
-        "c",
-        "A",
-        "[ab]",
-        "[a-z]",
-        "[^b]",
-        ".",
-        r"\b",
-        r"\B",
-        r"\d",
-        r"\w",
-        r"\s",
-        "^",
-        "$",
-        "α",
-        "好",
-        r"\pL",
-        r"\p{Letter}",
-        r"\P{ASCII}",
-        r"[[:alnum:]]",
-        "(a?)",
-        "(a+b?)",
-        "(a|ab|b)",
-        "(?:a|)",
-        "(?:|a)",
-        "(.*)",
-        "(.*?)",
-        "(ab)",
+        "a", "b", "c", "A", "[ab]", "[a-z]", "[^b]", ".", r"\b", r"\B", r"\d", r"\w",
+        r"\s", "^", "$", "α", "好", r"\pL", r"\p{Letter}", r"\P{ASCII}", r"[[:alnum:]]",
+        "(a?)", "(a+b?)", "(a|ab|b)", "(?:a|)", "(?:|a)", "(.*)", "(.*?)", "(ab)",
         "[a-z&&[^b]]",
     ]
     opts = ["", "*", "+", "?", "*?", "+?", "{0,3}", "{1,2}", "{2,}", "{0,1}?"]
     texts = [
-        "",
-        "a",
-        "aab",
-        "aabc",
-        "aa aaa",
-        "Aa😀 αα a\n好 好",
-        "a\r\nb\r\n",
-        "_abc 11\nαé",
-        "a\rbb\nb",
-        "🔥t",
-        "caba",
-        "\r\n\r\n",
-        "bbabbab",
-        "aba🧑🏻‍💻ab",
+        "", "a", "aab", "aabc", "aa aaa", "Aa😀 αα a\n好 好", "a\r\nb\r\n", "_abc 11\nαé",
+        "a\rbb\nb", "🔥t", "caba", "\r\n\r\n", "bbabbab", "aba🧑🏻‍💻ab",
     ]
     patterns = [
-        r"(?i)ss",
-        r"(?i)ſ",
-        r"(?i)k",
-        r"\b{start}",
-        r"\b{end-half}",
-        r"\b{start-half}",
-        r"\b{end}",
-        r"(?i:α+)",
-        r"(?-u:\b)",
-        r"(?-u:\w+)",
-        r"[a-z~~a-c]",
-        r"(\w+\s*)*",
-        r"((a?)*)",
-        r"(a?)*",
-        r"((a*)*)*",
-        r"(a*)+",
-        r"(a+?)*",
-        r"(a|b)+",
-        r"a{,2}",
-        r"\p{Greek}",
-        r"\p{Scx=Greek}",
+        r"(?i)ss", r"(?i)ſ", r"(?i)k", r"\b{start}", r"\b{end-half}", r"\b{start-half}",
+        r"\b{end}", r"(?i:α+)", r"(?-u:\b)", r"(?-u:\w+)", r"[a-z~~a-c]", r"(\w+\s*)*",
+        r"((a?)*)", r"(a?)*", r"((a*)*)*", r"(a*)+", r"(a+?)*", r"(a|b)+", r"a{,2}",
+        r"\p{Greek}", r"\p{Scx=Greek}",
     ]
     for i in range(500):
         pattern = rng.choice(["", "", "", "(?m)", "(?s)", "(?i)", "(?U)"]) + "".join(
@@ -228,126 +138,28 @@ def unicode_properties():
 
 def extended():
     pats = [
-        "a++",
-        "a**",
-        "a?+",
-        "a+?+",
-        "a{1,2}*",
-        "a???",
-        "a{2,3}{1,2}",
-        "((a?)+?)*",
-        "a++b",
-        "a*+b",
-        "a?{0,3}",
-        "(?-u:.)",
-        "(?-u:[^abc])",
-        "(?-u:[^a-z&&[a]])",
-        "(?-u:é)",
-        "(?-u:[é])",
-        "(?-u:\\D)",
-        "(?-u:\\b)",
-        "(?-u:\\B)",
-        "(?-u:\\W)",
-        "(?-u:\\S)",
-        "(?-u:\\xFF)",
-        "(?-u:\\x{ff})",
-        "(?-u:\\u00ff)",
-        "(?-u:[[:^ascii:]])",
-        "(?i)[a-z]+",
-        "(?i)[a-ſ]+",
-        "(?i)[^ςσ]+",
-        "(?i)[K]+",
-        "(?i)\\P{ASCII}+",
-        "(?i)\\p{Lu}+",
-        "(?i)\\p{ASCII}+",
-        "(?i)\\p{Greek}",
-        "(?i)\\w+",
-        "(?i)\\W+",
-        "(?i:[[:upper:]])",
-        "(?i)[a-z&&[^b-d]]+",
-        "(?i)[A-Z--[c]]+",
-        "\\p{IsGreek}",
-        "\\p{sc!=Greek}",
-        "\\p{gc=Any}",
-        "\\p{gc=ASCII}",
-        "\\p{White_Space}",
-        "\\p{gc=Assigned}",
-        "(?x) a #hey\n b",
-        "[a[b]c]+",
-        "[]]",
-        "[--]",
-        "[a&&]",
-        "[a~~]",
-        "[a--]",
-        "[&&]",
-        "[a-z&&b-d]",
-        "[[:^alpha:]]",
-        "[[:word:]]",
-        "(?:(?i)a(?-i:bc))",
-        "(?ii)a",
-        "(?i-i)a",
-        "(?i-)a",
-        "(?-i)a",
-        "(?i:abc)",
-        "(?-x:a\\ b)",
-        "a{foo}",
-        "a{}",
-        "a{,3}",
-        "a{1,}",
-        "a{1, 3}",
-        "a{ 1, 3 }",
-        "\\<a",
-        "a\\>",
-        "\\b{start}a",
-        "a\\b{end}",
-        "\\b{start-half}",
-        "\\b{end-half}",
-        "(?sR).+",
-        "(?s).*?",
-        "(?-m)^.*$",
-        "\\R",
-        "\\e",
-        "\\Z",
-        "\\q",
-        "\\!",
-        "\\@",
-        "\\_",
-        "\\0",
-        "\\#",
-        "^(?<n>[a-zA-Z]+) (?P<x>\\w+)$",
-        "(?P<a>a)(?P<a>b)",
-        "(?P<é>é)",
-        "(?<0>a)",
-        "(?<.a>b)",
-        "(?<a.b>c)",
-        "(?P<a[1]>c)",
-        "(?P<a_1>c)",
-        "(?:^|$)+",
-        "(a*)*",
-        "(a?){3,}",
-        "(a|aa)+",
-        "(?:a|ab)+b",
-        "(.*?)+",
-        "(.*?)+$",
-        "(a*?)?b",
-        "(?:a?|b)*",
-        "(a?)*?",
-        "((a?|b)*)*",
+        "a++", "a**", "a?+", "a+?+", "a{1,2}*", "a???", "a{2,3}{1,2}", "((a?)+?)*", "a++b",
+        "a*+b", "a?{0,3}", "(?-u:.)", "(?-u:[^abc])", "(?-u:[^a-z&&[a]])", "(?-u:é)",
+        "(?-u:[é])", "(?-u:\\D)", "(?-u:\\b)", "(?-u:\\B)", "(?-u:\\W)", "(?-u:\\S)",
+        "(?-u:\\xFF)", "(?-u:\\x{ff})", "(?-u:\\u00ff)", "(?-u:[[:^ascii:]])",
+        "(?i)[a-z]+", "(?i)[a-ſ]+", "(?i)[^ςσ]+", "(?i)[K]+", "(?i)\\P{ASCII}+",
+        "(?i)\\p{Lu}+", "(?i)\\p{ASCII}+", "(?i)\\p{Greek}", "(?i)\\w+", "(?i)\\W+",
+        "(?i:[[:upper:]])", "(?i)[a-z&&[^b-d]]+", "(?i)[A-Z--[c]]+", "\\p{IsGreek}",
+        "\\p{sc!=Greek}", "\\p{gc=Any}", "\\p{gc=ASCII}", "\\p{White_Space}",
+        "\\p{gc=Assigned}", "(?x) a #hey\n b", "[a[b]c]+", "[]]", "[--]", "[a&&]", "[a~~]",
+        "[a--]", "[&&]", "[a-z&&b-d]", "[[:^alpha:]]", "[[:word:]]", "(?:(?i)a(?-i:bc))",
+        "(?ii)a", "(?i-i)a", "(?i-)a", "(?-i)a", "(?i:abc)", "(?-x:a\\ b)", "a{foo}",
+        "a{}", "a{,3}", "a{1,}", "a{1, 3}", "a{ 1, 3 }", "\\<a", "a\\>", "\\b{start}a",
+        "a\\b{end}", "\\b{start-half}", "\\b{end-half}", "(?sR).+", "(?s).*?", "(?-m)^.*$",
+        "\\R", "\\e", "\\Z", "\\q", "\\!", "\\@", "\\_", "\\0", "\\#",
+        "^(?<n>[a-zA-Z]+) (?P<x>\\w+)$", "(?P<a>a)(?P<a>b)", "(?P<é>é)", "(?<0>a)",
+        "(?<.a>b)", "(?<a.b>c)", "(?P<a[1]>c)", "(?P<a_1>c)", "(?:^|$)+", "(a*)*",
+        "(a?){3,}", "(a|aa)+", "(?:a|ab)+b", "(.*?)+", "(.*?)+$", "(a*?)?b", "(?:a?|b)*",
+        "(a?)*?", "((a?|b)*)*",
     ]
     texts = [
-        "",
-        "a",
-        "aaa",
-        "aab",
-        "abcde0a",
-        "abc !©ß",
-        "ΣσςßſKÅ",
-        "\r\na\r\n",
-        "_a╦é.",
-        "a b",
-        "a# _💣🧑🏻‍💻",
-        "baaaaab",
-        "\x0c\x0b -]ς",
+        "", "a", "aaa", "aab", "abcde0a", "abc !©ß", "ΣσςßſKÅ", "\r\na\r\n", "_a╦é.",
+        "a b", "a# _💣🧑🏻‍💻", "baaaaab", "\x0c\x0b -]ς",
     ]
     return [f"R\t0\t{pat}\t{text}" for pat in pats for text in texts]
 
@@ -370,37 +182,12 @@ def fuzzy():
             q += "$"
         pairs.append((q, word))
     for q in [
-        "a",
-        "aa",
-        "A",
-        "ä",
-        "café",
-        "cafe",
-        "café$",
-        "🧑",
-        "äe",
-        "Ä",
-        "ABC",
-        "\\!",
-        "foo\\ bar",
-        "ß",
-        "ss",
-        " ",
+        "a", "aa", "A", "ä", "café", "cafe", "café$", "🧑", "äe", "Ä", "ABC", "\\!",
+        "foo\\ bar", "ß", "ss", " ",
     ]:
         for word in [
-            "café",
-            "cafe",
-            "ß",
-            "AaBbCc",
-            "ÀbC",
-            "Ä",
-            "ä",
-            "Äe",
-            "👍🏿🧑🏻👩🏻‍💻",
-            "¡!",
-            "foo bar",
-            "straße",
-            "faß",
+            "café", "cafe", "ß", "AaBbCc", "ÀbC", "Ä", "ä", "Äe", "👍🏿🧑🏻👩🏻‍💻", "¡!",
+            "foo bar", "straße", "faß",
         ]:
             pairs.append((q, word))
     return [f"{q}\t{w}" for q, w in pairs]
@@ -409,48 +196,266 @@ def fuzzy():
 def objects():
     rng = random.Random(818)
     cases = []
-    parts = ['a','b','α','\t','e\u0301','好','1','_','2','Z','♥️','👨🏽‍🚒','/', '  ','\n','\n','\n','\r\n']
-    pairs = ['()', '[]', '{}', '<>', '«»', '""', "''", '||']
+    parts = [
+        "a", "b", "α", "\t", "e\u0301", "好", "1", "_", "2", "Z", "♥️", "👨🏽‍🚒", "/", "  ",
+        "\n", "\n", "\n", "\r\n",
+    ]
+    pairs = ["()", "[]", "{}", "<>", "«»", '""', "''", "||"]
     for i in range(5000):
-        chunks = rng.choices(parts,k=rng.randint(0,20))
-        if i%2 == 0:
-            for _ in range(rng.randint(1,4)):
-                lft,rgt = sorted(rng.choices(range(len(chunks)+1),k=2))
-                a,b = rng.choice(pairs)
-                chunks.insert(rgt,b)
-                chunks.insert(lft,a)
+        chunks = rng.choices(parts, k=rng.randint(0, 20))
+        if i % 2 == 0:
+            for _ in range(rng.randint(1, 4)):
+                lft, rgt = sorted(rng.choices(range(len(chunks) + 1), k=2))
+                a, b = rng.choice(pairs)
+                chunks.insert(rgt, b)
+                chunks.insert(lft, a)
         positions = [0]
         for c in chunks:
-            positions.append(positions[-1]+len(c.encode()))
-        a,b = rng.choices(positions,k=2)
-        n = rng.randint(1,3)
-        text = ''.join(chunks)
-        for op in [rng.randrange(4),rng.randrange(4,6),rng.randrange(6,22),rng.randrange(22,24)]:
-            cases.append(f'O\t{op}\t{a},{b},{n}\t{text}')
+            positions.append(positions[-1] + len(c.encode()))
+        a, b = rng.choices(positions, k=2)
+        n = rng.randint(1, 3)
+        text = "".join(chunks)
+        for op in [
+            rng.randrange(4),
+            rng.randrange(4, 6),
+            rng.randrange(6, 22),
+            rng.randrange(22, 24),
+        ]:
+            cases.append(f"O\t{op}\t{a},{b},{n}\t{text}")
     return cases
 
 
 def selections():
     rng = random.Random(918)
     cases = []
-    parts = ['a','b','α','\t','e\u0301','好','1','_','2','Z','♥️','👨🏽‍🚒','/', '  ','\n','\n','\n','\r\n']
+    parts = [
+        "a", "b", "α", "\t", "e\u0301", "好", "1", "_", "2", "Z", "♥️", "👨🏽‍🚒", "/", "  ",
+        "\n", "\n", "\n", "\r\n",
+    ]
     for i in range(2000):
-        text = ''.join(rng.choices(parts,k=rng.randint(0,40)))
+        text = "".join(rng.choices(parts, k=rng.randint(0, 40)))
         positions = [0]
         for c in text:
-            positions.append(positions[-1]+len(c.encode()))
-        fields=[]
-        for _ in range(rng.randint(1,9)):
+            positions.append(positions[-1] + len(c.encode()))
+        fields = []
+        for _ in range(rng.randint(1, 9)):
             lo = rng.randrange(len(positions))
-            hi = rng.randrange(lo,min(lo+6,len(positions)))
-            if rng.randrange(2): lo,hi = hi,lo
-            fields.append(f'{positions[lo]},{positions[hi]}')
-        params=str(rng.randrange(len(fields)))+','+';'.join(fields)
+            hi = rng.randrange(lo, min(lo + 6, len(positions)))
+            if rng.randrange(2):
+                lo, hi = hi, lo
+            fields.append(f"{positions[lo]},{positions[hi]}")
+        params = str(rng.randrange(len(fields))) + "," + ";".join(fields)
         for op in range(5):
-            cases.append(f'S\t{op}\t{params}\t{text}')
+            cases.append(f"S\t{op}\t{params}\t{text}")
     return cases
 
 
+def comments():
+    rng = random.Random(919)
+    cases = []
+    for i in range(2000):
+        chunks = []
+        selections = []
+        pos = 0
+        for line in range(rng.randint(1, 7)):
+            start = pos
+            indent = rng.choice(["", "  ", "\t", " \t ", "\u2002"])
+            body = rng.choice(
+                [
+                    "//", "// a", "//b", "/// hello", "1", "α", "é", "👩🏻‍💻",
+                    "§", "§ b", "§c", "e\u0301", "", "   ", "/* ff */",
+                    "/** a*/", "<!-- a -->", "/**/", "/* */",
+                ]
+            )
+            eol = rng.choice(["\n", "\r\n"])
+            chunks.append(indent + body + eol)
+            pos += len(chunks[-1].encode())
+            if rng.randrange(3):
+                selections.append((start, pos))
+        if not selections or i % 3 == 0:
+            selections = [(0, pos)]
+        if rng.randrange(2):
+            selections = [(b, a) for a, b in selections]
+        if i % 7 == 0:
+            selections.append((pos, pos))
+        text = "".join(chunks)
+        params = "0," + ";".join(f"{a},{b}" for a, b in selections)
+        for op in range(4):
+            cases.append(f"C\t{op}\t{params}\t{text}")
+    return cases
+
+
+def pairs():
+    rng = random.Random(921)
+    cases = []
+    parts = [
+        "a", "b", "α", "\t", "e\u0301", "好", "1", "_", "2", "Z", "♥️", "👨🏽‍🚒", "/", " ",
+        "\n", "\r\n", "'", '"', "(", ")", "[", "]", "{", "}",
+    ]
+    for i in range(6000):
+        chunks = rng.choices(parts, k=rng.randint(0, 20))
+        at = rng.randrange(len(chunks) + 1)
+        if i % 2 == 0:
+            a, b = rng.choice(["''", '""', "[]", "()", "{}"])
+            middle = [a, b] if i % 4 == 0 else [a, " ", " ", b]
+            chunks[at:at] = middle
+            at += len(middle) // 2
+        chunks.append("\n")
+        positions = [0]
+        for c in chunks:
+            positions.append(positions[-1] + len(c.encode()))
+        a = positions[at]
+        b = positions[at + 1]
+        if rng.randrange(4) == 0:
+            a = positions[rng.randrange(at + 1)]
+        if rng.randrange(2):
+            a, b = b, a
+        text = "".join(chunks)
+        for op in [0, ord(rng.choice("(){}[]'\" \t"))]:
+            cases.append(f"P\t{op}\t{a},{b}\t{text}")
+    return cases
+
+
+def increments():
+    rng = random.Random(935)
+    cases = []
+    for i in range(2000):
+        amount = rng.choice([1, -1, 100, -999, 1234567, -1234567, 2**40, -(2**40)])
+        if i % 4 == 0:
+            date = f"{rng.randint(0, 9999):04}-{rng.randint(0, 13):02}-{rng.randint(1, 32):02}"
+            time = f"{rng.randint(0, 24):02}:{rng.randint(0, 60):02}"
+            value = rng.choice(
+                [date, time, f"{date} {time}", f"{date.replace('-', '/')} {time}:59"]
+            )
+        else:
+            width = rng.randrange(1, 130)
+            number = rng.getrandbits(width)
+            base = rng.choice(["x", "X", "b", "o", "d"])
+            prefix = {"x": "0x", "X": "0x", "b": "0b", "o": "0o", "d": rng.choice(["-", "", "+"])}[
+                base
+            ]
+            digits = format(number, base).zfill(rng.randrange(1, 20))
+            size = rng.randint(1, 5)
+            sep = rng.choice(["", "_", "__"])
+            value = (
+                prefix
+                + sep.join(digits[::-1][j : j + size] for j in range(0, len(digits), size))[::-1]
+            )
+        cases.append(f"I\t{amount}\t{value}")
+    return cases
+
+
+def casing():
+    rng = random.Random(935)
+    cases = []
+    parts = [
+        "a", "b", "α", "\t", "e\u0301", "好", "1", "_", "2", "Z", "♥️", "👨🏽‍🚒", "/", " ",
+        "\n", "\r\n", "ß", "ǅ", "Σ", "ς", "σ", "İ", "Ł", "ſ", "K", "Å", "ǆ", "ﬃ", "ﬁ", "º",
+    ]
+    for _ in range(500):
+        text = "".join(rng.choices(parts, k=rng.randint(0, 50)))
+        for op in range(4):
+            cases.append(f"K\t{op}\t{text}")
+    return cases
+
+
+def indent():
+    rng = random.Random(937)
+    cases = []
+    for i in range(2000):
+        lines = []
+        unit = rng.choice(["\t", " ", "  ", "   ", "    ", "        "])
+        for _ in range(rng.randint(1, 24)):
+            indent = unit * rng.randint(0, 3)
+            if rng.randrange(4) == 0:
+                indent += rng.choice(["\t", "   ", "\u2002", " \t", " " * 257])
+            lines.append(indent + rng.choice(["x", "α", "", ""]))
+        eol = rng.choice(["\n", "\r\n"])
+        text = eol.join(lines) + rng.choice(["", eol])
+        cases.append(f"D\t0\t{text}")
+    return cases
+
+
+def grammar():
+    rng = random.Random(1376)
+    cases = []
+
+    def add(patterns):
+        text = "aAAaabc123.9\né_EfgΣσςßſKÅΩ😀\r\n\nb\ra #$ []@!x%$&+-~|<>/ā\ufeff0123456789"
+        batch = [f"R\t{i % 2}\t{pat}\t{text}" for i, pat in enumerate(dict.fromkeys(patterns))]
+        cases.extend(batch)
+
+    pats = []
+    for f in ["", "(?x)", "(?-u)", "(?i)", "(?i-u)"]:
+        for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ~!@#$%^&*()[]{}\\|:,./<>?-_+=😀éΣΔ͜œℝ ":
+            pats.extend([f + "\\" + c, f + "[\\" + c + "]"])
+    for pre in ["", "(?x)", "(?i)", "(?-u)"]:
+        for pat in [
+            r"\u{41}", r"\x{0000000041}", r"\U{0061}", r"\x{}", r"\p", r"\p{}",
+            r"\P{Latin1}", r"\p{Latin 1}", r"\p{gc=letter}", r"\p{IsCased}",
+            r"\p{Script_Extensions:Latin}", r"\p{block=Basic_Latin}", r"\p{ascii}",
+            r"\p{IsAscii}", r"\p{age=16.0}", r"\p{GCB=LV}",
+            r"\p{General_Category=Letter}", r"\p{GeneralCategory=Ll}",
+            r"\p{^lowercase}", r"\p{^L}", r"\p{lower}", r"\p{sc=Latn}", r"\p{word}",
+            r"\p{IsDigit}", r"\p{InGreek}", r"\p{IS}", r"\p{White_Space}",
+            r"\p{space}", r"\p{IsSpace}", r"\p{isc}", r"\p{ISO_Control}",
+            r"\p{Emoji_Presentation}", r"\p{alpha}", r"\p{InBasicLatin}", r"\b{}",
+            r"\b{1}", r"\b{ start }", r"\b{start-half}", r"\b{end-half}", r"\B{start}",
+            r"\B{end}", r"(?P<é>\w)", r"(?P<१>\w)", r"(?P<¹>\w)", r"(?P<A.0>a)",
+            r"(?P<a-a>a)", r"(?P<a[0]>a)", r"(?<a:b>a)", r"a{ 1, }", r"a{1,2 }",
+            r"a{1 }", r"a{1,  }", r"a{0,3} ?", r"a* ?", r"a* #foo" + "\n" + r"?",
+            r"(? i)a", r"(?i :a)", r"(? i : a)", r"(?i)a (?m)b", r"(?-u:\x{F0})",
+            r"(?-u:\u{FF})", r"(?-u:é)", r"(?-u:[\x00-\x7F])", r"(?-u:[\x00-\xFF&&a])",
+            r"(?-u:[a-z&&[^b]])", r"(?-u:[^a&&b])", r"(?-u:[\D&&\w])",
+            r"(?-u:[\w--\S])", r"(?-u:[\xFF&&\w])", r"(?-u:[\x{fe}&&\w])",
+            r"(?-u:[\xFF--\xFF])", r"^$", r"[]", r"[^]", r"[]]", r"[^]]", r"[a-]",
+            r"[a--]", r"[-]", r"[-a-z]", r"[a-b-c]", r"[a-[]]", r"[]-a]", r"[-a-]",
+            r"[a--a--a]", r"[a~~b--c&&d]", r"[a-[:alpha:]]", r"[a-[x]]", r"[[:zz:]]",
+            r"[[a]--[b]]", r"[a&&&&b]", r"[&&a]", r"[a&&]", r"[---]", r"[a----b]",
+            r"[a~~]", r"[a~~~~b]", r"[a||b]", r"[a-z-0-9]", r"[a-b-c-d]", r"[-a&&-b]",
+            r"[ab--bc]", r"[a[b]c]", r"[[:ascii:]&&[:^lower:]]", r"[a-\xFF]", r"[!-~]",
+            r"[\W]", r"[\W&&\w]", r"[^\D]", r"[[:alpha:]]", r"[[:^alpha:]]",
+            r"[\p{Greek}]", r"[\b]", r"[\B]", r"\x{1F600}", r"\o{77}",
+        ]:
+            pats.append(pre + pat)
+    add(pats)
+
+    atoms = [
+        "a", "b", "c", "0", "A-Z", "a-z", "é", "-", "--", "&&", "~~", r"\b", r"\d", r"\w",
+        r"\D", r"\s", r"\p{ASCII}", r"[:word:]", r"[:digit:]", r"[:^ascii:]", "[a-z]",
+        "[^A-Z]", "[a]", "[b]", "^", "]", "[", "&", "~", " ", r"\x00", r"\x7f", r"\xFF",
+    ]
+    pats = []
+    for i in range(4500):
+        pre = rng.choice(["", "", "(?i)", "(?x)", "(?-u)", "(?i-u)"])
+        pats.append(pre + "[" + "".join(rng.choices(atoms, k=rng.randint(1, 5))) + "]")
+    add(pats)
+
+    atoms = [
+        "a", "b", ".", "α", "Σ", "[ab]", r"\b", r"\B", r"\d", "^", "$", "[a-z]", "(a*)",
+        "(b|ab)", "(|a)", "(a|)", "(?:a?)", "(?:a|ab|b)", "(a+?)", "(?:)", "()", "(?:^|$)",
+        "(?:(a)|(b))",
+    ]
+    operators = [
+        "", "+", "*", "?", "??", "*?", "+?", "{0,1}", "{0,0}", "{1,2}", "{1,2}?", "{0,3}?",
+        "{1,}", "{0,}",
+    ]
+    pats = []
+    for i in range(3500):
+        pre = rng.choice(["", "", "(?i)", "(?U)", "(?x)", "(?s)", "(?-m)"])
+        pats.append(
+            pre
+            + "".join(
+                rng.choice(atoms) + "".join(rng.choices(operators, k=rng.randint(1, 2)))
+                for _ in range(rng.randint(1, 3))
+            )
+        )
+    add(pats)
+
+    return cases
+
+
+# fmt: on
 def batch(name, cases, reference):
     picker = name == "fuzzy"
     separator = b"\n" if picker else b"\0"
@@ -498,9 +503,17 @@ def main():
         for name, build in [
             ("wrap", wrap),
             ("movement", movement),
+            ("selections", selections),
+            ("objects", objects),
+            ("comments", comments),
+            ("pairs", pairs),
+            ("increments", increments),
+            ("casing", casing),
+            ("indent", indent),
             ("regex", regex),
             ("unicode", unicode_properties),
             ("extended", extended),
+            ("grammar", grammar),
             ("fuzzy", fuzzy),
         ]:
             batch(name, build(), reference)

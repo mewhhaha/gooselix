@@ -7,6 +7,9 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+import dap.terminal;
+
+import lsp.documents;
 
 
 
@@ -903,6 +906,11 @@ fn test_adapter_config() {
 }
 
 fn test_adapter(root: const u8[:]) {
+    var terminal: u8[>..] = [];
+    if env("GOOSELIX_TEST_TERMINAL", terminal) {
+        dap::terminal(terminal, "--test-terminal\x00--");
+        assert(dap::terminal_available());
+    }
     svc::set_enabled(false);
     var file: u8[>..] = [];
     format(file, root, "/💡 test.rs");
@@ -944,6 +952,15 @@ fn test_adapter(root: const u8[:]) {
     svc::accept(0);
     wait_service("response");
     assert(svc::result.menu == "0: int = 42");
+    issue("dap_variables");
+    assert(svc::menu.items.len == 8);
+    var expected: u8[>..] = [];
+    for i in 20..29 {
+        if i == 22 { continue; }
+        if i > 20 { expected.push('\n'); }
+        format(expected, "group", i, "  n = ", i);
+    }
+    assert(svc::result.menu == expected);
     issue("debug-eval", "x * 2");
     assert(svc::result.popup == "84");
     svc::clear_result();
@@ -976,6 +993,7 @@ fn test_adapter(root: const u8[:]) {
     assert(!dap::running());
     svc::stop();
     svc::clear_result();
+    dap::terminal("", "");
     print("Debug adapter integration passed");
 }
 
@@ -1210,7 +1228,118 @@ fn test_pylsp(file: const u8[:]) {
     print("Python language server integration passed");
 }
 
+fn test_saved_documents() {
+    svc::set_enabled(false);
+    svc::sync("/first.name", "one\n", "text", "/");
+    let v = svc::buffer.version;
+    svc::sync_hidden("/second.name", "two\n", "text", "/");
+    svc::saved_hidden("/second.name", "two!\n", "text", "/");
+    var text: u8[>..] = [];
+    assert(svc::cached_text("/second.name", text) && text == "two!\n");
+    svc::sync("/second.name", "two!\n", "text", "/");
+    text.clear();
+    assert(svc::cached_text("/first.name", text) && text == "one\n");
+    svc::sync("/first.name", "one\n", "text", "/");
+    assert(svc::buffer.version == v);
+    svc::closed("/second.name");
+    assert(!svc::cached_text("/second.name", text));
+    for _ in 100 {
+        svc::sync_hidden("/temp.name", "scratch\n", "text", "/");
+        svc::closed("/temp.name");
+    }
+    assert(svc::documents.len == 2);
+    svc::stop();
+    assert(svc::documents.len == 0 && svc::foreground == -1);
+    svc::set_enabled(true);
+}
+
+fn test_open_documents(root: const u8[:]) {
+    var first: u8[>..] = [];
+    var second: u8[>..] = [];
+    var extra: u8[>..] = [];
+    var other: u8[>..] = [];
+    format(first, root, "/first.rs");
+    format(second, root, "/second.rs");
+    format(extra, root, "/extra.rs");
+    format(other, root, "/other.py");
+    svc::sync(first, "old\n", "rust", root);
+    let server = svc::connections[0].client.id;
+    svc::sync(second, "use a\n", "rust", root);
+    let second_version = svc::buffer.version;
+    issue("hover");
+    assert(svc::result.popup == "first.rs, second.rs");
+    assert(svc::connections[0].client.id == server);
+    svc::sync(first, "old\n", "rust", root);
+    svc::sync(first, "💡 unsaved\n", "rust", root);
+    // Focus changes flush a debounced edit without closing either document.
+    svc::sync(second, "use a\n", "rust", root);
+    assert(svc::buffer.version == second_version);
+    issue("rename_symbol", "other");
+    assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
+    let edit = svc::result.files[0];
+    assert(svc::result.data[edit.old_a..edit.old_b] == "💡 unsaved\n");
+    assert(svc::result.data[edit.new_a..edit.new_b] == "💡 other\n");
+    svc::clear_result();
+    svc::sync_hidden(first, "💡 other\n", "rust", root);
+    svc::saved_hidden(first, "💡 other\n", "rust", root);
+    svc::sync_hidden(extra, "hidden\n", "rust", root);
+    issue("hover");
+    assert(svc::result.popup == "extra.rs, first.rs, second.rs");
+    svc::sync(other, "x = 0\n", "python", root);
+    issue("hover");
+    assert(svc::result.popup == "other.py");
+    svc::sync(first, "💡 other\n", "rust", root);
+    issue("hover");
+    assert(svc::result.popup == "extra.rs, first.rs, second.rs");
+    assert(svc::diagnostic_at(6) == "current");
+    assert(svc::connections[0].client.id == server);
+    svc::closed(extra);
+    issue("hover");
+    assert(svc::result.popup == "first.rs, second.rs");
+    svc::clear_result();
+    assert(svc::command("lsp-restart", "", 0, 0, 0));
+    issue("hover");
+    assert(svc::result.popup == "first.rs, second.rs");
+    svc::sync(other, "x = 0\n", "python", root);
+    issue("hover");
+    assert(svc::result.popup == "other.py");
+    svc::stop();
+    print("Multiple open document integration passed");
+}
+
+fn test_signature_labels() {
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("{\"signatures\":[{\"label\":\"f(💡, name)\",\"parameters\":[{\"label\":[2,4]},{\"label\":[6,10],\"documentation\":\"User\"}],\"activeParameter\":1}]}", parsed, decoded);
+    assert(err.len == 0);
+    var out: u8[>..] = [];
+    lsp::signature_help(root, out);
+    assert(out == "f(💡, name)\n\nname — User");
+    out.clear();
+    lsp::signature_help(root, out, false);
+    assert(out == "f(💡, name)");
+    let sig .= rpc::first(json::member(root, "signatures"));
+    let label .= json::member(rpc::first(json::member(sig, "parameters")), "label");
+    assert(lsp::parameter_label("f(💡, name)", label) == "💡");
+    assert(lsp::parameter_label("f(a💡)", label).len == 0);
+}
+
+fn test_terminal_disabled() {
+    dap::terminal("", "");
+    assert(!dap::terminal_available());
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, _ = json::parse("{\"seq\":9,\"type\":\"request\",\"command\":\"runInTerminal\",\"arguments\":{\"args\":[\"test\"]}}", parsed, decoded);
+    var t = rpc::Transport {};
+    t.handle = 1;
+    dap::run_terminal(t, root, "/");
+    assert(find(t.output, "\"success\":false") > 0 && find(t.output, "No external terminal defined") > 0);
+    assert(dap::terminals.len == 0);
+}
+
 fn main() {
+    var directory: u8[>..] = [];
+    if env("GOOSELIX_TEST_DOCUMENTS", directory) { test_open_documents(directory); return; }
     var python_file: u8[>..] = [];
     if env("GOOSELIX_TEST_PYLSP", python_file) { test_pylsp(python_file); return; }
     var pair: u8[>..] = [];
@@ -1251,5 +1380,8 @@ fn main() {
     if env("GOOSELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
     test_language_filters();
     test_nested_completions();
+    test_saved_documents();
+    test_signature_labels();
+    test_terminal_disabled();
     print("Service tests passed");
 }

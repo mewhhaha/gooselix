@@ -3,6 +3,7 @@
 namespace dap;
 
 import dap.config;
+import dap.terminal;
 import lsp.state;
 import lsp_types.progress;
 
@@ -36,6 +37,7 @@ root struct Session {
     progress: rpc::Progress[>..] = [],
     vars: u8[>..] = [], var_rows: Field[>..] = [], references: i64[>..] = [],
     scopes: i64[>..] = [], scope_names: Field[>..] = [],
+    scope_rows: Field[>..] = [], scope_first: i64 = 0, scope_sent: i64 = 0,
     pending_configuration: i64 = 0,
 }
 
@@ -138,6 +140,9 @@ fn invalidate() {
     session().references.clear();
     session().scopes.clear();
     session().scope_names.clear();
+    session().scope_rows.clear();
+    session().scope_first = 0;
+    session().scope_sent = 0;
 }
 
 fn clear_stack() {
@@ -196,6 +201,7 @@ fn reset() {
 }
 
 fn shutdown() {
+    release_terminals();
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
         shutdown_session();
@@ -228,7 +234,9 @@ fn initialize() -> bool {
     json::format_string(params, session().name);
     params.append(",\"locale\":\"en-us\",\"linesStartAt1\":true,\"columnsStartAt1\":true,");
     params.append("\"pathFormat\":\"path\",\"supportsVariableType\":true,\"supportsVariablePaging\":false,");
-    params.append("\"supportsRunInTerminalRequest\":false,\"supportsMemoryReferences\":false,");
+    params.append("\"supportsRunInTerminalRequest\":");
+    json::format_bool(params, terminal_available());
+    params.append(",\"supportsMemoryReferences\":false,");
     params.append("\"supportsStartDebuggingRequest\":");
     json::format_bool(params, session().port > 0);
     params.append(",\"supportsProgressReporting\":true,\"supportsInvalidatedEvent\":false}");

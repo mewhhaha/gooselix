@@ -17,7 +17,7 @@ fn activate(language: const u8[:]) {
 
 fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&) -> bool {
     if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",0,layer.end-layer.start,
-                       -1,layer_ranges(layer,spans),layer.start) { return false; }
+                       -1,layer_ranges(layer,spans),layer.start,layer.id) { return false; }
     var r = Read {};
     while r.at < reply.len {
         var node = Node { start: layer.start + number(r), end: layer.start + number(r),

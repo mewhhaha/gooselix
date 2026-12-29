@@ -102,20 +102,43 @@ fn variable_row(label: const u8[:], ref_id: i64) {
     session().references.push(ref_id);
 }
 
-fn variable_menu() {
-    if session().var_rows.len == 0 { svc::status("No variables available"); return; }
-    svc::begin_menu("Variables");
-    for row, i in session().var_rows {
+fn append_rows(first: i64, past: i64) {
+    for i in first..past {
+        let row = session().var_rows[i];
         svc::add_item(field(session().vars, row), svc::Item {
             kind: svc::ItemKind.Variables, index: session().references[i], provider: session().generation, ..
         }, field(session().vars, row));
     }
 }
 
-fn fetch_variables(reference: i64, scope: i64) {
+fn variable_menu() {
+    if session().var_rows.len == 0 { svc::status("No variables available"); return; }
+    svc::begin_menu("Variables");
+    if session().scope_rows.len == 0 { append_rows(0, session().var_rows.len); }
+    else { for rows in session().scope_rows { append_rows(rows.start, rows.end); } }
+}
+
+fn fetch_variables(reference: i64, scope: i64) -> bool {
     var params: u8[>..] = [];
     format(params, "{\"variablesReference\":", reference, "}");
-    let _ = guarded(msg::Variables, params, scope);
+    guarded(msg::Variables, params, scope)
+}
+
+// Match helix-dap's buffered(4) window. Hold rows by scope, advancing the
+// window past the longest completed prefix so late replies cannot reorder
+// the picker or create an unbounded queue of outstanding variables requests.
+fn pump_variables() {
+    while session().scope_first < session().scopes.len {
+        if session().scope_rows[session().scope_first].start >= 0 {
+            session().scope_first++;
+            continue;
+        }
+        let next = session().scope_sent;
+        if next >= session().scopes.len || next >= session().scope_first + 4 { return; }
+        session().scope_sent++;
+        if !fetch_variables(session().scopes[next], next) { session().scope_rows[next] = Field {}; }
+    }
+    variable_menu();
 }
 
 fn receive_scopes(body: json::Node?) {
@@ -123,24 +146,19 @@ fn receive_scopes(body: json::Node?) {
     while item {
         let reference = rpc::integer(item, "variablesReference");
         if reference > 0 {
-            let name = rpc::string(item, "name");
-            if rpc::boolean(item, "expensive") {
-                var label: u8[>..] = [];
-                format(label, "▸ ", name);
-                variable_row(label, reference);
-            } else {
-                let key = store(session().vars, name);
-                session().scopes.push(reference);
-                session().scope_names.push(key);
-            }
+            let key = store(session().vars, rpc::string(item, "name"));
+            session().scopes.push(reference);
+            session().scope_names.push(key);
+            session().scope_rows.push(Field { -1, 0 });
         }
         item .= item.next;
     }
-    if session().scopes.len == 0 { variable_menu(); }
-    else { fetch_variables(session().scopes[0], 0); }
+    pump_variables();
 }
 
 fn receive_variables(body: json::Node?, scope: i64) {
+    if scope >= session().scope_rows.len { return; }
+    let from = session().var_rows.len;
     var item .= rpc::first(json::member(body, "variables"));
     while item {
         var label: u8[>..] = [];
@@ -156,9 +174,9 @@ fn receive_variables(body: json::Node?, scope: i64) {
         variable_row(label, reference);
         item .= item.next;
     }
-    let next = scope + 1;
-    if scope >= 0 && next < session().scopes.len { fetch_variables(session().scopes[next], next); }
-    else { variable_menu(); }
+    if scope < 0 { variable_menu(); return; }
+    session().scope_rows[scope] = Field { from, session().var_rows.len };
+    pump_variables();
 }
 
 fn accept(item: svc::Item, payload: const u8[:]) {
@@ -180,6 +198,6 @@ fn accept(item: svc::Item, payload: const u8[:]) {
     else if item.kind == svc::ItemKind.Frame { select_frame(item.index); }
     else if item.kind == svc::ItemKind.Variables {
         if item.index <= 0 { svc::show("Variable", payload); }
-        else { invalidate(); fetch_variables(item.index, -1); }
+        else { invalidate(); let _ = fetch_variables(item.index, -1); }
     }
 }

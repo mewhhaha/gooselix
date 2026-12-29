@@ -35,7 +35,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if searching {
         matched = hx::search(e.text,e.ranges,e.primary,pattern,
                        if kind == "search" { count(e) } else { -count(e) },
-                       e.mode == Mode.Select,e.config.wrap_search,smart,err,eol(e.docs[e.doc]));
+                       e.mode == Mode.Select,e.config.wrap_search,smart,err,eol(e.docs[e.doc]),e.docs[e.doc].revision);
     } else if kind == "select_regex" {
         matched = hx::select_on_matches(e.text,e.ranges,e.primary,pattern,smart,err,eol(e.docs[e.doc]));
     } else if kind == "split_selection" {
@@ -85,11 +85,14 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else {
         var err: u8[>..] = [];
         let delta = if ends_with(cmd,"next") { count(e) } else { -count(e) };
-        if !hx::search(e.text,e.ranges,e.primary,query,delta,starts_with(cmd,"extend"),
-                       e.config.wrap_search,e.config.smart_case,err,eol(e.docs[e.doc])) {
-            if err.len > 0 { fail(e,err); }
-            else { message(e,"No matches found"); }
-        }
+        let _ = hx::search(e.text,e.ranges,e.primary,query,delta,starts_with(cmd,"extend"),
+                       e.config.wrap_search,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision);
+        if err.len > 0 {
+            var msg: u8[>..] = [];
+            format(msg,"Invalid regex: ",query);
+            fail(e,msg);
+        } else if hx::search_exhausted { fail(e,"No more matches"); }
+        else if hx::search_wrapped { message(e,"Wrapped around document"); }
         normalize(e);
     }
     return true;

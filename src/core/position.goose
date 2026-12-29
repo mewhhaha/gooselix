@@ -155,9 +155,9 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
             }
         }
         if !ascii_run {
-            let after = next_grapheme(text,p);
+            let after = next_grapheme(text,p,p != start);
             if unit == ColumnUnit.Byte && after > target { break; }
-            let width = grapheme_width(text,p,col.visual,tab_width);
+            let width = grapheme_width(text,p,col.visual,tab_width,after);
             if unit == ColumnUnit.Visual && width > remaining { break; }
             if text[p] != ' ' && text[p] != '\t' { col.leading = false; }
             col.byte = after;

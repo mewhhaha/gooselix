@@ -18,6 +18,13 @@ root struct Buffer {
 }
 
 var buffer = Buffer {};
+var next_revision: i64 = 1;
+
+fn revision() -> i64 {
+    let v = next_revision;
+    next_revision++;
+    v
+}
 
 struct RenameTarget {
     provider: i64 = 0, version: i64 = -1,
@@ -114,7 +121,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     buffer.count = 1;
     buffer.text.clear();
     buffer.text.append(text);
-    buffer.version++;
+    buffer.version = revision();
     lsp::index_document(buffer.text, buffer.starts);
 }
 

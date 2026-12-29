@@ -43,6 +43,8 @@ struct HighlightSlot {
     first: i64 = 0,
     past: i64 = 0,
     rainbow: bool = false,
+    left: i64 = -1,
+    width: i64 = -1,
     start: i64 = 0,
     end: i64 = 0,
     used: i64 = 0,
@@ -63,11 +65,12 @@ fn clear_cache(cache: HighlightCache&) {
 }
 
 fn cached_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
-                     first: i64, past: i64, rainbow: bool, out: Highlight[>..]&) -> bool {
+                     first: i64, past: i64, rainbow: bool, out: Highlight[>..]&,
+                     left: i64 = -1, width: i64 = -1) -> bool {
     if revision < 0 { return false; }
     for &entry in cache.entries {
         if entry.revision == revision && entry.language == language && entry.rainbow == rainbow &&
-           entry.first == first && entry.past == past {
+           entry.first == first && entry.past == past && entry.left == left && entry.width == width {
             cache.clock += 1;
             entry.used = cache.clock;
             out.append(cache.spans[entry.start..entry.end]);
@@ -78,8 +81,9 @@ fn cached_highlights(cache: HighlightCache&, revision: i64, language: const u8[:
 }
 
 fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
-                    first: i64, past: i64, rainbow: bool, values: const Highlight[:]) {
-    if revision < 0 || language.len > 64 || past-first > 4194304 || values.len > 58254 { return; }
+                    first: i64, past: i64, rainbow: bool, values: const Highlight[:],
+                    left: i64 = -1, width: i64 = -1) {
+    if revision < 0 || language.len > 64 || (left < 0 && past-first > 4194304) || values.len > 58254 { return; }
     var slot = 0;
     for &entry,i in cache.entries {
         if entry.used < cache.entries[slot].used { slot = i; }
@@ -95,7 +99,7 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:]
     }
     cache.clock += 1;
     var current = HighlightSlot { revision: revision, first: first, past: past, rainbow: rainbow,
-                                  start: cache.spans.len, end: cache.spans.len+values.len,
+                                  left: left, width: width, start: cache.spans.len, end: cache.spans.len+values.len,
                                   used: cache.clock, .. };
     current.language.append(language);
     cache.entries[slot] = current;
@@ -122,6 +126,7 @@ root struct Frame {
     base: Style = Style {},
     queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
+    syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},
     lexical_language: u8[..64] = "",
     lexical_revision: i64 = -1,

@@ -37,6 +37,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let focused = view == e.tree.focus;
     var opts = e.config.view;
     opts.tab_width = doc.tab_width;
+    opts.text_width = if doc.text_width > 0 { doc.text_width } else { e.config.text_width };
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
