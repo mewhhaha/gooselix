@@ -9,6 +9,8 @@ import term.args;
 import term.config;
 import term.configuration;
 import term.health;
+import term.review;
+import stdx.path;
 import term.settings;
 import term.startup;
 import term.state;
@@ -68,6 +70,11 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
 
 fn run() -> i32 {
     let argv = args();
+    // A real file named "review" remains editable unless a subcommand follows.
+    if argv.len > 1 && argv[1] == "review" &&
+        ((argv.len > 2 && review::is_subcommand(argv[2])) || !path::metadata("review").exists) {
+        return review::run(argv[2..]);
+    }
     var opts = cli::Args {};
     if !cli::parse(opts,argv) { return report(opts.error); }
     if opts.help { write_stdout(USAGE); return 0; }
