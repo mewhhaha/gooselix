@@ -210,6 +210,7 @@ fn poll() -> bool {
     if prompt_provider != 0 && (menu.items.len == 0 || menu.items[0].kind != ItemKind.ServerMessage) {
         answer_prompt("");
     }
+    send_prepared_command();
     poll_highlights();
     for c in connections { poll_connection(c); }
     resume_group();

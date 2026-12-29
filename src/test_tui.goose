@@ -374,7 +374,7 @@ fn test_picker() {
     tui::begin_frame(f,92,16,"default");
     tui::picker(f,"Files","src","src/main.goose\nsrc/lib.goose",1,12,-1,"fn main() {}", "main.goose");
     tui::snapshot(f,f.bounds,out);
-    assert(find(out,"Files") >= 0 && find(out,"2/12") >= 0);
+    assert(find(out,"2/12") >= 0);
     assert(find(out," > src/lib.goose") >= 0);
     assert(find(out,"fn main() {}") >= 0);
     assert(tui::item_at(f,2,4) == 1 && tui::item_at(f,52,4) < 0);

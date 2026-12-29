@@ -10,6 +10,8 @@ The table maps the Rust files to the implementation used by the editor. It descr
 * Lines and columns start at zero. The default Helix LF and CRLF conventions apply. A final line ending creates an empty last line. CRLF occupies two bytes and forms one grapheme. The optional Rust `unicode-lines` feature is outside this port.
 * Raw columns count graphemes. Visual columns expand tabs from the current cell, account for wide characters and keep combining sequences together. A range can remember a target column during vertical movement.
 * Text queries accept slices. The default revision of `-1` bypasses the document index. Pass a revision only with the complete active buffer and its matching editor revision. `index_lines` prepares the index, `update_lines` receives a prepared transaction and the resulting text, and `invalidate_lines` drops state when changing buffers. Each indexed chunk stores its cumulative byte and LF counts. Normal chunks cover about 2 KiB. Checkpoints for eight recently visited lines store both grapheme and cell columns. Edits invalidate affected checkpoints.
+* Search caches reuse a compiled program and a ring of recent reverse matches while the query, options and document revision agree. The workspace matcher can pause between UTF-8 transitions. Keep the same program, machine, text and iterator while `resume_match` returns a hit starting at `-2`. A start of `-1` means exhausted. A zero deadline completes the current match synchronously.
+* The file picker and workspace search share one incremental directory walker. `begin_files` takes a snapshot of the options, `next_files` appends complete paths in sorted depth-first order until the absolute deadline, and `cancel_files` discards the stack and active ignore patterns. The walk checks time between directory entries. A single directory read or filesystem operation can exceed the requested interval.
 
 ## File map
 
@@ -56,7 +58,7 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
 
-Run `python3 -B tests/core_parity.py` for 113,687 additional, deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions. The default run is offline and only builds the Goose tests.
+Run `python3 -B tests/core_parity.py` for 125,895 additional, deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text and file paths. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 
@@ -67,6 +69,13 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" python3 -B tests/core_indent.py .
 ```
 
 That test visits 18,752 source lines in 31 files. As in Helix's indentation suite, it excludes `health.rs`. The expected value defaults to the existing indentation. `tests/core_indent.txt` records the lines where the fork's `treesitter_indent_for_pos` returned a different width.
+
+The split-line tests check the exact whitespace returned by both `tree-sitter` and `hybrid`. Run `make test-grammars-extended` first. The default command checks 3,656 results across 12 languages. Adding `--repo` checks 42,408 more results from the pinned Rust corpus, including mid-line splits and nested macro injections. Use `--reference-dir` to compare each result directly with the Rust build.
+
+```sh
+python3 -B tests/core_newlines.py
+python3 -B tests/core_newlines.py --repo ../helix --reference-dir ../helix/target/debug/deps
+```
 
 For a local microbenchmark, run
 

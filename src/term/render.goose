@@ -157,7 +157,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     if e.picker.len > 0 {
         if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
-                    e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len);
+                    e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len,
+                    e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
+                    e.picker_preview && e.picker != "service" && e.picker != "command_palette");
+        e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
         tui::completion(f,e.completion_items,e.completion_selected);
     } else if e.popup.len > 0 {

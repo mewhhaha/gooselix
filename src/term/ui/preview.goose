@@ -6,11 +6,13 @@ import slice_pool;
 import stdx.path;
 import stdx.fs;
 import view.encoding;
+import core.chars;
 
 const PREVIEW_FILE = -1;
 const PREVIEW_DIRECTORY = -2;
 const PREVIEW_PLACEHOLDER = -3;
 const MAX_FILE_SIZE_FOR_PREVIEW = 10485760;
+const PREVIEW_PREFIX = 65536;
 const MAX_CACHED_PREVIEWS = 32;
 const MAX_CACHED_PREVIEW_BYTES = 33554432;
 const MAX_DIRECTORY_PREVIEW_ROWS = 256;
@@ -24,6 +26,7 @@ struct PreviewEntry {
     start: i64 = 0,
     end: i64 = 0,
     used: i64 = 0,
+    partial: bool = false,
 }
 
 var previews: PreviewEntry[>..] = [];
@@ -51,7 +54,7 @@ fn oldest_entry() -> i64 {
     oldest
 }
 
-fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:]) {
+fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:], partial: bool) {
     if data.len > MAX_CACHED_PREVIEW_BYTES || file.len > 4096 { return; }
     while preview_total + data.len > MAX_CACHED_PREVIEW_BYTES {
         let oldest = oldest_entry();
@@ -68,6 +71,7 @@ fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:
     entry.path.append(file);
     entry.meta = meta;
     entry.kind = kind;
+    entry.partial = partial;
     entry.used = preview_clock;
     if data.len > 0 {
         let span = alloc_copy(preview_bytes,data);
@@ -115,7 +119,28 @@ fn preview_text(data: const u8[:], out: u8[>..]&) -> bool {
     return encoding::decode(data,"",out,name,bom);
 }
 
-fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&) -> i64 {
+// Untargeted previews only render the top of a file. Avoid decoding and
+// copying several megabytes for every move through a list of large files.
+fn copy_preview(text: const u8[:], out: u8[>..]&, line: i64) {
+    out.clear();
+    if line < 0 && text.len > PREVIEW_PREFIX {
+        out.append(text[..hx::floor_char(text,PREVIEW_PREFIX)]);
+    } else { out.append(text); }
+}
+
+fn prefix_end(data: const u8[:]) -> i64 {
+    if data.len <= PREVIEW_PREFIX { return data.len; }
+    if starts_with(data,"\xff\xfe\0\0") || starts_with(data,"\0\0\xfe\xff") { return PREVIEW_PREFIX; }
+    let le = starts_with(data,"\xff\xfe");
+    if le || starts_with(data,"\xfe\xff") {
+        let high = data[PREVIEW_PREFIX - (if le { 1 } else { 2 })];
+        if high >= 0xd8 && high <= 0xdb { return PREVIEW_PREFIX-2; }
+        return PREVIEW_PREFIX;
+    }
+    hx::floor_char(data,PREVIEW_PREFIX)
+}
+
+fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&, partial: bool) -> i64 {
     if (meta.mode & 0xf000) == 0x4000 {
         if directory_preview(file,out) { return PREVIEW_DIRECTORY; }
         out.append("<Invalid directory location>");
@@ -123,27 +148,34 @@ fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&) -> i64 {
         out.append("<File too large to preview>");
     } else {
         var data: u8[>..] = [];
-        if !path::regular(meta) || !disk::prefix(file,MAX_FILE_SIZE_FOR_PREVIEW,data) {
+        let limit = if partial { PREVIEW_PREFIX+4 } else { MAX_FILE_SIZE_FOR_PREVIEW };
+        if !path::regular(meta) || !disk::prefix(file,limit,data) {
             out.clear();
             out.append("<File not found>");
-        } else if preview_text(data,out) { return PREVIEW_FILE; }
+        } else if preview_text(data[..if partial { prefix_end(data) } else { data.len }],out) { return PREVIEW_FILE; }
         else { out.clear(); out.append("<Binary file>"); }
     }
     PREVIEW_PLACEHOLDER
 }
 
-fn load_preview(file: const u8[:], out: u8[>..]&) -> i64 {
+fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
     out.clear();
     let meta = path::metadata(file);
+    let partial = line < 0 && meta.size > PREVIEW_PREFIX && meta.size <= MAX_FILE_SIZE_FOR_PREVIEW &&
+                   path::regular(meta);
     preview_clock += 1;
     for &entry,i in previews {
         if entry.used == 0 || entry.path != file { continue; }
-        if !disk::same(entry.meta,meta) { discard(i); break; }
+        if !disk::same(entry.meta,meta) || (entry.partial && !partial) { discard(i); break; }
         entry.used = preview_clock;
-        if entry.end > entry.start { out.append(preview_bytes.items[entry.start..entry.end]); }
+        if entry.end > entry.start {
+            let data = preview_bytes.items[entry.start..entry.end];
+            if entry.kind == PREVIEW_FILE { copy_preview(data,out,line); }
+            else { out.append(data); }
+        }
         return entry.kind;
     }
-    let kind = read_preview(file,meta,out);
-    if meta.exists { remember(file,meta,kind,out); }
+    let kind = read_preview(file,meta,out,partial);
+    if meta.exists { remember(file,meta,kind,out,partial); }
     return kind;
 }

@@ -400,6 +400,7 @@ fn pattern_tests() {
 }
 
 fn search_tests() {
+    resume_search_tests();
     var err: u8[>..] = [];
     var result: u8[>..] = [];
     var primary = 0;
@@ -417,6 +418,17 @@ fn search_tests() {
     assert(ranges.len == 2 && primary == 0);
     hx::search_selection_pattern(text,ranges,true,result);
     assert(result == "\\bFoo\\b|\\bfoo\\b");
+    result.clear();
+    let words = "a ab ba bab a ";
+    let pieces = [hx::range(0,1),hx::range(2,3),hx::range(6,7),hx::range(9,10),hx::range(12,13)];
+    hx::search_selection_pattern(words,pieces,true,result);
+    assert(result == "\\ba\\b|\\ba|a\\b|a");
+    result.clear();
+    hx::search_selection_pattern(words,pieces,false,result);
+    assert(result == "a");
+    result.clear();
+    hx::search_selection_pattern(words,[hx::point(0),hx::point(1),hx::point(2)],true,result);
+    assert(result == "\\b");
     result.clear();
     ranges.clear();
     ranges.push(hx::range(0,text.len));
@@ -439,6 +451,56 @@ fn search_tests() {
     assert(hx::find_nth_char(watch,'a',7,2) == 12);
     assert(hx::find_nth_char(watch,'a',7,-1) == 6);
     assert(hx::find_nth_char(watch,'a',7,-3) == 0);
+}
+
+// Deadline 1 has already elapsed. Each pass is forced through one polling
+// interval, including while a higher-priority branch remains undecided.
+fn resume_search_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var complete = hxre::Machine {};
+    var err: u8[>..] = [];
+    var text: u8[>..] = [];
+    text.resize(4093,'x');
+    text.append("Kſtar");
+    for _ in 3000 { text.append("猫λ"); }
+    text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
+    for pattern in ["kstar","star","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
+                    "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}"] {
+        assert(hxre::compile(p,pattern,true,true,err));
+        var iter = hxre::Iter {};
+        var reference = hxre::Iter {};
+        var paused = 0;
+        while true {
+            let actual = hxre::resume_match(p,m,text,iter,1);
+            if actual.start == -2 {
+                assert(iter.at == reference.at);
+                paused += 1;
+                assert(paused < 1000);
+                continue;
+            }
+            let expected = hxre::next_match(p,complete,text,reference,text.len,false);
+            assert(actual == expected && iter.at == reference.at);
+            if actual.start < 0 { break; }
+        }
+        assert(paused > 0);
+    }
+    assert(hxre::compile(p,"\\d+",false,false,err));
+    var it = hxre::Iter {};
+    assert(hxre::resume_match(p,m,text,it,1).start == -2);
+    let first = hxre::resume_match(p,m,text,it,0);
+    assert(text[first.start..first.end] == "123");
+    it.at = hx::next_line(text,first.end);
+    let next = hxre::resume_match(p,m,text,it,0);
+    assert(text[next.start..next.end] == "789");
+    assert(hxre::resume_match(p,m,text,it,0).start == -1);
+    // Cancel with live greedy threads, then reuse the machine for a new file.
+    assert(hxre::compile(p,".+z|abc",false,false,err));
+    it = hxre::Iter {};
+    assert(hxre::resume_match(p,m,text,it,1).start == -2);
+    it = hxre::Iter {};
+    let fresh = hxre::resume_match(p,m,"012abc",it,0);
+    assert(fresh.start == 3 && fresh.end == 6);
 }
 
 // ReverseSearchCache tests from helix-core/src/search.rs. Replay every

@@ -264,6 +264,11 @@ fn execute(c: Connection, command: const u8[:], args: json::Node?) {
     json::format_string(p, command);
     if rpc::array(args) { p.append(",\"arguments\":"); rpc::value(p, args); }
     p.push('}');
+    if has_workspace_edits() {
+        result.command_provider = c.client.id;
+        result.after_command.append(p);
+        return;
+    }
     send_changes(c);
     let _ = rpc::request(c.wire, req::ExecuteCommand, p);
 }

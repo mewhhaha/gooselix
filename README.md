@@ -25,6 +25,8 @@ build/hx review --help
 
 Press `i` to insert text, `Esc` to return to normal mode, and `:wq` followed by Enter to save and exit. `Space` then `f` opens the file picker. `Space` then `?` opens the command palette.
 
+Use `Space` then `/` to search the current working directory, including unsaved edits to files in the tree. For example, `fn main %path src` matches the regex `fn main` and filters the paths by `src`. Press Enter to select the matching lines, `Ctrl-v` or `Ctrl-s` to open a split, or `Esc` to cancel. `Space` then `b` lists buffers in most recently used order. `Space` then `'` reopens the last picker.
+
 Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
 
 ## Configuration and grammars
@@ -54,6 +56,8 @@ printf 'red red\n' | build/hx --keys '%sred<ret>cblue<esc>'
 build/hx --json --keys 'ggw' src/main.goose
 build/hx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
 ```
+
+Use `:w --no-format` or `:w --no-code-actions` to skip that part of saving. As in the reference editor, `:mv` renames a file and can replace a destination file. `:mv!` also creates missing parent directories.
 
 Edits reach disk through write commands. Commands in `--keys` can execute programs and change files, so only supply trusted input.
 

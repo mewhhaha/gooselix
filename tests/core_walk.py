@@ -55,6 +55,7 @@ def main():
             "folder/sub/src.rs", "keep.generated", "keep.log", "linked/outside",
             "ok.log", "single/a/b/file",
         ], result
+        assert run("incremental") == result
         assert run("depth") == ["file.txt", "keep.generated", "keep.log", "ok.log"]
         assert run("config", root / "folder/sub/src.rs") == ["4|4|110|1|0|windows-1252"]
         assert run("config", root / "file.txt") == ["2|8|0|1|-1|windows-1252"]

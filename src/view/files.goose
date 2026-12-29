@@ -14,11 +14,16 @@ import core.syntax;
 import core.syntax.config;
 import core.transaction;
 import platform.process;
+import platform.linux;
 import stdx.path;
 import stdx.fs;
 import view.document;
 import view.editor;
 import view.encoding;
+import view.sync;
+import lsp.save;
+import lsp.result;
+import lsp.edits;
 
 fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     for doc,i in e.docs { if doc.active && doc.path == name { return i; } }
@@ -169,7 +174,118 @@ fn format_document(e: Editor&, auto: bool) -> bool {
     return true;
 }
 
-fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true) -> bool {
+fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
+    let doc .= e.docs[id];
+    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
+    doc.path.clear();
+    doc.path.append(target);
+    doc.trim_trailing = -1;
+    doc.insert_final_newline = -1;
+    detect(doc,contents);
+    if e.config.editor_config { ec::apply(doc); }
+    if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }
+    else { e.hidden_changed = true; }
+}
+
+// Resource edits and :move share path bookkeeping. A document can have
+// unsaved edits or have been opened before its file existed on disk.
+fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool) -> bool {
+    if source == target { return true; }
+    let id = document_id(e,source);
+    if target.len >= 4096 || document_id(e,target) >= 0 {
+        fail(e,"Destination invalid or already open");
+        return false;
+    }
+    let on_disk = path::metadata(source,false).exists;
+    if on_disk {
+        let ok = if overwrite { rename_file(source,target) } else { unix::hx_rename_new(source,target) == 0 };
+        if !ok { fail(e,"Could not move file"); return false; }
+    } else if id < 0 || path::metadata(target,false).exists {
+        fail(e,"Cannot move a missing file onto another file");
+        return false;
+    }
+    queue_file_event(e,source,target);
+    if id >= 0 { assign_path(e,id,target); }
+    return true;
+}
+
+// Validate the server's base text before changing any buffer. Keep all
+// edits undoable and unsaved just as if the user had typed them.
+fn service_edits(e: Editor&) -> bool {
+    var ids: i64[>..] = [];
+    let original = e.doc;
+    let mode = e.mode;
+    for file in svc::result.files {
+        let path = svc::result.data[file.path_a..file.path_b];
+        let id = load_document(e,path);
+        if id < 0 { return false; }
+        let old = svc::result.data[file.old_a..file.old_b];
+        let valid = if id == original { e.text == old } else { stored_text(e.docs[id]) == old };
+        if !valid { fail(e,"Workspace edit cancelled: a file changed"); return false; }
+        ids.push(id);
+    }
+    for r in svc::result.renames {
+        let target = svc::result.data[r.new_a..r.new_b];
+        if document_id(e,target) >= 0 || (!r.overwrite && path::metadata(target,false).exists) {
+            fail(e,"Workspace edit cancelled: destination already exists");
+            return false;
+        }
+    }
+    var t = hx::Transaction {};
+    for edit in svc::result.edits {
+        hx::change(t,edit.start,edit.end,svc::result.data[edit.a..edit.b]);
+    }
+    if t.edits.len > 0 && !apply(e,t) { return false; }
+    if svc::result.selections.len > 0 {
+        e.ranges.clear();
+        e.ranges.append(svc::result.selections);
+        e.primary = svc::result.primary;
+        normalize(e);
+        e.follow = true;
+    }
+    if e.mode != Mode.Insert { checkpoint(e); }
+    for file,i in svc::result.files {
+        switch(e,ids[i]);
+        if !replace_document(e,svc::result.data[file.new_a..file.new_b]) {
+            switch(e,original);
+            e.mode = mode;
+            e.hidden_changed = true;
+            return false;
+        }
+        checkpoint(e);
+    }
+    if e.doc != original { switch(e,original); e.mode = mode; e.hidden_changed = true; }
+    for r in svc::result.renames {
+        if !rename_path(e,svc::result.data[r.old_a..r.old_b],svc::result.data[r.new_a..r.new_b],r.overwrite) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Preserve Helix's ordering. Each requested action sees the version
+// produced by the previous action. External formatters take precedence.
+fn save_services(e: Editor&, format_on_save: bool, code_actions: bool) -> bool {
+    if !e.service_active || !e.config.lsp || !e.server_trust { return true; }
+    let doc = e.docs[e.doc];
+    if doc.language < 0 || doc.path.len == 0 { return true; }
+    let lang = syntax::language(doc.language);
+    let formatting = format_on_save && e.config.auto_format && lang.auto_format && lang.formatter.len == 0;
+    if !code_actions && !formatting { return true; }
+    sync_services(e);
+    svc::begin_save(formatting,code_actions,doc.tab_width,doc.indent > 0);
+    while svc::save_step() {
+        if !svc::has_workspace_edits() { continue; }
+        let ok = service_edits(e);
+        svc::edits_applied(ok);
+        svc::clear_result();
+        if !ok { svc::cancel_save(); return false; }
+        sync_services(e);
+    }
+    return true;
+}
+
+fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true) -> bool {
     var name: u8[>..] = [];
     if file.len == 0 {
         name.append(e.docs[e.doc].path);
@@ -178,6 +294,11 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
     normalize_write(e);
+    if !save_services(e,format_on_save,code_actions) { return false; }
+    if file.len == 0 && name != e.docs[e.doc].path {
+        name.clear();
+        name.append(e.docs[e.doc].path);
+    }
     if format_on_save && e.config.auto_format { let _ = format_document(e,true); }
     checkpoint(e);
     let doc = e.docs[e.doc];
@@ -197,10 +318,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
     saved.branch.saved = saved.branch.current;
     saved.readonly = false;
     if saved.path != name {
-        saved.path.clear();
-        saved.path.append(name);
-        set_language(saved,syntax::detect(name,e.text));
-        refresh_pairs(e);
+        assign_path(e,e.doc,name);
     }
     e.saved_docs.push(e.doc);
     clear_status(e);
@@ -209,7 +327,8 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
     return true;
 }
 
-fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true) -> bool {
+fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true,
+            code_actions: bool = true) -> bool {
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
@@ -222,7 +341,7 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
         if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
         if !scratch && e.docs[i].path.len == 0 { continue; }
         if e.doc != i { switch(e,i); }
-        if !save(e,"",force,format_on_save) {
+        if !save(e,"",force,format_on_save,code_actions) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;
@@ -247,16 +366,11 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
         target.append(path::basename(doc.path));
     }
     if target == doc.path { return true; }
-    if document_id(e,target) >= 0 || target.len >= 4096 { fail(e,"Destination invalid or already open"); return false; }
-    if !force && path::metadata(target,false).exists { fail(e,"Destination exists, use :move! to overwrite"); return false; }
-    if force { let _ = path::mkdir_all(path::parent(target)); }
-    if !rename_file(doc.path,target) { fail(e,"Could not move file"); return false; }
-    unregister_file(e,e.doc,target);
-    let updated .= e.docs[e.doc];
-    updated.path.clear();
-    updated.path.append(target);
-    updated.last_disk = path::metadata(target);
-    set_language(updated,syntax::detect(target,e.text));
-    refresh_pairs(e);
-    return true;
+    if path::metadata(doc.path,false).exists && !is_dir(path::parent(target)) {
+        if !force || !path::mkdir_all(path::parent(target)) {
+            fail(e,"can't move file, parent directory does not exist (use :mv! to create it)");
+            return false;
+        }
+    }
+    return rename_path(e,doc.path,target,true);
 }

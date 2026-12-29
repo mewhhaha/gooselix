@@ -24,6 +24,7 @@ import term.commands.edit;
 import term.commands.insert;
 import term.commands.movement;
 import view.editor;
+import view.sync;
 import term.settings;
 import view.register;
 import term.args;

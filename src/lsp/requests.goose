@@ -75,8 +75,14 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
     } else if method == req::ShowMessageRequest {
         if show_message(c, id, params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
-        if workspace_edit(c, json::member(params, "edit")) { reply.append("{\"applied\":true}"); }
-        else { reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"}"); }
+        if workspace_edit(c, json::member(params, "edit")) {
+            if has_workspace_edits() {
+                result.workspace_provider = c.client.id;
+                rpc::value(result.workspace_id, id);
+                return;
+            }
+            reply.append("{\"applied\":true}");
+        } else { reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"}"); }
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
         register_capabilities(c, params, method == req::RegisterCapability);
     } else if method == req::ShowDocument {

@@ -5,6 +5,7 @@
 namespace hxre;
 
 import std;
+import os;
 import binary;
 import core.chars;
 import core.search.classes;
@@ -14,7 +15,16 @@ import core.search.program;
 struct Thread { pc: i64, start: i64, trail: i64 = -1 }
 struct Capture { slot: i64, pos: i64, prev: i64 }
 struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
-struct Iter { at: i64 = 0, last_end: i64 = -1 }
+struct Iter {
+    at: i64 = 0,
+    last_end: i64 = -1,
+    // A suspended scan owns the machine's live threads. Keep the public
+    // match boundary intact while the internal scan head moves forward.
+    resume: i64 = -1,
+    best: Hit = Hit {},
+    matched: i64 = 0,
+    converted: i64 = 0,
+}
 
 root struct Machine {
     queue: Thread[>..] = [],
@@ -136,10 +146,12 @@ inline fn equal_byte_mask(x: u64) -> u64 {
     return ~(((x & LOW) + LOW) | x | LOW);
 }
 
-fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> Hit {
-    var n = 0;
-    var i = start;
-    var converted = start;
+fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    var n = if it.resume < 0 { 0 } else { it.matched };
+    var i = if it.resume < 0 { it.at } else { it.resume };
+    var converted = if it.resume < 0 { it.at } else { it.converted };
+    it.resume = -1;
+    var check = if deadline_ns > 0 { i+4096 } else { end+1 };
     let first = p.literal[0];
     let needle = (first as u64) * 0x0101010101010101;
     let fold_bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
@@ -149,6 +161,15 @@ fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> H
         if first == 'k' { alt = 0xE2E2E2E2E2E2E2E2; }
     }
     while i < end {
+        if i >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = i;
+                it.matched = n;
+                it.converted = converted;
+                return Hit { start:-2, .. };
+            }
+            check = i+4096;
+        }
         if n == 0 && i+8 <= end {
             let word = binary::u64le(text,i);
             var candidates = equal_byte_mask((word | fold_bits) ^ needle);
@@ -184,27 +205,49 @@ fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> H
     return Hit {};
 }
 
-fn find_match(p: const Program&, m: Machine&, text: const u8[:],
-              start: i64, end: i64, capture: bool) -> Hit {
-    if start < 0 || start > end || end > text.len || p.error.len > 0 { return Hit {}; }
-    if p.literal.len != 0 { return find_literal(p,text,start,end); }
-    m.queue.clear();
-    m.saved.clear();
-    if m.seen.len < p.ops.len { m.seen.resize(p.ops.len,0); }
-    m.epoch += 1;
-    var at = start;
+fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+              end: i64, capture: bool, deadline_ns: i64) -> Hit {
+    if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
+    if p.literal.len != 0 { return scan_literal(p,text,it,end,deadline_ns); }
+    var at = it.at;
     var best = Hit {};
+    if it.resume >= 0 {
+        at = it.resume;
+        best = it.best;
+        it.resume = -1;
+    } else {
+        m.queue.clear();
+        m.saved.clear();
+        if m.seen.len < p.ops.len { m.seen.resize(p.ops.len,0); }
+        m.epoch += 1;
+    }
+    // Pause only between completed transitions. At that point m.seen and
+    // m.queue describe precisely the threads at this byte, including ones
+    // which could extend or supersede an earlier lower-priority acceptance.
+    // Large alternations and bounded repeats need more frequent checks.
+    let stride = if deadline_ns > 0 { min(4096,131072 / max(1,p.ops.len)) } else { 0 };
+    var check = if deadline_ns > 0 { at + stride } else { end+1 };
     while at <= end {
+        if at >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = at;
+                it.best = best;
+                return Hit { start:-2, .. };
+            }
+            check = at + stride;
+        }
         if best.start < 0 {
             if m.queue.len == 0 && at < end {
+                let limit = min(check,end);
                 if p.anchored && at > 0 {
                     if !p.multiline { break; }
-                    while at < end && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
+                    while at < limit && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
                         at += 1;
                     }
                 } else if p.filter_start {
-                    while at < end && !p.leading[text[at]] { at += 1; }
+                    while at < limit && !p.leading[text[at]] { at += 1; }
                 }
+                if at >= check { continue; }
             }
             enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
         }
@@ -236,12 +279,19 @@ fn find_match(p: const Program&, m: Machine&, text: const u8[:],
     return best;
 }
 
+fn find_match(p: const Program&, m: Machine&, text: const u8[:],
+              start: i64, end: i64, capture: bool) -> Hit {
+    var it = Iter { at:start, .. };
+    return scan_match(p,m,text,it,end,capture,0);
+}
+
 // Suppress empty matches touching the preceding match. All empty matches
 // advance to the next scalar, including a final empty match at EOF.
 fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
-              end: i64, capture: bool) -> Hit {
+              end: i64, capture: bool, deadline_ns: i64 = 0) -> Hit {
     while it.at <= end {
-        let hit = find_match(p,m,text,it.at,end,capture);
+        let hit = scan_match(p,m,text,it,end,capture,deadline_ns);
+        if hit.start == -2 { return hit; }
         if hit.start < 0 { break; }
         if hit.start == hit.end {
             it.at = if hit.end >= end { end + 1 } else { hx::next_char(text,hit.end) };
@@ -252,4 +302,12 @@ fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
     }
     it.at = end + 1;
     return Hit {};
+}
+
+// Incremental workspace search. A deadline of zero drains the current
+// match. On -2 keep the machine, iterator, pattern and input unchanged for
+// the next call. Reset the iterator to Iter {} to start a different file.
+fn resume_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+                deadline_ns: i64) -> Hit {
+    return next_match(p,m,text,it,text.len,false,deadline_ns);
 }

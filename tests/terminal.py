@@ -107,6 +107,32 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), body + b"second\n")
 
+    def test_dynamic_search_accept(self):
+        self.file("source.txt", b"original\n")
+        target = self.file("found.txt", b"before\nmatch me\nafter\n")
+        self.start("source.txt")
+        self.send(b" /match me")
+        self.expect(b"found.txt")
+        self.send(b"\rcchanged\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(target.read_bytes(), b"before\nchanged\nafter\n")
+        self.assertEqual((self.root / "source.txt").read_bytes(), b"original\n")
+
+    def test_dynamic_search_replace_and_cancel(self):
+        self.file("source.txt", b"original\n")
+        self.file("aaa.txt", b"a" * (2 * 1024 * 1024))
+        self.file("match.txt", b"other\nhere\n")
+        self.start("source.txt")
+        self.send(b" /\x1b[200~a+z\x1b[201~")
+        self.expect(b"running")
+        # Replace a running expression (before the first match), then
+        # cancel the second search. No queued result should open a buffer.
+        self.send(b"\x01\x0bhere %p match")
+        self.expect(b"match.txt")
+        self.send(b"\x1b[27uiOK\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual((self.root / "source.txt").read_bytes(), b"OKoriginal\n")
+
     def test_conflict_and_force(self):
         path = self.file("edit.txt", b"before\n")
         self.start(path.name)

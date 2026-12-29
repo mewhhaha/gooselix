@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import terminal
+from save import LANGUAGES
 from cli import Sandbox
 
 
@@ -126,6 +127,98 @@ class Session(terminal.Terminal):
         self.assertEqual(log.count("didClose"), 2, log)
         self.assertEqual(self.source.read_text(), "newName\n")
         self.assertEqual(self.other.read_text(), "newName(); // unsaved\n")
+
+    def save_case(self, flags, expected, actions, formatting):
+        self.file("config/helix/languages.toml", LANGUAGES.encode())
+        save = self.file("save.rs", b"value\n")
+        helper = self.file("helper.rs", b"helper\n")
+        self.env["GOOSELIX_TEST_SAVE"] = str(self.root)
+        self.env["GOOSELIX_LSP"] = str(Path(__file__).with_name("save.py").resolve())
+        self.start(save.name, helper.name)
+        self.expect(b"SAVEREADY")
+        self.send(b":w " + flags + b"\r")
+        self.expect(b"SAVEDMAIN")
+        self.assertEqual(save.read_text(), expected)
+        self.assertEqual(helper.read_text(), "helper\n")
+        if actions:
+            self.send(b":wa --no-format --no-code-actions\r")
+            self.expect(b"SAVEDHELPER")
+            self.assertEqual(helper.read_text(), "fixedhelper\n")
+        self.send(b":qa\r")
+        self.finish()
+        log = (self.root / "save.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(log.count("textDocument/codeAction"), 2 if actions else 0, log)
+        self.assertEqual(log.count("codeAction/resolve"), 1 if actions else 0, log)
+        self.assertEqual(log.count("textDocument/formatting"), int(formatting), log)
+
+    def test_format_after_code_actions(self):
+        self.save_case(b"", "ORDERED\n", True, True)
+
+    def test_save_without_formatting(self):
+        self.save_case(b"--no-format", "ordered\n", True, False)
+
+    def test_save_without_code_actions(self):
+        self.save_case(b"--no-code-actions", "VALUE\n", False, True)
+
+    def rename_action(self, via_request=False, open_other=True, reject=False):
+        self.env["RENAME_HELPER"] = "1"
+        if via_request:
+            self.env["APPLY_REQUEST"] = "1"
+        new = self.root / "renamed helper.rs"
+        if reject:
+            self.env["REJECT_RENAME"] = "1"
+            new.write_text("existing\n")
+        if open_other:
+            self.start(self.source.name, self.other.name)
+        else:
+            self.start(self.source.name)
+        self.expect(b"Peer ready")
+        self.send(b" a")
+        self.expect(b"Code actions")
+        self.send(b"\r")
+        try:
+            self.expect(b"APPLIED" if via_request else b"AFTERRENAME")
+        except AssertionError as error:
+            self.fail(f"{error}\n{(self.root / 'peer.log').read_text()}")
+        if reject:
+            self.assertEqual(self.other.read_text(), "pr();\n")
+            self.assertEqual(new.read_text(), "existing\n")
+            self.send(b":qa\r")
+            self.finish()
+            self.transcript("reply:rename/helper")
+            self.assertNotIn("didRenameFiles", (self.root / "peer.log").read_text())
+            return
+        self.assertFalse(self.other.exists())
+        self.assertEqual(new.read_text(), "pr();\n")
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.send(b":wa --no-code-actions --no-format\r")
+        self.expect(b"SAVEDOTHER")
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(new.read_text(), "helper();\n")
+        self.assertEqual(self.source.read_text(), "helper\n")
+        self.transcript("codeAction", "didRenameFiles", "didOpen renamed%20helper.rs",
+                        "workspace/executeCommand", "didSave renamed%20helper.rs")
+        log = (self.root / "peer.log").read_text()
+        if open_other:
+            self.assertLess(log.index("didClose more%20text.rs"), log.index("didOpen renamed%20helper.rs"), log)
+        if via_request:
+            self.assertIn("reply:rename/helper", log)
+        else:
+            self.assertLess(log.index("didOpen renamed%20helper.rs"), log.index("workspace/executeCommand"), log)
+
+    def test_rename_action(self):
+        self.rename_action()
+
+    def test_rename_action_unopened(self):
+        self.rename_action(open_other=False)
+
+    def test_server_apply_edit(self):
+        self.rename_action(via_request=True)
+
+    def test_rejected_server_edit(self):
+        self.rename_action(via_request=True, reject=True)
 
     def test_file_notifications(self):
         self.begin()

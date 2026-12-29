@@ -78,67 +78,121 @@ fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
 }
 
 // Each stack frame owns its appended range in the name and pattern arenas.
-// A subtree restores both lengths before visiting its sibling. This also
-// bounds live memory by the directory depth instead of the total file count.
-fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> bool {
-    var full: u8[>..] = [];
-    if !path::canonicalize(root,full) || !is_dir(full) { format(err,"Not a directory: ",root); return false; }
-    if opts.depth == 0 { return true; }
-    var base: u8[>..] = [];
-    base.append(full);
-    let offset = if base.len == 1 { 1 } else { base.len + 1 };
-    var patterns = glob::Set {};
-    var rules = Rules { patterns:patterns,options:opts, .. };
-    let parent_git = initial_rules(rules,base);
-    var stack: Directory[>..] = [];
-    var names: u8[>..] = [];
-    var files_only: u8[>..] = [];
-    if !push_dir(rules,stack,names,base,path::metadata(base).inode,parent_git) {
+// A subtree restores both lengths before visiting its sibling. No reference
+// to the document, configuration or output survives an enumeration step.
+root struct Walker {
+    base: u8[>..] = [],
+    full: u8[>..] = [],
+    names: u8[>..] = [],
+    stack: Directory[>..] = [],
+    files_only: u8[>..] = [],
+    offset: i64 = 0,
+    opts: Options = Options {},
+}
+
+fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
+    if !path::canonicalize(root,w.base) || !is_dir(w.base) {
+        format(err,"Not a directory: ",root);
+        return false;
+    }
+    if rules.options.depth == 0 { return true; }
+    w.full.append(w.base);
+    w.offset = if w.base.len == 1 { 1 } else { w.base.len + 1 };
+    let parent_git = initial_rules(rules,w.base);
+    if !push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base).inode,parent_git) {
         format(err,"Cannot read directory: ",root);
         return false;
     }
-    if opts.explorer && base.len > 1 { add(out,"..",true); }
-    while stack.len > 0 {
-        let top = stack.len - 1;
-        let frame = stack[top];
+    return true;
+}
+
+// Directory reads are sorted by list_dir. Resume a depth-first traversal at
+// the next entry, preserving the file order from WalkBuilder::sort_by_file_name.
+// A negative deadline drains the walk synchronously for callers of files().
+fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
+    let opts = rules.options;
+    while w.stack.len > 0 {
+        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return true; }
+        let top = w.stack.len - 1;
+        let frame = w.stack[top];
         if frame.pos >= frame.end {
-            names.pop_n(names.len - frame.names);
+            w.names.pop_n(w.names.len - frame.names);
             rules.list.pop_n(rules.list.len - frame.rules);
-            glob::restore(patterns,frame.patterns);
-            stack.pop_n(1);
+            glob::restore(rules.patterns,frame.patterns);
+            w.stack.pop_n(1);
             continue;
         }
         var end = frame.pos;
-        while end < frame.end && names[end] != '\n' { end += 1; }
-        stack[top].pos = end + 1;
+        while end < frame.end && w.names[end] != '\n' { end += 1; }
+        w.stack[top].pos = end + 1;
         if end == frame.pos { continue; }
-        let name = names[frame.pos..end];
+        let name = w.names[frame.pos..end];
         if !opts.explorer && vcs_name(name) { continue; }
-        full.pop_n(full.len - frame.path_len);
-        if full.len > 1 { full.push('/'); }
-        full.append(name);
-        var meta = path::metadata(full,false);
+        w.full.pop_n(w.full.len - frame.path_len);
+        if w.full.len > 1 { w.full.push('/'); }
+        w.full.append(name);
+        var meta = path::metadata(w.full,false);
         let symlink = (meta.mode & 0xF000) == 0xA000;
         if symlink {
-            if opts.dedup && linked_inside(full,base) { continue; }
-            meta = path::metadata(full);
+            if opts.dedup && linked_inside(w.full,w.base) { continue; }
+            meta = path::metadata(w.full);
         }
         if !meta.exists { continue; }
         let dir = (meta.mode & 0xF000) == 0x4000;
-        if ignored(rules,full,name,dir,frame.git) { continue; }
+        if ignored(rules,w.full,name,dir,frame.git) { continue; }
         if dir {
             if opts.explorer {
-                if opts.flatten { flatten_dir(full); }
-                add(out,full[offset..],true);
-            } else if (!symlink || opts.follow) && (opts.depth < 0 || stack.len < opts.depth) {
-                let _ = push_dir(rules,stack,names,full,meta.inode,frame.git);
+                if opts.flatten { flatten_dir(w.full); }
+                add(out,w.full[w.offset..],true);
+            } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
+                let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git);
             }
         } else if path::regular(meta) && !compressed(name) {
-            if opts.explorer { add(files_only,full[offset..],false); }
-            else { add(out,full[offset..],false); }
+            if opts.explorer { add(w.files_only,w.full[w.offset..],false); }
+            else { add(out,w.full[w.offset..],false); }
         }
     }
-    if files_only.len > 0 { add(out,files_only,false); }
+    if w.files_only.len > 0 { add(out,w.files_only,false); }
+    return false;
+}
+
+// The picker and global search share one foreground walk. Blocking calls
+// use their own state so an explorer refresh cannot consume pending files.
+var pending_walk = Walker {};
+var pending_patterns = glob::Set {};
+var pending_rules: Rule[>..] = [];
+
+fn cancel_files() {
+    pending_walk.stack.clear();
+    pending_walk.names.clear();
+    pending_walk.full.clear();
+    pending_walk.base.clear();
+    pending_rules.clear();
+    glob::restore(pending_patterns,glob::Mark { code:0,intervals:0,bytes:0 });
+}
+
+fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&) -> bool {
+    cancel_files();
+    pending_walk.opts = options(cfg,false);
+    var rules = Rules { patterns:pending_patterns,list:pending_rules,options:pending_walk.opts };
+    return begin(pending_walk,rules,root,err);
+}
+
+fn next_files(out: u8[>..]&, deadline_ns: i64) -> bool {
+    var rules = Rules { patterns:pending_patterns,list:pending_rules,options:pending_walk.opts };
+    let pending = advance(pending_walk,rules,out,deadline_ns);
+    if !pending { cancel_files(); }
+    return pending;
+}
+
+fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> bool {
+    var w = Walker {};
+    var patterns = glob::Set {};
+    var list: Rule[>..] = [];
+    var rules = Rules { patterns:patterns,list:list,options:opts };
+    if !begin(w,rules,root,err) { return false; }
+    if opts.explorer && w.base.len > 1 { add(out,"..",true); }
+    let _ = advance(w,rules,out,-1);
     return true;
 }
 

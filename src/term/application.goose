@@ -7,10 +7,12 @@ import core.snippets.active;
 import core.syntax.transport;
 import view.document;
 import view.editor;
+import view.sync;
 import view.files;
 import view.encoding;
 import term.application.handlers;
 import term.commands.edit;
+import term.commands.global_search;
 import term.commands.inspect;
 import term.commands.insert;
 import term.commands.macros;
@@ -32,8 +34,7 @@ fn handle_request(e: Editor&) {
     cmd.append(e.request);
     arg.append(e.request_arg);
     e.request.clear();
-    if cmd == "global_search" { pick_global(e,arg); }
-    else if cmd == "accept" {
+    if cmd == "accept" {
         let i,ok = parse_int(arg);
         if ok { svc::accept(i); service_result(e); }
     } else if cmd == "dismiss" { svc::dismiss(); }
@@ -108,7 +109,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
-        refilter(e);
+        refilter(e,true);
     } else if e.prompt_kind.len > 0 {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);
@@ -120,6 +121,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
 }
 
 fn stop(e: Editor&) {
+    cancel_scan();
     if e.service_active { svc::stop(); }
     ts::shutdown();
     release(e);

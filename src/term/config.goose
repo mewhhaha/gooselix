@@ -105,6 +105,12 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "file-picker.git-global" { return boolean(c.git_global,op,value,out); }
     if name == "file-picker.git-exclude" { return boolean(c.git_exclude,op,value,out); }
     if name == "file-picker.max-depth" { return integer(c.max_depth,op,value,out,-1,65536); }
+    if name == "buffer-picker.start-position" {
+        if op == "get" { out.append(if c.buffer_previous { "previous" } else { "current" }); }
+        else if op == "set" && (value == "previous" || value == "current") { c.buffer_previous = value == "previous"; }
+        else { return false; }
+        return true;
+    }
     if name == "file-explorer.hidden" { return boolean(c.explorer_hidden,op,value,out); }
     if name == "file-explorer.follow-symlinks" { return boolean(c.explorer_follow_symlinks,op,value,out); }
     if name == "file-explorer.parents" { return boolean(c.explorer_parents,op,value,out); }
@@ -410,6 +416,7 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.trim_trailing = src.trim_trailing;
     c.trim_final = src.trim_final;
     c.editor_config = src.editor_config;
+    c.buffer_previous = src.buffer_previous;
     c.explorer_hidden = src.explorer_hidden;
     c.explorer_follow_symlinks = src.explorer_follow_symlinks;
     c.explorer_parents = src.explorer_parents;

@@ -6,6 +6,7 @@ import core.syntax.transport;
 import core.selection;
 import core.line_ending;
 import term.ui.editor;
+import term.ui.picker;
 
 fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool,
            data: u8[:] , revision: i64&, view: tui::Viewport&, f: tui::Frame&) {
@@ -51,6 +52,7 @@ fn main() {
     ts::shutdown();
     giant_line(false);
     giant_line(true);
+    preview_frames();
 }
 
 fn giant_line(wrapped: bool) {
@@ -73,5 +75,25 @@ fn giant_line(wrapped: bool) {
             tui::end_frame(f,out);
         }
         print(if wrapped { "wrapped line " } else { "one long line " },label," ",(clock_ns()-start)/1000/frames," us/frame");
+    }
+}
+
+fn preview_frames() {
+    var data: u8[>..] = [];
+    let line = "fn plus_one(x: i32) -> i32 { x + 1 }\n";
+    for _ in 250000 { data.append(line); }
+    var f = tui::Frame {};
+    var opts = tui::Options {};
+    for label,i in ["top","near EOF","minified","wrapped"] {
+        if i == 2 { for &c in data { if c == '\n' { c = ' '; } } }
+        if i == 3 { opts.soft_wrap = true; }
+        let start = clock_ns();
+        let frames = 3;
+        for j in frames {
+            tui::begin_frame(f,120,40,"default");
+            let row = if i == 1 { 249990-j } else { 0 };
+            tui::render_preview(f,tui::rect(60,0,60,38),"large.rs",data,row,opts);
+        }
+        print("preview ",data.len," bytes ",label," ",(clock_ns()-start)/1000/frames," us/frame");
     }
 }

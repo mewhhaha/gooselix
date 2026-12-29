@@ -95,7 +95,7 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-32\",\"utf-16\"]},");
     p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
     p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
-    p.append("\"workspaceEdit\":{\"documentChanges\":true},\"diagnostics\":{\"refreshSupport\":true},");
+    p.append("\"workspaceEdit\":{\"documentChanges\":true,\"resourceOperations\":[\"rename\"]},\"diagnostics\":{\"refreshSupport\":true},");
     p.append("\"fileOperations\":{\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
     p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
     p.append("\"textDocument\":{\"synchronization\":{\"didSave\":true},");

@@ -78,7 +78,8 @@ fn read_into_selection(e: Editor&, file: const u8[:]) {
     let _ = apply(e,t);
 }
 
-fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_on_save: bool, skip_visible: bool) -> bool {
+fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_on_save: bool,
+               code_actions: bool, skip_visible: bool) -> bool {
     let force = ends_with(name,"!");
     let cmd = if force { name[..name.len-1] } else { name };
     let arg = reg::get(args,0);
@@ -94,11 +95,11 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
               cmd == "exit" || cmd == "update" {
         let needed = (cmd != "exit" && cmd != "update") || dirty(e) || arg.len > 0;
-        if needed && !save(e,arg,force,format_on_save) { return true; }
+        if needed && !save(e,arg,force,format_on_save,code_actions) { return true; }
         if cmd == "write-quit" || cmd == "exit" { close(e,false,force); }
         if cmd == "write-buffer-close" { let _ = close_buffer(e,e.doc,force); }
     } else if cmd == "write-all" || cmd == "write-quit-all" {
-        if save_all(e,force,format_on_save) && cmd == "write-quit-all" { close(e,true,force); }
+        if save_all(e,force,format_on_save,true,code_actions) && cmd == "write-quit-all" { close(e,true,force); }
     } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {
         let split = if cmd == "new" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
         switch(e,new_buffer(e,"",""),split);

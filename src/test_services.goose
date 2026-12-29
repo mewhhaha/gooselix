@@ -8,6 +8,8 @@ import lsp.requests;
 import lsp.commands;
 import std;
 
+import lsp.save;
+
 
 import lsp.word_index;
 
@@ -1495,7 +1497,129 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     print("Spawned TCP debugger integration passed");
 }
 
+fn check_rename(old: const u8[:], dest: const u8[:], options: const u8[:], expected: bool, moved: bool) {
+    var p: u8[>..] = [];
+    p.append("{\"documentChanges\":[{\"kind\":\"rename\",\"oldUri\":\"");
+    lsp::encode_uri(old, p);
+    p.append("\",\"newUri\":\"");
+    lsp::encode_uri(dest, p);
+    p.append("\",\"options\":");
+    p.append(options);
+    p.append("}]}");
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(p, parsed, decoded);
+    assert(err.len == 0);
+    assert(svc::workspace_edit(svc::connections[0], root) == expected);
+    assert(svc::has_workspace_edits() == moved);
+    if moved {
+        assert(svc::result.renames.len == 1);
+        let entry = svc::result.renames[0];
+        assert(svc::result.data[entry.old_a..entry.old_b] == old);
+        assert(svc::result.data[entry.new_a..entry.new_b] == dest);
+        assert(entry.overwrite == (find(options, "overwrite") >= 0));
+    }
+    assert(file_exists(old));
+    svc::clear_result();
+}
+
+fn test_save_chain(root: const u8[:]) {
+    var file: u8[>..] = [];
+    var helper: u8[>..] = [];
+    format(file, root, "/save.rs");
+    format(helper, root, "/helper.rs");
+    var renamed: u8[>..] = [];
+    format(renamed, root, "/renamed file.rs");
+    check_rename(helper, renamed, "{}", true, true);
+    check_rename(helper, file, "{}", false, false);
+    check_rename(helper, file, "{\"ignoreIfExists\":true}", true, false);
+    check_rename(helper, file, "{\"overwrite\":true,\"ignoreIfExists\":true}", true, true);
+    assert(!file_exists(renamed));
+    svc::sync(file, "value\n", "rust", root);
+    svc::sync_hidden(helper, "helper\n", "rust", root);
+    check_rename(file, helper, "{\"overwrite\":true}", false, false);
+    issue("hover", "", 0);
+    assert(svc::result.popup == "ready");
+    svc::clear_result();
+    svc::begin_save(true, true, 4, true);
+    var edits = 0;
+    while svc::save_step() {
+        if svc::result.edits.len == 0 { continue; }
+        let edit = svc::result.edits[0];
+        let expected = ["fixed", "fixed2", "ordered", "ORDERED"];
+        assert(svc::result.data[edit.a..edit.b] == expected[edits]);
+        var updated: u8[>..] = [];
+        updated.append(svc::buffer.text[..edit.start]);
+        updated.append(svc::result.data[edit.a..edit.b]);
+        updated.append(svc::buffer.text[edit.end..]);
+        if edits == 0 {
+            assert(svc::result.files.len == 1);
+            let extra = svc::result.files[0];
+            assert(svc::result.data[extra.new_a..extra.new_b] == "fixedhelper\n");
+        }
+        svc::clear_result();
+        svc::sync(file, updated, "rust", root);
+        if edits == 0 { svc::sync_hidden(helper, "fixedhelper\n", "rust", root); }
+        edits++;
+    }
+    assert(edits == 4 && svc::buffer.text == "ORDERED\n");
+    svc::begin_save(false, false, 4, true);
+    assert(!svc::save_step());
+    svc::saved();
+    svc::stop();
+    print("Pre-save language server integration passed");
+}
+
+fn test_save_options() {
+    var kinds: u8[>..] = [];
+    svc::configured_save_actions("", "go", kinds);
+    assert(kinds == "source.organizeImports");
+    kinds.clear();
+    svc::configured_save_actions("[[language]]\nname='go'\ncode-actions-on-save=[]", "go", kinds);
+    assert(kinds.len == 0);
+    assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
+    assert(!svc::action_matches("source.fixAllExtra", "source.fixAll"));
+    svc::begin_save(true, true, 4, true);
+    assert(!svc::save_step());
+}
+
+fn test_apply_results() {
+    svc::clear_result();
+    svc::update_buffer("/test", "abc", "rust", "/", true);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let root, err = json::parse("{\"id\":\"a/1\",\"edit\":{\"changes\":{\"file:///test\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"X\"}]}},\"command\":{\"command\":\"after\",\"arguments\":[4]}}", nodes, strings);
+    assert(err.len == 0);
+    let c = svc::connections[4];
+    assert(c.wire.handle == 0);
+    c.wire.handle = 100;
+    c.client.id = 101;
+    for ok in [false, true] {
+        let start = c.wire.output.len;
+        svc::language_request(c, json::member(root, "id"), "workspace/applyEdit", root);
+        assert(svc::has_workspace_edits() && c.wire.output.len == start);
+        assert(svc::result.workspace_id == "\"a/1\"");
+        svc::edits_applied(ok);
+        let message = c.wire.output[start..];
+        assert(find(message, "\"id\":\"a/1\"") >= 0);
+        assert(find(message, if ok { "\"applied\":true" } else { "\"applied\":false" }) >= 0);
+        svc::clear_result();
+        let before = c.wire.output.len;
+        svc::perform_action(c, root);
+        assert(svc::has_workspace_edits() && c.wire.output.len == before);
+        svc::edits_applied(ok);
+        svc::clear_result();
+        svc::send_prepared_command();
+        assert((find(c.wire.output[before..], "workspace/executeCommand") >= 0) == ok);
+    }
+    c.wire.handle = 0;
+    c.client.id = 0;
+    rpc::disconnect(c.wire);
+}
+
 fn main() {
+    var save: u8[>..] = [];
+    if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];
     if env("GOOSELIX_TEST_DOCUMENTS", directory) { test_open_documents(directory); return; }
     var python_file: u8[>..] = [];
@@ -1546,5 +1670,7 @@ fn main() {
     test_document_words();
     var launcher: u8[>..] = [];
     if env("GOOSELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
+    test_save_options();
+    test_apply_results();
     print("Service tests passed");
 }

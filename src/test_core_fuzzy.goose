@@ -12,11 +12,13 @@ fn score_inputs() {
     for line in split(lines,'\n') {
         let query,label,ok = split_once(line,'\t');
         if !ok { continue; }
-        fuzzy::parse(matcher,query);
-        if av[1] == "--indices" {
+        let paths = av[1] == "--path-indices";
+        fuzzy::parse(matcher,query,paths);
+        if av[1] == "--indices" || paths {
             positions.clear();
             result.clear();
-            format(result,fuzzy::indices(matcher,label,positions));
+            let score = fuzzy::indices(matcher,label,positions);
+            format(result,if paths { fuzzy::score(matcher,label) } else { score });
             for p in positions { format(result,",",p); }
             print(result);
         } else { print(fuzzy::score(matcher,label)); }
@@ -25,6 +27,7 @@ fn score_inputs() {
 
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
+    stream_tests();
     var candidates: i64[>..] = [];
     var out: u8[>..] = [];
     pick::filter("hello\nworld\nhi","h",candidates,out);
@@ -60,4 +63,37 @@ fn main() {
     indices.clear();
     assert(fuzzy::indices(matcher,"éax",indices) < 0 && indices.len == 0);
     print("picker tests passed");
+}
+
+fn stream_tests() {
+    var candidates: i64[>..] = [];
+    var out: u8[>..] = [];
+    var expected: i64[>..] = [];
+    var labels: u8[>..] = [];
+    var choices: u8[>..] = [];
+    let rows = ["a very long item","abc","ab","a","a/b","a/b.c:42","a/b.c:41","Aa","abc",
+                "猫/a/b","src/π/é.erl","a/b/c","abd","aa/aa","🧑🏻‍💻","Ba","a","ab","0a"];
+    for query in ["a","b","a b","a !b","^ab","42$","'猫","","  ","!nope","Á"] {
+        choices.clear();
+        for i in 12 {
+            for j in i%5+1 {
+                if choices.len > 0 { choices.push('\n'); }
+                choices.append(rows[(i*7+j)%rows.len]);
+            }
+            pick::filter_changes(choices,query,candidates,out,i == 0);
+            pick::filter(choices,query,expected,labels,true,true);
+            assert(candidates == expected && out == labels);
+        }
+    }
+    // Changing the query or the scoring mode must invalidate all scores.
+    pick::filter_changes(choices,"a",candidates,out,false);
+    pick::filter(choices,"a",expected,labels,true,true);
+    assert(candidates == expected && out == labels);
+    pick::filter_changes(choices,"a",candidates,out,false,false);
+    pick::filter(choices,"a",expected,labels);
+    assert(candidates == expected && out == labels);
+    pick::filter_changes("a\nb\nc","a",candidates,out,false);
+    assert(out == "a" && candidates == [0]);
+    pick::filter_changes("a\nb\nca","a",candidates,out,false);
+    assert(out == "a\nca" && candidates == [0,2]);
 }

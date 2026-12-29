@@ -8,6 +8,7 @@ import event.lib;
 import lsp.lib;
 
 struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
+struct RenameFile { old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool }
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
@@ -21,6 +22,9 @@ root struct Result {
     completion: bool = false, error: bool = false, push_jump: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
+    renames: RenameFile[>..] = [],
+    workspace_provider: i64 = 0, workspace_id: u8[>..] = [],
+    command_provider: i64 = 0, after_command: u8[>..] = [],
     data: u8[>..] = [],
     selections: hx::Range[>..] = [],
     primary: i64 = 0,
@@ -47,13 +51,22 @@ fn clear_result() {
     result.push_jump = false;
     result.edits.clear();
     result.files.clear();
+    result.renames.clear();
+    result.workspace_provider = 0;
+    result.workspace_id.clear();
+    result.command_provider = 0;
+    result.after_command.clear();
     result.data.clear();
     result.selections.clear();
     result.primary = 0;
 }
 
+fn has_workspace_edits() -> bool {
+    result.edits.len > 0 || result.files.len > 0 || result.renames.len > 0
+}
+
 fn busy() -> bool {
-    result.path.len > 0 || result.edits.len > 0 || result.files.len > 0 || result.selections.len > 0 ||
+    result.path.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
     result.menu.len > 0 || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
 }
 

@@ -20,6 +20,38 @@ fn main() {
         format(out,doc.indent,"|",doc.tab_width,"|",doc.text_width,"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
+    } else if mode == "incremental" {
+        assert(walk::begin_files(root,cfg,err));
+        assert(walk::next_files(out,clock_ns()));
+        assert(out.len == 0);
+        walk::cancel_files();
+        assert(!walk::next_files(out,clock_ns()+1000000));
+        assert(out.len == 0);
+        assert(walk::begin_files(root,cfg,err));
+        assert(!walk::begin_files("",cfg,err));
+        assert(err.len > 0);
+        assert(!walk::next_files(out,clock_ns()+1000000));
+        err.clear();
+        assert(walk::begin_files(root,cfg,err));
+        cfg.hidden = false;
+        cfg.ignore = false;
+        cfg.git_ignore = false;
+        cfg.max_depth = 1;
+        var explorer: u8[>..] = [];
+        assert(walk::entries(root,cfg,explorer,err));
+        var complete: u8[>..] = [];
+        assert(walk::files(root,cfg,complete,err));
+        var attempts = 0;
+        while walk::next_files(out,clock_ns()+2500) {
+            attempts += 1;
+            assert(attempts < 100000);
+            assert(out.len == 0 || out[out.len-1] != '\n');
+        }
+        assert(attempts > 0);
+        assert(!walk::next_files(out,clock_ns()+1000000));
+        cfg.max_depth = 0;
+        assert(walk::begin_files(root,cfg,err));
+        assert(!walk::next_files(out,clock_ns()+1000000));
     } else {
         if mode == "noignore" { cfg.git_ignore = false; cfg.ignore = false; cfg.hidden = false; }
         if mode == "depth" { cfg.max_depth = 1; }

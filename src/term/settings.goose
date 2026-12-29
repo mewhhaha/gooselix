@@ -43,6 +43,7 @@ root struct Config {
     trim_trailing: bool = false,
     trim_final: bool = false,
     editor_config: bool = true,
+    buffer_previous: bool = false,
     explorer_hidden: bool = false,
     explorer_follow_symlinks: bool = false,
     explorer_parents: bool = false,

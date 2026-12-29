@@ -13,6 +13,7 @@ extern fn hx_suspend() -> i64;
 extern fn hx_pid() -> i64;
 extern fn hx_getcwd(data: u8[:]) -> i64;
 extern fn hx_chdir(path: const u8[:]) -> i64;
+extern fn hx_rename_new(from: const u8[:], to: const u8[:]) -> i64;
 extern fn hx_stat(path: const u8[:], data: u8[:], flags: i64) -> i64;
 extern fn hx_readlink(path: const u8[:], data: u8[:]) -> i64;
 extern fn hx_access(path: const u8[:], mode: i64) -> i64;

@@ -27,7 +27,6 @@ fn label(kind: const u8[:]) -> const u8[:] {
     if kind == "keep_selections" { return "keep:"; }
     if kind == "remove_selections" { return "remove:"; }
     if kind == "search" || kind == "rsearch" { return "search:"; }
-    if kind == "global_search" { return "global-search:"; }
     if kind == "shell_insert_output" { return "insert-output:"; }
     if kind == "shell_append_output" { return "append-output:"; }
     if kind == "shell_pipe" { return "pipe:"; }

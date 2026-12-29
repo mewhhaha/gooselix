@@ -5,6 +5,7 @@ let WRITE: i64 = 1;
 let CLOSE: i64 = 3;
 let IOCTL: i64 = 16;
 let PPOLL: i64 = 271;
+let RENAMEAT2: i64 = 316;
 let OPENAT: i64 = 257;
 let GETCWD: i64 = 79;
 let CHDIR: i64 = 80;

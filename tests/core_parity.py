@@ -33,6 +33,7 @@ EXPECTED = {
     "unicode": "54a6f04bacb9e00395ae82c1d0f75fd4cdd5830c06ead3d7bc510a45075d287e",
     "extended": "91f5848c7e81a438440e7b2e3b892e1c6cee81ac9fb7211d17ab60b33ded4159",
     "fuzzy": "587ce205b0b6a66e8acb7ea46fb6bc2ec64b6e894350e4f041c324cfa02766aa",
+    "paths": "2c484461be5571dafd20ab2a8c986291cf03acc03697629c9c2a70b85d975585",
 }
 
 
@@ -457,18 +458,18 @@ def grammar():
 
 # fmt: on
 def batch(name, cases, reference):
-    picker = name == "fuzzy"
+    picker = name in ("fuzzy", "paths")
     separator = b"\n" if picker else b"\0"
     data = separator.join(case.encode() for case in cases) + separator
     binary = ROOT / "build" / ("test_core_fuzzy" if picker else "test_core_parity")
     args = [binary, "--allow-files", "/", "--allow-env", "*", "--"]
-    if picker:
-        args.append("--indices")
+    mode = ["--path-indices" if name == "paths" else "--indices"] if picker else []
+    args.extend(mode)
     actual = subprocess.check_output(args, input=data)
     assert actual.count(separator) == len(cases), f"{name} returned a partial batch"
     wanted = EXPECTED[name]
     if reference:
-        output = subprocess.check_output([reference[picker]], input=data)
+        output = subprocess.check_output([reference[picker], *mode], input=data)
         digest = hashlib.sha256(output).hexdigest()
         if output != actual:
             for i, (case, expected, received) in enumerate(
@@ -515,6 +516,7 @@ def main():
             ("extended", extended),
             ("grammar", grammar),
             ("fuzzy", fuzzy),
+            ("paths", fuzzy),
         ]:
             batch(name, build(), reference)
 

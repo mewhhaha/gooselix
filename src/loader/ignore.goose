@@ -15,17 +15,17 @@ const IGNORE = 4;
 const CUSTOM = 5;
 
 struct Options {
-    hidden: bool,
-    follow: bool,
-    dedup: bool,
-    parents: bool,
-    ignore: bool,
-    git_ignore: bool,
-    git_global: bool,
-    git_exclude: bool,
-    depth: i64,
-    explorer: bool,
-    flatten: bool,
+    hidden: bool = false,
+    follow: bool = false,
+    dedup: bool = false,
+    parents: bool = false,
+    ignore: bool = false,
+    git_ignore: bool = false,
+    git_global: bool = false,
+    git_exclude: bool = false,
+    depth: i64 = -1,
+    explorer: bool = false,
+    flatten: bool = false,
 }
 
 fn options(c: const editor::Config&, explorer: bool) -> Options {
@@ -51,7 +51,7 @@ struct Rule {
 
 root struct Rules {
     patterns: glob::Set&,
-    list: Rule[>..] = [],
+    list: Rule[>..]&,
     options: Options,
 }
 

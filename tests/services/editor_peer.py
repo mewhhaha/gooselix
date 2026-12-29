@@ -15,6 +15,7 @@ def span():
 def run(log):
     uri = (Path.cwd() / "main.rs").as_uri()
     other = (Path.cwd() / "more text.rs").as_uri()
+    renamed = (Path.cwd() / "renamed helper.rs").as_uri()
     versions = {}
     texts = {}
     while message := read():
@@ -22,7 +23,7 @@ def run(log):
         p = message.get("params")
         doc = (p or {}).get("textDocument", {})
         file = doc.get("uri", "")
-        print(method, Path(file).name, file=log, flush=True)
+        print(method or ("reply:" + str(message["id"])), Path(file).name, file=log, flush=True)
         result = None
         if method == "initialize":
             snippets = p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
@@ -32,16 +33,46 @@ def run(log):
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
                                              workspace=workspace, hoverProvider=True, documentLinkProvider={},
                                              referencesProvider=True, documentHighlightProvider=True,
+                                             codeActionProvider=True,
                                              signatureHelpProvider=dict(triggerCharacters=["(", ","]),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider={}))
         elif method == "workspace/didRenameFiles":
+            if "RENAME_HELPER" in os.environ:
+                assert p["files"] == [dict(oldUri=other, newUri=renamed)], p
+                continue
             assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="RENAMED")))
             continue
         elif method == "workspace/didCreateFiles":
             assert p["files"] == [dict(uri=(Path.cwd() / "created.rs").as_uri())]
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="CREATED")))
+            continue
+        elif method == "textDocument/codeAction":
+            def edit(file, name):
+                return dict(textDocument=dict(uri=file, version=versions.get(file)),
+                            edits=[dict(range=span(), newText=name)])
+
+            changes = [edit(uri, "ok"), edit(other, "fn"),
+                       dict(kind="rename", oldUri=other, newUri=renamed),
+                       edit(renamed, "helper"), edit(uri, "helper")]
+            if "APPLY_REQUEST" in os.environ:
+                result = [dict(title="Rename helper", command="fixture.request")]
+            else:
+                result = [dict(title="Rename helper", kind="refactor",
+                               edit=dict(documentChanges=changes),
+                               command=dict(command="fixture.after", title="Verify", arguments=[777]))]
+        elif method == "workspace/executeCommand":
+            if p["command"] == "fixture.request":
+                write(dict(jsonrpc="2.0", method="workspace/applyEdit", id="rename/helper",
+                           params=dict(edit=dict(documentChanges=changes))))
+            else:
+                assert p == dict(command="fixture.after", arguments=[777]), p
+                assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
+                result = "AFTERRENAME"
+        elif not method and message["id"] == "rename/helper":
+            assert message["result"]["applied"] == ("REJECT_RENAME" not in os.environ), message
+            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="APPLIED")))
             continue
         elif method == "textDocument/documentHighlight":
             result = [dict(range=span())]
@@ -67,7 +98,7 @@ def run(log):
             del texts[file]
             continue
         elif method == "textDocument/didSave":
-            if file == other:
+            if file in (other, renamed):
                 write(dict(jsonrpc="2.0", method="window/showMessage",
                            params=dict(type=3, message="SAVEDOTHER")))
             continue

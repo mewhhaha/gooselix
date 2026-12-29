@@ -85,6 +85,15 @@ export fn hx_chdir(ptr: i64, len: i64) -> i64 {
     return call(sys::CHDIR, host_address(path[..]));
 }
 
+// A preceding existence check cannot protect a destination created
+// concurrently. RENAME_NOREPLACE makes that guarantee in the kernel.
+export fn hx_rename_new(ptr: i64, len: i64, target: i64, size: i64) -> i64 {
+    var from: u8[4096] = [0;4096];
+    var dest: u8[4096] = [0;4096];
+    if !path_string(ptr,len,from[..]) || !path_string(target,size,dest[..]) { return -22; }
+    return call(sys::RENAMEAT2,-100,host_address(from[..]),-100,host_address(dest[..]),1);
+}
+
 export fn hx_stat(ptr: i64, len: i64, out: i64, size: i64, nofollow: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if size != 256 || !path_string(ptr,len,path[..]) { return -22; }

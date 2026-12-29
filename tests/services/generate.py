@@ -64,6 +64,7 @@ def registry(root):
         "    id: const u8[:],",
         '    servers: const u8[:] = "", roots: const u8[:] = "",',
         '    tab_width: i64 = 4, spaces: bool = true, word_trigger: i64 = 0,',
+        '    save_actions: const u8[:] = "",',
         "}",
         "",
         "fn language(name: const u8[:]) -> Language {",
@@ -112,6 +113,8 @@ def registry(root):
         roots = lang.get("roots", [])
         if roots:
             fields.append("roots: " + goose("\0".join(roots)))
+        if lang.get("code-actions-on-save"):
+            fields.append("save_actions: " + goose("\0".join(lang["code-actions-on-save"])))
         words = lang.get("word-completion", {})
         if words.get("trigger-length"):
             fields.append(f'word_trigger: {words["trigger-length"]}')

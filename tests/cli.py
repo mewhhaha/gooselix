@@ -68,6 +68,101 @@ class CLI(Sandbox):
         self.assertTrue(self.snapshot(":bogus<ret>")["error"])
         self.assertIn(b"No such command", self.invoke("--strict", "--keys", ":bogus<ret>", rc=1))
 
+    def test_global_search(self):
+        chosen = self.file("src/main.rs", b"first\r\nhello WORLD\r\nnext line\r\nend\r\n")
+        self.file("other.rs", b"hello world\n")
+        self.file("bad.txt", b"hello world\0binary")
+        self.file(".ignore", b"ignored.rs\n")
+        self.file("ignored.rs", b"hello world\n")
+        keys = r"<space>/hello world %path main<ret>"
+        result = self.snapshot(keys)
+        self.assertEqual(result["file"], str(chosen))
+        self.assertEqual(result["selections"], [[7, 20]])
+        result = self.snapshot(r"<space>/hello world\r?\nnext %p main<C-v>")
+        self.assertEqual(result["views"], 2)
+        self.assertEqual(result["selections"], [[7, 31]])
+        result = self.snapshot(r"<space>/WORLD<ret>")
+        self.assertEqual(result["file"], str(chosen))
+        self.assertEqual(self.snapshot(r"<space>/hello world %p ignored<ret>")["file"], "")
+        self.assertEqual(self.snapshot(r"<space>/hello world %p bad<ret>")["file"], "")
+        self.assertEqual(self.snapshot("<space>/[<ret>")["status"], "Failed to compile regex")
+
+    def test_search_uses_buffers_and_cwd(self):
+        self.file(".git/HEAD", b"ref: refs/heads/main\n")
+        self.file("project.txt", b"outside\n")
+        first = self.file("inner/one.txt", b"abc\n")
+        self.file("inner/two.txt", b"second\n")
+        keys = "iunsaved <esc>:bn<ret><space>/unsaved<ret>"
+        result = self.snapshot(keys, "-w", "inner", "inner/one.txt", "inner/two.txt")
+        self.assertEqual(result["file"], str(first))
+        self.assertEqual(result["selections"], [[0, 12]])
+        self.assertEqual(result["text"], "unsaved abc\n")
+        self.assertTrue(result["modified"])
+        self.assertEqual(first.read_bytes(), b"abc\n")
+        result = self.snapshot("<space>/outside<ret>", "-w", "inner", "inner/one.txt")
+        self.assertEqual(result["file"], str(first))
+
+    def test_picker_register_and_history(self):
+        target = self.file("target.txt", b"100% charged\n\nagain: 100% charged\n")
+        self.file("start.txt", b"empty\n")
+        keys = r"<space>/100\% charged<ret>:bn<ret><space>/<ret><end><ret>"
+        result = self.snapshot(keys, "start.txt", "target.txt")
+        self.assertEqual(result["file"], str(target))
+        self.assertEqual(result["selections"], [[14, 34]])
+        result = self.snapshot(":set-register a charged<ret><space>/<C-r>a<ret>", "start.txt")
+        self.assertEqual(result["file"], str(target))
+        result = self.snapshot("<space>/charged<ret><space>'<down><ret>", "start.txt")
+        self.assertEqual(result["selections"], [[14, 34]])
+        result = self.snapshot("<space>ftarget<C-s>", "start.txt")
+        self.assertEqual((result["views"], result["file"]), (2, str(target)))
+
+    def test_search_chunk_boundaries(self):
+        # Split a four-byte scalar across consecutive 64 KiB reads.
+        path = self.file("large.txt", b"x" * 65535 + "🙂\nhit\n".encode())
+        result = self.snapshot("<space>/hit<ret>")
+        self.assertEqual(result["file"], str(path))
+        self.assertEqual(result["selections"], [[65540, 65544]])
+        self.file("large.txt", b"abc\nabc\n\nabc")
+        self.assertEqual(self.snapshot("<space>/abc<down><ret>")["selections"], [[4, 8]])
+        self.assertEqual(self.snapshot(r"<space>/abc\n?<ret>")["selections"], [[0, 8]])
+        self.assertEqual(self.snapshot("<space>/abc<end><ret>")["selections"], [[9, 12]])
+
+    def test_buffer_picker(self):
+        p = self.file("first.txt", b"one\n")
+        q = self.file("second.txt", b"two\n")
+        self.file("last.txt", b"three\n")
+        args = ["first.txt", "second.txt", "last.txt"]
+        self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(q))
+        self.assertEqual(self.snapshot(":bn<ret><space>b<down><ret>", *args)["file"], str(p))
+        self.file("config/helix/config.toml", b'[editor.buffer-picker]\nstart-position="previous"\n')
+        self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(p))
+        self.assertEqual(self.snapshot("<space>bsecond<ret>", *args)["file"], str(q))
+        self.assertEqual(self.snapshot("<space>b%id 2<ret>", *args)["file"], str(q))
+        self.assertEqual(self.snapshot("iX<esc>:bn<ret><space>b%flags +<ret>", *args)["file"], str(p))
+
+    def test_move_buffer(self):
+        self.file("a.txt", b"one\n")
+        self.file("other.txt", b"two\n")
+        result = self.snapshot(":mv missing/a.txt<ret>", "a.txt")
+        self.assertIn("parent directory", result["status"])
+        self.assertEqual((self.root / "a.txt").read_bytes(), b"one\n")
+        result = self.snapshot("Ihello <esc>:mv! sub/a.py<ret>", "a.txt")
+        self.assertEqual(result["language"], "python")
+        self.assertTrue(result["modified"])
+        self.assertEqual(result["text"], "hello one\n")
+        self.assertFalse((self.root / "a.txt").exists())
+        self.assertEqual((self.root / "sub/a.py").read_bytes(), b"one\n")
+        result = self.snapshot(":mv other.txt<ret>", "sub/a.py", "other.txt")
+        self.assertTrue(result["error"])
+        self.assertEqual((self.root / "other.txt").read_bytes(), b"two\n")
+        result = self.snapshot(":mv other.txt<ret>", "sub/a.py")
+        self.assertEqual(result["file"], str(self.root / "other.txt"))
+        self.assertEqual((self.root / "other.txt").read_bytes(), b"one\n")
+        result = self.snapshot("inew<esc>:mv unsaved.py<ret>:w<ret>", "new.txt")
+        self.assertFalse(result["error"])
+        self.assertEqual((self.root / "unsaved.py").read_bytes(), b"new\n")
+        self.assertFalse((self.root / "new.txt").exists())
+
     def test_startup(self):
         self.file("src/a.txt", b"one\ntwo\n")
         self.file("src/b.py", b"pass\n")

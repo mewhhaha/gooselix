@@ -503,3 +503,28 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
                          opts.rainbow_brackets,merged,left,vp.width);
     }
 }
+
+// Large picker previews should cost about as much as the few visible
+// lines. Start the lexer with up to 4 KiB of preceding complete lines.
+// Exclude any wide, hidden intervals between clipped rows.
+fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
+                     rows: const VisualLine[:], opts: const Options&) {
+    if !opts.syntax || rows.len == 0 { return; }
+    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    if lex.name == "text" { return; }
+    var state = LexicalState {};
+    let start = rows[0].line_start;
+    var p = max(0,start-4096);
+    if p > 0 { p += hx::line_pos(text[p..start],1); }
+    while p < start {
+        let end = hx::line_end(text,p);
+        lex_line(f,text,p,end,lex,state,false);
+        p = hx::next_grapheme(text,end,true);
+    }
+    var line = -1;
+    for row in rows {
+        if row.line == line { continue; }
+        line = row.line;
+        lex_line(f,text,row.line_start,row.line_end,lex,state,true,row.start);
+    }
+}

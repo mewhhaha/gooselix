@@ -3,6 +3,7 @@
 namespace hx;
 
 import std;
+import dictionary;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -334,28 +335,29 @@ fn escape_pattern(text: const u8[:], out: u8[>..]&) {
 
 fn search_selection_pattern(text: const u8[:], ranges: const Range[:],
                             detect_boundaries: bool, out: u8[>..]&) {
-    var pieces: Range[>..] = [];
-    var pattern: u8[>..] = [];
+    // Escaping is reversible. Key by the source slice and remember which
+    // of its four boundary combinations have already been emitted. This
+    // keeps first-seen order and avoids rescanning every previous pattern.
+    var pieces = dictionary<const u8[:], i64> {};
+    var emitted = false;
     for r in ranges {
-        pattern.clear();
         let start = lo(r);
         let end = hi(r);
-        if detect_boundaries && !char_is_word(char_before(text,start)) && char_is_word(char_at(text,start)) {
-            pattern.append("\\b");
-        }
-        escape_pattern(text[start..end],pattern);
-        if detect_boundaries && end < text.len && char_is_word(char_before(text,end)) && !char_is_word(char_at(text,end)) {
-            pattern.append("\\b");
-        }
-        var unique = true;
-        for previous in pieces {
-            if out[previous.anchor..previous.head] == pattern { unique = false; break; }
-        }
-        if !unique { continue; }
-        if pieces.len != 0 { out.push('|'); }
-        let offset = out.len;
-        out.append(pattern);
-        pieces.push(range(offset,out.len));
+        let prefix = detect_boundaries && !char_is_word(char_before(text,start)) && char_is_word(char_at(text,start));
+        let suffix = detect_boundaries && end < text.len && char_is_word(char_before(text,end)) &&
+                     !char_is_word(char_at(text,end));
+        let piece = text[start..end];
+        var variant = if prefix { 1 } else { 0 };
+        if suffix { variant += if start == end { 1 } else { 2 }; }
+        let mask = 1 << variant;
+        let flags .= pieces.get_or_insert(piece,0);
+        if (flags & mask) != 0 { continue; }
+        flags |= mask;
+        if emitted { out.push('|'); }
+        emitted = true;
+        if prefix { out.append("\\b"); }
+        escape_pattern(piece,out);
+        if suffix { out.append("\\b"); }
     }
 }
 

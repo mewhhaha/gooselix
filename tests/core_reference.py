@@ -205,12 +205,24 @@ use std::io::{BufRead,stdin};
 
 fn main() {
     let mut matcher = Matcher::default();
+    let paths = std::env::args().nth(1).as_deref() == Some("--path-indices");
+    let mut display = Matcher::default();
+    if paths {
+        matcher.config = nucleo_matcher::Config::DEFAULT.match_paths();
+        display.config.set_match_paths();
+    }
     let mut buf = Vec::new();
     for line in stdin().lock().lines().map(Result::unwrap) {
         let (query,word) = line.split_once('\t').unwrap();
         let p = Pattern::parse(query,CaseMatching::Smart,Normalization::Smart);
         let mut indices = Vec::new();
-        let score = p.indices(Utf32Str::new(word,&mut buf),&mut matcher,&mut indices);
+        let label = Utf32Str::new(word,&mut buf);
+        let score = if paths {
+            let _ = p.indices(label,&mut display,&mut indices);
+            p.score(label,&mut matcher)
+        } else {
+            p.indices(label,&mut matcher,&mut indices)
+        };
         indices.sort();
         indices.dedup();
         print!("{}",score.map_or(-1,i64::from));

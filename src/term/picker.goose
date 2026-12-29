@@ -19,13 +19,23 @@ import term.keymap.default;
 import term.commands.static;
 import term.commands.registry;
 import term.commands.global_search;
-import term.commands.search;
+import term.commands.movement;
+import term.ui.picker_query;
 import term.commands.typed;
 import term.ui.line;
 import term.ui.picker_match;
 import term.ui.preview;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
+    cancel_scan();
+    e.picker_busy = false;
+    e.picker_due = -1;
+    e.picker_accept = -1;
+    e.picker_register = false;
+    e.picker_published = 0;
+    e.picker_refresh = 0;
+    e.picker_pattern.clear();
+    e.picker_path.clear();
     e.picker.clear();
     e.picker.append(kind);
     e.title.clear();
@@ -41,22 +51,92 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.filtered.clear();
     e.candidates.clear();
     e.choice_data.clear();
+    e.picker_ranges.clear();
     e.targets.clear();
     e.choice = 0;
     e.preview_index = -1;
     e.preview_name.clear();
     e.preview.clear();
     e.preview_line = -1;
+    e.preview_last_line = -1;
     e.completion = false;
 }
 
-fn refilter(e: Editor&) {
-    e.choice = 0;
-    e.preview_index = -1;
-    e.filtered.clear();
-    e.candidates.clear();
-    e.picker_total = line::count(e.choices);
-    pick::filter(e.choices,e.query,e.candidates,e.filtered);
+// Empty filters accept each streamed row in order. With a fuzzy filter,
+// publish complete ranked snapshots, keeping the cursor on the same row
+// between batches where possible.
+fn publish_rows(e: Editor&, reset: bool) {
+    let old = if reset { -1 } else { picker_index(e) };
+    if reset {
+        e.picker_total = 0;
+        e.picker_published = 0;
+        e.choice = 0;
+        e.preview_index = -1;
+        e.filtered.clear();
+        e.candidates.clear();
+    }
+    let query = if e.picker == "global_search" { e.picker_path[..] } else { e.query[..] };
+    if e.picker_published == e.choices.len { return; }
+    let from = e.picker_published;
+    if from == 0 { e.picker_total = 1; }
+    for ch in e.choices[from..] { if ch == '\n' { e.picker_total += 1; } }
+    e.picker_published = e.choices.len;
+    if query.len == 0 {
+        e.filtered.append(e.choices[from..]);
+        for i in e.candidates.len..e.picker_total { e.candidates.push(i); }
+    } else {
+        if e.picker == "file_picker" || e.picker == "global_search" {
+            pick::filter_changes(e.choices,query,e.candidates,e.filtered,reset || from == 0);
+        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" {
+            pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
+        } else { pick::filter(e.choices,query,e.candidates,e.filtered,true,e.picker == "file_explorer"); }
+        if old >= 0 {
+            for id,i in e.candidates { if id == old { e.choice = i; break; } }
+        }
+    }
+    e.choice = clamp(e.choice,0,max(0,e.candidates.len-1));
+}
+
+fn refilter(e: Editor&, paste: bool = false) {
+    e.picker_accept = -1;
+    if e.picker == "global_search" {
+        var pattern: u8[>..] = [];
+        var path: u8[>..] = [];
+        let _ = pick::global_query(e.query,pattern,path,e.picker_pos);
+        if pattern == e.picker_pattern && path == e.picker_path { return; }
+        e.picker_path.clear();
+        e.picker_path.append(path);
+        if pattern != e.picker_pattern {
+            cancel_scan();
+            e.picker_pattern.clear();
+            e.picker_pattern.append(pattern);
+            e.picker_busy = pattern.len > 0;
+            e.picker_due = clock_ns()+(if paste { 0 } else { 275000000 });
+            e.picker_refresh = 0;
+            e.choices.clear();
+            e.targets.clear();
+            e.choice_data.clear();
+            clear_status(e);
+        }
+    }
+    publish_rows(e,true);
+}
+
+fn advance_picker(e: Editor&, drain: bool) -> bool {
+    if !e.picker_busy { return false; }
+    let now = clock_ns();
+    if !drain && now < e.picker_due { return false; }
+    if e.picker == "file_picker" {
+        e.picker_busy = walk::next_files(e.choices,if drain { -1 } else { now+4000000 });
+    } else if e.picker == "global_search" {
+        if e.picker_due >= 0 && !start_scan(e) { e.picker_busy = false; return true; }
+        e.picker_due = -1;
+        e.picker_busy = scan_files(e,if drain { 0 } else { now+4000000 });
+    }
+    if e.picker_busy && (now < e.picker_refresh || e.picker_published == e.choices.len) { return false; }
+    publish_rows(e,false);
+    e.picker_refresh = now+50000000;
+    return true;
 }
 
 fn picker_index(e: const Editor&) -> i64 {
@@ -81,6 +161,7 @@ fn picker_preview(e: Editor&) {
     e.preview.clear();
     e.preview_name.clear();
     e.preview_line = -1;
+    e.preview_last_line = -1;
     e.preview_index = -1;
     if index < 0 || !e.picker_preview { return; }
     e.preview_index = index;
@@ -110,15 +191,16 @@ fn picker_preview(e: Editor&) {
     if index < e.targets.len {
         let c = e.targets[index];
         e.preview_line = c.row;
+        e.preview_last_line = c.last_row;
         id = c.doc;
     }
     if id < 0 && file.len > 0 { id = document_id(e,file); }
     if id < 0 && file.len == 0 { return; }
     if id >= 0 {
-        if id == e.doc { e.preview.append(e.text); }
-        else { e.preview.append(stored_text(e.docs[id])); }
+        if id == e.doc { pick::copy_preview(e.text,e.preview,e.preview_line); }
+        else { pick::copy_preview(stored_text(e.docs[id]),e.preview,e.preview_line); }
     } else {
-        let kind = pick::load_preview(file,e.preview);
+        let kind = pick::load_preview(file,e.preview,e.preview_line);
         if kind < -1 { e.preview_line = kind; }
     }
     if file.len == 0 { e.preview_name.append("[scratch]"); }
@@ -130,52 +212,91 @@ fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
     if !path::canonicalize(directory,root) { fail(e,"Invalid directory"); return; }
     var names: u8[>..] = [];
     var err: u8[>..] = [];
-    let ok = if explorer { walk::entries(root,e.config,names,err) } else { walk::files(root,e.config,names,err) };
-    if !ok { fail(e,err); return; }
+    if explorer && !walk::entries(root,e.config,names,err) { fail(e,err); return; }
     picker_begin(e,if explorer { "file_explorer" } else { "file_picker" },if explorer { "Explorer" } else { "Files" });
     format(e.title,"  ",root);
     e.picker_root.append(root);
-    e.choices.append(names);
-    refilter(e);
+    if explorer {
+        e.choices.append(names);
+        refilter(e);
+    } else {
+        if !walk::begin_files(root,e.config,err) { e.picker.clear(); fail(e,err); return; }
+        e.picker_busy = true;
+        let _ = advance_picker(e,e.headless);
+    }
 }
 
-fn pick_global(e: Editor&, pattern: const u8[:]) {
-    picker_begin(e,"global_search","Search");
-    if !global_search(e,pattern) { e.picker.clear(); return; }
-    save_pattern(e,pattern);
-    format(e.title,"  ",pattern);
-    refilter(e);
+struct BufferItem { id: i64, accessed: i64 }
+
+fn buffer_line(e: const Editor&, id: i64) -> i64 {
+    if id == e.doc { return hx::line_number(e.text,cursor(e),e.docs[id].revision); }
+    for view in e.views {
+        if view.view >= 0 && view.doc == id && view.end > view.start {
+            let text = stored_text(e.docs[id]);
+            return hx::line_number(text,hx::cursor(text,stored_ranges(view)[view.primary]));
+        }
+    }
+    return -1;
+}
+
+fn picker_field(out: u8[>..]&, text: const u8[:]) {
+    for ch in text {
+        if ch == '\r' || ch == '\n' || ch == '\t' { out.push(' '); }
+        else { out.push(ch); }
+    }
 }
 
 fn picker_buffers(e: Editor&) {
     picker_begin(e,"buffer_picker","Buffers");
+    var items: BufferItem[>..] = [];
     for d,i in e.docs {
-        if !d.active { continue; }
+        if d.active { items.push(BufferItem { id:i, accessed:d.last_access }); }
+    }
+    sort(items) { a,b => a.accessed > b.accessed || (a.accessed == b.accessed && a.id < b.id) };
+    for item in items {
+        let i = item.id;
+        let d = e.docs[i];
         if e.choices.len > 0 { e.choices.push('\n'); }
-        format(e.choices,i+1,if i == e.doc { " % " } else { "   " });
+        format(e.choices,i+1,"\t");
+        if hx::modified(d.branch) { e.choices.push('+'); }
+        if i == e.doc { e.choices.push('*'); }
+        e.choices.push('\t');
         if d.path.len == 0 { e.choices.append("[scratch]"); }
-        else { e.choices.append(path::relative(d.path,e.cwd)); }
-        if hx::modified(d.branch) { e.choices.append(" [+]"); }
-        e.targets.push(Choice { doc:i, .. });
+        else { picker_field(e.choices,path::relative(d.path,e.cwd)); }
+        let row = buffer_line(e,i);
+        e.targets.push(Choice { doc:i, row:row, last_row:row, .. });
     }
     refilter(e);
+    if e.config.buffer_previous && e.candidates.len > 1 { e.choice = 1; }
 }
 
+// The picker owns a selection snapshot, because a jump can be evicted
+// or a pane closed while the picker is retained for last_picker.
 fn picker_jumps(e: Editor&) {
     picker_begin(e,"jumplist_picker","Jumps");
-    let list .= e.jumps[e.tree.focus];
-    for back in list.entries.len {
-        let i = list.entries.len-1-back;
-        let j = list.entries[i];
-        if j.view != e.tree.focus || !e.docs[j.doc].active { continue; }
-        let doc = e.docs[j.doc];
-        let r = stored_ranges(j)[j.primary];
-        let data = if j.doc == e.doc { e.text[..] } else { stored_text(doc) };
-        let row = hx::line_number(data,hx::lo(r));
-        if e.choices.len > 0 { e.choices.push('\n'); }
-        let path = if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) };
-        format(e.choices,path,":",row+1,"  ",trim(hx::line_without_line_ending(data,row)));
-        e.targets.push(Choice { doc:j.doc, jump:i, row:row, .. });
+    for node,view in e.tree.nodes {
+        if !node.view || view >= e.jumps.len { continue; }
+        let list .= e.jumps[view];
+        for back in list.entries.len {
+            let j = list.entries[list.entries.len-1-back];
+            if j.view != view || !e.docs[j.doc].active { continue; }
+            let doc = e.docs[j.doc];
+            let ranges = stored_ranges(j);
+            let data = if j.doc == e.doc { e.text[..] } else { stored_text(doc) };
+            let row = hx::line_number(data,hx::cursor(data,ranges[j.primary]));
+            if e.choices.len > 0 { e.choices.push('\n'); }
+            format(e.choices,j.doc+1,"\t");
+            picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) });
+            format(e.choices,":",row+1,"\t",if node.doc == j.doc { " (*)" } else { "" },"\t");
+            for r,i in ranges {
+                if i > 0 { e.choices.push(' '); }
+                picker_field(e.choices,hx::fragment(data,r));
+            }
+            let a = e.picker_ranges.len;
+            e.picker_ranges.append(ranges);
+            e.targets.push(Choice { doc:j.doc, jump:j.primary, row:row, last_row:row,
+                                   a:a,b:e.picker_ranges.len, .. });
+        }
     }
     refilter(e);
 }
@@ -194,12 +315,19 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
         } else if ends_with(cmd,"current_directory") { root.append(e.cwd); }
         else { root.append(e.root); }
         file_picker(e,root,starts_with(cmd,"file_explorer"));
+    } else if cmd == "global_search" {
+        picker_begin(e,cmd,"Search");
+        e.picker_reg = selected_register(e,'/');
+        e.registers.last_search = e.picker_reg;
+        e.picker_root.append(e.cwd);
     } else if cmd == "buffer_picker" { picker_buffers(e); }
     else if cmd == "jumplist_picker" { picker_jumps(e); }
     else if cmd == "last_picker" {
         if e.last_picker.len == 0 { message(e,"No previous picker"); return true; }
         e.picker.clear();
         e.picker.append(e.last_picker);
+        e.title.clear();
+        e.title.append(e.last_title);
         e.preview_index = -1;
     } else { return false; }
     return true;
@@ -207,7 +335,15 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
 
 fn hide_picker(e: Editor&) {
     e.last_picker.clear();
-    if e.picker != "service" { e.last_picker.append(e.picker); }
+    cancel_scan();
+    e.picker_busy = false;
+    e.picker_accept = -1;
+    e.picker_register = false;
+    e.last_title.clear();
+    if e.picker != "service" && e.picker_total <= 1000000 {
+        e.last_picker.append(e.picker);
+        e.last_title.append(e.title);
+    }
     e.picker.clear();
     e.preview.clear();
     e.preview_name.clear();
@@ -215,7 +351,11 @@ fn hide_picker(e: Editor&) {
 
 fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     let index = picker_index(e);
-    if index < 0 { return; }
+    if split == 0 && e.picker == "global_search" {
+        if !reg::prepend(e.registers,e.picker_reg,e.picker_pattern) { fail(e,"Register does not support writing"); }
+    }
+    if index < 0 { if split != 3 { hide_picker(e); } return; }
+    let layout = if split == 3 { 0 } else { split };
     var file: u8[>..] = [];
     picker_file(e,index,file);
     if e.picker == "file_explorer" && is_dir(file) { file_picker(e,file,true); return; }
@@ -226,24 +366,59 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     } else if e.picker == "service" {
         var value: u8[>..] = [];
         format(value,index);
-        e.picker_split = split;
+        e.picker_split = layout;
         request(e,"accept",value);
     } else if index < e.targets.len {
         let row = e.targets[index];
         if row.doc >= 0 {
             if !e.docs[row.doc].active { fail(e,"Buffer was closed"); return; }
-            let view = e.tree.focus;
-            if row.jump >= 0 && row.jump < e.jumps[view].entries.len {
-                let state = e.jumps[view].entries[row.jump];
-                if split == 0 { e.jumps[view].current = row.jump; }
-                else { switch(e,row.doc,split); }
-                jump_to(e,state);
-            } else { switch(e,row.doc,split); }
-        } else if open_path(e,file,hx::Position {},split) {
-            select(e,hx::range(row.start,row.end));
+            switch(e,row.doc,layout);
+            if row.jump >= 0 {
+                e.ranges.clear();
+                e.ranges.append(e.picker_ranges[row.a..row.b]);
+                e.primary = row.jump;
+                normalize(e);
+                let _ = scroll(e,"align_view_center");
+            }
+        } else if open_path(e,file,hx::Position {},layout) {
+            let rev = e.docs[e.doc].revision;
+            if row.row >= hx::line_count(e.text,rev) {
+                fail(e,"The line you jumped to does not exist anymore because the file has changed.");
+            } else {
+                let start = hx::line_pos(e.text,row.row,rev);
+                let end = hx::line_pos(e.text,row.last_row+1,rev);
+                select(e,hx::range(start,end));
+                let _ = scroll(e,"align_view_center");
+            }
         }
-    } else if file.len > 0 { let _ = open_path(e,file,hx::Position {},split); }
-    hide_picker(e);
+    } else if file.len > 0 { let _ = open_path(e,file,hx::Position {},layout); }
+    if split != 3 { hide_picker(e); }
+}
+
+fn picker_tick(e: Editor&) -> bool {
+    if !advance_picker(e,false) { return false; }
+    if e.picker_accept >= 0 && (!e.picker_busy || e.candidates.len > 0) {
+        let action = e.picker_accept;
+        e.picker_accept = -1;
+        var unused: u8[>..] = [];
+        accept_choice(e,action,unused);
+    }
+    return true;
+}
+
+fn picker_history(e: Editor&) -> bool {
+    if e.picker != "global_search" || e.query.len > 0 { return false; }
+    var values = reg::Values {};
+    read_register(e,e.picker_reg,values);
+    let value = reg::get(values,0);
+    if value.len == 0 { return false; }
+    for ch in value {
+        if ch == '%' { e.query.push(92); }
+        e.query.push(ch);
+    }
+    e.picker_pos = e.query.len;
+    refilter(e,true);
+    return true;
 }
 
 fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
@@ -252,16 +427,46 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
         hide_picker(e);
         return;
     }
+    if e.picker_register {
+        e.picker_register = false;
+        let ch = keys::character(key);
+        if ch < 0 { return; }
+        var values = reg::Values {};
+        read_register(e,ch,values);
+        line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
+        refilter(e,true);
+        return;
+    }
+    if key == "C-r" { e.picker_register = true; return; }
+    let enter = key == "ret" || key == "C-j" || key == "C-m";
+    if enter && picker_history(e) { return; }
+    let accept = enter || key == "A-ret" || key == "C-s" || key == "C-v";
+    let move = key == "down" || key == "up" || key == "C-n" || key == "C-p" || key == "tab" ||
+               key == "S-tab" || key == "end" || key == "home" || key == "pageup" || key == "pagedown" ||
+               key == "C-u" || key == "C-d";
+    if (e.headless || e.replaying.len > 0) && (accept || move) { let _ = advance_picker(e,true); }
     let count = e.candidates.len;
-    if key == "ret" || key == "C-j" || key == "C-s" || key == "C-v" {
-        accept_choice(e,if key == "C-v" { 1 } else if key == "C-s" { 2 } else { 0 },action);
+    if accept {
+        let layout = if key == "C-v" { 1 } else if key == "C-s" { 2 } else if key == "A-ret" { 3 } else { 0 };
+        if count == 0 && e.picker_busy {
+            e.picker_accept = layout;
+            if e.picker_due >= 0 { e.picker_due = 0; }
+            let _ = picker_tick(e);
+            return;
+        }
+        accept_choice(e,layout,action);
     } else if key == "C-t" { e.picker_preview = !e.picker_preview; e.preview_index = -1; }
     else if key == "down" || key == "C-n" || key == "tab" {
         if count > 0 { e.choice = (e.choice+1)%count; }
     } else if key == "up" || key == "C-p" || key == "S-tab" {
         if count > 0 { e.choice = (e.choice+count-1)%count; }
-    } else if key == "pageup" || key == "C-u" { e.choice = max(0,e.choice-10); }
-    else if key == "pagedown" || key == "C-d" { e.choice = min(max(0,count-1),e.choice+10); }
+    } else if key == "home" { e.choice = 0; }
+    else if key == "end" { e.choice = max(0,count-1); }
+    else if key == "pageup" || key == "C-u" {
+        if count > 0 { e.choice = max(0,e.choice+count-e.picker_page)%count; }
+    } else if key == "pagedown" || key == "C-d" {
+        if count > 0 { e.choice = (e.choice+e.picker_page)%count; }
+    }
     else if key == "backspace" && e.picker == "file_explorer" && e.query.len == 0 {
         var parent: u8[>..] = [];
         parent.append(path::parent(e.picker_root));

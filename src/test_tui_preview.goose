@@ -3,6 +3,7 @@ import stdx.path;
 import view.theme;
 import term.ui.preview;
 import term.ui.picker;
+import term.ui.picker_query;
 
 fn main() {
     var out: u8[>..] = [];
@@ -20,6 +21,11 @@ fn main() {
     render_page();
     disk_themes();
     preview_files();
+    search_fields();
+    filter_tables();
+    large_previews();
+    multi_line_preview();
+    theme_tables();
     print("Picker preview tests passed");
 }
 
@@ -142,4 +148,154 @@ fn preview_files() {
     }
     assert(delete_file(name));
     assert(pick::load_preview(name,data) == pick::PREVIEW_PLACEHOLDER && data == "<File not found>");
+}
+
+fn query_case(input: const u8[:], contents: const u8[:], path: const u8[:], active: bool) {
+    var value: u8[>..] = [];
+    var files: u8[>..] = [];
+    assert(pick::global_query(input,value,files) == active);
+    assert(value == contents && files == path);
+}
+
+fn search_fields() {
+    query_case("hello world","hello world","",false);
+    query_case("hello %path src %content world","hello world","src",false);
+    query_case("%c hello %p foo %pa src","hello","foo src",true);
+    query_case("%unknown hello","hello","",false);
+    query_case("hello %unknown","hello","",false);
+    query_case("\\bfoo\\b \\%path","\\bfoo\\b %path","",false);
+    query_case("hello  %path  one  ","hello "," one ",true);
+    query_case("%path 散歩/空","", "散歩/空",true);
+    query_case("abc %","abc","",false);
+    var value: u8[>..] = [];
+    var files: u8[>..] = [];
+    let input = "hello %path foo %contents bar";
+    for i in input.len+1 {
+        let active = pick::global_query(input,value,files,i);
+        assert(active == (i > find(input,"%path") && i <= find(input,"%contents")));
+    }
+}
+
+fn multi_line_preview() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    let theme = "inherits = 'default'\n'ui.picker.header' = { bg = '#110011' }\n'ui.picker.header.column.active' = '#123456'\n'ui.picker.header.column' = '#654321'\n'ui.text.directory' = '#099099'\n'constant.numeric.integer' = '#bbbb00'\npunctuation='#001122'";
+    assert(tui::load_theme_source(f.theme,"test",theme));
+    let query = "hello %pa mai";
+    let paths = "src/main.rs:2\nsrc/main.rs:12";
+    let contents = "one\ntwo\nthree\nfour\nfive\nsix\n";
+    for cursor in [0,query.len] {
+        tui::begin_frame(f,96,16,"test");
+        tui::picker(f,"Search",query,paths,0,15,cursor,contents,"src/main.rs",1,tui::Options {},
+                    2,true,true,"mai",3,true);
+        out.clear();
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"(running) 2/15") >= 0);
+        assert(find(out," > src/main.rs:2") >= 0 && find(out,"path") >= 0);
+        assert(tui::picker_page(tui::overlaid(f.bounds),true) == f.list_area.height);
+        assert(tui::item_at(f,4,3) < 0 && tui::item_at(f,4,4) == 0);
+        assert(tui::cell_at(f,1,3).style.bg == 0x110011);
+        assert(tui::cell_at(f,4,3).style.fg == (if cursor > 0 { 0x123456 } else { 0x654321 }));
+        assert(tui::cell_at(f,4,5).style.fg == 0x099099);
+        assert((tui::cell_at(f,8,4).style.add & tui::BOLD) != 0);
+        assert(tui::cell_at(f,15,5).style.fg == 0x001122);
+        assert(tui::cell_at(f,16,5).style.fg == 0xbbbb00);
+        for y in 1..7 { assert((tui::cell_at(f,90,y).style.bg != f.base.bg) == (y >= 2 && y <= 4)); }
+    }
+    tui::begin_frame(f,96,16,"test");
+    tui::picker(f,"Search","", "",0,0,0,"","",-1,tui::Options {},0,true,false,"",-1,true);
+    assert(f.list_area.width == 46 && tui::item_at(f,4,4) < 0);
+    tui::begin_frame(f,70,16,"test");
+    tui::picker(f,"Search",query,paths,0,15,-1,contents,"src/main.rs",1,tui::Options {},
+                2,true,false,"mai",3,true);
+    assert(f.list_area.width == 68);
+}
+
+fn theme_tables() {
+    var t = tui::Theme {};
+    let src = "inherits = 'default'\nkeyword = 'accent'\n[\"ui.text\"]\nfg = 'accent'\nbg = '#121212'\n[\"diagnostic.error\".underline]\nstyle = 'dotted'\ncolor = 'accent'\n[palette]\naccent = '#abcdef'\n";
+    assert(tui::load_theme_source(t,"table",src));
+    let style = tui::get_style(t,"ui.text");
+    assert(style.fg == 0xabcdef && style.bg == 0x121212);
+    assert(tui::get_style(t,"keyword").fg == 0xabcdef);
+    let diagnostic = tui::get_style(t,"diagnostic.error");
+    assert(diagnostic.underline == 4 && diagnostic.underline_color == 0xabcdef);
+    assert(tui::load_theme_source(t,"inline","palette={foo='#123456'}\nkeyword='foo'\n"));
+    assert(tui::get_style(t,"keyword").fg == 0x123456);
+    assert(tui::load_theme_source(t,"dotted","palette.foo='#654321'\nkeyword='foo'\n"));
+    assert(tui::get_style(t,"keyword").fg == 0x654321);
+    for broken in ["missing equals","key = {","keyword='bad","inherits=123","inherits=''","a='blue'\na='green'"] {
+        assert(!tui::load_theme_source(t,"broken",broken) && t.name == "dotted");
+    }
+}
+
+fn filter_tables() {
+    var candidates: i64[>..] = [];
+    var filtered: u8[>..] = [];
+    let buffers = "1\t*\tsrc/main.rs\n12\t+\tsrc/máš.rs\n3\t\tlib/main.rs";
+    let jumps = "3\tlib/main.rs:22\t\tlet version = 22;\n1\tsrc/main.rs:42\t (*)\tsearch(cat)";
+    pick::filter_columns("Buffers",buffers,"",candidates,filtered);
+    assert(filtered == buffers && candidates.len == 3);
+    pick::filter_columns("Buffers",buffers,"^src %flags +",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 1 && filtered == "12\t+\tsrc/máš.rs");
+    pick::filter_columns("Buffers",buffers,"%i ^3 %p main",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 2);
+    pick::filter_columns("Buffers",buffers,"%i 9",candidates,filtered);
+    assert(candidates.len == 0 && filtered.len == 0);
+    pick::filter_columns("Jumps",jumps,"main %c cat %f *",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 1);
+    pick::filter_columns("Jumps",jumps,"%c version %id 3",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,96,16,"default");
+    tui::picker(f,"Buffers","%flags +",buffers,1);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"id flags path") >= 0);
+    assert(find(out," > 12 +     src/máš.rs") >= 0);
+    assert((tui::cell_at(f,7,5).style.add & tui::BOLD) != 0);
+    out.clear();
+    tui::begin_frame(f,96,16,"default");
+    tui::picker(f,"Jumps","%c search",jumps,1);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"id path") >= 0 && find(out,"flags contents") >= 0);
+    assert(find(out,"src/main.rs:42") >= 0 && find(out,"search(cat)") >= 0);
+    for width in 1..36 {
+        tui::begin_frame(f,width,10,"default");
+        tui::picker(f,"Jumps","%c search",jumps,1);
+    }
+}
+
+fn large_previews() {
+    var text: u8[>..] = [];
+    var out: u8[>..] = [];
+    text.resize(pick::PREVIEW_PREFIX-1,'a');
+    text.append("🚦\nlast\n");
+    let file = "build/tui_preview_cache/prefix";
+    assert(write_file_atomic(file,text));
+    assert(pick::load_preview(file,out,-1) == pick::PREVIEW_FILE);
+    assert(out.len == pick::PREVIEW_PREFIX-1 && out == text[..out.len]);
+    assert(pick::load_preview(file,out,1) == pick::PREVIEW_FILE && out == text);
+    pick::copy_preview(text,out,-1);
+    assert(out.len == pick::PREVIEW_PREFIX-1 && out == text[..out.len]);
+    pick::copy_preview(text,out,0);
+    assert(out == text);
+    text.clear();
+    text.append("\xff\xfe");
+    for _ in pick::PREVIEW_PREFIX/2-2 { text.append("x\0"); }
+    text.append("\x3d\xd8\xa6\xde\n\0");
+    assert(write_file_atomic(file,text));
+    assert(pick::load_preview(file,out,-1) == pick::PREVIEW_FILE && out.len == pick::PREVIEW_PREFIX/2-2);
+    assert(pick::load_preview(file,out,0) == pick::PREVIEW_FILE && ends_with(out,"🚦\n"));
+    text.clear();
+    for _ in 30000 { text.append("fn plus_one(x: i32) -> i32 { x + 1 }\n"); }
+    let start = text.len;
+    text.append("fn target() { /* selected */ }\n\n");
+    var f = tui::Frame {};
+    let opts = tui::Options {};
+    tui::begin_frame(f,50,12,"default");
+    tui::render_preview(f,f.bounds,"large.rs",text,30000,opts);
+    assert(tui::source_byte(f,2,6) == start && tui::cell_at(f,2,6).style.fg != f.base.fg);
+    assert(tui::cell_at(f,40,6).style.bg != f.base.bg);
+    assert(tui::cell_at(f,40,7).style.bg == f.base.bg);
 }

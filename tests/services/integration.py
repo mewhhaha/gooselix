@@ -10,6 +10,7 @@ import tempfile
 import child_adapter
 import documents
 import multiple
+import save
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +90,7 @@ def main():
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
     multiple.main()
     documents.main()
+    save.main()
 
 
 if __name__ == "__main__":

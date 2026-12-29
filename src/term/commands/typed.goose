@@ -177,6 +177,7 @@ fn typed(e: Editor&, line: const u8[:]) {
     var insensitive = false;
     var reverse = false;
     var auto = true;
+    var actions = true;
     var flags = true;
     var skip_visible = false;
     for _,i in params.items {
@@ -193,7 +194,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         }
         if flags && (starts_with(cmd,"write") || starts_with(cmd,"exit") || cmd == "update") {
             if value == "--no-format" { auto = false; continue; }
-            if value == "--no-code-actions" { continue; }
+            if value == "--no-code-actions" { actions = false; continue; }
         }
         reg::add(args,value);
     }
@@ -204,7 +205,7 @@ fn typed(e: Editor&, line: const u8[:]) {
     }
     let arg = reg::get(args,0);
     let value = if n > 1 { reg::get(args,1) } else { "" };
-    if typed_files(e,cmd,args,auto,skip_visible) { return; }
+    if typed_files(e,cmd,args,auto,actions,skip_visible) { return; }
     if cmd == "noop" { return; }
     if cmd == "echo" {
         clear_status(e);

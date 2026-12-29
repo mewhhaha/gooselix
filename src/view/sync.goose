@@ -1,0 +1,73 @@
+// Exchange snapshots at input and save boundaries. Only the current view
+// has an editable array. Language servers retain the hidden documents too.
+namespace editor;
+import os;
+import core.syntax;
+import dap.terminal;
+import lsp.services;
+import lsp.connections;
+import lsp.state;
+import lsp.completion;
+import view.document;
+import view.editor;
+import stdx.path;
+
+fn sync_services(e: Editor&) {
+    if e.doc < 0 { return; }
+    for event in e.file_events {
+        let old = e.event_paths[event.first..event.middle];
+        let new = e.event_paths[event.middle..event.end];
+        if old.len == 0 { svc::did_create(new); }
+        else {
+            if new.len > 0 { svc::did_move(old,new); }
+            svc::closed(old);
+        }
+    }
+    e.file_events.clear();
+    e.event_paths.clear();
+    let doc = e.docs[e.doc];
+    let hidden = e.hidden_changed || e.config_changed;
+    if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
+        if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
+            var root: u8[>..] = [];
+            if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
+            svc::trust(e.local_trust && root == e.root);
+            svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
+                             e.config.display_messages,e.config.display_progress,e.config.hint_limit);
+            svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
+            svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger);
+            if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
+            e.config_changed = false;
+        }
+        var language: u8[>..] = [];
+        language.append(syntax::language_name(doc.language));
+        svc::sync(doc.path,e.text,language,e.cwd);
+        e.synced_doc = e.doc;
+        e.synced_revision = doc.revision;
+        var snapshot: u8[>..] = [];
+        if hidden {
+            for &d,id in e.docs {
+                if id == e.doc || !d.active || d.path.len == 0 { continue; }
+                language.clear();
+                language.append(syntax::language_name(d.language));
+                snapshot.clear();
+                snapshot.append(stored_text(d));
+                svc::sync_hidden(d.path,snapshot,language,e.cwd);
+            }
+            e.hidden_changed = false;
+        }
+        for id in e.saved_docs {
+            if id == e.doc { svc::saved(); }
+            else if e.docs[id].active {
+                let d .= e.docs[id];
+                language.clear();
+                language.append(syntax::language_name(d.language));
+                snapshot.clear();
+                snapshot.append(stored_text(d));
+                svc::saved_hidden(d.path,snapshot,language,e.cwd);
+            }
+        }
+        e.saved_docs.clear();
+        e.service_active = true;
+    }
+}

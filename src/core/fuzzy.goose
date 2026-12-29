@@ -33,6 +33,7 @@ root struct Matcher {
     parents: i64[>..] = [],
     positions: i64[>..] = [],
     paths: bool = false,
+    length: i64 = 0,
 }
 
 fn normalize(ch: i64) -> i64 {
@@ -40,13 +41,17 @@ fn normalize(ch: i64) -> i64 {
     return hx::case_mapping(ch,ASCII_SOURCE,ASCII_TARGET);
 }
 
-fn classify(ch: i64, paths: bool) -> Class {
+fn classify(ch: i64, paths: bool, display: bool) -> Class {
     if hx::char_is_lowercase(ch) { return Class.Lower; }
     if hx::char_is_uppercase(ch) { return Class.Upper; }
     if hx::char_is_numeric(ch) { return Class.Number; }
     if ch >= 128 && hx::char_is_alphabetic(ch) { return Class.Letter; }
     if hx::char_is_space(ch) { return Class.Space; }
-    if ch == '/' || ch == ':' || (!paths && (ch == ',' || ch == ';' || ch == '|')) { return Class.Delimiter; }
+    // Helix constructs the path ranker with Config::match_paths(), then
+    // calls set_match_paths() for display indices. In nucleo-matcher 0.3.1
+    // the latter alone treats ':' as a path delimiter on Linux.
+    if ch == '/' || (ch == ':' && (!paths || display)) ||
+       (!paths && (ch == ',' || ch == ';' || ch == '|')) { return Class.Delimiter; }
     return Class.NonWord;
 }
 
@@ -115,14 +120,14 @@ fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = tr
     if start < query.len { add_atom(m,query[start..],true); }
 }
 
-fn prepare(m: Matcher&, label: const u8[:]) {
+fn prepare(m: Matcher&, label: const u8[:], display: bool) {
     m.chars.clear();
     m.bonus.clear();
     var p = 0;
     var prior = if m.paths { Class.Delimiter } else { Class.Space };
     while p < label.len {
         let c = hx::char_at(label,p);
-        let class = classify(c,m.paths);
+        let class = classify(c,m.paths,display);
         m.chars.push(c);
         m.bonus.push(bonus_for(prior,class,m.paths));
         prior = class;
@@ -137,7 +142,7 @@ fn consecutive(prev: Score, bonus: i64) -> Score {
 }
 
 fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
-              trace: bool, matches: i64[>..]&) -> i64 {
+              trace: bool, matches: i64[>..]&, paths: bool) -> i64 {
     var a = 0;
     var end = hay.len;
     if (kind == Kind.Prefix || kind == Kind.Exact) && !hx::char_is_space(needle[0]) {
@@ -153,7 +158,7 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
     for i in a..limit {
         if (start < 0 || bonuses[i] > bonuses[start]) && hay[i..i + needle.len] == needle {
             start = i;
-            if bonuses[i] == 10 { break; }
+            if bonuses[i] >= (if paths { 8 } else { 10 }) { break; }
         }
     }
     if start < 0 { return -1; }
@@ -194,9 +199,11 @@ fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64
 }
 
 fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&,
-           trace: bool, parents: i64[>..]&, matches: i64[>..]&) -> i64 {
+           trace: bool, parents: i64[>..]&, matches: i64[>..]&, paths: bool) -> i64 {
     if hay.len < needle.len { return -1; }
-    if hay.len == needle.len || needle.len == 1 { return contiguous(hay,bonus,needle,Kind.Substring,trace,matches); }
+    if hay.len == needle.len || needle.len == 1 {
+        return contiguous(hay,bonus,needle,Kind.Substring,trace,matches,paths);
+    }
     // A linear prefilter rejects most labels without building any matrix.
     var p = 0;
     for ch in needle {
@@ -261,16 +268,74 @@ fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, tra
         while first < needle.len && !hx::char_is_lowercase(needle[first]) { first += 1; }
         if first >= 2 && first < needle.len {
             let end = m.chars.len - needle.len + first;
-            return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions);
+            return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions,m.paths);
         }
     }
-    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions);
+    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths);
+}
+
+// Most paths are ASCII and a single fuzzy atom rejects most candidates.
+// Find the earliest usable first character and latest usable last one
+// before allocating matrix rows. Any non-ASCII byte defers to the Unicode
+// grapheme path. The limit on matrix size still uses the original length.
+fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
+    let needle = m.needle[..];
+    if needle.len > label.len { return -1; }
+    let initial = if m.paths { Class.Delimiter } else { Class.Space };
+    let threshold = if m.paths { 8 } else { 10 };
+    var first = -1;
+    var past = 0;
+    var at = 0;
+    var best = -1;
+    for byte,i in label {
+        if byte >= 128 || byte == '\r' { return -2; }
+        let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
+        if needle.len == 1 {
+            if c == needle[0] && best < threshold {
+                let prev = if i == 0 { initial } else { classify(label[i-1],m.paths,false) };
+                best = max(best,bonus_for(prev,classify(byte,m.paths,false),m.paths));
+            }
+        } else if at < needle.len {
+            if c != needle[at] { continue; }
+            if at == 0 { first = i; }
+            at += 1;
+            if at == needle.len {
+                past = i+1;
+                if past-first == needle.len {
+                    let prev = if first == 0 { initial } else { classify(label[first-1],m.paths,false) };
+                    best = bonus_for(prev,classify(label[first],m.paths,false),m.paths);
+                }
+            }
+        } else if c == needle[needle.len-1] { past = i + 1; }
+    }
+    m.length = label.len;
+    if needle.len == 1 { return if best < 0 { -1 } else { 16+2*best }; }
+    if at != needle.len { return -1; }
+    // A contiguous run at the highest possible boundary attains the upper
+    // bound on every transition. Only display tracing needs the winning path.
+    if best == (if m.paths { 9 } else { 10 }) { return needle.len*(16+best)+best; }
+    if label.len*needle.len > 100000 { return -2; }
+    m.bonus.clear();
+    m.normalized.clear();
+    var prev = if first == 0 { initial } else { classify(label[first-1],m.paths,false) };
+    for byte in label[first..past] {
+        let class = classify(byte,m.paths,false);
+        m.bonus.push(bonus_for(prev,class,m.paths));
+        m.normalized.push(if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
+        prev = class;
+    }
+    return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths);
 }
 
 fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
     if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
-    prepare(m,label);
+    if !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert {
+        let value = ascii_score(m,label,m.atoms[0].fold);
+        if value != -2 { return value; }
+    }
+    prepare(m,label,trace);
+    m.length = m.chars.len;
     var total = 0;
     for atom in m.atoms {
         m.normalized.clear();
@@ -279,7 +344,7 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
             m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
         }
         let needle = m.needle[atom.start..atom.end];
-        let value = if atom.kind == Kind.Fuzzy { optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions) }
+        let value = if atom.kind == Kind.Fuzzy { optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths) }
                     else { literal_score(m,atom,needle,m.chars.len == label.len,trace) };
         if atom.invert == (value >= 0) { return -1; }
         if value > 0 { total += value; }
