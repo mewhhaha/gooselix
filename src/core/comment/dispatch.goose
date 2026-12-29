@@ -14,11 +14,11 @@ import core.syntax.transport;
 import core.syntax.tree_sitter;
 import core.transaction;
 
-fn comment_language(text: const u8[:], pos: i64, document: i64) -> i64 {
+fn comment_language(text: const u8[:], pos: i64, document: i64, revision: i64 = -1) -> i64 {
     if ts::active.len == 0 || text.len == 0 { return document; }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
-    if !ts::layers(ts::active,text,pos,min(pos+1,text.len),-1,layers,spans) { return document; }
+    if !ts::layers(ts::active,text,pos,min(pos+1,text.len),revision,layers,spans,true) { return document; }
     // A nested documentation layer may have no token of its own.
     // Prefer the deepest layer with a line token, then a block token.
     var line = -1;
@@ -37,9 +37,9 @@ fn comment_language(text: const u8[:], pos: i64, document: i64) -> i64 {
 }
 
 fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd: const u8[:],
-                   language: i64, t: Transaction&) {
+                   language: i64, t: Transaction&, revision: i64 = -1) {
     let pos = cursor(text,ranges[primary]);
-    let id = comment_language(text,pos,language);
+    let id = comment_language(text,pos,language,revision);
     if id < 0 {
         comment_command(text,ranges,cmd,"","","","",t);
         return;

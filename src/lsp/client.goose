@@ -9,8 +9,10 @@ import platform.linux;
 namespace req = lsp_request;
 namespace notify = lsp_notification;
 
+var snippets_enabled = true;
+
 root struct Client {
-    id: i64 = 0, focused: bool = true, last_used: i64 = 0,
+    id: i64 = 0, focused: bool = true, last_used: i64 = 0, priority: i64 = 0,
     program: u8[>..] = [], arguments: u8[>..] = [], environment: u8[>..] = [],
     name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
     settings: u8[>..] = [],
@@ -27,7 +29,7 @@ root struct Client {
     links: bool = false, resolve_link: bool = false,
     triggers: u8[>..] = [], signature_triggers: u8[>..] = [],
     identifier: u8[>..] = [],
-    hints: bool = false, colors: bool = false,
+    hints: bool = false, colors: bool = false, highlights: bool = false,
     diagnostic: bool = false,
     changed: event::Debounce = event::Debounce {},
     refresh: event::Debounce = event::Debounce {},
@@ -65,6 +67,7 @@ fn reset(client: Client&) {
     client.identifier.clear();
     client.hints = false;
     client.colors = false;
+    client.highlights = false;
     client.diagnostic = false;
     event::dismiss(client.changed);
     event::dismiss(client.refresh);
@@ -93,9 +96,12 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
     p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
     p.append("\"workspaceEdit\":{\"documentChanges\":true},\"diagnostics\":{\"refreshSupport\":true},");
+    p.append("\"fileOperations\":{\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
     p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
     p.append("\"textDocument\":{\"synchronization\":{\"didSave\":true},");
-    p.append("\"completion\":{\"completionItem\":{\"snippetSupport\":true,\"insertReplaceSupport\":true,");
+    p.append("\"completion\":{\"completionItem\":{\"snippetSupport\":");
+    json::format_bool(p, snippets_enabled);
+    p.append(",\"insertReplaceSupport\":true,");
     p.append("\"documentationFormat\":[\"markdown\",\"plaintext\"],");
     p.append("\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}},");
     p.append("\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},");
@@ -173,6 +179,7 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     client.resolve_link = rpc::boolean(json::member(caps, "documentLinkProvider"), "resolveProvider");
     client.hints = has_feature(client, "inlay-hints") && rpc::enabled(caps, "inlayHintProvider");
     client.colors = has_feature(client, "document-colors") && rpc::enabled(caps, "colorProvider");
+    client.highlights = has_feature(client, "document-highlight") && rpc::enabled(caps, "documentHighlightProvider");
     client.diagnostic = has_feature(client, "pull-diagnostics") && rpc::enabled(caps, "diagnosticProvider");
     client.identifier.append(rpc::string(json::member(caps, "diagnosticProvider"), "identifier"));
     client.initialized = true;
@@ -228,7 +235,7 @@ fn supports(client: const Client&, method: const u8[:]) -> bool {
     else if method == req::GotoTypeDefinition { key = "typeDefinitionProvider"; }
     else if method == req::GotoImplementation { key = "implementationProvider"; }
     else if method == req::References { key = "referencesProvider"; }
-    else if method == req::DocumentHighlightRequest { key = "documentHighlightProvider"; }
+    else if method == req::DocumentHighlightRequest { return client.highlights; }
     else if method == req::HoverRequest { key = "hoverProvider"; }
     else if method == req::SignatureHelpRequest { key = "signatureHelpProvider"; }
     else if method == req::Completion { key = "completionProvider"; }
@@ -369,18 +376,34 @@ fn did_close(client: Client&, wire: rpc::Transport&) {
     detach(client);
 }
 
+fn shutdown_response(body: const u8[:], request: i64) -> bool {
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let message, err = json::parse(body, parsed, decoded);
+    if err.len > 0 || rpc::integer(message, "id", -1) != request { return false; }
+    let kind = rpc::classify(message);
+    kind == rpc::Kind.Success || kind == rpc::Kind.Failure
+}
+
 fn shutdown(client: Client&, wire: rpc::Transport&) {
     if wire.handle > 0 && !wire.failed && !wire.eof {
         did_close(client, wire);
-        let _ = rpc::request(wire, req::Shutdown, "");
-        let _ = rpc::notification(wire, notify::Exit, "");
-        // Fire and forget. A stalled server cannot hold up :quit.
+        let id = rpc::request(wire, req::Shutdown, "");
+        // LSP orders Exit after the Shutdown response. Bound both waits
+        // together so a stalled process cannot hold the editor open.
         let until = rpc::now() + 80;
         var body: u8[>..] = [];
-        while rpc::now() < until && !wire.failed && !wire.eof {
+        while rpc::now() < until - 20 && !wire.failed && !wire.eof {
             let _ = rpc::flush(wire);
-            let _ = rpc::receive(wire, body);
-            if !wire.eof { sleep_ms(1); }
+            if rpc::receive(wire, body) {
+                if shutdown_response(body, id) { break; }
+            } else if !wire.eof { sleep_ms(1); }
+        }
+        let _ = rpc::notification(wire, notify::Exit, "");
+        let _ = rpc::flush(wire);
+        while rpc::now() < until && !wire.failed && !wire.eof {
+            if rpc::queued(wire) { let _ = rpc::flush(wire); }
+            if !rpc::receive(wire, body) && !wire.eof { sleep_ms(1); }
         }
     }
     rpc::disconnect(wire);

@@ -19,6 +19,7 @@ fn main() {
     render_preview();
     render_page();
     disk_themes();
+    preview_files();
     print("Picker preview tests passed");
 }
 
@@ -108,4 +109,37 @@ fn disk_themes() {
     assert(!tui::resolve_theme(theme,"bad","",false,dirs));
     assert(!tui::resolve_theme(theme,"inline","inherits='../file'",true,dirs));
     assert(theme.name == "another");
+}
+
+fn preview_files() {
+    assert(pick::is_binary("%PDF-1.6") && pick::is_binary("\x89PNG"));
+    assert(pick::is_binary("ab\0cd"));
+    var data: u8[>..] = [];
+    data.resize(1024,'A');
+    data.push(0);
+    assert(!pick::is_binary(data));
+    let dir = "build/tui_preview_cache";
+    assert(path::mkdir_all(dir));
+    let file = "build/tui_preview_cache/source";
+    for sample in ["\xef\xbb\xbfabc", "\xff\xfea\0b\0c\0", "\xfe\xff\0a\0b\0c",
+                   "\xff\xfe\0\0a\0\0\0b\0\0\0c\0\0\0","\0\0\xfe\xff\0\0\0a\0\0\0b\0\0\0c"] {
+        assert(write_file_atomic(file,sample));
+        assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "abc");
+    }
+    assert(write_file_atomic(file,"changed"));
+    assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "changed");
+    var name: u8[>..] = [];
+    for i in pick::MAX_CACHED_PREVIEWS+1 {
+        name.clear();
+        format(name,dir,"/file-",i);
+        assert(write_file_atomic(name,"replacement"));
+        assert(pick::load_preview(name,data) == pick::PREVIEW_FILE && data == "replacement");
+    }
+    assert(pick::previews.len == pick::MAX_CACHED_PREVIEWS);
+    assert(pick::preview_total == pick::MAX_CACHED_PREVIEWS*"replacement".len);
+    for &entry in pick::previews {
+        assert(entry.path != file && entry.path != "build/tui_preview_cache/file-0");
+    }
+    assert(delete_file(name));
+    assert(pick::load_preview(name,data) == pick::PREVIEW_PLACEHOLDER && data == "<File not found>");
 }

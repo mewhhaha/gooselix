@@ -128,10 +128,19 @@ fn poll_adapter() {
     if !running() { return; }
     if session().launcher > 0 {
         var log: u8[>..] = [];
-        if proc::receive(session().launcher, log) < 0 && session().stage == Stage.Connecting {
-            svc::status("Debug adapter exited before accepting a connection", event::Severity.Error);
-            reset();
-            return;
+        let launcher = session().launcher;
+        if proc::receive(launcher, log) < 0 && proc::alive(launcher) {
+            // A TCP launcher can redirect its output and continue startup.
+            // Treat EOF as a failure only once the process has itself exited.
+            if unix::hx_wait(proc::children[launcher - 1].pid, 0) != -11 {
+                proc::release(launcher);
+                session().launcher = 0;
+                if session().stage == Stage.Connecting {
+                    svc::status("Debug adapter exited before accepting a connection", event::Severity.Error);
+                    reset();
+                    return;
+                }
+            }
         }
     }
     if session().stage == Stage.Connecting { try_connect(); return; }

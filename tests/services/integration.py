@@ -52,6 +52,7 @@ def main():
                    GOOSELIX_LSP=str(ROOT / "tests/services/language_server.py"),
                    GOOSELIX_DAP=str(ROOT / "tests/services/debug_adapter.py"),
                    GOOSELIX_TEST_TERMINAL=str(ROOT / "tests/services/terminal_recorder.py"),
+                   GOOSELIX_TEST_DAP_SPAWN=str(ROOT / "tests/services/spawned_adapter.py"),
                    PYTHONDONTWRITEBYTECODE="1")
         with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
             listener.bind(("127.0.0.1", 0))
@@ -68,17 +69,22 @@ def main():
         logs = root / ".git" / "lsp.log"
         transcript = logs.read_text() if logs.exists() else ""
         if result.returncode:
+            start = root / ".git" / "spawned.log"
+            if start.exists():
+                print(start.read_text())
             print(transcript)
             debug = root / ".git" / "dap.log"
             if debug.exists():
                 print(debug.read_text())
             result.check_returncode()
         for expected in ("reply:configuration", "reply:workspace", "reply:300", "reply:prompt",
-                         "$/cancelRequest", "workspace/didChangeWatchedFiles", "shutdown", "exit"):
+                         "$/cancelRequest", "workspace/didChangeWatchedFiles", "workspace/didCreateFiles",
+                         "workspace/didRenameFiles", "workspace/didDeleteFiles", "shutdown", "exit"):
             assert expected in transcript, (expected, transcript)
         assert "Traceback" not in transcript, transcript
         debug = (root / ".git" / "dap.log").read_text()
         assert "Traceback" not in debug and debug.endswith("disconnect\n"), debug
+        assert (root / ".git" / "spawned.log").read_text() == "disconnected"
         argv = json.loads((root / ".git" / "terminal.json").read_text())
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
     multiple.main()

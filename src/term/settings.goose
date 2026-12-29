@@ -1,6 +1,7 @@
 // Runtime settings shared by configuration, commands and view rendering.
 namespace editor;
 import view.graphics;
+import view.clipboard;
 
 struct Mapping {
     mode: u8[..16] = "",
@@ -13,7 +14,6 @@ struct Mapping {
 root struct Config {
     view: tui::Options = tui::Options {},
     theme: u8[>..] = "default",
-    theme_source: u8[>..] = [],
     config_file: u8[>..] = [],
     log_file: u8[>..] = [],
     bindings: Mapping[>..] = [],
@@ -26,7 +26,8 @@ root struct Config {
     indent_heuristic: u8[..16] = "hybrid",
     wrap_search: bool = true,
     smart_case: bool = true,
-    clipboard: bool = true,
+    clipboard: clipboard::Options = clipboard::Options {},
+    clipboard_data: u8[>..] = [],
     mouse: bool = true,
     middle_click_paste: bool = true,
     scroll_lines: i64 = 3,
@@ -64,6 +65,12 @@ root struct Config {
     trust_prompt: bool = true,
     trusted: u8[>..] = [],
     display_hints: bool = false,
+    snippets: bool = true,
+    include_declaration: bool = true,
+    auto_highlight: bool = false,
+    display_messages: bool = true,
+    display_progress: bool = false,
+    hint_limit: i64 = 0,
     auto_signature_help: bool = true,
     display_signature_docs: bool = true,
     terminal_command: u8[>..] = [],
@@ -74,6 +81,7 @@ root struct Config {
     completion_timeout: i64 = 250,
     trigger_len: i64 = 2,
     word_completion: bool = true,
+    word_trigger: i64 = 7,
     shell: u8[>..] = "sh",
     shell_args: u8[>..] = "-c",
     labels: u8[>..] = "abcdefghijklmnopqrstuvwxyz",

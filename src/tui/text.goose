@@ -10,8 +10,9 @@ fn text_width(text: const u8[:]) -> i64 {
     var width = 0;
     while p < text.len {
         if text[p] == '\n' || text[p] == '\r' { break; }
-        width += hx::grapheme_width(text, p, width, 4);
-        p = hx::next_grapheme(text, p);
+        let after = hx::next_grapheme(text,p,true);
+        width += hx::grapheme_width(text, p, width, 4,after);
+        p = after;
     }
     width
 }
@@ -23,8 +24,8 @@ fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: S
     var col = 0;
     while p < text.len && col < room {
         if text[p] == '\n' || text[p] == '\r' { break; }
-        let end = hx::next_grapheme(text, p);
-        let width = hx::grapheme_width(text, p, col, 4);
+        let end = hx::next_grapheme(text,p,true);
+        let width = hx::grapheme_width(text, p, col, 4,end);
         if col + width > room { break; }
         if text[p] == '\t' {
             for j in width { put(f, x + col + j, y, " ", 1, style); }

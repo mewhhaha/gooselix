@@ -337,6 +337,15 @@ fn pattern_tests() {
     check_match("🐧sí","\\p{XID_Start}\\p{XID_Continue}*","sí");
     check_match("ab🦑","\\p{Emoji_Presentation}","🦑");
     check_match("á","\\p{gcb=extend}","́");
+    check_match("prefix ignore ſomewhere","(?i)somewhere","ſomewhere");
+    check_match("prefix ignore Kiosk","(?i)kiosk","Kiosk");
+    check_match("kſkaſksK","(?i)sksk","ſksK");
+    check_match("aaaaaaKababaſKſK","(?i)abasksK","abaſKſK");
+    check_match("prefix ſearch SEARCH","(?i-u)search","SEARCH");
+    check_match("prefix King KING","(?i-u)king","KING");
+    check_match("prefix ſearch","(?i)\\bsearch\\b","ſearch");
+    check_match("a\rb\r\nc\nd","(?mR)^c","c");
+    check_match("a\rb\r\nc\nd","(?mR)^b","b");
     check_match("ΣΒς","(?i)[ς]+","Σ");
     check_match("kKKSſs","(?i)[ks]+","kKKSſs");
     check_match("aaa","a{ 1, 2 }","aa");

@@ -63,7 +63,7 @@ def registry(root):
         "struct Language {",
         "    id: const u8[:],",
         '    servers: const u8[:] = "", roots: const u8[:] = "",',
-        '    tab_width: i64 = 4, spaces: bool = true,',
+        '    tab_width: i64 = 4, spaces: bool = true, word_trigger: i64 = 0,',
         "}",
         "",
         "fn language(name: const u8[:]) -> Language {",
@@ -102,7 +102,7 @@ def registry(root):
                 excluded = goose("\0".join(entry.get("except-features", [])))
                 filters.append(f'    if lang == {name} && server == {goose(entry["name"])} '
                                + "{ " + f"return {only}, {excluded};" + " }")
-        if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent")):
+        if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent", "word-completion")):
             continue
         servers = [entry["name"] if isinstance(entry, dict) else entry
                    for entry in lang.get("language-servers", [])]
@@ -112,6 +112,9 @@ def registry(root):
         roots = lang.get("roots", [])
         if roots:
             fields.append("roots: " + goose("\0".join(roots)))
+        words = lang.get("word-completion", {})
+        if words.get("trigger-length"):
+            fields.append(f'word_trigger: {words["trigger-length"]}')
         indent = lang.get("indent", {})
         if indent.get("tab-width", 4) != 4:
             fields.append(f'tab_width: {indent["tab-width"]}')

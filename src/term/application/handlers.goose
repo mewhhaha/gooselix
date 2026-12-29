@@ -29,8 +29,17 @@ import term.ui.line;
 
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
-    for file in split(e.closed_paths,0) { if file.len > 0 { svc::closed(file); } }
-    e.closed_paths.clear();
+    for event in e.file_events {
+        let old = e.event_paths[event.first..event.middle];
+        let new = e.event_paths[event.middle..event.end];
+        if old.len == 0 { svc::did_create(new); }
+        else {
+            if new.len > 0 { svc::did_move(old,new); }
+            svc::closed(old);
+        }
+    }
+    e.file_events.clear();
+    e.event_paths.clear();
     let doc = e.docs[e.doc];
     let hidden = e.hidden_changed || e.config_changed;
     if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
@@ -38,8 +47,10 @@ fn sync_services(e: Editor&) {
             var root: u8[>..] = [];
             if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
             svc::trust(e.local_trust && root == e.root);
+            svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
+                             e.config.display_messages,e.config.display_progress,e.config.hint_limit);
             svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
-            svc::set_completion(e.config.word_completion,e.config.path_completion);
+            svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger);
             if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
             e.config_changed = false;
         }

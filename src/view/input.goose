@@ -3,6 +3,7 @@
 // Keys are kept in the same spelling used by the command trie.
 namespace tui;
 import std;
+import tui.backend.protocol;
 
 let SHIFT = 1;
 let ALT = 2;
@@ -168,6 +169,7 @@ fn parse_mouse(key: const u8[:]) -> const u8[:], i64, i64 {
 // Parse CSI, SS3, xterm modifyOtherKeys and Kitty progressive enhancement
 // parameters. Unknown terminal responses are consumed as a unit.
 fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
+    if body.len != 0 && body[0] == '?' { private_report(body[1..],last); return; }
     let mouse = body.len != 0 && body[0] == '<';
     var fields: i64[3] = [0, 0, 0];
     var field = 0;
@@ -231,6 +233,10 @@ fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
         if end < 0 { return 0; }
         key.append("paste");
         return PASTE_START.len + end + PASTE_END.len;
+    }
+    if bytes[1] == ']' || bytes[1] == 'P' || bytes[1] == '_' {
+        let n = string_report(bytes,final);
+        if n >= 0 { return n; }
     }
     // Traditional Alt-prefixed arrows are ESC followed by ESC [ <key>.
     let alt = bytes.len >= 3 && bytes[1] == 27 && bytes[2] == '[';

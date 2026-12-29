@@ -25,6 +25,7 @@ struct Layer {
 struct Candidate {
     language: u8[..64] = "",
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
+    same_match: bool = false,
 }
 struct Alias { name: u8[..96] = "", language: i64 }
 var aliases: Alias[>..] = [];
@@ -77,7 +78,8 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
                         layer_ranges(layer,spans),layer.start,newline,layer.id);
 }
 
-fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&) {
+fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&,
+              unavailable: bool) {
     var id = -1;
     for &capture in group {
         if capture.name == "injection.filename" {
@@ -88,15 +90,20 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
             id = injection_language(trim(text[capture.start..capture.end]));
         }
     }
+    let begin = out.len;
     for &capture,i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
         let name = if id >= 0 { syntax::language_name(id) } else { capture.property[..] };
-        if !available(name) { continue; }
+        if name.len == 0 || name.len > 64 { continue; }
+        if !available(name) && (!unavailable || syntax::language_id(name) < 0) { continue; }
         var c = Candidate { start: capture.start, end: capture.end,
                             index: first + i, pattern: capture.pattern, .. };
         c.language.append(name);
         out.push(c);
     }
+    // Multiple content captures from a single query match describe one
+    // disjoint syntax layer, even without the injection.combined setting.
+    if out.len > begin+1 { for j in begin..out.len { out[j].same_match = true; } }
 }
 
 fn include_content(c: const Capture&, spans: Span[>..]&) {
@@ -125,7 +132,11 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
         while k < host.past && spans[k].start < s.end {
             let from = max(s.start,spans[k].start);
             let to = min(s.end,spans[k].end);
-            if from < to { clipped.push(Span { start: from, end: to, .. }); }
+            if from < to {
+                if clipped.len > 0 && clipped[clipped.len-1].end == from {
+                    clipped[clipped.len-1].end = to;
+                } else { clipped.push(Span { start: from, end: to, .. }); }
+            }
             k += 1;
         }
     }
@@ -138,35 +149,81 @@ fn visible_content(spans: const Span[:], first: i64, past: i64) -> bool {
     false
 }
 
+fn source_order(a: Candidate, b: Candidate) -> bool {
+    if a.start != b.start { return a.start < b.start; }
+    if a.end != b.end { return a.end > b.end; }
+    if a.pattern != b.pattern { return a.pattern > b.pattern; }
+    a.index > b.index
+}
+
+// tree-house's InjectionQuery::execute. For nested content which includes
+// children, later patterns take precedence, even if the more specific
+// match starts inside the outer one (e.g. the object inside Rust json!).
+// A host omitting children leaves room for independent nested injections.
+fn prioritize(queue: Candidate[>..]&, results: const Capture[:]) {
+    sort(queue) { a,b => source_order(a,b) };
+    var occupied: Span[>..] = [];
+    var first = 0;
+    while first < queue.len {
+        var past = first + 1;
+        while past < queue.len && queue[past].end <= queue[first].end { past += 1; }
+        if past == first+1 { first = past; continue; }
+        let outer .= results[queue[first].index];
+        if outer.include_children || outer.include_unnamed {
+            sort(queue[first..past]) { a,b =>
+                a.pattern > b.pattern || (a.pattern == b.pattern && source_order(a,b))
+            };
+        }
+        occupied.clear();
+        for i in first..past {
+            let item .= queue[i];
+            var left = 0;
+            var right = occupied.len;
+            while left < right {
+                let mid = (left+right)/2;
+                if occupied[mid].end <= item.start { left = mid+1; } else { right = mid; }
+            }
+            if left < occupied.len && occupied[left].start < item.end {
+                item.used = true;
+                continue;
+            }
+            let n = occupied.len;
+            include_content(results[item.index],occupied);
+            if n == occupied.len { item.used = true; }
+            else if n != left {
+                sort(occupied) { a,b => a.start < b.start };
+            }
+        }
+        sort(queue[first..past]) { a,b => source_order(a,b) };
+        first = past;
+    }
+}
+
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
-                layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64) {
+                layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64,
+                unavailable: bool = false) {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
         var past = first + 1;
         while past < results.len && results[past].group == results[first].group { past += 1; }
-        candidates(text,results[first..past],first,queue);
+        candidates(text,results[first..past],first,queue,unavailable);
         first = past;
     }
-    // A later matching pattern supersedes a general language injection,
-    // such as a named template macro superseding the enclosing Rust grammar.
-    sort(queue) { a,b => a.start < b.start || (a.start == b.start && a.pattern > b.pattern) };
-    var end = -1;
-    for &c in queue {
-        if c.start < end { c.used = true; }
-        else { end = c.end; }
-    }
+    prioritize(queue,results);
+    let limit = if unavailable { 2048 } else { 128 };
     let host = layers[parent];
     for c,i in queue {
-        if c.used || layers.len >= 128 { continue; }
+        if c.used || layers.len >= limit { continue; }
         let item .= results[c.index];
         var layer = Layer { language: c.language, start: c.start, end: c.end, parent: parent,
                             depth: host.depth + 1, first: spans.len, .. };
         include_content(item,spans);
-        if item.combined {
+        if item.combined || c.same_match {
             for j in i+1..queue.len {
                 let other .= queue[j];
                 if other.used || other.language != c.language || other.pattern != c.pattern { continue; }
+                if !item.combined && results[other.index].group != item.group { continue; }
                 include_content(results[other.index],spans);
                 other.used = true;
                 layer.end = other.end;
@@ -197,9 +254,12 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
 }
 
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
-          out: Layer[>..]&, spans: Span[>..]&) -> bool {
+          out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
     if text.len > MAX_PAYLOAD || parser_for(language) < 0 { return false; }
-    var root = Layer { start: 0, end: text.len, .. };
+    // Stable for this immutable layer stack only. Even callers without a
+    // persistent revision reuse the tree across related syntax queries.
+    layer_serial += 1;
+    var root = Layer { start: 0, end: text.len, id: layer_serial, .. };
     root.language.append(language);
     out.push(root);
     var i = 0;
@@ -222,7 +282,7 @@ fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revis
                     let _ = layer_query(layer,spans,text,"injections",first,past,revision,results);
                 }
             }
-            add_children(i,text,results,out,spans,first,past);
+            add_children(i,text,results,out,spans,first,past,unavailable);
         }
         i += 1;
     }

@@ -40,11 +40,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
     } else if op == "line_up" || op == "line_down" || op == "visual_line_up" || op == "visual_line_down" {
         let delta = if ends_with(op,"_up") { -n } else { n };
         let vp = e.tree.nodes[e.tree.focus].vp;
-        var opts = e.config.view;
-        opts.tab_width = width;
-        opts.revision = e.docs[e.doc].revision;
-        let tw = e.docs[e.doc].text_width;
-        opts.text_width = if tw > 0 { tw } else { e.config.text_width };
+        let opts = display_options(e.config,e.docs[e.doc]);
         for &r in e.ranges {
             if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
             else { r = hx::move_vertically(e.text,r,delta,ext,width,e.docs[e.doc].revision); }

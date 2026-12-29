@@ -15,9 +15,16 @@ fn activate(language: const u8[:]) {
     if language.len <= active.cap { active.append(language); }
 }
 
-fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&) -> bool {
-    if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",0,layer.end-layer.start,
-                       -1,layer_ranges(layer,spans),layer.start,layer.id) { return false; }
+// Position queries for indentation only need a small part of a large
+// tree. Include ancestors, the last preceding leaf and following siblings.
+fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&,
+               first: i64 = 0, past: i64 = -1, revision: i64 = -1) -> bool {
+    let a = max(first,layer.start);
+    let b = if past < 0 { layer.end } else { min(past,layer.end) };
+    if b < a || layer.end > text.len || layer.start < 0 { return false; }
+    if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
+                       if layer.parent < 0 { revision } else { -1 },
+                       layer_ranges(layer,spans),layer.start,layer.id) { return false; }
     var r = Read {};
     while r.at < reply.len {
         var node = Node { start: layer.start + number(r), end: layer.start + number(r),

@@ -20,8 +20,8 @@ fn paragraph(f: Frame&, a: Rect, text: const u8[:], rows: const TextLine[:],
         var p = row.start;
         var col = 0;
         while p < row.end && col < a.width {
-            let end = hx::next_grapheme(text,p);
-            let width = hx::grapheme_width(text,p,col,4);
+            let end = hx::next_grapheme(text,p,true);
+            let width = hx::grapheme_width(text,p,col,4,end);
             if col + width > a.width { break; }
             let style = patch(base, overlay_at(overlay,spans,p));
             if text[p] == '\t' {

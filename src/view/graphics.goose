@@ -228,7 +228,17 @@ struct InlineDiagnostics {
 let GUTTER_NAMES: const u8[:][5] = ["diagnostics","spacer","line-numbers","diff","code-action-hint"];
 let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
 
+struct AdaptiveTheme {
+    dark: u8[..256] = "",
+    light: u8[..256] = "",
+    fallback: u8[..256] = "",
+}
+
 struct Options {
+    true_color: bool = false,
+    undercurl: bool = false,
+    kitty_keyboard_protocol: i64 = 0,
+    adaptive: AdaptiveTheme = AdaptiveTheme {},
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
     line_numbers: bool = true,
@@ -462,8 +472,29 @@ fn display_whitespace(v: Options&, name: const u8[:], op: const u8[:],
     false
 }
 
+fn display_flag(dst: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    if op == "get" { out.append(if dst { "true" } else { "false" }); }
+    else if op == "toggle" { dst = !dst; }
+    else if op == "set" && (value == "true" || value == "false") { dst = value == "true"; }
+    else { return false; }
+    true
+}
+
+let KEYBOARD_MODES: const u8[:][3] = ["auto","disabled","enabled"];
+
 fn display_option(v: Options&, name: const u8[:], op: const u8[:],
                   value: const u8[:], out: u8[>..]&) -> bool {
+    if name == "true-color" { return display_flag(v.true_color,op,value,out); }
+    if name == "undercurl" { return display_flag(v.undercurl,op,value,out); }
+    if name == "kitty-keyboard-protocol" {
+        if op == "get" { out.append(KEYBOARD_MODES[v.kitty_keyboard_protocol]); return true; }
+        if op == "set" {
+            for mode,i in KEYBOARD_MODES {
+                if mode == value { v.kitty_keyboard_protocol = i; return true; }
+            }
+        }
+        return false;
+    }
     if name == "gutters" || name == "gutters.layout" {
         if !status_list(v.gutters,GUTTER_NAMES,op,value,out) { return false; }
         if op == "set" { v.line_numbers = true; }
@@ -475,11 +506,7 @@ fn display_option(v: Options&, name: const u8[:], op: const u8[:],
     if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out); }
     if name == "soft-wrap.wrap-indicator" { return status_text(v.wrap_indicator,op,value,out); }
     if name == "soft-wrap.wrap-at-text-width" {
-        if op == "get" { out.append(if v.wrap_at_text_width { "true" } else { "false" }); }
-        else if op == "toggle" { v.wrap_at_text_width = !v.wrap_at_text_width; }
-        else if op == "set" && (value == "true" || value == "false") { v.wrap_at_text_width = value == "true"; }
-        else { return false; }
-        return true;
+        return display_flag(v.wrap_at_text_width,op,value,out);
     }
     false
 }

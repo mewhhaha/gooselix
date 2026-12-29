@@ -44,6 +44,9 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
           name: u8[>..]&, bom: bool&) -> bool {
     var offset = 0;
     if starts_with(data,"\xef\xbb\xbf") { name.append("utf-8"); offset = 3; }
+    // The UTF-32LE prefix overlaps UTF-16LE.
+    else if starts_with(data,"\xff\xfe\x00\x00") { name.append("utf-32le"); offset = 4; }
+    else if starts_with(data,"\x00\x00\xfe\xff") { name.append("utf-32be"); offset = 4; }
     else if starts_with(data,"\xff\xfe") { name.append("utf-16le"); offset = 2; }
     else if starts_with(data,"\xfe\xff") { name.append("utf-16be"); offset = 2; }
     else if preferred.len > 0 { name.append(preferred); }
@@ -60,6 +63,8 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> bool {
     if bom {
         if utf8(name) { out.append("\xef\xbb\xbf"); }
+        if name == "utf-32le" || name == "UTF-32LE" { out.append("\xff\xfe\x00\x00"); }
+        if name == "utf-32be" || name == "UTF-32BE" { out.append("\x00\x00\xfe\xff"); }
         if name == "utf-16le" || name == "UTF-16LE" { out.append("\xff\xfe"); }
         if name == "utf-16be" || name == "UTF-16BE" { out.append("\xfe\xff"); }
     }

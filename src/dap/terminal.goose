@@ -26,8 +26,9 @@ fn run_terminal(t: rpc::Transport&, message: json::Node?, directory: const u8[:]
         return;
     }
     let input .= json::member(message, "arguments");
-    var item .= rpc::first(json::member(input, "args"));
-    if item == null || rpc::boolean(input, "argsCanBeInterpretedByShell") {
+    let args .= json::member(input, "args");
+    var item .= rpc::first(args);
+    if !rpc::array(args) || item == null || rpc::boolean(input, "argsCanBeInterpretedByShell") {
         let _ = reply(t, message, false, "Expected literal terminal arguments");
         return;
     }

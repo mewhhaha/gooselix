@@ -1,15 +1,66 @@
 // Completion providers and transactions shared by manual and automatic requests.
 namespace svc;
 
-import lsp.state;
+import lsp.documents;
 import lsp_types.completion;
 
 var word_completion = true;
 var path_completion = true;
+var word_minimum: i64 = 7;
 
-fn set_completion(allow_words: bool, allow_paths: bool = true) {
+fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64 = 7) {
+    word_minimum = clamp(word_trigger, 1, 255);
     word_completion = allow_words;
     path_completion = allow_paths;
+}
+
+fn index_enabled(doc: OpenDocument) -> bool {
+    if doc.words >= 0 { return doc.words == 1; }
+    word_completion
+}
+
+fn words_enabled() -> bool {
+    if foreground >= 0 { return index_enabled(documents[foreground]); }
+    word_completion
+}
+
+fn paths_enabled() -> bool {
+    if foreground >= 0 && documents[foreground].paths >= 0 { return documents[foreground].paths == 1; }
+    path_completion
+}
+
+fn word_threshold() -> i64 {
+    if foreground >= 0 && documents[foreground].trigger > 0 { return documents[foreground].trigger; }
+    word_minimum
+}
+
+fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
+    var p = cursor;
+    var n = 0;
+    while p > 0 && n < needed {
+        p = hx::prev_grapheme(text, p);
+        if !hx::char_is_word(hx::char_at(text, p)) { break; }
+        n++;
+    }
+    n >= needed
+}
+
+fn word_items(cursor: i64, auto: bool) {
+    if !words_enabled() || (auto && !enough_words(buffer.text, cursor, word_threshold())) { return; }
+    let edit = completion::word_edit(buffer.text, cursor);
+    if edit.anchor >= cursor { return; }
+    // Build on first use and update changed lines thereafter. Scratch buffers
+    // have no stable URI and participate only for this lookup.
+    for doc, i in documents { index_document_words(i, index_enabled(doc)); }
+    if foreground < 0 { word_index::adjust(buffer.text, 1); }
+    word_index::matches(buffer.text[edit.anchor..cursor]) { word =>
+        if menu.items.len < 512 {
+            local_item(completion::CompletionItem {
+                provider: completion::Provider.Word, label: word, start: edit.anchor, end: cursor, ..
+            }, cursor);
+        }
+    };
+    if foreground < 0 { word_index::adjust(buffer.text, -1); }
 }
 
 fn local_item(item: completion::CompletionItem, cursor: i64) {
@@ -86,10 +137,8 @@ fn completions(sources: const Response[:], cursor: i64, auto: bool) {
         add_item(display, Item { kind: ItemKind.Completion, index: cursor, provider: ranked.provider, .. }, encoded);
         if menu.items.len == 512 { break; }
     }
-    if path_completion { path_items(cursor); }
-    if word_completion {
-        completion::words(buffer.text, cursor) { word => local_item(word, cursor); };
-    }
+    if paths_enabled() && menu.items.len < 512 { path_items(cursor); }
+    if menu.items.len < 512 { word_items(cursor, auto); }
     if menu.items.len == 0 && !auto { status("No completions available"); }
 }
 

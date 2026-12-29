@@ -7,6 +7,10 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+
+
+import lsp.word_index;
+
 import dap.terminal;
 
 import lsp.documents;
@@ -823,6 +827,26 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.selections[0] == hx::range(8, 10));
     issue("select_references_to_symbol_under_cursor", "", 8);
     assert(svc::result.selections.len == 2 && svc::result.primary == 1);
+    svc::clear_result();
+    svc::lsp_options(true, false, true);
+    svc::focus(5, 5, 6);
+    let wait = rpc::now() + 2000;
+    while svc::document_highlights.len == 0 && rpc::now() < wait {
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(svc::result.selections.len == 0);
+    assert(svc::document_highlights.len == 2 && svc::document_highlights[1] == hx::range(8, 10));
+    issue("goto_reference");
+    assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(8, 10));
+    svc::lsp_options();
+    assert(svc::document_highlights.len == 0);
+    var renamed: u8[>..] = [];
+    format(renamed, root, "/renamed test.rs");
+    svc::did_create(file);
+    svc::did_create("/unrelated.py");
+    svc::did_move(file, renamed);
+    svc::did_delete(renamed);
     issue("prepare_rename");
     assert(svc::result.prompt_kind == "rename_symbol" && svc::result.prompt == "original");
     issue("rename_symbol", "print");
@@ -1163,6 +1187,14 @@ fn test_multiple_providers(directory: const u8[:]) {
     issue("format");
     assert(svc::result.data == "Second");
     let keep = svc::connections[0].client.id;
+    var reversed: u8[>..] = [];
+    format(reversed, directory, "/other.test");
+    svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
+    issue("hover");
+    assert(svc::result.popup == "Second\n\n---\n\nFirst");
+    svc::sync(file, "💡 pr\npr\n", "paired", directory);
+    issue("hover");
+    assert(svc::result.popup == "First\n\n---\n\nSecond");
     svc::clear_result();
     assert(svc::command("lsp-restart", "second", 0, 0, 0));
     assert(svc::connections[0].client.id == keep);
@@ -1172,6 +1204,12 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::result.popup == "First\n\n---\n\nSecond");
     svc::clear_result();
     assert(svc::command("lsp-stop", "second", 0, 0, 0));
+    issue("hover");
+    assert(svc::result.popup == "First");
+    svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
+    issue("hover");
+    assert(svc::result.popup == "First");
+    svc::sync(file, "💡 pr\npr\n", "paired", directory);
     issue("hover");
     assert(svc::result.popup == "First");
     svc::stop();
@@ -1337,6 +1375,126 @@ fn test_terminal_disabled() {
     assert(dap::terminals.len == 0);
 }
 
+fn test_language_options() {
+    var wire = rpc::Transport {};
+    wire.handle = 1;
+    var client = lsp::Client {};
+    svc::lsp_options(false, false, false, false, true, 3);
+    assert(lsp::initialize(client, wire));
+    assert(find(wire.output, "\"snippetSupport\":false") > 0);
+    assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\"a\"},{\"value\":\"💡b\"}],\"paddingLeft\":true,\"paddingRight\":true}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::update_buffer("", "x́", "text", "/", true);
+    lsp::inlay_hints(svc::document(), root, 1, svc::hints, svc::inlay_limit);
+    assert(svc::hints.labels == " a💡… " && svc::hints.items[0].pos == 0);
+    lsp::inlay_hints(svc::document(), root, 1, svc::hints, 2);
+    assert(svc::hints.labels == " a… ");
+    lsp::remove_hints(svc::hints, -1);
+    svc::lsp_options();
+}
+
+fn test_word_index() {
+    let before = "alpha βήτα alpha\n99 xy this_is_a_name\nzzzzz\nábc";
+    let after = "alpha\nalpha βήτα\n99\nzzzzz\nábc";
+    word_index::adjust(before, 1);
+    assert(word_index::count("alpha") == 2 && word_index::count("βήτα") == 1);
+    assert(word_index::count("xy") == 0 && word_index::count("ábc") == 1);
+    word_index::update(before, after);
+    assert(word_index::count("alpha") == 2 && word_index::count("this_is_a_name") == 0);
+    var out: u8[>..] = [];
+    word_index::matches("al") { word => out.append(word); };
+    assert(out == "alpha");
+    word_index::adjust(after, -1);
+    assert(word_index::counts.count == 0);
+}
+
+fn test_document_words() {
+    svc::set_enabled(false);
+    svc::set_completion(true, true, 7);
+    svc::sync("/first.name", "shar", "markdown", "/");
+    svc::sync_hidden("/other.name", "sharedword\nsharedword\n", "text", "/");
+    assert(svc::word_threshold() == 4);
+    assert(!svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
+    svc::complete(null, 4, true);
+    assert(svc::result.menu == "sharedword" && word_index::count("sharedword") == 2);
+    svc::clear_result();
+    svc::sync_hidden("/other.name", "sharedword\nchanged\n", "text", "/");
+    assert(word_index::count("sharedword") == 1 && word_index::count("changed") == 1);
+    svc::sync("/other.name", "sharedword\nchanged\n", "text", "/");
+    svc::sync("/other.name", "sharedsecond\nchanged\n", "text", "/");
+    assert(word_index::count("sharedword") == 0 && word_index::count("sharedsecond") == 1);
+    svc::sync("/first.name", "shar", "markdown", "/");
+    svc::complete(null, 4);
+    assert(svc::result.menu == "sharedsecond");
+    svc::clear_result();
+    svc::closed("/other.name");
+    svc::complete(null, 4, true);
+    assert(svc::result.menu.len == 0 && word_index::count("sharedsecond") == 0);
+    svc::stop();
+    svc::set_enabled(true);
+    assert(word_index::counts.count == 0);
+    let config = "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n";
+    let w, p, k = svc::completion_options(config, "custom");
+    assert(w == 1 && p == 0 && k == 6);
+    let a, b, c = svc::completion_options("[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}", "custom");
+    assert(a == 0 && b == 1 && c == 3);
+}
+
+fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
+    svc::set_enabled(false);
+    var file: u8[>..] = [];
+    format(file, root, "/first.rs");
+    svc::sync(file, "prefix\npr\n", "test", root);
+    var config = dap::Config {};
+    config.name.append("spawned");
+    config.program.append(program);
+    config.arguments.append("slow");
+    config.tcp = true;
+    config.port_arg.append("--listen 127.0.0.1:{}");
+    config.request.append("launch");
+    config.params.append("{}");
+    assert(dap::connect(config, root));
+    assert(dap::session().stage == dap::Stage.Connecting);
+    // Launching a TCP subprocess must not block local editor commands.
+    issue("completion", "", 9);
+    assert(svc::result.menu == "prefix" && dap::session().stage == dap::Stage.Connecting);
+    svc::clear_result();
+    wait_service("response");
+    assert(dap::stopped() && dap::session().selected == 0);
+    assert(svc::result.selections[0] == hx::range(0, 1));
+    svc::clear_result();
+    dap::terminate();
+    let until = rpc::now() + 2000;
+    while dap::running() && rpc::now() < until {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(!dap::running());
+    config.arguments.clear();
+    config.arguments.append("exit");
+    assert(dap::connect(config, root));
+    let deadline = rpc::now() + 2000;
+    while dap::running() && rpc::now() < deadline {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(!dap::running() && dap::session().launcher == 0);
+    config.arguments.clear();
+    config.arguments.append("slow");
+    assert(dap::connect(config, root));
+    let launcher = dap::session().launcher;
+    assert(launcher > 0 && proc::alive(launcher));
+    dap::terminate();
+    assert(!dap::running() && !proc::alive(launcher));
+    svc::stop();
+    print("Spawned TCP debugger integration passed");
+}
+
 fn main() {
     var directory: u8[>..] = [];
     if env("GOOSELIX_TEST_DOCUMENTS", directory) { test_open_documents(directory); return; }
@@ -1383,5 +1541,10 @@ fn main() {
     test_saved_documents();
     test_signature_labels();
     test_terminal_disabled();
+    test_language_options();
+    test_word_index();
+    test_document_words();
+    var launcher: u8[>..] = [];
+    if env("GOOSELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
     print("Service tests passed");
 }

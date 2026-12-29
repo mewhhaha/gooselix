@@ -77,22 +77,16 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
 
 fn completion_trigger(cursor: i64, min_length: i64) -> bool {
     if cursor <= 0 || cursor > buffer.text.len { return false; }
-    var provider = word_completion;
+    var server = false;
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
-        if !provider && lsp::supports(c.client, req::Completion) { provider = true; }
+        if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
-    if path_completion && find(completion::path_prefix(buffer.text, cursor), "/") >= 0 { return true; }
-    if !provider { return false; }
-    var pos = cursor;
-    var n = 0;
-    while pos > 0 && hx::char_is_word(hx::char_before(buffer.text, pos)) {
-        pos = hx::prev_char(buffer.text, pos);
-        n++;
-        if n >= min_length { return true; }
-    }
-    false
+    if paths_enabled() && find(completion::path_prefix(buffer.text, cursor), "/") >= 0 { return true; }
+    if !server && !words_enabled() { return false; }
+    let needed = if server { min_length } else { max(min_length, word_threshold()) };
+    enough_words(buffer.text, cursor, needed)
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -150,7 +144,11 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
               method != req::DocumentColor && method != req::DocumentLinkRequest {
         p.append(",\"position\":");
         lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
-        if method == req::References { p.append(",\"context\":{\"includeDeclaration\":true}"); }
+        if method == req::References {
+            p.append(",\"context\":{\"includeDeclaration\":");
+            json::format_bool(p, include_declarations);
+            p.push('}');
+        }
         if method == req::Completion {
             let trigger = trigger_character(c, cursor);
             if auto && trigger.len > 0 {
@@ -187,6 +185,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
     var i = 0;
     while i < c.wire.pending.len {
         let r = c.wire.pending[i];
+        if r.method == method && auto && r.context == 0 { return false; }
         if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
         else { i++; }
     }
@@ -356,6 +355,65 @@ fn perform_action(c: Connection, action: json::Node?) {
     } else { execute(c, rpc::text(command), json::member(action, "arguments")); }
 }
 
+// helix-term/src/handlers/document_highlight.rs. Automatic and explicit
+// requests use the same LSP method but only the latter changes selections.
+var document_highlights: hx::Range[>..] = [];
+var highlight_cursor: i64 = -1;
+var highlight_provider: i64 = -1;
+var highlight_version: i64 = -1;
+
+fn clear_highlights() {
+    if document_highlights.len > 0 { event::request_redraw(redraw); }
+    document_highlights.clear();
+    highlight_provider = -1;
+    highlight_cursor = -1;
+    highlight_version = -1;
+}
+
+fn poll_highlights() {
+    if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
+    let at = clamp(focus_cursor, 0, buffer.text.len);
+    if at == highlight_cursor && highlight_version == buffer.version {
+        for c in connections {
+            if c.client.id == highlight_provider && c.client.initialized && c.client.focused { return; }
+        }
+    }
+    clear_highlights();
+    for c in connections {
+        if !lsp::supports(c.client, req::DocumentHighlightRequest) { continue; }
+        if send_request(c, req::DocumentHighlightRequest, "", at, at, at, true) {
+            highlight_cursor = at;
+            highlight_provider = c.client.id;
+            highlight_version = buffer.version;
+        }
+        break;
+    }
+}
+
+fn receive_highlights(c: Connection, value: json::Node?, cursor: i64) {
+    if !auto_highlight || cursor != highlight_cursor || highlight_version != buffer.version ||
+       c.client.id != highlight_provider { return; }
+    document_highlights.clear();
+    var item .= rpc::first(value);
+    while item {
+        let r = lsp::lsp_range_to_range(current_document(c), lsp::read_range(json::member(item, "range")));
+        if r.anchor >= 0 {
+            let end = if r.head == r.anchor { hx::next_grapheme(buffer.text, r.head) } else { r.head };
+            if end > r.anchor { document_highlights.push(hx::range(r.anchor, end)); }
+        }
+        item .= item.next;
+    }
+    sort(document_highlights) { a, b => a.anchor < b.anchor || (a.anchor == b.anchor && a.head < b.head) };
+    var n = 0;
+    for r in document_highlights {
+        if n > 0 && document_highlights[n - 1].head >= r.anchor {
+            document_highlights[n - 1].head = max(document_highlights[n - 1].head, r.head);
+        } else { document_highlights[n] = r; n++; }
+    }
+    document_highlights.pop_n(document_highlights.len - n);
+    event::request_redraw(redraw);
+}
+
 fn select_references(c: Connection, items: json::Node?, cursor: i64) {
     var item .= rpc::first(items);
     while item {
@@ -391,12 +449,14 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         deferred.version = -1;
         for c in connections {
             if !c.client.focused || c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
-            remove_diagnostics(c.client.id);
+            if name == "lsp-stop" { block_provider(c.client.id, c.client.name); }
+            lsp::clear_colors(colors, c.client.id);
             clear_links(c.client.id);
             lsp::remove_hints(hints, c.client.id);
             close_connection(c);
         }
         if name == "lsp-restart" {
+            unblock_providers(arg);
             start_servers(arg);
             status("Language servers restarted");
         } else {

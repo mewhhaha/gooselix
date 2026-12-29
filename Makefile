@@ -76,6 +76,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/terminal.py
+	$(PYTHON) -B tests/tui_protocol.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx

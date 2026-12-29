@@ -36,7 +36,7 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
         let end = hx::line_end(text, p);
         loop {
             if trim_next {
-                while p < end && breakable(text, p) { p = hx::next_grapheme(text, p); }
+                while p < end && breakable(text, p) { p = hx::next_grapheme(text,p,true); }
             }
             let start = p;
             var col = 0;
@@ -44,18 +44,19 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
             var break_width = 0;
             var space = false;
             while p < end {
-                let w = hx::grapheme_width(text, p, col, 4);
+                let next = hx::next_grapheme(text,p,true);
+                let w = hx::grapheme_width(text,p,col,4,next);
                 let is_space = breakable(text, p);
                 if is_space && !space { break_at = p; break_width = col; }
                 if col + w > width {
                     if break_at > start && (max_wrap < 0 || col-break_width <= max_wrap) {
                         p = break_at; col = break_width;
                     }
-                    else if p == start { p = hx::next_grapheme(text,p); }
+                    else if p == start { p = next; }
                     break;
                 }
                 col += w;
-                p = hx::next_grapheme(text, p);
+                p = next;
                 space = is_space;
             }
             var stop = p;
@@ -69,11 +70,11 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
             }
             if p == end { break; }
             trim_next = true;
-            while p < end && breakable(text, p) { p = hx::next_grapheme(text,p); }
+            while p < end && breakable(text, p) { p = hx::next_grapheme(text,p,true); }
             if p == end { break; }
         }
         if p == text.len { break; }
-        p = hx::next_grapheme(text, p);
+        p = hx::next_grapheme(text,p,true);
         trim_next = trim_leading;
     }
     widest

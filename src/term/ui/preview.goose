@@ -5,6 +5,7 @@ import os;
 import slice_pool;
 import stdx.path;
 import stdx.fs;
+import view.encoding;
 
 const PREVIEW_FILE = -1;
 const PREVIEW_DIRECTORY = -2;
@@ -98,17 +99,36 @@ fn directory_preview(dir: const u8[:], out: u8[>..]&) -> bool {
     true
 }
 
+// helix-term/src/lib.rs::is_binary. UTF-16 and UTF-32 contain valid
+// embedded zero bytes. Check BOMs before looking at the first kilobyte.
+fn is_binary(data: const u8[:]) -> bool {
+    if starts_with(data,"\xef\xbb\xbf") || starts_with(data,"\x00\x00\xfe\xff") ||
+       starts_with(data,"\xff\xfe") || starts_with(data,"\xfe\xff") { return false; }
+    find(data[..min(1024,data.len)],"\0") >= 0 ||
+        starts_with(data,"%PDF") || starts_with(data,"\x89PNG")
+}
+
+fn preview_text(data: const u8[:], out: u8[>..]&) -> bool {
+    if is_binary(data) { return false; }
+    var name: u8[>..] = [];
+    var bom = false;
+    return encoding::decode(data,"",out,name,bom);
+}
+
 fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&) -> i64 {
     if (meta.mode & 0xf000) == 0x4000 {
         if directory_preview(file,out) { return PREVIEW_DIRECTORY; }
         out.append("<Invalid directory location>");
     } else if path::regular(meta) && meta.size > MAX_FILE_SIZE_FOR_PREVIEW {
         out.append("<File too large to preview>");
-    } else if path::regular(meta) && disk::prefix(file,MAX_FILE_SIZE_FOR_PREVIEW,out) {
-        if find(out,"\0") < 0 { return PREVIEW_FILE; }
-        out.clear();
-        out.append("<Binary file>");
-    } else { out.clear(); out.append("<File not found>"); }
+    } else {
+        var data: u8[>..] = [];
+        if !path::regular(meta) || !disk::prefix(file,MAX_FILE_SIZE_FOR_PREVIEW,data) {
+            out.clear();
+            out.append("<File not found>");
+        } else if preview_text(data,out) { return PREVIEW_FILE; }
+        else { out.clear(); out.append("<Binary file>"); }
+    }
     PREVIEW_PLACEHOLDER
 }
 

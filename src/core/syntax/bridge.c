@@ -38,7 +38,21 @@ static void number(uint32_t n) { put(&n, 4); }
 static void string(const char *s, uint32_t n) { number(n); put(s, n); }
 static void name(const char *s) { string(s, s ? strlen(s) : 0); }
 
-static void nodes(TSNode root) {
+/* For a restricted node stream seek directly to the first overlapping
+ * child. Retain the nearest predecessor's rightmost chain, and one
+ * following sibling at each level. The ordinary full-document stream
+ * still follows the cursor in preorder without seeking. */
+static bool first_child(TSTreeCursor *cursor, TSNode node, uint32_t first, uint32_t past) {
+    if (ts_node_start_byte(node) > past) return false;
+    if (ts_node_end_byte(node) < first) return ts_tree_cursor_goto_last_child(cursor);
+    if (ts_node_start_byte(node) >= first) return ts_tree_cursor_goto_first_child(cursor);
+    if (ts_tree_cursor_goto_first_child_for_byte(cursor, first - 1) < 0)
+        return ts_tree_cursor_goto_last_child(cursor);
+    ts_tree_cursor_goto_previous_sibling(cursor);
+    return true;
+}
+
+static void nodes(TSNode root, uint32_t first, uint32_t past) {
     TSTreeCursor cursor = ts_tree_cursor_new(root);
     uint32_t *parents = NULL;
     uint32_t depth = 0, cap = 0, index = 0;
@@ -52,7 +66,7 @@ static void nodes(TSNode root) {
         name(ts_tree_cursor_current_field_name(&cursor));
         if (full) break;
         ++index;
-        if (ts_tree_cursor_goto_first_child(&cursor)) {
+        if (first_child(&cursor, node, first, past)) {
             if (depth == cap) {
                 cap = (cap + 16) * 2;
                 parents = realloc(parents, cap * sizeof(*parents));
@@ -61,7 +75,8 @@ static void nodes(TSNode root) {
             parents[depth++] = index;
             continue;
         }
-        while (!ts_tree_cursor_goto_next_sibling(&cursor)) {
+        while (ts_node_start_byte(ts_tree_cursor_current_node(&cursor)) > past ||
+               !ts_tree_cursor_goto_next_sibling(&cursor)) {
             if (!ts_tree_cursor_goto_parent(&cursor)) goto done;
             --depth;
         }
@@ -227,7 +242,7 @@ int main(int argc, char **argv) {
         }
         if (!tree) status = 1;
         if (!status) {
-            if (!slot) nodes(ts_tree_root_node(tree));
+            if (!slot) nodes(ts_tree_root_node(tree), msg[1], msg[2]);
             else if (!queries[slot]) status = 2;
             else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot == 4);
         }

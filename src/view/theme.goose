@@ -6,6 +6,7 @@ import std;
 import os;
 import stdx.path;
 import view.graphics;
+import loader.toml;
 import view.theme_data;
 
 struct ThemeEntry {
@@ -98,12 +99,6 @@ fn theme_names(out: u8[>..]&) {
     for &item in seen { out.push('\n'); out.append(item); }
 }
 
-fn choose_theme(dark: const u8[:], light: const u8[:], fallback: const u8[:], preference: const u8[:]) -> const u8[:] {
-    if preference == "light" { return light; }
-    if preference == "dark" || fallback.len == 0 { return dark; }
-    fallback
-}
-
 fn theme_bucket(key: const u8[:]) -> i64 {
     var b = 0;
     for c in key { b = (33 * b + c) & 255; }
@@ -163,63 +158,92 @@ fn palette_color(palette: const Theme&, name: const u8[:]) -> i64 {
     INHERIT
 }
 
-// A theme contains TOML strings, arrays, table literals, and one [palette]
-// table. Preserve nested expressions as slices so lists can span lines and
-// '#' can begin an RGB value inside either kind of quoted string.
-fn theme_value(src: const u8[:], pos: i64&) -> const u8[:] {
-    while pos < src.len {
-        let c = src[pos];
-        if c == '#' { while pos < src.len && src[pos] != '\n' { pos += 1; } }
-        else if c == ',' || c == '=' || c <= 32 { pos += 1; }
-        else { break; }
-    }
-    let begin = pos;
-    var depth = 0;
-    var quote: u8 = 0;
-    while pos < src.len {
-        let c = src[pos];
-        if quote != 0 {
-            pos += 1;
-            if c == quote {
-                quote = 0;
-                if depth == 0 { return src[begin + 1..pos - 1]; }
-            } else if c == '\\' && quote == '"' && pos < src.len { pos += 1; }
-        } else if c == '"' || c == '\'' { quote = c; pos += 1; }
-        else if c == '[' || c == '{' { depth += 1; pos += 1; }
-        else if c == ']' || c == '}' {
-            depth -= 1;
-            pos += 1;
-            if depth <= 0 { break; }
-        } else if depth == 0 && (c <= 32 || c == '=' || c == ',' || c == '#') { break; }
-        else if c == '#' { while pos < src.len && src[pos] != '\n' { pos += 1; } }
-        else { pos += 1; }
-    }
-    src[begin..pos]
+// Keep byte ranges into the layer source until all parent palettes have
+// been merged. Quoted scope names, dotted fields and [scope] tables then
+// use the same style decoder as inline TOML tables.
+struct ThemeRule {
+    key: u8[..128] = "",
+    prop: u8[..32] = "",
+    first: i64,
+    past: i64,
+    palette: bool = false,
 }
+let STYLE_PROPERTIES: const u8[:][6] = [
+    "fg","bg","modifiers","underline","underline.style","underline.color"
+];
 
-// A quoted scope may itself have a dotted property, e.g.
-// "diagnostic.error".underline = { style = "curl" }.
-fn theme_pair(src: const u8[:], pos: i64&) -> const u8[:], const u8[:], const u8[:] {
-    let key = theme_value(src, pos);
-    if key == "[palette]" { return key, "", ""; }
-    while pos < src.len && (src[pos] == ' ' || src[pos] == '\t') { pos += 1; }
-    if pos < src.len && src[pos] == '.' {
-        pos += 1;
-        let prop = theme_value(src, pos);
-        return key, prop, theme_value(src, pos);
+fn theme_rules(source: const u8[:], start: i64, rules: ThemeRule[>..]&,
+               parent: u8[..256]&) -> bool {
+    let src = source[start..];
+    var reader = toml::Reader {};
+    var fields = Theme {};
+    var colors = Theme {};
+    var full: u8[>..] = [];
+    var decoded: u8[>..] = [];
+    var at = 0;
+    while toml::next(src,reader) {
+        let line = toml::skip(src,at);
+        at = reader.pos;
+        if reader.header {
+            if reader.list { return false; }
+            continue;
+        }
+        let raw = src[reader.start..reader.end];
+        let string = raw[0] == '"' || raw[0] == 39;
+        if string && toml::string_end(raw,0) != raw.len { return false; }
+        if raw[0] == '{' && raw[raw.len-1] != '}' { return false; }
+        if raw[0] == '[' && raw[raw.len-1] != ']' { return false; }
+        if reader.section.len == 0 && reader.key == "inherits" {
+            if parent.len > 0 || !string || !toml::decode(raw,decoded) || !valid_theme(decoded) { return false; }
+            parent.append(decoded);
+            continue;
+        }
+        full.clear();
+        if reader.section.len > 0 { format(full,reader.section,"."); }
+        full.append(reader.key);
+        if full.len == 0 || rules.len >= 32768 { return false; }
+        var rule = ThemeRule { first: start + reader.start, past: start + reader.end, .. };
+        let eq = toml::key_end(src,line,'=');
+        let quoted = reader.section.len == 0 && (src[line] == '"' || src[line] == 39) &&
+            eq >= 0 && toml::string_end(src,line) == line + trim(src[line..eq]).len;
+        if (!quoted && starts_with(full,"palette.")) || full == "palette" {
+            rule.palette = true;
+            if full.len > 8 {
+                if full.len - 8 > rule.key.cap || scope_exact(colors,full[8..]) >= 0 { return false; }
+                rule.key.append(full[8..]);
+                set_style(colors,rule.key,Style {});
+            } else if !starts_with(raw,"{") { return false; }
+        } else {
+            var end = full.len;
+            var bit = 1;
+            if !quoted {
+                for prop,i in STYLE_PROPERTIES {
+                    let pos = full.len-prop.len-1;
+                    if pos > 0 && full[pos] == '.' && full[pos+1..] == prop {
+                        end = pos;
+                        rule.prop.append(prop);
+                        bit = 2 << i;
+                        break;
+                    }
+                }
+            }
+            if end > rule.key.cap { return false; }
+            rule.key.append(full[..end]);
+            let found = scope_exact(fields,rule.key);
+            let prior = if found < 0 { 0 } else { fields.entries[found].style.add };
+            if (prior & (1 | bit)) != 0 || (prior != 0 && bit == 1) { return false; }
+            set_style(fields,rule.key,Style { add: prior|bit, .. });
+        }
+        rules.push(rule);
     }
-    return key, "", theme_value(src, pos);
-}
-
-fn theme_body(src: const u8[:]) -> const u8[:] {
-    if src.len < 2 { return ""; }
-    src[1..src.len - 1]
+    !reader.error
 }
 
 fn add_modifiers(style: Style&, src: const u8[:]) {
-    var pos = 0;
-    while pos < src.len {
-        let name = theme_value(src, pos);
+    var name: u8[>..] = [];
+    for part in toml::elements(src) {
+        name.clear();
+        if !toml::decode(part,name) { continue; }
         if name == "bold" { style.add |= BOLD; }
         else if name == "dim" { style.add |= DIM; }
         else if name == "italic" { style.add |= ITALIC; }
@@ -240,88 +264,72 @@ fn set_underline_style(style: Style&, value: const u8[:]) {
     if value == "dashed" { style.underline = 5; }
 }
 
-fn parse_underline(style: Style&, palette: const Theme&, src: const u8[:]) {
-    var pos = 0;
-    while pos < src.len {
-        let key = theme_value(src, pos);
-        let value = theme_value(src, pos);
-        if key == "color" { style.underline_color = palette_color(palette, value); }
-        if key == "style" { set_underline_style(style, value); }
+fn set_style_property(s: Style&, palette: const Theme&, k: const u8[:], raw: const u8[:]) {
+    var value: u8[>..] = [];
+    if k == "modifiers" { add_modifiers(s,raw); return; }
+    if k == "underline" {
+        if toml::decode(toml::field(raw,"color"),value) { s.underline_color = palette_color(palette,value); }
+        value.clear();
+        if toml::decode(toml::field(raw,"style"),value) { set_underline_style(s,value); }
+        return;
     }
-}
-
-fn set_style_property(s: Style&, palette: const Theme&, k: const u8[:], v: const u8[:]) {
-    if k == "fg" { s.fg = palette_color(palette, v); }
-    else if k == "bg" { s.bg = palette_color(palette, v); }
-    else if k == "modifiers" { add_modifiers(s, theme_body(v)); }
-    else if k == "underline" { parse_underline(s, palette, theme_body(v)); }
-    else if k == "underline.style" { set_underline_style(s, v); }
-    else if k == "underline.color" { s.underline_color = palette_color(palette, v); }
+    if !toml::decode(raw,value) { return; }
+    if k == "fg" { s.fg = palette_color(palette,value); }
+    else if k == "bg" { s.bg = palette_color(palette,value); }
+    else if k == "underline.style" { set_underline_style(s,value); }
+    else if k == "underline.color" { s.underline_color = palette_color(palette,value); }
 }
 
 fn parse_style(palette: const Theme&, value: const u8[:]) -> Style {
-    if !starts_with(value, "{") { return Style { fg: palette_color(palette, value), .. }; }
     var s = Style {};
-    let body = theme_body(value);
-    var pos = 0;
-    while pos < body.len {
-        let k = theme_value(body, pos);
-        let v = theme_value(body, pos);
-        set_style_property(s, palette, k, v);
+    if !starts_with(value,"{") { set_style_property(s,palette,"fg",value); return s; }
+    var name: u8[..512] = "";
+    for pair in toml::elements(value) {
+        let eq = toml::key_end(pair,0,'=');
+        name.clear();
+        if eq > 0 && toml::dotted(pair[..eq],name) {
+            set_style_property(s,palette,name,trim(pair[eq+1..]));
+        }
     }
     s
 }
 
-fn parent_theme(src: const u8[:]) -> const u8[:] {
-    var pos = 0;
-    while pos < src.len {
-        let key, prop, value = theme_pair(src, pos);
-        if key == "[palette]" { break; }
-        if key == "inherits" && prop.len == 0 { return value; }
+fn define_color(palette: Theme&, key: const u8[:], raw: const u8[:]) {
+    var name: u8[>..] = [];
+    if toml::decode(raw,name) {
+        let color = if starts_with(name,"#") { from_hex(name) } else { palette_color(palette,name) };
+        set_style(palette,key,Style { fg: color, .. });
     }
-    ""
 }
 
-fn collect_palette(palette: Theme&, src: const u8[:]) {
-    var pos = 0;
-    var reading = false;
-    while pos < src.len {
-        let key, _, value = theme_pair(src, pos);
-        if key == "[palette]" { reading = true; continue; }
-        if reading && key.len != 0 {
-            let color = if starts_with(value, "#") { from_hex(value) } else { palette_color(palette, value) };
-            set_style(palette, key, Style { fg: color, .. });
+fn collect_palette(palette: Theme&, source: const u8[:], rules: const ThemeRule[:]) {
+    var name: u8[>..] = [];
+    for &rule in rules {
+        if !rule.palette { continue; }
+        let raw = source[rule.first..rule.past];
+        if rule.key.len != 0 { define_color(palette,rule.key,raw); continue; }
+        for pair in toml::elements(raw) {
+            let eq = toml::key_end(pair,0,'=');
+            name.clear();
+            if eq > 0 && toml::decode(pair[..eq],name) { define_color(palette,name,pair[eq+1..]); }
         }
     }
 }
 
-fn collect_styles(theme: Theme&, palette: const Theme&, src: const u8[:]) {
-    var pos = 0;
+fn collect_styles(theme: Theme&, palette: const Theme&, source: const u8[:],
+                  rules: const ThemeRule[:], rainbow: ThemeRule&) {
     var properties = Theme {};
-    while pos < src.len {
-        let key, prop, value = theme_pair(src, pos);
-        if key == "[palette]" { break; }
-        if key == "inherits" || key.len == 0 { continue; }
-        if prop.len != 0 {
-            let prior = scope_exact(properties,key);
+    for &rule in rules {
+        if rule.palette { continue; }
+        let value = source[rule.first..rule.past];
+        if rule.prop.len != 0 {
+            let prior = scope_exact(properties,rule.key);
             var style = if prior < 0 { Style {} } else { properties.entries[prior].style };
-            set_style_property(style, palette, prop, value);
-            set_style(properties,key,style);
-            set_style(theme, key, style);
-        } else if key == "rainbow" {
-            let body = theme_body(value);
-            var cursor = 0;
-            theme.rainbow_length = 0;
-            var name: u8[>..] = [];
-            while cursor < body.len {
-                let item = theme_value(body, cursor);
-                if item.len == 0 { break; }
-                name.clear();
-                format(name, "rainbow.", theme.rainbow_length);
-                set_style(theme, name, parse_style(palette, item));
-                theme.rainbow_length += 1;
-            }
-        } else { set_style(theme, key, parse_style(palette, value)); }
+            set_style_property(style,palette,rule.prop,value);
+            set_style(properties,rule.key,style);
+            set_style(theme,rule.key,style);
+        } else if rule.key == "rainbow" { rainbow = rule; }
+        else { set_style(theme,rule.key,parse_style(palette,value)); }
     }
 }
 
@@ -331,6 +339,7 @@ fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: b
                  dirs: const ThemeDirectory[:]) -> bool {
     if !valid_theme(name) { return false; }
     var layers: ThemeLayer[>..] = [];
+    var rules: ThemeRule[>..] = [];
     var source: u8[>..] = [];
     var key: u8[..256] = "";
     key.append(name);
@@ -363,9 +372,10 @@ fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: b
                 source.append(THEME_SOURCES[index].toml);
             }
         }
-        layers.push(ThemeLayer { name: key, dir: origin, first: start, past: source.len });
-        let parent = parent_theme(source[start..]);
-        if parent.len > 0 && !valid_theme(parent) { return false; }
+        var parent: u8[..256] = "";
+        let first = rules.len;
+        if source.len > 4194304 || !theme_rules(source,start,rules,parent) { return false; }
+        layers.push(ThemeLayer { name: key, dir: origin, first: first, past: rules.len });
         key.clear();
         key.append(parent);
     }
@@ -377,11 +387,21 @@ fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: b
     var palette = Theme {};
     for i in layers.len {
         let layer .= layers[layers.len-i-1];
-        collect_palette(palette,source[layer.first..layer.past]);
+        collect_palette(palette,source,rules[layer.first..layer.past]);
     }
+    var rainbow = ThemeRule { first: 0, past: 0, .. };
     for i in layers.len {
         let layer .= layers[layers.len-i-1];
-        collect_styles(theme,palette,source[layer.first..layer.past]);
+        collect_styles(theme,palette,source,rules[layer.first..layer.past],rainbow);
+    }
+    if rainbow.past > rainbow.first {
+        var name: u8[>..] = [];
+        for item,i in toml::elements(source[rainbow.first..rainbow.past]) {
+            name.clear();
+            format(name,"rainbow.",i);
+            set_style(theme,name,parse_style(palette,item));
+            theme.rainbow_length += 1;
+        }
     }
     if theme.rainbow_length == 0 {
         let colors: i64[6] = [1,3,2,4,6,5];
@@ -407,4 +427,63 @@ fn load_theme(theme: Theme&, name: const u8[:]) -> bool {
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
     resolve_theme(theme,name,"",false,dirs)
+}
+
+// helix-view/src/theme.rs Config::choose. Keep the configured fallback
+// independent of the current terminal preference for reloads and resumes.
+fn constant_theme(v: Options&) { v.adaptive = AdaptiveTheme {}; }
+
+fn adaptive_member(a: AdaptiveTheme&, field: const u8[:], raw: const u8[:]) -> bool {
+    let source = trim(raw);
+    if source.len == 0 || (source[0] != '"' && source[0] != 39) { return false; }
+    var name: u8[>..] = [];
+    if !toml::decode(source,name) || !valid_theme(name) { return false; }
+    if field == "dark" { a.dark.clear(); a.dark.append(name); }
+    else if field == "light" { a.light.clear(); a.light.append(name); }
+    else if field == "fallback" { a.fallback.clear(); a.fallback.append(name); }
+    else { return false; }
+    true
+}
+
+fn valid_adaptive(v: const Options&) -> bool {
+    let a .= v.adaptive;
+    (a.light.len != 0 && a.dark.len != 0) ||
+        (a.light.len == 0 && a.dark.len == 0 && a.fallback.len == 0)
+}
+
+fn theme_option(v: Options&, field: const u8[:], raw: const u8[:], out: u8[>..]&) -> bool {
+    let source = trim(raw);
+    var a = AdaptiveTheme {};
+    if field.len != 0 {
+        a = v.adaptive;
+        if !adaptive_member(a,field,source) { return false; }
+    } else if starts_with(source,"{") && ends_with(source,"}") {
+        var key: u8[>..] = [];
+        for part in toml::elements(source) {
+            key.clear();
+            let eq = toml::key_end(part,0,'=');
+            if eq < 0 || !toml::decode(part[..eq],key) || !adaptive_member(a,key,part[eq+1..]) {
+                return false;
+            }
+        }
+        if a.light.len == 0 || a.dark.len == 0 { return false; }
+    } else {
+        if !adaptive_member(a,"dark",source) { return false; }
+        constant_theme(v);
+        out.clear(); out.append(a.dark);
+        return true;
+    }
+    v.adaptive = a;
+    out.clear();
+    if a.fallback.len != 0 { out.append(a.fallback); }
+    else { out.append(a.dark); }
+    true
+}
+
+fn is_16_color(theme: const Theme&) -> bool {
+    for &entry in theme.entries {
+        if (entry.style.fg >= 0 && entry.style.fg < INDEXED) ||
+            (entry.style.bg >= 0 && entry.style.bg < INDEXED) { return false; }
+    }
+    true
 }

@@ -25,6 +25,8 @@ struct Revision {
     before: State = State {},
     after: State = State {},
     last_pos: i64 = 0,
+    delta: i64 = 0,
+    can_cancel: bool = true,
 }
 
 struct Branch {
@@ -103,6 +105,8 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     h.steps.push(Step { first:first, end:h.patches.len });
     h.revisions[branch.current].last_pos = edit_pos;
     h.revisions[branch.current].end = h.steps.len;
+    h.revisions[branch.current].delta += offset;
+    if h.revisions[branch.current].delta < 0 { h.revisions[branch.current].can_cancel = false; }
 }
 
 fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
@@ -137,9 +141,7 @@ fn compose_revision(h: History&, id: i64) {
     replace_steps(h,id,a);
 }
 
-fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64) {
-    if !branch.pending { return; }
-    compose_revision(h,branch.current);
+fn drop_cancelled(h: History&, branch: Branch&) -> bool {
     let r = h.revisions[branch.current];
     if r.end == r.first+1 && h.steps[r.first].first == h.steps[r.first].end &&
        branch.current == h.revisions.len-1 && r.end == h.steps.len {
@@ -152,8 +154,26 @@ fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64
         branch.current = r.parent;
         branch.latest = r.prev;
         branch.pending = false;
-        return;
+        return true;
     }
+    false
+}
+
+// Document::apply_inner snapshots the selection whenever the previously
+// composed change is empty. Detect a cancellation before the next key,
+// even if Insert mode continues. An original deletion can never cancel.
+fn finish_cancelled(h: History&, branch: Branch&) {
+    if !branch.pending { return; }
+    let id = branch.current;
+    if h.revisions[id].delta != 0 || !h.revisions[id].can_cancel { return; }
+    compose_revision(h,id);
+    if !drop_cancelled(h,branch) { h.revisions[id].can_cancel = false; }
+}
+
+fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64) {
+    if !branch.pending { return; }
+    compose_revision(h,branch.current);
+    if drop_cancelled(h,branch) { return; }
     let s = snapshot(h,ranges,primary);
     h.revisions[branch.current].after = s;
     h.revisions[branch.current].timestamp = clock_ns();
@@ -181,6 +201,7 @@ fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
         F(text,t,false);
     }
     restore(h,if reverse { revision.before } else { revision.after },ranges,primary);
+    ensure_invariants(text,ranges,primary);
 }
 
 fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64 {

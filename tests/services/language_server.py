@@ -45,6 +45,11 @@ def server():
         "inlayHintProvider": True,
         "executeCommandProvider": {"commands": ["fixture.apply"]},
     }
+    operations = dict(filters=[dict(scheme="file", pattern=dict(glob="**/*.rs", matches="file"))])
+    caps["workspace"] = dict(fileOperations=dict(
+        didCreate=operations, didDelete=operations, didRename=operations))
+    renamed = (root / "renamed test.rs").as_uri()
+    watched = [(source, 1), (source, 3), (renamed, 1), (renamed, 3), (source, 2)]
     version = -1
     hover_count = 0
     pending = None
@@ -119,8 +124,18 @@ def server():
         elif method == "textDocument/declaration":
             reply = [{"targetUri": other, "targetRange": span(), "targetSelectionRange": span()}]
         elif method == "textDocument/references":
-            assert p["context"]["includeDeclaration"]
-            reply = [{"uri": source, "range": span()}, {"uri": source, "range": span(1, 0, 2)}]
+            reply = [{"uri": source, "range": span(1, 0, 2)}]
+            if p["context"]["includeDeclaration"]:
+                reply.insert(0, {"uri": source, "range": span()})
+        elif method == "workspace/didCreateFiles":
+            assert p == dict(files=[dict(uri=source)])
+            continue
+        elif method == "workspace/didRenameFiles":
+            assert p == dict(files=[dict(oldUri=source, newUri=(root / "renamed test.rs").as_uri())])
+            continue
+        elif method == "workspace/didDeleteFiles":
+            assert p == dict(files=[dict(uri=(root / "renamed test.rs").as_uri())])
+            continue
         elif method == "textDocument/prepareRename":
             assert p["position"] == span()["start"]
             reply = {"range": span(), "placeholder": "original"}
@@ -178,10 +193,11 @@ def server():
             send(method="window/showMessage", params={"type": 3, "message": "Saved"})
             continue
         elif method == "workspace/didChangeWatchedFiles":
-            assert p["changes"] == [{"uri": source, "type": 2}]
+            path, kind = watched.pop(0)
+            assert p["changes"] == [{"uri": path, "type": kind}]
             continue
         elif method == "textDocument/didClose":
-            assert p["textDocument"]["uri"] == source
+            assert p["textDocument"]["uri"] == source and not watched
             continue
         elif method == "shutdown":
             pass

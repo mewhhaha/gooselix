@@ -58,7 +58,14 @@ fn language_option(user: const u8[:], lang: const u8[:], key: const u8[:]) -> co
             raw = user[..0];
             continue;
         }
-        if reader.header || reader.section != "language" { continue; }
+        if reader.header { continue; }
+        if starts_with(reader.section, "language.") {
+            let group = reader.section[9..];
+            if key.len > group.len && starts_with(key, group) && key[group.len] == '.' &&
+               key[group.len + 1..] == reader.key { raw = user[reader.start..reader.end]; }
+            continue;
+        }
+        if reader.section != "language" { continue; }
         if reader.key == "name" {
             name.clear();
             let _ = toml::decode(user[reader.start..reader.end], name);

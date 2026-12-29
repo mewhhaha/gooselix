@@ -42,8 +42,9 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
         var width = text_width(item);
         if width > a.width {
             while p < item.len && width > a.width-1 {
-                width -= hx::grapheme_width(item,p,0,4);
-                p = hx::next_grapheme(item,p);
+                let after = hx::next_grapheme(item,p,true);
+                width -= hx::grapheme_width(item,p,0,4,after);
+                p = after;
             }
             put(f,x,a.y,"…",1,style);
             x += 1;
@@ -57,8 +58,8 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             p += 1;
             continue;
         }
-        let end = hx::next_grapheme(item,p);
-        let width = hx::grapheme_width(item,p,x-start,4);
+        let end = hx::next_grapheme(item,p,true);
+        let width = hx::grapheme_width(item,p,x-start,4,end);
         if x + width > right(a) { break; }
         while q < positions.len && positions[q] < p { q += 1; }
         let emphasis = q < positions.len && positions[q] == p;

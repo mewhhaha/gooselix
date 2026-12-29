@@ -17,7 +17,7 @@ import view.editor;
 
 fn finish_action(e: Editor&) {
     if e.pending.len > 0 || e.prompt_kind.len > 0 { return; }
-    if e.mode != Mode.Insert { checkpoint(e); }
+    if e.mode != Mode.Insert && finishing_repeat(e) { checkpoint(e); }
     e.count = 0;
     e.register = -1;
 }

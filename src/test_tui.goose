@@ -9,6 +9,8 @@ import term.ui.formatter;
 import term.ui.statusline;
 import term.ui.prompt;
 import tui.terminal;
+import tui.backend.protocol;
+import tui.backend.termina;
 import tui.text;
 import view.theme;
 import view.input;
@@ -44,6 +46,7 @@ fn main() {
     test_input();
     test_themes();
     test_terminal();
+    test_protocol();
     test_chrome();
     test_status_config();
     test_formatter();
@@ -791,4 +794,93 @@ fn dump_themes() {
                   style.underline_color,"|",style.underline,"|",style.add);
         }
     }
+}
+
+fn test_protocol() {
+    var v = tui::Options {};
+    var out: u8[>..] = [];
+    var theme: u8[>..] = [];
+    var f = tui::Frame {};
+    assert(tui::theme_option(v,"","'default'",theme) && theme == "default");
+    assert(tui::theme_option(v,"light","'base16_default'",theme));
+    assert(!tui::valid_adaptive(v));
+    assert(tui::theme_option(v,"dark","'default'",theme));
+    assert(tui::valid_adaptive(v) && theme == "default");
+    assert(tui::theme_option(v,"fallback","'ayu_dark'",theme) && theme == "ayu_dark");
+    assert(!tui::theme_option(v,"","{dark='default'}",theme));
+    assert(!tui::theme_option(v,"light","'../unsafe'",theme));
+    assert(!tui::theme_option(v,"","{dark='a',light='b',extra='c'}",theme));
+    assert(tui::theme_option(v,"","{dark='default',light='base16_default',fallback='ayu_dark'}",theme));
+    assert(theme == "ayu_dark");
+    tui::enter(out,false);
+    assert(find(out,"\x1b[?996n") >= 0 && find(out,"\x1b[?u") >= 0);
+    assert(find(out,"\x1bP$qm\x1b\\") >= 0 && find(out,"\x1b[>5u") < 0);
+    // Control the detected values to make the same assertions in CI,
+    // a bare PTY, and a local terminal with COLORTERM=truecolor.
+    tui::protocol.rgb = false;
+    tui::protocol.underlines = false;
+    tui::protocol.dynamic_background = true;
+    tui::terminal_options(v);
+    tui::begin_frame(f,8,2,theme);
+    assert(f.theme.name == "base16_default" && tui::is_16_color(f.theme));
+    assert(tui::active_theme(theme) == "base16_default" && tui::requested_theme(theme) == theme);
+    assert(tui::nearest_index(0) == 16 && tui::nearest_index(0xffffff) == 231);
+    assert(tui::nearest_index(0x808080) == 244 && tui::nearest_index(0xff0000) == 196);
+    let style = tui::Style { fg: tui::INDEXED+9, bg: 0xff0000,
+                             underline_color: 0x123456, underline: 3, .. };
+    out.clear();
+    tui::ansi_style(out,style);
+    assert(out == "\x1b[0;4;91;48;5;196m");
+    assert(tui::display_option(v,"true-color","set","true",out));
+    assert(tui::display_option(v,"undercurl","toggle","",out));
+    assert(!tui::display_option(v,"kitty-keyboard-protocol","set","unknown",out));
+    tui::terminal_options(v);
+    assert(tui::true_color() && tui::extended_underlines());
+    tui::begin_frame(f,8,2,theme);
+    assert(f.theme.name == theme && !tui::is_16_color(f.theme));
+    out.clear();
+    tui::ansi_style(out,style);
+    assert(out == "\x1b[0;4:3;91;48;2;255;0;0;58:2::18:52:86m");
+    let plain = tui::Options {};
+    tui::terminal_options(plain);
+    assert(!tui::true_color() && !tui::extended_underlines());
+    check_key("\x1b]","A-]");
+    check_key("\x1bP","A-P");
+    check_key("\x1b_","A-_");
+    check_key("\x1b]11;rgb:0/abcd/0\na\x07","");
+    assert(tui::protocol.original_background.len == 0);
+    for report in ["\x1b]11;rgb:0/f06B/AAAA\x1b\\","\x1bP1$r0;48:2::59:34:76;58;2;59;34;76m\x1b\\",
+                   "\x1b_Gi=1234;OK\x1b\\","\x1b[?997;2n","\x1b[?0u"] {
+        var key: u8[>..] = [];
+        for i in report.len { assert(tui::decode(report[..i],false,key) == 0); }
+        check_key(report,"");
+    }
+    assert(tui::true_color() && tui::extended_underlines());
+    assert(tui::protocol.original_background == "rgb:0/f06B/AAAA");
+    tui::terminal_options(v);
+    tui::begin_frame(f,8,2,theme);
+    assert(f.theme.name == "base16_default");
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out,"\x1b[>5u\x1b[?u") >= 0 && find(out,"\x1b[?2031h") >= 0);
+    check_key("\x1b[?1u","");
+    check_key("\x1b[?997;1n","");
+    tui::begin_frame(f,8,2,theme);
+    assert(f.theme.name == "default");
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out,"\x1b[<u") >= 0 && find(out,"\x1b]11;#") >= 0);
+    assert(tui::display_option(v,"kitty-keyboard-protocol","set","enabled",out));
+    tui::terminal_options(v);
+    out.clear();
+    tui::update_protocol(out,f.base.bg);
+    assert(out == "\x1b[>5u");
+    tui::constant_theme(v);
+    tui::terminal_options(v);
+    assert(tui::requested_theme(theme) == theme);
+    out.clear();
+    tui::leave(out);
+    assert(find(out,"\x1b[?2031l") >= 0 && find(out,"\x1b[<u") >= 0);
+    assert(find(out,"\x1b]11;rgb:0/f06B/AAAA\x1b\\") >= 0);
+    assert(!tui::protocol.active && tui::active_theme(theme) == theme);
 }

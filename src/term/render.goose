@@ -19,6 +19,7 @@ import view.register;
 import view.theme;
 import view.tree;
 import tui.buffer;
+import tui.backend.protocol;
 import tui.text;
 import tui.terminal;
 import term.picker;
@@ -35,16 +36,12 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let id = node.doc;
     let doc = e.docs[id];
     let focused = view == e.tree.focus;
-    var opts = e.config.view;
-    opts.tab_width = doc.tab_width;
-    opts.text_width = if doc.text_width > 0 { doc.text_width } else { e.config.text_width };
-    opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
+    var opts = display_options(e.config,doc);
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
     opts.tabs = doc.indent == 0;
     opts.crlf = doc.crlf;
     opts.follow_cursor = focused && e.follow;
-    opts.revision = doc.revision;
     opts.cursor_identity = (view << 32) | id;
     opts.cursor_identity = opts.cursor_identity ^ (node.vp.top << 16) ^ node.vp.left ^ (node.vp.wrap_offset << 48);
     if e.mode == Mode.Insert { opts.cursor_identity = opts.cursor_identity ^ (1 << 60); }
@@ -54,7 +51,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     }
     if id == e.doc && svc::head().len <= opts.branch.cap { opts.branch.append(svc::head()); }
     opts.register = if e.register >= 0 { e.register } else { 0 };
-    if doc.language >= 0 { opts.language.append(syntax::language_name(doc.language)); }
+    if doc.language >= 0 {
+        let name = syntax::language_name(doc.language);
+        if name.len <= opts.language.cap { opts.language.append(name); }
+    }
     let file = path::relative(doc.path,e.cwd);
     let modified = hx::modified(doc.branch);
     svc::decorate(f,doc.path);
@@ -128,11 +128,9 @@ fn render_info(e: const Editor&, f: tui::Frame&) {
 }
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
+    tui::terminal_options(e.config.view);
     if e.redraw {
         tui::invalidate(f);
-        if e.config.theme_source.len > 0 {
-            let _ = tui::load_theme_source(f.theme,e.config.theme,e.config.theme_source);
-        }
         e.redraw = false;
     }
     tui::begin_frame(f,cols,rows,e.config.theme);

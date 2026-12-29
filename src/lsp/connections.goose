@@ -41,6 +41,11 @@ var connections = [
 var next_server = 1;
 var lsp_enabled = true;
 var inlay_hints = false;
+var inlay_limit: i64 = 0;
+var include_declarations = true;
+var auto_highlight = false;
+var show_messages = true;
+var show_progress = false;
 var diagnostics = diagnostic::Diagnostics {};
 var progress: rpc::Progress[>..] = [];
 
@@ -69,7 +74,12 @@ fn current_document(c: Connection) -> lsp::Document {
 }
 
 fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:]) -> bool {
-    if !lsp::start(c.client, c.wire, plan, dir) { return false; }
+    if !lsp::start(c.client, c.wire, plan, dir) {
+        rpc::disconnect(c.wire);
+        lsp::reset(c.client);
+        c.client.id = 0;
+        return false;
+    }
     c.client.id = next_server;
     next_server++;
     true
@@ -95,7 +105,7 @@ fn unknown_servers(arg: const u8[:], restart: bool) -> bool {
     var count = 0;
     for name in split(arg, ' ') {
         if name.len == 0 { continue; }
-        var found = false;
+        var found = restart && foreground >= 0 && blocked(documents[foreground], name);
         for c in connections {
             if c.client.focused && c.wire.handle > 0 && c.client.name == name { found = true; break; }
         }
@@ -114,6 +124,27 @@ fn unknown_servers(arg: const u8[:], restart: bool) -> bool {
     true
 }
 
+fn clear_server_state(provider: i64) {
+    var count = 0;
+    for entry in diagnostics.entries {
+        if entry.server == provider { continue; }
+        diagnostics.entries[count] = entry;
+        count++;
+    }
+    diagnostics.entries.pop_n(diagnostics.entries.len - count);
+    if count == 0 { diagnostics.data.clear(); }
+    var prefix: u8[>..] = [];
+    format(prefix, provider, ":");
+    count = 0;
+    for task in progress {
+        if starts_with(task.token, prefix) { continue; }
+        progress[count] = task;
+        count++;
+    }
+    progress.pop_n(progress.len - count);
+    event::request_redraw(redraw);
+}
+
 fn close_connection(c: Connection) {
     if c.client.initialized && !c.wire.failed && !c.wire.eof {
         for doc, i in documents {
@@ -122,8 +153,12 @@ fn close_connection(c: Connection) {
             }
         }
     }
-    forget_provider(c.client.id);
+    if c.client.id > 0 {
+        forget_provider(c.client.id);
+        clear_server_state(c.client.id);
+    }
     lsp::shutdown(c.client, c.wire);
+    c.client.id = 0;
     c.files.watchers.clear();
     c.files.bytes.clear();
 }
@@ -197,11 +232,11 @@ fn matches_plan(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:])
     c.wire.handle > 0 && c.client.name == plan.name && c.client.cwd == dir &&
     c.client.program == plan.program && c.client.arguments == plan.arguments &&
     c.client.environment == plan.environment && c.client.settings == plan.settings &&
-    c.client.only == plan.only && c.client.excluded == plan.excluded
+    c.client.only == plan.only && c.client.excluded == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
 }
 
-fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool) {
-    if plan.program.len == 0 { return; }
+fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool, rank: i64 = 0) {
+    if plan.program.len == 0 || blocked(documents[index], plan.name) { return; }
     var slot = -1;
     var free = -1;
     var oldest = -1;
@@ -218,6 +253,8 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
             // Reserve focused providers. Opening a hidden buffer must never
             // evict a running language server needed by the active document.
             if index != foreground || oldest < 0 { return; }
+            var executable: u8[>..] = [];
+            if plan.environment.len == 0 && !proc::which(plan.program, executable) { return; }
             slot = oldest;
             close_connection(connections[slot]);
         }
@@ -231,6 +268,7 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     if index == foreground {
         activity_clock++;
         c.client.last_used = activity_clock;
+        c.client.priority = rank;
         c.client.focused = true;
         if c.client.initialized && c.client.uri.len == 0 {
             if linked {
@@ -272,13 +310,27 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
     }
     var names: u8[>..] = [];
     lsp::server_names(user, lang, names);
+    var rank = 0;
     for name in split(names, '\x00') {
+        rank++;
         if name.len == 0 || !matches_server(only, name) { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
-        bind_provider(index, plan, dir, spawn);
+        bind_provider(index, plan, dir, spawn, rank);
     }
+    // A provider reused from another language can occupy an earlier slot.
+    // Always dispatch according to the active language's configured order.
+    if index == foreground { prioritize_providers(); }
+}
+
+fn prioritize_providers() {
+    fn weight(c: Connection) -> i64 {
+        if c.wire.handle <= 0 { return 1000001; }
+        if !c.client.focused { return 1000000; }
+        c.client.priority
+    }
+    sort(connections[..]) { a, b => weight(a) < weight(b) };
 }
 
 fn start_servers(only: const u8[:] = "") {
@@ -286,6 +338,11 @@ fn start_servers(only: const u8[:] = "") {
     var user: u8[>..] = [];
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     bind_document(foreground, user, only, true);
+    bind_hidden(only);
+}
+
+fn bind_hidden(only: const u8[:]) {
+    var user: u8[>..] = [];
     // Re-associate already open buffers after restarting a server. Limit this
     // pass to existing connections so hidden files never displace active ones.
     for doc, i in documents {
@@ -301,6 +358,10 @@ fn cancel_stale(c: Connection) {
     while i < c.wire.pending.len {
         let pending = c.wire.pending[i];
         if pending.version >= 0 && pending.version != buffer.version {
+            if pending.id == c.client.resolving {
+                c.client.resolving = 0;
+                c.client.fallback_item.clear();
+            }
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }
@@ -312,4 +373,40 @@ fn file_event(file: const u8[:], kind: i64) {
     for c in connections {
         if c.client.initialized { lsp::file_event(c.wire, c.files, path, kind); }
     }
+}
+
+fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
+    var old: u8[>..] = [];
+    var file: u8[>..] = [];
+    old.append(origin);
+    file.append(target);
+    for c in connections {
+        if !c.client.initialized { continue; }
+        lsp::file_operation(c.wire, c.client.capabilities, "didRename", lsp_notification::DidRenameFiles,
+                            file, old, directory);
+    }
+    file_event(old, 3);
+    file_event(file, 1);
+}
+
+fn did_create(path: const u8[:], directory: bool = false) {
+    var file: u8[>..] = [];
+    file.append(path);
+    for c in connections {
+        if !c.client.initialized { continue; }
+        lsp::file_operation(c.wire, c.client.capabilities, "didCreate", lsp_notification::DidCreateFiles,
+                            file, "", directory);
+    }
+    file_event(file, 1);
+}
+
+fn did_delete(path: const u8[:], directory: bool = false) {
+    var file: u8[>..] = [];
+    file.append(path);
+    for c in connections {
+        if !c.client.initialized { continue; }
+        lsp::file_operation(c.wire, c.client.capabilities, "didDelete", lsp_notification::DidDeleteFiles,
+                            file, "", directory);
+    }
+    file_event(file, 3);
 }

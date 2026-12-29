@@ -5,6 +5,7 @@ namespace tui;
 import std;
 import core.chars;
 import view.graphics;
+import tui.backend.protocol;
 import term.ui.cursor_graphics;
 import view.theme;
 import tui.queries;
@@ -123,6 +124,8 @@ root struct Frame {
     list_offset: i64 = 0,
     list_count: i64 = 0,
     theme: Theme = Theme {},
+    requested: u8[..256] = "",
+    protocol_epoch: i64 = -1,
     base: Style = Style {},
     queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
@@ -211,8 +214,19 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
     if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
-    if f.theme.name != theme_name { clear_cache(f.native_cache); }
-    if !load_theme(f.theme, theme_name) { let _ = load_theme(f.theme, "default"); }
+    let name = requested_theme(theme_name);
+    if f.theme.name.len == 0 || f.requested != name || f.protocol_epoch != protocol.epoch {
+        f.requested.clear();
+        if name.len <= f.requested.cap { f.requested.append(name); }
+        f.force_clear = true;
+        f.protocol_epoch = protocol.epoch;
+        clear_cache(f.native_cache);
+        if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
+            let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });
+        }
+        protocol.theme.clear();
+        protocol.theme.append(f.theme.name);
+    }
     f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
         get_style(f.theme, "ui.text"));
     f.cursor = Cursor {};

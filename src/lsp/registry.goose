@@ -215,7 +215,7 @@ fn server(name: const u8[:]) -> Server {
 struct Language {
     id: const u8[:],
     servers: const u8[:] = "", roots: const u8[:] = "",
-    tab_width: i64 = 4, spaces: bool = true,
+    tab_width: i64 = 4, spaces: bool = true, word_trigger: i64 = 0,
 }
 
 fn language(name: const u8[:]) -> Language {
@@ -307,7 +307,7 @@ fn language(name: const u8[:]) -> Language {
     if name == "llvm-mir" { return Language { id: name, tab_width: 2, .. }; }
     if name == "llvm-mir-yaml" { return Language { id: name, tab_width: 2, .. }; }
     if name == "tablegen" { return Language { id: name, tab_width: 2, .. }; }
-    if name == "markdown" { return Language { id: name, servers: "marksman\x00markdown-oxide\x00rumdl", roots: ".marksman.toml", tab_width: 2, .. }; }
+    if name == "markdown" { return Language { id: name, servers: "marksman\x00markdown-oxide\x00rumdl", roots: ".marksman.toml", word_trigger: 4, tab_width: 2, .. }; }
     if name == "markdown-rustdoc" { return Language { id: name, tab_width: 2, .. }; }
     if name == "djot" { return Language { id: name, tab_width: 2, .. }; }
     if name == "dart" { return Language { id: name, servers: "dart", roots: "pubspec.yaml", tab_width: 2, .. }; }
@@ -489,7 +489,7 @@ fn language(name: const u8[:]) -> Language {
     if name == "cython" { return Language { id: name, roots: "pyproject.toml\x00setup.py\x00poetry.lock", .. }; }
     if name == "docker-bake" { return Language { id: "dockerbake", servers: "docker-language-server", tab_width: 2, .. }; }
     if name == "gitlab-ci" { return Language { id: name, servers: "yaml-language-server\x00gitlab-ci-ls", tab_width: 2, .. }; }
-    if name == "wikitext" { return Language { id: name, servers: "wikitext-lsp", tab_width: 2, .. }; }
+    if name == "wikitext" { return Language { id: name, servers: "wikitext-lsp", word_trigger: 4, tab_width: 2, .. }; }
     if name == "slisp" { return Language { id: name, tab_width: 2, .. }; }
     if name == "nearley" { return Language { id: name, tab_width: 2, .. }; }
     if name == "kcl" { return Language { id: name, servers: "kcl-lsp", tab_width: 2, .. }; }

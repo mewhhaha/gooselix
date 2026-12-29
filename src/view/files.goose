@@ -188,7 +188,9 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true)
     }
     var err: u8[>..] = [];
     let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
+    let created = e.service_active && !path::metadata(name).exists;
     if !disk::save(name,data,expected,force,e.config.atomic_save,err) { fail(e,err); return false; }
+    if created { queue_file_event(e,"",name); }
     if doc.path != name { unregister_file(e,e.doc); }
     let saved .= e.docs[e.doc];
     saved.last_disk = path::metadata(name);
@@ -249,7 +251,7 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if !force && path::metadata(target,false).exists { fail(e,"Destination exists, use :move! to overwrite"); return false; }
     if force { let _ = path::mkdir_all(path::parent(target)); }
     if !rename_file(doc.path,target) { fail(e,"Could not move file"); return false; }
-    unregister_file(e,e.doc);
+    unregister_file(e,e.doc,target);
     let updated .= e.docs[e.doc];
     updated.path.clear();
     updated.path.append(target);

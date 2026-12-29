@@ -20,6 +20,7 @@ fn decorate(frame: tui::Frame&, file: const u8[:]) {
     }
     if current >= 0 && !has_breakpoint { tui::breakpoint(frame, current, true, true); }
     if file != buffer.path { return; }
+    for r in document_highlights { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     if snippet::running(active) {
         for stop in active.stops {
             if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }

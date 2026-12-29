@@ -140,6 +140,22 @@ def generate(count, seed):
         yield dict(**rng.choice(states), keys="".join(actions))
 
 
+def insert_sequences(count, seed):
+    states = list(initial_states())
+    rng = random.Random(seed)
+    entering = ["i", "I", "a", "A", "c", "o", "O", "2i", "2o", "3c"]
+    typing = """
+        a X @ $ , ' " ( ) [ ] { } * u é 中 <space> <C-s> <C-w> <A-backspace>
+        <A-d> <A-del> <C-u> <C-k> <C-h> <backspace> <S-backspace> <C-d> <del>
+        <C-j> <ret> <tab> <S-tab> <up> <down> <left> <right> <home> <end>
+    """.split()
+    for _ in range(count):
+        keys = rng.choice(entering)
+        keys += "".join(rng.choices(typing, k=rng.randint(1, 9)))
+        keys += "<esc>" + rng.choice(["", "", "", "", ".", "2.", "u", "uU", "uu", "uuU"])
+        yield dict(**rng.choice(states), keys=keys)
+
+
 def build(source, work):
     tree = work / "helix"
     shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
@@ -178,9 +194,14 @@ def reference(oracle, cases, work):
                    GOOSELIX_OUTPUT=str(path / "out"), HELIX_LOG_LEVEL="off")
         try:
             subprocess.run([oracle, "--nocapture"], env=env, cwd=path, check=True,
-                           timeout=30, stdout=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
+                           timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
             if len(cases) < 2:
+                # A reproducible Rust panic cannot supply expected state.
+                # Preserve the input and the actual failure in the report.
+                if (isinstance(error, subprocess.CalledProcessError) and
+                        error.returncode == 101 and b"panicked at" in error.stderr):
+                    return [{"panic": error.stderr.decode(errors="replace").strip()}]
                 raise
             mid = len(cases) // 2
             return reference(oracle, cases[:mid], work) + reference(oracle, cases[mid:], work)
@@ -191,6 +212,7 @@ def reference(oracle, cases, work):
 
 def compare(args, work, oracle):
     cases = list(generate(args.random, args.seed))
+    cases.extend(insert_sequences(args.insert, args.insert_seed))
     binary = ROOT / "build/test_cases"
     proc = subprocess.run([binary, "--allow-files", "/", "--allow-env", "*", "--"],
                           cwd=work, input=wire(cases), stdout=subprocess.PIPE,
@@ -207,7 +229,15 @@ def compare(args, work, oracle):
 
     errors = 0
     variants = 0
+    panics = 0
     for case, got, ref in zip(cases, actual, expected, strict=True):
+        size = len(got["text"].encode())
+        assert 0 <= got["index"] < len(got["selections"]), (case, got)
+        assert all(0 <= n <= size for pair in got["selections"] for n in pair), (case, got)
+        if "panic" in ref:
+            print("RUST PANIC", case, ref["panic"])
+            panics += 1
+            continue
         if project(got) == project(ref):
             continue
         # The fork constructs '*' patterns by iterating a Rust HashSet.
@@ -215,13 +245,14 @@ def compare(args, work, oracle):
         # any such case separately and require actual evidence for that state.
         if "*" in case["keys"] and len(case["ranges"]) > 1:
             repeats = reference(oracle, [case] * 24, work)
-            if any(project(got) == project(item) for item in repeats):
+            if any("panic" not in item and project(got) == project(item) for item in repeats):
                 print("VARIABLE Rust result", case)
                 variants += 1
                 continue
         errors += 1
         print("FAIL", case, "\n  Helix", project(ref), "\n  Goose", project(got))
-    print(f"{len(cases)} cases, {errors} failures, {variants} variable Rust results")
+    print(f"{len(cases)-panics} comparisons, {errors} failures, "
+          f"{variants} variable Rust results, {panics} Rust panics")
     return int(errors > 0)
 
 
@@ -230,6 +261,8 @@ def main():
     parser.add_argument("source", type=Path, help="Checkout of mewhhaha/helix")
     parser.add_argument("--random", type=int, default=4500, help="Extra mixed command sequences")
     parser.add_argument("--seed", type=int, default=1337)
+    parser.add_argument("--insert", type=int, default=0, help="Extra insert/repeat/undo sequences")
+    parser.add_argument("--insert-seed", type=int, default=2212)
     parser.add_argument("-j", "--jobs", type=int, default=2)
     args = parser.parse_args()
     subprocess.run(["make", "build/test_cases"], cwd=ROOT, check=True)

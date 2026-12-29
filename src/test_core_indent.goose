@@ -21,13 +21,55 @@ fn check_indent(text: const u8[:], marker: const u8[:], style: i64,
     assert(out == expected);
 }
 
+fn check_split(text: const u8[:], marker: const u8[:], revision: i64,
+               tree_sitter: const u8[:], hybrid: const u8[:]) {
+    let start = find(text,marker);
+    assert(start >= 0);
+    let pos = start + marker.len;
+    var out: u8[>..] = [];
+    hx::indent_for_newline(text,pos,4,4,true,out,"tree-sitter",revision);
+    assert(out == tree_sitter);
+    out.clear();
+    hx::indent_for_newline(text,pos,4,4,true,out,"hybrid",revision);
+    assert(out == hybrid);
+}
+
+// Evaluate every requested byte position using both syntax heuristics.
+// tests/core_newlines.py compares the exact leading whitespace with Helix.
+fn compare_newlines() {
+    var input: u8[>..] = [];
+    var out: u8[>..] = [];
+    read_stdin(input);
+    var revision = 0;
+    for line in split(input,'\0') {
+        if line.len == 0 { continue; }
+        let lang,rest,_ = split_once(line,'\t');
+        let w,tail,_ = split_once(rest,'\t');
+        let points,text,_ = split_once(tail,'\t');
+        let width,ok = parse_int(w);
+        assert(ok);
+        ts::activate(lang);
+        revision += 1;
+        var tree = hx::IndentTree { revision: revision, .. };
+        for at in split(points,',') {
+            let pos,good = parse_int(at);
+            assert(good);
+            for h in ["tree-sitter","hybrid"] {
+                hx::indent_newline_in(tree,text,pos,width,4,true,out,h);
+                out.push(0);
+            }
+        }
+    }
+    write_stdout(out);
+}
+
 // Compare non-blank lines with the pinned Rust source corpus used by
 // helix-core/tests/indent.rs. The query result for existing lines is shared.
 fn compare_file(path: const u8[:]) {
     var text: u8[>..] = [];
     assert(read_file(path,text));
     var tree = hx::IndentTree {};
-    assert(hx::load_indent_tree(tree,text,0));
+    assert(hx::load_indent_tree(tree,text,0,true));
     assert(hx::query_indents(tree,text,0,text.len,-1));
     var line = 0;
     var row = 1;
@@ -55,7 +97,8 @@ fn main() {
     ts::activate("rust");
     let av = args();
     if av.len > 1 {
-        for file in av[1..] { compare_file(file); }
+        if av[1] == "--newlines" { compare_newlines(); }
+        else { for file in av[1..] { compare_file(file); } }
         ts::shutdown();
         return;
     }
@@ -83,6 +126,21 @@ fn main() {
     check_indent(code,"if f() {",4,"        ",true);
     check_indent("fn a() {}","fn a() {",4,"",true);
     check_indent("fn a() {\n\tstruct X;\n}","struct",0,"\t");
+    // Rust macro overlap in helix-term/src/application.rs. The later
+    // JSON capture overrides the enclosing token-tree injection. Deliberate
+    // local misalignment distinguishes query-based and hybrid baselines.
+    if ts::available("json") {
+        let response = "fn main() {\n  Ok(json!(lsp::ApplyWorkspaceEditResponse {\n     applied: res.is_ok(),\n     failed_change: res\n         .err(),\n    }))\n}\n";
+        check_split(response,"Response {",1001,"    ","  ");
+        check_split(response,"is_ok(),",1001,"    ","     ");
+        check_split(response,".err(),",1001,"    ","         ");
+        check_split(response,"}))",1001,"    ","        ");
+    }
+    // The string in commands/dap.rs is owned by rust-format-args,
+    // which has no indentation query. Use the root Rust tree, even if its
+    // format-args-macro parent has a query and no string parser is present.
+    let adapter = "fn main() {\n    let config = doc\n        .language_config()\n        .ok_or_else(|| anyhow!(\"No debug adapter available for language\"))?;\n}\n";
+    check_split(adapter,"No debug",1002,"            ","            ");
     ts::activate("python");
     check_indent("print(alpha,\n      beta)","beta",4,"      ");
     check_indent("if x:\n    txt = \"\"\"\n     raw\n    \"\"\"","raw",4,"     ");
@@ -99,6 +157,14 @@ fn main() {
     check_indent("  <script>let x = 1;</script>","let",2,"  ");
     check_indent("<script>\n\n  function f() {\n    function g() {\n\n      run();\n    }\n  }\n</script>","run",2,"      ");
     check_indent("<script>\n  first();\n</script><script>\n\n    second();\n</script>","second",2,"    ");
+    // At an injection boundary the previous line can belong to another
+    // language. Recompute the hybrid baseline in that line's own layer.
+    if ts::available("css") {
+        let style = "<html>\n  <head>\n    <style>\n      a { color: red; }\n    </style>\n  </head>\n</html>\n";
+        result.clear();
+        hx::indent_for_newline(style,52,2,4,true,result,"hybrid");
+        assert(result == "      ");
+    }
     ts::shutdown();
     print("native Tree-sitter indentation tests passed");
 }

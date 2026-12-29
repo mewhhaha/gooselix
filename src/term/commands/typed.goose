@@ -15,6 +15,7 @@ import view.clipboard;
 import view.expansion;
 import view.register;
 import view.theme;
+import tui.backend.protocol;
 import term.config;
 import term.keymap;
 import term.commands.registry;
@@ -42,20 +43,13 @@ fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
 }
 
 fn set_theme(e: Editor&, name: const u8[:]) {
-    if name.len == 0 { message(e,e.config.theme); return; }
-    var src: u8[>..] = [];
-    var file: u8[>..] = [];
-    config::user_dir(file);
-    format(file,"/themes/",name,".toml");
-    if find(name,"/") < 0 && file_exists(file) {
-        var theme = tui::Theme {};
-        if !read_file(file,src) || !tui::load_theme_source(theme,name,src) {
-            fail(e,"Invalid theme");
-            return;
-        }
-    } else if !tui::has_theme(name) { fail(e,"Theme not found"); return; }
-    e.config.theme_source.clear();
-    e.config.theme_source.append(src);
+    if name.len == 0 { message(e,tui::active_theme(e.config.theme)); return; }
+    var theme = tui::Theme {};
+    if !tui::load_theme(theme,name) { fail(e,"Theme not found or invalid"); return; }
+    if !e.config.view.true_color && !tui::true_color() && !tui::is_16_color(theme) {
+        fail(e,"This theme requires true color. Set editor.true-color = true to enable it.");
+        return;
+    }
     e.config.theme.clear();
     e.config.theme.append(name);
     e.redraw = true;
@@ -101,6 +95,7 @@ fn command_option(e: Editor&, cmd: const u8[:], key: const u8[:], value: const u
     if out.len > 0 { message(e,out); }
     if key == "auto-pairs" { refresh_pairs(e); }
     if op != "get" {
+        if starts_with(key,"clipboard-provider") { clipboard::install(e.config.clipboard,e.config.clipboard_data); }
         e.config_changed = true;
         if !e.config.save_after_delay { e.save_due = -1; }
     }
@@ -108,15 +103,33 @@ fn command_option(e: Editor&, cmd: const u8[:], key: const u8[:], value: const u
 }
 
 fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:]) {
-    if cmd == "clear-register" && arg.len == 0 { reg::clear(e.registers,-1); return; }
+    if cmd == "clear-register" && arg.len == 0 {
+        var ignored: u8[>..] = [];
+        let _ = clipboard::transfer(false,true,"",ignored);
+        let _ = clipboard::transfer(true,true,"",ignored);
+        reg::clear(e.registers,-1);
+        return;
+    }
     let ch,p = hx::decode_char(arg,0);
     if ch < 0 || p != arg.len { fail(e,"Invalid register"); return; }
-    if cmd == "clear-register" { reg::clear(e.registers,ch); return; }
+    if cmd == "clear-register" {
+        if ch == '*' || ch == '+' {
+            var ignored: u8[>..] = [];
+            let _ = clipboard::transfer(ch == '*',true,"",ignored);
+        }
+        reg::clear(e.registers,ch);
+        return;
+    }
     if !reg::set(e.registers,ch,value) { fail(e,"Cannot write to register"); }
 }
 
 fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom: bool) {
-    if cmd == "show-clipboard-provider" { message(e,clipboard::provider()); return; }
+    if cmd == "show-clipboard-provider" {
+        var label: u8[>..] = [];
+        clipboard::describe(label);
+        message(e,label);
+        return;
+    }
     let name = if cmd == "yank-join" { e.config.yank_register }
         else if starts_with(cmd,"primary-") { '*' } else { '+' };
     if find(cmd,"paste") >= 0 {
@@ -203,7 +216,10 @@ fn typed(e: Editor&, line: const u8[:]) {
     else if cmd == "line-ending" { line_ending(e,arg); }
     else if cmd == "set-language" { set_buffer_language(e,arg); }
     else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value); }
-    else if cmd == "theme" { set_theme(e,arg); }
+    else if cmd == "theme" {
+        set_theme(e,arg);
+        if arg.len > 0 && !e.error { tui::constant_theme(e.config.view); }
+    }
     else if cmd == "sort" { sort_selections(e,insensitive,reverse); }
     else if cmd == "reflow" { reflow(e,arg); }
     else if cmd == "character-info" { character_info(e); }

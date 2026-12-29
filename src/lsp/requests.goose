@@ -40,6 +40,7 @@ fn show_message(c: Connection, id: json::Node?, params: json::Node?) -> bool {
         }
         return true;
     }
+    if !show_messages { return false; }
     let level = rpc::integer(params, "type");
     if level == 1 { status(title, event::Severity.Error); }
     else if level == 2 { status(title, event::Severity.Warning); }
@@ -111,6 +112,6 @@ fn language_notification(c: Connection, method: const u8[:], params: json::Node?
         rpc::value(token, json::member(params, "token"));
         var message: u8[>..] = [];
         rpc::update_progress(progress, token, rpc::string(value, "kind"), value, message);
-        status(message);
+        if show_progress { status(message); }
     }
 }

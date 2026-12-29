@@ -6,6 +6,27 @@ import lsp.handlers;
 import vcs.service;
 import dap.lib;
 
+fn lsp_options(snippets: bool = true, include_declaration: bool = true, highlight: bool = false,
+               display_messages: bool = true, display_progress: bool = false, hint_limit: i64 = 0) {
+    // Snippet capability is negotiated at initialization, unlike live UI
+    // options. Reconnect on the next sync if that capability changed.
+    if snippets != lsp::snippets_enabled {
+        lsp::snippets_enabled = snippets;
+        trust_changed = true;
+    }
+    include_declarations = include_declaration;
+    auto_highlight = highlight;
+    if !highlight { clear_highlights(); }
+    show_messages = display_messages;
+    show_progress = display_progress;
+    if inlay_limit != hint_limit {
+        inlay_limit = clamp(hint_limit, 0, 255);
+        for c in connections {
+            if c.client.focused && c.client.initialized { event::schedule(c.client.refresh, rpc::now(), 0); }
+        }
+    }
+}
+
 fn set_enabled(enable: bool, display_hints: bool = false) {
     let changed = enable != lsp_enabled;
     lsp_enabled = enable;
@@ -45,6 +66,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
     let doc = documents[index];
     if stored(doc.text) == text { return; }
+    if doc.indexed { word_index::update(stored(doc.text), text); }
     map_document_diagnostics(file, stored(doc.text), text);
     let version = revision();
     for c in connections {
@@ -70,8 +92,12 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         if index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd) {
             closed(file);
         }
-    } else { map_diagnostics(text); }
+    } else {
+        if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text); }
+        map_diagnostics(text);
+    }
     clear_groups();
+    clear_highlights();
     clear_links();
     update_buffer(file, text, language, cwd, switched);
     lsp::remove_hints(hints, -1);
@@ -88,9 +114,14 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             } else {
                 let doc = documents[foreground];
                 if stored(doc.text) == text { buffer.version = doc.version; }
-                else { map_document_diagnostics(file, stored(doc.text), text); }
+                else {
+                    if doc.indexed { word_index::update(stored(doc.text), text); }
+                    map_document_diagnostics(file, stored(doc.text), text);
+                }
             }
+            let previous = next_server;
             bind_document(foreground, user, "", true);
+            if previous != next_server && documents.len > 1 { bind_hidden(""); }
             release_bytes(documents[foreground].text);
             documents[foreground].text = SavedSpan {};
         }
@@ -129,6 +160,7 @@ fn saved() {
 
 fn stop() {
     cancel_signature();
+    clear_highlights();
     clear_groups();
     clear_links();
     dap::shutdown();
@@ -178,6 +210,7 @@ fn poll() -> bool {
     if prompt_provider != 0 && (menu.items.len == 0 || menu.items[0].kind != ItemKind.ServerMessage) {
         answer_prompt("");
     }
+    poll_highlights();
     for c in connections { poll_connection(c); }
     resume_group();
     resume_command();

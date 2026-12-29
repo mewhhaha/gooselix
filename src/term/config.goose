@@ -9,6 +9,8 @@ import term.keymap;
 import loader.toml;
 import stdx.path;
 import view.graphics;
+import view.clipboard;
+import view.theme;
 
 fn boolean(target: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" { out.append(if target { "true" } else { "false" }); }
@@ -68,6 +70,9 @@ fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]
 
 fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
+    if starts_with(name,"clipboard-provider") {
+        return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
+    }
     if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
     if starts_with(name,"inline-diagnostics.") || name == "end-of-line-diagnostics" {
         return tui::diagnostic_option(v,name,op,value,out);
@@ -81,6 +86,7 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
     if name == "path-completion" { return boolean(c.path_completion,op,value,out); }
     if name == "completion-timeout" { return integer(c.completion_timeout,op,value,out,0,2147483647); }
+    if name == "word-completion.trigger-length" { return integer(c.word_trigger,op,value,out,1,255); }
     if name == "word-completion.enable" { return boolean(c.word_completion,op,value,out); }
     if name == "auto-format" { return boolean(c.auto_format,op,value,out); }
     if name == "auto-save" || name == "auto-save.focus-lost" { return boolean(c.auto_save,op,value,out); }
@@ -122,6 +128,16 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "workspace-trust.prompt" { return boolean(c.trust_prompt,op,value,out); }
     if name == "terminal.command" { return text_field(c.terminal_command,op,value,out); }
     if name == "terminal.args" { return arguments(c.terminal_args,op,value,out); }
+    if name == "lsp.snippets" { return boolean(c.snippets,op,value,out); }
+    if name == "lsp.goto-reference-include-declaration" { return boolean(c.include_declaration,op,value,out); }
+    if name == "lsp.auto-document-highlight" { return boolean(c.auto_highlight,op,value,out); }
+    if name == "lsp.display-messages" { return boolean(c.display_messages,op,value,out); }
+    if name == "lsp.display-progress-messages" { return boolean(c.display_progress,op,value,out); }
+    if name == "lsp.inlay-hints-length-limit" {
+        if op == "get" && c.hint_limit == 0 { out.append("null"); return true; }
+        if op == "set" && value == "null" { c.hint_limit = 0; return true; }
+        return integer(c.hint_limit,op,value,out,1,255);
+    }
     if name == "lsp.auto-signature-help" { return boolean(c.auto_signature_help,op,value,out); }
     if name == "lsp.display-signature-help-docs" { return boolean(c.display_signature_docs,op,value,out); }
     if name == "lsp.display-inlay-hints" { return boolean(c.display_hints,op,value,out); }
@@ -162,7 +178,8 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
         else { return false; }
         return true;
     }
-    if name == "gutters" || name == "gutters.layout" || name == "rulers" || starts_with(name,"whitespace.") ||
+    if name == "true-color" || name == "undercurl" || name == "kitty-keyboard-protocol" ||
+       name == "gutters" || name == "gutters.layout" || name == "rulers" || starts_with(name,"whitespace.") ||
        starts_with(name,"indent-guides.") || starts_with(name,"soft-wrap.") {
         return tui::display_option(v,name,op,value,out);
     }
@@ -285,7 +302,8 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
         } else {
             value.clear();
             if !toml::decode(raw,value) { return false; }
-            let _ = option(c,key,"set",value,ignored);
+            let known = option(c,key,"set",value,ignored);
+            if !known && starts_with(key,"clipboard-provider") { return false; }
         }
     }
     true
@@ -313,9 +331,9 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
             }
             continue;
         }
-        if r.section.len == 0 && r.key == "theme" {
-            c.theme.clear();
-            if !toml::decode(raw,c.theme) { return false; }
+        if (r.section.len == 0 && r.key == "theme") || r.section == "theme" {
+            let field = if r.section.len == 0 { "" } else { r.key[..] };
+            if !tui::theme_option(c.view,field,raw,c.theme) { err.append("Invalid theme"); return false; }
             continue;
         }
         if r.section == "editor.auto-pairs" {
@@ -333,6 +351,8 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
         if !load_option(c,name[7..],raw) { format(err,"Invalid value for ",name); return false; }
     }
     if r.error { format(err,"Malformed TOML near byte ",r.pos); return false; }
+    if !clipboard::valid(c.clipboard) { err.append("Custom clipboard requires yank and paste commands"); return false; }
+    if !tui::valid_adaptive(c.view) { err.append("Adaptive themes require both dark and light names"); return false; }
     return true;
 }
 
@@ -359,7 +379,6 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
 fn install(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
     c.theme.clear(); c.theme.append(src.theme);
-    c.theme_source.clear(); c.theme_source.append(src.theme_source);
     c.config_file.clear(); c.config_file.append(src.config_file);
     c.log_file.clear(); c.log_file.append(src.log_file);
     c.bindings.clear(); c.bindings.append(src.bindings);
@@ -373,6 +392,9 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.wrap_search = src.wrap_search;
     c.smart_case = src.smart_case;
     c.clipboard = src.clipboard;
+    c.clipboard_data.clear();
+    c.clipboard_data.append(src.clipboard_data);
+    clipboard::install(c.clipboard,c.clipboard_data);
     c.mouse = src.mouse;
     c.middle_click_paste = src.middle_click_paste;
     c.scroll_lines = src.scroll_lines;
@@ -410,6 +432,12 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.trust_prompt = src.trust_prompt;
     c.trusted.clear(); c.trusted.append(src.trusted);
     c.display_hints = src.display_hints;
+    c.snippets = src.snippets;
+    c.include_declaration = src.include_declaration;
+    c.auto_highlight = src.auto_highlight;
+    c.display_messages = src.display_messages;
+    c.display_progress = src.display_progress;
+    c.hint_limit = src.hint_limit;
     c.auto_signature_help = src.auto_signature_help;
     c.display_signature_docs = src.display_signature_docs;
     c.terminal_command.clear(); c.terminal_command.append(src.terminal_command);
@@ -420,6 +448,7 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.completion_timeout = src.completion_timeout;
     c.trigger_len = src.trigger_len;
     c.word_completion = src.word_completion;
+    c.word_trigger = src.word_trigger;
     c.shell.clear(); c.shell.append(src.shell);
     c.shell_args.clear(); c.shell_args.append(src.shell_args);
     c.labels.clear(); c.labels.append(src.labels);

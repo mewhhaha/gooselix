@@ -31,7 +31,9 @@ Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` t
 
 The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it.
 
-To override the built-in languages, add a `languages.toml` file under `$XDG_CONFIG_HOME/helix/` or `~/.config/helix/`. Gooselix merges entries by name, then applies `gooselix/languages.toml` under the same configuration root and the trusted project's `.helix/languages.toml`. Use `:config-reload` to apply changes to open buffers. Overrides include extensions, path globs, shebangs, indentation, comment tokens, auto-pairs, text width, external formatters, grammar aliases and language servers.
+Use `:show-clipboard-provider` to check clipboard support. Configure `editor.clipboard-provider` to use a platform tool, a custom copy/paste command, `"termcode"` for OSC 52 copying or `"none"` for internal registers. Terminal control sequences are disabled in headless mode.
+
+To override the built-in languages, add a `languages.toml` file under `$XDG_CONFIG_HOME/helix/` or `~/.config/helix/`. Gooselix merges entries by name, then applies `gooselix/languages.toml` under the same configuration root and the trusted project's `.helix/languages.toml`. Use `:config-reload` to apply changes to open buffers. Overrides include extensions, path globs, shebangs, indentation, comment tokens, auto-pairs, text width, soft wrapping, rulers, word completion, external formatters, grammar aliases and language servers.
 
 The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, a C/C++ toolchain, tar and sha256sum.
 

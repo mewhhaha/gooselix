@@ -89,6 +89,15 @@ language-servers = [
   {{ name = "second", only-features = ["hover", "goto-definition", "goto-reference",
       "code-action", "completion", "document-symbols", "format", "diagnostics"] }}
 ]
+[[language]]
+name = "reversed"
+language-id = "pair-id"
+roots = ["main.test"]
+language-servers = [
+  {{ name = "second", only-features = ["hover", "goto-definition", "goto-reference",
+      "code-action", "completion", "document-symbols", "format", "diagnostics"] }},
+  {{ name = "first", except-features = ["format", "diagnostics"] }}
+]
 [language-server.first]
 command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server"]

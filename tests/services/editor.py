@@ -49,6 +49,17 @@ class Motions(Sandbox):
         self.assertEqual(result["text"], "a\nb\nc\n")
         self.assertEqual(path.read_bytes(), "a\nb\nc\n".encode("utf-16"))
 
+    def test_hidden_word_completion(self):
+        path = self.file("word.txt", b"shar\n")
+        other = self.file("hidden.txt", b"sharedword\n")
+        result = self.snapshot("A<C-x><C-y><esc>", path.name, other.name)
+        self.assertEqual(result["text"], "sharedword\n")
+        self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n"
+                  b"word-completion.enable=false\npath-completion=false\n")
+        rust = self.file("example.rs", b"shar\n")
+        result = self.snapshot("A<C-x>", rust.name, other.name)
+        self.assertEqual(result["status"], "No completions available")
+
     def test_local_completion(self):
         path = self.file("file.txt", b"prefix\npr\n")
         result = self.snapshot("jA<C-x><C-y><esc>", path.name)
@@ -115,6 +126,29 @@ class Session(terminal.Terminal):
         self.assertEqual(log.count("didClose"), 2, log)
         self.assertEqual(self.source.read_text(), "newName\n")
         self.assertEqual(self.other.read_text(), "newName(); // unsaved\n")
+
+    def test_file_notifications(self):
+        self.begin()
+        self.send(b":move moved.rs\r")
+        self.expect(b"RENAMED")
+        self.send(b":write created.rs\r")
+        self.expect(b"CREATED")
+        self.send(b":qa\r")
+        self.finish()
+        self.transcript("didRenameFiles", "didCreateFiles", "didOpen created.rs", "didClose moved.rs")
+        self.assertFalse(self.source.exists())
+        self.assertEqual((self.root / "created.rs").read_text(), "pr\n")
+
+    def test_language_server_options(self):
+        self.file("config/helix/config.toml", b"[editor.lsp]\nsnippets=false\n"
+                  b"auto-document-highlight=true\ngoto-reference-include-declaration=false\n")
+        self.env["EXPECT_OPTIONS"] = "1"
+        self.begin()
+        self.send(b"gr")
+        self.expect(b"more text.rs")
+        self.send(b":qa\r")
+        self.finish()
+        self.transcript("documentHighlight", "references")
 
     def test_signature_help(self):
         self.begin()

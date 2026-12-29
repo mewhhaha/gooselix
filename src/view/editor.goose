@@ -32,6 +32,10 @@ struct Choice {
     end: i64 = -1,
 }
 
+// A successful create has no old path, closing a buffer has no new
+// path and a disk rename has both. Notify servers between input events.
+struct FileEvent { first: i64, middle: i64, end: i64 }
+
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
 root struct Editor {
@@ -44,7 +48,8 @@ root struct Editor {
     doc: i64 = -1,
     saved_docs: i64[>..] = [],
     hidden_changed: bool = false,
-    closed_paths: u8[>..] = [],
+    file_events: FileEvent[>..] = [],
+    event_paths: u8[>..] = [],
     save_due: i64 = -1,
     text: u8[>..] = [],
     ranges: hx::Range[>..] = [],
@@ -201,6 +206,14 @@ fn refresh_pairs(e: Editor&) {
     } else { load_pairs(e.config.pairs,e.pairs); }
 }
 
+// A counted dot is a single editor event in Helix. Leave its history
+// open across iterations, except for explicit commit_undo_checkpoint.
+fn finishing_repeat(e: const Editor&) -> bool {
+    if e.replaying.len == 0 { return true; }
+    let frame = e.replaying[e.replaying.len-1];
+    return frame.name != -3 || frame.remaining == 1;
+}
+
 fn checkpoint(e: Editor&) {
     if e.doc < 0 || !e.docs[e.doc].branch.pending { return; }
     let id = e.docs[e.doc].branch.current;
@@ -210,10 +223,17 @@ fn checkpoint(e: Editor&) {
     }
 }
 
-fn unregister_file(e: Editor&, id: i64) {
-    if !e.service_active || e.docs[id].path.len == 0 { return; }
-    e.closed_paths.append(e.docs[id].path);
-    e.closed_paths.push(0);
+fn queue_file_event(e: Editor&, old: const u8[:], new: const u8[:]) {
+    if !e.service_active || (old.len == 0 && new.len == 0) { return; }
+    let at = e.event_paths.len;
+    e.event_paths.append(old);
+    e.event_paths.append(new);
+    e.file_events.push(FileEvent { first:at,middle:at+old.len,end:e.event_paths.len });
+}
+
+fn unregister_file(e: Editor&, id: i64, destination: const u8[:] = "") {
+    let doc = e.docs[id];
+    queue_file_event(e,doc.path,destination);
     if id == e.doc { e.synced_doc = -1; }
 }
 
@@ -337,6 +357,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
+        hx::finish_cancelled(e.history,e.docs[e.doc].branch);
         map_panes(e.views,e.tree.focus,e.doc,e.text,t,true);
         changed(e);
     }

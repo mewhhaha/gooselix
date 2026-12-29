@@ -129,7 +129,8 @@ class CLI(Sandbox):
 
     def test_encoding(self):
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),
-                           ("utf-16-be", codecs.BOM_UTF16_BE), ("cp1252", b"")]:
+                           ("utf-16-be", codecs.BOM_UTF16_BE), ("utf-32-le", codecs.BOM_UTF32_LE),
+                           ("utf-32-be", codecs.BOM_UTF32_BE), ("cp1252", b"")]:
             if codec != "utf-8" and not shutil.which("iconv"):
                 continue
             with self.subTest(codec=codec):
@@ -274,6 +275,64 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         result = self.snapshot(":set search.wrap-around false<ret>/a<ret>n", data=b"a b a\n")
         self.assertEqual(result["status"], "No more matches")
         self.assertTrue(result["error"])
+
+    def test_insert_history(self):
+        # A counted dot is a single undoable event.
+        self.assertEqual(self.snapshot("iX<esc>3.u")["text"], "X")
+        self.assertEqual(self.snapshot("iX<esc>3.uU")["text"], "XXXX")
+        # Undo starts at the last fully cancelled change, even inside Insert.
+        self.assertEqual(self.snapshot("A)<C-w><down><ret>}<esc>u", data=b"one\ntwo\n")["selections"], [[7, 8]])
+        self.assertEqual(self.snapshot("o<space><esc>", data=b"text\n")["text"], "text\n\n")
+        self.assertEqual(self.snapshot("o<tab><esc>2.", data=b"text\n")["text"], "text\n\n\n\t\n")
+        result = self.snapshot("glo<C-u><C-k><backspace><esc>u", data=b"text\n")
+        for a, b in result["selections"]:
+            self.assertLessEqual(max(a, b), len(result["text"].encode()))
+
+    def test_clipboard_provider(self):
+        self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = { command = "cat", args = ["clip file"] }
+paste = { command = "tee", args = ["clip file"] }
+primary-yank = { command = "cat", args = ["primary"] }
+primary-paste = { command = "tee", args = ["primary"] }
+''')
+        self.assertIn(b"custom (cat+tee)", self.invoke("--health", "clipboard"))
+        self.assertEqual(self.snapshot(":show-clipboard-provider<ret>")["status"], "custom (cat+tee)")
+        clip, primary = self.root / "clip file", self.root / "primary"
+        value = "héllo 👩‍💻\n".encode()
+        self.assertFalse(self.snapshot("%:clipboard-yank<ret>", data=value)["error"])
+        self.assertEqual(clip.read_bytes(), value)
+        self.assertEqual(self.snapshot(":clipboard-paste-before<ret>")["text"], value.decode())
+        self.snapshot("%:primary-clipboard-yank<ret>", data=b"primary text")
+        self.assertEqual(primary.read_bytes(), b"primary text")
+        self.assertEqual(self.snapshot("%:primary-clipboard-paste-replace<ret>", data=b"x")["text"],
+                         "primary text")
+        self.assertEqual(clip.read_bytes(), value)
+        # When the clipboard holds our own multi-cursor yank preserve the
+        # individual ranges. A changed external value replaces the register.
+        self.assertEqual(self.snapshot('%s\\w+<ret>"+y"+p', data=b"one two")["text"], "oneone twotwo")
+        self.assertEqual(clip.read_text(), "one\ntwo")
+        self.snapshot(":clear-register +<ret>")
+        self.assertEqual(clip.read_bytes(), b"")
+        self.assertEqual(primary.read_bytes(), b"primary text")
+        self.assertEqual(self.invoke("--keys", ':set clipboard-provider termcode<ret>%"+y"+p',
+                                     data=b"cat"), b"catcat")
+        self.assertEqual(clip.read_bytes(), b"")
+
+    def test_theme_inheritance_and_reload(self):
+        self.file("config/helix/themes/dusk.toml", b'inherits = "default"\n[palette]\nblue = "#abcd00"\n')
+        self.file("config/helix/themes/child.toml", b'inherits = "dusk"\n')
+        self.file("config/helix/config.toml", b'''
+theme = { dark = "default", light = "base16_default", fallback = "child" }
+[editor]
+true-color = true
+undercurl = true
+''')
+        self.assertEqual(self.snapshot(":theme<ret>")["status"], "child")
+        self.assertEqual(self.snapshot(":theme dusk<ret>:theme<ret>")["status"], "dusk")
+        self.assertEqual(self.snapshot(":theme dusk<ret>:config-reload<ret>:theme<ret>")["status"], "child")
+        self.assertEqual(self.snapshot(":get true-color<ret>")["status"], "true")
+        self.assertTrue(self.snapshot(":theme ../missing<ret>")["error"])
 
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')

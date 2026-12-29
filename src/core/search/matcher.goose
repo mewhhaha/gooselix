@@ -5,6 +5,7 @@
 namespace hxre;
 
 import std;
+import binary;
 import core.chars;
 import core.search.classes;
 import core.search.compiler;
@@ -130,11 +131,31 @@ fn compact_captures(m: Machine&, best: Hit&, count: i64) {
     m.saved.append(m.compact);
 }
 
+inline fn equal_byte_mask(x: u64) -> u64 {
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    return ~(((x & LOW) + LOW) | x | LOW);
+}
+
 fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> Hit {
     var n = 0;
     var i = start;
     var converted = start;
+    let first = p.literal[0];
+    let needle = (first as u64) * 0x0101010101010101;
+    let fold_bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
+    var alt: u64 = 0;
+    if p.extended_fold {
+        if first == 's' { alt = 0xC5C5C5C5C5C5C5C5; }
+        if first == 'k' { alt = 0xE2E2E2E2E2E2E2E2; }
+    }
     while i < end {
+        if n == 0 && i+8 <= end {
+            let word = binary::u64le(text,i);
+            var candidates = equal_byte_mask((word | fold_bits) ^ needle);
+            if alt != 0 { candidates |= equal_byte_mask(word ^ alt); }
+            if candidates == 0 { i += 8; continue; }
+            i += ctz(candidates) / 8;
+        }
         var b = text[i];
         i += 1;
         if p.extended_fold && b >= 128 {
@@ -152,12 +173,12 @@ fn find_literal(p: const Program&, text: const u8[:], start: i64, end: i64) -> H
         while n > 0 && b != p.literal[n] { n = p.failures[n - 1]; }
         if b == p.literal[n] { n += 1; }
         if n == p.literal.len {
-            var first = i-n;
-            if converted > first {
-                first = i;
-                for _ in n { first = hx::prev_char(text,first); }
+            var begin = i-n;
+            if converted > begin {
+                begin = i;
+                for _ in n { begin = hx::prev_char(text,begin); }
             }
-            return Hit { start:first, end:i, .. };
+            return Hit { start:begin, end:i, .. };
         }
     }
     return Hit {};

@@ -80,8 +80,9 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: const Frame&, text: const u
             // a color swatch) at the same byte precedes the source anchor.
             while p < d.start && p < row.line_end && col < left+body.width {
                 col += inlay_width(f.inlays,hint,p);
-                col += hx::grapheme_width(text,p,col,opts.tab_width);
-                p = hx::next_grapheme(text,p);
+                let after = hx::next_grapheme(text,p,true);
+                col += hx::grapheme_width(text,p,col,opts.tab_width,after);
+                p = after;
             }
             col += inlay_width(f.inlays,hint,p);
             let anchor = col-left;

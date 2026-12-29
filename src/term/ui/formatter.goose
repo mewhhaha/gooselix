@@ -84,9 +84,10 @@ fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const O
         c.visual_column = 0;
     }
     while p < cursor {
-        c.visual_column += hx::grapheme_width(text, p, c.visual_column, opts.tab_width);
+        let next = hx::next_grapheme(text,p,true);
+        c.visual_column += hx::grapheme_width(text,p,c.visual_column,opts.tab_width,next);
         c.raw_column += 1;
-        p = hx::next_grapheme(text, p);
+        p = next;
     }
     c.cursor = cursor;
     c.tab_width = opts.tab_width;
@@ -239,7 +240,8 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         var hint = first_inlay(hints, first);
         while p <= end {
             let at = col + inlay_width(hints, hint, p);
-            let width_here = if p == end { 1 } else { hx::grapheme_width(text, p, at, opts.tab_width) };
+            let after = if p == end { end+1 } else { hx::next_grapheme(text,p,true) };
+            let width_here = if p == end { 1 } else { hx::grapheme_width(text,p,at,opts.tab_width,after) };
             if at + width_here > available && p > first {
                 // Short unfinished words move as a unit. Long words can
                 // break at a grapheme boundary. Never split a wide glyph.
@@ -249,7 +251,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
             col = at + width_here;
             if p == end { p += 1; break; }
             let boundary = !hx::char_is_word(hx::char_at(text, p));
-            p = hx::next_grapheme(text, p);
+            p = after;
             if boundary { word = p; word_col = col; }
         }
         let row = VisualLine {
@@ -280,8 +282,9 @@ fn column_in_row(text: const u8[:], row: VisualLine, pos: i64,
     var col = row.prefix;
     while p < pos && p < row.line_end {
         col += inlay_width(hints, i, p);
-        col += hx::grapheme_width(text, p, col, tab_width);
-        p = hx::next_grapheme(text, p);
+        let after = hx::next_grapheme(text,p,true);
+        col += hx::grapheme_width(text, p, col, tab_width,after);
+        p = after;
     }
     col + inlay_width(hints, i, p)
 }
@@ -290,8 +293,8 @@ fn byte_in_row(text: const u8[:], row: VisualLine, column: i64, tab_width: i64) 
     var p = row.start;
     var col = row.prefix;
     while p < row.line_end && col < column {
-        let w = hx::grapheme_width(text, p, col, tab_width);
-        let next = hx::next_grapheme(text, p);
+        let next = hx::next_grapheme(text,p,true);
+        let w = hx::grapheme_width(text,p,col,tab_width,next);
         if col + w > column || next >= row.end { break; }
         p = next;
         col += w;
@@ -321,10 +324,11 @@ fn horizontal_window(row: VisualLine&, text: const u8[:], vp: Viewport&, tab_wid
                                   raw_column: c.raw, leading: c.leading };
     }
     while seek.byte < row.line_end && seek.column < left {
-        let w = hx::grapheme_width(text,seek.byte,seek.column,tab_width);
+        let next = hx::next_grapheme(text,seek.byte,true);
+        let w = hx::grapheme_width(text,seek.byte,seek.column,tab_width,next);
         if seek.column + w > left { break; }
         if text[seek.byte] != ' ' && text[seek.byte] != '\t' { seek.leading = false; }
-        seek.byte = hx::next_grapheme(text,seek.byte);
+        seek.byte = next;
         seek.raw_column += 1;
         seek.column += w;
     }

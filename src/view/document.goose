@@ -14,6 +14,7 @@ import core.line_ending;
 import core.chars;
 import stdx.path;
 import view.graphics;
+import term.settings;
 
 enum Mode { Normal, Select, Insert }
 fn mode_name(mode: Mode) -> const u8[:] {
@@ -71,6 +72,32 @@ fn set_language(doc: Document&, id: i64) {
         doc.tab_width = lang.tab_width;
         doc.indent = if lang.unit == "\t" { 0 } else { clamp(lang.unit.len,1,16) };
     }
+}
+
+// Keep visual motion and rendering on exactly the same document format.
+// Language settings override the global options one property at a time.
+fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
+    var opts = c.view;
+    opts.tab_width = doc.tab_width;
+    opts.text_width = if doc.text_width > 0 { doc.text_width } else { c.text_width };
+    opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
+    opts.revision = doc.revision;
+    if doc.language >= 0 {
+        let lang = syntax::language(doc.language);
+        if lang.soft_wrap >= 0 { opts.soft_wrap = lang.soft_wrap == 1; }
+        if lang.wrap_at_text_width >= 0 { opts.wrap_at_text_width = lang.wrap_at_text_width == 1; }
+        if lang.max_wrap >= 0 { opts.max_wrap = lang.max_wrap; }
+        if lang.max_indent_retain >= 0 { opts.max_indent_retain = lang.max_indent_retain; }
+        if lang.wrap_indicator != "\0" && lang.wrap_indicator.len <= opts.wrap_indicator.cap {
+            opts.wrap_indicator.clear();
+            opts.wrap_indicator.append(lang.wrap_indicator);
+        }
+        if lang.rulers.len > 0 {
+            var ignored: u8[>..] = [];
+            let _ = tui::display_rulers(opts,"set",lang.rulers,ignored);
+        }
+    }
+    return opts;
 }
 
 fn detect(doc: Document&, text: const u8[:]) {

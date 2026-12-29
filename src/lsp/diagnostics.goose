@@ -141,15 +141,3 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
           (a.end < b.end || (a.end == b.end && a.level < b.level)))
     };
 }
-
-fn remove_diagnostics(server: i64) {
-    lsp::clear_colors(colors, server);
-    var count = 0;
-    for entry in diagnostics.entries {
-        if entry.server == server { continue; }
-        diagnostics.entries[count] = entry;
-        count++;
-    }
-    diagnostics.entries.pop_n(diagnostics.entries.len - count);
-    if count == 0 { diagnostics.data.clear(); }
-}

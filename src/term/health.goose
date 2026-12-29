@@ -9,6 +9,7 @@ import lsp.registry;
 import lsp.config;
 import platform.process;
 import term.settings;
+import term.config;
 import view.clipboard;
 
 fn binary_status(program: const u8[:], out: u8[>..]&) {
@@ -55,7 +56,15 @@ fn health(cfg: const editor::Config&, category: const u8[:]) -> i32 {
         out.append("Default themes, language settings and queries are embedded.\n");
     }
     if category == "clipboard" || all {
-        format(out,"Clipboard provider: ",clipboard::provider(),"\n");
+        var src: u8[>..] = [];
+        var err: u8[>..] = [];
+        var config = editor::Config {};
+        if file_exists(cfg.config_file) && read_file(cfg.config_file,src) && config::load(config,src,err) {
+            clipboard::install(config.clipboard,config.clipboard_data);
+        }
+        out.append("Clipboard provider: ");
+        clipboard::describe(out);
+        out.push('\n');
     }
     if category != "clipboard" {
         var user: u8[>..] = [];

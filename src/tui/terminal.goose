@@ -6,8 +6,13 @@ import tui.backend.kitty;
 import term.ui.cursor_graphics;
 import tui.buffer;
 import tui.backend.termina;
+import tui.backend.protocol;
 
-fn invalidate(f: Frame&) { f.force_clear = true; clear_cache(f.native_cache); }
+fn invalidate(f: Frame&) {
+    f.force_clear = true;
+    f.theme.name.clear();
+    clear_cache(f.native_cache);
+}
 
 fn animation_timeout(f: const Frame&) -> i64 {
     if f.graphics.next_tick < 0 { return -1; }
@@ -28,7 +33,13 @@ fn clear_graphics(f: Frame&, out: u8[>..]&) {
     f.cursor_target = CursorTarget {};
 }
 
+fn start_update(out: u8[>..]&) {
+    if protocol.synchronized_output { out.append("\x1b[?2026h"); }
+    out.append("\x1b[?25l");
+}
+
 fn end_frame(f: Frame&, out: u8[>..]&) {
+    update_protocol(out,f.base.bg);
     let full = f.force_clear || f.previous.len != f.cells.len;
     let now = clock_ns();
     let changed = observe(f.graphics,f.cursor_target,now);
@@ -42,7 +53,7 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
         let cell = f.cells[index];
         if cell.width == 0 || (!full && same_cell(f, index)) { continue; }
         if !started {
-            out.append("\x1b[?2026h\x1b[?25l");
+            start_update(out);
             if full { out.append("\x1b[0m\x1b[2J"); }
             started = true;
         }
@@ -55,14 +66,14 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
         next_y = y;
     }
     if !started && !full && !refresh && f.cursor == f.presented { return; }
-    if !started { out.append("\x1b[?2026h\x1b[?25l"); }
+    if !started { start_update(out); }
     out.append("\x1b[0m");
     if inside(f.bounds, f.cursor.x, f.cursor.y) {
         ansi_position(out, f.cursor.x, f.cursor.y);
         if f.cursor.kind != NO_CURSOR { format(out, "\x1b[", f.cursor.kind, " q\x1b[?25h"); }
     }
     if refresh { kitty::draw(f.graphics,out,now); }
-    out.append("\x1b[?2026l");
+    if protocol.synchronized_output { out.append("\x1b[?2026l"); }
     f.presented = f.cursor;
     f.force_clear = false;
     if started || full {

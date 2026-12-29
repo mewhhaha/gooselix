@@ -79,3 +79,32 @@ fn file_event(wire: rpc::Transport&, w: const Watchers&, file: const u8[:], typ:
     format(params, ",\"type\":", typ, "}]}");
     let _ = rpc::notification(wire, lsp_notification::DidChangeWatchedFiles, params);
 }
+
+// Match a file operation against static per-server interests advertised at
+// initialization. A post-rename callback matches the destination path.
+fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: const u8[:],
+                  target: const u8[:], origin: const u8[:], directory: bool) {
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(capabilities, parsed, decoded);
+    if err.len > 0 { return; }
+    let workspace .= json::member(root, "workspace");
+    let operations .= json::member(workspace, "fileOperations");
+    if !has_interest(json::member(operations, key), target, directory) { return; }
+    var params: u8[>..] = [];
+    var uri: u8[>..] = [];
+    params.append("{\"files\":[{");
+    if origin.len > 0 {
+        params.append("\"oldUri\":");
+        encode_uri(origin, uri);
+        if directory && !ends_with(uri, "/") { uri.push('/'); }
+        json::format_string(params, uri);
+        params.append(",\"newUri\":");
+        uri.clear();
+    } else { params.append("\"uri\":"); }
+    encode_uri(target, uri);
+    if directory && !ends_with(uri, "/") { uri.push('/'); }
+    json::format_string(params, uri);
+    params.append("}]}");
+    let _ = rpc::notification(wire, method, params);
+}

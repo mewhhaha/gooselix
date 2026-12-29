@@ -6,13 +6,15 @@ namespace svc;
 import slice_pool;
 import lsp.client;
 import lsp.state;
+import lsp.word_index;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
-    text: SavedSpan = SavedSpan {}, version: i64 = -1,
+    text: SavedSpan = SavedSpan {}, blocked: SavedSpan = SavedSpan {}, version: i64 = -1,
     providers: i64[5] = [0; 5],
+    indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
 }
 
 var document_bytes = slice_pool<u8> {};
@@ -38,6 +40,24 @@ fn document_index(path: const u8[:]) -> i64 {
     -1
 }
 
+fn toggle(value: const u8[:]) -> i64 {
+    if value == "true" { return 1; }
+    if value == "false" { return 0; }
+    -1
+}
+
+fn completion_options(user: const u8[:], lang: const u8[:]) -> i64, i64, i64 {
+    let path = toggle(lsp::language_option(user, lang, "path-completion"));
+    let options = lsp::language_option(user, lang, "word-completion");
+    var words = toggle(lsp::language_option(user, lang, "word-completion.enable"));
+    if words < 0 { words = toggle(toml::field(options, "enable")); }
+    var raw = lsp::language_option(user, lang, "word-completion.trigger-length");
+    if raw.len == 0 { raw = toml::field(options, "trigger-length"); }
+    let trigger, ok = parse_int(raw);
+    let minimum = if ok && trigger > 0 && trigger <= 255 { trigger } else { lsp::language(lang).word_trigger };
+    return words, path, minimum;
+}
+
 fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
@@ -45,10 +65,11 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
     if !toml::decode(lsp::language_option(user, lang, "language-id"), language_id) {
         language_id.append(lsp::language(lang).id);
     }
+    let words, paths, trigger = completion_options(user, lang);
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),
-        version: version, ..
+        version: version, words: words, paths: paths, trigger: trigger, ..
     };
     for existing, i in documents {
         if existing.version < 0 { documents[i] = doc; return i; }
@@ -57,7 +78,17 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
     documents.len - 1
 }
 
+fn index_document_words(index: i64, enable: bool) {
+    let doc = documents[index];
+    if doc.indexed == enable || doc.version < 0 { return; }
+    let delta = if enable { 1 } else { -1 };
+    if index == foreground { word_index::adjust(buffer.text, delta); }
+    else { word_index::adjust(stored(doc.text), delta); }
+    documents[index].indexed = enable;
+}
+
 fn release_document(index: i64) {
+    index_document_words(index, false);
     let doc = documents[index];
     release_bytes(doc.cwd);
     release_bytes(doc.file);
@@ -65,6 +96,7 @@ fn release_document(index: i64) {
     release_bytes(doc.language);
     release_bytes(doc.language_id);
     release_bytes(doc.text);
+    release_bytes(doc.blocked);
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }
 }
@@ -93,6 +125,42 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
         for &id in doc.providers {
             if id == provider { id = replacement; }
         }
+    }
+}
+
+// An explicit :lsp-stop removes the server from the affected documents.
+// Merely changing focus must not start that process again.
+fn blocked(doc: OpenDocument, name: const u8[:]) -> bool {
+    if name.len == 0 { return false; }
+    for entry in split(stored(doc.blocked), '\x00') { if entry == name { return true; } }
+    false
+}
+
+fn block_provider(provider: i64, name: const u8[:]) {
+    if name.len == 0 { return; }
+    for doc, i in documents {
+        if !associated(doc, provider) || blocked(doc, name) { continue; }
+        var entries: u8[>..] = [];
+        entries.append(stored(doc.blocked));
+        entries.append(name);
+        entries.push(0);
+        release_bytes(doc.blocked);
+        documents[i].blocked = retain_bytes(entries);
+    }
+}
+
+fn unblock_providers(only: const u8[:]) {
+    for doc, i in documents {
+        if doc.blocked.a == doc.blocked.b { continue; }
+        var entries: u8[>..] = [];
+        for entry in split(stored(doc.blocked), '\x00') {
+            if entry.len == 0 { continue; }
+            var restart = only.len == 0;
+            for name in split(only, ' ') { if name == entry { restart = true; break; } }
+            if !restart { entries.append(entry); entries.push(0); }
+        }
+        release_bytes(doc.blocked);
+        documents[i].blocked = retain_bytes(entries);
     }
 }
 

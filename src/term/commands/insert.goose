@@ -61,7 +61,8 @@ fn insert_mode(e: Editor&, append: bool) {
 
 fn try_restore_indent(e: Editor&) {
     let branch = e.docs[e.doc].branch;
-    if !branch.pending || e.ranges.len != 1 { return; }
+    if !branch.pending { return; }
+    hx::compose_revision(e.history,branch.current);
     let rev = e.history.revisions[branch.current];
     if rev.end != rev.first+1 { return; }
     let step = e.history.steps[rev.first];
@@ -72,8 +73,13 @@ fn try_restore_indent(e: Editor&) {
     if patch.old_start+patch.end-patch.inserted != pos || pos >= e.text.len { return; }
     let start = hx::line_start(e.text,pos);
     if start <= patch.old_start || pos != hx::line_end(e.text,pos) || pos == start { return; }
-    if !hx::str_is_line_ending(e.text[patch.old_start..start]) { return; }
-    if trim(e.text[start..pos]).len != 0 { return; }
+    let first = hx::next_grapheme(e.text,patch.old_start);
+    if !hx::str_is_line_ending(e.text[patch.old_start..first]) { return; }
+    var p = first;
+    while p < pos {
+        if !hx::char_is_whitespace(hx::char_at(e.text,p)) { return; }
+        p = hx::next_char(e.text,p);
+    }
     var t = hx::Transaction {};
     hx::delete(t,start,pos);
     let _ = apply(e,t);
@@ -91,7 +97,7 @@ fn normal_mode(e: Editor&) {
         normalize(e);
         e.restore_cursor = false;
     }
-    checkpoint(e);
+    if finishing_repeat(e) { checkpoint(e); }
 }
 
 fn insert_with_indent(e: Editor&, end_of_line: bool) {
@@ -108,7 +114,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
             indent.clear();
             let at = if start == 0 { 0 } else { hx::prev_grapheme(e.text,start) };
             if doc.language >= 0 {
-                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent,e.config.indent_heuristic);
+                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent,e.config.indent_heuristic,doc.revision);
             }
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t,start,start,indent);
@@ -126,7 +132,7 @@ fn open_lines(e: Editor&, below: bool, comments: bool) {
     let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
     var t = hx::Transaction {};
     hx::open_lines(e.text,e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
-                   doc.language >= 0,tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments);
+                   doc.language >= 0,tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments,doc.revision);
     e.mode = Mode.Insert;
     let _ = apply(e,t);
 }
@@ -196,6 +202,9 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
             r.head = if r.head == e.text.len { r.head+1 } else { hx::next_grapheme(e.text,r.head) };
         }
     }
+    // The extended heads can now intersect a neighbouring cursor.
+    // Helix constructs a new Selection before mapping through deletion.
+    if forward { hx::normalize(e.ranges,e.primary); normalize(e); }
     if newline { hx::change(t,e.text.len,e.text.len,eol(e.docs[e.doc])); }
     let _ = apply(e,t);
 }
@@ -225,7 +234,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
         if cmd == "insert_newline" {
             let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
             hx::insert_newline(e.text,e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments);
+                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision);
         } else if cmd == "indent" || cmd == "unindent" {
             hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
                              doc.indent,doc.tab_width,t);

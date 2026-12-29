@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Check split indentation with the native grammars from make test-grammars-extended.
+
+Pass --repo to add Helix's pinned Rust source corpus. The default tests
+verify digests captured from the fork's indent_for_newline. A local Rust
+build is only needed with --reference-dir to compare individual answers.
+"""
+
+import argparse
+import hashlib
+import os
+import random
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from core_indent import ROOT, corpus
+
+EXPECTED = {
+    "multilingual": "8d1d7cd9c9b3a8584d8e24d2b15b2496bf10ae91b7afd915edad65ce06a4d93f",
+    "rust": "889301a7584e77f5ed93245d1327c47fc5185340a9fd77e98c414fb5586d2b16",
+}
+
+EXAMPLES = {
+    "rust": [
+        "fn foo(x: usize) -> usize {\n    if f() {\n        yay();\n    }\n}\n",
+        "fn foo(\n   x: usize,\n y: usize\n) -> usize {\n    let x = some(x,\n            y);\n    if f() { boom(); }\n}\n",
+        "fn main() {\n    if x \n    {\n    \n  }\n}\n",
+        'fn main() {\n    let x = "a\n    x\n      b\n    c";\n    foo();\n}\n',
+        "fn main() {\n    let ü = (one(), two());\n    let v = vec![\n        x,\n    ];\n}\n",
+        "impl<T> Service<T>\nwhere\n    T: Foo,\n{\n    fn foo() {\n        match self {\n            A => a,\n            B => b,\n        }\n    }\n}\n",
+        "fn x() {\n    if (false) {\n\n    }\n",
+        "fn a() {\r\n    let x = {\r\n        x\r\n    };\r\n}\r\n",
+        "fn main() {\n    // hello\n    /* a\n       line\n    */\n}\n",
+    ],
+    "python": [
+        'if x:\n    txt = """\n     raw\n    next\n    """\n',
+        "def add(x,\n        y):\n    if not x:\n        return y\n    return x + y\n",
+        "def l(x):\n  if x:\n      y()\n      return\n  else:\n      pass\n",
+        "foo(x,\n    y,\n    z)\n",
+        "x = [\n    1,\n    2,\n]\n",
+        "class X:\n    def hello(self):\n        print(1)\n\n    def bye(self):\n        pass\n",
+    ],
+    "javascript": [
+        "function add(x, y) {\n  const a = x + y;\n  return a;\n}\n",
+        "const obj = {\n    key: [\n       1, 2,\n    ],\n};\n",
+        "if (f()) {\n    doThing()\n} else {\n    doOther()\n}\n",
+        "var a = (x) => {\n  return x ? true : false\n};\n",
+    ],
+    "html": [
+        "<html>\n  <body>\n    <div>text</div>\n  </body>\n</html>\n",
+        "<script>\n  function f() {\n    let a = 1;\n  }\n</script>\n",
+        "<script>\n\n  function f() {\n    function g() {\n\n      run();\n    }\n  }\n</script>",
+        "<html>\n  <head>\n    <style>\n      a { color: red; }\n    </style>\n  </head>\n</html>\n",
+    ],
+    "json": ['{\n  "test": [\n    1,\n    2\n  ]\n}\n'],
+    "go": ["package main\n\nfunc main() {\n\tif true {\n\t\tprintln(42)\n\t}\n}\n"],
+    "css": ["body {\n    background: red;\n    color: blue;\n}\n"],
+    "lua": ['function hello()\n    if a then\n        print("hello")\n    end\nend\n'],
+    "toml": ['[pkg]\nname = "hello"\nvalues = [\n    1,\n    2,\n]\n'],
+    "yaml": ["name: hello\nvalues:\n  - item\n  - more\nnested:\n  child: value\n"],
+    "bash": ["foo() {\n    if true; then\n        echo hi\n    fi\n}\n"],
+    "typescript": ["export interface T {\n  foo: string;\n  bar: number;\n}\n"],
+}
+
+
+def multilingual():
+    for lang, texts in EXAMPLES.items():
+        width = 4
+        if lang == "go":
+            width = 0
+        elif lang in {"html", "javascript", "json", "typescript", "yaml"}:
+            width = 2
+        for n, text in enumerate(texts):
+            data = text.encode()
+            # Every scalar boundary, except the middle of a CRLF.
+            points = [0]
+            for i in range(1, len(data)):
+                if data[i] & 192 != 128 and data[i - 1 : i + 1] != b"\r\n":
+                    points.append(i)
+            points.append(len(data))
+            yield f"{lang}-{n}", lang, width, data, points
+
+
+def rust(base):
+    rng = random.Random(310)
+    for path in sorted(base.rglob("*.rs")):
+        if path.name == "health.rs":
+            continue
+        data = path.read_bytes()
+        points = set()
+        index = 0
+        for line in data.splitlines(keepends=True):
+            if line.strip():
+                points.add(index + len(line.rstrip(b"\r\n")))
+                if rng.randrange(7) == 0:
+                    pos = index + rng.randrange(len(line))
+                    while data[pos] & 192 == 128:
+                        pos -= 1
+                    points.add(pos)
+            index += len(line)
+        if points:
+            yield path.relative_to(base), "rust", 4, data, sorted(points)
+
+
+def check(name, cases, env, reference):
+    rows = []
+    labels = []
+    for label, lang, width, text, points in cases:
+        header = f"{lang}\t{width}\t{','.join(map(str, points))}\t".encode()
+        rows.append(header + text + b"\0")
+        for pos in points:
+            labels.extend((label, pos, h) for h in ("tree-sitter", "hybrid"))
+    data = b"".join(rows)
+    binary = ROOT / "build/test_core_indent"
+    cmd = [binary, "--allow-files", "/", "--allow-env", "*", "--", "--newlines"]
+    actual = subprocess.check_output(cmd, input=data, env=env)
+    assert actual.count(b"\0") == len(labels), f"{name} returned incomplete data"
+    if reference:
+        output = subprocess.check_output([reference], input=data, env=env)
+        assert output.count(b"\0") == len(labels)
+        for label, expected, got in zip(
+            labels, output.split(b"\0"), actual.split(b"\0")
+        ):
+            assert got == expected, f"{label} Helix {expected!r}, Goose {got!r}"
+    digest = hashlib.sha256(actual).hexdigest()
+    assert digest == EXPECTED[name], (
+        f"{name} produced {digest}. Install extended grammars or use --reference-dir for details."
+    )
+    print(f"{len(labels)} {name} split indentation cases passed", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--repo", type=Path, help="Helix checkout or unpacked pinned corpus"
+    )
+    parser.add_argument(
+        "--reference-dir",
+        type=Path,
+        help="Cargo deps directory of a built Helix checkout",
+    )
+    args = parser.parse_args()
+    subprocess.run(["make", "build/test_core_indent"], cwd=ROOT, check=True)
+    env = dict(os.environ)
+    env.setdefault("GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        reference = None
+        if args.reference_dir:
+            from core_reference import NEWLINES, compile_adapter
+
+            reference = compile_adapter(
+                args.reference_dir.resolve(), work, "indent", NEWLINES, ["helix_core"]
+            )
+            (work / "grammars").symlink_to(
+                Path(env["GOOSELIX_RUNTIME"]).resolve() / "grammars"
+            )
+            (work / "queries").symlink_to(ROOT / "runtime/queries")
+            env["HELIX_RUNTIME"] = str(work)
+        check("multilingual", multilingual(), env, reference)
+        if args.repo:
+            check("rust", rust(corpus(args.repo.resolve(), work)), env, reference)
+
+
+if __name__ == "__main__":
+    main()

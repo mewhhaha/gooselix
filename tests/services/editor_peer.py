@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A local language server fixture for editor.py."""
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -24,11 +25,29 @@ def run(log):
         print(method, Path(file).name, file=log, flush=True)
         result = None
         if method == "initialize":
+            snippets = p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
+            assert snippets == ("EXPECT_OPTIONS" not in os.environ)
+            options = dict(filters=[dict(pattern=dict(glob="**/*.rs", matches="file"))])
+            workspace = dict(fileOperations=dict(didCreate=options, didRename=options))
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
-                                             hoverProvider=True, documentLinkProvider={},
+                                             workspace=workspace, hoverProvider=True, documentLinkProvider={},
+                                             referencesProvider=True, documentHighlightProvider=True,
                                              signatureHelpProvider=dict(triggerCharacters=["(", ","]),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider={}))
+        elif method == "workspace/didRenameFiles":
+            assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
+            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="RENAMED")))
+            continue
+        elif method == "workspace/didCreateFiles":
+            assert p["files"] == [dict(uri=(Path.cwd() / "created.rs").as_uri())]
+            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="CREATED")))
+            continue
+        elif method == "textDocument/documentHighlight":
+            result = [dict(range=span())]
+        elif method == "textDocument/references":
+            assert not p["context"]["includeDeclaration"]
+            result = [dict(uri=other, range=span())]
         elif method == "textDocument/didOpen":
             assert file not in versions
             versions[file] = doc["version"]

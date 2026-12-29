@@ -22,6 +22,21 @@ timeout = 20
 environment = { PYTHONUTF8 = "1" }
 ```
 
+Editor LSP settings are read from `config.toml`. For example, these settings enable symbol highlighting and cap the display width of inlay hints.
+
+```toml
+[editor.lsp]
+auto-document-highlight = true
+display-inlay-hints = true
+inlay-hints-length-limit = 32
+auto-signature-help = true
+display-signature-help-docs = true
+snippets = true
+goto-reference-include-declaration = false
+```
+
+Debug adapters can request an external terminal when `[editor.terminal]` contains an installed `command` and its `args`. Gooselix passes the configured arguments followed by the adapter’s literal argument list. Without a configured terminal the debugger advertises that the feature is unavailable.
+
 A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`. These variables take an executable path or name. An empty `GOOSELIX_LSP` disables automatic language-server startup.
 
 ## What runs in the editor
@@ -29,11 +44,13 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | Area | Source | Behavior |
 | --- | --- | --- |
 | Event loop | [event](../src/event), [transport](../src/lsp/transport.goose) | Nonblocking reads and writes, partial frames, cancellation, timeouts, revision checks, debounced updates and redraw requests |
-| LSP | [lsp](../src/lsp), [lsp_types](../src/lsp_types) | Full and incremental synchronization, UTF-8/16/32 offsets, multiple providers, definitions, declarations, implementations, type definitions, references, highlights, symbol pickers, hover, signature help, document links, rename, code actions, formatting and workspace commands |
-| Diagnostics | [diagnostics](../src/lsp/diagnostics.goose), [decorations](../src/lsp/decorations.goose) | Push and pull diagnostics, picker and motions, diagnostic yank, inlay hints and document colors |
+| LSP | [lsp](../src/lsp), [lsp_types](../src/lsp_types) | Full and incremental synchronization across open documents, UTF-8/16/32 offsets, multiple providers, definitions, declarations, implementations, type definitions, references, highlights, symbol pickers, hover, signature help, document links, rename, code actions, formatting and workspace commands |
+| Diagnostics | [diagnostics](../src/lsp/diagnostics.goose), [decorations](../src/lsp/decorations.goose) | Push and pull diagnostics, picker and motions, diagnostic yank, automatic symbol highlighting, inlay hints and document colors |
 | Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variables, transforms and tabstops |
 | DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, lazy variable expansion, evaluation, stepping, pause, restart and termination |
 | Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
+
+Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. A restart reopens associated files using their current contents.
 
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
@@ -67,7 +84,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, a fragmented stdio debugger and a TCP parent/child debugger. The editor suite exercises key sequences and the actual terminal using a pseudo-terminal. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits across focus changes, a fragmented stdio debugger, an external terminal recorder and a TCP parent/child debugger. The editor suite exercises key sequences and the actual terminal using a pseudo-terminal. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
@@ -85,9 +102,9 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 
 ## Current limits
 
-- The service loop follows the focused document. Switching documents closes the previous LSP document and can restart servers when language or workspace changes. A session supports up to five language servers and five debug adapters.
-- Workspace edits support text changes. Resource create, rename and delete operations are rejected. Watched-file notifications cover editor events without a system-wide file watcher.
+- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Pull diagnostics, inlays and automatic reference highlights refresh for the focused document.
+- Workspace edits support text changes. Server-requested resource creation, renaming and deletion are rejected. The editor sends matching post-operation and watched-file notifications on first writes and moves. There is no system-wide file watcher or pre-operation workspace edit request.
 - Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
-- DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests are declined. Breakpoints persist across debugging sessions for the lifetime of the editor.
+- DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. Environment overrides from these requests are ignored. Breakpoints persist across debugging sessions for the lifetime of the editor.
 - Git uses the installed Git CLI. Status and baseline reads run synchronously. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.
 - Review locking requires Linux `/proc/self/fd`. Sidecar IDs and numeric positions use signed 64-bit integers.

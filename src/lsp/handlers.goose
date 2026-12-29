@@ -53,7 +53,8 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
               method == req::References {
         goto_locations(c, value);
     } else if method == req::DocumentHighlightRequest {
-        select_references(c, value, r.cursor);
+        if r.context == 1 { receive_highlights(c, value, r.cursor); }
+        else { select_references(c, value, r.cursor); }
     } else if method == req::HoverRequest || method == req::SignatureHelpRequest {
         var text: u8[>..] = [];
         if method == req::HoverRequest { lsp::hover(value, text); }
@@ -93,7 +94,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         lsp::document_colors(current_document(c), value, c.client.id, colors);
         event::request_redraw(redraw);
     } else if method == req::InlayHintRequest && inlay_hints {
-        lsp::inlay_hints(current_document(c), value, c.client.id, hints);
+        lsp::inlay_hints(current_document(c), value, c.client.id, hints, inlay_limit);
         event::request_redraw(redraw);
     } else if method == req::ExecuteCommand {
         let message = rpc::text(value);
@@ -166,7 +167,7 @@ fn poll_connection(c: Connection) {
             let item = rpc::take_request(c.wire, c.client.resolving);
             if item.id > 0 { resolved(c, item, null); }
         }
-        remove_diagnostics(c.client.id);
+        lsp::clear_colors(colors, c.client.id);
         clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
         close_connection(c);

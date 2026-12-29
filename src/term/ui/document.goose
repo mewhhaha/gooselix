@@ -67,8 +67,8 @@ fn draw_hint(f: Frame&, hint: Inlay, x: i64, y: i64, line: Rect, style: Style) {
     var p = hint.start;
     var at = x;
     while p < hint.end && at < right(line) {
-        let end = hx::next_grapheme(f.labels[..hint.end], p);
-        let width = hx::grapheme_width(f.labels[..hint.end], p, at - x, 4);
+        let end = hx::next_grapheme(f.labels[..hint.end],p,true);
+        let width = hx::grapheme_width(f.labels[..hint.end], p, at - x, 4,end);
         if at >= line.x && at + width <= right(line) {
             put(f, at, y, f.labels[p..end], width, style, hint.pos);
         }
@@ -83,8 +83,9 @@ fn guide_limit(text: const u8[:], row: VisualLine, left: i64, width: i64,
     var col = row.prefix;
     var p = row.start;
     while p < row.line_end && col < left+width+indent && (text[p] == ' ' || text[p] == '\t') {
-        col += hx::grapheme_width(text,p,col,opts.tab_width);
-        p = hx::next_grapheme(text,p);
+        let after = hx::next_grapheme(text,p,true);
+        col += hx::grapheme_width(text,p,col,opts.tab_width,after);
+        p = after;
     }
     return col/indent*indent;
 }
@@ -177,8 +178,8 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             }
             let x = v.body.x + col - v.left;
             let newline = p == row.line_end;
-            let next = if newline { row.end } else { hx::next_grapheme(text, p) };
-            let width = if newline { 1 } else { hx::grapheme_width(text, p, col, opts.tab_width) };
+            let next = if newline { row.end } else { hx::next_grapheme(text,p,true) };
+            let width = if newline { 1 } else { hx::grapheme_width(text,p,col,opts.tab_width,next) };
             if x + width > v.body.x && x < right(v.body) {
                 let base = cell_at(f, max(v.body.x, x), y).style;
                 var style = base;

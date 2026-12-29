@@ -41,7 +41,11 @@ root struct IndentTree {
     spans: ts::Span[>..] = [],
     captures: ts::Capture[>..] = [],
     changed: i64[>..] = [],
-    active: i64 = 0,
+    active: i64 = -1,
+    first: i64 = -1,
+    past: i64 = -1,
+    ready: bool = false,
+    revision: i64 = -1,
 }
 
 fn indent_flag(name: const u8[:]) -> i64 {
@@ -98,7 +102,9 @@ fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, ne
     tree.changed.clear();
     tree.captures.clear();
     let layer = tree.layers[tree.active];
-    if !ts::layer_query(layer,tree.spans,text,"indents",first,past,-1,tree.captures,newline) { return false; }
+    if !ts::layer_query(layer,tree.spans,text,"indents",first,past,tree.revision,tree.captures,newline) {
+        return false;
+    }
     var i = 0;
     while i < tree.captures.len {
         let start = i;
@@ -124,26 +130,45 @@ fn layer_contains(layer: ts::Layer, spans: const ts::Span[:], pos: i64) -> bool 
     return false;
 }
 
-fn load_indent_tree(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
-    if ts::active.len == 0 || text.len == 0 { return false; }
-    tree.layers.clear();
-    tree.spans.clear();
-    tree.active = 0;
-    let first = if pos == text.len { pos - 1 } else { pos };
-    if !ts::layers(ts::active,text,first,min(text.len,pos + 1),-1,tree.layers,tree.spans) { return false; }
-    for layer,i in tree.layers {
-        if layer.language != ts::active && layer_contains(layer,tree.spans,pos) &&
-           layer.depth > tree.layers[tree.active].depth { tree.active = i; }
+// Keep the layer map and node table for the duration of one command.
+// Dense multi-cursors share the same window and every hybrid baseline
+// resolves its own injection layer. No buffer slices escape the command.
+fn indent_window_start(text: const u8[:], pos: i64) -> i64 {
+    var start = line_start(text,pos);
+    var n = 0;
+    while start > 0 && n < 4 {
+        start = prev_line(text,start);
+        let end = line_end(text,start);
+        if skip_space(text,start,end) < end { n += 1; }
     }
-    if tree.active > 0 {
-        let language = tree.layers[tree.active].language;
+    return start;
+}
+
+fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
+    if !tree.ready { return false; }
+    var selected = 0;
+    for layer,i in tree.layers {
+        if layer_contains(layer,tree.spans,pos) &&
+           layer.depth > tree.layers[selected].depth { selected = i; }
+    }
+    // Same-language macros are accounted for by the host tree, even if a
+    // different language is found between the host and the innermost layer.
+    if tree.layers[selected].language == ts::active { selected = 0; }
+    if selected == tree.active { return true; }
+    if selected > 0 {
+        let language = tree.layers[selected].language;
         var source: u8[>..] = [];
         if ts::parser_for(language) < 0 || !ts::read_query(language,"indents",source) {
-            tree.active = 0;
+            selected = 0;
         }
     }
+    if selected == tree.active { return true; }
+    tree.active = -1;
     tree.nodes.clear();
-    if !ts::layer_nodes(tree.layers[tree.active],tree.spans,text,tree.nodes) { return false; }
+    if !ts::layer_nodes(tree.layers[selected],tree.spans,text,tree.nodes,tree.first,tree.past,tree.revision) {
+        return false;
+    }
+    tree.active = selected;
     tree.info.clear();
     tree.changed.clear();
     for node,i in tree.nodes {
@@ -155,6 +180,27 @@ fn load_indent_tree(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
         }
     }
     return true;
+}
+
+fn prepare_indent_layers(tree: IndentTree&, text: const u8[:], pos: i64, whole: bool = false) -> bool {
+    if ts::active.len == 0 || text.len == 0 { return false; }
+    let first = if whole { 0 } else { indent_window_start(text,pos) };
+    let past = if whole { text.len } else { max(next_line(text,pos),min(text.len,pos+2048)) };
+    if tree.first < 0 || first < tree.first || pos >= tree.past || (whole && tree.past < text.len) {
+        tree.layers.clear();
+        tree.spans.clear();
+        tree.active = -1;
+        tree.first = first;
+        tree.past = past;
+        // A known injection with no installed parser still owns its range.
+        // It makes Helix fall back to the root, bypassing older injections.
+        tree.ready = ts::layers(ts::active,text,first,past,tree.revision,tree.layers,tree.spans,true);
+    }
+    return tree.ready;
+}
+
+fn load_indent_tree(tree: IndentTree&, text: const u8[:], pos: i64, whole: bool = false) -> bool {
+    return prepare_indent_layers(tree,text,pos,whole) && select_indent_layer(tree,text,pos);
 }
 
 fn indent_line_level(text: const u8[:], pos: i64, tab_width: i64, unit: i64) -> i64 {
@@ -211,14 +257,14 @@ fn query_indents_at(tree: IndentTree&, text: const u8[:], pos: i64, newline: boo
     return query_indents(tree,text,first,past,if newline { pos } else { -1 });
 }
 
-fn is_outdent_token_at(text: const u8[:], pos: i64) -> bool {
-    var tree = IndentTree {};
+fn is_outdent_token_at(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
+    var tree = IndentTree { revision: revision, .. };
     if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
     return indent_scope_flags(tree,pos,DECREASE | OUTDENT_ALWAYS);
 }
 
-fn is_opaque_interior(text: const u8[:], pos: i64) -> bool {
-    var tree = IndentTree {};
+fn is_opaque_interior(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
+    var tree = IndentTree { revision: revision, .. };
     if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
     let start = line_start(text,pos);
     for &capture in tree.captures {

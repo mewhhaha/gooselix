@@ -1,4 +1,5 @@
 """Exercise the actual Linux terminal backend over a pseudo-terminal."""
+import base64
 import fcntl
 import os
 import re
@@ -83,6 +84,28 @@ class Terminal(Sandbox):
         self.send(b"\x1b[27u:wq\r")
         self.finish()
         self.assertEqual(path.read_bytes(), b":q!\n" + body)
+
+    def test_termcode_clipboard(self):
+        body = "red 👩‍💻\n".encode()
+        self.file("config/helix/config.toml", b'[editor]\nclipboard-provider = "termcode"\n')
+        p = self.file("clip.txt", body)
+        self.start(p.name)
+        for selection, command in [(b"c", b"clipboard-yank"), (b"p", b"primary-clipboard-yank")]:
+            self.send(b"%:" + command + b"\r")
+            self.expect(b"\x1b]52;" + selection + b";" + base64.b64encode(body) + b"\x1b\\")
+        self.send(b'"+p:wq\r')
+        self.finish()
+        self.assertEqual(p.read_bytes(), body * 2)
+
+    def test_chunked_paste(self):
+        path = self.file("chunks.txt")
+        self.start(path.name)
+        body = b"abc" * 327680 + b"\n:q!\n"
+        self.send(b"i\x1b[200~" + body + b"\x1b[20")
+        time.sleep(0.055)
+        self.send(b"1~\x1b[200~second\x1b[201~\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), body + b"second\n")
 
     def test_conflict_and_force(self):
         path = self.file("edit.txt", b"before\n")

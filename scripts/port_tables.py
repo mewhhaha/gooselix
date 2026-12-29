@@ -127,6 +127,7 @@ def language_table(root):
         if isinstance(blocks[0], str):
             blocks = [dict(start=blocks[0], end=blocks[1])]
         formatter = lang.get("formatter", {})
+        wrap = lang.get("soft-wrap", {})
         types = lang.get("file-types", [])
         extensions = [ext for ext in types if isinstance(ext, str)]
         globs = [obj["glob"] for obj in types if isinstance(obj, dict)]
@@ -141,13 +142,18 @@ def language_table(root):
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
                          else ("" if pairs is False else "default"),
-                         lang.get("grammar",lang["name"]), lang.get("injection-regex","")))
+                         lang.get("grammar", lang["name"]), lang.get("injection-regex", ""),
+                         int(wrap.get("enable", -1)), int(wrap.get("wrap-at-text-width", -1)),
+                         wrap.get("max-wrap", -1), wrap.get("max-indent-retain", -1),
+                         wrap.get("wrap-indicator", "\0"),
+                         json.dumps(lang["rulers"]) if "rulers" in lang else ""))
     s = "const u8[:]"
     table("src/core/syntax/config.goose", "languages.toml", "syntax", "LANGUAGES", "Language",
           dict(name=s, scope=s, extensions=s, globs=s, shebangs=s, tab_width="i64", unit=s,
                comment=s, comment_tokens=s, block_start=s, block_end=s, block_tokens=s,
                text_width="i64", formatter=s, arguments=s, auto_format="bool",
-               pairs=s, grammar=s, injection_regex=s), settings)
+               pairs=s, grammar=s, injection_regex=s, soft_wrap="i64", wrap_at_text_width="i64",
+               max_wrap="i64", max_indent_retain="i64", wrap_indicator=s, rulers=s), settings)
 
 
 if __name__ == "__main__":

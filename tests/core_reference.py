@@ -1,4 +1,4 @@
-"""Optional Helix test adapters for core_parity.py.
+"""Optional Helix test adapters for core_parity.py and core_newlines.py.
 
 Each adapter only invokes the reference crate and serializes its public
 results. It runs in a temporary directory, using pre-built dependencies.
@@ -225,20 +225,65 @@ fn main() {
 """
 
 
-def compile_adapters(deps, tmp):
-    def adapter(name, source, libraries):
-        path = tmp / f"{name}.rs"
-        path.write_text(source)
-        cmd = [os.environ.get("RUSTC", "rustc"), "--edition=2021", "-L", f"dependency={deps}"]
-        for lib in libraries:
-            entries = list(deps.glob(f"lib{lib}-*.rlib"))
-            if len(entries) != 1:
-                raise ValueError(f"{deps} needs exactly one compiled {lib} library")
-            cmd.extend(["--extern", f"{lib}={entries[0]}"])
-        subprocess.run([*cmd, path, "-o", tmp / name], cwd=tmp, check=True)
-        return tmp / name
+NEWLINES = r"""
+use helix_core::{
+    indent::{indent_for_newline, IndentStyle},
+    syntax::config::IndentationHeuristic, Rope, Syntax,
+};
+use std::io::{self, Read, Write};
+fn main() -> io::Result<()> {
+    let loader = helix_core::config::default_lang_loader();
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    for line in buf.split_terminator('\0') {
+        let (lang,rest) = line.split_once('\t').unwrap();
+        let (width,rest) = rest.split_once('\t').unwrap();
+        let (points,content) = rest.split_once('\t').unwrap();
+        let language = loader.language_for_name(lang).unwrap();
+        let doc = Rope::from_str(content);
+        let text = doc.slice(..);
+        let style = match width {
+            "0" => IndentStyle::Tabs,
+            _ => IndentStyle::Spaces(width.parse().unwrap()),
+        };
+        let syntax = Syntax::new(text,language,&loader).unwrap();
+        for p in points.split(',') {
+            let at = text.byte_to_char(p.parse().unwrap());
+            let row = text.char_to_line(at);
+            for h in [IndentationHeuristic::TreeSitter,IndentationHeuristic::Hybrid] {
+                let indent = indent_for_newline(&loader,Some(&syntax),&h,&style,4,text,row,at,row);
+                write!(out,"{}\0",indent)?;
+            }
+        }
+    }
+    out.flush()
+}
+"""
 
+
+def compile_adapter(deps, tmp, name, source, libraries):
+    path = tmp / f"{name}.rs"
+    path.write_text(source)
+    cmd = [
+        os.environ.get("RUSTC", "rustc"),
+        "--edition=2021",
+        "-L",
+        f"dependency={deps}",
+    ]
+    for lib in libraries:
+        entries = list(deps.glob(f"lib{lib}-*.rlib"))
+        if len(entries) != 1:
+            raise ValueError(f"{deps} needs exactly one compiled {lib} library")
+        cmd.extend(["--extern", f"{lib}={entries[0]}"])
+    subprocess.run([*cmd, path, "-o", tmp / name], cwd=tmp, check=True)
+    return tmp / name
+
+
+def compile_adapters(deps, tmp):
     return (
-        adapter("core_cases", CORE, ["helix_core"]),
-        adapter("fuzzy_cases", FUZZY, ["nucleo_matcher", "unicode_segmentation"]),
+        compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
+        compile_adapter(
+            deps, tmp, "fuzzy_cases", FUZZY, ["nucleo_matcher", "unicode_segmentation"]
+        ),
     )

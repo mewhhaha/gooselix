@@ -9,6 +9,7 @@ import core.line_ending;
 import core.position;
 import core.selection;
 import view.document;
+import view.clipboard;
 import view.editor;
 import view.files;
 import view.graphics;
@@ -216,7 +217,9 @@ fn interactive(e: Editor&) -> bool {
         tty.output = fd;
     }
     var frame = tui::Frame {};
+    clipboard::tty = tty.output;
     defer {
+        clipboard::tty = -1;
         restore(tty,frame);
         if tty.input != 0 { let _ = unix::hx_close(tty.input); }
         if tty.signals >= 0 {

@@ -134,6 +134,7 @@ fn additional_languages() {
 
 fn main() {
     bounded_ranges();
+    injection_precedence();
     var source: u8[>..] = [];
     assert(ts::read_query("javascript","highlights",source));
     assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
@@ -151,6 +152,8 @@ fn main() {
     fixture("python",python,"module",python,"test_sum","a");
     incremental();
     long_function();
+    partial_nodes();
+    format_injection();
     javascript_predicates();
     rendering();
     if arg_count() > 2 { additional_languages(); }
@@ -236,4 +239,79 @@ fn combined_layers() {
         html = true;
     }
     assert(html);
+}
+
+fn partial_nodes() {
+    var text: u8[>..] = [];
+    let line = "fn value(x: u32) -> u32 { x + 1 }\n";
+    for _ in 3000 { text.append(line); }
+    text.append("fn here() {\n    let x = value(7);\n    ");
+    let pos = text.len;
+    text.append("\n}\n");
+    for _ in 3000 { text.append(line); }
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    var nodes: ts::Node[>..] = [];
+    assert(ts::layers("rust",text,pos,pos+1,-1,layers,spans));
+    assert(ts::layer_nodes(layers[0],spans,text,nodes,pos,pos+1));
+    assert(nodes.len >= 6 && nodes.len < 50 && nodes[0].kind == "source_file");
+    var previous = false;
+    var following = false;
+    for &node,i in nodes {
+        if i > 0 { assert(node.parent >= 0 && node.parent < i); }
+        if node.kind == ";" && node.end == pos-5 { previous = true; }
+        if node.kind == "}" && node.start == pos+1 { following = true; }
+    }
+    assert(previous && following);
+    for edge in [0,text.len] {
+        nodes.clear();
+        assert(ts::layer_nodes(layers[0],spans,text,nodes,edge,edge));
+        assert(nodes.len >= 2 && nodes.len < 50);
+    }
+}
+
+fn injection_precedence() {
+    var layers: ts::Layer[>..] = [ts::Layer { language: "rust", start: 0, end: 30, .. }];
+    var spans: ts::Span[>..] = [];
+    let content = [
+        ts::Capture { start: 1, end: 14, name: "injection.content", group: 0, pattern: 2,
+                      property: "rust", include_children: true, .. },
+        ts::Capture { start: 3, end: 13, name: "injection.content", group: 1, pattern: 6,
+                      property: "json", include_children: true, .. },
+        ts::Capture { start: 15, end: 17, name: "injection.content", group: 2, pattern: 8,
+                      property: "html", .. },
+        ts::Capture { start: 19, end: 22, name: "injection.content", group: 2, pattern: 8,
+                      property: "html", .. },
+        ts::Capture { start: 25, end: 29, name: "injection.content", group: 3, pattern: 8,
+                      property: "html", .. },
+    ];
+    ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true);
+    assert(layers.len == 4 && layers[1].language == "json");
+    assert(layers[2].start == 15 && layers[2].end == 22 && layers[2].past-layers[2].first == 2);
+    assert(layers[3].start == 25 && layers[3].end == 29);
+    var adjacent: ts::Span[>..] = [
+        ts::Span { start: 0, end: 10, .. },
+        ts::Span { start: 10, end: 20, .. },
+        ts::Span { start: 20, end: 25, .. },
+        ts::Span { start: 2, end: 23, .. },
+    ];
+    let layer = ts::Layer { start: 0, end: 25, first: 0, past: 3, .. };
+    ts::restrict_spans(layer,adjacent,3);
+    assert(adjacent.len == 4 && adjacent[3].start == 2 && adjacent[3].end == 23);
+}
+
+fn format_injection() {
+    let source = "fn f() { anyhow!(\"No debug adapter\"); Ok(json!(lsp::ApplyWorkspaceEditResponse { applied: true })) }";
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    assert(ts::layers("rust",source,0,source.len,-1,layers,spans,true));
+    var json = false;
+    var format_args = false;
+    for layer in layers {
+        if layer.language == "json" { json = source[layer.start..layer.end] == "{ applied: true }"; }
+        if layer.language == "rust-format-args" {
+            format_args = layer.depth == 2 && layers[layer.parent].language == "rust-format-args-macro";
+        }
+    }
+    assert(json && format_args);
 }

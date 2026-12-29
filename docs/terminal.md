@@ -41,13 +41,23 @@ bracketed paste. The input decoder leaves incomplete sequences buffered.
 Text from files and popups passes through the cell renderer, which displays
 control characters as glyphs.
 
+The backend queries terminal capabilities on entry. A reply can arrive
+after the first frame and trigger a repaint. In the default
+`editor.kitty-keyboard-protocol = "auto"` mode, the decoder asks for
+disambiguated keys and alternate key codes only after the terminal reports
+support. A second query verifies the active flags. Incomplete support
+restores the original keyboard mode. The `"enabled"` and `"disabled"`
+settings force the corresponding behavior.
+
 The file picker highlights matching graphemes using the same matcher that
 ranks candidates. A pane wider than 72 columns can show the selected file,
 directory, or a message for missing, binary, and oversized files. Open
 documents use their unsaved text. Disk previews reuse up to 32 entries
 and 32 MiB, rechecking file metadata before reuse. Individual previews are
 limited to 10 MiB. Directory previews show at most 256 entries. Files above
-1 MiB use lexical highlighting in the preview.
+1 MiB use lexical highlighting in the preview. The reader accepts UTF-8,
+UTF-16, and UTF-32 byte-order marks before checking for binary data.
+Non-UTF-8 text uses the same `iconv` conversion as the document loader.
 
 ## Appearance
 
@@ -64,6 +74,26 @@ Custom files are searched in the following order.
 built in. A theme can inherit from a same-named file in a lower-priority
 directory. Cycles with no remaining candidate fail before changing the
 active theme. The loader merges palettes before resolving style scopes.
+
+A constant theme uses `theme = "default"`. An adaptive theme can follow
+the terminal's light and dark preference through mode 2031.
+
+```toml
+theme = { dark = "ayu_dark", light = "ayu_light", fallback = "default" }
+```
+
+The optional `fallback` is used until the terminal reports a preference.
+Without a fallback the dark theme is used. A manual `:theme NAME` override
+keeps the selected theme across later preference changes.
+
+The backend checks environment variables, terminfo extension names and
+terminal reports for RGB colors and extended underline styles. The options
+`editor.true-color = true` and `editor.undercurl = true` force support if
+detection misses it. A terminal without RGB support uses `base16_default`
+when a theme requires RGB foreground or background colors. Standalone RGB
+swatches are approximated with the xterm indexed palette. The editor sends
+a dynamic background only after receiving a valid OSC 11 color response,
+restores that color on exit, and skips background changes under tmux.
 
 A short `config.toml` example enables wrapping, rainbow brackets, and the
 fork's optional graphical cursor.
@@ -104,7 +134,7 @@ right = ["diagnostics", "selections", "position", "file-encoding"]
 ```
 
 Cursor smear requires a directly connected Kitty or Ghostty terminal that
-reports cell pixel dimensions. It stays off in tmux and GNU Screen. The
+reports cell pixel dimensions. It stays off in tmux, Zellij, and GNU Screen. The
 backend uses Kitty graphics with chunked RGBA frames. Supported Ghostty
 1.4 or newer releases can play a bounded clip in the terminal. Other
 supported terminals receive timed updates from the editor.
@@ -150,14 +180,18 @@ bytes, included ranges, and query text over local pipes. It receives byte
 offsets and capture metadata. Language selection, query inheritance,
 predicate evaluation, nested injections, local names, rainbow brackets,
 and styling run in Goose. The adapter can reuse the previous tree after
-an edit. A pool retains up to six active language processes.
+an edit. A pool retains up to six active language processes. Ranged node
+requests for indentation seek to the relevant subtree and retain ancestors,
+the last preceding leaf, and following siblings.
 
 ## Verification and limits
 
 - `make test` exercises the offline path, including input, rendering,
   previews, theme loading, clipping, split movement, and grammar settings.
   `tests/tui_cursor.py` independently decodes the generated Kitty packets
-  with Python's base64 and zlib implementations.
+  with Python's base64 and zlib implementations. `tests/tui_protocol.py`
+  sends simulated terminal replies over a real pseudo-terminal and checks
+  keyboard negotiation, adaptive colors, and restoration on exit.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
   standard TOML parser across every bundled theme and scope. This test
   requires Python 3.11 or newer.

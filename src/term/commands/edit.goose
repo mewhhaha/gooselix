@@ -169,7 +169,7 @@ fn reorder(e: Editor&, cmd: const u8[:]) {
 
 fn toggle_comments(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
-    hx::toggle_comments(e.text,e.ranges,e.primary,cmd,e.docs[e.doc].language,t);
+    hx::toggle_comments(e.text,e.ranges,e.primary,cmd,e.docs[e.doc].language,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
     exit_select(e);
 }
