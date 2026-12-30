@@ -199,4 +199,34 @@ export fn hx_worker_isolate(keep: i64) -> i64 {
     return if first < 0 { first } else { rest };
 }
 
+// Reader children still use Goose list_dir and read_file via wtime.
+// The launcher grants "/" before editor descriptors are allocated.
+// Keep the grant by directory identity even when inherited descriptors
+// have displaced it from fd 3. No host call exposes the grant table.
+export fn hx_reader_isolate(keep: i64) -> i64 {
+    if keep < 0 || keep > 0x7fffffff { return -22; }
+    var slash: u8[2] = [47,0];
+    var data: u8[256] = [0;256];
+    let path = host_address(slash[..]);
+    let at = host_address(data[..]);
+    let rc = call(sys::STATX,-100,path,0,0x7ff,at);
+    if rc < 0 { return rc; }
+    let inode = host_load64(at+32);
+    let device = host_load64(at+136);
+    for fd in 3..keep {
+        if call(sys::STATX,fd,path+1,0x1000,0x7ff,at) != 0 ||
+           host_load64(at+32) != inode || host_load64(at+136) != device { continue; }
+        if fd > 3 {
+            let first = call(sys::CLOSE_RANGE,3,fd-1,0);
+            if first < 0 { return first; }
+        }
+        if keep > fd+1 {
+            let middle = call(sys::CLOSE_RANGE,fd+1,keep-1,0);
+            if middle < 0 { return middle; }
+        }
+        return call(sys::CLOSE_RANGE,keep+1,0xffffffff,0);
+    }
+    return -9;
+}
+
 export fn hx_writer_exit(code: i64) { child_exit(code); }

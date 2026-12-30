@@ -2,15 +2,21 @@ import os;
 import platform.process;
 import platform.linux;
 
-fn worker_isolation(inherited: i64) {
+fn worker_isolation(inherited: i64, reader: bool = false) {
     var fd: i32[1] = [-1];
     let child = unix::hx_writer_start(fd[..]);
     if child == 0 {
-        let rc = unix::hx_worker_isolate(fd[0]);
+        let rc = if reader { unix::hx_reader_isolate(fd[0]) } else { unix::hx_worker_isolate(fd[0]) };
         // Linux 5.9 introduced close_range. Older kernels and some
         // emulators lack it. The retained endpoint must work either way.
         if rc == 0 && unix::hx_send("unwanted",inherited) != -9 { unix::hx_writer_exit(1); }
         if rc < 0 && rc != -38 && rc != -1 { unix::hx_writer_exit(2); }
+        if reader {
+            var names: u8[>..] = [];
+            var data: u8[>..] = [];
+            if !list_dir("src",names) || names.len == 0 { unix::hx_writer_exit(4); }
+            if !read_file("src/test_platform.goose",data) || data.len == 0 { unix::hx_writer_exit(5); }
+        }
         if unix::hx_send("ok",fd[0]) != 2 { unix::hx_writer_exit(3); }
         unix::hx_writer_exit(0);
     }
@@ -64,6 +70,7 @@ fn main() {
     let h = proc::spawn("cat","","");
     assert(h > 0);
     worker_isolation(proc::children[h-1].io);
+    worker_isolation(proc::children[h-1].io,true);
     assert(proc::send(h,"abc"));
     assert(proc::tcp_status(h) == -9);
     out.clear();
