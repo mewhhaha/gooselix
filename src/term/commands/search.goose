@@ -9,6 +9,7 @@ import term.ui.formatter;
 import core.selection;
 import view.document;
 import view.editor;
+import view.graphics;
 import view.register;
 import term.commands.typed;
 
@@ -79,12 +80,36 @@ fn center_search_hit(e: Editor&) {
 
 fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
     var displaced: hx::Range[>..] = [];
-    for _ in times {
+    var remaining = times;
+    var previous = 0;
+    var primary = -1;
+    var view = tui::Viewport {};
+    var snapshot: hx::Range[>..] = [];
+    while remaining > 0 {
+        remaining -= 1;
         let before = e.ranges[e.primary];
         let length = e.ranges.len+displaced.len;
         if !hx::search_buffered(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search,displaced) { break; }
         center_search_hit(e);
-        if e.ranges.len+displaced.len == length && e.ranges[e.primary] == before { break; }
+        let after = e.ranges[e.primary];
+        if e.ranges.len+displaced.len == length && after == before { break; }
+        // Large counts can wrap millions of times. At a wrap the reverse
+        // cache is empty. If the selection and viewport also repeat, skip
+        // full cycles and retain the same final viewport and wrap notice.
+        if times < 32 || !hx::search_wrapped { continue; }
+        if direction > 0 && hx::lo(after) > hx::lo(before) { continue; }
+        if direction < 0 && hx::lo(after) < hx::lo(before) { continue; }
+        hx::finish_search(e.ranges,displaced);
+        let vp = if e.tree.focus == 0 { tui::Viewport {} } else { e.tree.nodes[e.tree.focus].vp };
+        if e.primary == primary && vp == view && e.ranges == snapshot {
+            remaining %= previous-remaining;
+        } else {
+            snapshot.clear();
+            snapshot.append(e.ranges);
+            primary = e.primary;
+            previous = remaining;
+            view = vp;
+        }
     }
     hx::finish_search(e.ranges,displaced);
 }

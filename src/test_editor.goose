@@ -39,6 +39,28 @@ import core.transaction;
 import core.selection;
 import os;
 
+fn search_cycle_tests() {
+    // All four commands wrap through three matches. A count of 100
+    // million has one step left over after the last complete pass.
+    for keys,i in [
+        "/a<ret>100000000n", "/a<ret>100000000N",
+        "/a<ret>v100000000n", "/a<ret>v100000000N",
+    ] {
+        var config = editor::Config {};
+        var history = hx::History {};
+        var registers = reg::Registers {};
+        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        editor::init(e);
+        editor::switch(e,editor::new_buffer(e,"","a ax a\n"));
+        assert(editor::run_keys(e,keys));
+        assert(e.status == "Wrapped around document" && !e.error);
+        assert(editor::cursor(e) == (if i%2 == 0 { 5 } else { 0 }));
+        if i < 2 { assert(e.ranges.len == 1 && e.primary == 0); }
+        else { assert(e.ranges == [hx::range(0,1),hx::range(2,3),hx::range(5,6)]); }
+        editor::release(e);
+    }
+}
+
 fn picker_rescore_tests() {
     var config = editor::Config {};
     var history = hx::History {};
@@ -358,6 +380,7 @@ fn popup_keys() {
 }
 
 fn main() {
+    search_cycle_tests();
     popup_keys();
     picker_rescore_tests();
     picker_start_tests();

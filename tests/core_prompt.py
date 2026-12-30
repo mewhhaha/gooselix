@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "search_cycles": "a27a7e9e659e46f6810d30908b5a4708dce6ae618111f24131b6c5abbc5023a4",
     "multi_search": "211c3cc8ab28b1bcc12d18d033c481be706efc7fd7a5e6723b9eea3037c43729",
     "multi_format": "1922c0273d866c72467cd135b0ea0f31d456d638b3e623e8081a2baa99586d87",
     "multi_transform": "7d0ae524586d9c6f571747d877a2206a1348b08b0e1bfebebe585484c424105e",
@@ -621,6 +622,38 @@ def reverse_windows():
 
 
 # fmt: off
+def search_cycles():
+    # The final viewport motion exposes the top, center or bottom row
+    # after traversing the same matches through many complete wraps.
+    rng = random.Random(5851)
+    tall = "".join(("a" if n in [5, 151, 298, 307] else "x") + "\n" for n in range(330))
+    wide = ("a" + "x " * 85) * 6 + "\n"
+    examples = [
+        ("aba bab aba\n\naba\n", ["a", "ab", "b", "aba|ba", r"\w+", r"\b"]),
+        ("ababbabaabbabab\n", ["ab|ba", "aa", "a+", "b+", "[ba]{2}", "a"]),
+        ("áxy áb áxy\nxy\n", ["a", r"\x{301}", "xy", "x", "y", "xy|a"]),
+        ("αβγΣςσΑβΣσ\nαβγ\n", ["(?i)σ", "(?i)α", "β", r"\w", r"\p{Greek}"]),
+        ("a\r\nb\r\na\r\na\r\n", ["a", r"\r", r"\n", "^", "$", r"\s+"]),
+        (tall, ["a", "^a", "a$"]),
+        (wide, ["a", "ax", "a."]),
+    ]
+    for i in range(512):
+        text, patterns = rng.choice(examples)
+        pairs = multi_ranges(rng, text, i, 1 + i % 4)
+        keys = rng.choice(["/", "?", "v/", "v?"]) + keyseq(rng.choice(patterns)) + "<ret>"
+        keys += rng.choice(["", "v"]) + str(rng.randint(32, 127)) + rng.choice(["n", "N"])
+        if i % 3 == 0:
+            keys += rng.choice(["<esc>gc", "<esc>gt", "<esc>gb", "<esc><C-f>"])
+        if text == wide and i % 2:
+            keys = ":set<space>soft-wrap.enable<space>true<ret>" + keys
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
 def multi_search():
     # Replacement/extension can jump across and absorb existing ranges.
     # Include partial graphemes, overlapping alternatives, nullable rows,
@@ -855,6 +888,7 @@ def main():
         for group in (
             search,
             multi_search,
+            search_cycles,
             reverse_windows,
             find,
             multi_find,
