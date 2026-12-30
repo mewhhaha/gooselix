@@ -11,6 +11,7 @@ import core.search.program;
 import loader.glob;
 import loader.language_config;
 import loader.language_fields;
+import loader.language_services;
 import loader.toml_tree;
 import loader.toml_value;
 import stdx.string_list;
@@ -299,7 +300,7 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
         row.arguments = Field { start:at,end:data.len };
         return true;
     }
-    toml::known_field(langconfig::LANGUAGE_FIELDS,key)
+    langconfig::valid_service_option(t,id)
 }
 
 fn profile_index(p: Profiles&, name: const u8[:]) -> i64 {
@@ -362,6 +363,7 @@ fn load_table(p: Profiles&, t: const toml::Tree&, table: i64, err: u8[>..]&) -> 
 }
 
 fn load_profiles(p: Profiles&, t: const toml::Tree&, err: u8[>..]&) -> bool {
+    if !langconfig::validate_servers(t,err) { return false; }
     let list = toml::member(t,0,"language");
     if list < 0 { return true; }
     if !toml::is_array(t,list) { err.append("Expected an array of language tables"); return false; }

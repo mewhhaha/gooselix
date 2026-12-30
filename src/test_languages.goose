@@ -52,8 +52,44 @@ fn test_language_layers() {
     assert(err.len > 0);
 }
 
+fn test_service_options() {
+    for entry in [
+        "language-servers=[{name='x',only-features=['unknown']}]",
+        "language-servers=[{name='x',except-features='format'}]",
+        "word-completion=[true,0]", "word-completion.trigger-length=256",
+        "path-completion=1", "diagnostic-severity='warn'", "roots=['[']",
+        "workspace-lsp-roots=[1]", "persistent-diagnostic-sources=true",
+        "code-actions-on-save={}", "language-id=false",
+    ] {
+        var source: u8[>..] = [];
+        format(source,"[[language]]\nname='rust'\n",entry);
+        var err: u8[>..] = [];
+        var p = syntax::Profiles {};
+        assert(!syntax::load_profiles(p,source,err) && err.len > 0);
+    }
+    for entry in [
+        "[language-server.x]\nargs=[]", "[language-server.x]\ncommand=1",
+        "[language-server.gopls]\nargs=[1]", "[language-server.gopls]\ntimeout=-1",
+        "[language-server.gopls]\nenvironment={FLAG=true}",
+        "[language-server.gopls]\nrequired-root-patterns=['[']",
+    ] {
+        var err: u8[>..] = [];
+        var p = syntax::Profiles {};
+        assert(!syntax::load_profiles(p,entry,err) && err.len > 0);
+    }
+    var t = toml::Tree {};
+    var err: u8[>..] = [];
+    // Only the merged configuration is deserialized, so the second
+    // file can repair a type mismatch or supply a missing command.
+    assert(langconfig::add(t,"[language-server.x]\nargs=[1]\n[language-server.gopls]\ntimeout=0",err));
+    assert(langconfig::add(t,"[language-server.x]\ncommand='run'\nargs=[]\n[[language]]\nname='go'\nword-completion=[true,4]\ndiagnostic-severity={warning={}}\n",err));
+    var p = syntax::Profiles {};
+    assert(syntax::load_profiles(p,t,err));
+}
+
 fn main() {
     test_language_layers();
+    test_service_options();
     var p = syntax::Profiles {};
     var err: u8[>..] = [];
     assert(syntax::load_profiles(p,SOURCE,err));
