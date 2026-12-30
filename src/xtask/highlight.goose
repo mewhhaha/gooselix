@@ -8,7 +8,7 @@ import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.layers;
 import core.syntax.transport;
-import core.unicode_tables;
+import stdx.debug;
 import stdx.path;
 import xtask.path;
 import xtask.helpers;
@@ -75,35 +75,6 @@ fn winning_at(spans: const Winning[:], byte: i64) -> i64 {
     }
     if lo < spans.len && spans[lo].start <= byte { return spans[lo].mark; }
     return -1;
-}
-
-fn debug_text(src: const u8[:], out: u8[>..]&) {
-    let digits = "0123456789abcdef";
-    out.push('"');
-    var p = 0;
-    while p < src.len {
-        let ch = hx::char_at(src,p);
-        let next = hx::next_char(src,p);
-        let kind = hx::char_category_id(ch);
-        // Rust string debug output escapes the Grapheme_Extend property.
-        // GCB=Extend also includes the five emoji skin tone modifiers.
-        let extend = (hx::unicode_attrs(ch) & 15) == ucd::GCB_EXTEND &&
-                     !(ch >= 0x1f3fb && ch <= 0x1f3ff);
-        if ch == 0 { out.append("\\0"); }
-        else if ch == '\t' { out.append("\\t"); }
-        else if ch == '\n' { out.append("\\n"); }
-        else if ch == '\r' { out.append("\\r"); }
-        else if ch == '"' || ch == '\\' { out.push('\\'); out.push(src[p]); }
-        else if ch != ' ' && (kind == 0 || kind >= 23 || extend) {
-            out.append("\\u{");
-            var bits = 20;
-            while bits > 0 && ch >> bits == 0 { bits -= 4; }
-            while bits >= 0 { out.push(digits[(ch >> bits) & 15]); bits -= 4; }
-            out.push('}');
-        } else { out.append(src[p..next]); }
-        p = next;
-    }
-    out.push('"');
 }
 
 fn check_assertions(report: HighlightReport&, file: const u8[:], text: const u8[:],
@@ -189,7 +160,7 @@ fn highlight_file(file: const u8[:], language: const u8[:], dump: bool,
             let content = text[span.start..span.end];
             if hx::skip_space(content,0,content.len) == content.len { continue; }
             escaped.clear();
-            debug_text(content,escaped);
+            debug::quoted(escaped,content);
             print(marks[span.mark].name,"\t",escaped);
         }
     } else {

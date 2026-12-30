@@ -235,6 +235,10 @@ fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
     state = target;
 }
 
+// Shift Out, Shift In and Escape cannot occur as literal input in
+// ISO-2022-JP. encoding_rs reports U+FFFD for these three failures.
+fn iso_control(ch: i64) -> bool { ch == 14 || ch == 15 || ch == 27 }
+
 fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
     let limit = unix::document_limit();
     let id = codec(name);
@@ -248,7 +252,7 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool 
         p = q;
         if ch < 128 {
             if id == ISO_2022_JP {
-                if ch == 14 || ch == 15 || ch == 27 { return false; }
+                if iso_control(ch) { return false; }
                 if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state,ASCII_SET,out); }
             }
             out.push(ch as u8);

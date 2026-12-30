@@ -1,6 +1,7 @@
 // helix-term/src/commands/{typed.rs, ...} -- data transformations.
 namespace editor;
 import std;
+import stdx.debug;
 import core.chars;
 import core.case_conversion;
 import core.command_line;
@@ -14,6 +15,7 @@ import view.document;
 import platform.linux;
 import view.editor;
 import view.encoding;
+import view.multibyte;
 import view.transcode;
 import term.commands.options;
 
@@ -164,14 +166,9 @@ fn character_info(e: Editor&) {
         if utf8 || fallback_utf8 { encoded.append(active_text(e)[p..q]); }
         else if !encoding::encode(active_text(e)[p..q],enc,false,encoded) {
             var err: u8[>..] = [];
-            err.push('\'');
-            let category = hx::char_category_id(ch);
-            if category == 0 || category >= 23 || category == 6 || category == 8 {
-                err.append("\\u{");
-                format_int(err,ch,16);
-                err.push('}');
-            } else { err.append(active_text(e)[p..q]); }
-            format(err,"' cannot be mapped to ",enc);
+            let unmappable = if enc == "ISO-2022-JP" && encoding::iso_control(ch) { 0xfffd } else { ch };
+            debug::character(err,unmappable);
+            format(err," cannot be mapped to ",enc);
             command_error(e,"character-info",err);
             return;
         }

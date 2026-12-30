@@ -762,6 +762,20 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot(":encoding latin1<ret>:character-info<ret>", data="😀\n".encode())["status"],
                          "'character-info': '😀' cannot be mapped to windows-1252")
 
+    def test_unmappable_character_info(self):
+        for value, name, shown in [
+            ("\u09be", "windows-1252", r"\u{9be}"),
+            ("\U0001d16e", "KOI8-U", r"\u{1d16e}"),
+            ("\U0001f3fc", "windows-1252", "\U0001f3fc"),
+            ("\x0e", "ISO-2022-JP", "�"),
+            ("\x0f", "ISO-2022-JP", "�"),
+            ("\x1b", "ISO-2022-JP", "�"),
+        ]:
+            with self.subTest(value=value, encoding=name):
+                result = self.snapshot(f":encoding {name}<ret>:char<ret>", data=(value + "\n").encode())
+                self.assertTrue(result["error"])
+                self.assertEqual(result["status"], f"'character-info': '{shown}' cannot be mapped to {name}")
+
     def test_multibyte_read_write(self):
         for codec, text in [
             ("big5", "你好世界"), ("euc-kr", "한국어"), ("euc-jp", "日本語"),
