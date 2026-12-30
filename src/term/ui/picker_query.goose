@@ -2,6 +2,7 @@
 // a primary (hidden) contents column and a visible, fuzzy path column.
 namespace pick;
 import std;
+import os;
 import core.fuzzy;
 import core.graphemes;
 import term.ui.picker_match;
@@ -208,43 +209,67 @@ fn column_value(row: const u8[:], column: i64, count: i64) -> const u8[:] {
     row[start..column_end(row,start,column == count-1)]
 }
 
-fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
-                  candidates: i64[>..]&, filtered: u8[>..]&) {
-    var c = Columns {};
-    parse_columns(title,query,c);
+// A matcher owns the query for one column at a time. Compact the
+// surviving rows in place so subsequent fields never rescore rejects.
+struct ColumnProgress {
+    field: i64 = 0,
+    at: i64 = 0,
+    kept: i64 = 0,
+    scored: bool[MAX_COLUMNS] = [false;MAX_COLUMNS],
+    any: bool = false,
+}
+var column_progress = ColumnProgress {};
+var column_patterns = Columns {};
+
+fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns&,
+               s: ColumnProgress&, rows: RankedRows&, matcher: fuzzy::Matcher&,
+               candidates: i64[>..]&, filtered: u8[>..]&, deadline_ns: i64, selected: i64) -> bool {
+    if rows.publishing { return publish_step(rows,choices,candidates,filtered,deadline_ns,selected); }
+    if rows.next_byte < choices.len {
+        var empty = fuzzy::Matcher {};
+        let at,count = score_rows(empty,choices,rows.next_byte,rows.row,rows.matches,deadline_ns);
+        rows.next_byte = at;
+        rows.row = count;
+        if at < choices.len { return true; }
+    }
     let fields = columns(title);
-    var matches: Match[>..] = [];
-    var matcher = fuzzy::Matcher {};
-    let _,_ = score_rows(matcher,choices,0,0,matches);
-    var any = false;
-    var scored: bool[MAX_COLUMNS] = [false;MAX_COLUMNS];
-    for field,i in fields {
-        let pattern = local_pattern(c,title,field);
-        if pattern.len == 0 { continue; }
-        fuzzy::parse(matcher,pattern,column_paths(title));
-        if matcher.atoms.len == 0 { continue; }
-        any = true;
-        scored[i] = true;
-        var count = 0;
-        for m in matches {
+    while s.field < fields.len {
+        let i = s.field;
+        if !s.scored[i] {
+            let pattern = local_pattern(patterns,title,fields[i]);
+            if pattern.len == 0 { s.field += 1; continue; }
+            fuzzy::parse(matcher,pattern,column_paths(title));
+            if matcher.atoms.len == 0 { s.field += 1; continue; }
+            s.scored[i] = true;
+            s.any = true;
+        }
+        while s.at < rows.matches.len {
+            var m = rows.matches[s.at];
             let value = column_value(choices[m.start..m.end],i,fields.len);
             let hit = fuzzy::score(matcher,value,false,true);
-            if hit < 0 { continue; }
-            matches[count] = m;
-            matches[count].score += hit;
-            matches[count].length += matcher.length;
-            count += 1;
+            if hit >= 0 {
+                m.score += hit;
+                m.length += matcher.length;
+                rows.matches[s.kept] = m;
+                s.kept += 1;
+            }
+            s.at += 1;
+            if deadline_ns > 0 && (s.at&63) == 0 && clock_ns() >= deadline_ns { return true; }
         }
-        matches.resize(count,Match { idx: 0, start: 0, end: 0, score: 0, length: 0 });
+        rows.matches.pop_n(rows.matches.len-s.kept);
+        s.field += 1;
+        s.at = 0;
+        s.kept = 0;
     }
-    if any {
+    if s.any {
         // Nucleo breaks equal scores by summed grapheme length including
         // unqueried fields, omitting columns with filtering disabled.
-        for &m in matches {
+        while s.at < rows.matches.len {
+            let m .= rows.matches[s.at];
             var pos = m.start;
             for field,i in fields {
                 let end = column_end(choices[..m.end],pos,i == fields.len-1);
-                if !scored[i] && (field != NAME || !dynamic_name(title)) {
+                if !s.scored[i] && (field != NAME || !dynamic_name(title)) {
                     if fuzzy::plain_suffix(choices[..end],pos,true) { m.length += end-pos; }
                     else {
                         while pos < end {
@@ -255,10 +280,44 @@ fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
                 }
                 pos = min(m.end,end+1);
             }
+            s.at += 1;
+            if deadline_ns > 0 && (s.at&63) == 0 && clock_ns() >= deadline_ns { return true; }
         }
-        rank(matches);
+        if rank_step(rows.matches,rows.added,rows.ranker,deadline_ns) { return true; }
     }
+    return publish_step(rows,choices,candidates,filtered,deadline_ns,selected);
+}
+
+// Like filter_step, the foreground picker owns the stream. Its snapshot
+// must remain immutable until completion or reset. A service reply can
+// replace all rows even if its new labels have exactly the old byte size.
+fn filter_columns_step(title: const u8[:], choices: const u8[:], query: const u8[:],
+                       candidates: i64[>..]&, filtered: u8[>..]&, reset: bool,
+                       deadline_ns: i64, selected: i64 = 0) -> bool {
+    if reset || !streamed.pending || streamed.valid || streamed.size != choices.len || streamed.query != query {
+        cancel_filter();
+        column_progress = ColumnProgress {};
+        parse_columns(title,query,column_patterns);
+        streamed.query.clear();
+        streamed.query.append(query);
+        streamed.size = choices.len;
+        candidates.clear();
+        filtered.clear();
+    }
+    let pending = column_pass(title,choices,column_patterns,column_progress,streamed,streamed_matcher,
+                              candidates,filtered,deadline_ns,selected);
+    streamed.pending = pending;
+    return pending;
+}
+
+fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
+                  candidates: i64[>..]&, filtered: u8[>..]&) {
+    var patterns = Columns {};
+    parse_columns(title,query,patterns);
+    var s = ColumnProgress {};
+    var rows = RankedRows {};
+    var matcher = fuzzy::Matcher {};
     candidates.clear();
     filtered.clear();
-    publish(choices,matches,candidates,filtered);
+    let _ = column_pass(title,choices,patterns,s,rows,matcher,candidates,filtered,0,0);
 }

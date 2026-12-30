@@ -230,6 +230,56 @@ fn picker_rescore_tests() {
     editor::hide_picker(e);
 }
 
+fn picker_column_rescore_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::picker_begin(e,"service","Workspace diagnostics");
+    let rows = 20480;
+    for i in rows {
+        if i > 0 { e.choices.push('\n'); }
+        format(e.choices,if i%2 == 0 { "WARN" } else { "INFO" },
+               "\trust-analyzer\tE123\tsrc/main.rs:",i,"\tUnknown type\rsee declaration");
+    }
+    // Force a yield after every chunk and change the query twice
+    // before a scan completes, including a return to the empty query.
+    e.query.append("declar %sev WARN");
+    editor::publish_rows(e,true,1);
+    assert(e.picker_busy && pick::filter_pending() && pick::scored_rows() == 64);
+    e.query.clear();
+    e.query.append("type %path main %sev INFO");
+    editor::publish_rows(e,true,1);
+    assert(e.picker_busy && pick::scored_rows() == 64 && e.picker_total == rows);
+    e.query.clear();
+    editor::publish_rows(e,true,1);
+    assert(!e.picker_busy && !pick::filter_pending() && e.filtered == e.choices);
+    e.query.append("declar %sev WARN");
+    editor::publish_rows(e,true,1);
+    var partial = false;
+    var turns = 0;
+    while e.picker_busy {
+        editor::publish_rows(e,false,1);
+        assert(e.picker_total == rows && turns < 3000);
+        if e.picker_busy && e.candidates.len > 0 {
+            partial = true;
+            assert(editor::picker_index(e) == 0 && e.candidates.len < rows/2);
+        }
+        turns++;
+    }
+    assert(partial && e.candidates.len == rows/2 && e.picker_published == e.choices.len);
+    for index,i in e.candidates { assert(index == i*2); }
+    // A replacement may have the same size, query and title. Restart
+    // inside the first scan chunk and drain synchronously for replay.
+    editor::publish_rows(e,true,1);
+    assert(e.picker_busy && pick::scored_rows() == 64);
+    e.choices[..4].copy_from("INFO");
+    editor::publish_rows(e,true,1);
+    let _ = editor::advance_picker(e,true);
+    assert(!e.picker_busy && e.candidates.len == rows/2-1 && editor::picker_index(e) == 2);
+    editor::hide_picker(e);
+}
+
 fn picker_buffer_tests() {
     var config = editor::Config {};
     var history = hx::History {};
@@ -530,6 +580,7 @@ fn main() {
     popup_keys();
     picker_rescore_tests();
     picker_start_tests();
+    picker_column_rescore_tests();
     picker_buffer_tests();
     picker_jump_tests();
     // Timestamp vectors from helix-term/src/logging.rs.

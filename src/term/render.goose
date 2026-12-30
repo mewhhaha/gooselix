@@ -196,7 +196,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
-                    e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
+                    e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
                     e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
                     reg::get(history,0),e.picker_anchor_byte);
         e.picker_page = max(1,f.list_area.height);

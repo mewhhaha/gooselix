@@ -613,6 +613,22 @@ fn picker_offsets(title: const u8[:]) {
     else { pick::filter_columns(title,labels,query,candidates,items); }
     let filter_us = (clock_ns()-start)/1000;
     assert(candidates.len == count);
+    if title != "Files" {
+        var stepped: i64[>..] = [];
+        var labels_out: u8[>..] = [];
+        var pending = true;
+        var steps = 0;
+        var worst = 0;
+        while pending {
+            let now = clock_ns();
+            pending = pick::filter_columns_step(title,labels,query,stepped,labels_out,steps == 0,now+4000000);
+            worst = max(worst,(clock_ns()-now)/1000);
+            steps += 1;
+        }
+        assert(stepped == candidates && labels_out == items && !pick::filter_pending());
+        print("picker ",title," sliced filter ",steps," turns, slowest ",worst," us");
+        pick::cancel_filter();
+    }
     var before = 0;
     var total = 0;
     var selected = 0;

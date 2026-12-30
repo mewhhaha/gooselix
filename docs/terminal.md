@@ -301,6 +301,10 @@ by a space. The buffer picker searches paths by default and offers `%id` and
 `%flags`. The jump picker also accepts `%contents`. The heading follows the
 caret position, and matching graphemes use the same matcher that ranks rows.
 While new rows arrive, `(running)` appears next to the match count.
+The indicator starts when a global search begins scanning. It stays
+hidden while the editor waits for you to finish typing the query.
+Large symbol, diagnostic, buffer and jump pickers filter in short turns
+so a new query or Escape can interrupt a scan or sort.
 
 Symbol and diagnostic pickers use the same column syntax. The table keeps
 the widest cells seen so far, so filtering preserves header positions.
@@ -636,6 +640,8 @@ use the latest helper.
   navigation in a 25,000-item completion menu, and scrolling a detailed
   signature while completion documentation
   remains open. Each pair checks the total number of terminal bytes emitted.
+  The diagnostic pickers also report the longest filtering turn and check
+  that processing rows in batches preserves every label and its source index.
   Separate completion previews near the end of a 7.92 MB text file
   measure repeated suggestions, same-length edits and length changes.
   Timings depend on the machine and the selected runtime.

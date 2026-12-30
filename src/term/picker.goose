@@ -87,6 +87,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
 // at that rank. A changed query returns the cursor to the first row.
 fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
     let files = e.picker == "file_picker" || e.picker == "file_explorer";
+    let streaming = files || e.picker == "global_search";
     let update = reset && e.picker_published > 0;
     if files && reset {
         var path: u8[>..] = [];
@@ -97,10 +98,11 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
     }
     if reset {
         reset_published(e);
+        if !streaming { e.picker_busy = false; }
         if e.choices.len == 0 || e.picker_path.len == 0 { pick::cancel_filter(); }
     }
     if e.picker_published == e.choices.len { return; }
-    let query = if e.picker == "global_search" || files { e.picker_path[..] } else { e.query[..] };
+    let query = if streaming { e.picker_path[..] } else { e.query[..] };
     let has_query = query.len > 0;
     let from = e.picker_published;
     // Appending unfiltered rows preserves existing coordinates. Ranking a
@@ -109,10 +111,10 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         e.picker_anchor_row = -1;
         e.picker_anchor_byte = -1;
     }
-    if has_query && (files || e.picker == "global_search") {
+    let deadline = if !has_query || e.headless || e.replaying.len > 0 { 0 }
+                   else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
+    if has_query && streaming {
         let start = !update && (reset || (from == 0 && !pick::filter_pending()));
-        let deadline = if e.headless || e.replaying.len > 0 { 0 }
-                       else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
         if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline,e.choice) {
             if from == 0 && e.candidates.len > 0 { e.picker_total = pick::scored_rows(); }
             e.picker_busy = true;
@@ -120,14 +122,23 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         }
         e.picker_total = pick::scored_rows();
     } else {
-        if from == 0 { e.picker_total = 1; }
-        e.picker_total += hx::count_newlines(e.choices[from..],e.choices.len-from);
+        if !pick::filter_pending() {
+            if from == 0 { e.picker_total = 1; }
+            e.picker_total += hx::count_newlines(e.choices[from..],e.choices.len-from);
+        }
         if query.len == 0 {
             e.filtered.append(e.choices[from..]);
             for i in e.candidates.len..e.picker_total { e.candidates.push(i); }
-        } else if e.picker == "command_palette" || e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
-                  (e.picker == "service" && pick::service_columns(e.title)) {
+        } else if e.picker == "command_palette" {
+            // This small registry dispatches the selected command back
+            // through the current key event, including while replaying.
             pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
+        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
+                  (e.picker == "service" && pick::service_columns(e.title)) {
+            let pending = pick::filter_columns_step(e.title,e.choices,e.query,e.candidates,e.filtered,
+                                                     reset,deadline,e.choice);
+            e.picker_busy = pending;
+            if e.picker_busy { return; }
         } else { pick::filter(e.choices,query,e.candidates,e.filtered); }
     }
     e.picker_published = e.choices.len;
