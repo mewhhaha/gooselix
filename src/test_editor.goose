@@ -3,6 +3,7 @@ import term.terminal;
 import term.render;
 import tui.buffer;
 import term.application;
+import term.application.event_batch;
 import term.application.handlers;
 import term.configuration;
 import term.input;
@@ -511,6 +512,32 @@ fn popup_keys() {
 
 // A failed completion must preserve the directed selections, the
 // preceding undo step, the active snippet and the dot command.
+// The terminal may infer Shift from a Unicode scalar, report it directly
+// or fold it into a CSI-u alternate key. Only the recording keeps the raw
+// modifier. Motion and insertion still use the same canonical spelling.
+fn macro_input_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    editor::switch(e,editor::new_buffer(e,"","aa\nbb\ncc\n"));
+    var input = editor::TerminalEvents {};
+    input.bytes.append("QAvÉΣ\x1b[65u\x1b[97:65;2u\x1b[97;2u\x1b[45;2u\x1b[27uQjq");
+    input.pending = true;
+    while editor::next_ready(input,true) {
+        editor::dispatch(e,input.key,input.decoder.shifted_char);
+        editor::consume_event(input);
+    }
+    assert(input.bytes.len == 0 && !e.error && e.recording < 0);
+    var values = reg::Values {};
+    reg::saved(registers,'@',values);
+    assert(reg::get(values,0) == "<S-A>v<S-É><S-Σ>AA<S-a><S-minus><esc>");
+    // <S-a> parses as A on replay. The live key had no alternate scalar.
+    assert(editor::active_text(e) == "aavÉΣAAa-\nbbvÉΣAAA-\ncc\n");
+    editor::release(e);
+}
+
 fn completion_capacity_tests() {
     var config = editor::Config {};
     var history = hx::History {};
@@ -573,6 +600,7 @@ fn completion_capacity_tests() {
 }
 
 fn main() {
+    macro_input_tests();
     completion_capacity_tests();
     interactive_insert_tests();
     repeat_motion_tests();

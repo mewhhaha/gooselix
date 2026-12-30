@@ -9,6 +9,22 @@ import term.keymap.default;
 import view.register;
 import term.keymap;
 
+fn record_key(e: Editor&, key: const u8[:], shifted: bool) -> bool {
+    e.record_start = e.macro_keys.len;
+    if key.len+8 > unix::document_limit()-e.record_start {
+        var encoded: u8[>..] = [];
+        keys::encode(key,encoded,shifted);
+        if encoded.len > unix::document_limit()-e.record_start {
+            e.recording = -1;
+            e.macro_keys.clear();
+            fail(e,"Macro recording exceeds the size limit for this build");
+            return false;
+        }
+        e.macro_keys.append(encoded);
+    } else { keys::encode(key,e.macro_keys,shifted); }
+    true
+}
+
 fn record_macro(e: Editor&) {
     var msg: u8[>..] = [];
     if e.recording >= 0 {

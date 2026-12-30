@@ -18,6 +18,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_shift_macro": "136584fc2e53df0a65d1ad685ade17e7894286e7dcec995b26396cb7554052c2",
     "multi_mapped_sequence": "21d81c922428b0b1ce3d5272fa0b4c3108ec8135e184d780d8ae4c0483735e56",
     "multi_reentry_dot": "9e482c6b8b232b750f73e63103ea8e42a5a48504e804aa42dee2668f66aeed88",
     "multi_pending_history": "7af4ab4ad4619a27d936cb9a0c77e85e45893715634cbde1079b1dc29ddecd16",
@@ -522,6 +523,27 @@ def multi_mapped_register():
             "keys": keys,
             "keymap": keymap,
         }
+
+
+def multi_shift_macro():
+    # KeyEvent::from_str folds Shift plus lowercase ASCII into a capital,
+    # then EditorView strips Shift only after the compositor records it.
+    rng = random.Random(834497)
+    entries = [
+        "<S-A>", "<S-a>", "<S-I>", "<S-O>", "<S-o>", "<S-J>", "<S-space>", "<S-tab>",
+        "<S-2>", "<S-C-A>", "<A-S-X>", "<S-É>", "<S-Ω>", "<S-!>", "<S-minus>", "<S-gt>",
+    ]
+    text = "ab é\nШa\ncd\nab\n"
+    for prefix in ["", "i", "v", "r", "f", "mi", "g", '"']:
+        for entry in entries:
+            for end in ['"@p', 'q', 'j2q', 'u', 'j.', 'j.u', 'p', 'QllQq']:
+                keys = "Q" + prefix + entry + "x<esc>Q" + end
+                yield {
+                    "input": text,
+                    "ranges": [[0, 1]] if rng.randrange(2) else [[0, 1], [6, 8]],
+                    "primary": 0,
+                    "keys": keys,
+                }
 
 
 def multi_register_macro():
@@ -1971,6 +1993,7 @@ def main():
             multi_dot_register,
             multi_mapped_register,
             multi_register_macro,
+            multi_shift_macro,
             multi_delete_dot,
             multi_plain_delete_dot,
             multi_mixed_endings,

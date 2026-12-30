@@ -89,8 +89,28 @@ fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: 
     return true;
 }
 
-fn app_key(e: Editor&, key: const u8[:]) {
+// The compositor records the original event, even when a menu, popup or
+// dialog consumes it. Replay sends a stored Shift modifier to the editor
+// only for non-character keys, as in EditorView::canonicalize_key.
+fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
     if e.quit || e.doc < 0 { return; }
+    if e.recording >= 0 && e.replaying.len == 0 && key.len > 0 {
+        if !record_key(e,key,shifted) { return; }
+    }
+    if key.len > 2 {
+        let i = keys::shift_index(key);
+        if i >= 0 {
+            var clean: u8[..64] = [];
+            clean.append(key[..i]);
+            clean.append(key[i+2..]);
+            route_key(e,clean);
+            return;
+        }
+    }
+    route_key(e,key);
+}
+
+fn route_key(e: Editor&, key: const u8[:]) {
     let waiting = svc::awaiting_words();
     if waiting { svc::cancel_word_request(); }
     let supersede = e.config.tab_smart && e.config.tab_supersede;
@@ -186,8 +206,8 @@ fn app_key(e: Editor&, key: const u8[:]) {
     }
 }
 
-fn dispatch(e: Editor&, key: const u8[:]) {
-    app_key(e,key);
+fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
+    app_key(e,key,shifted);
     var replay: u8[>..] = [];
     var before: hx::Range[>..] = [];
     var check_stable = false;

@@ -395,7 +395,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
             frame.provisional_mouse = false;
             frame.provisional = false;
             if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
-            dispatch(e,key);
+            dispatch(e,key,input.decoder.shifted_char);
         } else if key == "paste" {
             if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
             let start = input.offset+tui::PASTE_START.len;

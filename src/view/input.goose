@@ -3,6 +3,7 @@
 // Keys are kept in the same spelling used by the command trie.
 namespace tui;
 import std;
+import core.chars;
 import tui.backend.protocol;
 
 let SHIFT = 1;
@@ -42,9 +43,9 @@ fn character(key: u8[>..]&, cp: i64, bits: i64) {
 
 // UTF-8 input can cross read boundaries. Incomplete scalars wait for more
 // bytes. Invalid input consumes only the bad prefix, never the following key.
-fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64) -> i64 {
+fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64, shifted: bool&) -> i64 {
     let c: i64 = bytes[0];
-    if c < 128 { character(key, c, bits); return 1; }
+    if c < 128 { shifted = hx::char_is_uppercase(c); character(key, c, bits); return 1; }
     var n = 1;
     var cp = 0xfffd;
     var lo = 0x80;
@@ -69,6 +70,7 @@ fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64) -> i64
         cp = cp * 64 + (b & 63);
         lo = 0x80; hi = 0xbf;
     }
+    shifted = hx::char_is_uppercase(cp);
     character(key, cp, bits);
     n
 }
@@ -194,7 +196,7 @@ fn parse_mouse(key: const u8[:]) -> const u8[:], i64, i64 {
 
 // Parse CSI, SS3, xterm modifyOtherKeys and Kitty progressive enhancement
 // parameters. Unknown terminal responses are consumed as a unit.
-fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
+fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool, shift: bool&) {
     if body.len != 0 && body[0] == '?' { private_report(body[1..],last); return; }
     let mouse = body.len != 0 && body[0] == '<';
     var fields: i64[3] = [0, 0, 0];
@@ -228,6 +230,10 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
     let bits = max(0, fields[1] - 1) | (if alt { ALT } else { 0 });
     if last == 'u' && body.len > 0 && body[0] >= '0' && body[0] <= '9' {
         kitty_key(key, fields[0], shifted, bits);
+        // Kitty's alternate scalar absorbs Shift. Without one the
+        // original event retains it, even for an unmodified base letter.
+        shift = (bits & SHIFT) != 0 && (shifted < 0 || shifted > 0x10ffff ||
+                                      (shifted >= 0xd800 && shifted <= 0xdfff));
         return;
     }
     if last == '~' {
@@ -261,6 +267,9 @@ fn escape_timeout(bytes: const u8[:]) -> bool {
 }
 
 struct InputDecoder {
+    // The command trie uses canonical key names, but a macro stores the
+    // raw Shift bit which termina infers for legacy uppercase characters.
+    shifted_char: bool = false,
     paste_at: i64 = 0,
     report_at: i64 = 0,
     discard_report: bool = false,
@@ -301,9 +310,10 @@ fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
 
 fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
     key.clear();
+    d.shifted_char = false;
     if bytes.len == 0 { return 0; }
     if d.discard_report { return read_report(d,bytes); }
-    if bytes[0] != 27 { return decode_char(bytes, final, key, 0); }
+    if bytes[0] != 27 { return decode_char(bytes, final, key, 0, d.shifted_char); }
     if bytes.len == 1 {
         if !final { return 0; }
         key.append("esc"); return 1;
@@ -331,7 +341,7 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
     let start = if alt { 2 } else { 1 };
     if bytes[start] == 27 { key.append("esc"); return 1; }
     if bytes[start] != '[' && bytes[start] != 'O' {
-        let n = decode_char(bytes[start..], final, key, ALT);
+        let n = decode_char(bytes[start..], final, key, ALT, d.shifted_char);
         return if n == 0 { 0 } else { start + n };
     }
     if bytes.len == start + 1 {
@@ -361,7 +371,7 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
     for i in (start + 1)..min(128, bytes.len) {
         let c = bytes[i];
         if c >= 0x40 && c <= 0x7e {
-            control_sequence(bytes[start + 1..i], c, key, alt);
+            control_sequence(bytes[start + 1..i], c, key, alt, d.shifted_char);
             return i + 1;
         }
         if c < 0x20 || c > 0x3f { return i; }

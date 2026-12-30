@@ -13,7 +13,7 @@ import time
 
 from cli import EXE
 
-EXPECTED = "c65fb528865dae6c83d3aa74df35680971f93417c6c1fd494eef1bca44d531c9"
+EXPECTED = "3ec375c2bf86ade0de8683b0c059b8ec8b04cd2f8d1b014929d458d9d0b4ae2f"
 CONFIG = """[editor]
 auto-completion = false
 completion-timeout = 5
@@ -40,6 +40,13 @@ def cases():
     for typed in ["", "e", "i", "\x7f"]:
         for tail in ["j.", "u", "uU"]:
             yield "prefix\npr\npr\n", "jA", typed, False, tail
+    # Reading back a recording exposes keys handled solely by the
+    # completion layer. jla enters insert mode without a terminal-dependent
+    # Shift modifier on the entry command.
+    for register, record in [("@", "Q"), ("a", '"aQ')]:
+        for accept in [True, False]:
+            for typed in ["", "e", "\x7f"]:
+                yield "prefix\npr\nx\n", record + "jla", typed, accept, f'Q"{register}p'
 
 
 def controlling_tty():

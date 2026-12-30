@@ -197,16 +197,24 @@ fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {
     return parse_key(s,at,key,err,true);
 }
 
-fn encode(key: const u8[:], out: u8[>..]&) {
+// Shift, when present, ends the modifier prefix produced by parse_name.
+// Leave Shift-tab and other named keys untouched.
+fn shift_index(key: const u8[:]) -> i64 {
+    let i = find(key,"S-");
+    if i < 0 || printable(key) < 0 { return -1; }
+    i
+}
+
+fn encode(key: const u8[:], out: u8[>..]&, shifted: bool = false) {
     if key.len == 0 { return; }
     let base = code(key);
     let name = if base == "<" { "lt" } else if base == ">" { "gt" }
                else if base == "-" { "minus" } else { base };
-    if base.len == key.len && hx::next_char(name,0) == name.len { out.append(name); return; }
+    if !shifted && base.len == key.len && hx::next_char(name,0) == name.len { out.append(name); return; }
     out.push('<');
     let prefix = key[..key.len-base.len];
     if starts_with(prefix,"Meta-") { out.append("Meta-"); }
-    if find(prefix,"S-") >= 0 { out.append("S-"); }
+    if shifted || find(prefix,"S-") >= 0 { out.append("S-"); }
     if find(prefix,"A-") >= 0 { out.append("A-"); }
     if find(prefix,"C-") >= 0 { out.append("C-"); }
     out.append(name);
