@@ -12,6 +12,9 @@ import core.movement;
 import core.position;
 import core.selection;
 import core.transaction;
+import core.syntax;
+import core.syntax.transport;
+import core.unicode_tables;
 import view.document;
 import view.editor;
 
@@ -33,11 +36,131 @@ fn after_pair_skip(text: const u8[:], end: i64, pos: i64, offset: i64, inserted:
     return past+offset+at;
 }
 
+fn ordinary_insert(r: hx::Range, pos: i64, size: i64) -> hx::Range {
+    if r.head > r.anchor && r.anchor < pos { return hx::range(r.anchor,r.head+size); }
+    return shifted(r,size);
+}
+
+// The insertion point can move when the new scalar changes a nearby
+// grapheme boundary. In particular flag pairs can regroup as a unit.
+fn stable_target(text: const u8[:], pos: i64, attrs: i64, target: i64) -> bool {
+    let prev = hx::char_before(text,pos);
+    if prev >= 128 {
+        let left = hx::grapheme_attrs(prev);
+        if (left&15) == ucd::GCB_PREPEND || ((left&15) == ucd::GCB_ZWJ && (attrs&64) != 0) ||
+           (((attrs>>4)&3) == ucd::INCB_CONSONANT && hx::indic_conjunct_before(text,pos)) { return false; }
+    }
+    if target >= 128 {
+        let right = hx::grapheme_attrs(target);
+        let gc = right&15;
+        if gc == ucd::GCB_EXTEND || gc == ucd::GCB_ZWJ || gc == ucd::GCB_SPACINGMARK ||
+           (gc == ucd::GCB_REGIONAL_INDICATOR && (attrs&15) == gc) ||
+           ((right&64) != 0 && (attrs&15) == ucd::GCB_ZWJ && hx::pictograph_before(text,pos)) ||
+           (((right>>4)&3) == ucd::INCB_CONSONANT && ((attrs>>4)&3) == ucd::INCB_LINKER) { return false; }
+    }
+    return true;
+}
+
+// An interactive command inserts the same key many times. Collapse a
+// run when every cursor keeps the same target. In particular, n opening
+// delimiters nest n pairs, and consecutive quotes skip every second one.
+// A paired space, existing closer or new grapheme boundary can change
+// the target. Apply that step individually and reconsider the remainder.
+fn insert_run(e: Editor&, ch: i64, n: i64&) -> bool {
+    let may_pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
+    let lang = e.docs[e.doc].language;
+    let dynamic = lang >= 0 && may_pair && ts::available(syntax::language_name(lang));
+    let pair,found = hx::auto_pair_for(ch,e.pairs);
+    if found && pair.close == ch && e.ranges.len == 1 {
+        // A wide forward selection ending at EOF cannot move beyond
+        // its final closer. A run of those keys therefore has no effect.
+        var current = e.ranges[0];
+        while n > 0 && hx::char_at(e.text,hx::cursor(e.text,current,true)) == ch {
+            let next = hx::skip_auto_pair(e.text,current,true);
+            if next == current { e.ranges[0] = current; return true; }
+            if dynamic { return false; }
+            current = next;
+            n -= 1;
+        }
+        e.ranges[0] = current;
+        if n == 0 { return true; }
+        if n == 1 { return false; }
+    }
+    var unit: u8[>..] = [];
+    push_utf8(unit,ch);
+    let bytes = unit.len*n;
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    // Each key either consumes an existing closer or adds a scalar.
+    // Even in the former case at most the original document can be skipped.
+    if !hx::edit_fits(t,max(0,bytes-(if may_pair { e.text.len } else { 0 }))) {
+        let _ = edit_failure(e,t.failure);
+        return true;
+    }
+    let attrs = hx::grapheme_attrs(ch);
+    // A delimiter can change the language at the primary selection.
+    if dynamic || (found && (attrs&15) != ucd::GCB_OTHER) { return false; }
+    let symmetric = found && pair.open == pair.close;
+    var closer: u8[>..] = [];
+    if found && pair.open == ch { push_utf8(closer,pair.close); }
+    // Decide every cursor before allocating a large run. A later one
+    // might need a single step first, for example to skip a closer.
+    var tails: i64[>..] = [];
+    var total = 0;
+    for r in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        let target = hx::char_at(e.text,pos);
+        if !stable_target(e.text,pos,attrs,target) { return false; }
+        if found && pair.close == ch && target == ch { return false; }
+        if !found && hx::char_is_space(ch) && hx::between_auto_pair(e.text,pos,e.pairs,true) { return false; }
+        let paired = found && ch == pair.open && hx::should_close(e.text,pos,pair);
+        if symmetric && !paired && !hx::char_is_alphabetic(target) && !hx::char_is_numeric(target) &&
+           !hx::char_is_alphabetic(ch) && !hx::char_is_numeric(ch) { return false; }
+        if paired && ((hx::grapheme_attrs(pair.close)&15) != ucd::GCB_OTHER ||
+                      hx::char_is_alphabetic(pair.close) || hx::char_is_numeric(pair.close)) { return false; }
+        let copies = if !paired { 0 } else if symmetric { n%2 } else { n };
+        tails.push(copies);
+        total += bytes+copies*closer.len;
+    }
+    if !hx::edit_fits(t,total,e.ranges.len) {
+        let _ = edit_failure(e,t.failure);
+        return true;
+    }
+    for r,i in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        let copies = tails[i];
+        let first = t.data.len;
+        hx::repeat_bytes(t.data,unit,n);
+        var next = r;
+        if copies > 0 {
+            hx::repeat_bytes(t.data,closer,copies);
+            next = hx::inserted_auto_pair(e.text,r,bytes,bytes+closer.len,pos,true);
+            if r.head < r.anchor && !hx::is_single_grapheme(e.text,r,true) {
+                next.anchor += (copies-1)*closer.len;
+            }
+        } else { next = ordinary_insert(r,pos,bytes); }
+        t.selection.push(shifted(next,t.offset));
+        hx::change_from(t,pos,pos,first);
+    }
+    let _ = apply(e,t);
+    return true;
+}
+
+fn insert_char(e: Editor&, ch: i64, n: i64 = 1) {
+    var remaining = n;
+    while remaining > 0 {
+        refresh_pairs(e,ch);
+        if remaining > 1 && insert_run(e,ch,remaining) { return; }
+        if !insert_one(e,ch) { return; }
+        remaining -= 1;
+    }
+}
+
 // As in Transaction::change_by_and_with_selection, first map the selection
 // through its own edit, then account for earlier cursors' changes.
-fn insert_char(e: Editor&, ch: i64) {
-    refresh_pairs(e,ch);
+fn insert_one(e: Editor&, ch: i64) -> bool {
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
     var inserted: u8[>..] = [];
     var skipped = false;
     for r in e.ranges {
@@ -47,9 +170,7 @@ fn insert_char(e: Editor&, ch: i64) {
         var next = pair;
         if !handled {
             push_utf8(inserted,ch);
-            let len = inserted.len;
-            if r.head > r.anchor && r.anchor < pos { next = hx::range(r.anchor,r.head+len); }
-            else { next = shifted(r,len); }
+            next = ordinary_insert(r,pos,inserted.len);
         }
         if skipped && inserted.len > 0 {
             let prev .= t.selection[t.selection.len-1];
@@ -60,13 +181,13 @@ fn insert_char(e: Editor&, ch: i64) {
         t.selection.push(shifted(next,t.offset));
         hx::change(t,pos,pos,inserted);
     }
-    let _ = apply(e,t);
+    return apply(e,t);
 }
 
 fn insert_mode(e: Editor&, append: bool) {
     e.mode = Mode.Insert;
-    e.restore_cursor = append;
     if append {
+        e.restore_cursor = true;
         let last = e.ranges[e.ranges.len-1];
         if last.anchor != last.head && hx::hi(last) == e.text.len {
             var t = hx::Transaction {};
@@ -368,7 +489,7 @@ fn tab_jumps(e: const Editor&) -> bool {
     return false;
 }
 
-fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
+fn insert_command(e: Editor&, cmd: const u8[:], tabs: i64 = 1) -> bool {
     if cmd == "normal_mode" { normal_mode(e); }
     else if cmd == "insert_mode" || cmd == "append_mode" { insert_mode(e,cmd == "append_mode"); }
     else if cmd == "insert_at_line_start" || cmd == "insert_at_line_end" { insert_with_indent(e,cmd == "insert_at_line_end"); }
@@ -395,7 +516,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
             hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
                              doc.indent,doc.tab_width,t);
             if e.mode == Mode.Select { e.mode = Mode.Normal; }
-        } else { hx::insert_tab(e.text,e.ranges,1,doc.indent,t,true); }
+        } else { hx::insert_tab(e.text,e.ranges,tabs,doc.indent,t,true); }
         let _ = apply(e,t);
     } else { return false; }
     return true;

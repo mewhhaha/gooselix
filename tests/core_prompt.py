@@ -18,6 +18,10 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_interactive": "6fd4e6bd78fa19358755b6bbece4d5ac48b4bf421234928ff7379a53011dc4c8",
+    "multi_pending": "d18e3ac94c3c73a589c7dbec58d6a9104639e37011f0457c445c0bc9f8e43559",
+    "multi_pending_follow": "4ae2e2859bc708058ba77fab84ffdb861abe352e199e15465b462afde17498d7",
+    "multi_macro": "5d303cca469e94c0c74bb31acea585ac39a692a1970478e2acaa8ba9a0df8cb2",
     "multi_repeat": "1fe17d5101321956107b0d17fc34da9e963cb7ba5b8eeb84ad2bc8df191cde8c",
     "multi_flag_edits": "7477042945a4aa2bfcdb51330b9bd6c2ebbf0fbc027d1bebbf3acfb2109ff019",
     "multi_flags": "0dca2ae5ab17fd8dfe2e0e17cc7a25a071d6f234dfe437c2d299cc97b6ce90f5",
@@ -345,6 +349,121 @@ def multi_reorder():
             "input": text,
             "ranges": pairs,
             "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_interactive():
+    rng = random.Random(901923)
+    texts = [
+        "", "abc def\n\n  A\n\nB C\n\nD\n\nx\n", "a\r\n\r\nb\r\n\r\naba\r\n\r\nabc\r\n",
+        "a(a(a)a)a [a] a\n\na b a\n\nabbbcaade\n", "🇦🇧🇨🇨🇦\n\n🇦🇧🇨🇨🇦\n\n👩‍👩‍👧‍👦\n",
+        "ábáábábác\t\n\n\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου",
+    ]
+    events = [
+        "a", "ζ", "🙂", "<space>", "(", ")", "'", "<ret>", "<tab>", "<esc>", "<left>",
+        "<backspace>", "<C-c>", "<C-ret>", "<S-tab>", "", "/", "<A-q>", "{", "<tab>",
+    ]
+    for i in range(4096):
+        cmd = rng.choice(["insert_char_interactive", "append_char_interactive"])
+        keymap = f"[keys.normal]\nz='{cmd}'\n[keys.select]\nz='{cmd}'\n"
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1,8)) if text else [[0,0]]
+        keys = rng.choice(["", "", "v"]) + rng.choice(["", "", "2", "3", "7"]) + "z" + rng.choice(events)
+        if i % 3 == 2:
+            keys += rng.choice(["d","u","uU","<esc>","i!<esc>","a!<esc>","w","zX",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_pending():
+    rng = random.Random(976843)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        ("insert_register", ["a","b",'"',"#","%","<esc>","<tab>"]),
+        ("select_register", ["a","x",'"',"#","%","<esc>","<tab>"]),
+        ("replace", ["a","κ","<ret>","<space>","<esc>","<tab>"]),
+        ("find_next_char", ["a","b","é","<ret>","<space>","<esc>","<tab>"]),
+        ("insert_char_interactive", ["a","(",")","<tab>","<esc>"]),
+        ("append_char_interactive", ["a","(",")","<tab>","<esc>"]),
+        ("copy_between_registers", ["ab", "bc", "ba", "ab", "a<esc>", "<esc>"]),
+        ("select_textobject_inner", ["w","p","(","<esc>"]),
+    ]
+    for i in range(1536):
+        cmd, events = rng.choice(commands)
+        keymap = f"[keys.insert]\nz='{cmd}'\n"
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1,4))
+        keys = rng.choice(['"ay', 'y', '']) + rng.choice(["i","a","iA","i<C-r>a"])
+        keys += "z" + rng.choice(events) + rng.choice(["","B","!" ,"","<left>"]) + "<esc>"
+        keys += rng.choice(["", ".", ".","2.","l.","w."])
+        if i % 2:
+            keys += rng.choice(["a<esc>", "a", "<esc>", "u", "uU", "x", "d", "<esc>.", "l", "w"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_pending_follow():
+    rng = random.Random(867838)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        "z(", "3z<tab>", "2z)", "z<ret>", "z<space>", "5za",
+        "i<C-r>a<esc>", "a<C-r>a<esc>", "i<C-r>\"Q<esc>", "i<C-r>!<esc>",
+        "o!<esc>", "2o.<esc>", "O!<esc>", "cX<esc>", "3iX<esc>",
+    ]
+    for i in range(1536):
+        cmd = rng.choice(["insert_char_interactive", "append_char_interactive"])
+        keymap = f"[keys.normal]\nz='{cmd}'\n"
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1,4))
+        keys = rng.choice(['"ay', 'y', '']) + rng.choice(commands)
+        keys += rng.choice([".", "2.","3."]) + rng.choice(["a",'<tab>',"(",")","<esc>","<ret>",'"',"<C-r>a"])
+        if i%2: keys += rng.choice(["<esc>", "<esc>u", "u", "uU", "x", "d", "<esc>.", "l", "w"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_macro():
+    rng = random.Random(976208)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        "i<C-r>a<esc>", "a<C-r>a<esc>", "i<C-r>\"Q<esc>", "i<C-r>!<esc>",
+        "i<C-r><esc><esc>", "i<C-r>aQ<esc>", "i<C-r>ax<C-r>a<esc>",
+        "i<C-r>a<esc>.a", "i<C-r>a<esc>.a<esc>", "i<C-r>a<esc>..",
+        "r)", "f<ret>", "fb", "miw", "mi(", "ms(", "mr([", "md(",
+        "3z(", "2z<tab>", "z<ret>", "z<esc>", "zA", "z'","z)aQ<esc>",
+    ]
+    for i in range(1536):
+        cmd = rng.choice(["insert_char_interactive", "append_char_interactive"])
+        keymap = f"[keys.normal]\nz='{cmd}'\n"
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1,4))
+        op = rng.choice(commands)
+        keys = rng.choice(['"ay', 'y', '']) + "Q" + op + "Q"
+        keys += rng.choice(["", "l","w","gg"]) + rng.choice(["q","q","2q","q."])
+        if i % 2:
+            keys += rng.choice(["a<esc>", "a", "<esc>", "u", "uU", "x", "d", "<esc>.", "l", "w"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
             "keys": keys,
             "keymap": keymap,
         }
@@ -1271,6 +1390,10 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_interactive,
+            multi_pending,
+            multi_pending_follow,
+            multi_macro,
             multi_repeat,
             multi_flags,
             multi_flag_edits,

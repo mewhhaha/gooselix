@@ -106,6 +106,24 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     var cmd: u8[>..] = [];
     cmd.append(e.pending);
     e.pending.clear();
+    if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
+        let n = count(e);
+        if key == "ret" {
+            if n != 1 {
+                fail(e,"inserting multiple newlines not yet supported");
+                return false;
+            }
+            let _ = insert_command(e,"insert_newline");
+        } else if key == "tab" { let _ = insert_command(e,"insert_tab",n); }
+        else {
+            let code = keys::printable(key);
+            if code >= 0 { insert_char(e,code,n); }
+        }
+        // Restoring the previous mode is distinct from leaving append
+        // via Escape, which also moves the end of each selection back.
+        e.mode = e.pending_mode;
+        return false;
+    }
     let ch = if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
                 starts_with(cmd,"surround_") || starts_with(cmd,"select_textobject_") {
         keys::printable(key)
@@ -169,14 +187,6 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     else if starts_with(cmd,"select_textobject_") {
         if ch == 'g' { remember(e,"select_change",ch); request(e,"select_change",""); }
         else { select_object(e,ch,ends_with(cmd,"around"),count(e)); remember(e,cmd,ch); }
-    } else if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
-        let mode = e.mode;
-        insert_mode(e,cmd == "append_char_interactive");
-        if ch == '\n' { let _ = insert_command(e,"insert_newline"); }
-        else if ch == '\t' { let _ = insert_command(e,"insert_tab"); }
-        else { for _ in count(e) { insert_char(e,ch); } }
-        normal_mode(e);
-        e.mode = mode;
     }
     return false;
 }
@@ -190,6 +200,10 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         e.pending.clear();
         e.pending.append(cmd);
         e.pending_ch = -1;
+        if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
+            e.pending_mode = e.mode;
+            insert_mode(e,cmd == "append_char_interactive");
+        }
         return;
     }
     if cmd == "goto_word" || cmd == "extend_to_word" { word_jump(e,cmd == "extend_to_word"); return; }

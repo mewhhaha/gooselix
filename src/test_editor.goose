@@ -35,9 +35,64 @@ import term.args;
 import core.syntax;
 import core.history;
 import core.chars;
+import core.graphemes;
 import core.transaction;
 import core.selection;
 import os;
+
+// Compare the grouped interactive command with Helix's loop over
+// insert_char. Merge adjacent cursors, cross grapheme boundaries and
+// compare final directed selections as well as inserted text.
+fn interactive_insert_tests() {
+    for source in [
+        "", "abc def", "))(())''[]", "'' x \r\n\"", "́x\ń", "🇦🇧🇨🇨🇦\r\n🇧🇨",
+        "👨‍👨‍👦 ‍🙂", "क्‍क् कक", "؀؀x؀a", "각", "\t) a\n‍",
+    ] {
+        // Acute accent, ZWJ, virama, regional indicator, Prepend,
+        // pictograph and Hangul vowel after the ASCII delimiters.
+        for ch,i in [
+            97, 40, 41, 39, 34, 32, 0x301, 0x200D, 0x94D, 0x1F1E6, 0x600, 0x1F642, 0x1161,
+        ] {
+            let n = 2+i%5;
+            for append in [false,true] {
+                var text: u8[>..] = [];
+                var expected: hx::Range[>..] = [];
+                var primary = 0;
+                for grouped in [false,true] {
+                    var config = editor::Config {};
+                    var history = hx::History {};
+                    var registers = reg::Registers {};
+                    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+                    editor::init(e);
+                    editor::switch(e,editor::new_buffer(e,"",source));
+                    var pos = 0;
+                    e.ranges.clear();
+                    while pos < source.len {
+                        let after = hx::next_grapheme(source,pos,true);
+                        e.ranges.push(hx::range(pos,after));
+                        pos = if i%2 == 0 { after } else { hx::next_grapheme(source,after,true) };
+                    }
+                    if source.len == 0 || i%3 == 0 { e.ranges.push(hx::point(source.len)); }
+                    e.primary = e.ranges.len/2;
+                    editor::normalize(e);
+                    editor::insert_mode(e,append);
+                    if grouped { editor::insert_char(e,ch,n); }
+                    else { for _ in n { editor::insert_char(e,ch); } }
+                    assert(!e.error);
+                    if grouped {
+                        assert(e.text[..] == text[..]);
+                        assert(e.ranges[..] == expected[..] && e.primary == primary);
+                    } else {
+                        text.append(e.text);
+                        expected.append(e.ranges);
+                        primary = e.primary;
+                    }
+                    editor::release(e);
+                }
+            }
+        }
+    }
+}
 
 fn repeat_motion_tests() {
     // At the start of the buffer, [p keeps flipping the first range.
@@ -399,6 +454,7 @@ fn popup_keys() {
 }
 
 fn main() {
+    interactive_insert_tests();
     repeat_motion_tests();
     search_cycle_tests();
     popup_keys();

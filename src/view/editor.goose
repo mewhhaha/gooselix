@@ -149,6 +149,7 @@ root struct Editor {
     pending: u8[>..] = [],
     pending_keys: u8[>..] = [],
     pending_ch: i64 = -1,
+    pending_mode: Mode = Mode.Normal,
     copy_data: u8[>..] = [],
     copy_items: reg::Span[>..] = [],
     surround_positions: i64[>..] = [],

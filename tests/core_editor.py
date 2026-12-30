@@ -24,6 +24,7 @@ from core_syntax import EXAMPLES
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("text", "selections", "index", "mode", "status")
 EXPECTED = {
+    "syntax_interactive": "52b8114629a4be39201c1a7028a905251838b03ba0bdca3874dad2b0f93d2afe",
     "syntax_repeat": "64d1cccc6c292d4704eab9cc73e7f7975a059a335450302953d9579d8141b3bc",
     "word": "322c9489701771602539665673d7bc7353857d4cd9ee3b6a621e11d9139cdd26",
     "syntax": "2597fcd13fd726f6c9d3f990b0b7fe4656cb2d470c40462697cf6d7cb8e22615",
@@ -203,6 +204,34 @@ def multi_ranges(rng, text, i, count):
 
 
 # fmt: off
+def syntax_interactive():
+    rng = random.Random(938317)
+    examples = [
+        ("rust", 'fn f(s: &str) {\n    println!("{}", s);\n    // hello\n    let v = json!({"a": 1});\n}\n'),
+        ("python", "def f(arg, value):\n    s = f'hello {value}'\n    return arg\n\n"),
+        ("javascript", 'function f(a, b) { return () => a + b; }\nconst y = `x ${2 + 3}`;\n'),
+        ("html", "<body><script>function f(x) { return x; }</script><p>A</p></body>\n"),
+    ]
+    events = ["(", ")", "'", '"', "[", "]", "{", "}", "<space>", "<ret>", "<tab>", "b", "é"]
+    for language, text in examples:
+        for i in range(256):
+            cmd = rng.choice(["insert_char_interactive", "append_char_interactive"])
+            keymap = f"[keys.normal]\nz='{cmd}'\n[keys.select]\nz='{cmd}'\n"
+            ranges = multi_ranges(rng, text, i, rng.randint(1,4))
+            keys = f":lang<space>{language}<ret>" + rng.choice(["", "v"])
+            keys += rng.choice(["", "2", "3"]) + "z" + rng.choice(events)
+            if i%4 == 2:
+                keys += rng.choice(["u", "uU", "<esc>", "a!<esc>", "iQ<esc>", "."])
+            yield {
+                "input": text,
+                "ranges": ranges,
+                "primary": rng.randrange(len(ranges)),
+                "keys": keys,
+                "keymap": keymap,
+                "commands": True,
+            }
+
+
 def syntax_repeat():
     rng = random.Random(396024)
     examples = [
@@ -380,6 +409,7 @@ def main():
             ("edit", 3800, EDIT, EDIT_KEYS),
         ]:
             check(name, scenarios(count, documents, keys), differential, oracle, work)
+        check("syntax_interactive", list(syntax_interactive()), differential, oracle, work)
         check("syntax_repeat", list(syntax_repeat()), differential, oracle, work)
         check("comments", multi_comments(), differential, oracle, work)
 

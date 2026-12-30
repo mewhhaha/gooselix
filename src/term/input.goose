@@ -124,13 +124,16 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             e.popup.clear();
         }
     }
-    if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
-    if e.pending.len > 0 {
+    // A next-key callback consumes an event before Insert sees it.
+    // Dot replays only the recorded Insert events, leaving callbacks
+    // created during replay for the next externally dispatched key.
+    if e.pending.len > 0 && !repeating_insert(e) {
         if !character_callback(e,key) { finish_action(e); }
         if e.pending.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
         else { e.pending_keys.clear(); }
         return;
     }
+    if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if key == "esc" && e.prefix.len > 0 {
         if e.prefix.len > e.sticky.len {
             if mode == Mode.Insert { cancelled_insert(e,key); }

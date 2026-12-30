@@ -22,6 +22,30 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def interactive_edits(root):
+    # The insert and append commands are available via custom bindings.
+    config = root / "interactive.toml"
+    config.write_text("[keys.normal]\nz='insert_char_interactive'\nZ='append_char_interactive'\n")
+    args = ("--config", str(config))
+    source = b"a\n"
+    for event in ["a", "(", ")", "'", "🙂", "<tab>"]:
+        check(root, "1000000000z" + event, *args, data=source,
+              message=b"document size limit", expected=source)
+    check(root, "3000000za", *args, data=source, expected=b"a"*3000001+b"\n")
+    check(root, "3000000zau", *args, data=source, expected=source)
+    check(root, "3000000Z(", *args, data=source,
+          expected=b"a"+b"("*3000000+b")"*3000000+b"\n")
+    check(root, "3000001Z'", *args, data=source, expected=b"a"+b"'"*3000001+b"\n")
+    # A forward selection can already cover the last closer. A skip
+    # then leaves both endpoints unchanged, however large the count.
+    check(root, "1000000000Z)", *args, data=b"a)", expected=b"a)")
+    check(root, "100000z)", *args, data=b")"*100000+b"\n", expected=b")"*100000+b"\n")
+    check(root, "50000z\u0301", *args, data=source, expected="\u0301".encode()*50000+source)
+    many = source*4096
+    check(root, "%sa<ret>5000za", *args, data=many, message=b"document size limit", expected=many)
+    print("Interactive insertion, pair counts, large tabs and undo limits passed")
+
+
 def counted_edits(root):
     # The fork stops appending count digits above 100 million. Oversized
     # edits must be rejected before allocating any repeated fragment.
@@ -356,6 +380,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
         counted_edits(Path(work))
+        interactive_edits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
         transform_limits(Path(work))
