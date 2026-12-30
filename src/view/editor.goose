@@ -57,7 +57,7 @@ struct Visit { view: i64, doc: i64 }
 // replacement distances use Unicode scalar counts, like Ropey.
 struct CompletionChange { event: i64, before: i64, after: i64, first: i64, end: i64 }
 
-struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
+struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64, enter: bool }
 
 // The path is fixed for :write-as, but :write follows any rename
 // requested by a code action. Requests precede the immutable disk jobs.
@@ -156,9 +156,11 @@ root struct Editor {
     surround_revision: i64 = -1,
     prefix: u8[>..] = [],
     sticky: u8[>..] = [],
+    sticky_mode: Mode = Mode.Normal,
     last_motion: u8[>..] = [],
     last_char: i64 = -1,
     last_count: i64 = 1,
+    insert_command: u8[>..] = "normal_mode",
     last_insert: u8[>..] = [],
     insert_changes: CompletionChange[>..] = [],
     insert_text: u8[>..] = [],

@@ -797,6 +797,8 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             '[keys.normal]\nx = "@<invalid>"',
             '[keys.normal]\nspace = { reversewrong = "yank" }',
             '[keys.select]\nx = ["yank", ":invalid-command"]',
+            '[keys.normal]\nx = ["yank", "@hl"]',
+            '[keys.insert]\nx = [""]',
             '[keys.insert]\nx = "@<unclosed"',
             '[keys.incorrect]\nx = "yank"',
         ]:

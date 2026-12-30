@@ -19,9 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
+from keymaps import keymaps
 from transforms import command_previews, encoding_commands, insert_edges, shell_filters, transforms
 
 EXPECTED = {
+    "keymaps": "3b5da5ebb81b01278af42470630771f16e6f2d660308f2d864fbe1821b2b0fa3",
     "insert_edges": "d239e6e7ecfa2c958b561535e7438b1ee57caa3c83e59414901aa905eedb0da0",
     "encoding_commands": "548c78ffcda419281b5f10cf752b60fed7a845cdd1b8d20ba52f6028fb9be7de",
     "transforms": "a156c611ba0370a5f75d6a4e636d07bc2462d1be3d0ef929d07e0e11688a76ef",
@@ -140,6 +142,7 @@ def main():
         check(work, "windows", list(d.window_sequences()), oracle, fields)
         check(work, "viewport", list(viewport_cases()), oracle, fields)
         check(work, "registers", list(register_cases()), oracle, fields)
+        check(work, "keymaps", list(keymaps()), oracle, fields)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges]:

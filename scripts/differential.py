@@ -35,7 +35,13 @@ use std::io::{BufRead, Write};
 use termina::event::{Event, KeyEvent};
 
 fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-    let mut app = Application::new(Default::default(),helpers::test_config(),Default::default(),
+    let mut config = helpers::test_config();
+    if let Some(raw) = spec["keymap"].as_str() {
+        let custom = helix_term::config::Config::load(Ok(&raw.to_string()),Err(Default::default()))
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        config.keys = custom.keys;
+    }
+    let mut app = Application::new(Default::default(),config,Default::default(),
                                    WorkspaceTrust::fully_trusted())?;
     if spec["commands"].as_bool().unwrap_or_default() {
         use std::sync::{Arc, OnceLock};

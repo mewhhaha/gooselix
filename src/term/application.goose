@@ -128,7 +128,8 @@ fn app_key(e: Editor&, key: const u8[:]) {
         }
     }
     let editing = e.picker.len == 0 && e.prompt_kind.len == 0;
-    handle_key(e,key);
+    if key.len == 0 && repeating_insert(e) { repeat_entry(e); }
+    else { handle_key(e,key); }
     if editing { ensure_cursor(e); }
     if e.root_changed {
         e.root_changed = false;

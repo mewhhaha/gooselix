@@ -369,7 +369,10 @@ fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: cons
             }
         } else if task.raw[0] == '[' {
             if !valid_array("keys",task.raw) || !toml::array(task.raw,action,0) { return false; }
-            for cmd in split(action,0) { if !valid_action(cmd) { return false; } }
+            // An empty sequence consumes this binding. An empty table
+            // still denotes a prefix and merges with existing subkeys.
+            if toml::elements(task.raw).len == 0 { action.append("no_op"); }
+            for cmd in split(action,0) { if !valid_action(cmd) || cmd[0] == '@' { return false; } }
         } else if !quoted(task.raw) || !toml::decode(task.raw,action) || !valid_action(action) { return false; }
         if !keys::bind(c,mode,task.prefix,task.key,action) { return false; }
     }

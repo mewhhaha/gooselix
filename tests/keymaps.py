@@ -1,0 +1,66 @@
+"""Key trie integration, cancelled insert chords and repeat commands."""
+import json
+
+
+def keymaps():
+    def case(mapping, keys, text="abcdef ghi\nfoo bar\n"):
+        return dict(input=text, primary=0, ranges=[[0, 1]], keys=keys, keymap=mapping)
+
+    # The repeat command remembers just the action entering Insert mode.
+    for sequence in [
+        ["move_char_right", "insert_mode"], ["move_char_right", "append_mode"],
+        ["move_char_right", "insert_mode", "move_char_right"],
+        ["insert_mode", "normal_mode", "append_mode"], ["insert_mode", "insert_newline"],
+        ["select_all", "change_selection"], ["move_next_word_start", "change_selection"],
+        ["insert_mode", "normal_mode"], ["open_below", "move_char_left"],
+        "insert_mode", "append_mode", "change_selection", "insert_at_line_start",
+        "insert_at_line_end", "open_above", "open_below",
+    ]:
+        for first in ["Q", "gQ", "<space>Q"]:
+            table = {"Q": "normal", "gQ": "normal.g", "<space>Q": "normal.space"}[first]
+            mapping = f"[keys.{table}]\nQ = {json.dumps(sequence)}\n"
+            for body in ["X<esc>", "aé<backspace>Z<esc>", "<esc>"]:
+                for tail in ["j.", "j2.", "j.u", "j2.uU", "jv.", "hv.", "j3.u", "j.j."]:
+                    yield case(mapping, first + body + tail)
+
+    for mapping, start, end in [
+        ('j = { k = "normal_mode" }', "j", "k"),
+        ('j = { k = { l = "normal_mode" } }', "jk", "l"),
+        ('"é" = { "ß" = "normal_mode" }', "é", "ß"),
+        ('"C-g" = { g = "normal_mode" }', "<C-g>", "g"),
+        ('space = { x = "normal_mode" }', "<space>", "x"),
+    ]:
+        for key in ["<esc>", "<esc><esc>", end, "<backspace>", "<ret>", "<left>", "<right>",
+                    "<home>", "<end>", "<del>", "x", "<tab>", "ab", "<C-h>", "<C-w>", "<C-n>", "<up>"]:
+            for before in ["i", "iX", "A", "oY"]:
+                for tail in ["", "<esc>", "<esc>j.", "<esc>j2.u", "<esc>j.uU"]:
+                    yield case("[keys.insert]\n" + mapping + "\n", before + start + key + tail)
+
+    for key in ["v.", "v2.", "v.h", "v.2j", "v.j.", "iX<esc>v.", "i<esc>v."]:
+        yield case("", key)
+
+    # A user table merges with a default node and keeps its stickiness.
+    # A pending subkey and the sticky parent are cancelled independently.
+    for mode in ["normal", "select"]:
+        for mapping in [
+            'Z = { a = "move_char_right", b = "move_char_left" }',
+            'Z = { a = { b = "move_char_right" }, b = "move_char_left" }',
+            'Z = { a = "extend_char_right", b = "move_char_left" }',
+            'Z = { a = "select_mode", b = "move_char_right" }',
+            'Z = { a = "normal_mode", b = "move_char_right" }',
+        ]:
+            for keys in ["Zaaa", "Zaa<esc>l", "Zbb", "Zab", "Zab.a", "Zaa2b", "Za<esc>b",
+                         "Za<esc><esc>b", "Z<esc>b", "2Za", "Z2a", "Z2ab", "Zi", "Zvj", "Zb<esc>h",
+                         "iX<esc>Z.", "iX<esc>Z.a", "Zzab<esc>", "Zz<esc>l", "Z<esc>j"]:
+                yield case(f"[keys.{mode}]\n{mapping}\n", ("v" if mode == "select" else "") + keys)
+
+    for mapping in [
+        'j = []', 'j = ["no_op"]', 'j = ["move_char_right", "insert_mode"]',
+        'j = ["normal_mode", "append_mode"]', 'j = ["normal_mode", "insert_mode"]',
+        'j = ["insert_newline", "normal_mode"]', 'j = ["insert_newline"]',
+        'j = "normal_mode"', 'j = { k = [] }', 'j = { k = ["insert_newline"] }',
+        'j = { k = ["normal_mode", "insert_mode"] }',
+    ]:
+        for keys in ["ij", "ijx", "ij<esc>.", "ijk<esc>.", "iXjY<esc>", "iXjY<esc>j.",
+                     "iXjY<esc>j2.", "iXjkY<esc>.", "iXjkY<esc>j.u"]:
+            yield case(f"[keys.insert]\n{mapping}\n", keys)

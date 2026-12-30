@@ -24,18 +24,48 @@ fn finish_action(e: Editor&) {
 }
 
 fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
-    let mode = mode_name(e.mode);
+    let mode = mode_name(if e.sticky.len > 0 { e.sticky_mode } else { e.mode });
     let custom = keys::override_index(e.config,mode,e.prefix,key);
     if custom >= 0 {
         let binding = e.config.bindings[custom];
         out.append(e.config.commands[binding.first..binding.end]);
-        return true,false;
+        // Merging two trie nodes preserves the default node's sticky flag.
+        let parent = if out.len == 0 { keys::lookup(mode,e.prefix,key) } else { -1 };
+        return true,parent >= 0 && keys::BINDINGS[parent].sticky;
     }
     let index = keys::lookup(mode,e.prefix,key);
     if index < 0 { return false,false; }
     let binding = keys::BINDINGS[index];
     out.append(binding.command);
     return true,binding.sticky;
+}
+
+fn repeat_entry(e: Editor&) {
+    var command: u8[>..] = [];
+    command.append(e.insert_command);
+    execute(e,command);
+    finish_action(e);
+}
+
+// A failed insert chord types its printable keys. A non-printable key
+// such as Return or Backspace still invokes its ordinary insert binding.
+// Esc cancels the chord and is not included in the replayed prefix.
+fn cancelled_insert(e: Editor&, key: const u8[:]) {
+    var pending: u8[>..] = [];
+    let start = if e.sticky.len == 0 { 0 } else { e.sticky.len+1 };
+    pending.append(e.prefix[start..]);
+    if key != "esc" { pending.push(' '); pending.append(key); }
+    e.prefix.clear();
+    for part in split(pending,' ') {
+        let c = keys::printable(part);
+        if c >= 0 { insert_char(e,c); }
+        else {
+            var action: u8[>..] = [];
+            let found,_ = input_binding(e,part,action);
+            if found && action.len > 0 && !contains(action,0) { execute(e,action); }
+            if e.quit { break; }
+        }
+    }
 }
 
 fn cancel_pending(e: Editor&) {
@@ -85,10 +115,16 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         return;
     }
     if key == "esc" && e.prefix.len > 0 {
+        if e.prefix.len > e.sticky.len {
+            if mode == Mode.Insert { cancelled_insert(e,key); }
+            e.prefix.clear();
+            e.prefix.append(e.sticky);
+            finish_action(e);
+            return;
+        }
+        // Esc exits the sticky node and runs the root Esc binding.
         e.prefix.clear();
         e.sticky.clear();
-        finish_action(e);
-        return;
     }
     var action: u8[>..] = [];
     let found,sticky = input_binding(e,key,action);
@@ -99,7 +135,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             if n <= 100000000 { e.count = n; }
             return;
         }
-        if key == "." && e.prefix.len == 0 {
+        if key == "." && e.prefix.len == e.sticky.len {
             var repeat: u8[>..] = [];
             repeat.append(e.last_insert);
             queue_macro(e,-3,repeat,count(e));
@@ -111,42 +147,42 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         if e.prefix.len > 0 { e.prefix.push(' '); }
         e.prefix.append(key);
         if sticky {
+            e.sticky_mode = mode;
             e.sticky.clear();
             e.sticky.append(e.prefix);
+            finish_action(e);
         }
         return;
     }
     if found {
         for cmd in split(action,0) {
+            let previous = e.mode;
             execute(e,cmd);
             if e.quit { break; }
-        }
-    } else if mode == Mode.Insert {
-        if e.prefix.len > 0 {
-            for part in split(e.prefix,' ') {
-                let c = keys::printable(part);
-                if c >= 0 { insert_char(e,c); }
+            if e.mode == Mode.Insert && previous != Mode.Insert {
+                e.insert_command.clear();
+                e.insert_command.append(cmd);
+                e.last_insert.clear();
+                // Insert-mode input is recorded after dispatch in Helix.
+                // A sequence can leave Insert and re-enter on the same key.
+                if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
+                e.insert_changes.clear();
+                e.insert_text.clear();
             }
         }
-        let code = keys::printable(key);
-        if code >= 0 { insert_char(e,code); }
+    } else if mode == Mode.Insert {
+        if e.prefix.len > e.sticky.len { cancelled_insert(e,key); }
+        else {
+            let code = keys::printable(key);
+            if code >= 0 { insert_char(e,code); }
+        }
     }
     if e.pending.len > 0 {
         e.pending_keys.clear();
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
         e.pending_keys.append(key);
     }
-    if e.mode == Mode.Insert && mode != Mode.Insert && !repeating_insert(e) {
-        e.last_insert.clear();
-        e.insert_changes.clear();
-        e.insert_text.clear();
-        if e.prefix.len > 0 {
-            for part in split(e.prefix,' ') { keys::encode(part,e.last_insert); }
-        }
-        keys::encode(key,e.last_insert);
-    }
     e.prefix.clear();
-    if e.mode != mode { e.sticky.clear(); }
     e.prefix.append(e.sticky);
     finish_action(e);
 }

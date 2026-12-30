@@ -30,7 +30,7 @@ fn record_macro(e: Editor&) {
 }
 
 fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
-    if macro.len == 0 { return; }
+    if macro.len == 0 && name != -3 { return; }
     for frame in e.replaying {
         if frame.name == name {
             var msg: u8[>..] = [];
@@ -57,7 +57,7 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     }
     let a = e.queued.len;
     e.queued.append(macro);
-    e.replaying.push(Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n });
+    e.replaying.push(Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n, enter:name == -3 });
 }
 
 fn replay_macro(e: Editor&) {
@@ -79,9 +79,20 @@ fn next_replay(e: Editor&, key: u8[>..]&) -> bool {
     while e.replaying.len > 0 {
         let i = e.replaying.len-1;
         let frame = e.replaying[i];
+        // Dot starts each iteration with the command that actually
+        // entered insert mode, even when it came from a key sequence.
+        if frame.enter {
+            key.clear();
+            e.replaying[i].enter = false;
+            return true;
+        }
         if frame.pos >= frame.end {
             if frame.remaining > 1 {
                 e.replaying[i].pos = frame.first;
+                e.replaying[i].enter = frame.name == -3;
+                // The event list was cloned for this iteration. A mapping
+                // which re-enters Insert can clear it for later iterations.
+                if frame.name == -3 && e.last_insert.len == 0 { e.replaying[i].end = frame.first; }
                 e.replaying[i].remaining -= 1;
             } else {
                 e.queued.pop_n(e.queued.len-frame.first);

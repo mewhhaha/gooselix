@@ -13,6 +13,7 @@ import view.register;
 import term.application;
 import lsp.services;
 import term.keymap;
+import term.config;
 import term.settings;
 import term.state;
 import lsp.jsonrpc;
@@ -37,6 +38,11 @@ fn fixture(s: const u8[:]) {
         cfg.pairs.append(pair.key);
         cfg.pairs.append(rpc::text(pair));
         pair .= pair.next;
+    }
+    let keymap = rpc::string(root,"keymap");
+    if keymap.len > 0 {
+        var err: u8[>..] = [];
+        assert(config::load(cfg,keymap,err));
     }
     var binding .= rpc::first(json::member(root,"bindings"));
     while binding {
