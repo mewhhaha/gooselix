@@ -7,7 +7,7 @@ namespace svc;
 
 import dictionary;
 import lsp.incoming;
-import lsp.reports;
+import lsp.report_values;
 
 struct SourceKey {
     source: i64, severity: i64, start: lsp::Position,
@@ -22,7 +22,7 @@ struct SourceCount { a: i64, b: i64, missing: i64 = 0, present: bool = false, ch
 struct Comparison {
     ticket: i64 = 0, generation: i64 = 0, next: i64 = 0, ordinal: i64 = 0,
     cursor: i64 = 1, paired: bool = true, done: bool = false, remap: bool = false,
-    checked: i64 = 0, base: i64 = -1, reading: bool = false,
+    checked: i64 = 0, base: i64 = -1, reading: bool = false, comparing: i64 = -1,
 }
 var comparison = Comparison {};
 var compared_sources: SourceCount[>..] = [];
@@ -58,29 +58,41 @@ fn add_source_item(index: i64, persistent: const u8[:]) {
     compared_sources[key.source].missing++;
 }
 
-fn compare_item(item: json::WireNode?, persistent: const u8[:]) -> bool {
-    let key = source_key(item, persistent);
-    if comparison.paired {
-        let other .= incoming::node(comparison.next);
-        if key != source_key(other, persistent) { return false; }
-        if key.source >= 0 && !same_diagnostic(item, other) { compared_sources[key.source].changed = true; }
-        return true;
-    }
-    if key.source < 0 || compared_sources[key.source].changed { return true; }
-    let queue .= compared_items.get(key);
-    if queue && queue.head >= 0 {
-        let row = source_links[queue.head];
-        queue.head = row.next;
-        if same_diagnostic(item, incoming::node(row.node)) {
-            compared_sources[key.source].missing--;
-            return true;
-        }
-    }
-    compared_sources[key.source].changed = true;
-    true
-}
-
 enum Compared { Pending, Next, Reorder }
+
+// Drain a reordered item only once, even if comparing its nested data
+// takes several turns. Both decoder arenas belong to this ticket until
+// the comparison finishes or the frame is restarted.
+fn compare_item(item: json::WireNode?, persistent: const u8[:], deadline_ns: i64) -> Compared {
+    if comparison.comparing < 0 {
+        let key = source_key(item, persistent);
+        var index = comparison.next;
+        if comparison.paired && key != source_key(incoming::node(index), persistent) { return Compared.Reorder; }
+        if key.source < 0 || compared_sources[key.source].changed { return Compared.Next; }
+        if !comparison.paired {
+            let queue .= compared_items.get(key);
+            if !(queue && queue.head >= 0) {
+                compared_sources[key.source].changed = true;
+                return Compared.Next;
+            }
+            let row = source_links[queue.head];
+            queue.head = row.next;
+            index = row.node;
+        }
+        if !report_values::begin(item, incoming::node(index)) {
+            compared_sources[key.source].changed = true;
+            return Compared.Next;
+        }
+        comparison.comparing = key.source;
+    }
+    let result = report_values::resume(deadline_ns);
+    if result == report_values::Result.Pending { return Compared.Pending; }
+    let source .= compared_sources[comparison.comparing];
+    if result == report_values::Result.Different { source.changed = true; }
+    else if !comparison.paired { source.missing--; }
+    comparison.comparing = -1;
+    Compared.Next
+}
 
 // Offsets refer to the unmodified array, including commas and whitespace.
 // The old array can move when another server publishes. Only the cursor,
@@ -136,7 +148,8 @@ fn compare_previous(old: const u8[:], body: const u8[:], persistent: const u8[:]
     }
     // A changed sort key switches to per-source queues. Keep this item
     // decoded until the remaining incoming items have been indexed.
-    if !compare_item(incoming::prior_nodes[0], persistent) { return Compared.Reorder; }
+    let compared = compare_item(incoming::prior_nodes[0], persistent, deadline_ns);
+    if compared != Compared.Next { return compared; }
     comparison.cursor = comparison.base + incoming::prior.state.pos;
     comparison.reading = false;
     Compared.Next

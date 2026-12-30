@@ -169,29 +169,40 @@ fn same_value(old: json::WireNode?, current: json::WireNode?) -> bool {
     true
 }
 
+fn same_note(a: json::WireNode?, b: json::WireNode?) -> bool {
+    let x .= json::member(a, "location");
+    let y .= json::member(b, "location");
+    rpc::string(a, "message") == rpc::string(b, "message") &&
+    rpc::string(x, "uri") == rpc::string(y, "uri") &&
+    lsp::read_range(json::member(x, "range")) == lsp::read_range(json::member(y, "range"))
+}
+
 fn same_related(old: json::WireNode?, current: json::WireNode?) -> bool {
     if rpc::nonnull(old) != rpc::nonnull(current) { return false; }
     var a .= rpc::first(old);
     var b .= rpc::first(current);
     while a && b {
-        let x .= json::member(a, "location");
-        let y .= json::member(b, "location");
-        if rpc::string(a, "message") != rpc::string(b, "message") ||
-           rpc::string(x, "uri") != rpc::string(y, "uri") ||
-           lsp::read_range(json::member(x, "range")) != lsp::read_range(json::member(y, "range")) { return false; }
+        if !same_note(a, b) { return false; }
         a .= a.next;
         b .= b.next;
     }
     a == null && b == null
 }
 
-fn same_diagnostic(old: json::WireNode?, current: json::WireNode?) -> bool {
+fn same_diagnostic_fields(old: json::WireNode?, current: json::WireNode?) -> bool {
     if rpc::integer(old, "severity", MISSING_LEVEL) != rpc::integer(current, "severity", MISSING_LEVEL) ||
-       lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) ||
-       rpc::string(old, "message") != rpc::string(current, "message") { return false; }
+       lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) {
+        return false;
+    }
     let before .= json::member(old, "codeDescription");
     let after .= json::member(current, "codeDescription");
-    if rpc::string(before, "href") != rpc::string(after, "href") { return false; }
+    rpc::string(before, "href") == rpc::string(after, "href")
+}
+
+fn same_diagnostic(old: json::WireNode?, current: json::WireNode?) -> bool {
+    if !same_diagnostic_fields(old, current) || rpc::string(old, "message") != rpc::string(current, "message") {
+        return false;
+    }
     if !same_related(json::member(old, "relatedInformation"), json::member(current, "relatedInformation")) {
         return false;
     }

@@ -1580,6 +1580,76 @@ fn test_large_diagnostic_metadata() {
     svc::set_enabled(true);
 }
 
+fn test_persistent_metadata_replay() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    let file = "/complex.rs";
+    svc::sync(file, "abc xyz\n", "rust", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 695;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+    fn queue(reversed: bool, changed: bool) {
+        var body: u8[>..] = [];
+        body.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
+        body.append("\"params\":{\"uri\":\"file:///complex.rs\",\"diagnostics\":[");
+        let lint = "{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":7}},\"message\":\"lint\",\"source\":\"clippy\"}";
+        if reversed { body.append(lint); body.push(','); }
+        body.append("{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":3}},");
+        body.append("\"source\":\"rustc\",\"message\":\"compiler\",\"data\":{\"text\":\"");
+        body.resize(body.len + 2 * incoming::QUANTUM + 1, 'a');
+        body.append("\",\"keys\":{");
+        for i in 2048 {
+            let k = if reversed { 2047 - i } else { i };
+            format(body, "\"key-", k, "\":", k, ",");
+        }
+        // serde_json uses the final occurrence of a repeated object key.
+        if !reversed { body.append("\"id\":false,"); }
+        body.append(if changed { "\"id\":18446744073709551614" } else { "\"id\":18446744073709551615" });
+        body.append("},\"array\":[");
+        for i in 500 { format(body, i, ","); }
+        body.append("null]}}");
+        if !reversed { body.push(','); body.append(lint); }
+        body.append("]}}");
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+    }
+    queue(false, false);
+    finish_large(c);
+    svc::sync(file, "new row\nabc xyz\n", "rust", "/");
+    let version = svc::report_revision;
+    queue(true, false);
+    for phase in [report_values::Phase.Array, report_values::Phase.Keys,
+                  report_values::Phase.Values, report_values::Phase.Text] {
+        var reached = false;
+        for _ in 3000 {
+            let _ = svc::next_frame(c, 0);
+            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+            if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.comparing >= 0 &&
+               report_values::walk.phase == phase {
+                reached = true;
+                break;
+            }
+        }
+        assert(reached && svc::diagnostic_at(8) == "compiler" && svc::diagnostic_at(12) == "lint");
+        rpc::rewind_decode(c.wire);
+    }
+    finish_large(c);
+    assert(svc::report_revision == version + 1 && svc::diagnostic_at(8) == "compiler");
+    assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(12) == "lint");
+    queue(false, true);
+    finish_large(c);
+    assert(svc::diagnostic_at(0) == "compiler" && svc::diagnostic_at(12) == "lint");
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_large_persistent_value() {
     svc::stop();
     svc::clear_result();
@@ -6177,6 +6247,7 @@ fn main() {
     test_large_diagnostic_merge();
     test_large_diagnostic_label();
     test_large_diagnostic_metadata();
+    test_persistent_metadata_replay();
     test_large_persistent_value();
     test_persistent_batches();
     test_large_provider_lists();
