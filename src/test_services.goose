@@ -1422,6 +1422,100 @@ fn test_large_annotations() {
     svc::set_enabled(true);
 }
 
+fn test_highlight_views() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    let file = "/work/highlight.rs";
+    let old = "αβ γδ 😀x\nend";
+    svc::sync(file, old, "rust", "/work");
+    let index = svc::foreground;
+    while svc::connections.len == 0 { let _ = svc::allocate_connection(); }
+    let c = svc::connections[0];
+    c.wire.handle = 1;
+    c.client.id = 3300;
+    c.client.initialized = true;
+    c.client.focused = true;
+    c.client.highlights = true;
+    c.client.version = svc::buffer.version;
+    svc::associate(index, c.client.id);
+    svc::lsp_enabled = true;
+    svc::auto_highlight = true;
+    fn request(view: i64, pos: i64) -> i64 {
+        svc::focus(pos, pos, pos, view);
+        svc::poll_highlights();
+        let slot = svc::highlight_window(index, view);
+        assert(slot >= 0);
+        let id = svc::highlight_windows[slot].pending;
+        assert(id > 0);
+        return id;
+    }
+    fn reply(id: i64, repeat: i64, ranges: const lsp::Range[:]) {
+        var body: u8[>..] = [];
+        format(body, "{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":[");
+        for j in repeat {
+            for span, i in ranges {
+                if i > 0 || j > 0 { body.push(','); }
+                body.append("{\"range\":");
+                lsp::write_range(body, span);
+                body.push('}');
+            }
+        }
+        body.append("]}");
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+        if body.len > incoming::THRESHOLD { finish_large(c); }
+        else { assert(svc::next_frame(c, 0)); }
+    }
+    let first = request(11, 0);
+    let second = request(12, 16);
+    assert(c.wire.pending.len == 2);
+    let end = edit(1, 0, 1, 3, "").range;
+    let word = edit(0, 0, 0, 2, "").range;
+    reply(second, 1, [end]);
+    assert(svc::document_highlights(index, 12) == [hx::range(16, 19)]);
+    assert(svc::document_highlights(index, 11).len == 0);
+    // Duplicate and touching ranges from the server are merged. A
+    // zero-width range expands to a single full grapheme.
+    reply(first, 220, [end, edit(0, 8, 0, 9, "").range, edit(0, 6, 0, 6, "").range,
+                       edit(0, 3, 0, 5, "").range, word]);
+    assert(svc::document_highlights(index, 11) ==
+           [hx::range(0, 4), hx::range(5, 9), hx::range(10, 15), hx::range(16, 19)]);
+    // An explicit selection keeps the current cursor's match primary
+    // even if the user moved after sending the original request.
+    assert(svc::send_request(c, lsp_request::DocumentHighlightRequest, "", 0, 0, 0));
+    let manual = rpc::pending(c.wire)[0].id;
+    svc::focus(16, 16, 17, 12);
+    reply(manual, 1, [word, end]);
+    assert(svc::result.primary == 1 && svc::result.selections == [hx::range(0, 4), hx::range(16, 19)]);
+    svc::clear_result();
+    let obsolete = request(11, 5);
+    let active = request(11, 10);
+    assert(active != obsolete && c.wire.pending.len == 1);
+    reply(obsolete, 1, [word]);
+    assert(svc::document_highlights(index, 11).len == 4);
+    // Port of document_highlights_batch_multicursor_edits_and_drop_deleted_ranges.
+    let text = "界αβ  😀é\n";
+    svc::map_document_diagnostics(file, old, text, [diff::Change { 0, 0, 0, 3 }, diff::Change { 5, 9, 8, 8 },
+        diff::Change { 14, 15, 13, 16 }, diff::Change { 16, 19, 17, 17 }]);
+    assert(svc::document_highlights(index, 11) == [hx::range(3, 7), hx::range(9, 16)]);
+    assert(svc::document_highlights(index, 12).len == 0);
+    svc::begin_views();
+    svc::highlight_windows[svc::highlight_window(index, 12)].visible = true;
+    svc::end_views();
+    assert(c.wire.pending.len == 0 && svc::highlight_window(index, 11) < 0);
+    svc::lsp_options();
+    assert(svc::highlight_windows.len == 0);
+    assert_reusable(svc::highlight_ranges);
+    svc::focus(0, 0, 0);
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    lsp::reset(c.client);
+    svc::stop();
+    svc::clear_result();
+}
+
 fn test_diagnostic_positions() {
     var text: u8[>..] = [];
     // Long UTF-16 ranges, out-of-order rows and offsets in the middle of
@@ -2026,16 +2120,16 @@ fn test_language_server(root: const u8[:]) {
     svc::lsp_options(true, false, true);
     svc::focus(5, 5, 6);
     let wait = rpc::now() + 2000;
-    while svc::document_highlights.len == 0 && rpc::now() < wait {
+    while svc::document_highlights(svc::foreground, -1).len == 0 && rpc::now() < wait {
         let _ = svc::poll();
         sleep_ms(1);
     }
     assert(svc::result.selections.len == 0);
-    assert(svc::document_highlights.len == 2 && svc::document_highlights[1] == hx::range(8, 10));
+    assert(svc::document_highlights(svc::foreground, -1) == [hx::range(5, 7), hx::range(8, 10)]);
     issue("goto_reference");
     assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(10, 8));
     svc::lsp_options();
-    assert(svc::document_highlights.len == 0);
+    assert(svc::document_highlights(svc::foreground, -1).len == 0);
     var renamed: u8[>..] = [];
     format(renamed, root, "/renamed test.rs");
     svc::did_create(file);
@@ -4916,6 +5010,7 @@ fn main() {
     test_persistent_batches();
     test_large_provider_lists();
     test_large_annotations();
+    test_highlight_views();
     test_completion_order();
     test_dap_locations();
     test_breakpoint_prompts();

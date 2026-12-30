@@ -18,11 +18,13 @@ fn focused(cursor: i64, start: i64, end: i64) -> bool {
     rename_target.start == start && rename_target.end == end
 }
 
+var focus_view: i64 = -1;
 var focus_cursor: i64 = 0;
 var focus_start: i64 = 0;
 var focus_end: i64 = 0;
 
-fn focus(cursor: i64, start: i64, end: i64) {
+fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1) {
+    focus_view = max(-1, view);
     focus_cursor = cursor;
     focus_start = start;
     focus_end = end;

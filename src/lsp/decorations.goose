@@ -77,8 +77,11 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
             }
         }
     }
+    if auto_highlight {
+        for &win in highlight_windows { if win.view == view { win.visible = true; } }
+        for r in document_highlights(index, view) { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
+    }
     if file != buffer.path { return; }
-    for r in document_highlights { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     if snippet::running(active) {
         for stop in active.stops {
             if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }

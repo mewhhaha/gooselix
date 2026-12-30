@@ -102,6 +102,8 @@ The [diagnostic store](../src/lsp/reports.goose) keeps the original server repor
 
 Large lists of links, swatches and inlay hints use the same [sparse position cache](../src/lsp/position_cache.goose). The client [prepares each provider's results](../src/lsp/annotations.goose) between input polls, checking the document version and the requesting view again before display. A split can receive its results while another one has focus. A hint request for an area that has scrolled out of view is discarded.
 
+[Document highlights](../src/lsp/document_highlight.goose) are stored separately for each split. The focused pane shows its last published ranges while a request for the new cursor is pending. Edits move both endpoints and remove ranges deleted from the document. An explicit reference selection uses the cursor's position at the time the reply arrives.
+
 After editor input stops for the configured `idle-timeout`, each visible split requests [inlay hints](../src/lsp/inlay_hints.goose) from the first supporting server. The request covers the visible rows and an extra screen above and below. A cached reply can cover a small scroll, and returning to it cancels any pending request for a different area. The editor maps hint positions through edits until the new revision arrives.
 
 [Document colors](../src/lsp/document_colors.goose) use every supporting server when either `display-color-swatches` or `display-color-values` is enabled. A split can show several swatches at the same position in configured server order. The first nonoverlapping range supplies the color of the text. Edits invalidate affected tokens immediately. A refreshed request follows after 250 milliseconds.

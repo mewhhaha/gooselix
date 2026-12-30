@@ -164,7 +164,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         map_diagnostics(text);
     }
     clear_groups();
-    clear_highlights();
     update_buffer(file, text, language, cwd, switched, current_changes);
     changed_to = buffer.version;
     deferred.version = -1;

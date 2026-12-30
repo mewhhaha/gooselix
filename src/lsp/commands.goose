@@ -177,6 +177,7 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
 fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
                 cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
     var params: u8[>..] = [];
+    if method == req::DocumentHighlightRequest && !auto { focus(cursor, start, end, focus_view); }
     request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
     let target = if method == req::Formatting || method == req::RangeFormatting { foreground } else { -1 };
@@ -476,72 +477,54 @@ fn perform_action(c: Connection, action: json::Node?) {
 
 // helix-term/src/handlers/document_highlight.rs. Automatic and explicit
 // requests use the same LSP method but only the latter changes selections.
-var document_highlights: hx::Range[>..] = [];
-var highlight_cursor: i64 = -1;
-var highlight_provider: i64 = -1;
-var highlight_version: i64 = -1;
-
 fn clear_highlights() {
-    if document_highlights.len > 0 { event::request_redraw(redraw); }
-    document_highlights.clear();
-    highlight_provider = -1;
-    highlight_cursor = -1;
-    highlight_version = -1;
+    if highlight_windows.len == 0 { return; }
+    for win in highlight_windows { cancel_highlight(win); }
+    remove_highlights();
+    event::request_redraw(redraw);
 }
 
 fn poll_highlights() {
     if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
     let at = clamp(focus_cursor, 0, buffer.text.len);
-    if at == highlight_cursor && highlight_version == buffer.version {
-        for c in connections {
-            if c.client.id == highlight_provider && c.client.initialized && c.client.focused { return; }
+    var index = highlight_window(foreground, focus_view);
+    let chosen = document_provider(foreground, req::DocumentHighlightRequest);
+    if chosen >= 0 {
+        let c = connections[chosen];
+        if index < 0 {
+            index = highlight_windows.len;
+            highlight_windows.push(HighlightWindow { document: foreground, view: focus_view, provider: c.client.id, .. });
         }
-    }
-    clear_highlights();
-    for c in connections {
-        if !lsp::supports(c.client, req::DocumentHighlightRequest) { continue; }
-        if send_request(c, req::DocumentHighlightRequest, "", at, at, at, true) {
-            highlight_cursor = at;
-            highlight_provider = c.client.id;
-            highlight_version = buffer.version;
+        let win .= highlight_windows[index];
+        if win.cursor == at && win.version == buffer.version && win.provider == c.client.id { return; }
+        cancel_highlight(win);
+        if win.provider != c.client.id {
+            svc_pool::release(highlight_ranges, win.ranges);
+            event::request_redraw(redraw);
         }
-        break;
-    }
-}
-
-fn receive_highlights(c: Connection, value: json::Node?, cursor: i64) {
-    if !auto_highlight || cursor != highlight_cursor || highlight_version != buffer.version ||
-       c.client.id != highlight_provider { return; }
-    document_highlights.clear();
-    var item .= rpc::first(value);
-    while item {
-        let r = lsp::lsp_range_to_range(current_document(c), lsp::read_range(json::member(item, "range")));
-        if r.anchor >= 0 {
-            let end = if r.head == r.anchor { hx::next_grapheme(buffer.text, r.head) } else { r.head };
-            if end > r.anchor { document_highlights.push(hx::range(r.anchor, end)); }
+        var params: u8[>..] = [];
+        request_params(c, req::DocumentHighlightRequest, "", at, at, at, params, true);
+        send_changes(c);
+        // Zero is reserved for explicit reference selections. The default
+        // headless view has ID -1 and therefore uses context 1.
+        let meta = rpc::Request { version: buffer.version, cursor: at, context: focus_view + 2, target: foreground, .. };
+        win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
+        win.provider = c.client.id;
+        win.version = buffer.version;
+        win.cursor = at;
+        if win.pending <= 0 {
+            svc_pool::release(highlight_ranges, win.ranges);
+            event::request_redraw(redraw);
         }
-        item .= item.next;
+        return;
     }
-    sort(document_highlights) { a, b => a.anchor < b.anchor || (a.anchor == b.anchor && a.head < b.head) };
-    var n = 0;
-    for r in document_highlights {
-        if n > 0 && document_highlights[n - 1].head >= r.anchor {
-            document_highlights[n - 1].head = max(document_highlights[n - 1].head, r.head);
-        } else { document_highlights[n] = r; n++; }
-    }
-    document_highlights.pop_n(document_highlights.len - n);
-    event::request_redraw(redraw);
-}
-
-fn select_references(c: Connection, items: json::Node?, cursor: i64) {
-    var item .= rpc::first(items);
-    while item {
-        let r = lsp::lsp_range_to_range(current_document(c), lsp::read_range(json::member(item, "range")));
-        if r.anchor >= 0 && r.head >= 0 {
-            if cursor >= hx::lo(r) && cursor < hx::hi(r) { result.primary = result.selections.len; }
-            select(r);
-        }
-        item .= item.next;
+    if index >= 0 {
+        let win .= highlight_windows[index];
+        cancel_highlight(win);
+        win.pending = 0;
+        win.version = -1;
+        if win.ranges.len > 0 { event::request_redraw(redraw); }
+        svc_pool::release(highlight_ranges, win.ranges);
     }
 }
 

@@ -112,9 +112,6 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
               method == req::GotoImplementation || method == req::GotoTypeDefinition ||
               method == req::References {
         goto_locations(c, value, method);
-    } else if method == req::DocumentHighlightRequest {
-        if r.context == 1 { receive_highlights(c, value, r.cursor); }
-        else { select_references(c, value, r.cursor); }
     } else if method == req::HoverRequest {
         begin_hover();
         append_hover(svc_pool::bytes(c.client.name), value);
@@ -158,7 +155,10 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
-    if annotation_request(r.method) { receive_annotations(c, r, null); return; }
+    if annotation_request(r.method) && (r.method != req::DocumentHighlightRequest || r.context > 0) {
+        receive_annotations(c, r, null, true);
+        return;
+    }
     if r.id == 0 || stale_request(r) { return; }
     if hint_request(r) { return; }
     if r.method == req::SignatureHelpRequest {
@@ -317,7 +317,7 @@ fn poll_connection(c: Connection) {
         if expired.method == req::Initialize { c.wire.failed = true; }
         if expired.method == req::SignatureHelpRequest && expired.context == 1 &&
            signature.provider == c.client.id { signature.pending = false; }
-        if annotation_request(expired.method) { receive_annotations(c, expired, null); }
+        if annotation_request(expired.method) { receive_annotations(c, expired, null, true); }
         if expired.method == req::DocumentLinkResolve { resolved_link(expired, ""); }
         if expired.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, expired, null, null); }
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }

@@ -7,6 +7,7 @@ import slice_pool;
 import platform.linux;
 import stdx.pool;
 import lsp.client;
+import lsp.document_highlight;
 import lsp.state;
 import lsp.word_pending;
 import core.diagnostic;
@@ -279,6 +280,7 @@ fn index_document_words(index: i64, enable: bool) {
 }
 
 fn release_document(index: i64) {
+    remove_highlights(index);
     index_document_words(index, false);
     let doc = documents[index];
     release_bytes(doc.cwd);
@@ -336,6 +338,7 @@ fn associate(index: i64, provider: i64, priority: i64 = 0) {
 
 fn forget_provider(provider: i64, replacement: i64 = 0) {
     if provider <= 0 { return; }
+    remove_highlights(-1, provider);
     for doc in documents {
         for &link in providers(doc) {
             if link.id != provider { continue; }

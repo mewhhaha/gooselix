@@ -1,5 +1,5 @@
-// Color swatches, document links and inlay hints are tied to the requested
-// document, even after it loses focus. Project long lists in bounded steps,
+// Colors, links, highlights and inlay hints belong to the requested
+// document even after it loses focus. Project long lists in bounded steps,
 // then publish the whole provider at once. Check pending IDs and versions
 // again at dispatch because a view can move or disappear between steps.
 namespace svc;
@@ -15,11 +15,41 @@ struct AnnotationTarget {
 }
 
 fn annotation_request(method: const u8[:]) -> bool {
-    method == req::DocumentColor || method == req::DocumentLinkRequest || method == req::InlayHintRequest
+    method == req::DocumentColor || method == req::DocumentLinkRequest ||
+    method == req::InlayHintRequest || method == req::DocumentHighlightRequest
+}
+
+fn highlight_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
+    if r.context == 0 {
+        if stale_request(r) { return AnnotationTarget {}; }
+        return AnnotationTarget { index: foreground, .. };
+    }
+    if !auto_highlight || r.target < 0 || pull_slot(r.target, client.id) < 0 { return AnnotationTarget {}; }
+    let index = highlight_window(r.target, r.context - 2);
+    if index < 0 { return AnnotationTarget {}; }
+    let win .= highlight_windows[index];
+    if win.pending != r.id || win.provider != client.id { return AnnotationTarget {}; }
+    if consume { win.pending = 0; }
+    if win.version != r.version || documents[r.target].version != r.version { return AnnotationTarget {}; }
+    AnnotationTarget { index: r.target, window: index, .. }
+}
+
+fn publish_highlights(window: i64, ranges: hx::Range[:]) {
+    if window >= 0 { store_highlights(window, ranges); }
+    else {
+        // Explicit selection follows the current primary cursor, which
+        // may have moved during the request. Preserve the server order.
+        for r in ranges {
+            if focus_cursor >= r.anchor && focus_cursor < r.head { result.primary = result.selections.len; }
+            result.selections.push(r);
+        }
+    }
+    event::request_redraw(redraw);
 }
 
 fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
     if r.id <= 0 { return AnnotationTarget {}; }
+    if r.method == req::DocumentHighlightRequest { return highlight_target(client, r, consume); }
     if r.method == req::InlayHintRequest {
         if !inlay_hints { return AnnotationTarget {}; }
         for win, i in inlay_windows {
@@ -59,6 +89,7 @@ var annotations = AnnotationBatch {};
 var annotation_cursor = lsp::PositionCursor {};
 var annotation_starts: i64[>..] = [];
 var annotation_order = ordering::Order {};
+var staged_highlights: hx::Range[>..] = [];
 var staged_colors: lsp::DocumentColor[>..] = [];
 var staged_links: DocumentLink[>..] = [];
 var staged_targets: u8[>..] = [];
@@ -83,17 +114,21 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
         ordering::reset(annotation_order);
         annotation_starts.clear();
         staged_colors.clear();
+        staged_highlights.clear();
         staged_links.clear();
         staged_targets.clear();
         staged_hints.items.clear();
         staged_hints.labels.clear();
     }
+    let highlight = r.method == req::DocumentHighlightRequest;
     let color = r.method == req::DocumentColor;
     let inlay = r.method == req::InlayHintRequest;
     let doc = annotation_document(target.index, c.client.encoding);
     while annotations.next >= 0 {
         let item .= incoming::node(annotations.next);
-        if color {
+        if highlight {
+            append_highlight(doc, item, annotation_cursor, target.window >= 0, staged_highlights);
+        } else if color {
             lsp::append_color(doc, item, c.client.id, target.index, target.priority, staged_colors.len,
                               annotation_cursor, staged_colors);
         } else if inlay {
@@ -106,7 +141,14 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
         annotations.ordinal++;
         if (annotations.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
-    if color {
+    if highlight {
+        if target.window < 0 { annotations.ready = true; }
+        else {
+            annotations.ready = ordering::stable_until(staged_highlights, annotation_order, deadline_ns) { a, b =>
+                before_highlight(a, b)
+            };
+        }
+    } else if color {
         annotations.ready = ordering::stable_until(staged_colors, annotation_order, deadline_ns) { a, b =>
             lsp::before_color(a, b)
         };
@@ -124,21 +166,32 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
 
 // Small packets on another connection can arrive during an unfinished
 // projection. Their temporary rows must be independent of that scratch.
-fn receive_annotations(c: Connection, r: rpc::Request, value: json::Node?) {
+fn receive_annotations(c: Connection, r: rpc::Request, value: json::Node?, failed: bool = false) {
     let target = annotation_target(c.client, r, true);
-    if target.index < 0 { return; }
+    if target.index < 0 || (failed && r.method == req::DocumentHighlightRequest) { return; }
     let provider = c.client.id;
     if annotations.ready && annotations.ticket == c.wire.decode_ticket &&
        annotations.provider == provider && annotations.id == r.id {
         annotations.ready = false;
-        if r.method == req::DocumentColor { cache_colors(target.index, provider, staged_colors); }
+        if r.method == req::DocumentHighlightRequest { publish_highlights(target.window, staged_highlights); }
+        else if r.method == req::DocumentColor { cache_colors(target.index, provider, staged_colors); }
         else if r.method == req::InlayHintRequest { cache_inlays(inlay_windows[target.window], staged_hints, true); }
         else { cache_links(target.index, provider, staged_links, staged_targets); }
         return;
     }
     var starts: i64[>..] = [];
     let doc = document_snapshot(target.index, c.client.encoding, starts);
-    if r.method == req::DocumentColor {
+    if r.method == req::DocumentHighlightRequest {
+        var ranges: hx::Range[>..] = [];
+        var cursor = lsp::PositionCursor {};
+        var item .= rpc::first(value);
+        while item {
+            append_highlight(doc, item, cursor, target.window >= 0, ranges);
+            item .= item.next;
+        }
+        if target.window >= 0 { sort(ranges) { a, b => before_highlight(a, b) }; }
+        publish_highlights(target.window, ranges);
+    } else if r.method == req::DocumentColor {
         var fresh: lsp::DocumentColor[>..] = [];
         lsp::document_colors(doc, value, provider, fresh, target.index, target.priority);
         cache_colors(target.index, provider, fresh);

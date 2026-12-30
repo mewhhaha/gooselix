@@ -206,11 +206,14 @@ fn map_diagnostics(text: const u8[:]) {
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],
                             edits: const diff::Change[:] = []) {
     let diagnostics .= diagnostic_records();
-    let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 { document_index(file) } else { -1 };
+    let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
+        document_index(file)
+    } else { -1 };
     let linked = index >= 0 && ordered_links(index).len > 0;
     let colored = has_colors(index);
     let annotated = has_inlays(index);
-    if diagnostics.entries.len == 0 && !linked && !colored && !annotated { return; }
+    let highlighted = has_highlights(index);
+    if diagnostics.entries.len == 0 && !linked && !colored && !annotated && !highlighted { return; }
     var changes: diff::Change[>..] = [];
     if edits.len == 0 { diff::compare_ropes(old, text, changes); }
     var t = hx::Transaction {};
@@ -220,6 +223,7 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
     if linked { map_links(index, old, t); }
     if colored { map_colors(index, old, t); }
     if annotated { map_inlays(index, old, t); }
+    if highlighted { map_highlights(index, old, t, text.len); }
     if diagnostics.entries.len == 0 { return; }
     mapped_revision++;
     var starts: i64[>..] = [];

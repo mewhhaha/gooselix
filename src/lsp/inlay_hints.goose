@@ -57,7 +57,15 @@ fn reset_inlays(provider: i64 = -1) {
     event::request_redraw(redraw);
 }
 
+fn cancel_highlight(win: HighlightWindow) {
+    if win.pending <= 0 { return; }
+    for c in connections {
+        if c.client.id == win.provider { let _ = rpc::cancel(c.wire, win.pending); return; }
+    }
+}
+
 fn begin_views() {
+    for &win in highlight_windows { win.visible = win.view < 0; }
     for &win in inlay_windows { win.visible = false; }
 }
 
@@ -80,6 +88,8 @@ fn track_view(view: i64, index: i64, top: i64, height: i64) {
 }
 
 fn end_views() {
+    for win in highlight_windows { if !win.visible { cancel_highlight(win); } }
+    remove_highlights(-1, -1, true);
     var count = 0;
     for win in inlay_windows {
         if !win.visible { discard_inlay(win); continue; }

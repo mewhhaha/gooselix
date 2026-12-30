@@ -497,6 +497,33 @@ display-color-values = {value}
                 return text
             self.read(deadline - time.monotonic())
 
+    def test_split_document_highlights(self):
+        self.annotation_server(enabled=False)
+        self.source.write_text("alpha   beta    gamma\n" * 12)
+        self.env["COLORTERM"] = "truecolor"
+        self.file("config/helix/themes/scopes.toml",
+                  b'inherits="default"\n"ui.highlight"={bg="#e3134a",fg="#32b44c"}\n')
+        self.file("config/helix/config.toml",
+                  b'theme="scopes"\n[editor]\ngutters=[]\n[editor.lsp]\n'
+                  b'auto-document-highlight=true\ndisplay-color-swatches=false\ndisplay-color-values=false\n')
+        self.start(self.source.name)
+        self.expect(b"227;19;74mbeta")
+        self.send(b"\x17v")
+        self.expect(b"227;19;74mbeta")
+        self.send(b"10l")
+        self.expect(b"227;19;74mlpha")
+        # Switching focus restores the other pane's ranges immediately.
+        # Neither cursor moved, so neither view needs another round trip.
+        self.send(b"\x17w")
+        self.expect(b"227;19;74mbeta")
+        self.send(b"\x17w")
+        self.expect(b"227;19;74mlpha")
+        self.send(b":qa!\r")
+        self.finish()
+        log = (self.root / "primary.log").read_text()
+        self.assertEqual(log.count("highlight main.rs 0 0"), 2, log)
+        self.assertEqual(log.count("highlight main.rs 0 10"), 1, log)
+
     def test_split_annotations(self):
         self.annotation_server(two=True)
         self.start("--vsplit", self.source.name, self.other.name)

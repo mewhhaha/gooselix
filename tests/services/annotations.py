@@ -32,6 +32,7 @@ def run(provider, log):
             send(id=request, result={"capabilities": {
                 "textDocumentSync": 1, "positionEncoding": "utf-16" if primary else "utf-8",
                 "inlayHintProvider": True, "colorProvider": True, "hoverProvider": primary,
+                "documentHighlightProvider": primary,
             }})
         elif method == "textDocument/didOpen":
             texts[name] = doc["text"]
@@ -39,6 +40,12 @@ def run(provider, log):
             texts[name] = p["contentChanges"][-1]["text"]
         elif method == "textDocument/didClose":
             del texts[name]
+        elif method == "textDocument/documentHighlight":
+            row, col = p["position"]["line"], p["position"]["character"]
+            print("highlight", name, row, col, file=log, flush=True)
+            a = 8 if col < 8 else 1
+            send(id=request, result=[dict(range=dict(start=pos(i, a), end=pos(i, a + 4)))
+                                     for i in [3, 0, 2, 1]])
         elif method == "textDocument/documentColor":
             print("color", name, file=log, flush=True)
             line = texts[name].splitlines()[0]
