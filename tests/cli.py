@@ -470,6 +470,32 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(result["file"], str(self.root / "b.txt"))
         self.assertEqual(result["selections"], [[0, 1]])
 
+    def test_scratch_writes_and_close_targets(self):
+        self.file("a.txt", b"alpha\n")
+        self.file("b.txt", b"beta\n")
+        scratch = "iunsaved<esc>"
+        self.assertEqual(self.snapshot(scratch + ":w<ret>")["status"],
+                         "Error saving: Can't save with no path set!")
+        self.assertEqual(self.snapshot(scratch + ":w --no-format<ret>")["status"],
+                         "'write': Can't save with no path set!")
+        self.assertEqual(self.snapshot(scratch + ":wa<ret>")["status"],
+                         """'write-all': ["cannot write a buffer without a filename"]""")
+        result = self.snapshot(scratch + ":wa!<ret>")
+        self.assertFalse(result["error"])
+        self.assertTrue(result["modified"])
+        result = self.snapshot(scratch + ":wbc<ret>")
+        self.assertEqual(result["status"], """'write-buffer-close': 1 unsaved buffer remaining: ["[scratch]"]""")
+        result = self.snapshot("iX<esc>:wbc<ret>", "a.txt", "b.txt")
+        self.assertEqual((result["text"], result["buffers"], result["status"]), ("beta\n", 1, ""))
+        self.assertEqual((self.root / "a.txt").read_bytes(), b"Xalpha\n")
+        result = self.snapshot(":wbc renamed<ret>", "a.txt", "b.txt")
+        self.assertEqual((result["file"], result["buffers"]), (str(self.root / "renamed"), 2))
+        self.assertEqual(result["status"], "cannot close non-existent buffers: 'renamed'")
+        self.assertEqual((self.root / "renamed").read_bytes(), b"Xalpha\n")
+        result = self.snapshot(":w! b.txt<ret>", "a.txt", "b.txt")
+        self.assertTrue(result["error"])
+        self.assertEqual((self.root / "b.txt").read_bytes(), b"beta\n")
+
     def test_move_buffer(self):
         self.file("a.txt", b"one\n")
         self.file("other.txt", b"two\n")
@@ -482,10 +508,12 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(result["text"], "hello one\n")
         self.assertFalse((self.root / "a.txt").exists())
         self.assertEqual((self.root / "sub/a.py").read_bytes(), b"one\n")
-        result = self.snapshot(":mv other.txt<ret>", "sub/a.py", "other.txt")
+        result = self.snapshot(":mv other.txt<ret>", "sub/a.py")
+        self.assertIn("parent directory", result["status"])
+        result = self.snapshot(":mv ./other.txt<ret>", "sub/a.py", "other.txt")
         self.assertTrue(result["error"])
         self.assertEqual((self.root / "other.txt").read_bytes(), b"two\n")
-        result = self.snapshot(":mv other.txt<ret>", "sub/a.py")
+        result = self.snapshot(":mv ./other.txt<ret>", "sub/a.py")
         self.assertEqual(result["file"], str(self.root / "other.txt"))
         self.assertEqual((self.root / "other.txt").read_bytes(), b"one\n")
         result = self.snapshot("inew<esc>:mv unsaved.py<ret>:w<ret>", "new.txt")

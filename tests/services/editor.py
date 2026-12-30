@@ -1729,7 +1729,7 @@ required-root-patterns = ["no-such-root"]
     def test_will_rename(self):
         self.env["WILL_OPERATIONS"] = "1"
         self.begin()
-        self.send(b":move moved.rs\r")
+        self.send(b":move ./moved.rs\r")
         self.expect(b"RENAMED")
         target = self.root / "moved.rs"
         self.assertFalse(self.source.exists())
@@ -1775,7 +1775,7 @@ required-root-patterns = ["no-such-root"]
 
     def test_file_notifications(self):
         self.begin()
-        self.send(b":move moved.rs\r")
+        self.send(b":move ./moved.rs\r")
         self.expect(b"RENAMED")
         self.send(b":write created.rs\r")
         self.expect(b"CREATED")

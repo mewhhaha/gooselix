@@ -174,9 +174,22 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
               cmd == "exit" || cmd == "update" {
         let needed = (cmd != "exit" && cmd != "update") || dirty(e) || arg.len > 0;
         let background = cmd == "write" || cmd == "update";
-        if needed && !save(e,arg,force,format_on_save,code_actions,background) { return true; }
+        // write_buffer_close resolves its target using the paths at
+        // submission. The new name only takes effect when the save finishes.
+        let closing = cmd == "write-buffer-close";
+        let target = if closing && arg.len > 0 { find_buffer(e,arg) } else { e.doc };
+        let success = !needed || save(e,arg,force,format_on_save,code_actions,background,name);
+        if !success && !(closing && format_on_save && e.config.auto_format &&
+                         arg.len == 0 && e.docs[e.doc].path.len == 0) { return true; }
         if cmd == "write-quit" || cmd == "exit" { close(e,false,force,cmd); }
-        if cmd == "write-buffer-close" { let _ = close_buffer(e,e.doc,force); }
+        if closing {
+            if success { clear_status(e); }
+            if target < 0 {
+                var msg: u8[>..] = [];
+                format(msg,"cannot close non-existent buffers: '",arg,"'");
+                fail(e,msg);
+            } else if !close_buffer(e,target,false) { report_unsaved(e,[target],name); }
+        }
     } else if cmd == "write-all" || cmd == "write-quit-all" {
         if save_all(e,force,format_on_save,true,code_actions,cmd == "write-all") && cmd == "write-quit-all" { close(e,true,force,cmd); }
     } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {

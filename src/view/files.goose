@@ -613,19 +613,28 @@ fn format_document(e: Editor&) -> bool {
 }
 
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
-        background: bool = false) -> bool {
+        background: bool = false, command: const u8[:] = "") -> bool {
     let async = background && e.async_writes;
     if !wait_for_saves(e,if async { e.doc } else { -1 }) && !force { return false; }
+    // Helix normalizes the current revision before submitting a save,
+    // even if the destination check or a deferred formatter then fails.
+    normalize_write(e);
+    checkpoint(e);
     var name: u8[>..] = [];
     if file.len == 0 {
         name.append(e.docs[e.doc].path);
-        if name.len == 0 { fail(e,"Can't save with no path set!"); return false; }
+        if name.len == 0 {
+            var msg: u8[>..] = [];
+            if format_on_save && e.config.auto_format { msg.append("Error saving: "); }
+            else if command.len > 0 { format(msg,"'",command,"': "); }
+            msg.append("Can't save with no path set!");
+            fail(e,msg);
+            return false;
+        }
     } else if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
     if !wait_for_saves(e,-1,name) && !force { return false; }
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
-    normalize_write(e);
-    checkpoint(e);
     let doc = e.docs[e.doc];
     if doc.language >= 0 {
         let lang = syntax::language(doc.language);
@@ -651,50 +660,71 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
 
 fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true,
             code_actions: bool = true, background: bool = false) -> bool {
-    let mode = e.mode;
-    let restore = e.restore_cursor;
-    let follow = e.follow;
-    let current = e.doc;
+    var visit = begin_visit(e);
     var ok = true;
     var errors: u8[>..] = [];
-    var access: i64[>..] = [];
-    for d in e.docs { access.push(d.last_access); }
+    var untitled = 0;
+    var named = false;
     for i in e.docs.len {
         if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
-        if !scratch && e.docs[i].path.len == 0 { continue; }
-        if e.doc != i { switch(e,i,0,false); }
+        if e.docs[i].path.len == 0 {
+            if scratch && !force { untitled++; }
+            continue;
+        }
+        visit_document(e,visit,i);
         if !save(e,"",force,format_on_save,code_actions,background) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;
-        }
+        } else { named = true; }
     }
-    if e.doc != current { switch(e,current,0,false); }
-    for n,i in access { e.docs[i].last_access = n; }
-    e.mode = mode;
-    e.restore_cursor = restore;
-    e.follow = follow;
+    finish_visit(e,visit);
     if !ok { fail(e,errors); }
+    else if untitled > 0 {
+        // An ordinary :wa queues named saves even when there are
+        // unsaved scratch buffers. Their notifications arrive last.
+        if !named || !background || e.async_writes {
+            errors.append(if background { "'write-all': [" } else { "'write-quit-all': [" });
+            for i in untitled {
+                if i > 0 { errors.append(", "); }
+                errors.append("\"cannot write a buffer without a filename\"");
+            }
+            errors.push(']');
+            fail(e,errors);
+        }
+        ok = false;
+    }
     return ok;
 }
 
 fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if !wait_for_saves(e) { return false; }
     let doc = e.docs[e.doc];
-    if doc.path.len == 0 { fail(e,"Cannot move a scratch buffer"); return false; }
+    if doc.path.len == 0 {
+        fail(e,if force { "'move!': Scratch buffer cannot be moved. Use :write instead" }
+               else { "'move': Scratch buffer cannot be moved. Use :write instead" });
+        return false;
+    }
     var target: u8[>..] = [];
     if !path::canonicalize(dest,target) { fail(e,"Invalid path"); return false; }
-    if path::directory(target) {
+    let directory = path::directory(target);
+    if directory {
         if !ends_with(target,"/") { target.push('/'); }
         target.append(path::basename(doc.path));
     }
-    if target == doc.path { return true; }
-    if path::metadata(doc.path,false).exists && !path::directory(path::parent(target)) {
-        if !force || !path::mkdir_all(path::parent(target)) {
-            fail(e,"can't move file, parent directory does not exist (use :mv! to create it)");
+    // move_buffer_impl checks the parent of the supplied path before
+    // canonicalizing it. A bare filename has an empty parent on Linux.
+    if path::metadata(doc.path,false).exists {
+        let missing = (!directory && path::basename(dest) == dest) || !path::directory(path::parent(target));
+        if missing && (!force || !path::mkdir_all(path::parent(target))) {
+            var msg: u8[>..] = [];
+            msg.append(if force { "'move!': " } else { "'move': " });
+            msg.append("can't move file, parent directory does not exist (use :mv! to create it)");
+            fail(e,msg);
             return false;
         }
     }
+    if target == doc.path { return true; }
     var old: u8[>..] = [];
     old.append(doc.path);
     if e.service_active {

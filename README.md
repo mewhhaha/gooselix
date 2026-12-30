@@ -73,7 +73,7 @@ build/hx --json --keys 'ggw' src/main.goose
 build/hx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
 ```
 
-Use `:w --no-format` or `:w --no-code-actions` to skip that part of saving. As in the reference editor, `:mv` renames a file and can replace a destination file. `:mv!` also creates missing parent directories.
+Use `:w --no-format` or `:w --no-code-actions` to skip that part of saving. For a rename in the current directory, use `:mv ./new-name`. The fork checks the supplied parent directory, so a bare filename has an empty parent. `:mv!` also creates missing parent directories. Both commands can replace a destination file.
 
 Edits reach disk through write commands. Commands in `--keys` can execute programs and change files, so only supply trusted input.
 
