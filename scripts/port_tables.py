@@ -156,6 +156,45 @@ def commands(root):
                flags="i64", completer=s, variadic="bool"), typed)
 
 
+def editor_fields(root):
+    """Preserve serde's declaration order for tuple inputs and error messages."""
+    path = "helix-view/src/editor.rs"
+    structs = {}
+    for file in (path, "helix-view/src/annotations/diagnostics.rs", "helix-core/src/syntax/config.rs"):
+        source = (root / file).read_text()
+        for attributes, name, body in re.findall(
+                r"^#\[serde\(([^]\n]*)\)\]\npub struct (\w+) \{(.*?)^\}", source, re.M | re.S):
+            fields = re.findall(r"^    pub (\w+): (\w+(?:<\w+>)?),$", body, re.M)
+            structs[name] = (attributes, fields, body)
+
+    rows = []
+
+    def visit(prefix, name):
+        attributes, entries, body = structs[name]
+        assert entries and len(entries) == body.count("\n    pub "), name
+        assert "rename" not in body, name
+        names, types = [], []
+        for field, ty in entries:
+            if 'rename_all = "kebab-case"' in attributes:
+                field = field.replace("_", "-")
+            names.append(field)
+            types.append(ty)
+            child = ty[7:-1] if ty.startswith("Option<") else ty
+            if child in structs:
+                visit(f"{prefix}.{field}" if prefix else field, child)
+        rows.append((prefix, name, " ".join(names), " ".join(types),
+                     "deny_unknown_fields" in attributes))
+
+    visit("", "Config")
+    # CursorShapeConfig, AutoPairConfig and the untagged enums use custom
+    # deserializers. Only types with named struct fields belong here.
+    assert len(rows) == 22, [name for _, name, *_ in rows]
+    s = "const u8[:]"
+    table("src/term/config/field_table.goose",
+          "editor.rs, annotations/diagnostics.rs and syntax/config.rs", "config", "GROUPS",
+          "Group", dict(path=s, kind=s, fields=s, types=s, strict="bool"), sorted(rows))
+
+
 def language_table(root):
     langs = tomllib.loads((root / "languages.toml").read_text())["language"]
     settings = []
@@ -207,3 +246,4 @@ if __name__ == "__main__":
     commands(args.source)
     key_codes(args.source)
     language_table(args.source)
+    editor_fields(args.source)

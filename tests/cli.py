@@ -913,9 +913,33 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                     self.assertEqual(json.loads(result["status"]), marker)
             self.assertTrue(self.snapshot(f":set {key} e\u0301<ret>")["error"])
 
+    def test_group_settings(self):
+        for command, expected in [
+            ('set buffer-picker {}', False),
+            ('set buffer-picker []', False),
+            ('set buffer-picker {"start-position":"previous","extra":false}', True),
+            ('set search {"extra":false}', False),
+            ('set search [false,true,true]', False),
+            ('set auto-save {"unknown.key":true}', True),
+            ('set auto-save {"after-delay":{"unknown":true}}', False),
+            ('set whitespace {"render":[]}', False),
+            ('set indent-guides {"render":true,"other":0}', True),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.snapshot(f":{command}<ret>")["error"], not expected)
+
     def test_nested_options(self):
         for before, field, expected in [
             ('set soft-wrap {"max-wrap":40}', "soft-wrap.enable", None),
+            ('set search [false]', "search", {"smart-case": False, "wrap-around": True}),
+            ('set search [false,3]', "search.smart-case", True),
+            ('set buffer-picker ["previous"]', "buffer-picker.start-position", "previous"),
+            ('set statusline.mode ["N","I","S"]', "statusline.mode",
+             {"normal": "N", "insert": "I", "select": "S"}),
+            ('set auto-save [[true,50],false]', "auto-save.after-delay",
+             {"enable": True, "timeout": 50}),
+            ('set whitespace {"render":{"space":"none","extra":true}}', "whitespace.render.space", "none"),
+            ('set whitespace.characters {"unrelated":true,"tab":"T"}', "whitespace.characters.tab", "T"),
             ('set smart-tab null', "smart-tab", None),
             ('set terminal {"command":"test"}', "terminal", {"command": "test"}),
             ('set search.smart-case false<ret>:set search {"wrap-around":false}', "search",

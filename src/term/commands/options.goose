@@ -159,8 +159,11 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
                     else if action == "yank-primary" { 2 } else { 3 };
             c.clipboard.args[i] = clipboard::Span {};
         } else if !config::reset_group(c,name) { return false; }
+        let group = config::group_index(name);
+        if name == "buffer-picker" && !json::member(value,"start-position") { return false; }
         var child: u8[..512] = "";
         while item {
+            if config::ignored_member(group,name,item.key) { item .= item.next; continue; }
             if item.key.len == 0 || name.len+item.key.len+1 >= child.cap || contains(item.key,'.') { return false; }
             child.clear();
             format(child,name,".",item.key);
@@ -169,9 +172,27 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
         }
         return true;
     }
-    if rpc::array(value) && config::group_option(name) && name != "gutters" &&
-       name != "auto-pairs" && name != "cursor-shape" {
-        return !value.first && config::reset_group(c,name);
+    // Derived struct deserializers also accept a positional sequence.
+    // The gutter visitor treats a sequence as a list of gutter names.
+    if rpc::array(value) && name != "gutters" {
+        let group = config::group_index(name);
+        if group >= 0 {
+            if !config::reset_group(c,name) { return false; }
+            var item .= value.first;
+            if name == "buffer-picker" && !item { return false; }
+            var child: u8[..512] = "";
+            var i = 0;
+            while item {
+                let field = config::member_at(config::GROUPS[group].fields,i);
+                if field.len == 0 { return false; }
+                i += 1;
+                child.clear();
+                format(child,name,".",field);
+                if !write_setting(c,child,item,depth+1) { return false; }
+                item .= item.next;
+            }
+            return true;
+        }
     }
     let s,is_text = json::as_string(value);
     if starts_with(name,"auto-pairs.") {

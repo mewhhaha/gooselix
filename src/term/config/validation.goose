@@ -4,6 +4,37 @@ namespace config;
 import core.chars;
 import loader.toml;
 import term.commands.setting_names;
+import term.config.field_table;
+
+fn group_index(name: const u8[:]) -> i64 {
+    for group,i in GROUPS { if group.path == name { return i; } }
+    return -1;
+}
+
+fn member_index(fields: const u8[:], key: const u8[:]) -> i64 {
+    var i = 0;
+    for field in split(fields,' ') {
+        if field == key { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn member_at(fields: const u8[:], index: i64) -> const u8[:] {
+    var i = 0;
+    for field in split(fields,' ') {
+        if i == index { return field; }
+        i += 1;
+    }
+    return "";
+}
+
+fn ignored_member(group: i64, name: const u8[:], key: const u8[:]) -> bool {
+    if name == "whitespace.render" {
+        return member_index("default space nbsp nnbsp tab newline",key) < 0;
+    }
+    return group >= 0 && !GROUPS[group].strict && member_index(GROUPS[group].fields,key) < 0;
+}
 
 fn text_option(name: const u8[:]) -> bool {
     if name == "soft-wrap.wrap-indicator" || starts_with(name,"whitespace.render.") ||
@@ -34,10 +65,7 @@ fn group_option(key: const u8[:]) -> bool {
         return name == "yank" || name == "paste" || name == "yank-primary" ||
                name == "paste-primary" || name == "primary-yank" || name == "primary-paste";
     }
-    for field in keys::SETTINGS {
-        if field.len > key.len && field[key.len] == '.' && starts_with(field,key) { return true; }
-    }
-    return false;
+    return key == "cursor-shape" || group_index(key) >= 0;
 }
 
 fn quoted(raw: const u8[:]) -> bool {
