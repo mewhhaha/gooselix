@@ -109,6 +109,40 @@ class GrammarCLI(Sandbox):
         self.assertIn("0/0 grammars ready", self.command("-g", "fetch", "--strict"))
         self.assertFalse((self.sources / "local").exists())
 
+    def test_merging_selection_forms(self):
+        for prefix in ("[use-grammars]\nonly", "use-grammars.only"):
+            self.config.write_text(prefix + " = [\n 'sample', # pinned\n]\n" + self.grammar())
+            self.file(".helix/languages.toml",
+                      ('use-grammars = { only = ["second"] }\n'
+                       + self.grammar("second")).encode())
+            self.snapshot(":workspace-trust<ret>")
+            self.assertIn("2/2 grammars ready", self.command("-g", "fetch", "--strict"))
+            self.file(".helix/languages.toml", b"[use-grammars]\nexcept = ['sample']\n")
+            self.snapshot(":workspace-trust<ret>")
+            self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+
+    def test_dotted_git_source_and_long_branch(self):
+        branch = "nonhex-" + "x" * 57
+        self.git("branch", branch)
+        self.config.write_text('use-grammars.only = ["sample"]\n[[grammar]]\nname="sample"\n'
+                               f'source.git = "{self.remote}"\nsource.rev = "{branch}"\n')
+        self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+        self.assertEqual((self.sources / "sample/version").read_text(), "first\n")
+        self.assertEqual(subprocess.check_output(
+            ["git", "rev-parse", "--show-object-format"], env=self.env,
+            cwd=self.sources / "sample", timeout=10).strip(), b"sha1")
+
+    def test_malformed_grammar_source(self):
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        for text in ['use-grammars = {only = [1]}', 'use-grammars.only = false',
+                     '[use-grammars]\nonly = ["a",, "b"]',
+                     '[[grammar]]\nname="sample"\nsource={path=1234}',
+                     '[[grammar]]\nname=7\nsource={path="."}',
+                     '[[grammar]]\nname="sample"\nbad={path="."}']:
+            self.config.write_text(text + "\n")
+            with self.subTest(text=text):
+                self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
+
     def test_fatal_errors_even_without_strict(self):
         self.env["GOOSELIX_GRAMMARS"] = "unknown"
         self.assertIn("Unknown grammar", self.command("-g", "fetch", rc=1))

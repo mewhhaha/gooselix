@@ -6,11 +6,16 @@ fn main() {
     assert(grammar::configure(plan,grammar::DEFAULTS));
     assert(plan.grammars.len == 303);
     assert(!grammar::selected(plan,"wren",""));
+    assert(grammar::configure(plan,"[use-grammars]\nexcept = ['ruby']\n"));
+    assert(!grammar::selected(plan,"wren","") && !grammar::selected(plan,"ruby",""));
     assert(grammar::selected(plan,"python",""));
     assert(!grammar::selected(plan,"python","ruby,rust"));
     assert(grammar::configure(plan,"use-grammars = { only = [\"rust\"] }\n"));
     assert(!grammar::selected(plan,"python",""));
     assert(grammar::selected(plan,"rust",""));
+    assert(grammar::configure(plan,"use-grammars.only = ['ruby']\n"));
+    assert(grammar::selected(plan,"rust","") && grammar::selected(plan,"ruby",""));
+    assert(!grammar::selected(plan,"wren",""));
     assert(grammar::configure(plan,"[[grammar]]\nname='rust'\nsource={path='~/src/tree-sitter-rust'}\n"));
     assert(plan.grammars.len == 303 && plan.grammars[0].local == "~/src/tree-sitter-rust");
     assert(!grammar::configure(plan,"[[grammar]]\nname='../bad'\nsource={path='src'}"));

@@ -35,7 +35,7 @@ root struct Plan {
 }
 
 fn identifier(name: const u8[:]) -> bool {
-    if name.len == 0 || name.len > 64 || name[0] == '.' { return false; }
+    if name.len == 0 || name.len > 64 || name[0] == '.' || name[0] == '-' { return false; }
     for ch in name {
         if !ascii::is_alnum(ch) && ch != '-' && ch != '_' && ch != '+' && ch != '.' { return false; }
     }
@@ -87,6 +87,29 @@ fn insert(plan: Plan&, source: const Source&) -> bool {
     true
 }
 
+// The source editor merges use-grammars arrays across config layers.
+// Its untagged GrammarSelection checks "only" before "except".
+fn selection(plan: Plan&, raw: const u8[:], only: bool) -> bool {
+    if raw.len < 2 || raw[0] != '[' || raw[raw.len-1] != ']' { return false; }
+    let body = raw[1..raw.len-1];
+    if only && !plan.only { plan.selection.clear(); plan.only = true; }
+    var name: u8[>..] = [];
+    var pos = toml::skip(body,0);
+    while pos < body.len {
+        let end = toml::value_end(body,pos,true);
+        if end <= pos || (body[pos] != '"' && body[pos] != '\'') { return false; }
+        name.clear();
+        if !toml::decode(body[pos..end],name) || !identifier(name) { return false; }
+        if only == plan.only {
+            if plan.selection.len > 0 { plan.selection.push(','); }
+            plan.selection.append(name);
+        }
+        pos = toml::advance(body,end);
+        if pos < 0 { return false; }
+    }
+    true
+}
+
 fn configure(plan: Plan&, text: const u8[:]) -> bool {
     var r = toml::Reader {};
     var entry = Source {};
@@ -99,33 +122,45 @@ fn configure(plan: Plan&, text: const u8[:]) -> bool {
                 entry = Source {};
                 in_grammar = false;
             }
-            if r.section == "grammar" && r.list { in_grammar = true; }
+            if r.section == "grammar" {
+                if !r.list { return false; }
+                in_grammar = true;
+            }
+            if r.section == "grammar.source" && (!in_grammar || r.list) { return false; }
+            if r.section == "use-grammars" && r.list { return false; }
             continue;
         }
         let raw = text[r.start..r.end];
         if r.section == "" && r.key == "use-grammars" {
             let only = toml::field(raw,"only");
-            plan.only = only.len > 0;
-            plan.selection.clear();
-            if !toml::array(if plan.only { only } else { toml::field(raw,"except") },plan.selection,',') {
-                return false;
-            }
+            let except = toml::field(raw,"except");
+            if only.len == 0 && except.len == 0 { return false; }
+            if only.len > 0 && !selection(plan,only,true) { return false; }
+            if except.len > 0 && !selection(plan,except,false) { return false; }
+            continue;
+        }
+        if r.section == "use-grammars" || (r.section.len == 0 && starts_with(r.key,"use-grammars.")) {
+            let option = if r.section.len > 0 { r.key[..] } else { r.key[13..] };
+            if (option != "only" && option != "except") || !selection(plan,raw,option == "only") { return false; }
             continue;
         }
         if !in_grammar { continue; }
         if r.section == "grammar" && r.key == "name" {
+            if raw[0] != '"' && raw[0] != '\'' { return false; }
             value.clear();
             if entry.name.len > 0 || !toml::decode(raw,value) || !identifier(value) { return false; }
             entry.name.append(value);
             continue;
         }
+        let dotted = r.section == "grammar" && starts_with(r.key,"source.");
+        if r.section == "grammar" && !dotted && r.key != "source" { return false; }
         for key in ["git","rev","subpath","path"] {
-            let field = if r.section == "grammar.source" {
-                if key == r.key { raw } else { "" }
+            let field = if r.section == "grammar.source" || dotted {
+                if key == r.key[if dotted { 7 } else { 0 }..] { raw } else { "" }
             } else { toml::field(raw,key) };
             if field.len == 0 { continue; }
             value.clear();
-            if !toml::decode(field,value) { return false; }
+            if (field[0] != '"' && field[0] != '\'') || !toml::decode(field,value) { return false; }
             for b in value { if b == 0 { return false; } }
             if key == "git" && entry.remote.len == 0 && value.len <= entry.remote.cap { entry.remote.append(value); }
             else if key == "rev" && entry.rev.len == 0 && value.len <= entry.rev.cap { entry.rev.append(value); }
@@ -202,9 +237,17 @@ fn fetch_bindings(dir: const u8[:]) -> bool {
 fn fetch(source: const Source&, dir: const u8[:]) -> bool {
     if !path::mkdir_all(dir) { return false; }
     let raw = source.rev[..];
-    let sha256 = starts_with(raw,"sha256:") || (raw.len == 64 && !starts_with(raw,"sha1:"));
+    var hex = raw.len == 64;
+    for b in raw {
+        if !ascii::is_digit(b) && !(b >= 'a' && b <= 'f') && !(b >= 'A' && b <= 'F') {
+            hex = false;
+            break;
+        }
+    }
+    let sha256 = starts_with(raw,"sha256:") || hex;
     let rev = if starts_with(raw,"sha256:") { raw[7..] }
         else if starts_with(raw,"sha1:") { raw[5..] } else { raw };
+    if rev.len == 0 || rev[0] == '-' { return false; }
     var git: u8[>..] = [];
     path::join(dir,".git",git);
     if is_dir(git) {
