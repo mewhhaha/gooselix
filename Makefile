@@ -89,6 +89,8 @@ run: $(BUILD)/gooselix
 
 test: check all $(TESTS) $(BUILD)/xtask
 	$(BUILD)/xtask $(RUN_FLAGS) docgen --check
+	$(BUILD)/xtask $(RUN_FLAGS) theme-check
+	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" $(PYTHON) -B tests/xtask.py
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py
@@ -127,9 +129,11 @@ test-large: all test-limits
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
 
 # Networked, optional tests with pinned native grammars.
-test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent
+test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent $(BUILD)/xtask
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
 	GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/grammars.py
+	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py
+	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) query-check
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi

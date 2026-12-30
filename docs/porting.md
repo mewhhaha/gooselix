@@ -43,6 +43,13 @@ python3 -B tests/lsp_types.py --reference-dir build/reference-lsp/debug/deps
 
 `make docgen` builds the [Goose maintenance tool](../src/xtask.goose) with the same goosew and wtime settings as the editor. It writes the three Markdown tables in [book/src/generated](../book/src/generated). It uses the actual command, keybinding, language and language server registries and discovers query coverage in `runtime/queries`. Run `make xtask ARGS="docgen --check"` for a read-only comparison. The initial port generated the same bytes as running `cargo run -p xtask -- docgen` at the pinned revision.
 
+The tool also accepts `theme-check` followed by theme names and `query-check` followed by language IDs. Omit the names to check all bundled themes or all languages with installed grammars. The checks read the checkout's files, including inherited queries and uncommitted changes. For example, after `make test-grammars`, run
+
+```sh
+GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="query-check rust"
+make xtask ARGS="theme-check default"
+```
+
 ## Regenerating data
 
 From this checkout, with a matching read-only Helix source at `../helix`, run

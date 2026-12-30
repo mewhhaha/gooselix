@@ -45,3 +45,14 @@ fn has_feature(files: const u8[:], language: const u8[:], kind: const u8[:]) -> 
     }
     false
 }
+
+fn selected(name: const u8[:]) -> bool {
+    if arg_count() <= 2 { return true; }
+    var value: u8[>..] = [];
+    for i in 2..arg_count() {
+        value.clear();
+        arg(i,value);
+        if name == value { return true; }
+    }
+    false
+}

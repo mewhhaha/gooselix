@@ -335,12 +335,9 @@ fn collect_styles(theme: Theme&, palette: const Theme&, source: const u8[:],
 
 // A file can inherit the theme with the same name from a lower-priority
 // directory. Detect cycles by tracking origins, not just theme names.
-fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: bool,
-                 dirs: const ThemeDirectory[:]) -> bool {
+fn theme_layers(name: const u8[:], src: const u8[:], provided: bool, dirs: const ThemeDirectory[:],
+                layers: ThemeLayer[>..]&, rules: ThemeRule[>..]&, source: u8[>..]&) -> bool {
     if !valid_theme(name) { return false; }
-    var layers: ThemeLayer[>..] = [];
-    var rules: ThemeRule[>..] = [];
-    var source: u8[>..] = [];
     var key: u8[..256] = "";
     key.append(name);
     while key.len > 0 {
@@ -379,6 +376,15 @@ fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: b
         key.clear();
         key.append(parent);
     }
+    true
+}
+
+fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: bool,
+                 dirs: const ThemeDirectory[:]) -> bool {
+    var layers: ThemeLayer[>..] = [];
+    var rules: ThemeRule[>..] = [];
+    var source: u8[>..] = [];
+    if !theme_layers(name,src,provided,dirs,layers,rules,source) { return false; }
     theme.entries.clear();
     for &bucket in theme.buckets { bucket = 0; }
     theme.name.clear();

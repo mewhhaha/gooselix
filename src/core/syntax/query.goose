@@ -27,8 +27,17 @@ fn embedded_query(sources: const captures::Source[:], key: const u8[:]) -> const
     ""
 }
 
+// xtask validates checkout files directly, including newly added queries
+// that have yet to be collected in query_sources.goose.
+var checkout_queries: u8[>..] = [];
+
 fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
     var path: u8[>..] = [];
+    if checkout_queries.len > 0 {
+        format(path,checkout_queries,"/",language,"/",kind,".scm");
+        if file_exists(path) { let _ = read_file(path,out); }
+        return;
+    }
     if grammar::runtime(path) {
         format(path,"/queries/",language,"/",kind,".scm");
         if file_exists(path) && read_file(path,out) { return; }
