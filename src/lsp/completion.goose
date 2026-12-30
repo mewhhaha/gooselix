@@ -2,6 +2,7 @@
 namespace svc;
 
 import stdx.cpu;
+import core.transaction;
 import lsp.documents;
 import lsp.position_cache;
 import lsp.path;
@@ -425,7 +426,8 @@ fn primary_forward() -> bool {
     r.head >= r.anchor
 }
 
-fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: i64 = 0) -> i64 {
+fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: i64 = 0,
+                     original: bool = false) -> i64 {
     if row == 2 { path_ranges(cursor, target, out); return target.anchor; }
     // WordEditContext computes each prefix independently. Translating an
     // equal suffix (as for an LSP TextEdit) leaves part of longer prefixes.
@@ -452,7 +454,7 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
             if i == buffer.primary && out.len > 0 { primary = out[out.len - 1].anchor; }
             continue;
         }
-        out.push(candidate);
+        out.push(if original { r } else { candidate });
         last = candidate.head;
     }
     primary
@@ -624,7 +626,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             if result.selections.len >= limit / 32 { failure = hx::EditFailure.Selection; return; }
             edit(e.start, e.end, text);
             delta += text.len - (e.end - e.start);
-            select(hx::point(e.end + delta));
+            if buffer.ranges.len == 0 { select(hx::point(e.end + delta)); }
         }
         index++;
     }
@@ -636,6 +638,20 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             failure = hx::EditFailure.History;
             return;
         }
+    }
+    // Keep the original direction and extent. Word and path items map
+    // every input selection. LSP first drops overlapping replacements.
+    if inserted.stops.len == 0 && buffer.ranges.len > 0 {
+        if buffer.ranges.len > limit / 32 - first { failure = hx::EditFailure.Selection; return; }
+        var original: hx::Range[>..] = [];
+        if row == 0 && ranges.len != buffer.ranges.len {
+            let _ = completion_ranges(cursor, target, original, row, true);
+        } else {
+            original.append(buffer.ranges);
+            result.primary = buffer.primary;
+        }
+        hx::map_ranges(snapshot_text(), result, original[..]);
+        result.selections.append(original);
     }
     if inserted.stops.len > limit / 32 - result.selections.len ||
        (snippet::running(active) && (inserted.stops.len > limit / 48 - active.stops.len ||

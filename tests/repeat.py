@@ -13,7 +13,7 @@ import time
 
 from cli import EXE
 
-EXPECTED = "3ec375c2bf86ade0de8683b0c059b8ec8b04cd2f8d1b014929d458d9d0b4ae2f"
+EXPECTED = "af0a7e9b097bfbc0a3690c08a2a183743e8c4bc6050c3db27caa328daf2a836b"
 CONFIG = """[editor]
 auto-completion = false
 completion-timeout = 5
@@ -40,6 +40,12 @@ def cases():
     for typed in ["", "e", "i", "\x7f"]:
         for tail in ["j.", "u", "uU"]:
             yield "prefix\npr\npr\n", "jA", typed, False, tail
+    # Replacing a whole selection with rZ makes both endpoints visible.
+    # Rotate the primary and repeat across lines of different lengths.
+    for command in ["a", "(a"]:
+        for typed in ["", "e", "ef", "\x7f"]:
+            for tail in ["rZ", "jrZ", "j.", "jj.", ";jj2."]:
+                yield "prefix\npr\npr\nab\nab\n", "%s^pr$<ret>" + command, typed, True, tail
     # Reading back a recording exposes keys handled solely by the
     # completion layer. jla enters insert mode without a terminal-dependent
     # Shift modifier on the entry command.
@@ -76,7 +82,7 @@ def terminal_result(exe, path, env, start, typed, accept, tail):
 
         try:
             drain(5, path.name.encode())
-            os.write(master, start.encode() + b"\x18")
+            os.write(master, start.replace("<ret>", "\r").encode() + b"\x18")
             drain(5, b"word")
             if typed:
                 os.write(master, typed.encode())

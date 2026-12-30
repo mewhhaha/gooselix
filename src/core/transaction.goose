@@ -221,7 +221,9 @@ fn sticky_offset(source: const u8[:], inserted: const u8[:], target: i64, m: Map
     if m.old_byte == target { m.new_byte } else { 0 }
 }
 
-fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64, assoc: Assoc,
+// Both core transactions and service results expose the same ordered
+// edits and insertion data. Map either in place without copying payloads.
+fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc: Assoc,
                 originals: const i64[:] = []) -> i64 {
     // Diagnostic ends and externally supplied selections may be out of
     // order. Replay insertions at the old gap with the new association.
@@ -265,7 +267,7 @@ fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> 
 
 // The two endpoints of a nonempty selection stick to the selected text.
 // Walking sorted ranges and edits together avoids a quadratic multi-edit.
-fn map_ranges(text: const u8[:], t: const Transaction&, ranges: Range[:], originals: const i64[:] = []) {
+fn map_ranges<T>(text: const u8[:], t: const T&, ranges: Range[:], originals: const i64[:] = []) {
     var m = Mapping {};
     for &r in ranges {
         let left = map_endpoint(text,t,m,lo(r),Assoc.AfterSticky,originals);

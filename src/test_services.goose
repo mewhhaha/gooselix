@@ -2920,6 +2920,14 @@ fn test_nested_completions() {
     assert(svc::result.primary == 2 && svc::result.selections.len == 4);
     assert(svc::result.selections[0] == hx::range(3, 0) && svc::result.selections[2] == hx::range(11, 8));
     svc::clear_result();
+    // Directed ranges survive an ordinary completion, including an
+    // anchor before the replaced word. A point would lose that extent.
+    svc::update_buffer("/source", "pr\npr\n", "rust", "/", true);
+    svc::selections([hx::range(0, 3), hx::range(3, 6)], 1, false, 1);
+    svc::insert_completion(5, hx::range(3, 5), "print", false, null);
+    assert(svc::result.primary == 1 && svc::result.selections.len == 2);
+    assert(svc::result.selections[0] == hx::range(0, 6) && svc::result.selections[1] == hx::range(6, 12));
+    svc::clear_result();
     svc::update_buffer("/source", "ababa\n", "rust", "/", true);
     svc::selections([hx::point(3), hx::point(5)], 1, false, 1);
     svc::insert_completion(5, hx::range(2, 5), "foo", false, null);
