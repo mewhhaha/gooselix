@@ -97,7 +97,7 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
     }
 }
 
-fn prepare_decorations(f: Frame&, wrapped: bool = false) {
+fn prepare_decorations(f: Frame&, wrapped: bool = false, focused: bool = true) {
     if f.inlays.len > 0 {
         // Label offsets preserve the order of the annotation layers at
         // each source byte, including padding before and after the hints.
@@ -106,10 +106,16 @@ fn prepare_decorations(f: Frame&, wrapped: bool = false) {
     }
     if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
     diagnostic_overlays(f.theme,f.diagnostics,f.highlights);
-    if f.highlights.len > 1 {
-        for &h, i in f.highlights { h.order = i; }
-        sort(f.highlights) { a, b => a.start < b.start };
+    if !focused {
+        var keep = 0;
+        for i in f.highlights.len {
+            if f.highlights[i].order >= DOCUMENT_HIGHLIGHT_ORDER { continue; }
+            if keep < i { f.highlights[keep] = f.highlights[i]; }
+            keep += 1;
+        }
+        f.highlights.pop_n(f.highlights.len-keep);
     }
+    if f.highlights.len > 1 { sort(f.highlights) { a, b => a.start < b.start }; }
 }
 
 // Keep ordinary unwrapped hints compact. In wrapped views a label can

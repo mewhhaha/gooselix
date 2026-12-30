@@ -55,7 +55,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         } else {
             let origin = f.glyphs.len;
             decorate_colors(f,text.len,opts);
-            prepare_decorations(f,wraps(vp.width,opts));
+            prepare_decorations(f,wraps(vp.width,opts),focused);
             if focused { bind_annotations(f,vp,opts,cursor,expanded); }
             var rows: VisualLine[>..] = [];
             let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);

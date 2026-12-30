@@ -283,12 +283,30 @@ fn breakpoint(f: Frame&, line: i64, verified: bool, active: bool) {
     f.breakpoints.push(Breakpoint { line: line, verified: verified, active: active });
 }
 
-fn highlight_style(f: Frame&, start: i64, end: i64, style: Style) {
-    if end > start { f.highlights.push(Highlight { start: start, end: end, style: style, .. }); }
+// EditorView applies document references and snippet tabstops after the
+// link, color and diagnostic layers. Keep the low bits for insertion
+// order within each layer, independent of the order of service replies.
+const DOCUMENT_HIGHLIGHT_ORDER = 1 << 32;
+const TABSTOP_ORDER = 2 << 32;
+
+fn highlight_style(f: Frame&, start: i64, end: i64, style: Style, layer: i64 = 0) {
+    if end > start {
+        f.highlights.push(Highlight { start: start, end: end, style: style, order: layer+f.highlights.len });
+    }
 }
 
 fn highlight(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
-    highlight_style(f, start, end, get_style(f.theme, scope));
+    var index = scope_exact(f.theme,scope);
+    var layer = 0;
+    if scope == "markup.link.url" {
+        if index < 0 { index = scope_exact(f.theme,"markup.link"); }
+    } else if scope == "ui.highlight" {
+        layer = DOCUMENT_HIGHLIGHT_ORDER;
+        if index < 0 { index = scope_exact(f.theme,"ui.selection"); }
+        if index < 0 { index = scope_exact(f.theme,"ui.cursor"); }
+    } else if scope == "tabstop" { layer = TABSTOP_ORDER; }
+    else if index < 0 { index = scope_index(f.theme,scope); }
+    if index >= 0 { highlight_style(f,start,end,f.theme.entries[index].style,layer); }
 }
 
 fn document_color(f: Frame&, start: i64, end: i64, r: f64, g: f64, b: f64, a: f64) {

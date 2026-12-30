@@ -82,6 +82,7 @@ fn main() {
     test_inline_hints();
     test_inline_diagnostics();
     test_diagnostic_tags();
+    test_overlay_order();
     test_diagnostic_panel();
     test_diagnostic_delay();
     test_annotated_motion();
@@ -1123,6 +1124,44 @@ fn test_diagnostic_tags() {
     assert(tui::cell_at(f,14,1).style.fg == 0x999999);
     assert((tui::cell_at(f,14,1).style.add & tui::CROSSED_OUT) != 0);
     assert(tui::cell_at(f,24,1).style.fg == 0x343434);
+}
+
+fn test_overlay_order() {
+    var f = tui::Frame {};
+    for focused in [false,true] {
+        tui::begin_frame(f,64,12,"default");
+        tui::set_style(f.theme,"markup.link.url",tui::Style { fg: 1, add: tui::ITALIC, .. });
+        tui::set_style(f.theme,"diagnostic.error",tui::Style { fg: 2, add: tui::BOLD, .. });
+        tui::set_style(f.theme,"ui.highlight",tui::Style { fg: 3, bg: 4, .. });
+        tui::set_style(f.theme,"tabstop",tui::Style { fg: 5, .. });
+        tui::highlight(f,0,8,"markup.link.url");
+        tui::highlight(f,3,7,"ui.highlight");
+        tui::highlight(f,5,7,"tabstop");
+        tui::highlight_style(f,1,6,tui::Style { fg: 6, bg: 7, .. });
+        tui::diagnostic(f,0,2,7,1);
+        tui::prepare_decorations(f,false,focused);
+        var overlay = tui::OverlayCursor {};
+        assert(tui::overlay_at(overlay,f.highlights,0).fg == 1);
+        assert(tui::overlay_at(overlay,f.highlights,1).fg == 6);
+        assert(tui::overlay_at(overlay,f.highlights,2).fg == 2);
+        let overlap = tui::overlay_at(overlay,f.highlights,3);
+        assert(overlap.fg == (if focused { 3 } else { 2 }));
+        assert(overlap.bg == (if focused { 4 } else { 7 }));
+        assert(overlap.add == (tui::ITALIC | tui::BOLD));
+        assert(tui::overlay_at(overlay,f.highlights,5).fg == (if focused { 5 } else { 2 }));
+        assert(tui::overlay_at(overlay,f.highlights,7).fg == 1);
+    }
+
+    // Missing service-specific scopes have explicit fallbacks. A generic
+    // markup style must not turn every detected URL into a highlighted link.
+    var plain = tui::Frame {};
+    tui::set_style(plain.theme,"markup",tui::Style { fg: 1, .. });
+    tui::set_style(plain.theme,"ui.cursor",tui::Style { fg: 2, .. });
+    tui::highlight(plain,0,2,"markup.link.url");
+    tui::highlight(plain,0,2,"tabstop");
+    assert(plain.highlights.len == 0);
+    tui::highlight(plain,0,2,"ui.highlight");
+    assert(plain.highlights.len == 1 && plain.highlights[0].style.fg == 2);
 }
 
 fn test_diagnostic_panel() {
