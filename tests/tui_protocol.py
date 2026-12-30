@@ -72,6 +72,35 @@ q = ":e test.md"
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 
+    def test_palette_binding_column_and_activation(self):
+        self.file("config/helix/config.toml", b'[keys.normal]\nF8 = "move_line_down"\n')
+        path = self.file("commands.txt", b"first\nsecond\n")
+        self.start(path.name)
+        self.send(b" ?%b <F8>")
+        terminal.Terminal.expect(self, b"Move down")
+        panel = "\n".join("".join(row) for row in self.frames.rows.values())
+        self.assertIn("bindings", panel)
+        self.assertIn("move_line_down", panel)
+        self.assertIn("gj <F8>", panel)
+        # Activate the filtered row. Its source index differs from its
+        # current row, and accepting it must execute a plain command.
+        self.send(b"\rrX:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"first\nXecond\n")
+
+    def test_explorer_parent_preview_and_percent_escape(self):
+        self.file("project/other/example.txt")
+        self.file("project/src/main.txt", b"original\n")
+        selected = self.file("project/src/100%done.txt", b"target preview\n")
+        self.start("project/src/main.txt")
+        self.send(b" .")
+        terminal.Terminal.expect(self, b"other/")
+        self.send(b"%path " + rb"\%done")
+        terminal.Terminal.expect(self, b"target preview")
+        self.send(b"\rrX:wq\r")
+        self.finish()
+        self.assertEqual(selected.read_bytes(), b"Xarget preview\n")
+
     def test_wrapped_display_and_align(self):
         self.file("config/helix/config.toml", b"""
 [editor]

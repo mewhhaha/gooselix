@@ -6,7 +6,7 @@ import std;
 import core.chars;
 import view.encoding_labels;
 import view.transcode;
-import platform.process;
+import view.multibyte;
 
 fn valid_utf8(text: const u8[:]) -> bool {
     var p = 0;
@@ -73,18 +73,9 @@ fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) 
             return true;
         }
     }
-    // The remaining multibyte legacy encodings use the platform codec.
-    var args: u8[>..] = [];
-    // Only accept encoding names, not iconv's lossy //IGNORE modifier.
-    for name in [from,to] {
-        if name.len == 0 || name.len > 64 { return false; }
-        for b in name { if b < 32 || b == '/' { return false; } }
-    }
-    format(args,"-f\0",from,"\0-t\0",to);
-    var result: u8[>..] = [];
-    if proc::run("iconv",args,"",src,result) != 0 { return false; }
-    out.append(result);
-    return true;
+    if utf8(from) { return encode_multibyte(src,to,out); }
+    if utf8(to) { return decode_multibyte(src,from,out); }
+    return false;
 }
 
 fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,

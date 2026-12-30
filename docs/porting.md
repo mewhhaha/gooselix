@@ -35,11 +35,13 @@ python3 scripts/import_themes.py
 
 The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime` before rebuilding the indexes. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
 
-The [encoding converter](../scripts/port_encodings.py) reads the label and single-byte indexes from the `encoding_rs` crate. It verifies the archive against the Helix lockfile before writing Goose tables. A default Cargo cache after building the fork supplies the input.
+The [encoding converter](../scripts/port_encodings.py) reads the labels, single-byte tables and multibyte WHATWG indexes from the `encoding_rs` crate. It verifies the archive against the Helix lockfile before writing Goose tables. A default Cargo cache after building the fork supplies the input.
 
 ```sh
 python3 scripts/port_encodings.py ../helix ~/.cargo/registry/cache/index.crates.io-*/encoding_rs-0.8.35.crate
 ```
+
+The generated `src/view/whatwg.bin` contains flat decoder indexes and sorted encoder records. Its offsets and the GB18030 range tables are in `src/view/codec_indexes.goose`. The compiler embeds both into the executable. No system transcoder is required. `make test` checks 3,061,174 byte records across 36 legacy codecs, including malformed sequences. To compare each record directly with the library linked into Helix, run `python3 -B tests/codecs.py --reference-dir ../helix/target/debug/deps` after building `build/test_codecs`. Separate checks cover UTF-8, UTF-16, byte order marks and 816 `:encoding` and `:character-info` sessions.
 
 To re-extract the original integration cases, install a Rust toolchain compatible with the source fork and run
 

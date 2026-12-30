@@ -12,8 +12,9 @@ import core.search.program;
 
 // grep-searcher sniffs a UTF-16 BOM before testing for NUL bytes.
 // A chunk boundary can split a code unit or a surrogate pair.
+enum Input { Unknown, Utf8, Utf16LE, Utf16BE }
 struct Decoder {
-    endian: i64 = 0,
+    encoding: Input = Input.Unknown,
     odd: i64 = -1,
     lead: i64 = -1,
     checked: i64 = 0,
@@ -49,7 +50,7 @@ fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool 
         d.invalid = true;
         return true;
     }
-    if d.endian == 2 && !bom && nul >= 3 { end = hx::line_start(text,3); }
+    if d.encoding == Input.Utf8 && !bom && nul >= 3 { end = hx::line_start(text,3); }
     var capacity = BLOCK;
     while end+capacity <= nul {
         let next = hx::line_start(text,end+capacity);
@@ -58,7 +59,9 @@ fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool 
     }
     if end == 0 { return false; }
     text.pop_n(text.len-end);
-    d.invalid = !valid_match(text);
+    if !d.invalid && d.checked < end {
+        d.invalid = !valid_match(text[d.checked..]);
+    }
     d.done = true;
     return true;
 }
@@ -66,19 +69,19 @@ fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool 
 fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bool) -> bool {
     var pos = 0;
     var start = out.len;
-    if d.endian == 0 {
+    if d.encoding == Input.Unknown {
         start = 0;
         while pos < data.len && out.len < 2 { out.push(data[pos]); pos += 1; }
         if out.len < 2 && !final { return true; }
-        if out == "\xff\xfe" { d.endian = 1; out.clear(); }
-        else if out == "\xfe\xff" { d.endian = -1; out.clear(); }
-        else { d.endian = 2; }
+        if out == "\xff\xfe" { d.encoding = Input.Utf16LE; out.clear(); }
+        else if out == "\xfe\xff" { d.encoding = Input.Utf16BE; out.clear(); }
+        else { d.encoding = Input.Utf8; }
     }
-    if d.endian == 2 { out.append(data[pos..]); }
+    if d.encoding == Input.Utf8 { out.append(data[pos..]); }
     else {
         for byte in data[pos..] {
             if d.odd < 0 { d.odd = byte; continue; }
-            let unit = if d.endian == 1 { d.odd + (byte as i64)*256 } else { d.odd*256 + byte };
+            let unit = if d.encoding == Input.Utf16LE { d.odd + (byte as i64)*256 } else { d.odd*256 + byte };
             d.odd = -1;
             let _ = hx::utf16_unit(d.lead,unit,out);
         }
@@ -86,7 +89,7 @@ fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bo
     }
     if !check_binary(d,out,start,multiple) { return false; }
     if d.done { return true; }
-    if d.endian == 2 && !d.invalid {
+    if d.encoding == Input.Utf8 && !d.invalid {
         var end = out.len;
         if !final && end > d.checked {
             end -= 1;
@@ -102,6 +105,12 @@ fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bo
 struct Scan {
     it: hxre::Iter = hxre::Iter {},
     offset: i64 = 0,
+    // Regex progress and line resolution can each span several frames.
+    hit: hxre::Hit = hxre::Hit {},
+    first: i64 = -1,
+    tail: i64 = 0,
+    head: i64 = -1,
+    verify: i64 = -1,
     pos: i64 = 0,
     row: i64 = 0,
     last_row: i64 = -1,
@@ -131,40 +140,105 @@ fn multiline(p: const hxre::Program&) -> bool {
     return false;
 }
 
+// A short regex can match near the start of a multi-megabyte line. Keep
+// its postprocessing on the same budget as matching and file reads.
+fn count_to(s: Scan&, text: const u8[:], to: i64, deadline_ns: i64) -> bool {
+    while s.pos < to {
+        let end = if deadline_ns > 0 { min(s.pos+BLOCK,to) } else { to };
+        s.row += hx::count_newlines(text[s.pos..],end-s.pos);
+        s.pos = end;
+        if end < to && clock_ns() >= deadline_ns { return false; }
+    }
+    return true;
+}
+
+fn finish_line(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool {
+    while s.tail < text.len {
+        let end = if deadline_ns > 0 { min(s.tail+BLOCK,text.len) } else { text.len };
+        s.tail += hx::nth_newline(text[s.tail..end],1);
+        if s.tail == text.len || text[s.tail-1] == '\n' { return true; }
+        if clock_ns() >= deadline_ns { return false; }
+    }
+    return true;
+}
+
+// The UTF-8 sink checks complete matched lines. If the file contains
+// invalid bytes elsewhere, search both ways to find those boundaries.
+// A validation chunk must never split a valid UTF-8 scalar.
+fn verify_lines(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool, bool {
+    while s.verify < 0 {
+        let begin = max(s.validated,s.head-BLOCK);
+        s.head = begin+hx::line_start(text[begin..s.head],s.head-begin);
+        if s.head == s.validated || text[s.head-1] == '\n' { s.verify = s.head; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return false,false; }
+    }
+    while s.verify < s.tail {
+        var end = min(s.verify+BLOCK,s.tail);
+        if end < s.tail {
+            while end+4 > s.verify+BLOCK && (text[end]&192) == 128 { end -= 1; }
+        }
+        if !valid_match(text[s.verify..end]) { return true,false; }
+        s.verify = end;
+        if end < s.tail && deadline_ns > 0 && clock_ns() >= deadline_ns { return false,false; }
+    }
+    s.validated = s.tail;
+    return true,true;
+}
+
 // A pending hit leaves the matcher and line counters intact. The caller
 // can cancel by discarding this cursor, or resume with a new deadline.
 fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
-    if s.offset == 0 && starts_with(text,"\xef\xbb\xbf") { s.offset = 3; }
-    if s.offset >= text.len { return Rows {}; }
-    var hit = hxre::resume_match(p,m,text[s.offset..],s.it,deadline_ns);
-    if hit.start < 0 { return Rows { first:hit.start, .. }; }
-    hit.start += s.offset;
-    hit.end += s.offset;
-    if multiple {
-        // grep-searcher calls find on the remaining byte slice. This is
-        // observable for anchored and empty matches on adjacent lines.
-        s.offset = hit.end;
-        if hit.start == hit.end { s.offset += 1; }
-        s.it = hxre::Iter {};
+    let pending = Rows { first:-2, .. };
+    if s.hit.start < 0 {
+        if s.offset == 0 && starts_with(text,"\xef\xbb\xbf") { s.offset = 3; }
+        if s.offset >= text.len { return Rows {}; }
+        var hit = hxre::resume_match(p,m,text[s.offset..],s.it,deadline_ns);
+        if hit.start < 0 { return Rows { first:hit.start, .. }; }
+        hit.start += s.offset;
+        hit.end += s.offset;
+        if multiple {
+            // grep-searcher calls find on the remaining byte slice. This is
+            // observable for anchored and empty matches on adjacent lines.
+            s.offset = hit.end;
+            if hit.start == hit.end { s.offset += 1; }
+            s.it = hxre::Iter {};
+        }
+        if hit.start == text.len && text[text.len-1] == '\n' { return Rows {}; }
+        s.hit = hit;
+        s.first = -1;
+        s.tail = max(hit.start,hit.end-1);
+        s.head = -1;
+        s.verify = -1;
     }
-    if hit.start == text.len && (text.len == 0 || text[text.len-1] == '\n') { return Rows {}; }
-    s.row += hx::count_newlines(text[s.pos..],hit.start-s.pos);
-    s.pos = hit.start;
-    let extent = if hit.end > hit.start { hit.end-1-hit.start } else { 0 };
-    let last = s.row+hx::count_newlines(text[hit.start..],extent);
+    if s.first < 0 {
+        if !count_to(s,text,s.hit.start,deadline_ns) { return pending; }
+        s.first = s.row;
+    }
+    let final_byte = max(s.hit.start,s.hit.end-1);
+    if multiple && !count_to(s,text,final_byte,deadline_ns) { return pending; }
+    let check = s.invalid && s.validated <= final_byte;
+    if (!multiple || check) && s.head < 0 {
+        if !finish_line(s,text,deadline_ns) { return pending; }
+        s.head = max(s.hit.start,s.validated);
+    }
+    let extend = s.last_row >= 0 && s.first <= s.last_row+(if multiple { 1 } else { 0 });
+    if check {
+        let ready,valid = verify_lines(s,text,deadline_ns);
+        if !ready { return pending; }
+        if !valid { return Rows { first:-3,extend:extend, .. }; }
+    }
+    s.hit.start = -1;
+    s.last_row = max(s.last_row,s.row);
     if !multiple {
-        s.it.at = max(s.it.at,hit.start-s.offset+hx::nth_newline(text[hit.start..],1));
-        if s.it.at+s.offset == text.len { s.it.at += 1; }
+        // A single-line regex consumes no LF. Skip the rest of the line
+        // once, keeping the matcher and row counter at the same boundary.
+        s.it.at = max(s.it.at,s.tail-s.offset);
+        s.pos = s.tail;
+        if s.tail == text.len { s.it.at += 1; }
+        else { s.row += 1; }
     }
-    let extend = s.last_row >= 0 && s.row <= s.last_row+(if multiple { 1 } else { 0 });
-    if s.invalid && s.validated <= hit.start+extent {
-        let begin = if hit.start < s.validated { s.validated } else { hx::line_start(text,hit.start) };
-        s.validated = hx::next_line(text,hit.start+extent);
-        if !valid_match(text[begin..s.validated]) { return Rows { first:-3,extend:extend, .. }; }
-    }
-    s.last_row = max(s.last_row,last);
-    return Rows { first:s.row,last:s.last_row,extend:extend };
+    return Rows { first:s.first,last:s.last_row,extend:extend };
 }
 
 // The UTF8 sink checks matched lines only. If some input bytes are not

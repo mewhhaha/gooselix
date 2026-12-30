@@ -452,6 +452,26 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot(":encoding latin1<ret>:character-info<ret>", data="😀\n".encode())["status"],
                          "'character-info': '😀' cannot be mapped to windows-1252")
 
+    def test_multibyte_read_write(self):
+        for codec, text in [
+            ("big5", "你好世界"), ("euc-kr", "한국어"), ("euc-jp", "日本語"),
+            ("Shift_JIS", "東京ｶﾅ"), ("ISO-2022-JP", "東京¥abc~"),
+            ("gb18030", "你好😃"), ("GBK", "文件"),
+        ]:
+            with self.subTest(codec=codec):
+                expected = (text + "\n").encode(codec)
+                if codec == "ISO-2022-JP":
+                    # encoding_rs remains in Roman mode until the ASCII tilde.
+                    expected = b"\x1b$BEl5~\x1b(J\\abc\x1b(B~\n"
+                self.assertEqual(expected.decode(codec), text + "\n")
+                path = self.file("encoded.txt", (text + "\n").encode())
+                command = f":encoding {codec}<ret>"
+                result = self.snapshot(command + ":w<ret>", path.name)
+                self.assertFalse(result["error"], result)
+                self.assertEqual(path.read_bytes(), expected)
+                result = self.snapshot(command + ":read encoded.txt<ret>")
+                self.assertEqual(result["text"], text + "\n", result)
+
     def test_large_io_and_history(self):
         text = b"\xce\xbbx\n" * 80000
         path = self.file("large.txt", text)

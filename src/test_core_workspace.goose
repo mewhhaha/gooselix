@@ -94,8 +94,62 @@ fn check_resume() {
     assert(rows.first == 30000 && rows.last == 30000 && !rows.extend);
 }
 
+// Expire every time slice, including scans between a match and its
+// terminator, delayed row counting, and validation of ill-formed files.
+fn check_long_lines() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    assert(hgrep::compile(p,"hit",false));
+    var text: u8[>..] = [];
+    text.append("hit");
+    text.resize(16*hgrep::BLOCK-1,'x');
+    text.append("\nhit\n");
+    var scan = hgrep::Scan {};
+    for _ in 15 {
+        assert(hgrep::next_rows(p,m,text,scan,false,1).first == -2);
+    }
+    var rows = hgrep::next_rows(p,m,text,scan,false,0);
+    assert(rows.first == 0 && rows.last == 0 && !rows.extend);
+    rows = hgrep::next_rows(p,m,text,scan,false,1);
+    assert(rows.first == 1 && rows.last == 1 && !rows.extend);
+    assert(hgrep::next_rows(p,m,text,scan,false,0).first == -1);
+
+    text.clear();
+    text.resize(5*hgrep::BLOCK,'\n');
+    text.append("hit");
+    scan = hgrep::Scan {};
+    var delayed = false;
+    rows = hgrep::next_rows(p,m,text,scan,false,1);
+    while rows.first == -2 {
+        if scan.hit.start >= 0 && scan.first < 0 { delayed = true; }
+        rows = hgrep::next_rows(p,m,text,scan,false,1);
+    }
+    assert(delayed && rows.first == 5*hgrep::BLOCK && rows.last == rows.first);
+
+    // Keep an invalid byte outside the matched line, then inside it.
+    // The UTF-8 scalar on that line straddles the verification block.
+    text.clear();
+    text.append("\xff\n");
+    text.resize(hgrep::BLOCK+1,'b');
+    text.append("🫖");
+    text.resize(4*hgrep::BLOCK,'c');
+    text.append("hit");
+    text.resize(10*hgrep::BLOCK,'d');
+    for invalid in 2 {
+        scan = hgrep::Scan { invalid:true, .. };
+        rows = hgrep::next_rows(p,m,text,scan,false,1);
+        while rows.first == -2 { rows = hgrep::next_rows(p,m,text,scan,false,1); }
+        if invalid == 0 {
+            assert(rows.first == 1 && rows.last == 1);
+            assert(hgrep::next_rows(p,m,text,scan,false,1).first == -1);
+        } else { assert(rows.first == -1); }
+        text[text.len-1] = 0xff;
+    }
+}
+
 fn main() {
     check_resume();
+    check_long_lines();
     var input: u8[>..] = [];
     var out: u8[>..] = [];
     read_stdin(input);

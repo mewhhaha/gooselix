@@ -3,6 +3,8 @@
 All command-mode cases use an isolated directory and the integration
 backend. Only literal shell commands and known fixture text are used.
 """
+from pathlib import Path
+import re
 
 
 def selections(commands, *, pipes=False):
@@ -100,3 +102,16 @@ def shell_filters():
         "|echo -n '%{selection}'<ret>", "|tr a-z A-Z<ret>|<ret>",
     ])
     yield from selections(commands, pipes=True)
+
+
+def encoding_commands():
+    source = Path(__file__).resolve().parents[1] / "src/view/encoding_labels.goose"
+    labels = re.findall(r'name:"([^"]+)", canonical:"([^"]+)"', source.read_text())
+    for name, _ in labels:
+        for label in [name, f"'  {name.upper()}  '"]:
+            yield dict(input="A\n", ranges=[[0, 1]], primary=0, commands=True,
+                       keys=f":encoding {label}<ret>:encoding<ret>")
+    for cluster in ["A", "é", "я", "你", "😀", "\uf78a", "\0", "\u200d", "❤\ufe0f"]:
+        for name in sorted({value for _, value in labels}):
+            yield dict(input=cluster + "\n", ranges=[[0, len(cluster.encode())]], primary=0,
+                       commands=True, keys=f":encoding {name}<ret>:character-info<ret>")

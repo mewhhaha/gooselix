@@ -79,7 +79,7 @@ fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
         if s.fd < 0 { end_search_file(s); }
         return;
     }
-    s.decoder.endian = 2;
+    s.decoder.encoding = hgrep::Input.Utf8;
     if !hgrep::check_binary(s.decoder,s.text,0,s.multiline) { end_search_file(s); }
     s.cursor.invalid = s.decoder.invalid;
 }

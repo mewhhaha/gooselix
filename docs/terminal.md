@@ -171,10 +171,10 @@ every line in that range. Prefix previews and targeted previews above 1 MiB
 use the lexical highlighter with up to 4 KiB of preceding context. A comment
 or string opened earlier can therefore be miscolored. The reader accepts
 UTF-8, UTF-16, and UTF-32 byte-order marks before checking for binary data.
-The document loader and disk previews share a decoder. Goose handles the UTF
-formats and the single-byte WHATWG tables. Other legacy multibyte encodings
-use `iconv`. Without a byte-order mark or an explicit EditorConfig charset,
-the loader tries UTF-8, then Windows-1252. It does not yet run the fork's
+The document loader and disk previews share a Goose decoder that supports
+the WHATWG labels recognized by Helix, including Big5, Shift_JIS, EUC-JP,
+EUC-KR, GBK, gb18030, and ISO-2022-JP. Without a byte-order mark or an
+explicit EditorConfig charset, the loader tries UTF-8, then Windows-1252. It does not yet run the fork's
 statistical language detector. Use `:encoding` to see the current name or
 `:encoding LABEL` to set the encoding for the next write. A character
 that cannot be represented causes a save error and leaves the file intact.

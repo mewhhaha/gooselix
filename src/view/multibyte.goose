@@ -1,0 +1,251 @@
+// WHATWG legacy multibyte encodings used by helix-view/src/document.rs.
+// See src/view/LICENSE-encoding_rs. An invalid sequence fails the load
+// before replacing the editor buffer. Canonical encoding is asymmetric.
+namespace encoding;
+import std;
+import core.chars;
+import view.codec_indexes;
+
+fn codec(name: const u8[:]) -> i64 {
+    if name == "Big5" { return BIG5; }
+    if name == "EUC-KR" { return EUC_KR; }
+    if name == "GBK" || name == "gb18030" { return GB18030; }
+    if name == "EUC-JP" { return JIS0208; }
+    if name == "Shift_JIS" { return SHIFT_JIS; }
+    if name == "ISO-2022-JP" { return ISO_2022_JP; }
+    return -1;
+}
+
+fn index_char(offset: i64, width: i64) -> i64 {
+    let a: i64 = MULTIBYTE[offset];
+    let b: i64 = MULTIBYTE[offset+1];
+    let c: i64 = if width == 3 { MULTIBYTE[offset+2] } else { 0 };
+    return a+(b<<8)+(c<<16);
+}
+
+fn mapped_scalar(id: i64, pointer: i64, out: u8[>..]&) -> bool {
+    let table = CODECS[id];
+    if pointer < 0 || pointer >= table.size { return false; }
+    let ch = index_char(table.forward+pointer*table.width,table.width);
+    if ch != 0 { push_utf8(out,ch); return true; }
+    if id == BIG5 && (pointer == 1133 || pointer == 1135 || pointer == 1164 || pointer == 1166) {
+        push_utf8(out,if pointer < 1164 { 0xca } else { 0xea });
+        push_utf8(out,if pointer == 1133 || pointer == 1164 { 0x304 } else { 0x30c });
+        return true;
+    }
+    return false;
+}
+
+fn mapped_pair(id: i64, ch: i64, out: u8[>..]&) -> bool {
+    let table = CODECS[id];
+    var lo = 0;
+    var hi = table.count;
+    while lo < hi {
+        let mid = (lo+hi)/2;
+        let offset = table.reverse+mid*(table.width+2);
+        let value = index_char(offset,table.width);
+        if value == ch {
+            let at = offset+table.width;
+            out.push(MULTIBYTE[at]);
+            out.push(MULTIBYTE[at+1]);
+            return true;
+        }
+        if value < ch { lo = mid+1; } else { hi = mid; }
+    }
+    return false;
+}
+
+// The GB18030 range index advances both columns by one between rows.
+// The private-use mapping for pointer 7457 replaces a single code point.
+fn range_map(value: i64, source: const u16[:], target: const u16[:]) -> i64 {
+    var lo = 0;
+    var hi = source.len;
+    while lo+1 < hi {
+        let mid = (lo+hi)/2;
+        if source[mid] <= value { lo = mid; } else { hi = mid; }
+    }
+    return value-source[lo]+target[lo];
+}
+
+fn gb18030_decode(pointer: i64) -> i64 {
+    if pointer == 7457 { return 0xe7c7; }
+    if pointer <= 39419 { return range_map(pointer,GB18030_RANGE_POINTERS,GB18030_RANGE_OFFSETS); }
+    if pointer >= 189000 && pointer <= 1237575 { return pointer-189000+0x10000; }
+    return -1;
+}
+
+fn gb18030_encode(ch: i64, out: u8[>..]&) {
+    var pointer = ch-0x10000+189000;
+    if ch == 0xe7c7 { pointer = 7457; }
+    else if ch < 0x10000 { pointer = range_map(ch,GB18030_RANGE_OFFSETS,GB18030_RANGE_POINTERS); }
+    out.push((pointer/12600+0x81) as u8);
+    out.push((pointer/1260%10+0x30) as u8);
+    out.push((pointer/10%126+0x81) as u8);
+    out.push((pointer%10+0x30) as u8);
+}
+
+fn pair_pointer(id: i64, a: i64, b: i64) -> i64 {
+    if a < 0x81 || a > 0xfe { return -1; }
+    if id == BIG5 {
+        if b >= 0x40 && b <= 0x7e { return (a-0x81)*157+b-0x40; }
+        if b >= 0xa1 && b <= 0xfe { return (a-0x81)*157+b-0x62; }
+    } else if id == EUC_KR {
+        if b >= 0x41 && b <= 0xfe { return (a-0x81)*190+b-0x41; }
+    } else if id == JIS0208 || id == JIS0212 {
+        if a >= 0xa1 && b >= 0xa1 && b <= 0xfe { return (a-0xa1)*94+b-0xa1; }
+    } else if id == GB18030 || id == SHIFT_JIS {
+        if b < 0x40 || b == 0x7f || b > 0xfe { return -1; }
+        let trail = b-(if b < 0x7f { 0x40 } else { 0x41 });
+        if id == GB18030 { return (a-0x81)*190+trail; }
+        if (a > 0x9f && a < 0xe0) || a > 0xfc || b > 0xfc { return -1; }
+        return (a-(if a < 0xa0 { 0x81 } else { 0xc1 }))*188+trail;
+    }
+    return -1;
+}
+
+const ASCII_SET = 0;
+const ROMAN = 1;
+const KATAKANA = 2;
+const KANJI = 3;
+
+fn decode_iso2022(src: const u8[:], out: u8[>..]&) -> bool {
+    var state = ASCII_SET;
+    var escaped = false;
+    var p = 0;
+    while p < src.len {
+        let b: i64 = src[p];
+        p += 1;
+        if b == 27 {
+            if escaped || p+2 > src.len { return false; }
+            let seq = src[p..p+2];
+            if seq == "(B" { state = ASCII_SET; }
+            else if seq == "(J" { state = ROMAN; }
+            else if seq == "(I" { state = KATAKANA; }
+            else if seq == "$@" || seq == "$B" { state = KANJI; }
+            else { return false; }
+            escaped = true;
+            p += 2;
+            continue;
+        }
+        escaped = false;
+        if b >= 128 || b == 14 || b == 15 { return false; }
+        if state == KANJI {
+            if p >= src.len || b < 0x21 || b > 0x7e { return false; }
+            let trail: i64 = src[p];
+            p += 1;
+            if trail < 0x21 || trail > 0x7e { return false; }
+            if !mapped_scalar(JIS0208,(b-0x21)*94+trail-0x21,out) { return false; }
+        } else if state == KATAKANA {
+            if b < 0x21 || b > 0x5f { return false; }
+            push_utf8(out,b-0x21+0xff61);
+        } else if state == ROMAN && b == 0x5c { push_utf8(out,0xa5); }
+        else if state == ROMAN && b == 0x7e { push_utf8(out,0x203e); }
+        else { out.push(b as u8); }
+    }
+    return true;
+}
+
+fn decode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
+    let id = codec(name);
+    if id < 0 { return false; }
+    if id == ISO_2022_JP { return decode_iso2022(src,out); }
+    var p = 0;
+    while p < src.len {
+        var a: i64 = src[p];
+        p += 1;
+        if a < 128 { out.push(a as u8); continue; }
+        if id == SHIFT_JIS {
+            if a == 0x80 { push_utf8(out,a); continue; }
+            if a >= 0xa1 && a <= 0xdf { push_utf8(out,a-0xa1+0xff61); continue; }
+        }
+        if id == GB18030 && a == 0x80 { push_utf8(out,0x20ac); continue; }
+        if p >= src.len { return false; }
+        var b: i64 = src[p];
+        p += 1;
+        var index = id;
+        if id == JIS0208 && a == 0x8e {
+            if b < 0xa1 || b > 0xdf { return false; }
+            push_utf8(out,b-0xa1+0xff61);
+            continue;
+        }
+        if id == JIS0208 && a == 0x8f {
+            if p >= src.len { return false; }
+            index = JIS0212;
+            a = b;
+            b = src[p];
+            p += 1;
+        }
+        if id == GB18030 && b >= '0' && b <= '9' {
+            if p+2 > src.len || a < 0x81 || a > 0xfe { return false; }
+            let c: i64 = src[p];
+            let d: i64 = src[p+1];
+            if c < 0x81 || c > 0xfe || d < '0' || d > '9' { return false; }
+            let ch = gb18030_decode((((a-0x81)*10+b-48)*126+c-0x81)*10+d-48);
+            if ch < 0 { return false; }
+            push_utf8(out,ch);
+            p += 2;
+            continue;
+        }
+        if !mapped_scalar(index,pair_pointer(index,a,b),out) { return false; }
+    }
+    return true;
+}
+
+fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
+    if state == target { return; }
+    if target == ASCII_SET { out.append("\x1b(B"); }
+    else if target == ROMAN { out.append("\x1b(J"); }
+    else { out.append("\x1b$B"); }
+    state = target;
+}
+
+fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
+    let id = codec(name);
+    if id < 0 { return false; }
+    var state = ASCII_SET;
+    var p = 0;
+    while p < src.len {
+        let ch,q = hx::decode_char(src,p);
+        if src[p] >= 128 && q == p+1 { return false; }
+        p = q;
+        if ch < 128 {
+            if id == ISO_2022_JP {
+                if ch == 14 || ch == 15 || ch == 27 { return false; }
+                if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state,ASCII_SET,out); }
+            }
+            out.push(ch as u8);
+            continue;
+        }
+        if id == GB18030 {
+            if ch == 0xe5e5 { return false; }
+            if ch == 0x20ac && name == "GBK" { out.push(0x80); continue; }
+            if mapped_pair(id,ch,out) { continue; }
+            if name == "GBK" { return false; }
+            gb18030_encode(ch,out);
+            continue;
+        }
+        if id == JIS0208 || id == SHIFT_JIS || id == ISO_2022_JP {
+            if ch == 0xa5 || ch == 0x203e {
+                if id == ISO_2022_JP { iso_state(state,ROMAN,out); }
+                out.push(if ch == 0xa5 { 0x5c } else { 0x7e });
+                continue;
+            }
+            if id == ISO_2022_JP { iso_state(state,KANJI,out); }
+            else if ch >= 0xff61 && ch <= 0xff9f {
+                if id == JIS0208 { out.push(0x8e); }
+                out.push((ch-0xff61+0xa1) as u8);
+                continue;
+            }
+            if ch == 0x80 && id == SHIFT_JIS { out.push(0x80); continue; }
+            if ch == 0x2212 {
+                if id == SHIFT_JIS { out.append("\x81\x7c"); }
+                else if id == JIS0208 { out.append("\xa1\xdd"); }
+                else { out.append("\x21\x5d"); }
+                continue;
+            }
+        }
+        if !mapped_pair(id,ch,out) { return false; }
+    }
+    if state != ASCII_SET { iso_state(state,ASCII_SET,out); }
+    return true;
+}
