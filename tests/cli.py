@@ -239,6 +239,41 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertIn(b"System clipboard provider:", self.invoke("--health", "clipboard"))
         self.assertIn(b"Log file: ", self.invoke("--health", "all"))
 
+    def test_runtime_search_order_and_diagnostics(self):
+        self.env["NO_COLOR"] = "1"
+        explicit = self.root / "override"
+        self.env["GOOSELIX_RUNTIME"] = str(explicit)
+        empty = self.root / "config/gooselix/runtime"
+        empty.mkdir(parents=True)
+        user = self.root / "config/helix/runtime"
+        shared = self.root / "shared"
+        user.parent.mkdir()
+        user.symlink_to(shared)
+        packaged = self.root / "package"
+        self.env["HELIX_RUNTIME"] = str(packaged)
+        packaged.mkdir()
+        (packaged / "\n").touch()
+        self.file("shared/themes/priority.toml", b'inherits = "default"\n')
+        self.file("package/themes/priority.toml", b'inherits = "no-such-theme"\n')
+        self.file("config/helix/config.toml", b"editor.true-color = true\n")
+        report = self.invoke("--health")
+        for message in (f"Runtime directory does not exist: {explicit}", f"Runtime directory is empty: {empty}",
+                        f"Runtime directory {user} is symlinked to: {shared}"):
+            self.assertEqual(report.count(message.encode()), 1)
+        self.assertNotIn(f"Runtime directory is empty: {user}".encode(), report)
+        self.assertNotIn(f"Runtime directory is empty: {packaged}".encode(), report)
+        self.assertEqual(self.snapshot(":theme priority<ret>:theme<ret>")["status"], "priority")
+        # A same-named theme in a higher layer can inherit the lower one.
+        self.file("override/themes/priority.toml", b'inherits = "priority"\n')
+        self.assertEqual(self.snapshot(":theme priority<ret>:theme<ret>")["status"], "priority")
+        self.file("override/themes/priority.toml", b'inherits = "does-not-exist"\n')
+        self.assertTrue(self.snapshot(":theme priority<ret>")["error"])
+        empty.rmdir()
+        empty.symlink_to("missing")
+        report = self.invoke("--health")
+        self.assertIn(f"Runtime directory {empty} is symlinked to: missing".encode(), report)
+        self.assertIn(f"Runtime directory does not exist: {empty}".encode(), report)
+
     def test_health_filter_uses_whole_language_names(self):
         self.file("config/helix/languages.toml", """
 use-grammars.only = ["rust,go", "βeta", " ruby ", "text"]

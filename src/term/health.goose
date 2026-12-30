@@ -18,6 +18,7 @@ import loader.language_config;
 import platform.linux;
 import platform.process;
 import stdx.path;
+import stdx.remove;
 import term.settings;
 import term.config;
 import term.config.load;
@@ -218,9 +219,7 @@ fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
 }
 
 fn general(cfg: const editor::Config&, out: u8[>..]&) {
-    var root: u8[>..] = [];
     var lang_file: u8[>..] = [];
-    let _ = runtime::installation(root);
     config::user_dir(lang_file);
     lang_file.append("/languages.toml");
     format(out,"Config file: ",if file_exists(cfg.config_file) { cfg.config_file[..] } else { "default" },"\n");
@@ -229,6 +228,10 @@ fn general(cfg: const editor::Config&, out: u8[>..]&) {
     for &entry in runtime::roots() { format(out,entry.path,";"); }
     out.append("embedded\n");
     let color = health_colors();
+    for &entry in runtime::roots() { runtime_health(entry.path,color,out); }
+}
+
+fn runtime_health(root: const u8[:], color: bool, out: u8[>..]&) {
     var link: u8[4096] = [0;4096];
     let len = unix::hx_readlink(root,link[..]);
     if len > 0 && len <= link.len {
@@ -237,9 +240,10 @@ fn general(cfg: const editor::Config&, out: u8[>..]&) {
         health_style(out,color,"");
         out.push('\n');
     }
-    var entries: u8[>..] = [];
-    let exists = path::metadata(root).exists;
-    if !exists || (list_dir(root,entries) && entries.len == 0) {
+    let meta = path::metadata(root);
+    let exists = meta.exists;
+    var target: u8[>..] = [];
+    if !exists || (path::directory(meta) && path::resolve_target(root,target) && disk::empty_directory(target,meta)) {
         health_style(out,color,"33");
         format(out,if exists { "Runtime directory is empty: " } else { "Runtime directory does not exist: " },root);
         health_style(out,color,"");

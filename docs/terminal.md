@@ -447,9 +447,13 @@ sources include `theme.toml`, `base16_theme.toml`, and `runtime/themes/`.
 Custom files are searched in the following order.
 
 1. `$XDG_CONFIG_HOME/helix/themes` and `$XDG_CONFIG_HOME/gooselix/themes`
-2. The `themes` directories under `GOOSELIX_RUNTIME` and `HELIX_RUNTIME`
+2. `$GOOSELIX_RUNTIME/themes`
 3. The `runtime/themes` directories under the Gooselix and Helix config directories
-4. The bundled themes
+4. `$HELIX_RUNTIME/themes` and `runtime/themes` alongside the executable
+5. The bundled themes
+
+`hx --health` lists the runtime directories in order and identifies each
+missing, empty or symlinked directory.
 
 `XDG_CONFIG_HOME` defaults to `$HOME/.config`. The two default themes are
 built in. A theme can inherit from a same-named file in a lower-priority

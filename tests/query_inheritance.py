@@ -107,6 +107,18 @@ def layered_queries(command, reference, root, runtime):
     assert initial == [b"chain\nUSER\nBASE\n\n\n\n"], initial
     if reference:
         compare(case, initial, invoke([reference], case, root, runtime, overrides))
+    # Both absolute directory links and a linked query file must retain
+    # their position in the search order.
+    target = root / "linked-runtime"
+    user.rename(target)
+    user.symlink_to(target)
+    body = target / "queries/from_user/highlights.scm"
+    body.rename(root / "linked.scm")
+    body.symlink_to(root / "linked.scm")
+    linked = invoke(command, case, root, runtime, overrides)
+    assert linked == initial, linked
+    if reference:
+        compare(case, linked, invoke([reference], case, root, runtime, overrides))
     write(config / "gooselix/runtime", "from_base", b"CUSTOM")
     assert invoke(command, case, root, runtime, overrides) == [b"chain\nUSER\nCUSTOM\n\n\n\n"]
     write(overrides, "from_user", b"EXPLICIT")

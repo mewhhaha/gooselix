@@ -12,6 +12,7 @@ import stdx.remove;
 import platform.linux;
 import view.graphics;
 import loader.toml;
+import loader.runtime;
 import view.theme_data;
 
 struct ThemeEntry {
@@ -52,12 +53,7 @@ fn theme_directories(out: ThemeDirectory[>..]&) {
     }
     theme_directory(out,config,"/helix/themes");
     theme_directory(out,config,"/gooselix/themes");
-    for key in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
-        var runtime: u8[>..] = [];
-        if env(key,runtime) { theme_directory(out,runtime,"/themes"); }
-    }
-    theme_directory(out,config,"/gooselix/runtime/themes");
-    theme_directory(out,config,"/helix/runtime/themes");
+    for &entry in runtime::roots() { theme_directory(out,entry.path,"/themes"); }
 }
 
 fn valid_theme(name: const u8[:]) -> bool {

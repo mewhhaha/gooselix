@@ -32,7 +32,7 @@ fn add_root(parent: const u8[:], child: const u8[:] = "") {
     var full: u8[>..] = [];
     path::join(parent,child,full);
     var resolved: u8[>..] = [];
-    if !path::canonicalize(full,resolved) { return; }
+    if !path::canonicalize(full,resolved) || resolved.len >= 4096 { return; }
     for &entry in search { if entry.path == resolved { return; } }
     var dir = Root {};
     dir.path.append(resolved);
@@ -65,7 +65,7 @@ fn locate(relative: const u8[:], out: u8[>..]&) -> bool {
     let at = out.len;
     for &root in roots() {
         path::join(root.path,relative,out);
-        if file_exists(out[at..]) { return true; }
+        if path::metadata(out[at..]).exists { return true; }
         out.pop_n(out.len-at);
     }
     false
