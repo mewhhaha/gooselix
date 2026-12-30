@@ -7203,6 +7203,32 @@ fn similarity_cases() {
     write_stdout(answer);
 }
 
+fn clean_cases() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var at = 0;
+    let config = vcs::move_config(filter_input(data,at));
+    var answer: u8[>..] = [];
+    var result: u8[>..] = [];
+    while at < data.len {
+        let attrs = filter_input(data,at);
+        let name,rest,found = split_once(attrs,0);
+        assert(found);
+        var index = 0;
+        let filter = vcs::move_filter(attrs,index,name,config);
+        assert(index == attrs.len);
+        result.clear();
+        result.append(filter_input(data,at));
+        let ok = vcs::clean_candidate(result,filter,unix::document_limit());
+        assert(result.len < 65535);
+        if !ok { answer.append("\xff\xff"); continue; }
+        answer.push((result.len&255) as u8);
+        answer.push((result.len>>8) as u8);
+        answer.append(result);
+    }
+    write_stdout(answer);
+}
+
 fn filter_cases() {
     var data: u8[>..] = [];
     read_stdin(data);
@@ -7247,6 +7273,7 @@ fn main() {
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
         if av[1] == "--blob-name" { blob_name_cases(); return; }
         if av[1] == "--similarity" { similarity_cases(); return; }
+        if av[1] == "--git-clean" { clean_cases(); return; }
         if av[1] == "--git-filters" { filter_cases(); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }

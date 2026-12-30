@@ -244,6 +244,20 @@ def check(reference_dir=None, moves=False):
             repo.write("c", "one\r\ntwo\r\n")
             compare(repo, f"autocrlf={mode} attr={attr!r}", wanted)
 
+        for old, new, attrs, wanted in [
+            ("$Id$\n", b"$Id: a b $\n", "ident", renamed),
+            ("$Id$", b"$Id:x\n$", "ident", split),
+            ("$Id$\n", b"$Id: test $\n", "-ident", split),
+            ("$Id$\n", "$Id: abc $\r\n".encode("utf-16-le"), "ident text working-tree-encoding=UTF-16LE", renamed),
+            ("$Id$\n", "\ufeff$Id: abc $\r\n".encode("utf-16-be"), "ident text working-tree-encoding=UTF-16BE", renamed),
+            ("中文\n", "中文\r\n".encode("shift_jis"), "text working-tree-encoding=Shift_JIS", renamed),
+            ("café\n", b"caf\xe9\n", "working-tree-encoding=windows-1252", renamed),
+        ]:
+            repo = create({"a": old, ".gitattributes": f"c {attrs}\n"})
+            (repo.root / "a").unlink()
+            repo.write("c", new)
+            compare(repo, f"check-in {attrs} {new!r}", wanted)
+
         for kind in ("UU", "DU", "UD", "AA"):
             repo = create({"b": "base"} if kind == "AA" else {"a": "base", "b": "base"})
             for branch, side in [("other", 1), ("main", 0)]:

@@ -5,12 +5,11 @@ namespace vcs;
 import std;
 import os;
 import stdx.path;
-import stdx.fs;
 import platform.linux;
 import vcs.diff;
 import vcs.rewrites;
 import vcs.blob_name;
-import vcs.attributes;
+import vcs.clean;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
 
@@ -214,108 +213,6 @@ fn rename(entries: FileChange[:], source: i64, target: i64) {
     entries[target].from = entries[source].path;
 }
 
-let AUTO_TEXT: u8 = 3;
-let FORCED_TEXT: u8 = 4;
-let MOVE_ATTRIBUTES: const u8[:] = "check-attr\x00-z\x00--stdin\x00text\x00crlf\x00eol";
-
-// check-attr --stdin emits triples in query order. Consume only one
-// destination at a time, keeping this independent of the total row count.
-fn move_text_mode(attrs: const u8[:], at: i64&, name: const u8[:], auto_crlf: bool) -> u8 {
-    var text = Text.Default;
-    var eol = false;
-    for i in 3 {
-        if at >= attrs.len { break; }
-        var values: const u8[:][..3] = [];
-        for part in 3 {
-            let size = find(attrs[at..], "\x00");
-            if size < 0 { at = attrs.len; return REGULAR; }
-            values.push(attrs[at..at + size]);
-            at += size + 1;
-        }
-        if values[0] != name { at = attrs.len; return REGULAR; }
-        if values[1] == "text" || (values[1] == "crlf" && text == Text.Default) {
-            text = text_attr(values[2]);
-        }
-        if values[1] == "eol" { eol = values[2] == "lf" || values[2] == "crlf"; }
-    }
-    if text == Text.Binary { return REGULAR; }
-    if text == Text.Auto { return AUTO_TEXT; }
-    if text == Text.Enabled || text == Text.Input || eol { return FORCED_TEXT; }
-    if auto_crlf { return AUTO_TEXT; }
-    REGULAR
-}
-
-fn clean_crlf(data: u8[>..]&, mode: u8) {
-    if (mode != AUTO_TEXT && mode != FORCED_TEXT) || find(data, "\r\n") < 0 { return; }
-    if mode == AUTO_TEXT {
-        var printable = 0;
-        var controls = 0;
-        for c, i in data {
-            if c == 0 || (c == '\r' && (i + 1 == data.len || data[i + 1] != '\n')) { return; }
-            if c == '\r' || c == '\n' { continue; }
-            if (c < 32 && c != '\t' && c != 8 && c != 12 && c != 27) || c == 127 { controls++; }
-            else { printable++; }
-        }
-        if printable / 128 < controls { return; }
-    }
-    var cursor = 0;
-    for c, i in data {
-        if c == '\r' && i + 1 < data.len && data[i + 1] == '\n' { continue; }
-        data[cursor] = c;
-        cursor++;
-    }
-    data.pop_n(data.len - cursor);
-}
-
-fn read_candidate(cwd: const u8[:], name: const u8[:], mode: u8, out: u8[>..]&, budget: i64&) -> u8 {
-    var file: u8[>..] = [];
-    path::join(cwd, name, file);
-    let meta = path::metadata(file, false);
-    if !meta.exists || meta.size <= 0 || meta.size > budget || meta.size > unix::document_limit() {
-        return NO_REWRITE;
-    }
-    out.clear();
-    if (meta.mode & 0xf000) == 0xa000 {
-        // The blob of a symlink is the link text itself. Never follow it.
-        var link: u8[4096] = [0;4096];
-        let n = unix::hx_readlink(file, link[..]);
-        if n <= 0 || n >= link.len || n > budget { return NO_REWRITE; }
-        out.append(link[..n]);
-        budget -= n;
-        return LINK;
-    }
-    if !path::regular(meta) || !disk::read(file, meta, out) || out.len > budget || out.len == 0 {
-        return NO_REWRITE;
-    }
-    budget -= out.len;
-    clean_crlf(out, mode);
-    REGULAR
-}
-
-struct MoveConfig {
-    auto_crlf: bool = false,
-    algorithm: diff::Algorithm = diff::Algorithm.Myers,
-}
-
-let MOVE_CONFIG: const u8[:] = "config\x00-z\x00--get-regexp\x00^(core\\.autocrlf|diff\\.algorithm)$";
-
-fn move_config(values: const u8[:]) -> MoveConfig {
-    var config = MoveConfig {};
-    for entry in split(values,0) {
-        let key,value,ok = split_once(entry,'\n');
-        if !ok { continue; }
-        if key == "core.autocrlf" { config.auto_crlf = value == "input" || autocrlf_enabled(value); }
-        if key != "diff.algorithm" { continue; }
-        var name: u8[..9] = [];
-        name.append(value[..min(value.len,name.cap)]);
-        to_lower(name);
-        if name == "myers" || name == "default" { config.algorithm = diff::Algorithm.Myers; }
-        else if name == "minimal" { config.algorithm = diff::Algorithm.Minimal; }
-        else { config.algorithm = diff::Algorithm.Histogram; }
-    }
-    config
-}
-
 // gix-diff/src/rewrites/tracker.rs measures the bytes in unchanged source
 // lines before hunk sliding. ByteLines includes terminators and has no
 // extra empty line at EOF. The editor's gutter uses Rope line semantics.
@@ -376,7 +273,7 @@ fn stage_moves(data: const u8[:], blobs: const u8[:], staged: FileChange[:], alg
     at
 }
 
-fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const u8[:],
+fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const MoveFilter[:],
                 algorithm: diff::Algorithm) {
     if blobs.len == 0 { return; }
     var candidates: Candidate[>..] = [];
@@ -399,7 +296,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     // though they cannot be compared in the second pass.
     var unmatched_sources = 0;
     for entry, i in entries {
-        if entry.unstaged == ChangeKind.Deleted && modes[i] != NO_REWRITE { unmatched_sources++; }
+        if entry.unstaged == ChangeKind.Deleted && modes[i].mode != NO_REWRITE { unmatched_sources++; }
     }
     var unmatched_targets = 0;
     var sources = candidates.len;
@@ -408,7 +305,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     let limit = min(budget, unix::document_limit());
     for &entry, i in entries {
         if sources <= 0 { return; }
-        if entry.unstaged != ChangeKind.Untracked || modes[i] == NO_REWRITE { continue; }
+        if entry.unstaged != ChangeKind.Untracked || modes[i].mode == NO_REWRITE { continue; }
         unmatched_targets++;
         let kind = read_candidate(cwd, entry.path, modes[i], data, budget);
         if kind == NO_REWRITE { continue; }
@@ -417,7 +314,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
         var prior = -1;
         while id >= 0 {
             let src = candidates[id];
-            if modes[src.entry] == kind && blobs[src.a..src.b] == data {
+            if modes[src.entry].mode == kind && blobs[src.a..src.b] == data {
                 rename(entries, src.entry, i);
                 if prior < 0 { exact[slot] = (src.next + 1) as u32; }
                 else { candidates[prior].next = src.next; }
@@ -442,7 +339,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     // Only the unresolved sources participate in similarity checks.
     var kept = 0;
     for src in candidates {
-        if modes[src.entry] == REGULAR && entries[src.entry].unstaged == ChangeKind.Deleted {
+        if modes[src.entry].mode == REGULAR && entries[src.entry].unstaged == ChangeKind.Deleted {
             candidates[kept] = src;
             kept++;
         }
@@ -502,7 +399,7 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
                     attrs: const u8[:] = "", config: MoveConfig = MoveConfig {}) -> bool {
     var staged: FileChange[>..] = [];
     var working: FileChange[>..] = [];
-    var modes: u8[>..] = [];
+    var modes: MoveFilter[>..] = [];
     var attr_at = 0;
     let limit = unix::document_limit() / 64;
     var fits = true;
@@ -514,8 +411,8 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
         if fits && c.unstaged != ChangeKind.None {
             working.push(c);
             if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
-                modes.push(move_text_mode(attrs, attr_at, c.path, config.auto_crlf));
-            } else { modes.push(mode); }
+                modes.push(move_filter(attrs, attr_at, c.path, config));
+            } else { modes.push(MoveFilter { mode:mode, .. }); }
         }
         fits
     };
