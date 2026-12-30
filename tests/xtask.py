@@ -59,6 +59,30 @@ ink="#001122"
                 self.assertIn("child", self.invoke("theme-check", rc=1))
                 self.invoke("theme-check", "source", "default")
 
+    def test_indent_filter_and_grammar_failure(self):
+        corpus = self.root / "tests/indent"
+        corpus.mkdir(parents=True)
+        (corpus / "no-such-language.txt").write_text("a\n")
+        self.assertIn("no configured language", self.invoke("indent-check", rc=1))
+        self.invoke("indent-check", "rust")
+        (corpus / "rust.rs").write_text("fn main() {}\n")
+        self.assertIn("missing grammar", self.invoke("indent-check", "rust", rc=1))
+
+    @unittest.skipUnless(RUNTIME, "needs the Rust grammar")
+    def test_indent_reindent_and_typing(self):
+        corpus = self.root / "tests/indent"
+        corpus.mkdir(parents=True)
+        src = corpus / "rust.rs"
+        src.write_text("fn main() {\n// skip this line\n    call();\n}\n")
+        self.assertIn("no indent query", self.invoke("indent-check", native=True, rc=1))
+        (self.queries / "indents.scm").write_text('(block) @indent\n"}" @outdent\n')
+        self.assertEqual(self.invoke("indent-check", native=True), "Indent check succeeded\n")
+        src.write_text("fn main() {\n        call();\n}\n")
+        output = self.invoke("indent-check", rc=1, native=True)
+        self.assertIn("rust.rs:2: typing under-indents: computed 4 columns, expected 8", output)
+        self.assertIn("rust.rs:2: reindent expected 8 columns, computed 4", output)
+        self.assertIn("Indent check failed: 2", output)
+
     def test_query_skip(self):
         self.assertIn("Skipped 1", self.invoke("query-check", "rust"))
 

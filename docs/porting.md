@@ -48,7 +48,10 @@ The tool also accepts `theme-check` followed by theme names and `query-check` fo
 ```sh
 GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="query-check rust"
 make xtask ARGS="theme-check default"
+GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rust python"
 ```
+
+`indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
 
 ## Regenerating data
 

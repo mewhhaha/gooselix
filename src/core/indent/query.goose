@@ -249,15 +249,19 @@ fn query_indents_at(tree: IndentTree&, text: const u8[:], pos: i64, newline: boo
     return query_indents(tree,text,first,past,if newline { pos } else { -1 });
 }
 
+// These standalone checks use the document language's query. Unlike
+// indentation itself, an embedded grammar cannot supply its own captures.
 fn is_outdent_token_at(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
     var tree = IndentTree { revision: revision, .. };
-    if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
+    if !load_indent_tree(tree,text,pos) || tree.layers[tree.active].language != ts::active { return false; }
+    if !query_indents(tree,text,pos,pos+1,-1) { return false; }
     return indent_scope_flags(tree,pos,DECREASE | OUTDENT_ALWAYS);
 }
 
 fn is_opaque_interior(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
     var tree = IndentTree { revision: revision, .. };
-    if !load_indent_tree(tree,text,pos) || !query_indents(tree,text,pos,pos+1,-1) { return false; }
+    if !load_indent_tree(tree,text,pos) || tree.layers[tree.active].language != ts::active { return false; }
+    if !query_indents(tree,text,pos,pos+1,-1) { return false; }
     let start = line_start(text,pos);
     for &capture in tree.captures {
         if capture.name == "opaque" && capture.start < start && pos < capture.end { return true; }

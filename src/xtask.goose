@@ -6,13 +6,15 @@ import xtask.path;
 import xtask.docgen;
 import xtask.queries;
 import xtask.themes;
+import xtask.indent;
 
 fn run() -> bool {
     if arg_count() < 2 {
         print("Usage: make xtask ARGS='<task> [filters]'\n\n",
               "  docgen [--check]         Generate or check command and language tables\n",
               "  theme-check [themes]     Validate theme definitions and inheritance\n",
-              "  query-check [languages]  Compile queries for installed grammars");
+              "  query-check [languages]  Compile queries for installed grammars\n",
+              "  indent-check [languages] Check reindent and newline behavior");
         return true;
     }
     var task: u8[>..] = [];
@@ -25,6 +27,7 @@ fn run() -> bool {
     if task == "theme-check" { return xtask::theme_check(); }
     ts::checkout_queries.append(xtask::QUERIES);
     if task == "query-check" { return xtask::query_check(); }
+    if task == "indent-check" { return xtask::indent_check(); }
     print("Invalid task name: ",task);
     false
 }
