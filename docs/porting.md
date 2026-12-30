@@ -172,6 +172,8 @@ The foreground service snapshot follows each validated transaction. Matching doc
 
 Use `make test-limits` to exercise a 16 MiB build, including expansion during text decoding and encoding, failed edits, stdin, undo capacity and switching between fragmented buffers. `make test-large LARGE_MIB=256` also creates a 256 MiB file, edits both ends, undoes and redoes changes, and checks the hashes of both stdout and the saved file. It reports elapsed time and peak resident memory for the editor.
 
+Run `make bench-latency LARGE_MIB=64` to measure the time between sending one insert-mode key and receiving the end of a synchronized terminal frame. The test opens plain text with 64 bytes per line in a 100 × 28 pseudo-terminal and disables completion and language servers. It reports the median and range of 13 inserts at each end of the document and verifies the inserted text on disk. Use `python3 -B tests/latency.py --size-mib 8 32 --samples 50 --editor build/hx` to choose other workloads. Elapsed times include scheduling delays. Run the benchmark outside other build and test jobs for comparisons.
+
 For a focused test, build and run a test executable directly. The permissions before the standalone `--` belong to wtime. Editor arguments come after it.
 
 ```sh
