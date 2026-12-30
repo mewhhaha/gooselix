@@ -1,10 +1,11 @@
 // helix-view/src/handlers/word_index.rs. Reference-count words from every
-// open buffer, compensating for edits a line at a time. Only unique strings
+// open buffer, adjusting counts around each edit. Only unique strings
 // live in the pool and removing the last occurrence recycles its storage.
 namespace word_index;
 
 import core.completion;
 import core.diff;
+import lsp.word_changes;
 import platform.linux;
 
 // A three-byte word plus its separator can occupy as little as four
@@ -154,24 +155,22 @@ fn adjust(text: const u8[:], delta: i64) {
             if ascii { chars++; }
             else { for c in text[p..end] { if (c & 192) != 128 { chars++; } } }
         } else {
-            if graphemes >= 3 && chars <= 50 { adjust_word(text[start..p], delta, limit); }
+            if graphemes >= 3 && chars <= MAX_WORD_LEN { adjust_word(text[start..p], delta, limit); }
             graphemes = 0;
             chars = 0;
         }
         p = end;
     }
-    if graphemes >= 3 && chars <= 50 { adjust_word(text[start..], delta, limit); }
+    if graphemes >= 3 && chars <= MAX_WORD_LEN { adjust_word(text[start..], delta, limit); }
 }
 
-fn update(old: const u8[:], text: const u8[:]) {
-    let prefix, suffix = diff::equal_edges(old, text);
-    if prefix == old.len && prefix == text.len { return; }
-    var a = prefix;
-    var tail = suffix;
-    while a > 0 && old[a - 1] != '\n' && old[a - 1] != '\r' { a--; }
-    while tail > 0 && old[old.len - tail] != '\n' && old[old.len - tail] != '\r' { tail--; }
-    adjust(old[a..old.len - tail], -1);
-    adjust(text[a..text.len - tail], 1);
+fn update(old: const u8[:], text: const u8[:], edits: const diff::Change[:] = []) {
+    edited_windows(old,text,edits) { removed, inserted =>
+        if removed != inserted {
+            adjust(removed,-1);
+            adjust(inserted,1);
+        }
+    };
 }
 
 // The word provider uses Nucleo's smart case. The menu applies a

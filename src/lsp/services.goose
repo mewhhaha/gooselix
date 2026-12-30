@@ -145,7 +145,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false);
-        if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text); }
+        if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text, current_changes); }
         map_diagnostics(text);
     }
     clear_groups();
