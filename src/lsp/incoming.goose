@@ -8,7 +8,6 @@ namespace incoming;
 import std;
 import json;
 import binary;
-import stdx.byte_lanes;
 import os;
 import platform.linux;
 import lsp.jsonrpc;
@@ -209,8 +208,7 @@ fn string_part(d: Decoder&) -> bool {
     while next < bound {
         if next + 8 <= bound {
             let word = binary::u64le(d.buffer, next);
-            let special = lanes::control(word) | lanes::zero(word ^ 0x2222222222222222) |
-                          lanes::zero(word ^ 0x5c5c5c5c5c5c5c5c);
+            let special = rpc::escape_mask(word);
             if special == 0 { next += 8; continue; }
             next += ctz(special) / 8;
         }

@@ -4,6 +4,7 @@ namespace rpc;
 
 import std;
 import json;
+import lsp.json_string;
 
 let PARSE_ERROR = -32700;
 let INVALID_REQUEST = -32600;
@@ -89,7 +90,7 @@ fn value(out: u8[>..]&, n: json::Node?) {
             Int i => { format(out, i.v); },
             Num f => { json::format_number(out, f.v); },
             Bool b => { json::format_bool(out, b.v); },
-            Str t => { json::format_string(out, t.s); },
+            Str t => { write_string(out, t.s); },
             _ => {
                 let obj = object(cur);
                 out.push(if obj { '{' } else { '[' });

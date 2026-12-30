@@ -307,19 +307,6 @@ fn text_notification(t: Transport&, kind: Snapshot, method: const u8[:], params:
     queue_text(t, "", -1, text, kind, prefix, stamp, retained)
 }
 
-// Content-Length must precede the first byte of a frame. Measure the JSON
-// escaping without allocating another full document, then write bounded
-// chunks. A multibyte scalar can cross chunks because escapes are ASCII.
-fn escaped_len(text: const u8[:]) -> i64 {
-    var size = text.len;
-    for c in text {
-        if c < 0x20 {
-            size += if c == '\n' || c == '\r' || c == '\t' || c == 8 || c == 12 { 1 } else { 5 };
-        } else if c == '"' || c == '\\' { size++; }
-    }
-    size
-}
-
 // Content-Length cannot be emitted until every escape has been counted.
 // The shared revision is immutable, so the second server or a subsequent
 // didSave can reuse the measured length without rescanning the file.
@@ -362,7 +349,7 @@ fn fill_snapshot(t: Transport&, p: Packet&, deadline_ns: i64 = -1) -> bool {
         result.append(prefix);
     }
     let past = min(p.offset + 32768, text.len);
-    json::format_escaped(result, text[p.offset..past]);
+    write_escaped(result, text[p.offset..past]);
     p.offset = past;
     if past == text.len {
         result.append(suffix);

@@ -490,6 +490,42 @@ fn test_transport() {
     assert_reusable(rpc::text_pool);
 }
 
+fn test_snapshot_escapes() {
+    fn check(text: const u8[:]) {
+        var encoded: u8[>..] = [];
+        json::format_string(encoded, text);
+        assert(encoded.len == rpc::escaped_len(text) + 2);
+        var actual: u8[>..] = [];
+        rpc::write_string(actual, text);
+        assert(actual == encoded);
+        actual.clear();
+        actual.push('"');
+        var pos = 0;
+        while pos < text.len {
+            let end = min(text.len, pos + 13);
+            rpc::write_escaped(actual, text[pos..end]);
+            pos = end;
+        }
+        actual.push('"');
+        assert(actual == encoded);
+    }
+    check("");
+    for lane in 8 {
+        for byte in 256 {
+            var data: u8[>..] = [];
+            data.resize(8 + lane, 'x');
+            data[lane] = byte as u8;
+            check(data);
+        }
+    }
+    var all: u8[>..] = [];
+    for k in 8 {
+        for byte in 256 { all.push(byte as u8); }
+        all.append("\x00\\\"\r\n\t🐍");
+        check(all[..all.len - k]);
+    }
+}
+
 fn test_snapshot_measurement() {
     var a = rpc::Transport { handle: 1, .. };
     var b = rpc::Transport { handle: 2, .. };
@@ -5854,6 +5890,7 @@ fn main() {
     test_framing();
     test_jsonrpc();
     test_transport();
+    test_snapshot_escapes();
     test_snapshot_measurement();
     test_positions();
     test_compact_indexes();

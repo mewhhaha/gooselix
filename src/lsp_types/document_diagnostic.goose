@@ -121,10 +121,10 @@ fn diagnostic_to_lsp_diagnostic(out: u8[>..]&, doc: Document,
     write_range(out, Range { a, b });
     if d.level_present { format(out, ",\"severity\":", d.level); }
     out.append(",\"message\":");
-    json::format_string(out, diagnostic::field(entries, d.message));
+    rpc::write_string(out, diagnostic::field(entries, d.message));
     if d.source_present || d.source.a < d.source.b {
         out.append(",\"source\":");
-        json::format_string(out, diagnostic::field(entries, d.source));
+        rpc::write_string(out, diagnostic::field(entries, d.source));
     }
     if d.code.a < d.code.b { format(out, ",\"code\":", diagnostic::field(entries, d.code)); }
     if d.data.a < d.data.b { format(out, ",\"data\":", diagnostic::field(entries, d.data)); }

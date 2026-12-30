@@ -362,7 +362,7 @@ fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], l
         return rpc::text_notification(wire, rpc::Snapshot.Open, notify::DidOpenTextDocument, p, text,
                                       if tracked { version } else { 0 });
     }
-    json::format_string(p, text);
+    rpc::write_string(p, text);
     p.append("}}");
     return rpc::notification(wire, notify::DidOpenTextDocument, p);
 }
@@ -449,7 +449,7 @@ fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], enco
         out.append("\"range\":");
         write_range(out, Range { start, end });
         out.append(",\"text\":");
-        json::format_string(out, text[h.a..h.b]);
+        rpc::write_string(out, text[h.a..h.b]);
         previous = h.a;
     }
     true
@@ -539,7 +539,7 @@ fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], t
         if text.len >= rpc::STREAM_THRESHOLD {
             return rpc::text_notification(wire, rpc::Snapshot.Save, notify::DidSaveTextDocument, p, text, 0, retained);
         }
-        json::format_string(p, text);
+        rpc::write_string(p, text);
     }
     p.push('}');
     rpc::notification(wire, notify::DidSaveTextDocument, p)
