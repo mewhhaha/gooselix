@@ -11,6 +11,7 @@ import lsp.jsonrpc;
 import term.commands.setting_names;
 import term.commands.option_objects;
 import term.config.validation;
+import term.config.errors;
 import view.clipboard;
 import view.graphics;
 import term.config;
@@ -98,7 +99,8 @@ fn indexed_option(c: Config&, key: const u8[:], split: i64, index: i64,
     return index < n;
 }
 
-recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?, depth: i64 = 0) -> bool {
+recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?,
+                           err: u8[>..]&, depth: i64 = 0) -> bool {
     guard value else { return false; }
     if depth > 4 || name.len >= 512 { return false; }
     if value.val == json::WireValue.Null {
@@ -134,6 +136,13 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
         }
     }
     if rpc::object(value) {
+        let list = config::variants(name);
+        if list.len > 0 && name != "clipboard-provider" && config::field_type(name) != "DiagnosticFilter" {
+            let text,ok = config::unit_variant(value,list,err);
+            if !ok { return false; }
+            var ignored: u8[>..] = [];
+            return config::option(c,name,"set",text,ignored);
+        }
         var item .= value.first;
         if name == "auto-pairs" {
             c.pairs.clear();
@@ -165,10 +174,14 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
         var child: u8[..512] = "";
         while item {
             if config::ignored_member(group,name,item.key) { item .= item.next; continue; }
+            if !config::check_member(group,name,item.key,err) { return false; }
             if item.key.len == 0 || name.len+item.key.len+1 >= child.cap || contains(item.key,'.') { return false; }
             child.clear();
             format(child,name,".",item.key);
-            if !write_setting(c,child,item,depth+1) { return false; }
+            if !write_setting(c,child,item,err,depth+1) {
+                config::setting_error(child,item,err);
+                return false;
+            }
             item .= item.next;
         }
         return true;
@@ -189,7 +202,10 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
                 i += 1;
                 child.clear();
                 format(child,name,".",field);
-                if !write_setting(c,child,item,depth+1) { return false; }
+                if !write_setting(c,child,item,err,depth+1) {
+                    config::setting_error(child,item,err);
+                    return false;
+                }
                 item .= item.next;
             }
             return true;
@@ -212,7 +228,7 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
     return config::option(c,name,"set",raw,ignored);
 }
 
-fn apply_setting(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
+fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[>..]&) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(value,nodes,strings);
@@ -221,7 +237,10 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
     // Invalid nested keys or bad list elements must not publish half a change.
     var next = Config {};
     config::install(next,c);
-    if !write_setting(next,name,root) || !clipboard::valid(next.clipboard) { return false; }
+    if !write_setting(next,name,root,message) || !clipboard::valid(next.clipboard) {
+        config::setting_error(name,root,message);
+        return false;
+    }
     config::install(c,next);
     return true;
 }
@@ -304,30 +323,6 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
     return true;
 }
 
-fn setting_error(key: const u8[:], value: const u8[:], err: u8[>..]&) -> bool {
-    let list = config::variants(key);
-    if list.len > 0 && value.len >= 2 {
-        var count = 0;
-        for _ in split(list,' ') { count += 1; }
-        format(err,"Failed to parse config: unknown variant \x60",value[1..value.len-1],"\x60, expected ");
-        if count > 2 { err.append("one of "); }
-        var first = true;
-        for variant in split(list,' ') {
-            if !first { err.append(if count == 2 { " or " } else { ", " }); }
-            format(err,"\x60",variant,"\x60");
-            first = false;
-        }
-    } else if key == "jump-label-alphabet" {
-        err.append("Failed to parse config: jump-label-alphabet must contain unique characters");
-    } else if key == "whitespace.render" {
-        err.append("Failed to parse config: data did not match any variant of untagged enum WhitespaceRender");
-    } else if key == "default-yank-register" || key == "mouse-yank-register" ||
-              starts_with(key,"whitespace.characters.") || key == "indent-guides.character" {
-        format(err,"Failed to parse config: invalid value: string ",value,", expected a character");
-    } else { return false; }
-    return true;
-}
-
 fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const u8[:]) {
     var key: u8[>..] = [];
     hx::to_lower_case(name,key);
@@ -351,12 +346,13 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
     else { updated.append(arg); }
     var array: u8[>..] = [];
     if at >= 0 && !indexed_option(e.config,key,at,index,updated,array) { return; }
-    let applied = if at >= 0 { apply_setting(e.config,key[..at],array) }
-                  else { apply_setting(e.config,key,updated) };
+    var details: u8[>..] = [];
+    let applied = if at >= 0 { apply_setting(e.config,key[..at],array,details) }
+                  else { apply_setting(e.config,key,updated,details) };
     if !applied {
-        if cmd != "toggle-option" || !setting_error(key,updated,err) {
-            format(err,"Could not parse field \x60",arg,"\x60");
-        }
+        if cmd == "toggle-option" && details.len > 0 {
+            format(err,"Failed to parse config: ",details);
+        } else { format(err,"Could not parse field \x60",arg,"\x60"); }
         command_error(e,cmd,err);
         return;
     }

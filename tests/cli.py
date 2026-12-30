@@ -918,6 +918,26 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                     self.assertEqual(json.loads(result["status"]), marker)
             self.assertTrue(self.snapshot(f":set {key} e\u0301<ret>")["error"])
 
+    def test_toggle_errors(self):
+        for command, reason in [
+            ("scrolloff -1", "invalid value: integer `-1`, expected usize"),
+            ("word-completion.trigger-length 0", "invalid value: integer `0`, expected a nonzero u8"),
+            ("completion-trigger-len 1e2", "invalid type: floating point `100.0`, expected u8"),
+            ('search {"wrap-around":true,"other":0}',
+             "unknown field `other`, expected `smart-case` or `wrap-around`"),
+            ('search {"smart-case":null}', "invalid type: null, expected a boolean"),
+            ('cursor-shape {"insert":{"bar":true}}', "invalid type: boolean `true`, expected unit"),
+            ("cursor-shape.insert invalid", "unknown variant `invalid`, expected one of "
+             "`block`, `bar`, `underline`, `hidden`"),
+            ("auto-save.after-delay.timeout -1",
+             "data did not match any variant of untagged enum AutoSaveToml"),
+            ("buffer-picker {}", "missing field `start-position`"),
+        ]:
+            with self.subTest(command=command):
+                result = self.snapshot(f":toggle {command}<ret>")
+                self.assertTrue(result["error"])
+                self.assertEqual(result["status"], "'toggle-option': Failed to parse config: " + reason)
+
     def test_group_settings(self):
         for command, expected in [
             ('set buffer-picker {}', False),
@@ -939,6 +959,7 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             ('set search [false]', "search", {"smart-case": False, "wrap-around": True}),
             ('set search [false,3]', "search.smart-case", True),
             ('set buffer-picker ["previous"]', "buffer-picker.start-position", "previous"),
+            ('set cursor-shape {"insert":{"bar":null}}', "cursor-shape.insert", "bar"),
             ('set statusline.mode ["N","I","S"]', "statusline.mode",
              {"normal": "N", "insert": "I", "select": "S"}),
             ('set auto-save [[true,50],false]', "auto-save.after-delay",

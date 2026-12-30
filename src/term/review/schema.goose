@@ -5,17 +5,7 @@ namespace review_schema;
 
 import lsp.jsonrpc;
 import view.encoding;
-import core.chars;
-import core.unicode_tables;
-
-fn float_value(err: u8[>..]&, value: f64) {
-    var digits: u8[>..] = [];
-    json::format_number(digits, value);
-    let at = find(digits, "e");
-    if at > 0 && digits[at + 1] != '-' {
-        format(err, digits[..at + 1], "+", digits[at + 1..]);
-    } else { err.append(digits); }
-}
+import stdx.serde;
 
 // ? means nullable, + means a missing value receives the serde default.
 fn fields(kind: const u8[:]) -> const u8[:] {
@@ -51,55 +41,20 @@ fn location(text: const u8[:], end: i64, err: u8[>..]&) {
     format(err, " at line ", line, " column ", end - start);
 }
 
-// Serde quotes unexpected string values using Rust's Debug escaping,
-// including non-printing characters and combining marks.
-fn debug_string(out: u8[>..]&, value: const u8[:]) {
-    out.push('"');
-    var p = 0;
-    while p < value.len {
-        let c, next = hx::decode_char(value, p);
-        if c == '\n' { out.append("\\n"); }
-        else if c == '\r' { out.append("\\r"); }
-        else if c == '\t' { out.append("\\t"); }
-        else if c == 0 { out.append("\\0"); }
-        else if c == '"' || c == '\\' { out.push('\\'); out.push(c as u8); }
-        else if c >= ' ' && c < 127 { out.push(c as u8); }
-        else {
-            let category = hx::char_category_id(c);
-            let extending = (hx::unicode_attrs(c) & 15) == ucd::GCB_EXTEND && !(c >= 0x1f3fb && c <= 0x1f3ff);
-            if category == 0 || category >= 23 || extending {
-                out.append("\\u{");
-                format_uint(out, c as u64, 16);
-                out.push('}');
-            } else { out.append(value[p..next]); }
-        }
-        p = next;
-    }
-    out.push('"');
-}
-
 fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&) {
     guard node else { return; }
     let numeric = expected == "u32" || expected == "u64" || expected == "usize";
     let integer = match node.val { Int => true, UInt => true, _ => false, };
-    err.append(if numeric && integer { "invalid value: " } else { "invalid type: " });
-    match node.val {
-        Null => { err.append("null"); },
-        Bool b => { format(err, "boolean \x60", if b.v { "true" } else { "false" }, "\x60"); },
-        Int value => { format(err, "integer \x60", value.v, "\x60"); },
-        UInt value => { err.append("integer \x60"); format_uint(err, value.v); err.push(96); },
-        Num n => { err.append("floating point \x60"); float_value(err, n.v); err.push(96); },
-        Str s => { err.append("string "); debug_string(err, s.s); },
-        Arr => { err.append("sequence"); },
-        Obj => { err.append("map"); },
+    if numeric { serde::unexpected(node,expected,err,integer); return; }
+    if expected == "str" { serde::unexpected(node,"a string",err); }
+    else if expected == "bool" { serde::unexpected(node,"a boolean",err); }
+    else if expected == "unit" { serde::unexpected(node,"unit",err); }
+    else if expected[0] == '[' { serde::unexpected(node,"a sequence",err); }
+    else {
+        var name: u8[>..] = [];
+        format(name,"struct ",expected);
+        serde::unexpected(node,name,err);
     }
-    err.append(", expected ");
-    if numeric { err.append(expected); }
-    else if expected == "str" { err.append("a string"); }
-    else if expected == "bool" { err.append("a boolean"); }
-    else if expected == "unit" { err.append("unit"); }
-    else if expected[0] == '[' { err.append("a sequence"); }
-    else { format(err, "struct ", expected); }
 }
 
 // Goose accepts lone UTF-16 halves in a JSON string. Serde rejects them
