@@ -82,6 +82,31 @@ def move_cases():
         yield b"".join(old), b"".join(new)
 
 
+def competing_moves():
+    rng = random.Random(4792)
+    for i in range(165):
+        pattern = i % 5
+
+        def names(group):
+            count = rng.randint(1, 8)
+            if pattern == 3:
+                return [f"{group}/dir/{n}" if n % 2 == 0 else f"{group}-{n}" for n in range(count)]
+            return [f"{group}{n}" for n in range(count)]
+
+        def text():
+            if pattern == 1:
+                return "shared\n" + rng.choice(["foo", "bar", "baz"]) + "\n"
+            if pattern == 2:
+                return "shared\n" + rng.choice(["foo", "bar", "baz", str(rng.randrange(2000))]) + "\n"
+            if pattern == 3:
+                return rng.choice(["zip\n", "zap\n", ""])
+            if pattern == 4:
+                return rng.choice(["zip\n", "zap\n", "foo\n", "bar\n", "bar\nx\n", "foo\ny\n"])
+            return f"shared\n{rng.randrange(2000)}\n"
+
+        yield {n: text() for n in names("a")}, {n: text() for n in names("b")}
+
+
 def check(reference_dir=None, moves=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         root = Path(directory)
@@ -147,6 +172,7 @@ def check(reference_dir=None, moves=False):
         (repo.root / "a").unlink()
         (repo.root / "b").unlink()
         repo.write("c", "same\nbaz\n")
+        compare(repo, "two uncommitted sources", "\tdeleted\ta\n\trenamed\tb -> c\n")
         repo.git("add", "-A")
         compare(repo, "two sources", "deleted\t\ta\nrenamed\t\tb -> c\n")
         repo.write("d", "same\nz\n")
@@ -160,6 +186,7 @@ def check(reference_dir=None, moves=False):
         (repo.root / "a").unlink()
         repo.write("c", "same\nbaz\n")
         repo.write("d", "same\nz\n")
+        compare(repo, "two untracked targets", "\tuntracked\tc\n\trenamed\ta -> d\n")
         repo.git("add", "-A")
         compare(repo, "two targets", "added\t\tc\nrenamed\t\ta -> d\n")
 
@@ -265,6 +292,33 @@ def check(reference_dir=None, moves=False):
                 x = "modified" if stage == "staged" else ""
                 y = "modified" if dirty else ""
                 compare(repo, f"submodule {stage} ignore={ignore}", f"{x}\t{y}\t{path}\n" if x or y else "")
+        # Exact pairs are removed before estimating 1,000 possible comparisons.
+        # Empty blobs and unmatched links remain part of that estimate.
+        for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),
+                                       (50, "empty", 0), (50, "link", 0), (50, "empty_old", 0)]:
+            old = {f"a{i:02d}": f"shared\nx{i:02d}\n" for i in range(20)}
+            new = {f"b{i:02d}": f"shared\ny{i:02d}\n" for i in range(count)}
+            if extra == "exact":
+                old["f"] = new["g"] = "unique"
+            if extra == "empty_old":
+                old["f"] = ""
+            if extra == "empty":
+                new["g"] = ""
+            repo = create(old)
+            for name in old:
+                (repo.root / name).unlink()
+            for name, value in new.items():
+                repo.write(name, value)
+            if extra == "link":
+                (repo.root / "l").symlink_to("dangling")
+            for phase in ("worktree", "staged"):
+                if phase == "staged":
+                    repo.git("add", "-A")
+                output = compare(repo, f"{phase} limit {count} {extra}", None)
+                assert output.count(b"renamed") == expected, (phase, count, extra, output)
+                total = len(old) + len(new) + int(extra == "link") - expected
+                assert len(output.splitlines()) == total
+
         if moves:
             repo = create({"tracked": "baseline"})
             outputs = []
@@ -280,12 +334,25 @@ def check(reference_dir=None, moves=False):
                 outputs.append(compare(repo, f"staged {i}", None))
             expected = "c6bea23b5b13f2fc873359a6138effb1f1434f40cf63977d265d7a8081144f22"
             assert hashlib.sha256(b"\0".join(outputs)).hexdigest() == expected
+
+            outputs = []
+            for i, (old, new) in enumerate(competing_moves()):
+                repo = create(old)
+                for name in old:
+                    (repo.root / name).unlink()
+                for name, value in new.items():
+                    repo.write(name, value)
+                outputs.append(compare(repo, f"competing worktree {i}", None))
+                repo.git("add", "-A")
+                outputs.append(compare(repo, f"competing staged {i}", None))
+            expected = "34616788d69ddb3369c553dddf6ed5b6129d1e1b14e5ad8c70041aeacb0aba1e"
+            assert hashlib.sha256(b"\0".join(outputs)).hexdigest() == expected
         print(f"Git status checks passed ({checked} cases)")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-dir", type=Path)
-    parser.add_argument("--moves", action="store_true", help="compare another 672 staged and worktree changes")
+    parser.add_argument("--moves", action="store_true", help="compare another 1,002 staged and worktree changes")
     args = parser.parse_args()
     check(args.reference_dir, args.moves)

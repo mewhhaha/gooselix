@@ -9,6 +9,7 @@ import stdx.fs;
 import platform.linux;
 import vcs.diff;
 import vcs.rewrites;
+import vcs.blob_name;
 import vcs.attributes;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
@@ -186,7 +187,12 @@ fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false) -> bool 
     out.len > 0
 }
 
-struct Candidate { entry: i64, a: i64, b: i64, next: i64 = -1 }
+struct Candidate { entry: i64, a: i64, b: i64, oid: const u8[:], next: i64 = -1 }
+
+struct Unpaired {
+    entry: i64, a: i64, b: i64,
+    name: u8[32] = [0;32],
+}
 
 fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candidate[>..]&) -> bool {
     if blobs.len == 0 { return false; }
@@ -195,7 +201,7 @@ fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candi
         if entry.unstaged != ChangeKind.Deleted { continue; }
         let blob, ok = next_blob(blobs, p);
         if !ok { return false; }
-        if blob.a < blob.b { out.push(Candidate { entry: i, a: blob.a, b: blob.b, .. }); }
+        if blob.a < blob.b { out.push(Candidate { entry: i, a: blob.a, b: blob.b, oid: blob.oid, .. }); }
     }
     p == blobs.len
 }
@@ -389,11 +395,21 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     }
     var budget = 64 * 1024 * 1024;
     var data: u8[>..] = [];
+    // gix includes empty files and unmatched links in its estimate, even
+    // though they cannot be compared in the second pass.
+    var unmatched_sources = 0;
+    for entry, i in entries {
+        if entry.unstaged == ChangeKind.Deleted && modes[i] != NO_REWRITE { unmatched_sources++; }
+    }
+    var unmatched_targets = 0;
     var sources = candidates.len;
-    var targets = 0;
+    var targets: Unpaired[>..] = [];
+    var pending: u8[>..] = [];
+    let limit = min(budget, unix::document_limit());
     for &entry, i in entries {
         if sources <= 0 { return; }
         if entry.unstaged != ChangeKind.Untracked || modes[i] == NO_REWRITE { continue; }
+        unmatched_targets++;
         let kind = read_candidate(cwd, entry.path, modes[i], data, budget);
         if kind == NO_REWRITE { continue; }
         let slot = (data[..].hash() % (exact.len as u64)) as i64;
@@ -406,25 +422,61 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
                 if prior < 0 { exact[slot] = (src.next + 1) as u32; }
                 else { candidates[prior].next = src.next; }
                 sources--;
+                unmatched_sources--;
+                unmatched_targets--;
                 break;
             }
             prior = id;
             id = src.next;
         }
-        if id < 0 && kind == REGULAR { targets++; }
+        if id < 0 && kind == REGULAR {
+            // Complete the exact pass even when there are too many unmatched
+            // files for similarity. Retain the same bytes we just inspected.
+            if unmatched_targets > RENAME_PAIRS { continue; }
+            let start = pending.len;
+            if start + data.len <= limit { pending.append(data); }
+            targets.push(Unpaired { entry: i, a: start, b: pending.len, .. });
+        }
     }
-    // gix's rewrite settings use a 50% line-based similarity threshold
-    // and a limit of 1,000 candidate pairs after exact matches.
-    if sources * targets > RENAME_PAIRS || sources == 0 || targets == 0 { return; }
+    if unmatched_sources * unmatched_targets > RENAME_PAIRS || sources == 0 || targets.len == 0 { return; }
+    // Only the unresolved sources participate in similarity checks.
+    var kept = 0;
+    for src in candidates {
+        if modes[src.entry] == REGULAR && entries[src.entry].unstaged == ChangeKind.Deleted {
+            candidates[kept] = src;
+            kept++;
+        }
+    }
+    if kept == 0 { return; }
+    candidates.pop_n(candidates.len - kept);
+    sources = kept;
+    // gix takes the first acceptable source in object ID order and consumes
+    // it. Ties with identical contents keep the original listing order.
+    if sources > 1 {
+        sort(candidates) { a, b =>
+            let order = oid_order(a.oid, b.oid);
+            order < 0 || (order == 0 && a.entry < b.entry)
+        };
+    }
+    if targets.len > 1 {
+        var name: u8[>..] = [];
+        for &dest in targets {
+            blob_name(pending[dest.a..dest.b], candidates[0].oid.len, name);
+            dest.name[..name.len].copy_from(name);
+        }
+        sort(targets) { a, b =>
+            let order = oid_order(a.name, b.name);
+            order < 0 || (order == 0 && a.entry < b.entry)
+        };
+    }
     var compare_budget = 32 * 1024 * 1024;
-    for &entry, i in entries {
+    for dest in targets {
         if sources <= 0 { return; }
-        if entry.unstaged != ChangeKind.Untracked || modes[i] == NO_REWRITE ||
-           read_candidate(cwd, entry.path, modes[i], data, budget) != REGULAR { continue; }
+        if dest.a == dest.b { continue; }
         for src in candidates {
-            if modes[src.entry] != REGULAR || entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
-            if similar(blobs[src.a..src.b], data, compare_budget, algorithm) {
-                rename(entries, src.entry, i);
+            if entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
+            if similar(blobs[src.a..src.b], pending[dest.a..dest.b], compare_budget, algorithm) {
+                rename(entries, src.entry, dest.entry);
                 sources--;
                 break;
             }

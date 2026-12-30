@@ -7169,6 +7169,22 @@ fn filter_input(data: const u8[:], at: i64&) -> const u8[:] {
     return data[at-n..at];
 }
 
+fn blob_name_cases() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var at = 0;
+    var answer: u8[>..] = [];
+    var name: u8[>..] = [];
+    while at < data.len {
+        let bytes = filter_input(data, at);
+        for size in [40, 64] {
+            vcs::blob_name(bytes, size, name);
+            answer.append(name);
+        }
+    }
+    write_stdout(answer);
+}
+
 fn similarity_cases() {
     var data: u8[>..] = [];
     read_stdin(data);
@@ -7229,6 +7245,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
+        if av[1] == "--blob-name" { blob_name_cases(); return; }
         if av[1] == "--similarity" { similarity_cases(); return; }
         if av[1] == "--git-filters" { filter_cases(); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
