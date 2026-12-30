@@ -1404,6 +1404,7 @@ sys.stdout.buffer.write(sys.stdin.buffer.read())
         self.assertEqual(result["text"], "X" * 350000 + "abc\n" * 100000)
 
     def test_language_trust_and_reload(self):
+        self.file("config/helix/config.toml")
         local = self.file(".helix/languages.toml", b'''
 [[language]]
 name = "local"
@@ -1695,7 +1696,23 @@ trusted = ["~/extra"]
                 self.assertEqual(json.loads(self.snapshot(action + get)["status"]), expected)
         self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"relative"')
 
+    def test_workspace_without_global_settings(self):
+        self.file(".helix/config.toml", b'editor.line-number = "relative"\n')
+        self.file(".helix/languages.toml", b'[[language]]\nname="local"\nscope="source.local"\nfile-types=["local"]\n')
+        state = self.snapshot(":workspace-trust<ret>", "start.local")
+        self.assertTrue(state["error"])
+        self.assertEqual(state["status"], "Failed to load config: No such file or directory (os error 2)")
+        self.assertEqual(state["language"], "text")
+        get = ":get line-number<ret>"
+        state = self.snapshot(get, "start.local")
+        self.assertEqual(state["language"], "local")
+        self.assertEqual(state["status"], '"absolute"')
+        self.file("config/helix/config.toml")
+        self.assertEqual(self.snapshot(get, "start.local")["status"], '"relative"')
+        self.assertEqual(self.snapshot(":workspace-exclude<ret>", "start.local")["status"], "Config refreshed")
+
     def test_local_trust(self):
+        self.file("config/helix/config.toml")
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         get = ":get line-number<ret>"
         self.assertEqual(self.snapshot(get)["status"], '"absolute"')

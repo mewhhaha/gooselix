@@ -102,7 +102,10 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     let preserve = reload && e.local_trust == local && e.server_trust == servers;
     e.local_trust = local;
     e.server_trust = servers;
-    if local {
+    // Config::load_default reads the global file first. A missing file
+    // selects built-in defaults, even if a trusted project has a keymap.
+    // The language loader below has its own startup path.
+    if local && file_exists(config_file) {
         var file: u8[>..] = [];
         path::join(e.root,".helix/config.toml",file);
         var workspace: u8[>..] = [];
@@ -147,8 +150,18 @@ fn workspace_command(e: Editor&, cmd: const u8[:], prompt: bool = false) {
         e.workspace_names[entry.first..entry.past]
     } else { workspace_of(e,e.doc) };
     if !trust::change(root,cmd) { fail(e,"Could not update workspace trust"); return; }
-    if !configure(e) { return; }
-    if cmd == "workspace-trust" { message(e,"Workspace trusted"); }
-    else if cmd == "workspace-untrust" { message(e,"Workspace trust revoked"); }
-    else { message(e,"Workspace excluded"); }
+    if !configure(e,true) {
+        // The trust record changed even when the configuration refresh
+        // failed. Redraw all affected badges and apply revocations without
+        // granting new project settings from an unsuccessful refresh.
+        let state = trust::status(e.root);
+        let local,servers = trust::allowed(e.config,e.root,state);
+        e.local_trust = e.local_trust && local;
+        e.server_trust = e.server_trust && servers;
+        configure_workspaces(e,state);
+        e.config_changed = true;
+        e.redraw = true;
+        return;
+    }
+    if e.status.len == 0 { message(e,"Config refreshed"); }
 }

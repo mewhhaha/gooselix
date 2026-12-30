@@ -9,6 +9,7 @@ import tempfile
 
 from cli import EXE
 from interactive_reference import terminal_exit
+from workspace_trust import record
 
 
 def cases():
@@ -162,10 +163,58 @@ def check_prompts(reference):
     print(f"{count} workspace prompt decisions matched in interactive sessions")
 
 
+def startup(exe, settings, accepted):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        local = root / ".helix"
+        local.mkdir(parents=True)
+        initial = root / "start.local"
+        initial.write_text("start\n")
+        (local / "config.toml").write_text('keys.normal.h = ":cq! 31"\n')
+        (local / "languages.toml").write_text(
+            '[[language]]\nname = "local"\nscope = "source.local"\nfile-types = ["local"]\n'
+        )
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        if settings is not None:
+            (config / "config.toml").write_text(settings)
+        trust = base / "data/helix/workspace_trust" / hashlib.sha256(os.fsencode(root)).hexdigest()
+        expected = record(root, False)
+        steps = []
+        if accepted:
+            trust.parent.mkdir(parents=True)
+            trust.write_bytes(expected)
+        else:
+            # A partial redraw may reuse the f from the previous status.
+            marker = b"Failed to load config" if settings is None else b"reshed"
+            steps.append((b"\r", 5, marker))
+        # A stored grant can supply a language on startup even if the
+        # missing global editor configuration prevents loading keymaps.
+        language = b"text" if not accepted and settings is None else b"local"
+        steps.extend([(b':echo "GO%{language}END"\r', 5, b"GO" + language + b"END"),
+                      (b"h", 0.1, None), (b":cq! 19\r", 5, None)])
+        status = terminal_exit(exe, initial, environment(tmp), steps, ready=None if accepted else b"Never")
+        assert status == (19 if settings is None else 31), (exe, settings, accepted, status)
+        assert trust.read_bytes() == expected
+
+
+def check_startup(reference):
+    count = 0
+    for settings in (None, "", 'editor.line-number = "absolute"\n'):
+        for accepted in (False, True):
+            if reference:
+                startup(reference.absolute(), settings, accepted)
+            startup(EXE, settings, accepted)
+            count += 1
+    print(f"{count} workspace startup and refresh sessions matched")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
     args = parser.parse_args()
+    check_startup(args.reference)
     check_prompts(args.reference)
     count = 0
     for keys, directory in cases():

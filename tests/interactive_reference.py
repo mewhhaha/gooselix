@@ -26,7 +26,7 @@ def saved_text(exe, path, env, steps):
     return path.read_bytes()
 
 
-def terminal_exit(exe, path, env, steps):
+def terminal_exit(exe, path, env, steps, *, ready=None):
     """Run the interactive editor until exit and return the process status."""
     master, slave = os.openpty()
     try:
@@ -54,7 +54,7 @@ def terminal_exit(exe, path, env, steps):
                 raise RuntimeError(f"Waiting for {marker!r}, last output {data[-200:]!r}")
 
         try:
-            drain(5, path.name.encode())
+            drain(5, ready or path.name.encode())
             for payload, timeout, marker in steps:
                 if process.poll() is not None:
                     break

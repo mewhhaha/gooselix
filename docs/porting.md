@@ -263,6 +263,13 @@ overrides and workspace files. The warning badge follows the active
 document. Each project can prompt once per session, including when a
 document from that project opens in the background.
 
+Six startup sessions check a missing, empty or populated global config.
+Helix reads the global file before merging project keymaps and settings.
+Without it the editor starts with defaults, while a previously trusted
+project can still supply languages. Accepting trust saves the grant.
+If the global file is absent the refresh reports the missing file and
+the project’s languages take effect at the next startup.
+
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.
 The runner clears desktop environment variables and uses an empty search

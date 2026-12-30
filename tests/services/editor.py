@@ -1931,7 +1931,7 @@ enable = {str(enabled).lower()}
         self.send(b" k")
         self.expect(b"HOVER_PROJECT")
         self.send(b"\x1b[27u:workspace-untrust\r")
-        self.expect(b"Workspace trust revoked")
+        self.expect(b"Config refreshed")
         self.send(b"Ahidden\x1b[27u:w\r")
         self.expect(b"written")
         self.send(b"\x17w k")

@@ -610,6 +610,7 @@ exit 9
         self.finish()
 
     def test_workspace_trust(self):
+        self.file("config/helix/config.toml")
         path = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         self.start()
         self.send(b"\r:get line-number\r")
