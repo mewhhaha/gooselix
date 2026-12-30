@@ -1,0 +1,264 @@
+// Incremental decoding for large JSON-RPC messages. Keep the original frame
+// at the front of the transport until dispatch. Synchronous editor operations
+// can then rewind this work and see exactly the same stream, including any
+// messages beyond the current one. Small packets on other clients are free
+// to run between turns of the large decoder.
+namespace incoming;
+
+import std;
+import json;
+import os;
+import platform.linux;
+
+let THRESHOLD = 65536;
+let QUANTUM = 32768;
+
+enum Result { Pending, Ready, Invalid, Overflow }
+enum Phase { Value, First, Key, Colon, Between, KeyText, StringText }
+
+struct Reader {
+    ticket: i64 = 0,
+    length: i64 = 0, loaded: i64 = 0, pos: i64 = 0,
+    phase: Phase = Phase.Value, status: Result = Result.Pending,
+    key: i64 = 0, key_end: i64 = 0,
+    begin: i64 = 0, write_at: i64 = 0,
+    limit: i64 = 0,
+    report: i64 = -1, report_start: i64 = 0, report_end: i64 = 0,
+}
+
+struct Container {
+    object: bool, at: i64, last: i64 = -1, count: i64 = 0,
+}
+
+var serial = 0;
+var reader = Reader {};
+// Own all string slices of the active tree, including unescaped strings.
+// Reuse this high-water allocation and decode escapes into the same bytes.
+var buffer: u8[>..] = [];
+var scratch: u8[>..] = [];
+var frames: Container[>..] = [];
+var nodes: json::Node[>..] = [];
+
+fn claim(length: i64) -> i64 {
+    if reader.ticket != 0 { return 0; }
+    serial++;
+    nodes.clear();
+    frames.clear();
+    reader = Reader { ticket: serial, length: length, limit: unix::document_limit() / 64, .. };
+    serial
+}
+
+fn release(ticket: i64) {
+    if reader.ticket == ticket { reader.ticket = 0; }
+}
+
+fn node(at: i64) -> json::Node? {
+    if at < 0 || at >= nodes.len { return null; }
+    nodes[at]
+}
+
+// A consumer can resume by index without retaining a reference across
+// polls. The reader arena is reused only after every consumer has finished.
+fn index(item: json::Node?) -> i64 {
+    guard item else { return -1; }
+    nodes.index_of(item)
+}
+
+fn member(parent: i64, name: const u8[:]) -> i64 {
+    index(json::member(node(parent), name))
+}
+
+fn following(at: i64) -> i64 { index(nodes[at].next) }
+
+fn append_value(value: json::Value) {
+    let index = nodes.len;
+    if index >= reader.limit { reader.status = Result.Overflow; return; }
+    let key = buffer[reader.key..reader.key_end];
+    let child .= nodes.push(json::Node { next: null, first: null, key: key, val: value });
+    if frames.len > 0 {
+        let parent .= frames[frames.len - 1];
+        if parent.last < 0 { nodes[parent.at].first .= child; }
+        else { nodes[parent.last].next .= child; }
+        parent.count++;
+        parent.last = index;
+    }
+    reader.key = 0;
+    reader.key_end = 0;
+    reader.phase = Phase.Between;
+}
+
+fn close_container() {
+    let parent = frames[frames.len - 1];
+    if parent.at == reader.report { reader.report_end = reader.pos + 1; }
+    nodes[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
+                           else { json::Value.Arr { count: parent.count } };
+    frames.pop_n(1);
+    reader.phase = Phase.Between;
+    reader.pos++;
+}
+
+fn open_string(key: bool) {
+    reader.phase = if key { Phase.KeyText } else { Phase.StringText };
+    reader.pos++;
+    reader.begin = reader.pos;
+    reader.write_at = reader.pos;
+}
+
+// scan_string handles almost every value in one pass. For a very long
+// string we split only between complete escapes, keeping a UTF-16 pair
+// together even when the high surrogate ends on a chunk boundary.
+fn string_part() -> bool {
+    let at = reader.pos;
+    let bound = min(at + QUANTUM, reader.length);
+    let end, escapes = json::scan_string(buffer[..bound], at);
+    var escaped = escapes;
+    var next = end;
+    if end < 0 {
+        if bound == reader.length { return false; }
+        next = at;
+        while next < bound {
+            let c = buffer[next];
+            if c < 32 || c == '"' { return false; }
+            if c != '\\' { next++; continue; }
+            escaped = true;
+            if next + 1 >= reader.length { return false; }
+            if buffer[next + 1] != 'u' { next += 2; continue; }
+            if next + 6 > reader.length { return false; }
+            let a = ascii::hex_value(buffer[next + 2]);
+            let b = ascii::hex_value(buffer[next + 3]);
+            next += 6;
+            if a == 13 && b >= 8 && b < 12 && next + 6 <= reader.length &&
+               buffer[next] == '\\' && buffer[next + 1] == 'u' &&
+               ascii::hex_value(buffer[next + 2]) == 13 && ascii::hex_value(buffer[next + 3]) >= 12 {
+                next += 6;
+            }
+        }
+    }
+    if escaped {
+        scratch.clear();
+        let s, ok = json::decode_string(buffer, at, next, scratch);
+        if !ok { return false; }
+        buffer[reader.write_at..reader.write_at + s.len].copy_from(s);
+        reader.write_at += s.len;
+    } else {
+        let b = reader.write_at + next - at;
+        if reader.write_at != at { buffer[reader.write_at..b].move_from(buffer[at..next]); }
+        reader.write_at = b;
+    }
+    reader.pos = next;
+    if end < 0 { return true; }
+    reader.pos++;
+    if reader.phase == Phase.KeyText {
+        reader.key = reader.begin;
+        reader.key_end = reader.write_at;
+        reader.phase = Phase.Colon;
+    } else {
+        append_value(json::Value.Str { s: buffer[reader.begin..reader.write_at] });
+    }
+    true
+}
+
+fn literal(word: const u8[:], value: json::Value) -> bool {
+    let end = reader.pos + word.len;
+    if end > reader.length || buffer[reader.pos..end] != word { return false; }
+    reader.pos = end;
+    append_value(value);
+    true
+}
+
+fn value_token(c: u8) -> bool {
+    if c == '"' { open_string(false); return string_part(); }
+    if c == '{' || c == '[' {
+        let index = nodes.len;
+        append_value(json::Value.Null);
+        if reader.status == Result.Overflow { return true; }
+        // Keep the original JSON of a top-level diagnostics array. It
+        // already lives in the wire buffer, so publication can copy it
+        // directly without re-encoding every value on the UI thread.
+        if c == '[' && frames.len == 2 && reader.report < 0 {
+            let outer = nodes[frames[1].at].key;
+            let name = nodes[index].key;
+            if (outer == "params" && name == "diagnostics") || (outer == "result" && name == "items") {
+                reader.report = index;
+                reader.report_start = reader.pos;
+            }
+        }
+        frames.push(Container { object: c == '{', at: index, .. });
+        reader.phase = Phase.First;
+        reader.pos++;
+        return true;
+    }
+    if c == 't' { return literal("true", json::Value.Bool { v: true }); }
+    if c == 'f' { return literal("false", json::Value.Bool { v: false }); }
+    if c == 'n' { return literal("null", json::Value.Null); }
+    let n = json::scan_number(buffer[..reader.length], reader.pos);
+    if n.end <= reader.pos { return false; }
+    reader.pos = n.end;
+    if n.is_int { append_value(json::Value.Int { v: n.int }); }
+    else { append_value(json::Value.Num { v: n.value }); }
+    true
+}
+
+fn token() -> bool {
+    if reader.phase == Phase.KeyText || reader.phase == Phase.StringText { return string_part(); }
+    let at = reader.pos;
+    if json::is_space(buffer[at]) {
+        reader.pos = json::skip_space(buffer[..min(at + QUANTUM, reader.length)], at);
+        return true;
+    }
+    let c = buffer[at];
+    if reader.phase == Phase.First || reader.phase == Phase.Between {
+        if frames.len == 0 { return false; }
+        let object = frames[frames.len - 1].object;
+        if c == (if object { '}' } else { ']' }) {
+            close_container();
+            return true;
+        }
+        let after = reader.phase == Phase.Between;
+        reader.phase = if object { Phase.Key } else { Phase.Value };
+        if after {
+            if c != ',' { return false; }
+            reader.pos++;
+            return true;
+        }
+    }
+    if reader.phase == Phase.Key {
+        if c != '"' { return false; }
+        open_string(true);
+        return string_part();
+    }
+    if reader.phase == Phase.Colon {
+        if c != ':' { return false; }
+        reader.pos++;
+        reader.phase = Phase.Value;
+        return true;
+    }
+    value_token(c)
+}
+
+fn step(bytes: const u8[:], deadline_ns: i64) -> Result {
+    if bytes.len != reader.length || reader.ticket == 0 { return Result.Invalid; }
+    while reader.status == Result.Pending {
+        let at = reader.loaded;
+        if at < reader.length {
+            let end = min(reader.length, at + QUANTUM);
+            let overwrite = min(end, buffer.len);
+            if overwrite > at { buffer[at..overwrite].copy_from(bytes[at..overwrite]); }
+            if overwrite < end { buffer.append(bytes[overwrite..end]); }
+            reader.loaded = end;
+        } else {
+            let limit = reader.pos + QUANTUM;
+            for _ in 256 {
+                if reader.pos >= reader.length {
+                    reader.status = if reader.phase == Phase.Between && frames.len == 0 { Result.Ready }
+                                    else { Result.Invalid };
+                    break;
+                }
+                if !token() { reader.status = Result.Invalid; break; }
+                if reader.pos >= limit || reader.status != Result.Pending { break; }
+            }
+        }
+        if clock_ns() >= deadline_ns { break; }
+    }
+    reader.status
+}

@@ -7,11 +7,13 @@ import tui.buffer;
 // vertical motion. Otherwise only the visible rows (including crossing
 // spans) and the destination of cursor-follow need complete labels.
 fn large_diagnostics() -> bool {
+    let diagnostics .= diagnostic_records();
     diagnostics.entries.len > 512 || diagnostics.data.len > 65536
 }
 
 fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, height: i64 = 24,
                         cursor_line: i64 = -1) {
+    let diagnostics .= diagnostic_records();
     var counts: i64[4] = [0; 4];
     let clipped = cursor_line >= 0;
     for entry in diagnostics.entries {

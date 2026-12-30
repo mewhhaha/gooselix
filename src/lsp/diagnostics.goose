@@ -2,11 +2,13 @@
 namespace svc;
 
 import lsp.edits;
+import lsp.bulk_diagnostics;
 import core.transaction;
 import lsp.inlay_hints;
 
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
                        items: json::Node?) {
+    let diagnostics .= diagnostic_records();
     if !rpc::array(items) { return; }
     var file: u8[>..] = [];
     if !lsp::decode_uri(uri, file) { return; }
@@ -20,9 +22,10 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
         if index >= 0 && !active && version != documents[index].version { return; }
     }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
+    if publish_prepared(c, file, identifier, items, persistent) { return; }
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     var unchanged: u8[>..] = [];
-    update_report(file, c.client.id, identifier, c.client.encoding, items, persistent, unchanged);
+    if !update_report(file, c.client.id, identifier, c.client.encoding, items, persistent, unchanged) { return; }
     if active {
         lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics, maximum, unchanged);
     } else if index >= 0 {
@@ -40,6 +43,7 @@ fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {
 }
 
 fn diagnostic_context(file: const u8[:], doc: lsp::Document, start: i64, end: i64, out: u8[>..]&) {
+    let diagnostics .= diagnostic_records();
     var first = true;
     for d in diagnostics.entries {
         // Include overlapping diagnostics from all providers. Offsets
@@ -148,6 +152,7 @@ fn diagnostic_picker(workspace: bool) {
 }
 
 fn yank_diagnostic(reg: const u8[:], start: i64, end: i64) {
+    let diagnostics .= diagnostic_records();
     if reg.len > 0 && hx::next_char(reg, 0) != reg.len { status("Invalid register"); return; }
     let primary = hx::range(start, end);
     var count = 0;
@@ -166,6 +171,7 @@ fn yank_diagnostic(reg: const u8[:], start: i64, end: i64) {
 }
 
 fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
+    let diagnostics .= diagnostic_records();
     if name == "diagnostics_picker" || name == "workspace_diagnostics_picker" {
         diagnostic_picker(name == "workspace_diagnostics_picker");
         return true;
@@ -199,6 +205,7 @@ fn map_diagnostics(text: const u8[:]) {
 
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],
                             edits: const diff::Change[:] = []) {
+    let diagnostics .= diagnostic_records();
     let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 { document_index(file) } else { -1 };
     let linked = index >= 0 && ordered_links(index).len > 0;
     let colored = has_colors(index);

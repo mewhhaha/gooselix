@@ -1,0 +1,170 @@
+"""Interactive LSP bursts, stale reports and shutdown with incomplete input."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+import unittest
+
+from peer import read, write
+
+
+COUNT = 8000
+
+
+def diagnostics(mode, uri, version):
+    def item(i):
+        line, col = (35, 4 * i) if mode == "long" else (i + 1, 0)
+        return dict(range=dict(start=dict(line=line, character=col), end=dict(line=line, character=col + 3)),
+                    severity=1, source="fixture", message=f"problem {i} 🚀")
+
+    params = dict(uri=uri, version=version, diagnostics=[item(i) for i in range(COUNT)])
+    return dict(jsonrpc="2.0", method="textDocument/publishDiagnostics", params=params)
+
+
+def server(mode, log):
+    def send(**fields):
+        write(dict(jsonrpc="2.0", **fields))
+
+    def barrier(name):
+        send(method="workspace/configuration", params=dict(items=[]), id=name)
+
+    remaining = b""
+    uri = None
+    version = 0
+    while message := read():
+        method = message.get("method")
+        print(method or message["id"], file=log, flush=True)
+        if method == "initialize":
+            caps = dict(textDocumentSync=dict(change=1, openClose=True))
+            send(id=message["id"], result=dict(capabilities=caps))
+        elif method == "textDocument/didOpen":
+            doc = message["params"]["textDocument"]
+            uri, version = doc["uri"], doc["version"]
+            raw = json.dumps(diagnostics(mode, uri, version), separators=(",", ":")).encode()
+            send(method="window/showMessage", params=dict(type=3, message="BURSTSTART"))
+            # Split the frame inside the JSON payload. For edit and close,
+            # the editor must send the next notification without a reply.
+            sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(raw) + raw[:4096])
+            sys.stdout.buffer.flush()
+            if mode == "long":
+                sys.stdout.buffer.write(raw[4096:])
+                sys.stdout.buffer.flush()
+                Path("last-byte").touch()
+                barrier("long")
+            else:
+                remaining = raw[4096:]
+        elif method == "textDocument/didChange" and remaining:
+            assert mode == "edit"
+            version = message["params"]["textDocument"]["version"]
+            text = message["params"]["contentChanges"][0]["text"]
+            assert text.startswith("NEW head\n"), text[:60]
+            sys.stdout.buffer.write(remaining)
+            sys.stdout.buffer.flush()
+            remaining = b""
+            barrier("old")
+        elif method is None:
+            assert message["result"] == [], message
+            if message["id"] == "old":
+                write(diagnostics(mode, uri, version))
+                barrier("new")
+            else:
+                Path("accepted").touch()
+                send(method="window/showMessage", params=dict(type=3, message="BURSTEND"))
+        elif method == "shutdown" and not remaining:
+            send(id=message["id"], result=None)
+        elif method == "exit":
+            Path("closed").touch()
+            return
+        elif "id" in message and not remaining:
+            send(id=message["id"], result=None)
+
+
+if __name__ == "__main__" and "--peer" in sys.argv:
+    with Path("burst.log").open("a") as out:
+        try:
+            server(sys.argv[-1], out)
+        except Exception:
+            traceback.print_exc(file=out)
+            raise
+    sys.exit()
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import terminal
+
+
+class Bursts(terminal.Terminal):
+    def begin(self, mode):
+        self.original = "head\n" + ("\n" * 34 + "bad " * COUNT + "\n" if mode == "long" else "bad\n" * COUNT)
+        self.path = self.file("main.rs", self.original.encode())
+        self.file("config/helix/config.toml", b"""[editor]
+auto-completion = false
+[editor.statusline]
+left = ["workspace-diagnostics"]
+right = ["diagnostics"]
+workspace-diagnostics = ["error"]
+""")
+        self.file("config/helix/languages.toml", f"""
+[[language]]
+name = "rust"
+language-servers = ["burst"]
+
+[language-server.burst]
+command = {json.dumps(sys.executable)}
+args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
+""".encode())
+        self.start(self.path.name)
+        self.expect(b"BURSTSTART")
+
+    def end(self, keys, *messages):
+        self.send(keys)
+        self.finish()
+        log = (self.root / "burst.log").read_text()
+        self.assertTrue((self.root / "closed").exists(), log)
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(log.splitlines()[-2:], ["shutdown", "exit"])
+        for message in messages:
+            self.assertIn(message, log)
+
+    def test_edit_before_publication(self):
+        self.begin("edit")
+        self.send(b"iNEW \x1b[27u")
+        self.expect(b"BURSTEND", 15)
+        self.assertIn("W ● 8000", "".join("".join(row) for row in self.frames.rows.values()))
+        self.end(b"]dcfixed\x1b[27u:wq\r", "old", "new")
+        self.assertEqual(self.path.read_text(), "NEW head\nfixed\n" + "bad\n" * (COUNT - 1))
+
+    def test_close_incomplete(self):
+        self.begin("close")
+        self.end(b":q\r", "textDocument/didClose")
+        self.assertEqual(self.path.read_text(), self.original)
+
+    def test_long_line(self):
+        self.begin("long")
+        start = time.monotonic()
+        delays = []
+        # Every command draws a distinct status during the burst. The
+        # configuration response marks completion of the preceding report.
+        while not (self.root / "accepted").exists():
+            before = time.monotonic()
+            self.assertLess(before - start, 15)
+            label = f"Tick{len(delays)}!".encode()
+            self.send(b":echo " + label + b"\r")
+            self.expect(label)
+            delays.append(time.monotonic() - before)
+        self.assertTrue((self.root / "last-byte").exists())
+        if os.environ.get("GOOSELIX_BURST_REPORT"):
+            print(f"{COUNT} diagnostics, {len(delays)} commands, "
+                  f"total {1000 * (time.monotonic() - start):.1f} ms, "
+                  f"slowest command {1000 * max(delays, default=0):.1f} ms")
+        self.end(b":q\r", "long")
+
+
+def load_tests(loader, suite, pattern):
+    return unittest.TestSuite(Bursts(name) for name in Bursts.__dict__ if name.startswith("test_"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ namespace svc;
 import lsp.documents;
 import lsp_types.document_diagnostic;
 import slice_pool;
+import stdx.pool;
 
 struct Report {
     server: i64, encoding: lsp::OffsetEncoding,
@@ -14,7 +15,20 @@ struct Report {
 
 var report_bytes = slice_pool<u8> {};
 var reports: Report[>..] = [];
-var diagnostics = diagnostic::Diagnostics {};
+var primary_records = diagnostic::Diagnostics {};
+var pending_records = diagnostic::Diagnostics {};
+var using_primary = true;
+
+fn diagnostic_records() -> diagnostic::Diagnostics& {
+    if using_primary { return primary_records; }
+    pending_records
+}
+
+fn pending_diagnostics() -> diagnostic::Diagnostics& {
+    if using_primary { return pending_records; }
+    primary_records
+}
+
 var report_totals: i64[4] = [0; 4];
 var report_revision: i64 = 0;
 
@@ -51,6 +65,7 @@ fn remove_file_reports(file: const u8[:]) {
 }
 
 fn remove_document_diagnostics(file: const u8[:]) {
+    let diagnostics .= diagnostic_records();
     var count = 0;
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) == file { continue; }
@@ -107,59 +122,86 @@ fn same_source(previous: json::Node?, current: json::Node?, source: const u8[:])
     true
 }
 
-fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
-                 items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&) {
-    var bytes: u8[>..] = [];
-    bytes.append(file);
-    bytes.append(identifier);
-    let at = bytes.len;
-    if rpc::first(items) != null { rpc::value(bytes, items); }
+fn report_level(item: json::Node?) -> i64 {
+    let level = rpc::integer(item, "severity");
+    if level >= 1 && level <= 3 { level - 1 } else { 3 }
+}
+
+// Publication is separate from preparing a response. Counts, picker data
+// and mapped ranges become visible on the same editor turn. Keep a complete
+// earlier report if the new one cannot fit the shared storage arena.
+fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
+                  items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&,
+                  body: const u8[:], counts: i64[4]) -> bool {
+    let prefix = file.len + identifier.len;
+    let size = prefix + body.len;
     var index = -1;
+    var offset = 0;
+    var old = 0;
     for d, i in reports {
         if d.server != server || report_file(d) != file || report_identifier(d) != identifier { continue; }
-        if report_body(d) == bytes[at..] && d.encoding == encoding {
+        if report_body(d) == body && d.encoding == encoding {
             unchanged.append(persistent);
-            return;
+            return true;
         }
-        if persistent.len != 0 && bytes.len != at && d.encoding == encoding {
+        if persistent.len != 0 && body.len > 0 && d.encoding == encoding {
             var nodes: json::Node[>..] = [];
             var decoded: u8[>..] = [];
-            let old, err = json::parse(report_body(d), nodes, decoded);
+            let previous, err = json::parse(report_body(d), nodes, decoded);
             if err.len == 0 {
                 for name in split(persistent, 0) {
-                    if name.len == 0 || !same_source(old, items, name) { continue; }
+                    if name.len == 0 || !same_source(previous, items, name) { continue; }
                     if unchanged.len != 0 { unchanged.push(0); }
                     unchanged.append(name);
                 }
             }
         }
-        release_report(d);
         index = i;
+        offset = d.file;
+        old = d.end - offset;
         break;
     }
-    if at == bytes.len {
+    if body.len == 0 {
         if index >= 0 {
+            release_report(reports[index]);
             reports[index] = reports[reports.len - 1];
             reports.pop_n(1);
         }
-        return;
+        return true;
     }
-    let saved = alloc_copy(report_bytes, bytes[..]);
-    let offset = report_bytes.items.range_index(saved);
-    var counts: i64[4] = [0; 4];
-    var node .= rpc::first(items);
-    while node {
-        let severity = rpc::integer(node, "severity");
-        counts[if severity >= 1 && severity <= 3 { severity - 1 } else { 3 }]++;
-        node .= node.next;
+    if index < 0 && reports.len >= unix::document_limit() / 96 { return false; }
+    offset = pooled::replace_bytes(report_bytes, offset, old, [file, identifier, body], unix::document_limit());
+    if offset < 0 { return false; }
+    if index >= 0 {
+        for count, i in reports[index].counts { report_totals[i] -= count; }
     }
     for count, i in counts { report_totals[i] += count; }
     report_revision++;
-    let d = Report { server, encoding, offset, offset + file.len, offset + at, offset + bytes.len, counts };
+    let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size, counts };
     if index < 0 { reports.push(d); } else { reports[index] = d; }
+    true
+}
+
+fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
+                 items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&) -> bool {
+    var bytes: u8[>..] = [];
+    var node .= rpc::first(items);
+    if node { rpc::value(bytes, items); }
+    var counts: i64[4] = [0; 4];
+    var compare = false;
+    while node {
+        counts[report_level(node)]++;
+        if !compare && persistent.len > 0 && diagnostic::includes(persistent, rpc::string(node, "source")) {
+            compare = true;
+        }
+        node .= node.next;
+    }
+    install_report(file, server, identifier, encoding, items, if compare { persistent } else { "" },
+                   unchanged, bytes, counts)
 }
 
 fn restore_diagnostics(index: i64, text: const u8[:]) {
+    let diagnostics .= diagnostic_records();
     if reports.len == 0 || !documents[index].servers { return; }
     let document = documents[index];
     let path = stored(document.file);

@@ -76,6 +76,8 @@ Each open buffer keeps its server association and revision across focus changes.
 
 The [language server registry](../src/lsp/connections.goose) and [debugger registry](../src/dap/client.goose) grow on demand and reuse disconnected slots. Opening another language leaves existing sessions running. Each transport has separate queues. [Storage pools](../src/lsp/storage.goose) keep protocol buffers, client settings and debugger data in sparse Wasm stacks shared across sessions.
 
+During interactive editing, the [incoming decoder](../src/lsp/incoming.goose) processes LSP packets of 64 KiB or more over multiple terminal polls. Each turn targets 2.5 ms of parsing and diagnostic preparation. The editor keeps the original packet at the head of its connection until dispatch. Synchronous commands can reuse that packet, and small responses from other servers can still run. A disconnect releases the decoder. A large individual value, final sort, provider merge or application of edits can still take longer than one turn.
+
 On shutdown the editor queues `shutdown` and `exit` in order for every language server without waiting for individual replies. A shared one-second deadline caps blocked writes. Debuggers receive `disconnect`. The process manager reaps children in batches so an unresponsive process does not delay delivery to the others.
 
 When a server requests full-document synchronization, Gooselix retains one pending snapshot per URI between ordinary messages. Switching focus can update a different document in the same batch. Requests, opens, saves and closes preserve their order. The transport escapes snapshot text in 32 KiB chunks as the connection drains. `didOpen`, `didSave` and whole-range incremental replacements use the same streaming path for large documents. Pending copies of identical text at least 64 KiB long share one immutable snapshot across providers. Canceling a queued request releases its payload immediately. A partly sent request finishes its frame before the cancellation goes out.
@@ -91,6 +93,8 @@ A server's [work progress](../src/lsp/progress.goose) drives the statusline spin
 The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per server and open document. It requests diagnostics on open, debounces edits for 250 milliseconds and refreshes all associated files after one second when the server declares inter-file dependencies. A server can request an immediate workspace refresh. Responses to canceled or superseded requests are ignored.
 
 The [diagnostic store](../src/lsp/reports.goose) keeps the original server reports available for both pickers, even for files that are closed. For open files it maps positions through edits and applies the language’s `diagnostic-severity` threshold to the document, including gutter marks and motions. A repeated report from a source in `persistent-diagnostic-sources` keeps those mapped positions until that source’s diagnostics change. The defaults include `rustc` and `clippy` for Rust and `haxe` for Haxe.
+
+[Large push and pull reports](../src/lsp/bulk_diagnostics.goose) become visible only after all entries have been mapped. An edit during preparation invalidates versioned reports and restarts unversioned ones on the new text. Long UTF-16 and UTF-32 lines use sparse checkpoints to avoid rescanning from the first character for each position. The renderer keeps totals for the whole document and prepares messages near the viewport and cursor. When inline diagnostics on other lines can affect scrolling, it keeps all messages.
 
 Each visible split requests [inlay hints](../src/lsp/inlay_hints.goose) from the first supporting server. The request covers the visible rows and an extra screen above and below. A cached reply can cover a small scroll, and returning to it cancels any pending request for a different area. The editor maps hint positions through edits until the new revision arrives.
 
@@ -198,6 +202,7 @@ python3 -B tests/services/hunks.py
 python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
 python3 -B tests/services/transactions.py
+python3 -B tests/services/bursts.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
@@ -209,6 +214,8 @@ GOOSELIX_TEST_SERVICES=build/small/test_services python3 -B tests/services/trans
 ```
 
 The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, concurrent formatting and save requests, deferred save notifications, workspace folder registration and trust revocation with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The [transport tests](../tests/services/transport.py) check per-document ordering across 1,000 revisions, control and Unicode escapes at chunk boundaries, and cancellations before and during a large write. The [background debugger tests](../tests/services/background.py) cover pending TCP connects, startup cancellation before and after the initialize reply, breakpoint changes during configuration, delayed replies after a step, and an interrupted replacement of a stopped debugger. The [session stress test](../tests/services/sessions.py) holds 15 language servers and seven debug adapters open at once. It checks per-root isolation, seven providers on one document, process reuse, hung peers, child reaping and reclamation of all protocol storage after shutdown.
+
+Set `GOOSELIX_BURST_REPORT=1` when running `tests/services/bursts.py` to measure the slowest interactive command while receiving 8,000 diagnostics on a single line. The same fixture covers edits during a partial report, ordered replies and shutdown with incomplete input.
 
 The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views, asynchronous publication and reset across 24,000 changes, and worktree renames. The [transaction tests](../tests/services/transactions.py) replay incremental server updates in UTF-8, UTF-16 and UTF-32 across multi-cursor edits, history travel and split views where `:reload-all` shrinks a document with saved jump positions. The workspace tag tests cover matches beyond 1 MiB, file exclusions, disk changes between queries, parser cancellation and child cleanup. Installing the Rust grammar with `make test-grammars` enables the native grammar cases alongside the structural fallback. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 

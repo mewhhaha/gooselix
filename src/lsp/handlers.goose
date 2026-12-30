@@ -188,6 +188,10 @@ fn dispatch(c: Connection, bytes: const u8[:]) {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, _ = json::parse(bytes, parsed, decoded);
+    dispatch_parsed(c, root);
+}
+
+fn dispatch_parsed(c: Connection, root: json::Node?) {
     guard root else {
         let _ = rpc::reply(c.wire, null, "Parse error", rpc::PARSE_ERROR);
         return;
@@ -208,13 +212,56 @@ fn dispatch(c: Connection, bytes: const u8[:]) {
     }
 }
 
+// Yield to the terminal frequently, but do not add one interactive poll
+// interval to every CPU slice of an already buffered response. A peer that
+// stalls mid-frame falls back to the normal wait after the initial burst.
+fn incoming_timeout(timeout: i64) -> i64 {
+    if timeout <= 0 || busy() { return timeout; }
+    if incoming::reader.ticket != 0 { return 0; }
+    let now = rpc::now();
+    for c in connections {
+        if c.wire.input.len > c.wire.consumed && c.wire.last_read >= 0 &&
+           now - c.wire.last_read < 80 { return min(timeout, 1); }
+    }
+    timeout
+}
+
+fn next_frame(c: Connection, deadline_ns: i64) -> bool {
+    let at, len = rpc::frame_range(c.wire);
+    if at < 0 { return false; }
+    let payload = rpc::input(c.wire)[at..at + len];
+    if len < incoming::THRESHOLD {
+        if !rpc::fits_nodes(payload, unix::document_limit() / 64) { c.wire.failed = true; return false; }
+        var body: u8[>..] = [];
+        body.append(payload);
+        c.wire.consumed = at + len;
+        dispatch(c, body);
+        return true;
+    }
+    if c.wire.decode_ticket == 0 {
+        c.wire.decode_ticket = incoming::claim(len);
+        if c.wire.decode_ticket == 0 { return false; }
+    }
+    let state = incoming::step(payload, deadline_ns);
+    if state == incoming::Result.Pending { return false; }
+    if state == incoming::Result.Ready && !prepare_diagnostics(c, deadline_ns) { return false; }
+    c.wire.consumed = at + len;
+    if state == incoming::Result.Ready { dispatch_parsed(c, incoming::node(0)); }
+    else if state == incoming::Result.Overflow { c.wire.failed = true; }
+    else { let _ = rpc::reply(c.wire, null, "Parse error", rpc::PARSE_ERROR); }
+    rpc::rewind_decode(c.wire);
+    // A second large packet from this peer should not starve another
+    // connection already waiting to claim the scratch arena.
+    false
+}
+
 fn poll_connection(c: Connection) {
     if c.wire.handle <= 0 { return; }
     let now = rpc::now();
     if event::due(c.client.changed, now) { send_changes(c); }
     issue_pulls(c.client, c.wire, now);
     issue_details(c.client, c.wire, now);
-    let expired = rpc::expire(c.wire, now, true);
+    let expired = if c.wire.decode_ticket == 0 { rpc::expire(c.wire, now, true) } else { rpc::Request {} };
     if expired.id > 0 && !hint_request(expired) {
         if expired.save { cancel_save(); }
         if expired.method == req::Initialize { c.wire.failed = true; }
@@ -232,12 +279,11 @@ fn poll_connection(c: Connection) {
         status(message, event::Severity.Warning);
     }
     let _ = rpc::flush(c.wire);
-    var bytes: u8[>..] = [];
+    let deadline_ns = clock_ns() + 2500000;
     for _ in 32 {
-        if busy() || !rpc::receive(c.wire, bytes) { break; }
-        dispatch(c, bytes);
+        if busy() || !next_frame(c, deadline_ns) || clock_ns() >= deadline_ns { break; }
     }
-    if c.wire.failed || c.wire.eof {
+    if c.wire.failed || (c.wire.eof && c.wire.consumed == c.wire.input.len) {
         var message: u8[>..] = [];
         format(message, svc_pool::bytes(c.client.name), ": language server exited");
         status(message, event::Severity.Warning);

@@ -10,6 +10,7 @@ import platform.process;
 import platform.linux;
 import stdx.pool;
 import lsp.protocol;
+import lsp.incoming;
 import lsp.jsonrpc;
 import lsp_types.notification;
 
@@ -58,6 +59,8 @@ struct Transport {
     eof: bool = false,
     input: svc_pool::Span = svc_pool::Span {},
     consumed: i64 = 0,
+    decode_ticket: i64 = 0,
+    last_read: i64 = -1,
     output_size: i64 = 0,
     packets: svc_pool::Span = svc_pool::Span {},
     pending: svc_pool::Span = svc_pool::Span {},
@@ -121,7 +124,15 @@ fn discard_packet(t: Transport&, p: Packet&) {
     discard_snapshot(t, p);
 }
 
+fn rewind_decode(t: Transport&) {
+    if t.decode_ticket == 0 { return; }
+    incoming::release(t.decode_ticket);
+    t.decode_ticket = 0;
+}
+
 fn disconnect(t: Transport&) {
+    rewind_decode(t);
+    t.last_read = -1;
     if t.handle > 0 { proc::close(t.handle); }
     t.handle = 0;
     svc_pool::release(request_pool, t.pending);
@@ -433,6 +444,7 @@ fn flush(t: Transport&) -> bool {
 // responses. Return those frames to the front of the normal receive queue.
 fn restore_input(t: Transport&, deferred: u8[>..]&) {
     if deferred.len == 0 { return; }
+    rewind_decode(t);
     if !svc_pool::reserve(input_pool, t.input, deferred.len + t.input.len - t.consumed, unix::document_limit()) {
         t.failed = true;
         return;
@@ -443,9 +455,11 @@ fn restore_input(t: Transport&, deferred: u8[>..]&) {
     deferred.clear();
 }
 
-fn receive(t: Transport&, body: u8[>..]&) -> bool {
-    body.clear();
-    if t.handle <= 0 || t.failed { return false; }
+// Expose the next packet without consuming it. Ownership of the raw bytes
+// stays with this transport, including when input_pool is compacted while
+// a different server is being read.
+fn frame_range(t: Transport&) -> i64, i64 {
+    if t.handle <= 0 || t.failed { return -1, 0; }
     // Match flush's 256 KiB budget. One read per editor tick otherwise
     // makes large workspace edits slower than a server's request timeout.
     for cycle in 9 {
@@ -453,16 +467,9 @@ fn receive(t: Transport&, body: u8[>..]&) -> bool {
         // read, which may contain the beginning of the next message.
         let limit = unix::document_limit();
         let p, len = read_frame(rpc::input(t)[t.consumed..], t.eof, limit - MAX_HEADER_BYTES - 32768);
-        if p < 0 { t.failed = true; return false; }
-        if p > 0 {
-            let at = t.consumed + p;
-            let payload = rpc::input(t)[at..at + len];
-            if !fits_nodes(payload, limit / 64) { t.failed = true; return false; }
-            body.append(payload);
-            t.consumed = at + len;
-            return true;
-        }
-        if t.eof || cycle == 8 { return false; }
+        if p < 0 { t.failed = true; return -1, 0; }
+        if p > 0 { return t.consumed + p, len; }
+        if t.eof || cycle == 8 { return -1, 0; }
         if t.consumed > 0 {
             let n = t.input.len - t.consumed;
             rpc::input(t)[..n].move_from(rpc::input(t)[t.consumed..]);
@@ -484,12 +491,27 @@ fn receive(t: Transport&, body: u8[>..]&) -> bool {
         if count > 0 {
             if !svc_pool::reserve(input_pool, t.input, t.input.len + count, unix::document_limit()) {
                 t.failed = true;
-                return false;
+                return -1, 0;
             }
             svc_pool::append(input_pool, t.input, bytes);
+            if cycle == 0 { t.last_read = now(); }
         }
-        if count == 0 { return false; }
+        if count == 0 { return -1, 0; }
         if count < 0 { t.eof = true; }
     }
-    false
+    return -1, 0;
+}
+
+// A blocking request may temporarily take over a channel between polls.
+// The partially parsed packet is still first in input and can be replayed.
+fn receive(t: Transport&, body: u8[>..]&) -> bool {
+    body.clear();
+    rewind_decode(t);
+    let at, len = frame_range(t);
+    if at < 0 { return false; }
+    let payload = rpc::input(t)[at..at + len];
+    if !fits_nodes(payload, unix::document_limit() / 64) { t.failed = true; return false; }
+    body.append(payload);
+    t.consumed = at + len;
+    true
 }

@@ -68,6 +68,7 @@ fn language_server(language: const u8[:], program: const u8[:], arguments: const
 }
 
 fn diagnostic_at(cursor: i64) -> const u8[:] {
+    let diagnostics .= diagnostic_records();
     let i = diagnostic::at(diagnostics, buffer.path, cursor);
     if i < 0 { return ""; }
     diagnostic::field(diagnostics, diagnostics.entries[i].message)
@@ -154,6 +155,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
 }
 
 fn clear_server_state(provider: i64) {
+    let diagnostics .= diagnostic_records();
     remove_reports(provider);
     var count = 0;
     for entry in diagnostics.entries {
@@ -201,6 +203,7 @@ fn close_connections(clients: Connection[:], only: const u8[:] = "") {
 fn close_connection(c: Connection) { close_connections([c]); }
 
 fn stop_servers() {
+    let diagnostics .= diagnostic_records();
     close_connections(connections);
     for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);

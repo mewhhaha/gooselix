@@ -682,6 +682,233 @@ fn test_edits() {
     check_edits("x", [edit(0, 0, 0, 0, "a"), edit(0, 0, 0, 0, "b")], "abx");
 }
 
+fn test_pool_replacement() {
+    var pool = slice_pool<u8> {};
+    let a = pooled::replace_bytes(pool, 0, 0, ["ab", "cdef"], 16);
+    let b = pooled::replace_bytes(pool, 0, 0, ["g", "hi", "j"], 16);
+    let c = pooled::replace_bytes(pool, 0, 0, ["klmnop"], 16);
+    assert(a == 0 && b == 6 && c == 10 && pool.items == "abcdefghijklmnop");
+    assert(pooled::replace_bytes(pool, b, 4, ["too", "wide"], 16) < 0);
+    assert(pool.items == "abcdefghijklmnop");
+    let empty: const u8[:][0] = [];
+    assert(pooled::replace_bytes(pool, a, 6, empty, 16) >= 0);
+    // Expanding the middle record now needs the released prefix. The
+    // growth starts before the old run and must not overwrite the suffix.
+    let moved = pooled::replace_bytes(pool, b, 4, ["0123", "", "456789"], 16);
+    assert(moved == 0 && pool.items == "0123456789klmnop");
+    assert(pooled::replace_bytes(pool, moved, 10, ["ST"], 16) == moved);
+    let reused = pooled::replace_bytes(pool, 0, 0, ["UVW", "XYZ"], 16);
+    assert(reused == 2 && pool.items[..8] == "STUVWXYZ" && pool.items[c..] == "klmnop");
+    let tail = pooled::replace_bytes(pool, c, 6, ["ab", "cdefgh", "ijk"], 24);
+    assert(tail == c && pool.items[c..] == "abcdefghijk");
+}
+
+fn compare_incoming(data: const u8[:]) {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data, nodes, decoded);
+    let id = incoming::claim(data.len);
+    assert(id > 0);
+    var result = incoming::Result.Pending;
+    var steps = 0;
+    while result == incoming::Result.Pending {
+        result = incoming::step(data, 0);
+        steps++;
+        assert(steps <= data.len + 2);
+    }
+    assert((err.len == 0) == (result == incoming::Result.Ready));
+    if err.len == 0 {
+        assert(incoming::nodes.len == nodes.len);
+        var original: u8[>..] = [];
+        var fragment: u8[>..] = [];
+        rpc::value(original, root);
+        rpc::value(fragment, incoming::node(0));
+        assert(original == fragment);
+        assert(incoming::index(incoming::node(0)) == 0);
+    }
+    incoming::release(id);
+}
+
+fn test_incoming() {
+    for s in ["", " ", "[]", " \n{ }\t", "1", "1.25", "-3.141e+28", "0e8", "false", "null", "true",
+              "\"str\"", "\"abc\\n\\u01e7\\ud83d\\ude80\\\\\"", "0.12.1", "tru", "falsE", "nulx", "true,", "+1",
+              "[1 2]", "nope", "0x1", "[1,]", "[}", "{\"key\"}", "{\"x\":true,}", "{\"x\" []}", "[,]",
+              "{\"x\":1,\"x\":2}", "{}", "{:", "\"\\XX\"", "\"\\u1\"", "\"\\u123G\"", "\"xx\nab\"",
+              "\"abc\\\"", "\"abc\\", "{ \"a\":2, \"\": [false, null, true, {\"x\\ny\":{\"z\":[]}}] }  "] {
+        compare_incoming(s);
+    }
+    for k in 13 {
+        var huge: u8[>..] = [];
+        huge.append("[\"");
+        huge.resize(incoming::QUANTUM + 2 - k, 'a');
+        huge.append("\\ud83d\\ude80\\u1234\\n\\\"💚");
+        huge.resize(2 * incoming::QUANTUM + k, 'x');
+        huge.append("\",\"y\"]");
+        compare_incoming(huge);
+    }
+    var large: u8[>..] = [];
+    large.append("{\"outer\":[");
+    for i in 4096 {
+        if i > 0 { large.push(','); }
+        format(large, "{\"item\":", i, ",\"name\":\"测试\\n\", \"values\":[3,4,0.5,-8]}");
+    }
+    large.append("]}");
+    compare_incoming(large);
+    large.pop_n(1);
+    compare_incoming(large);
+    large.clear();
+    large.resize(70000, ' ');
+    large.append("[1,2]");
+    compare_incoming(large);
+    large.clear();
+    large.resize(16384, '[');
+    large.resize(32768, ']');
+    compare_incoming(large);
+}
+
+// Feed complete frames without touching an OS descriptor. An expired
+// deadline makes one decode slice per call, even on very fast machines.
+fn finish_large(c: svc::Connection) {
+    var count = 0;
+    loop {
+        let _ = svc::next_frame(c, 0);
+        count++;
+        assert(count < 3000);
+        if c.wire.decode_ticket == 0 { break; }
+    }
+    assert(!c.wire.failed && count > 1);
+}
+
+fn test_incoming_transport() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    var text: u8[>..] = [];
+    var items: u8[>..] = [];
+    items.append("[ \n");
+    for i in 1024 {
+        text.append("🚀abc ");
+        if i > 0 { items.push(','); }
+        format(items, "{\"range\":{\"start\":{\"line\":0,\"character\":", i * 6 + 2,
+            "},\"end\":{\"line\":0,\"character\":", i * 6 + 5, "}},",
+            "\"message\":\"item ", i, " \\ud83d\\ude80\",\"severity\":1}");
+    }
+    items.push(']');
+    svc::sync("/large.rs", text, "rust", "/");
+    var one = svc::Process {};
+    var two = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    let other = svc::Connection { two.client, two.wire, two.files };
+    c.client.id = 601;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+    other.wire.handle = 2;
+    let prefix = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///large.rs\",";
+    let tail = "{\"jsonrpc\":\"2.0\",\"method\":\"fixture/check\",\"id\":77}";
+    var message: u8[>..] = [];
+    format(message, prefix, "\"diagnostics\":", items, "}}");
+    var frames: u8[>..] = [];
+    rpc::frame(frames, message);
+    rpc::frame(frames, tail);
+    rpc::restore_input(c.wire, frames);
+    let revision = svc::report_revision;
+    assert(!svc::next_frame(c, 0));
+    let ticket = c.wire.decode_ticket;
+    assert(ticket != 0 && svc::incoming_timeout(40) == 0 && c.wire.consumed == 0);
+    // A second large frame waits for the arena, but an independent small
+    // request still receives a reply while the first frame is unfinished.
+    rpc::frame(frames, tail);
+    rpc::frame(frames, message);
+    rpc::restore_input(other.wire, frames);
+    assert(svc::next_frame(other, 0) && queued_contains(other.wire, "\"id\":77"));
+    assert(!svc::next_frame(other, 0) && other.wire.decode_ticket == 0);
+    assert(incoming::reader.ticket == ticket);
+    other.wire.handle = 0;
+    rpc::disconnect(other.wire);
+    // A blocking request can take over without losing or duplicating the
+    // partial notification or the complete packet behind it.
+    var raw: u8[>..] = [];
+    assert(rpc::receive(c.wire, raw) && raw == message);
+    assert(incoming::reader.ticket == 0 && c.wire.decode_ticket == 0);
+    rpc::frame(frames, raw);
+    rpc::restore_input(c.wire, frames);
+    assert(!svc::next_frame(c, 0) && c.wire.decode_ticket != ticket);
+    while svc::work.ticket != c.wire.decode_ticket {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0 && c.wire.consumed == 0 && svc::report_revision == revision);
+    }
+    assert(svc::work.next > 0 && svc::diagnostic_records().entries.len == 0);
+    // Unversioned reports restart on the latest document. A UTF-16 offset
+    // inside the newly shifted surrogate pair maps to the leading byte.
+    var changed: u8[>..] = [];
+    changed.push('x');
+    changed.append(text);
+    svc::sync("/large.rs", changed, "rust", "/");
+    finish_large(c);
+    assert(svc::workspace_diagnostics() == [1024, 0, 0, 0]);
+    assert(svc::diagnostic_records().entries.len == 1024 && svc::diagnostic_records().entries[0].start == 1);
+    assert(svc::diagnostic_at(1) == "item 0 🚀");
+    assert(svc::report_body(svc::reports[0]) == items);
+    assert(svc::next_frame(c, 0) && queued_contains(c.wire, "\"id\":77"));
+    assert(c.wire.consumed == c.wire.input.len);
+    // A versioned frame that goes stale while mapping cannot restore the
+    // old positions after an edit.
+    message.clear();
+    format(message, prefix, "\"version\":", svc::buffer.version, ",\"diagnostics\":", items, "}}");
+    rpc::frame(frames, message);
+    rpc::restore_input(c.wire, frames);
+    let old = svc::report_revision;
+    assert(!svc::next_frame(c, 0));
+    while svc::work.ticket != c.wire.decode_ticket {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0);
+    }
+    svc::sync("/large.rs", text, "rust", "/");
+    assert(!svc::next_frame(c, 0));
+    assert(c.wire.decode_ticket == 0 && svc::report_revision == old);
+
+    // Pull publication preserves resultId and the normal cancellation guard.
+    let index = svc::foreground;
+    svc::associate(index, c.client.id);
+    let slot = svc::pull_slot(index, c.client.id);
+    assert(slot >= 0);
+    for pass in 2 {
+        let r = rpc::Request { version: svc::buffer.version, context: index + 1, .. };
+        let request = rpc::request(c.wire, lsp_request::DocumentDiagnosticRequest, "{}", r);
+        assert(request > 0);
+        svc::providers(svc::documents[index])[slot].pull.pending = request;
+        message.clear();
+        format(message, "{\"jsonrpc\":\"2.0\",\"id\":", request, ",\"result\":{\"kind\":\"full\",\"resultId\":\"r",
+                        pass, "\",\"items\":", items, "}}");
+        rpc::frame(frames, message);
+        rpc::restore_input(c.wire, frames);
+        assert(!svc::next_frame(c, 0));
+        if pass > 0 { svc::cancel_pull(c.client, c.wire, index); }
+        finish_large(c);
+        let state = svc::providers(svc::documents[index])[slot].pull;
+        assert(state.pending == 0 && state.has_previous && svc::stored(state.previous) == "r0");
+        assert(svc::diagnostic_records().entries.len == 1024 && svc::diagnostic_records().entries[0].start == 4);
+    }
+    svc::forget_provider(c.client.id);
+    // Malformed large JSON produces a parse error, then resumes at the
+    // next header. Disconnecting mid-frame also releases the decoder.
+    message.pop_n(1);
+    rpc::frame(frames, message);
+    rpc::frame(frames, tail);
+    rpc::restore_input(c.wire, frames);
+    finish_large(c);
+    assert(queued_contains(c.wire, "Parse error") && svc::next_frame(c, 0));
+    rpc::frame(frames, message);
+    rpc::restore_input(c.wire, frames);
+    assert(!svc::next_frame(c, 0) && incoming::reader.ticket != 0);
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    assert(incoming::reader.ticket == 0 && svc::incoming_timeout(40) == 40);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_diagnostic_positions() {
     var text: u8[>..] = [];
     // Long UTF-16 ranges, out-of-order rows and offsets in the middle of
@@ -710,13 +937,13 @@ fn test_diagnostic_positions() {
 }
 
 fn test_diagnostic_viewport() {
-    diagnostic::clear(svc::diagnostics);
-    let path = diagnostic::store(svc::diagnostics, "/sample");
-    let other = diagnostic::store(svc::diagnostics, "/other");
-    let message = diagnostic::store(svc::diagnostics, "problem");
+    diagnostic::clear(svc::diagnostic_records());
+    let path = diagnostic::store(svc::diagnostic_records(), "/sample");
+    let other = diagnostic::store(svc::diagnostic_records(), "/other");
+    let message = diagnostic::store(svc::diagnostic_records(), "problem");
     for i in 1001 {
         let last = if i == 1 { 110 } else { i };
-        svc::diagnostics.entries.push(diagnostic::Diagnostic {
+        svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
             start: i * 10, end: last * 10 + 3, line: i, last_line: last,
             level: i % 4 + 1, level_present: i != 4,
             path: if i == 1000 { other } else { path }, message: message, ..
@@ -732,7 +959,7 @@ fn test_diagnostic_viewport() {
     var all = tui::Frame {};
     svc::decorate_diagnostics(all, "/sample");
     assert(all.diagnostics.len == 1000 && all.document_diagnostics[0] == -1);
-    diagnostic::clear(svc::diagnostics);
+    diagnostic::clear(svc::diagnostic_records());
 }
 
 fn test_diagnostics() {
@@ -1195,7 +1422,7 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
         let _ = svc::poll();
         if kind == "response" && svc::busy() { return; }
         if kind == "saved" && svc::result.status == "Saved" { return; }
-        if kind == "diagnostics" && svc::diagnostics.entries.len == 2 &&
+        if kind == "diagnostics" && svc::diagnostic_records().entries.len == 2 &&
            svc::hints.items.len == 1 && svc::links.len == 7 { return; }
         if svc::result.status.len > 0 {
             print("service status: ", svc::result.status);
@@ -1782,7 +2009,7 @@ fn test_multiple_providers(directory: const u8[:]) {
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
     issue("hover");
     check_hover_pages();
-    assert(svc::diagnostics.entries.len == 1 && svc::diagnostic_at(6) == "Second");
+    assert(svc::diagnostic_records().entries.len == 1 && svc::diagnostic_at(6) == "Second");
     var names: u8[>..] = [];
     svc::prompt_names("configured_language_servers", names);
     assert(names == "first\nsecond");
@@ -2045,9 +2272,9 @@ fn wait_pull(first: const u8[:], second: const u8[:]) {
         let _ = svc::poll();
         var a = false;
         var b = false;
-        for d in svc::diagnostics.entries {
-            let path = diagnostic::field(svc::diagnostics, d.path);
-            let message = diagnostic::field(svc::diagnostics, d.message);
+        for d in svc::diagnostic_records().entries {
+            let path = diagnostic::field(svc::diagnostic_records(), d.path);
+            let message = diagnostic::field(svc::diagnostic_records(), d.message);
             if ends_with(path, "first.rs") && message == first { a = true; }
             if ends_with(path, "second.rs") && message == second { b = true; }
         }
@@ -3064,7 +3291,7 @@ fn test_persistent_diagnostics() {
     format(items, "[", first, ",", hint, "]");
     publish_fixture(file, items);
     assert(svc::diagnostic_at(0) == "old" && svc::diagnostic_at(4) == "");
-    assert(svc::diagnostics.entries.len == 1 && svc::reports.len == 1);
+    assert(svc::diagnostic_records().entries.len == 1 && svc::reports.len == 1);
     assert(svc::workspace_diagnostics() == [1, 0, 0, 1]);
     // Mapped diagnostics track the existing word. Repeating an unchanged
     // persistent report must not shift it back onto the newly inserted line.
@@ -3091,7 +3318,7 @@ fn test_persistent_diagnostics() {
     assert(svc::result.show_diagnostic && svc::result.row == 0);
     svc::clear_result();
     publish_fixture("file:///src/βeta/missing.rs", items);
-    assert(svc::reports.len == 2 && svc::diagnostics.entries.len == 1);
+    assert(svc::reports.len == 2 && svc::diagnostic_records().entries.len == 1);
     assert(svc::workspace_diagnostics() == [2, 0, 0, 2]);
     svc::diagnostic_picker(true);
     assert(find(svc::result.menu, "s/β/missing.rs\thidden") > 0);
@@ -3100,19 +3327,19 @@ fn test_persistent_diagnostics() {
     assert(svc::result.show_diagnostic);
     svc::clear_result();
     svc::sync_hidden("/src/βeta/missing.rs", "one two\n", "rust", "/");
-    assert(svc::diagnostics.entries.len == 3);
+    assert(svc::diagnostic_records().entries.len == 3);
     svc::closed("/src/βeta/missing.rs");
-    assert(svc::diagnostics.entries.len == 1 && svc::reports.len == 2);
+    assert(svc::diagnostic_records().entries.len == 1 && svc::reports.len == 2);
     // A changed persistent source replaces the entire previous group.
     items.clear();
     format(items, "[", first, ",", first, "]");
     publish_fixture(file, items);
-    assert(svc::diagnostics.entries.len == 2 && svc::diagnostic_at(0) == "old");
+    assert(svc::diagnostic_records().entries.len == 2 && svc::diagnostic_at(0) == "old");
     publish_fixture(file, items, "independent");
     publish_fixture(file, "[]");
-    assert(svc::diagnostics.entries.len == 2 && svc::reports.len == 2);
+    assert(svc::diagnostic_records().entries.len == 2 && svc::reports.len == 2);
     publish_fixture(file, "[]", "independent");
-    assert(svc::diagnostics.entries.len == 0 && svc::reports.len == 1);
+    assert(svc::diagnostic_records().entries.len == 0 && svc::reports.len == 1);
     items.clear();
     format(items, "[{\"range\":{\"start\":", a, ",\"end\":", b, "},\"severity\":1,\"message\":\"one\\ttwo\\n三\\t四\"}]");
     publish_fixture(file, items);
@@ -3994,6 +4221,9 @@ fn main() {
     test_tag_queries();
     test_tag_worker();
     test_persistent_diagnostics();
+    test_pool_replacement();
+    test_incoming();
+    test_incoming_transport();
     test_dap_locations();
     test_breakpoint_prompts();
     test_dap_restarts();
