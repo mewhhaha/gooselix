@@ -3,6 +3,10 @@
 // the independent in-buffer diagnostics without changing these rows.
 namespace svc;
 
+import binary;
+import os;
+import stdx.byte_lanes;
+import lsp.incoming;
 import lsp.storage;
 import lsp_types.lib;
 import stdx.order;
@@ -24,7 +28,17 @@ struct ReportRows {
 // a failed reservation on every subsequent merge turn.
 enum TableState { Preparing, Ready, Reuse }
 
+enum LabelPart { Start, Source, Code, Message }
+
+// Offsets only. The reader retains the decoded node across turns, and a
+// canceled frame discards these offsets along with the unpublished rows.
+struct PendingLabel {
+    part: LabelPart = LabelPart.Start, pos: i64 = 0,
+    first: i64 = 0, message: i64 = 0, first_line: bool = true,
+}
+
 root struct DiagnosticTable {
+    label: PendingLabel = PendingLabel {},
     rows: DiagnosticRow[>..] = [],
     data: u8[>..] = [],
     pending: ReportRows = ReportRows {},
@@ -46,6 +60,7 @@ fn reset_staged_table(ticket: i64) {
     let t .= staged_table;
     release_report_rows(t.pending);
     t.ticket = ticket;
+    t.label = PendingLabel {};
     t.rows.clear();
     t.data.clear();
     t.state = TableState.Preparing;
@@ -56,44 +71,94 @@ fn discard_table(ticket: i64) {
     if ticket > 0 && staged_table.ticket == ticket { reset_staged_table(0); }
 }
 
+// Copy ordinary UTF-8 runs intact. A message hides everything after
+// the first newline in the picker while keeping it available for search.
+// No other control byte may create a new row or column.
+fn clean_label(out: u8[>..]&, value: const u8[:], label: PendingLabel&) {
+    var first = 0;
+    var at = 0;
+    while at < value.len {
+        if at + 8 <= value.len {
+            let word = binary::u64le(value, at);
+            let mask = lanes::control(word) | lanes::zero(word ^ 0x7f7f7f7f7f7f7f7f);
+            if mask == 0 { at += 8; continue; }
+            at += ctz(mask) / 8;
+        }
+        let c = value[at];
+        if c >= 32 && c != 127 { at++; continue; }
+        if at > first { out.append(value[first..at]); }
+        at++;
+        first = at;
+        if label.part == LabelPart.Message {
+            if c == '\t' || c == '\r' { continue; }
+            if c == '\n' && label.first_line {
+                label.first_line = false;
+                out.push('\r');
+                continue;
+            }
+        }
+        out.push(' ');
+    }
+    if at > first { out.append(value[first..at]); }
+}
+
 fn label_field(out: u8[>..]&, value: const u8[:]) {
-    for c in value { out.push(if c < 32 || c == 127 { ' ' } else { c }); }
+    var label = PendingLabel {};
+    clean_label(out, value, label);
+}
+
+fn label_until(t: DiagnosticTable&, value: const u8[:], deadline_ns: i64) -> bool {
+    while t.label.pos < value.len {
+        let start = t.label.pos;
+        let end = min(start + incoming::QUANTUM, value.len);
+        clean_label(t.data, value[start..end], t.label);
+        t.label.pos = end;
+        if end < value.len && deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    t.label.pos = 0;
+    true
 }
 
 // DiagnosticSeverity is an open signed 32-bit type. A zero from a
 // server is distinct from an absent severity in the Rust picker.
 const MISSING_LEVEL: i64 = 2147483648;
 
-fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?) -> bool {
+fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?, deadline_ns: i64 = -1) -> svc_pool::Copy {
     let r = lsp::read_range(json::member(node, "range"));
-    if r.start.line < 0 || r.start.character < 0 || r.end.line < 0 || r.end.character < 0 { return true; }
+    if r.start.line < 0 || r.start.character < 0 || r.end.line < 0 || r.end.character < 0 {
+        return svc_pool::Copy.Ready;
+    }
     let level = rpc::integer(node, "severity", MISSING_LEVEL);
     let source = rpc::string(node, "source");
     let number .= json::member(node, "code");
     let code, string = json::as_string(number);
     let value = rpc::string(node, "message");
-    let first = t.data.len;
-    let limit = unix::document_limit();
-    if t.rows.len >= limit / 64 || source.len + code.len + value.len + 32 > limit - first { return false; }
-    t.data.append(match level { 1 => "ERROR", 2 => "WARN", 3 => "INFO", 4 => "HINT", _ => "", });
-    t.data.push('\t');
-    label_field(t.data, source);
-    t.data.push('\t');
-    if rpc::nonnull(number) {
-        if string { label_field(t.data, code); } else { format(t.data, rpc::number(number)); }
+    if t.label.part == LabelPart.Start {
+        let limit = unix::document_limit();
+        if t.rows.len >= limit / 64 || source.len + code.len + value.len + 32 > limit - t.data.len {
+            return svc_pool::Copy.NoSpace;
+        }
+        t.label = PendingLabel { part: LabelPart.Source, first: t.data.len, .. };
+        t.data.append(match level { 1 => "ERROR", 2 => "WARN", 3 => "INFO", 4 => "HINT", _ => "", });
+        t.data.push('\t');
     }
-    t.data.push('\t');
-    let message = t.data.len;
-    // The first newline separates hidden search text. The remaining
-    // controls must never split this item into additional rows or fields.
-    var first_line = true;
-    for c in value {
-        if c == '\t' || c == '\r' { continue; }
-        if c == '\n' && first_line { t.data.push('\r'); first_line = false; }
-        else { t.data.push(if c < 32 || c == 127 { ' ' } else { c }); }
+    if t.label.part == LabelPart.Source {
+        if !label_until(t, source, deadline_ns) { return svc_pool::Copy.Pending; }
+        t.data.push('\t');
+        t.label.part = LabelPart.Code;
     }
-    t.rows.push(DiagnosticRow { r, level, first, message, t.data.len });
-    true
+    if t.label.part == LabelPart.Code {
+        if string {
+            if !label_until(t, code, deadline_ns) { return svc_pool::Copy.Pending; }
+        } else if rpc::nonnull(number) { format(t.data, rpc::number(number)); }
+        t.data.push('\t');
+        t.label.part = LabelPart.Message;
+        t.label.message = t.data.len;
+    }
+    if !label_until(t, value, deadline_ns) { return svc_pool::Copy.Pending; }
+    t.rows.push(DiagnosticRow { r, level, t.label.first, t.label.message, t.data.len });
+    t.label.part = LabelPart.Start;
+    svc_pool::Copy.Ready
 }
 
 fn diagnostic_rank(level: i64) -> i64 { if level == MISSING_LEVEL { 4 } else { level } }

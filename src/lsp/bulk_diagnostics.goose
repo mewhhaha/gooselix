@@ -89,14 +89,18 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
               else { lsp::Document { if index >= 0 { stored(documents[index].text) } else { "" },
                                      staged_starts, c.client.encoding } };
     var check = 0;
+    var bytes = staged_table.data.len;
     while work.next >= 0 {
         let item .= incoming::node(work.next);
-        if kind == rpc::Kind.Notification && !diagnostic_batch::valid(item) {
+        if kind == rpc::Kind.Notification && staged_table.label.part == LabelPart.Start &&
+           !diagnostic_batch::valid(item) {
             work.failed = true;
             break;
         }
+        let row = add_diagnostic_row(staged_table, item, deadline_ns);
+        if row == svc_pool::Copy.Pending { return false; }
+        if row == svc_pool::Copy.NoSpace { work.failed = true; break; }
         work.counts[report_level(item)]++;
-        if !add_diagnostic_row(staged_table, item) { work.failed = true; break; }
         if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
             work.compare = true;
         } else { work.only_persistent = false; }
@@ -106,9 +110,10 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         }
         work.next = incoming::following(work.next);
         check++;
-        if check == 64 {
+        if check == 64 || staged_table.data.len - bytes >= incoming::QUANTUM {
             if work.next >= 0 && clock_ns() >= deadline_ns { return false; }
             check = 0;
+            bytes = staged_table.data.len;
         }
     }
     var compared = false;

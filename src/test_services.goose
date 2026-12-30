@@ -1248,6 +1248,71 @@ fn test_diagnostic_order() {
     assert(diagnostic::order_until(d, order, -1) && order.width == 0);
 }
 
+fn test_large_diagnostic_label() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::sync("/label.txt", "a\n", "text", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 782;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+
+    var body: u8[>..] = [];
+    var expected: u8[>..] = [];
+    var raw: u8[>..] = [];
+    body.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
+    body.append("\"params\":{\"uri\":\"file:///label.txt\",\"diagnostics\":[{\"range\":{");
+    body.append("\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":2");
+    expected.append("WARN");
+    for key in ["source", "code", "message"] {
+        format(body, ",\"", key, "\":\"");
+        expected.push('\t');
+        // A Unicode scalar and two newlines straddle successive yields.
+        for i in 3 {
+            var filler: u8[>..] = [];
+            filler.resize(incoming::QUANTUM - 2, 'x');
+            body.append(filler);
+            expected.append(filler);
+            body.append("🪿\\t\\r\\n\\u007f\\u001f");
+            if key == "message" {
+                raw.append(filler);
+                raw.append("🪿\t\r\n\x7f\x1f");
+                expected.append(if i == 0 { "🪿\r  " } else { "🪿   " });
+            } else { expected.append("🪿     "); }
+        }
+        body.push('"');
+    }
+    body.append("}]}}");
+    var packet: u8[>..] = [];
+    rpc::frame(packet, body);
+    rpc::restore_input(c.wire, packet);
+    let version = svc::report_revision;
+    for part in [svc::LabelPart.Source, svc::LabelPart.Code, svc::LabelPart.Message] {
+        for _ in 100 {
+            let _ = svc::next_frame(c, 0);
+            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+            if svc::staged_table.label.part == part { break; }
+        }
+        assert(svc::staged_table.label.part == part && svc::staged_table.label.pos == incoming::QUANTUM);
+        assert(svc::staged_table.rows.len == 0 && svc::work.counts[1] == 0);
+        rpc::rewind_decode(c.wire);
+        assert(svc::staged_table.label.part == svc::LabelPart.Start && svc::staged_table.data.len == 0);
+    }
+    finish_large(c);
+    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == raw);
+    let index = svc::report_for("/label.txt", c.client.id, "");
+    assert(index >= 0 && svc::reports[index].counts[1] == 1);
+    let table = svc::reports[index].table;
+    assert(table.rows.len == 1 && svc_pool::view(svc::report_labels, table.data) == expected);
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_persistent_batches() {
     svc::stop();
     svc::clear_result();
@@ -5606,6 +5671,7 @@ fn main() {
     test_incoming_transport();
     test_ready_reports();
     test_diagnostic_order();
+    test_large_diagnostic_label();
     test_persistent_batches();
     test_large_provider_lists();
     test_large_annotations();

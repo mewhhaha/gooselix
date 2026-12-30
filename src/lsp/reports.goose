@@ -236,7 +236,7 @@ fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encodi
     var compare = false;
     while node {
         counts[report_level(node)]++;
-        if !add_diagnostic_row(table, node) { return false; }
+        if add_diagnostic_row(table, node) != svc_pool::Copy.Ready { return false; }
         if !compare && persistent.len > 0 && diagnostic::includes(persistent, rpc::string(node, "source")) {
             compare = true;
         }
