@@ -302,7 +302,9 @@ The directory stack holds ten entries, newest first. As in the pinned fork, a pu
 
 ## Language health reports
 
-`python3 -B tests/health.py` checks 454 reports. It covers every built-in language, misspelled IDs, user-defined tools and grammar filters, and both piped output and terminals from 24 to 200 columns. The ordinary suite runs 82 reports using custom profiles. Set `NO_COLOR=1` to suppress diagnostic colors. Like Helix, the terminal table still uses bold headings.
+`python3 -B tests/health.py` checks 502 reports. It covers every built-in language, misspelled IDs, user-defined tools and grammar filters, and both piped output and terminals from 24 to 200 columns. The ordinary suite runs 130 reports using custom profiles. Set `NO_COLOR=1` to suppress diagnostic colors. Like Helix, the terminal table still uses bold headings.
+
+The language reports read `.helix/languages.toml` from the current workspace, including before a trust decision. Explicitly excluded workspaces are skipped. The reports look up the programs without starting them. The filter for `--health languages` follows the grammar installer’s separate trust check. The tests exercise both lookups from a nested directory. A readable empty query file counts as present and can disable a lower priority query.
 
 Add `--reference ../helix/target/debug/hx` to compare each report with the interactive Helix build. The default comparison uses a temporary runtime with the checked-in queries and no parsers. Add `--runtime build/ts_all/runtime` after `make test-grammars-all` to compare both editors with the same installed grammars.
 

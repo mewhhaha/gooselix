@@ -18,7 +18,7 @@ fn slot(kind: const u8[:]) -> i64 {
     -1
 }
 
-fn embedded_query(sources: const captures::Source[:], key: const u8[:]) -> const u8[:] {
+fn embedded_query(sources: const captures::Source[:], key: const u8[:], out: u8[>..]&) -> bool {
     var lo = 0;
     var hi = sources.len;
     while lo < hi {
@@ -26,9 +26,9 @@ fn embedded_query(sources: const captures::Source[:], key: const u8[:]) -> const
         let cmp = compare(sources[mid].language,key);
         if cmp < 0 { lo = mid + 1; }
         else if cmp > 0 { hi = mid; }
-        else { return sources[mid].text; }
+        else { out.append(sources[mid].text); return true; }
     }
-    ""
+    false
 }
 
 // xtask validates checkout files directly, including newly added queries
@@ -39,31 +39,31 @@ const QUERY_LIMIT = 4194304;
 
 // read_to_string treats a file containing invalid UTF-8 as unreadable.
 // Append only this file's bytes so a broken parent leaves its child intact.
-fn read_source(path: const u8[:], out: u8[>..]&) {
+fn read_source(path: const u8[:], out: u8[>..]&) -> bool {
     let at = out.len;
     if !disk::prefix(path,QUERY_LIMIT+1-at,out) || !hx::valid_utf8(out[at..]) {
         out.pop_n(out.len-at);
+        return false;
     }
+    true
 }
 
-fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
-    if !query_directory(language) || slot(kind) <= 0 { return; }
+// A readable, empty override is present for --health and suppresses
+// the query in all lower priority runtimes.
+fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
+    if !query_directory(language) || slot(kind) <= 0 { return false; }
     var path: u8[>..] = [];
     if checkout_queries.len > 0 {
         format(path,checkout_queries,"/",language,"/",kind,".scm");
-        if file_exists(path) { read_source(path,out); }
-        return;
+        return read_source(path,out);
     }
     var relative: u8[>..] = [];
     format(relative,"queries/",language,"/",kind,".scm");
-    if runtime::locate(relative,path) { read_source(path,out); return; }
-    if kind == "highlights" {
-        out.append(embedded_query(captures::SOURCES,language));
-    } else {
-        var key: u8[>..] = [];
-        format(key,language,"/",kind);
-        out.append(embedded_query(captures::QUERIES,key));
-    }
+    if runtime::locate(relative,path) { return read_source(path,out); }
+    if kind == "highlights" { return embedded_query(captures::SOURCES,language,out); }
+    var key: u8[>..] = [];
+    format(key,language,"/",kind);
+    embedded_query(captures::QUERIES,key,out)
 }
 
 // A language can name a single query directory even when it is not
@@ -104,7 +104,7 @@ fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
         var task = tasks.pop();
         if task.pos < 0 {
             task.pos = source.len;
-            load_query(task.language,kind,source);
+            let _ = load_query(task.language,kind,source);
             task.end = source.len;
             if source.len > QUERY_LIMIT { return false; }
         } else {

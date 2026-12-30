@@ -19,6 +19,8 @@ from interactive_reference import controlling_tty
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
+    "excluded": "f3e5c34ee63e27733de29c96aa0da36c78f97efe65ef767091f92fa7a42711dd",
+    "workspace": "65179403ae07d414a639b8950d9201742b1c699cba3124daa5275e901902c895",
     "defaults": "19b79b4f4b51ca90208c054af55b3dc3cd8ec137c684011dd0b1393cfe9b22a3",
     "overlay": "461882be2b4843439c65602168cedf53b088177c93c17a840a45c62bbb47dd67",
     "installed": "ccfdee3f91d9b90b8ef1c12a77d9f34fa43cca04a0547d5574a261c7223af7ef",
@@ -60,6 +62,50 @@ language-servers = ["non-existing"]
 
 EXTRAS = ["rust", "c", "river", "βeta", "foo", "colors", "rx", "βzz", "funknown", "c___",
           "languages", "all-languages"]
+
+
+WORKSPACE = """
+use-grammars = { only = ["workbench"] }
+[language-server.test-lsp]
+command = "project-tool"
+[[language]]
+name = "rust"
+formatter = { command = "local-fmt" }
+[[language]]
+name = "river"
+language-servers = ["test-lsp"]
+debugger = { name = "project adapter", command = "project-tool", transport = "stdio", templates = [] }
+[[language]]
+name = "workbench"
+scope = "source.workbench"
+file-types = ["wb"]
+language-servers = ["test-lsp", "unavailable"]
+formatter = { command = "project-tool" }
+grammar = "rust"
+"""
+
+
+def workspace(root, env, excluded):
+    """Health reads workspace profiles even before an editor trust decision."""
+    project = root / "project"
+    (project / ".helix").mkdir(parents=True)
+    (project / ".helix/languages.toml").write_text(WORKSPACE)
+    if excluded:
+        records = Path(env["XDG_DATA_HOME"]) / "helix/workspace_trust"
+        records.mkdir()
+        record = records / hashlib.sha256(os.fsencode(project)).hexdigest()
+        record.write_text(f"path = {project}\nexcluded = true\n")
+    cwd = project / "app"
+    cwd.mkdir()
+    program = root / "bin/project-tool"
+    program.write_text('#!/bin/sh\n: > "$HOME/ran"\n')
+    program.chmod(0o755)
+    queries = Path(env["XDG_CONFIG_HOME"]) / "helix/runtime/queries/workbench"
+    queries.mkdir(parents=True)
+    (queries / "highlights.scm").write_text("")
+    (queries / "textobjects.scm").write_bytes(b"bad \xff")
+    (queries / "tags.scm").write_text("; comment only\n")
+    return cwd
 
 
 def defaults():
@@ -134,12 +180,12 @@ def terminal(command, work, env, cols):
         os.close(master)
 
 
-def read(executable, name, env, root, cols):
+def read(executable, name, env, root, cols, cwd):
     command = [executable, "--health", name]
     if cols:
-        data = terminal(command, root, env, cols)
+        data = terminal(command, cwd, env, cols)
     else:
-        run = subprocess.run(command, env=env, cwd=root, stdin=subprocess.DEVNULL,
+        run = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
                              capture_output=True, start_new_session=True, timeout=15, check=True)
         assert not run.stderr, (name, run.stderr[:200])
         data = run.stdout
@@ -150,6 +196,11 @@ def commands(group):
     if group == "defaults":
         for name in defaults():
             yield name, 0, True
+    elif group in ("workspace", "excluded"):
+        for name in ("workbench", "rust", "river", "wxyz", "languages", "all-languages"):
+            for cols in (0, 100):
+                for plain in (False, True):
+                    yield name, cols, plain
     elif group == "overlay":
         for name in EXTRAS:
             yield name, 0, True
@@ -167,15 +218,19 @@ def verify(group, binary, reference, runtime):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         env = prepare(root, runtime, group != "defaults", group in ("installed", "terminal"))
+        cwd = root
+        if group in ("workspace", "excluded"):
+            cwd = workspace(root, env, group == "excluded")
         for count, (name, cols, plain) in enumerate(commands(group), 1):
             variables = dict(env, NO_COLOR="1") if plain else env
-            actual = read(binary, name, variables, root, cols)
+            actual = read(binary, name, variables, root, cols, cwd)
             if reference:
-                expected = read(reference, name, variables, root, cols)
+                expected = read(reference, name, variables, root, cols, cwd)
                 if expected != actual:
                     at = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b),
                               min(len(expected), len(actual)))
                     raise AssertionError((group, name, cols, plain, at, expected[at:at+96], actual[at:at+96]))
+            assert not (root / "home/ran").exists(), "a diagnostic executed a project tool"
             digest.update(name.encode() + b"\0" + actual + b"\0")
         code = digest.hexdigest()
         if runtime is None:

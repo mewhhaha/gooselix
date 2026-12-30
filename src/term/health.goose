@@ -10,6 +10,7 @@ import core.syntax.transport;
 import dap.config;
 import loader.grammar;
 import loader.runtime;
+import loader.workspace_trust;
 import lsp.registry;
 import lsp.config;
 import loader.toml_tree;
@@ -27,8 +28,7 @@ let TITLES = ["Highlight","Textobject","Indent","Tags","Rainbow"];
 
 fn has_query(language: const u8[:], kind: const u8[:]) -> bool {
     var query: u8[>..] = [];
-    ts::load_query(language,kind,query);
-    return query.len > 0;
+    ts::load_query(language,kind,query)
 }
 
 // Individual diagnostics use Termina's NO_COLOR convention even when
@@ -283,7 +283,15 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
         var tree = toml::Tree {};
         var profiles = syntax::Profiles {};
         var err: u8[>..] = [];
-        if !langconfig::read(tree,"","",false,err) || !syntax::load_profiles(profiles,tree,err) {
+        // helix-term uses fully_trusted() for this read-only report.
+        // Explicit exclusions still win. Look up configured executables
+        // without invoking them. The filter for installed grammars has
+        // its own trust check in grammar::settings.
+        var cwd: u8[>..] = [];
+        var root: u8[>..] = [];
+        if path::working_dir(cwd) { path::workspace(cwd,root); }
+        let local = root.len > 0 && trust::status(root) != trust::Status.Excluded;
+        if !langconfig::read(tree,cwd,"",local,err) || !syntax::load_profiles(profiles,tree,err) {
             write_stderr("Error parsing user language config\n");
             write_stderr(err);
             write_stderr("\n");
