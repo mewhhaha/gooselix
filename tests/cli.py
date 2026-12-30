@@ -890,6 +890,17 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.file("example.toml", b'[editor]\njump-label-alphabet = "abc"\n[editor.cursor-smear]\nframe-rate = 0')
         self.assertEqual(self.snapshot(":get cursor-smear.frame-rate<ret>", "-c", "example.toml")["status"], "0")
 
+    def test_large_coordinate_settings(self):
+        # The reference debug build panics during layout here. Keep the
+        # exact values available to :get and exercise both update paths.
+        from settings import OVERFLOWS
+        for key, values in OVERFLOWS.items():
+            for value in sorted(values):
+                for command in ["set", "toggle"]:
+                    with self.subTest(key=key, value=value, command=command):
+                        result = self.snapshot(f":{command} {key} {value}<ret>:get {key}<ret>")
+                        self.assertEqual(result["status"], value)
+
     def test_integer_settings(self):
         largest = 2**64 - 1
         for key in ["idle-timeout", "completion-timeout", "auto-save.after-delay.timeout",

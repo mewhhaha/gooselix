@@ -219,15 +219,20 @@ def settings_commands(settings):
     yield 'set auto-pairs {"q":"Q"}<ret>:set auto-pairs.q Y<ret>:get auto-pairs.q'
 
 
-def commands():
-    # Cover all serialized options, every intermediate object, and the
-    # status produced by incomplete commands, expansions, flags and history.
+def setting_names():
     table = (ROOT / "src/term/commands/setting_names.goose").read_text()
     settings = re.findall(r'^    "([^"]+)",$', table, re.MULTILINE)
     assert settings
     groups = {name.rsplit(".", 1)[0] for name in settings if "." in name}
     groups.update(name.split(".")[0] for name in groups.copy())
-    cases = ["get " + name for name in settings + sorted(groups)]
+    return settings, sorted(groups)
+
+
+def commands():
+    # Cover all serialized options, every intermediate object, and the
+    # status produced by incomplete commands, expansions, flags and history.
+    settings, groups = setting_names()
+    cases = ["get " + name for name in settings + groups]
     cases.extend([
         "echo", "sort -ir", "sort --reverse -r", "sort --odd", "q foo", "wq --bad",
         "echo -- -a", "echo %u{0001}", "echo %reg{a}", "echo --", "set-register a --test",

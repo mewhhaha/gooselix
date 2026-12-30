@@ -19,12 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
+from settings import setting_groups
 from keymaps import keymaps
 from transforms import (
     adjacent_pairs, command_previews, encoding_commands, insert_edges, shell_filters, transforms,
 )
 
 EXPECTED = {
+    "typed_options": "d384858b5c420a2219fcc92b4f4c2fba8832ca2f927bd8c08220af3dbf56f799",
+    "group_options": "131ef2fbffaecde8d92904b032a918c82dbc810fbb035e5b08d0ecf8c24fcd8b",
+    "option_edges": "f8cb0bd74a7383b65dbbf970b9fe1c98503b006f0adb53cb1cf38d72590019f7",
+    "option_syntax": "a9b5a344e49d1a50f115f4874d80502777ee781b5101bdd5eb0431daea92f9e6",
+    "option_numbers": "fba785a630a2aa6713a0ab2dade46261966ea4e33cf96bd31dcc17c4b851a6e6",
     "adjacent_pairs": "75fd93c351e815391308495f88562df33f82a3fa0b3b3ab0ede7f32a68816584",
     "keymaps": "3b5da5ebb81b01278af42470630771f16e6f2d660308f2d864fbe1821b2b0fa3",
     "insert_edges": "d239e6e7ecfa2c958b561535e7438b1ee57caa3c83e59414901aa905eedb0da0",
@@ -75,7 +81,8 @@ def check(work, name, cases, oracle, fields):
     rows = [project(json.loads(line)) for line in output.splitlines()]
     assert len(rows) == len(cases)
     if oracle:
-        chunks = [cases[i:i + 80] for i in range(0, len(cases), 80)]
+        # Limit the number of global application hooks per Rust process.
+        chunks = [cases[i:i + 32] for i in range(0, len(cases), 32)]
         with ThreadPoolExecutor(max_workers=3) as pool:
             groups = pool.map(lambda group: d.reference(oracle, group, work), chunks)
             reference = [row for group in groups for row in group]
@@ -88,6 +95,7 @@ def check(work, name, cases, oracle, fields):
         print(f"Reference {name} digest: {digest}", flush=True)
     assert digest == EXPECTED[name], (name, digest, "Use --reference for a direct comparison")
     print(f"{len(rows)} {name} sessions passed", flush=True)
+    return rows
 
 
 def check_boundaries(work):
@@ -139,6 +147,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--reference", type=Path)
     source.add_argument("--oracle", type=Path)
+    parser.add_argument("--settings-only", action="store_true", help="Run the command and configuration checks")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -149,9 +158,19 @@ def main():
         # providers, user grammars or a caller's workspace configuration.
         os.environ.clear()
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
-        check_boundaries(work)
-        check(work, "options", list(d.commands()), oracle, (*d.FIELDS, "status"))
+        commands = list(d.commands())
+        options = check(work, "options", commands, oracle, (*d.FIELDS, "status"))
         fields = (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index")
+        names, groups = d.setting_names()
+        defaults = {}
+        for i, key in enumerate(names + groups):
+            assert commands[i]["keys"] == f":get {key}<ret>"
+            defaults[key] = json.loads(options[i][-1])
+        for group, cases in setting_groups(defaults):
+            check(work, group, cases, oracle, fields)
+        if args.settings_only:
+            return
+        check_boundaries(work)
         check(work, "windows", list(d.window_sequences()), oracle, fields)
         check(work, "viewport", list(viewport_cases()), oracle, fields)
         check(work, "registers", list(register_cases()), oracle, fields)
