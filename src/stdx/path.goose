@@ -154,12 +154,21 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
     return buf[..];
 }
 
+// Writer children close inherited runtime descriptors, so create parents
+// through the same Linux host as open and rename. Two concurrent :wa!
+// jobs can both observe a missing directory before either creates it.
+fn ensure_directory(dir: const u8[:]) -> bool {
+    if directory(dir) { return true; }
+    let status = unix::hx_mkdir(dir);
+    return status == 0 || (status == -17 && directory(dir));
+}
+
 fn mkdir_all(dir: const u8[:]) -> bool {
     if dir.len == 0 || directory(dir) { return true; }
     for i in 1..dir.len {
-        if dir[i] == '/' && !directory(dir[..i]) && !make_dir(dir[..i]) { return false; }
+        if dir[i] == '/' && !ensure_directory(dir[..i]) { return false; }
     }
-    return directory(dir) || make_dir(dir);
+    return ensure_directory(dir);
 }
 
 fn workspace(start: const u8[:], out: u8[>..]&) {

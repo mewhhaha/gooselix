@@ -706,6 +706,13 @@ sys.stdout.buffer.write(data.upper())
         self.finish()
         self.assertEqual(path.read_bytes(), b"Xbefore\n")
 
+    def test_force_write_creates_directories_in_background(self):
+        target = self.root / "missing/nested/out.txt"
+        self.start(target)
+        self.send(b"igenerated\x1b[27u:w!\r:qa\r")
+        self.finish()
+        self.assertEqual(target.read_bytes(), b"generated\n")
+
     def test_removed_working_directory(self):
         (self.root / "sub").mkdir()
         self.start("-w", "sub")

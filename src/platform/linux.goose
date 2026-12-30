@@ -17,6 +17,7 @@ extern fn hx_signals(on: i64) -> i64;
 extern fn hx_suspend() -> i64;
 extern fn hx_pid() -> i64;
 extern fn hx_getcwd(data: u8[:]) -> i64;
+extern fn hx_mkdir(path: const u8[:]) -> i64;
 extern fn hx_chdir(path: const u8[:]) -> i64;
 extern fn hx_rename_new(from: const u8[:], to: const u8[:]) -> i64;
 extern fn hx_replace(from: const u8[:], to: const u8[:]) -> i64;

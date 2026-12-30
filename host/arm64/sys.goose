@@ -6,6 +6,7 @@ let CLOSE: i64 = 57;
 let IOCTL: i64 = 29;
 let PPOLL: i64 = 73;
 let RENAMEAT2: i64 = 276;
+let MKDIRAT: i64 = 34;
 let OPENAT: i64 = 56;
 let GETCWD: i64 = 17;
 let CHDIR: i64 = 49;

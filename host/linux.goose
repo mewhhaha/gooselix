@@ -80,6 +80,12 @@ export fn hx_suspend() -> i64 { call(sys::KILL, call(sys::GETPID), 19) }
 export fn hx_pid() -> i64 { call(sys::GETPID) }
 export fn hx_getcwd(ptr: i64, len: i64) -> i64 { call(sys::GETCWD, span(ptr,len),len) }
 
+export fn hx_mkdir(ptr: i64, len: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::MKDIRAT,-100,host_address(path[..]),0x1ff);
+}
+
 export fn hx_chdir(ptr: i64, len: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
