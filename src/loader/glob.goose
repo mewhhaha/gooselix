@@ -345,6 +345,15 @@ fn simple_match(bytes: const u8[:], pattern: Pattern, name: const u8[:]) -> bool
     return starts_with(name,left) && (pattern.fast == Fast.Span || !contains(name[left.len..end],'/'));
 }
 
+// A successful match must contain this byte sequence. The second
+// result is true if the sequence must be at the end of the path.
+fn required_literal(g: const Set&, p: Pattern) -> const u8[:],bool {
+    if p.fast == Fast.Program { return g.bytes[p.prefix..p.stop],p.check == Check.Suffix; }
+    if p.fast == Fast.Exact || p.fast == Fast.PathEnd { return g.bytes[p.prefix..p.stop],true; }
+    if p.stop > p.middle { return g.bytes[p.middle..p.stop],true; }
+    return g.bytes[p.prefix..p.middle],false;
+}
+
 fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
     if pattern.fast != Fast.Program { return simple_match(g.bytes,pattern,name); }
     if pattern.stop > pattern.prefix {

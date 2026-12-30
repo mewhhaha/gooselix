@@ -145,6 +145,23 @@ fn main() {
     assert(syntax::language(syntax::language_id("rust")).rainbow_brackets == -1);
     var invalid = syntax::Profiles {};
     assert(!syntax::load_profiles(invalid,"[[language]]\nname='rust'\nrainbow-brackets='always'\n",err));
+    var tied = syntax::Profiles {};
+    var rules: u8[>..] = [];
+    // The later match has the same length as the exact filename.
+    // The longer relative path takes precedence over both.
+    format(rules,
+        "[[language]]\nname='rust'\nfile-types=[{glob='binary'}, {glob='src/binary'}, {glob='b*'}]\n",
+        "[[language]]\nname='python'\nfile-types=[{glob='binar*'}, {glob='*y'}]\n",
+        "[[language]]\nname='go'\nfile-types=[{glob='src/{c,d}/*.h'}, {glob='*p'}]\n");
+    assert(syntax::load_profiles(tied,rules,err));
+    syntax::install_profiles(tied);
+    for _ in 2 {
+        assert(syntax::language_name(syntax::detect("/tmp/binary","")) == "python");
+        assert(syntax::language_name(syntax::detect("/tmp/src/binary","")) == "rust");
+        assert(syntax::language_name(syntax::detect("/src/c/dir/abc.h","")) == "go");
+        assert(syntax::language_name(syntax::detect("/tmp/bp","")) == "go");
+        assert(syntax::language_name(syntax::detect("/tmp/by","")) == "python");
+    }
     var blank = syntax::Profiles {};
     syntax::install_profiles(blank);
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","")) == "rust");

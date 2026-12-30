@@ -9,8 +9,23 @@ import core.syntax.languages;
 import loader.glob;
 import stdx.path;
 
-struct FileTypeGlob { pattern: glob::Pattern, full: bool, language: i64, length: i64 }
+struct FileTypeGlob {
+    pattern: glob::Pattern,
+    full: bool,
+    language: i64,
+    length: i64,
+    next: i64 = -1,
+}
 var file_types: FileTypeGlob[>..] = [];
+// File globs have one of three kinds of required literals. Index
+// suffixes by their final two bytes and other literals by a pair that
+// must occur somewhere in the path. Only patterns with no such pair
+// need checking for every path. Collisions just add candidates.
+var suffixes: i64[512] = [-1;512];
+var fragments: i64[512] = [-1;512];
+var unindexed = -1;
+var visited: i64[512] = [0;512];
+var search_id = 0;
 var matcher = glob::Set {};
 // Own the keys. A config reload can replace the source arena, and
 // retaining slices into it would leave the previous index dangling.
@@ -70,13 +85,31 @@ fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGl
         }
     }
     let code,ok = glob::compile_set(g,if full { actual } else { suffix },glob::Mode.Language);
-    return FileTypeGlob { pattern:code, full:full, language:id, length:length },ok;
+    return FileTypeGlob { pattern:code, full:full, language:id, length:length, .. },ok;
 }
+
+fn pair_hash(a: u8, b: u8) -> i64 { ((a as i64)*131 ^ b) & 511 }
 
 fn index_glob(pattern: const u8[:], id: i64) {
     if pattern.len == 0 { return; }
-    let entry,ok = compile_file_type(matcher,pattern,id);
-    if ok { file_types.push(entry); }
+    var entry,ok = compile_file_type(matcher,pattern,id);
+    if !ok { return; }
+    let literal,suffix = glob::required_literal(matcher,entry.pattern);
+    let index = file_types.len;
+    if literal.len < 2 {
+        entry.next = unindexed;
+        unindexed = index;
+    } else {
+        let n = pair_hash(literal[literal.len-2],literal[literal.len-1]);
+        if suffix {
+            entry.next = suffixes[n];
+            suffixes[n] = index;
+        } else {
+            entry.next = fragments[n];
+            fragments[n] = index;
+        }
+    }
+    file_types.push(entry);
 }
 
 fn file_type_matches(g: glob::Set&, entry: FileTypeGlob, name: const u8[:], file: const u8[:]) -> bool {
@@ -90,6 +123,9 @@ fn index_languages() {
     reset(by_extension);
     reset(by_shebang);
     file_types.clear();
+    for &head in suffixes { head = -1; }
+    for &head in fragments { head = -1; }
+    unindexed = -1;
     glob::restore(matcher,glob::Mark { code:0,intervals:0,bytes:0 });
     for n in language_count() {
         let i = if profiles.order.len == 0 { n } else { profiles.order[n] };
@@ -159,21 +195,38 @@ fn filename_extension(name: const u8[:]) -> const u8[:] {
     return path::extension(name[..end]);
 }
 
+// GlobSet reports matches in definition order. max_by_key takes
+// the last of the longest matches, independently of our bucket order.
+fn match_candidates(first: i64, best: i64&, name: const u8[:], file: const u8[:]) {
+    var n = first;
+    while n >= 0 {
+        let size = file_types[n].length;
+        let prior = if best < 0 { -1 } else { file_types[best].length };
+        if (size > prior || (size == prior && n > best)) &&
+                file_type_matches(matcher,file_types[n],name,file) { best = n; }
+        n = file_types[n].next;
+    }
+}
+
 fn detect(name: const u8[:], text: const u8[:]) -> i64 {
     if name.len == 0 && !starts_with(text,"#!") { return -1; }
     index_languages();
     let file = path::basename(name);
     var found = -1;
-    var longest = -1;
-    if file.len > 0 {
-        for entry in file_types {
-            if entry.length >= longest && file_type_matches(matcher,entry,name,file) {
-                longest = entry.length;
-                found = entry.language;
+    match_candidates(unindexed,found,name,file);
+    if name.len >= 2 {
+        let tail = pair_hash(name[name.len-2],name[name.len-1]);
+        match_candidates(suffixes[tail],found,name,file);
+        search_id += 1;
+        for i in 1..name.len {
+            let n = pair_hash(name[i-1],name[i]);
+            if fragments[n] >= 0 && visited[n] != search_id {
+                visited[n] = search_id;
+                match_candidates(fragments[n],found,name,file);
             }
         }
-        if found >= 0 { return found; }
     }
+    if found >= 0 { return file_types[found].language; }
     let id = lookup(by_extension,filename_extension(name));
     if id >= 0 { return id; }
     let interpreter,_ = shebang_marker(text);
