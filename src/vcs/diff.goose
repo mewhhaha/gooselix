@@ -86,6 +86,15 @@ fn hunks_intersecting_line_ranges(hunks: const Hunk[:], ranges: const LineRange[
     hits.clear();
     var i = 0;
     for r in ranges {
+        if i >= hunks.len { break; }
+        if nth_hunk(hunks, i, inverted).after_end < r.start {
+            var end = hunks.len;
+            while i < end {
+                let middle = (i + end) / 2;
+                if nth_hunk(hunks, middle, inverted).after_end < r.start { i = middle + 1; }
+                else { end = middle; }
+            }
+        }
         while i < hunks.len {
             let h = nth_hunk(hunks, i, inverted);
             if h.after_start > r.end { break; }

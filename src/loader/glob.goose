@@ -14,12 +14,14 @@ struct Instruction { op: Op, a: i64 = 0, b: i64 = 0, negated: bool = false }
 struct Interval { low: i64, high: i64 }
 struct Group { branch: i64, jump: i64 = -1 }
 struct Mark { code: i64, intervals: i64, bytes: i64 }
+enum Fast { Program, Exact, PathEnd, Component, Span, Basename, Subpath }
 struct Pattern {
     start: i64 = 0,
     end: i64 = 0,
     prefix: i64 = 0,
     stop: i64 = 0,
-    fast: i64 = 0,
+    middle: i64 = 0,
+    fast: Fast = Fast.Program,
     mode: Mode = Mode.Scalar,
 }
 root struct Set {
@@ -147,10 +149,7 @@ fn compile_code(g: Set&, pattern: const u8[:], editor: bool, mode: Mode) -> bool
             let separator = first == 0 || pattern[first - 1] == '/' || (bytewise && branch_start);
             let recursive_star = separator && (if bytewise { p - first == 2 } else { p - first >= 2 });
             let branch_end = braces.len > 0 && p < pattern.len && (pattern[p] == ',' || pattern[p] == '}');
-            if bytewise && first == 0 && p == 2 && pattern == "**/" {
-                g.code.push(Instruction { op:Op.Recursive, .. });
-                p += 1;
-            } else if recursive_star && p < pattern.len && pattern[p] == '/' {
+            if recursive_star && p < pattern.len && pattern[p] == '/' {
                 g.code.push(Instruction { op:Op.Dir, .. });
                 g.code.push(Instruction { op:Op.DirBody, .. });
                 p += 1;
@@ -205,29 +204,70 @@ fn compile_set(g: Set&, pattern: const u8[:], mode: Mode) -> Pattern, bool {
     return compile(g,pattern,true,mode);
 }
 
+// The common byte globs need only literal comparisons. Inspect the
+// instructions so escapes, recursive stars and the globset dialect have
+// already been resolved. Keep the general automaton for alternatives,
+// classes, and sequences with more than one variable-length wildcard.
+fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
+    let code = g.code[m.code..];
+    // Consecutive recursive directory prefixes coalesce in globset.
+    // A glob consisting solely of those prefixes matches any path.
+    var at = 0;
+    while at+1 < code.len && code[at].op == Op.Dir { at += 2; }
+    let anywhere = at > 0;
+    if anywhere && at == code.len { return Pattern { fast:Fast.Span,mode:mode, .. }; }
+    var middle = -1;
+    var across = mode == Mode.Language;
+    var slash = false;
+    while at < code.len {
+        let op = code[at].op;
+        if op == Op.Literal {
+            g.bytes.push(code[at].a as u8);
+            if code[at].a == '/' { slash = true; }
+        } else if middle < 0 && (op == Op.Star || op == Op.Recursive) {
+            middle = g.bytes.len;
+            if op == Op.Recursive { across = true; }
+        } else if middle < 0 && op == Op.Dir && at+3 == code.len && code[at+2].op == Op.Star {
+            // A trailing **/* covers the same paths as a recursive star.
+            middle = g.bytes.len;
+            across = true;
+            break;
+        } else { return Pattern {}; }
+        at += 1;
+    }
+    var fast = Fast.Exact;
+    if middle < 0 {
+        if anywhere { fast = Fast.PathEnd; }
+        middle = g.bytes.len;
+    } else if anywhere {
+        if across { fast = Fast.Subpath; }
+        else if slash { return Pattern {}; }
+        else { fast = Fast.Basename; }
+    } else { fast = if across { Fast.Span } else { Fast.Component }; }
+    return Pattern { prefix:m.bytes, middle:middle, stop:g.bytes.len, fast:fast, mode:mode, .. };
+}
+
 fn compile(g: Set&, pattern: const u8[:], editor: bool, mode: Mode = Mode.Scalar) -> Pattern, bool {
     let m = mark(g);
-    // Exact basenames, simple prefixes and suffixes are common in ignore
-    // files. They need no state list and no Unicode decoding per entry.
-    var fast = 1;
-    var start = 0;
-    var end = pattern.len;
-    for c,i in pattern {
-        if c == '*' && i == 0 && fast == 1 { fast = 2; start = 1; }
-        else if c == '*' && i + 1 == end && fast == 1 { fast = 3; end -= 1; }
-        else if c == '*' || c == '?' || c == '[' || c == '\\' || c == '/' ||
-                (editor && (c == '{' || c == '}')) { fast = 0; break; }
-    }
-    if fast > 0 {
-        g.bytes.append(pattern[start..end]);
-        return Pattern { prefix:m.bytes,stop:g.bytes.len,fast:fast,mode:mode, .. },true;
-    }
     if !compile_code(g,pattern,editor,mode) {
         restore(g,m);
         return Pattern {},false;
     }
+    if mode != Mode.Scalar {
+        let simple = simplify(g,m,mode);
+        if simple.fast != Fast.Program {
+            g.code.pop_n(g.code.len-m.code);
+            return simple,true;
+        }
+        g.bytes.pop_n(g.bytes.len-m.bytes);
+        // Reject unrelated subtrees before visiting the full automaton.
+        for ins in g.code[m.code..] {
+            if ins.op != Op.Literal { break; }
+            g.bytes.push(ins.a as u8);
+        }
+    }
     g.code.push(Instruction { op:Op.End, .. });
-    return Pattern { start:m.code,end:g.code.len,mode:mode, .. },true;
+    return Pattern { start:m.code,end:g.code.len,prefix:m.bytes,stop:g.bytes.len,mode:mode, .. },true;
 }
 
 fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {
@@ -243,14 +283,37 @@ fn unit(name: const u8[:], p: i64, mode: Mode) -> i64,i64 {
     return name[p],p+1;
 }
 
-fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
-    let separator = pattern.mode != Mode.Language;
-    if pattern.fast > 0 {
-        let literal = g.bytes[pattern.prefix..pattern.stop];
-        if pattern.fast == 1 { return name == literal; }
-        if pattern.fast == 2 { return ends_with(name,literal) && (!separator || !contains(name,'/')); }
-        return starts_with(name,literal) && (!separator || !contains(name,'/'));
+fn path_end(name: const u8[:], suffix: const u8[:]) -> bool {
+    if !ends_with(name,suffix) { return false; }
+    return name.len == suffix.len || name[name.len-suffix.len-1] == '/';
+}
+
+fn simple_match(bytes: const u8[:], pattern: Pattern, name: const u8[:]) -> bool {
+    let left = bytes[pattern.prefix..pattern.middle];
+    if pattern.fast == Fast.Exact { return name == left; }
+    if pattern.fast == Fast.PathEnd { return path_end(name,left); }
+    let right = bytes[pattern.middle..pattern.stop];
+    if name.len < left.len+right.len || !ends_with(name,right) { return false; }
+    let end = name.len-right.len;
+    if pattern.fast == Fast.Basename {
+        var i = end;
+        while i > 0 && name[i-1] != '/' { i -= 1; }
+        return starts_with(name[i..end],left);
     }
+    if pattern.fast == Fast.Subpath {
+        if starts_with(name,left) { return true; }
+        for i in end-left.len {
+            if name[i] == '/' && starts_with(name[i+1..end],left) { return true; }
+        }
+        return false;
+    }
+    return starts_with(name,left) && (pattern.fast == Fast.Span || !contains(name[left.len..end],'/'));
+}
+
+fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
+    if pattern.fast != Fast.Program { return simple_match(g.bytes,pattern,name); }
+    if pattern.stop > pattern.prefix && !starts_with(name,g.bytes[pattern.prefix..pattern.stop]) { return false; }
+    let separator = pattern.mode != Mode.Language;
     while g.seen.len < pattern.end - pattern.start { g.seen.push(0); }
     g.current.clear();
     g.current.push(pattern.start);

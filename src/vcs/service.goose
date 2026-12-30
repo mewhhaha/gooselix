@@ -169,15 +169,59 @@ fn poll_git(flush: bool) {
     }
 }
 
+// Reuse the active line index when applying large sets of hunks. LSP also
+// treats standalone CR as a line ending. Build a filtered index only for
+// documents containing those, so Git and Helix still agree on LF line numbers.
+var git_lines_version: i64 = -1;
+var git_lines: i64[>..] = [];
+
+fn git_line_starts() -> const i64[:] {
+    if git_lines_version != buffer.version {
+        git_lines_version = buffer.version;
+        git_lines.clear();
+        for p, i in buffer.starts {
+            if p > 0 && buffer.text[p - 1] != '\n' {
+                if git_lines.len == 0 { git_lines.append(buffer.starts[..i]); }
+            } else if git_lines.len > 0 { git_lines.push(p); }
+        }
+    }
+    if git_lines.len > 0 { return git_lines[..]; }
+    buffer.starts[..]
+}
+
+fn git_line_pos(row: i64) -> i64 {
+    let offsets = git_line_starts();
+    if row < 0 { return 0; }
+    if row >= offsets.len { return buffer.text.len; }
+    offsets[row]
+}
+
+fn git_line_index(pos: i64) -> i64 {
+    let offsets = git_line_starts();
+    var a = 0;
+    var b = offsets.len;
+    while a + 1 < b {
+        let mid = (a + b) / 2;
+        if offsets[mid] <= pos { a = mid; }
+        else { b = mid; }
+    }
+    a
+}
+
+fn git_line_range(r: hx::Range) -> vcs::LineRange {
+    let start = hx::lo(r);
+    vcs::LineRange { git_line_index(start), git_line_index(max(start, hx::hi(r) - 1)) }
+}
+
 fn hunk_selection(h: vcs::Hunk) -> hx::Range {
-    let a = hx::line_pos(buffer.text, h.after_start);
+    let a = git_line_pos(h.after_start);
     let b = if h.after_start == h.after_end { hx::next_grapheme(buffer.text, a) }
-            else { hx::line_pos(buffer.text, h.after_end) };
+            else { git_line_pos(h.after_end) };
     hx::range(a, b)
 }
 
 fn move_change(range: hx::Range, forward: bool) -> hx::Range {
-    let line = hx::line_number(buffer.text, hx::cursor(buffer.text, range));
+    let line = git_line_index(hx::cursor(buffer.text, range));
     let i = if forward { vcs::next_hunk(vcs::hunks(active_diff()), line) } else { vcs::prev_hunk(vcs::hunks(active_diff()), line) };
     if i < 0 { return range; }
     let count = min(buffer.count - 1, vcs::hunks(active_diff()).len);
@@ -190,7 +234,7 @@ fn move_change(range: hx::Range, forward: bool) -> hx::Range {
 }
 
 fn select_change(r: hx::Range) -> hx::Range {
-    let line = hx::line_number(buffer.text, hx::cursor(buffer.text, r));
+    let line = git_line_index(hx::cursor(buffer.text, r));
     let idx = vcs::hunk_at(vcs::hunks(active_diff()), line, false);
     if idx < 0 { return r; }
     hx::with_direction(hunk_selection(vcs::hunks(active_diff())[idx]), r.anchor <= r.head)
@@ -199,12 +243,10 @@ fn select_change(r: hx::Range) -> hx::Range {
 fn reset_change(start: i64, end: i64) {
     var lines: vcs::LineRange[>..] = [];
     for r in buffer.ranges {
-        let a, b = hx::line_range(buffer.text, r);
-        lines.push(vcs::LineRange { a, b });
+        lines.push(git_line_range(r));
     }
     if lines.len == 0 {
-        let a, b = hx::line_range(buffer.text, hx::range(start, end));
-        lines.push(vcs::LineRange { a, b });
+        lines.push(git_line_range(hx::range(start, end)));
     }
     var hits: i64[>..] = [];
     vcs::hunks_intersecting_line_ranges(vcs::hunks(active_diff()), lines, hits);
@@ -212,7 +254,7 @@ fn reset_change(start: i64, end: i64) {
         let h = vcs::hunks(active_diff())[idx];
         let a = vcs::offsets(active_diff())[h.before_start];
         let b = vcs::offsets(active_diff())[h.before_end];
-        edit(hx::line_pos(buffer.text, h.after_start), hx::line_pos(buffer.text, h.after_end),
+        edit(git_line_pos(h.after_start), git_line_pos(h.after_end),
              vcs::bytes(active_diff().base)[a..b]);
     }
     if hits.len == 0 { status("There are no changes under any selection", event::Severity.Error); }

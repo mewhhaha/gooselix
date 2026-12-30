@@ -71,47 +71,6 @@ fn flatten_dir(full: u8[>..]&) {
     }
 }
 
-// Canonicalize every path component for WalkBuilder's symlink filter.
-// Merely reading the last link misses targets inside a linked directory.
-// The picker still emits names relative to the root supplied by its caller.
-fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
-    if !starts_with(pathname,"/") { return false; }
-    var rest: u8[>..] = [];
-    var target: u8[>..] = [];
-    var link: u8[4096] = [0;4096];
-    rest.append(pathname);
-    out.push('/');
-    var p = 1;
-    var links = 0;
-    while p < rest.len {
-        let start = p;
-        while p < rest.len && rest[p] != '/' { p += 1; }
-        let piece = rest[start..p];
-        if piece.len == 0 || piece == "." { p += 1; continue; }
-        if piece == ".." {
-            let parent = path::parent(out).len;
-            out.pop_n(out.len-parent);
-            p += 1;
-            continue;
-        }
-        let n = out.len;
-        if out.len > 1 { out.push('/'); }
-        out.append(piece);
-        let len = unix::hx_readlink(out,link[..]);
-        if len == -22 { p += 1; continue; }
-        if len <= 0 || len >= link.len || links >= 40 { return false; }
-        links += 1;
-        out.pop_n(out.len-(if link[0] == '/' { 1 } else { n }));
-        target.clear();
-        target.append(link[..len]);
-        target.append(rest[p..]);
-        rest.clear();
-        rest.append(target);
-        p = 0;
-    }
-    return true;
-}
-
 fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
     var absolute: u8[>..] = [];
     if !physical(pathname,absolute) { return true; }
@@ -193,7 +152,11 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             if w.base.len == 1 { w.logical.push('/'); }
             w.logical.append(w.full[w.base.len..]);
         }
-        if ignored(rules,w.full,name,dir && (!symlink || opts.follow),frame.git,w.logical) { continue; }
+        // The ignore and file-type filters see a link's own type when
+        // following is off. Explorer presentation still uses its target.
+        let entry_dir = dir && (!symlink || opts.follow);
+        if !entry_dir && !opts.all_files && compressed(name) { continue; }
+        if ignored(rules,w.full,name,entry_dir,frame.git,w.logical) { continue; }
         if dir {
             if opts.explorer {
                 if opts.flatten { flatten_dir(w.full); }
@@ -201,7 +164,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
                 let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git,symlink);
             }
-        } else if (opts.explorer || path::regular(meta)) && (opts.all_files || !compressed(name)) {
+        } else if opts.explorer || path::regular(meta) {
             if opts.explorer { add(w.files_only,w.full[w.offset..],false); }
             else { add(out,w.full[w.offset..],false); }
         }

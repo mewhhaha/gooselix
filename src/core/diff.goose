@@ -150,11 +150,33 @@ fn histogram(a: const i64[:], b: const i64[:], work: Work&) -> Change, bool {
     return best, common;
 }
 
+// When every shared line occurs once on each side and the order is
+// unchanged, every choice of Histogram anchor yields the same matching.
+// Join these anchors in one pass so a long series of equally short changes
+// does not repeatedly rescan the entire remaining suffix.
+fn ordered_anchors(before: const i64[:], after: const i64[:], positions: i64[:],
+                   removed: bool[:], added: bool[:]) -> bool {
+    for id, i in before {
+        positions[id] = if positions[id] == -1 { i } else { -2 };
+    }
+    var previous = -1;
+    for id in after {
+        let at = positions[id];
+        if at == -1 { continue; }
+        if at <= previous { return false; }
+        previous = at;
+    }
+    for &value in removed { value = true; }
+    for id, i in after {
+        let at = positions[id];
+        if at < 0 { added[i] = true; }
+        else { removed[at] = false; }
+    }
+    true
+}
+
 fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
     var work = Work {};
-    work.first.resize(input.tokens, 0);
-    work.count.resize(input.tokens, 0);
-    work.next.resize(input.before.len, 0);
     var full = Change { 0, input.before.len, 0, input.after.len };
     while full.start < full.end && full.a < full.b && input.before[full.start] == input.after[full.a] {
         full.start++;
@@ -164,6 +186,11 @@ fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
         full.end--;
         full.b--;
     }
+    work.first.resize(input.tokens, -1);
+    if ordered_anchors(input.before[full.start..full.end], input.after[full.a..full.b], work.first,
+                       removed[full.start..full.end], added[full.a..full.b]) { return; }
+    work.count.resize(input.tokens, 0);
+    work.next.resize(input.before.len, 0);
     work.stack.push(full);
     while work.stack.len > 0 {
         let h = work.stack.pop();

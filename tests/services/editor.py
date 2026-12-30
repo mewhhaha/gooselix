@@ -67,6 +67,36 @@ class Motions(Sandbox):
             result = self.snapshot(f"<space>g{query}<ret>", moved.name)
             self.assertEqual(result["text"], file.read_text(), (query, result))
 
+    def test_many_git_changes(self):
+        # Alternating unique anchors otherwise rescan every suffix. Reset
+        # and undo must each apply all 30,000 disjoint edits as one command.
+        self.git("init", "--initial-branch=main")
+        rows = [f"{i:07d}\n" for i in range(60000)]
+        baseline = "".join(rows)
+        path = self.file("many.txt", baseline.encode())
+        self.git("add", path.name)
+        self.git("commit", "-m", "Original")
+        for i in range(0, len(rows), 2):
+            rows[i] = "X" + rows[i][1:]
+        changed = "".join(rows)
+        path.write_text(changed)
+        reset = self.snapshot("%:diffg<ret>", path.name)
+        self.assertEqual(reset["status"], "Reset 30000 changes")
+        self.assertEqual(reset["text"], baseline)
+        self.assertEqual(self.snapshot("%:diffg<ret>u", path.name)["text"], changed)
+        self.assertEqual(path.read_text(), changed)
+
+    def test_git_rows_with_carriage_returns(self):
+        # Standalone CR advances LSP positions but remains part of a Git line.
+        self.git("init", "--initial-branch=main")
+        original = "one\rtwo\r\nthree\r\nfour"
+        path = self.file("mixed.txt", original.encode())
+        self.git("add", path.name)
+        self.git("commit", "-m", "Original")
+        path.write_bytes(b"one\rtwo\r\nchanged\r\nfour")
+        self.assertEqual(self.snapshot("]g", path.name)["selections"], [[9, 18]])
+        self.assertEqual(self.snapshot("]g:diffg<ret>", path.name)["text"], original)
+
     def test_git_preferred_encoding(self):
         self.git("init", "--initial-branch=main")
         self.file(".editorconfig", b"root = true\n[*.txt]\ncharset = latin1\n")

@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 
-EXPECTED = "e3de5f4be77e85f849bf374cb681b01201a434b42623f9acfacdde8d77a781ed"
+EXPECTED = "48aa623d4b66ca81923c51b9d656a82b576801fe31d196ef0b3ec214ac783b88"
 
 
 def setup(tmp):
@@ -167,6 +167,65 @@ def matrix(work):
     ):
         (xdg.parent / ".gitconfig").write_text(cfg)
         yield f"gitconfig:{i}", root, "depth", env
+
+    # Worktree pointers and ignore files are line-oriented UTF-8 streams.
+    # A bad line in an ignore file preserves only the earlier rules.
+    linked = work / "linked"
+    linked.mkdir()
+    common = work / "metadata"
+    private = common / "worktrees/card"
+    for folder, rule in [(common, "omit.md"), (private, "private.md")]:
+        (folder / "info").mkdir(parents=True)
+        (folder / "info/exclude").write_text(rule)
+    for name in ["omit.md", "private.md", "first", "last", "kept"]:
+        (linked / name).touch()
+    pointer = "gitdir: " + str(private)
+    for i, (gitdir, shared) in enumerate(
+        [
+            (pointer, "../.."),
+            (pointer, str(common)),
+            (pointer + "\r\nignored", "../..\r\nignored"),
+            (pointer + "\n\udcff", "../..\n\udcff"),
+            (pointer, "metadata"),
+            ("gitdir: metadata/worktrees/card", "../.."),
+            ("gitdir:" + str(private), "../.."),
+            ("gitdir:  " + str(private), "../.."),
+            (pointer + " ", "../.."),
+            (pointer, "../.. "),
+            (pointer, "../..\udcff"),
+            (pointer, "../..\0"),
+            (pointer, ""),
+            (pointer, None),
+        ]
+    ):
+        (linked / ".git").write_bytes(os.fsencode(gitdir))
+        commondir = private / "commondir"
+        if shared is None:
+            commondir.unlink(missing_ok=True)
+        else:
+            commondir.write_bytes(os.fsencode(shared))
+        yield f"worktree:{i}", linked, "files", env
+    for name in [".ignore", ".gitignore", ".helix/ignore"]:
+        ignore_file = linked / name
+        ignore_file.parent.mkdir(exist_ok=True)
+        for i, content in enumerate(
+            [
+                b"\xef\xbb\xbf\xef\xbb\xbffirst\nlast\n",
+                b"first\r\nbad\xff\nlast\n",
+                b"bad\xff\nfirst\nlast",
+                b"first\n\xef\xbb\xbflast\n",
+            ]
+        ):
+            ignore_file.write_bytes(content)
+            yield f"{name}:{i}", linked, "files", env
+        ignore_file.unlink()
+    archives = work / "archives"
+    (archives / "folder.gz").mkdir(parents=True)
+    (archives / "folder.gz/inner").touch()
+    (archives / "folder.zip").symlink_to(linked)
+    (archives / "file.gz").symlink_to(linked / "kept")
+    for mode in ["entries", "nofollow", "files", "search"]:
+        yield f"archives:{mode}", archives, mode, env
 
 
 def compare(reference_dir):
