@@ -29,6 +29,12 @@ fn insert(active: Active&, rendered: const Rendered&, at: i64) {
         s.choice_end += active.choices.len;
         active.stops.push(s);
     }
+    // A discarded duplicate definition may be the only occurrence of
+    // the final tabstop. Keep navigation out of that inactive placeholder.
+    if rendered.stops.len == 0 || rendered.stops[rendered.stops.len - 1].id != 0 {
+        let end = at + rendered.text.len;
+        active.stops.push(Stop { id: 0, start: end, end: end, .. });
+    }
     active.choices.append(rendered.choices);
 }
 

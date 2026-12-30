@@ -10,13 +10,24 @@ import core.snippets.parser;
 fn elaborate(elements: Element[>..]&) {
     var defs = dictionary<i64,i64> {};
     var final = false;
-    for element, i in elements {
-        if element.id == 0 { final = true; continue; }
-        if element.id > 0 && (element.kind == Kind.Choice ||
-           (element.kind == Kind.Placeholder && element.past > i + 1)) {
-            // The first nonempty default also supplies preceding $1 mirrors.
-            let _ = defs.get_or_insert(element.id, i);
+    // Helix elaborates the children of a placeholder before registering
+    // that placeholder. The first definition wins, including a plain $1.
+    var open: i64[>..] = [];
+    var i = 0;
+    while i < elements.len || open.len > 0 {
+        if open.len > 0 && elements[open[open.len - 1]].past <= i {
+            let at = open[open.len - 1];
+            open.pop_n(1);
+            let _ = defs.get_or_insert(elements[at].id, at);
+            continue;
         }
+        let e = elements[i];
+        if e.id == 0 { final = true; i = e.past; continue; }
+        if e.id > 0 {
+            if e.past > i + 1 { open.push(i); }
+            else { let _ = defs.get_or_insert(e.id, i); }
+        }
+        i++;
     }
     for &element in elements {
         let d .= defs.get(element.id);
@@ -52,7 +63,11 @@ fn capture(out: u8[>..]&, cap: const u8[:], instruction: const u8[:]) {
 fn replacement(out: u8[>..]&, fmt: const u8[:], text: const u8[:], slots: const i64[:]) {
     var p = 0;
     while p < fmt.len {
-        if fmt[p] == '\\' && p + 1 < fmt.len { out.push(fmt[p + 1]); p += 2; continue; }
+        if fmt[p] == '\\' && p + 1 < fmt.len && (fmt[p + 1] == '/' || fmt[p + 1] == '\\') {
+            out.push(fmt[p + 1]);
+            p += 2;
+            continue;
+        }
         if fmt[p] != '$' { out.push(fmt[p]); p++; continue; }
         let braced = p + 1 < fmt.len && fmt[p + 1] == '{';
         let a = p + (if braced { 2 } else { 1 });
@@ -62,7 +77,7 @@ fn replacement(out: u8[>..]&, fmt: const u8[:], text: const u8[:], slots: const 
         let idx, valid = parse_int(fmt[a..b]);
         var instruction: const u8[:] = fmt[..0];
         if braced {
-            let end = until(fmt, b, '}', false);
+            let end = until(fmt, b, '}');
             if end < 0 { out.push('$'); p++; continue; }
             if end > b && fmt[b] == ':' { instruction = fmt[b + 1..end]; }
             p = end + 1;
@@ -83,7 +98,6 @@ fn transform(out: u8[>..]&, source: const u8[:], elem: Element, input: const u8[
     var expr: u8[>..] = [];
     if find(opts, "m") < 0 { expr.append("(?-m)"); }
     if find(opts, "i") >= 0 { expr.append("(?i)"); }
-    if find(opts, "s") >= 0 { expr.append("(?s)"); }
     for i in pattern.len {
         if pattern[i] == '\\' && i + 1 < pattern.len && pattern[i + 1] == '/' { continue; }
         expr.push(pattern[i]);

@@ -1521,6 +1521,18 @@ enable = {str(enabled).lower()}
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), "print(input)\n")
 
+    def test_snippet_defaults(self):
+        self.env["TEST_SNIPPET"] = "run($1, ${1:later}, ${TM_FILENAME:fallback})$0"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r")
+        self.expect(b"fallback")
+        self.send(b"v\t\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("completion", "didChange")
+        self.assertEqual(self.source.read_text(), "run(v, v, fallback)\n")
+
     def commit_completion(self, keys, expected, no_reply=False):
         self.env.update(RESOLVE_ITEM="1", DELAY_RESOLVE="1")
         if no_reply:

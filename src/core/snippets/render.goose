@@ -6,6 +6,9 @@ import core.selection;
 import core.snippets.elaborate;
 
 struct Context {
+    // The fork's Document::snippet_ctx supplies no variable resolver.
+    // Custom callers may opt in to file, workspace and cursor variables.
+    resolve_variables: bool = false,
     path: const u8[:] = "", workspace: const u8[:] = "",
     selected: const u8[:] = "", current_word: const u8[:] = "", current_line: const u8[:] = "",
     line_index: i64 = 0, cursor_index: i64 = 0,
@@ -63,37 +66,42 @@ fn resolve(name: const u8[:], ctx: Context, out: u8[>..]&) -> bool {
 
 fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
     let width = clamp(ctx.tab_width, 1, 256);
+    var off = 0;
+    for c in ctx.indent { off += if c == '\t' { width - off % width } else { 1 }; }
     var p = 0;
-    while p < text.len {
-        if dst.at_newline {
-            var col = 0;
-            while p < text.len && (text[p] == '\t' || text[p] == ' ') {
-                col += if text[p] == '\t' { width - col % width } else { 1 };
-                p++;
-            }
-            if !ctx.spaces {
-                for i in col / width { dst.text.push('\t'); }
-                col %= width;
-            }
-            for i in col { dst.text.push(' '); }
-            if p == text.len { break; }
-        }
-        let start = p;
+    loop {
+        var i = p;
         while p < text.len && text[p] != '\n' { p++; }
-        let end = if p > start && text[p - 1] == '\r' { p - 1 } else { p };
-        dst.text.append(text[start..end]);
-        dst.at_newline = p < text.len;
-        if dst.at_newline {
+        let end = if p > i && text[p - 1] == '\r' { p - 1 } else { p };
+        let first = i == 0;
+        if !first {
             dst.text.append(ctx.newline);
             dst.text.append(ctx.indent);
-            p++;
         }
+        if !first || dst.at_newline {
+            // Tabs in the supplied text start at the visual column of
+            // the enclosing line's indentation, including partial tabs.
+            var col = 0;
+            while i < end && (text[i] == '\t' || text[i] == ' ') {
+                col += if text[i] == '\t' { width - (off + col) % width } else { 1 };
+                i++;
+            }
+            if !ctx.spaces {
+                for _ in col / width { dst.text.push('\t'); }
+                col %= width;
+            }
+            for _ in col { dst.text.push(' '); }
+            if i == end { dst.at_newline = true; }
+        }
+        dst.text.append(text[i..end]);
+        if p == text.len { break; }
+        p++;
     }
 }
 
 fn render_variable(dst: Rendered&, ctx: Context, src: const u8[:], e: Element) -> bool {
     var value: u8[>..] = [];
-    if resolve(src[e.a..e.b], ctx, value) {
+    if ctx.resolve_variables && resolve(src[e.a..e.b], ctx, value) {
         if e.kind == Kind.Transform {
             var expanded: u8[>..] = [];
             transform(expanded, src, e, value);
@@ -134,7 +142,7 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
                     stop.choice_start = dst.choices.len;
                     dst.choices.append(src[def.first..def.last]);
                     stop.choice_end = dst.choices.len;
-                } else {
+                } else if def.past > e.definition + 1 {
                     if !render_elements(dst, ctx, src, elements, e.definition + 1, def.past, e.id, depth + 1) {
                         return false;
                     }
@@ -161,10 +169,6 @@ fn render(source: const u8[:], ctx: Context, dst: Rendered&) -> bool {
     elaborate(nodes);
     dst.at_newline = ctx.at_newline;
     if !render_elements(dst, ctx, source, nodes, 0, nodes.len, -1, 0) { return false; }
-    // A final tabstop nested under an unused variable default can be skipped.
     sort(dst.stops) { a, b => earlier(a, b) };
-    if dst.stops.len == 0 || dst.stops[dst.stops.len - 1].id != 0 {
-        dst.stops.push(Stop { id: 0, start: dst.text.len, end: dst.text.len, .. });
-    }
     true
 }

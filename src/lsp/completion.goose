@@ -264,17 +264,11 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     out.len > start
 }
 
-fn snippet_context(at: i64, index: i64) -> snippet::Context {
-    let row = hx::line_number(buffer.text, at);
+fn snippet_context(at: i64) -> snippet::Context {
     let start = hx::line_start(buffer.text, at);
-    let end = hx::line_end(buffer.text, at);
     var indent = start;
     while indent < at && (buffer.text[indent] == ' ' || buffer.text[indent] == '\t') { indent++; }
-    let word = lsp::find_completion_range(buffer.text, true, at);
     return snippet::Context {
-        path: buffer.path, workspace: buffer.cwd,
-        current_word: hx::fragment(buffer.text, word), current_line: buffer.text[start..end],
-        line_index: row, cursor_index: index,
         indent: buffer.text[start..indent], newline: hx::auto_detect_line_ending(buffer.text),
         spaces: buffer.spaces, tab_width: buffer.tab_width, at_newline: indent == at, ..
     };
@@ -339,7 +333,7 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
         if r.anchor < last || r.head < r.anchor || r.head > buffer.text.len { continue; }
         let start = out.len;
         var rendered = snippet::Rendered {};
-        if is_snippet && snippet::render(text, snippet_context(r.anchor, edits.len), rendered) {
+        if is_snippet && snippet::render(text, snippet_context(r.anchor), rendered) {
             if select_stops { snippet::insert(stops, rendered, r.anchor + delta); }
             out.append(rendered.text);
         } else { out.append(text); }
@@ -438,7 +432,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             primary_pos = e.start + delta;
         }
         var rendered = snippet::Rendered {};
-        if is_snippet && snippet::render(e.replacement, snippet_context(e.start, index), rendered) {
+        if is_snippet && snippet::render(e.replacement, snippet_context(e.start), rendered) {
             snippet::insert(inserted, rendered, e.start + delta);
             edit(e.start, e.end, rendered.text);
             delta += rendered.text.len - (e.end - e.start);

@@ -666,10 +666,10 @@ fn test_snippet_parser() {
     let src = "$1 ${1:foo ${2:bar}}$0";
     assert(snippet::parse(src, nodes));
     snippet::elaborate(nodes);
-    assert(nodes[0].definition == 2);
+    assert(nodes[0].definition == 0 && nodes[2].definition == 0);
     assert(nodes[2].past == nodes.len - 1);
     nodes.clear();
-    assert(!snippet::parse("${1:broken", nodes));
+    assert(snippet::parse("${1:broken", nodes) && nodes[0].kind == snippet::Kind.Text);
     nodes.clear();
     let transform = "${TM_FILENAME/(.*)\\.rs$/${1:/pascalcase}/}";
     assert(snippet::parse(transform, nodes));
@@ -694,8 +694,8 @@ fn test_snippets() {
     assert(snippet::render("sizeof(${0:expression-or-type})", ctx, zero));
     assert(zero.text == "sizeof()" && zero.stops.len == 1 && zero.stops[0].start == 7);
     var nested = snippet::Rendered {};
-    let options = snippet::Context { path: "/source/my-file.rs", .. };
-    assert(snippet::render("${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}($1 ${1:foo ${2:bar}})", options, nested));
+    let options = snippet::Context { resolve_variables: true, path: "/source/my-file.rs", .. };
+    assert(snippet::render("${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}(${1:foo ${2:bar}} $1)", options, nested));
     assert(nested.text == "MyFile(foo bar foo bar)");
     assert(nested.stops.len == 5 && nested.stops[2].parent == 1);
     var active = snippet::Active {};
@@ -710,10 +710,10 @@ fn test_snippets() {
     snippet::map_changes(active, [diff::Change { 4, 4 + nested.text.len, 0, 0 }]);
     assert(!snippet::running(active) && !snippet::valid(active, 4));
     var cyclic = snippet::Rendered {};
-    assert(!snippet::render("${1:self $1}", ctx, cyclic));
+    assert(snippet::render("${1:self $1}", ctx, cyclic) && cyclic.text.len == 0);
     var multi = snippet::Rendered {};
     assert(snippet::render("${DUMMY:fallback}\n\t$TM_FILENAME", snippet::Context {
-        path: "/x.rs", indent: "  ", newline: "\r\n", tab_width: 2, ..
+        resolve_variables: true, path: "/x.rs", indent: "  ", newline: "\r\n", tab_width: 2, ..
     }, multi));
     assert(multi.text == "fallback\r\n    x.rs");
 }

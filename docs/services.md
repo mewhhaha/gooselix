@@ -66,7 +66,7 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | Event loop | [event](../src/event), [transport](../src/lsp/transport.goose) | Nonblocking reads and writes, partial frames, cancellation, timeouts, revision checks, debounced updates and redraw requests |
 | LSP | [lsp](../src/lsp), [lsp_types](../src/lsp_types) | Full and incremental synchronization across open documents, UTF-8/16/32 offsets, multiple providers, definitions, declarations, implementations, type definitions, references, highlights, symbol pickers, hover, signature help, document links, rename, code actions, formatting and workspace commands |
 | Diagnostics | [diagnostics](../src/lsp/diagnostics.goose), [decorations](../src/lsp/decorations.goose) | Push and pull diagnostics, picker and motions, diagnostic yank, automatic symbol highlighting, inlay hints and document colors |
-| Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variables, transforms and tabstops |
+| Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variable defaults, transforms and tabstops |
 | Save | [save](../src/lsp/save.goose), [files](../src/view/files.goose) | Ordered code actions, action resolution, configured external formatter or LSP formatting, write flags |
 | Workspace edits | [edits](../src/lsp/edits.goose), [result](../src/lsp/result.goose) | Versioned text changes, multiple files, resource operations, deferred command dispatch and server acknowledgments |
 | DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, scoped variable display, evaluation, stepping, pause, restart and termination |
@@ -113,6 +113,8 @@ Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combi
 Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly. Continue typing or press Backspace to filter an unselected menu. The [completion filter](../src/lsp/filter.goose) reuses complete lists, asks providers for updated incomplete lists and maps edits through the text typed since each response. File suggestions replace matching prefixes in the same directory as the primary cursor. Their documentation shows the file type, permissions and path.
 
 Use `Ctrl-n` and `Ctrl-p` to navigate and Enter to accept a selected candidate. A selected item can request documentation from the server. Accepting it with Enter, typing or leaving insert mode waits up to one second for an outstanding resolution. If the server times out or returns an error, the editor inserts the original candidate. Use `Ctrl-c` to dismiss it. Preview edits use the same insertion ranges and snippet expansion as acceptance, without changing history or sending text updates.
+
+The first occurrence of a tabstop controls later mirrors, even when it is a bare `$1`. Editor completions leave variable names unresolved, so `${TM_FILENAME:fallback}` inserts `fallback`. Custom renderers can opt into path and cursor variables with `snippet::Context.resolve_variables`. Tabs in multiline defaults align with the enclosing indentation. Malformed markers become literal text while later tabstops remain usable.
 
 When a server requests a choice with `window/showMessageRequest`, Enter sends the selected action to the server. Escape and `Ctrl-c` cancel the dialog. An unrelated key cancels the dialog and continues to the editor.
 
@@ -177,6 +179,7 @@ make build/hx build/test_services build/test_review
 build/test_services --allow-files / --allow-env '*' --
 python3 -B tests/services/integration.py
 python3 -B tests/services/hunks.py
+python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
 python3 -B tests/services/transactions.py
 python3 -B tests/services/review.py --editor build/hx
@@ -191,12 +194,13 @@ python3 -B tests/services/pylsp.py
 python3 -B tests/services/debugpy_loopback.py
 ```
 
-The hunk suite checks 12,200 line comparisons, 12,057 single-line character edits and 12,200 multiline transactions against digests measured from the Rust checkout. To compare individual cases, pass the matching Cargo dependencies directory and use the Rust toolchain that built it.
+The hunk suite checks 12,200 line comparisons, 12,057 single-line character edits and 12,200 multiline transactions against digests measured from the Rust checkout. The [snippet suite](../tests/services/snippets.py) compares rendered text and all tabstop ranges in 18,348 cases. These include mixed indentation, malformed markers, escaped literals and nested defaults. To compare individual cases, pass the matching Cargo dependencies directory and use the Rust toolchain that built it.
 
 For differential review tests, build `hx` from the matching Rust checkout. The harness compares JSON, sidecars and concurrent writes by Rust and Goose processes. Regeneration requires Python 3.11 or newer.
 
 ```sh
 python3 -B tests/services/hunks.py --reference-dir ../helix/target/debug/deps
+python3 -B tests/services/snippets.py --reference-dir ../helix/target/debug/deps
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 python3 -B tests/services/generate.py ../helix
 ```

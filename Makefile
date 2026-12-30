@@ -98,6 +98,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
 	$(PYTHON) -B tests/services/hunks.py
+	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/transactions.py

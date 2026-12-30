@@ -276,8 +276,9 @@ def run(log):
                                textEdit=dict(insert=span(), replace=replace, newText="SUGGESTED"))]
             else:
                 assert p["position"] == span()["end"], p
+                snippet = os.environ.get("TEST_SNIPPET", "print(${1:input})$0")
                 result = [dict(label="print", kind=3, insertTextFormat=2,
-                               textEdit=dict(range=span(), newText="print(${1:input})$0"))]
+                               textEdit=dict(range=span(), newText=snippet))]
         elif method == "completionItem/resolve":
             assert p["label"] == "print"
             if "NO_REPLY" in os.environ:
