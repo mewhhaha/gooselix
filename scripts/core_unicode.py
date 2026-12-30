@@ -52,6 +52,8 @@ def width_data():
                     widths[cp] = 0
     for cp in [*range(32), *range(127, 160), 0xCC0, 0xCC7, 0xCC8, 0xCCA, 0xCCB, 0x1B3B, 0x1B3D, 0x1B43]:
         widths[cp] = 0
+    # unicode-width 0.1.12 treats SOFT HYPHEN as one display cell.
+    widths[0xAD] = 1
     widths[0x115F] = 2
     # Bit 2 marks a base for an emoji presentation sequence with FE0F.
     for seq, *_ in read("emoji/emoji-variation-sequences.txt", WIDTH_VERSION):

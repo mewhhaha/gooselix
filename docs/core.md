@@ -80,7 +80,7 @@ For unmarked documents with no charset override, the detector examines the initi
 
 The ignore walker, EditorConfig, language detection and LSP globs each use their own globset options. These patterns operate on path bytes, so `?` matches one byte. Workspace trust uses a separate scalar-based dialect.
 
-Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 data used by the pinned width library. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
+Grapheme data follows Unicode 17.0. Cell widths follow the editor's `unicode-width` 0.1.12 with Unicode 15.1 data. Hard wrapping uses the separate 0.2.0 scalar widths used by `textwrap` 0.16.2. They differ for 24 characters, including the soft hyphen and Khmer punctuation. The reflow algorithm retains the current line candidates and an eight-byte link per word or split fragment. It reconstructs the selected line breaks in place. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
 
 ## Verification
 
@@ -88,7 +88,7 @@ Run `make test` for the offline suite. It includes 518 translated Helix core vec
 
 The offline suite includes 37,716 editor scenarios for incremental search, character motions, text objects, matching brackets, multicursor indentation, newlines and deletion, repeating a match, viewport positioning, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
 
-Run `python3 -B tests/core_parity.py` for 215,367 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, overlapping literal alternatives, Unicode folds, nested character classes, bounded repetitions and regex size limits, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. A sequence of 1,024 query changes and source updates checks the same ordered item IDs as the Nucleo worker. Long labels probe Nucleo’s optimal-to-greedy fallback for both ASCII and Unicode. The default run is offline and only builds the Goose tests.
+Run `python3 -B tests/core_parity.py` for 223,679 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, overlapping literal alternatives, Unicode folds, nested character classes, bounded repetitions and regex size limits, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. A sequence of 1,024 query changes and source updates checks the same ordered item IDs as the Nucleo worker. Long labels probe Nucleo’s optimal-to-greedy fallback for both ASCII and Unicode. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 

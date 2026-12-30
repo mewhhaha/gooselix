@@ -1303,6 +1303,10 @@ fn check_wrap(text: const u8[:], width: i64, expected: const u8[:]) {
 }
 
 fn wrap_tests() {
+    assert(hx::unicode_span_width("\xc2\xad",0,2) == 1 && hx::reflow_width(0xad) == 0);
+    check_wrap("a\xc2\xadbcd e f",4,"a\xc2\xadbcd\ne f");
+    check_wrap("a៘ab cd",3,"a\n៘\nab\ncd");
+    check_wrap("a\x1b]link here\x07 z",5,"a\x1b]link\nhere\x07\nz");
     check_wrap("foo bar baz",5,"foo\nbar\nbaz");
     check_wrap("foo\r\nbar\r\n",5,"foo\nbar\n");
     check_wrap("> Memory\n> safety without garbage\n> collection.\n",20,"> Memory safety\n> without garbage\n> collection.\n");

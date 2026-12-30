@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "wrap_unicode": "f23a53bacd4ce3cc1b8bdad905f755062da8e556643bb789906da5615e11c830",
+    "wrap_pressure": "c495ce6ea6c4819bb04d1ad9385c17180231aac39826dd2a262e918aa8eba318",
     "closest": "8eb44dc5f94cee76c24d6f27b16c1d3040c720eeb2bc7d9469d9fc711b6b200a",
     "repeated": "09262c5d19c3872e9a77b6ca2bad852be98d3bf173a31a1433d73d62d636aa58",
     "large": "173e81cb152be0c273473b5a5cf65ab23b029e29ef4d8d070d1fd90e73fbe1f9",
@@ -76,6 +78,62 @@ def wrap():
             "漢字\t word", "🇮🇸 sdf", "jolly-fast-tree",
         ]:
             cases.append(f"W\t{width}\t{text}")
+    return cases
+
+
+def wrap_unicode():
+    # textwrap pins unicode-width 0.2.0 separately from the editor's
+    # display library. Exercise every differing scalar, including the
+    # three-cell Khmer sign and the zero-cell soft hyphen.
+    differences = [
+        0xAD, 0x605, 0x70F, 0x890, 0x891, 0x8E2, 0xD4E, 0x17A4, 0x17D8, 0x2D7F,
+        0xA8FA, 0x111C2, 0x111C3, 0x1193F, 0x11941, 0x11A3A, 0x11A84, 0x11A85,
+        0x11A86, 0x11A87, 0x11A88, 0x11A89, 0x11D46, 0x11F02,
+    ]
+    rng = random.Random(12388)
+    cases = []
+    for cp in differences:
+        for width in range(1, 13):
+            for word in ["a{x}bc", "{x}{x}", "{x}漢", "a{x}b{x}c{x}d{x}"]:
+                text = "ab " + word.format(x=chr(cp)) + " e fg"
+                cases.append(f"W\t{width}\t{text}")
+    ordinary = ["a", "foo", "aé", "漢字", "é", "🐉", "👩‍❤️‍💋‍👨", "a\tb", "abc", "aa", " "]
+    colored = [
+        "\x1b[31mred\x1b[0m", "\x1b[31", "\x1b]link here\x07", "\x1b]url;x\x1b\\",
+        "abc\x1b", "\x1b[2 K", "\x1b]long description\x1b\\", "a\x1bñ", "\x1b[",
+    ]
+    while len(cases) < 8192:
+        if len(cases) < 6144:
+            special = [chr(rng.choice(differences)) for _ in range(8)]
+        else:
+            special = colored
+        words = [
+            "".join(rng.choices(ordinary + special, k=rng.randint(1, 4)))
+            for _ in range(rng.randint(1, 10))
+        ]
+        prefix = rng.choice(["", "", "  ", "* ", "// ", "> ", "- "])
+        text = prefix + " ".join(words) + rng.choice(["", "", "\n", "\r\n"])
+        cases.append(f"W\t{rng.randint(1, 28)}\t{text}")
+    return cases
+
+
+def wrap_pressure():
+    rng = random.Random(772291)
+    cases = []
+    words = [
+        "a", "bc", "d" * 27, "xx", "ǎí", "\t", "á", "\u034f", "\x1b[31mfoo\x1b[0m",
+        "𝔸🔥", "\x1b]link here\x07", "a\u00adb", "\u17d8", "aᇿf", "漢字", ".",
+    ]
+    for i in range(120):
+        size = rng.randint(1090, 5096)
+        prefix = rng.choice(["", "", "    ", "- ", "> ", "// "])
+        indent = rng.choice(["", "  ", "// ", "> "])
+        rows = [prefix + " ".join(rng.choices(words, k=size))]
+        if i % 2:
+            rows.append(indent + " ".join(rng.choices(words, k=size // 3)))
+        text = rng.choice(["\n", "\r\n"]).join(rows) + rng.choice(["", "  ", "\n", "\r\n"])
+        width = rng.choice([0, 1, 5, 23, 80, 90, 101, 173, 202, 4000, 10000])
+        cases.append(f"W\t{width}\t{text}")
     return cases
 
 
@@ -889,6 +947,8 @@ def main():
             reference = compile_adapters(args.reference_dir.resolve(), Path(tmp))
         for name, build in [
             ("wrap", wrap),
+            ("wrap_unicode", wrap_unicode),
+            ("wrap_pressure", wrap_pressure),
             ("movement", movement),
             ("selections", selections),
             ("objects", objects),
