@@ -259,24 +259,61 @@ fn read_candidate(cwd: const u8[:], name: const u8[:], mode: u8, out: u8[>..]&, 
     REGULAR
 }
 
-fn similar(old: const u8[:], new: const u8[:], budget: i64&) -> bool {
+struct MoveConfig {
+    auto_crlf: bool = false,
+    algorithm: diff::Algorithm = diff::Algorithm.Myers,
+}
+
+let MOVE_CONFIG: const u8[:] = "config\x00-z\x00--get-regexp\x00^(core\\.autocrlf|diff\\.algorithm)$";
+
+fn move_config(values: const u8[:]) -> MoveConfig {
+    var config = MoveConfig {};
+    for entry in split(values,0) {
+        let key,value,ok = split_once(entry,'\n');
+        if !ok { continue; }
+        if key == "core.autocrlf" { config.auto_crlf = value == "input" || autocrlf_enabled(value); }
+        if key != "diff.algorithm" { continue; }
+        var name: u8[..9] = [];
+        name.append(value[..min(value.len,name.cap)]);
+        to_lower(name);
+        if name == "myers" || name == "default" { config.algorithm = diff::Algorithm.Myers; }
+        else if name == "minimal" { config.algorithm = diff::Algorithm.Minimal; }
+        else { config.algorithm = diff::Algorithm.Histogram; }
+    }
+    config
+}
+
+// gix-diff/src/rewrites/tracker.rs measures the bytes in unchanged source
+// lines before hunk sliding. ByteLines includes terminators and has no
+// extra empty line at EOF. The editor's gutter uses Rope line semantics.
+fn shared_bytes(old: const u8[:], new: const u8[:], algorithm: diff::Algorithm) -> i64 {
+    if old == new { return old.len; }
+    var a: i64[>..] = [];
+    var b: i64[>..] = [];
+    if !index_base(old,a) || !index_document(new,b) { return -1; }
+    if old.len == 0 || old[old.len-1] == '\n' { a.pop_n(1); }
+    if new.len == 0 || new[new.len-1] == '\n' { b.pop_n(1); }
+    var removed: bool[>..] = [];
+    var added: bool[>..] = [];
+    if !diff::line_masks(old,new,a,b,removed,added,algorithm) { return -1; }
+    var count = old.len;
+    for gone,i in removed {
+        if gone { count -= a[i+1]-a[i]; }
+    }
+    return count;
+}
+
+fn similar(old: const u8[:], new: const u8[:], budget: i64&, algorithm: diff::Algorithm) -> bool {
     let n = max(old.len, new.len);
     if n > min(old.len, new.len) * 2 || n > budget || find(old, "\x00") >= 0 || find(new, "\x00") >= 0 {
         return false;
     }
     budget -= n;
-    var lines: i64[>..] = [];
-    var hunks: Hunk[>..] = [];
-    if !index_base(old, lines) || !perform_diff(old, lines, new, hunks) { return false; }
-    var shared = old.len;
-    for h in hunks {
-        shared -= lines[h.before_end] - lines[h.before_start];
-        if 2 * shared < n { return false; }
-    }
-    true
+    return 2*shared_bytes(old,new,algorithm) >= n;
 }
 
-fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const u8[:]) {
+fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const u8[:],
+                algorithm: diff::Algorithm) {
     if blobs.len == 0 { return; }
     var candidates: Candidate[>..] = [];
     if !index_candidates(entries, blobs, candidates) || candidates.len == 0 { return; }
@@ -328,7 +365,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
            read_candidate(cwd, entry.path, modes[i], data, budget) != REGULAR { continue; }
         for src in candidates {
             if modes[src.entry] != REGULAR || entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
-            if similar(blobs[src.a..src.b], data, compare_budget) {
+            if similar(blobs[src.a..src.b], data, compare_budget, algorithm) {
                 rename(entries, src.entry, i);
                 sources--;
                 break;
@@ -352,7 +389,7 @@ fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
 }
 
 fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
-                    attrs: const u8[:] = "", auto_crlf: bool = false) -> bool {
+                    attrs: const u8[:] = "", config: MoveConfig = MoveConfig {}) -> bool {
     var staged: FileChange[>..] = [];
     var working: FileChange[>..] = [];
     var modes: u8[>..] = [];
@@ -366,13 +403,13 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
         if fits && c.unstaged != ChangeKind.None {
             working.push(c);
             if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
-                modes.push(move_text_mode(attrs, attr_at, c.path, auto_crlf));
+                modes.push(move_text_mode(attrs, attr_at, c.path, config.auto_crlf));
             } else { modes.push(mode); }
         }
         fits
     };
     if !valid || !fits { return false; }
-    detect_moves(cwd, blobs, working, modes);
+    detect_moves(cwd, blobs, working, modes, config.algorithm);
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };

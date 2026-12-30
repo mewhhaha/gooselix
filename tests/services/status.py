@@ -118,6 +118,19 @@ def check(reference_dir=None):
         repo.write("d", "target")
         compare(repo, "symlink to blob", "\tdeleted\tc\n\tuntracked\td\n")
 
+        # Competing runs of the same line can change which bytes count as shared.
+        for before, after, standard, histogram in [
+            (b"b\na\na\n\n", b"a\na\nb\nb\n", renamed, split),
+            (b"c\n\ny\nc\na\n\nc\n", b"a\nc\n\n\nc\nc\na\ny\n", split, renamed),
+        ]:
+            repo = create({"a": before})
+            (repo.root / "a").unlink()
+            repo.write("c", after)
+            for algorithm in ("myers", "minimal", "default", "histogram", "HIstoGRAM", "patience"):
+                repo.git("config", "diff.algorithm", algorithm)
+                expected = standard if algorithm in ("myers", "minimal", "default") else histogram
+                compare(repo, f"{algorithm} {before!r}", expected)
+
         for mode, attr, wanted in [
             ("false", "", split), ("true", "", renamed), ("input", "", renamed),
             ("true", "-text", split), ("false", "text", renamed), ("false", "text eol=lf", renamed),

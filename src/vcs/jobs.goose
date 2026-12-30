@@ -10,7 +10,7 @@ import vcs.submodules;
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
     Root, Drivers, Status, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
-    MoveAttributes, MoveEol, IndexBlobs, Complete,
+    MoveAttributes, MoveConfig, IndexBlobs, Complete,
 }
 root struct GitJob {
     step: Step = Step.Idle,
@@ -21,7 +21,7 @@ root struct GitJob {
     oid: u8[..64] = [], relative: u8[>..] = [], attr: Attributes = Attributes {},
     trusted: bool = false, success: bool = false,
     queries: u8[>..] = [], written: i64 = 0,
-    move_attrs: u8[>..] = [], auto_crlf: bool = false,
+    move_attrs: u8[>..] = [], moves: MoveConfig = MoveConfig {},
     modules: Submodules = Submodules {},
     is_status: bool = false, have_listing: bool = false,
 }
@@ -48,7 +48,7 @@ fn cancel_job(job: GitJob&) {
     job.queries.clear();
     job.written = 0;
     job.move_attrs.clear();
-    job.auto_crlf = false;
+    job.moves = MoveConfig {};
     job.modules.entries.clear();
     job.modules.names.clear();
     job.modules.cursor = -1;
@@ -224,13 +224,9 @@ fn status_response(job: GitJob&, code: i64) {
         if code == 0 { job.move_attrs.append(job.output); }
         job.queries.clear();
         job.written = 0;
-        optional_step(job, Step.MoveEol, "config\x00--get\x00core.autocrlf");
-    } else if job.step == Step.MoveEol {
-        if code == 0 {
-            if ends_with(job.output, "\n") { job.output.pop_n(1); }
-            let value = job.output[..];
-            job.auto_crlf = value == "input" || autocrlf_enabled(value);
-        }
+        optional_step(job, Step.MoveConfig, MOVE_CONFIG);
+    } else if job.step == Step.MoveConfig {
+        if code == 0 { job.moves = move_config(job.output); }
         let _ = index_queries(job.data, job.queries);
         optional_step(job, Step.IndexBlobs, INDEX_CONTENTS);
     } else if job.step == Step.IndexBlobs {
@@ -296,7 +292,7 @@ fn for_each_changed_file<F>(cwd: const u8[:]) -> bool {
     var job = GitJob {};
     start_status(job, cwd);
     if !pump_job(job, true) || !job.success { cancel_job(job); return false; }
-    let valid = merged_status(job.cwd, job.data, job.output, job.move_attrs, job.auto_crlf) { change => F(change) };
+    let valid = merged_status(job.cwd, job.data, job.output, job.move_attrs, job.moves) { change => F(change) };
     cancel_job(job);
     valid
 }

@@ -305,7 +305,7 @@ fn status_ready() -> bool {
     // status itself is small. A large listing also needs sorting.
     if status_job.output.len == 0 && status_job.data.len < 256 * 1024 { return true; }
     !vcs::submit_status(status_task, status_job.cwd, status_job.data, status_job.output,
-                        status_job.move_attrs, status_job.auto_crlf)
+                        status_job.move_attrs, status_job.moves)
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {
@@ -351,7 +351,7 @@ fn show_changed_files() {
         ok = vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
     } else {
         ok = vcs::merged_status(status_job.cwd, status_job.data, blobs, status_job.move_attrs,
-                                status_job.auto_crlf) { change => changed_file_row(change) };
+                                status_job.moves) { change => changed_file_row(change) };
     }
     if !ok { status("Unable to read Git status"); }
     else if menu.items.len == 0 { result.empty_menu = true; result.preview = true; }

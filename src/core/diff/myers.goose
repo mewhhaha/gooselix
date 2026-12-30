@@ -7,6 +7,11 @@ namespace diff;
 import std;
 import dictionary;
 
+// The editor uses imara-diff 0.2.0. Git's three algorithms use the fork
+// in gix-imara-diff 0.2.3 (Apache-2.0), including its updated pruning
+// window and the forward intersection for odd edit distances.
+enum Algorithm { Editor, Myers, Minimal, Histogram }
+
 // imara-diff rounds the bit length down to an even number before halving it.
 fn root_limit(n: i64) -> i64 {
     var v = n;
@@ -20,7 +25,7 @@ root struct Tokens {
     original: i64[>..] = [],
 }
 
-fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Tokens&, tokens: i64) {
+fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Tokens&, tokens: i64, git: bool) {
     // Character values are sparse, while the histogram pass already
     // assigned compact IDs to lines. Avoid a second hash table for them.
     var counts = dictionary<i64,i64> {};
@@ -55,7 +60,10 @@ fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Toke
     var missing = 0;
     var common = 0;
     for status, i in frequency {
-        if i == 101 {
+        if git && missing+common > 100 {
+            if frequency[i-101] == 0 { missing--; }
+            else { common--; }
+        } else if !git && i == 101 {
             missing = if frequency[100] == 0 { 1 } else { 0 };
             common = if frequency[100] == 2 { 1 } else { 0 };
         }
@@ -87,7 +95,7 @@ struct Wave { lo: i64, hi: i64 }
 // longest run of identical tokens on each. Reuse the previous d-1 entries
 // on diagonals of opposite parity to detect intersections.
 fn extend_wave(a: const i64[:], b: const i64[:], bounds: Wave&, x_at: i64[:],
-               forward: Wave, other: const i64[:], back: bool) -> i64, i64, bool {
+               opposite: Wave, other: const i64[:], back: bool, intersect: bool) -> i64, i64, bool {
     let center = b.len + 1;
     let unreachable = if back { 2147483647 } else { -2147483648 };
     if bounds.lo > -b.len {
@@ -113,8 +121,9 @@ fn extend_wave(a: const i64[:], b: const i64[:], bounds: Wave&, x_at: i64[:],
         }
         if start - x > 20 || x - start > 20 { snake = true; }
         x_at[center + k] = x;
-        if back && k >= forward.lo && k <= forward.hi && x <= other[center + k] {
-            return x, y, snake;
+        if intersect && k >= opposite.lo && k <= opposite.hi {
+            let at = other[center+k];
+            if (back && x <= at) || (!back && x >= at) { return x,y,snake; }
         }
         k -= 2;
     }
@@ -164,15 +173,17 @@ fn furthest(n: i64, m: i64, bounds: Wave, wave: const i64[:], back: bool) -> i64
 }
 
 fn bisect(a: const i64[:], b: const i64[:], front: i64[:], back: i64[:],
-          limit: i64, minimal: bool) -> i64, i64, bool, bool {
+          limit: i64, minimal: bool, git: bool) -> i64, i64, bool, bool {
     let delta = a.len - b.len;
     var f = Wave { 0, 0 };
     var r = Wave { delta, delta };
     front[b.len + 1] = 0;
     back[a.len + 1] = a.len;
+    let odd = git && (delta&1) != 0;
     for d in limit + 1 {
-        let _, _, left = extend_wave(a, b, f, front, r, back, false);
-        let x, y, right = extend_wave(a, b, r, back, f, front, true);
+        let fx, fy, left = extend_wave(a, b, f, front, r, back, false, odd);
+        if fx >= 0 && fy >= 0 { return fx, fy, true, true; }
+        let x, y, right = extend_wave(a, b, r, back, f, front, true, !odd);
         if x >= 0 && y >= 0 { return x, y, true, true; }
         if !minimal && d > 256 && (left || right) {
             let px, py = long_run(a, b, f, front, false, d);
@@ -189,11 +200,13 @@ fn bisect(a: const i64[:], b: const i64[:], front: i64[:], back: i64[:],
 
 struct Box { x: i64, end_x: i64, y: i64, end_y: i64, minimal: bool }
 
-fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: bool[:], tokens: i64 = 0) {
+fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: bool[:],
+         tokens: i64 = 0, algorithm: Algorithm = Algorithm.Editor) {
     var a = Tokens {};
     var b = Tokens {};
-    prune(before, after, removed, a, tokens);
-    prune(after, before, added, b, tokens);
+    let git = algorithm != Algorithm.Editor;
+    prune(before, after, removed, a, tokens, git);
+    prune(after, before, added, b, tokens, git);
     let n = a.ids.len + b.ids.len + 3;
     let limit = max(256, root_limit(n));
     var front: i64[>..] = [];
@@ -201,7 +214,7 @@ fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: boo
     front.resize(n, 0);
     back.resize(n, 0);
     var stack: Box[>..<] = [];
-    stack.push(Box { 0, a.ids.len, 0, b.ids.len, false });
+    stack.push(Box { 0, a.ids.len, 0, b.ids.len, algorithm == Algorithm.Minimal });
     while stack.len > 0 {
         var h = stack.pop();
         while h.x < h.end_x && h.y < h.end_y && a.ids[h.x] == b.ids[h.y] { h.x++; h.y++; }
@@ -211,7 +224,7 @@ fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: boo
         }
         if h.x < h.end_x && h.y < h.end_y {
             let i, j, low, high = bisect(a.ids[h.x..h.end_x], b.ids[h.y..h.end_y],
-                                         front, back, limit, h.minimal);
+                                         front, back, limit, h.minimal, git);
             let p = h.x + i;
             let q = h.y + j;
             if p >= h.x && p <= h.end_x && q >= h.y && q <= h.end_y &&

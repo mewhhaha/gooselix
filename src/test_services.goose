@@ -7137,6 +7137,24 @@ fn filter_input(data: const u8[:], at: i64&) -> const u8[:] {
     return data[at-n..at];
 }
 
+fn similarity_cases() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var at = 0;
+    var answer: u8[>..] = [];
+    while at < data.len {
+        let old = filter_input(data,at);
+        let new = filter_input(data,at);
+        for algorithm in [diff::Algorithm.Myers,diff::Algorithm.Minimal,diff::Algorithm.Histogram] {
+            let n = vcs::shared_bytes(old,new,algorithm);
+            assert(n >= 0 && n <= old.len);
+            answer.push((n&255) as u8);
+            answer.push((n>>8) as u8);
+        }
+    }
+    write_stdout(answer);
+}
+
 fn filter_cases() {
     var data: u8[>..] = [];
     read_stdin(data);
@@ -7179,6 +7197,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
+        if av[1] == "--similarity" { similarity_cases(); return; }
         if av[1] == "--git-filters" { filter_cases(); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }

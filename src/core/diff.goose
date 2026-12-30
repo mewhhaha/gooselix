@@ -206,7 +206,7 @@ fn ordered_anchors(before: const i64[:], after: const i64[:], positions: i64[:],
     true
 }
 
-fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) -> bool {
+fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:], algorithm: Algorithm) -> bool {
     var work = Work {};
     var full = Change { 0, input.before.len, 0, input.after.len };
     while full.start < full.end && full.a < full.b && input.before[full.start] == input.after[full.a] {
@@ -238,7 +238,7 @@ fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) -> boo
             }
             if common {
                 if a.len + b.len + 3 > limit / 8 { return false; }
-                myers(a, b, removed[h.start..h.end], added[h.a..h.b], input.tokens);
+                myers(a, b, removed[h.start..h.end], added[h.a..h.b], input.tokens, algorithm);
                 continue;
             }
         }
@@ -279,10 +279,8 @@ fn character_changes(input: const Input&, out: Change[>..]&) {
 // unchanged lines twice. Trim only complete common lines, exactly as the
 // histogram pass does, keeping full masks so the indentation heuristic
 // can still slide hunks across the boundaries of that common region.
-fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new: const i64[:],
-                out: Change[>..]&) -> bool {
-    out.clear();
-    if before == after { return true; }
+fn line_masks(before: const u8[:], after: const u8[:], old: const i64[:], new: const i64[:],
+              removed: bool[>..]&, added: bool[>..]&, algorithm: Algorithm) -> bool {
     var a = old.len - 1;
     var b = new.len - 1;
     var start = 0;
@@ -293,8 +291,8 @@ fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new:
         a--;
         b--;
     }
-    var removed: bool[>..] = [];
-    var added: bool[>..] = [];
+    removed.clear();
+    added.clear();
     removed.resize(old.len - 1, false);
     added.resize(new.len - 1, false);
     if a == start || b == start {
@@ -306,8 +304,23 @@ fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new:
         let right = new[start..b + 1];
         input.tokens = if a <= b { intern_lines(before, left, input.before, after, right, input.after) }
                        else { intern_lines(after, right, input.after, before, left, input.before) };
-        if !histogram_masks(input, removed[start..a], added[start..b]) { return false; }
+        if algorithm == Algorithm.Editor || algorithm == Algorithm.Histogram {
+            if !histogram_masks(input, removed[start..a], added[start..b], algorithm) { return false; }
+        } else {
+            if a+b-2*start+3 > unix::document_limit()/8 { return false; }
+            myers(input.before,input.after,removed[start..a],added[start..b],input.tokens,algorithm);
+        }
     }
+    true
+}
+
+fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new: const i64[:],
+                out: Change[>..]&) -> bool {
+    out.clear();
+    if before == after { return true; }
+    var removed: bool[>..] = [];
+    var added: bool[>..] = [];
+    if !line_masks(before,after,old,new,removed,added,Algorithm.Editor) { return false; }
     slide(after, new, added, removed);
     slide(before, old, removed, added);
     collect_changes(removed, added, out)
