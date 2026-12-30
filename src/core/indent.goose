@@ -169,31 +169,30 @@ fn query_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
         if !ts::read_query(ts::active,"indents",root) { return false; }
     }
     let unit = indent_width(style,tab_width);
-    let start = line_start(text,pos);
-    if !query_indents_at(tree,text,pos,true) { return false; }
-    let target = containment_accounting(tree,text,pos,true,tab_width,unit);
+    let _ = seek_line(text,tree.line,pos,tree.revision);
+    var line = tree.line;
+    let target,found = split_indentation(tree,text,line,pos,0,tab_width,unit);
+    if !found { return false; }
     if heuristic == "tree-sitter" {
         render_indentation(text,target,style,tab_width,out);
         return true;
     }
-    var line = start;
     var attempts = 0;
     while attempts < 4 {
-        let last = line_end(text,line);
-        let first = skip_space(text,line,last);
-        if first < last {
-            if select_indent_layer(tree,text,first) && query_indents_at(tree,text,first,false) {
-                let baseline = containment_accounting(tree,text,first,false,tab_width,unit);
-                if (target.anchor < 0) == (baseline.anchor < 0) &&
+        let first = skip_space(text,line.start,line.end);
+        if first < line.end {
+            attempts += 1;
+            if select_indent_layer(tree,text,first) {
+                let baseline,ok = split_indentation(tree,text,line,first,attempts,tab_width,unit);
+                if ok && (target.anchor < 0) == (baseline.anchor < 0) &&
                    alignment_prefix(text,target) == alignment_prefix(text,baseline) {
-                    add_indent_level(text[line..first],target.levels-baseline.levels,style,tab_width,out);
+                    add_indent_level(text[line.start..first],target.levels-baseline.levels,style,tab_width,out);
                     return true;
                 }
             }
-            attempts += 1;
         }
-        if line == 0 { break; }
-        line = prev_line(text,line);
+        if line.start == 0 { break; }
+        let _ = seek_line(text,line,line.start-1,tree.revision);
     }
     render_indentation(text,target,style,tab_width,out);
     return true;
@@ -208,16 +207,15 @@ fn hybrid_indent_for_newline(text: const u8[:], pos: i64, style: i64,
 fn indent_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64, tab_width: i64,
                      syntax: bool, out: u8[>..]&, heuristic: const u8[:],
                      line_start_pos: i64 = -1, line_end_pos: i64 = -1) {
+    let query = syntax && heuristic != "simple";
+    if query && query_newline_in(tree,text,pos,style,tab_width,heuristic,out) { return; }
     let start = if line_start_pos >= 0 { line_start_pos } else { line_start(text,pos) };
     let end = if line_end_pos >= 0 { line_end_pos } else { line_end(text,pos) };
-    if syntax && heuristic != "simple" {
-        if query_newline_in(tree,text,pos,style,tab_width,heuristic,out) { return; }
-        if !tree.ready {
-            let first = skip_space(text,start,end);
-            let delta = indent_delta(text,start,clamp(pos,start,end),end);
-            add_indent_level(text[start..first],delta,style,tab_width,out);
-            return;
-        }
+    if query && !tree.ready {
+        let first = skip_space(text,start,end);
+        let delta = indent_delta(text,start,clamp(pos,start,end),end);
+        add_indent_level(text[start..first],delta,style,tab_width,out);
+        return;
     }
     let levels = indent_level_for_line(text[start..end],tab_width,indent_width(style,tab_width));
     add_indent_level("",levels,style,tab_width,out);

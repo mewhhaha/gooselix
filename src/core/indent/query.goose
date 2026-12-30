@@ -35,6 +35,14 @@ struct IndentNode {
     next: i64 = -1,
     last: i64 = -1,
 }
+struct IndentMemo {
+    layer: i64 = -1,
+    first: i64 = 0,
+    past: i64 = 0,
+    tab: i64 = 0,
+    unit: i64 = 0,
+    indent: Indentation = Indentation {},
+}
 root struct IndentTree {
     nodes: ts::Node[>..] = [],
     info: IndentNode[>..] = [],
@@ -47,6 +55,10 @@ root struct IndentTree {
     past: i64 = -1,
     ready: bool = false,
     revision: i64 = -1,
+    requested: i64 = -1,
+    line: LineCursor = LineCursor {},
+    // One hypothetical split, then up to four hybrid baseline lines.
+    recent: IndentMemo[5] = [IndentMemo {}; 5],
 }
 
 fn indent_flag(name: const u8[:]) -> i64 {
@@ -176,9 +188,17 @@ fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
 
 fn prepare_indent_layers(tree: IndentTree&, text: const u8[:], pos: i64, whole: bool = false) -> bool {
     if ts::active.len == 0 || text.len == 0 { return false; }
+    // The start of the four-line lookbehind never retreats as the
+    // requested position increases. Reuse it for later positions in
+    // this window, including repeated splits on a very long line.
+    if !whole && tree.requested >= 0 && pos >= tree.requested && pos < tree.past {
+        return tree.ready;
+    }
     let first = if whole { 0 } else { indent_window_start(text,pos) };
-    let past = if whole { text.len } else { max(next_line(text,pos),min(text.len,pos+2048)) };
     if tree.first < 0 || first < tree.first || pos >= tree.past || (whole && tree.past < text.len) {
+        let past = if whole { text.len } else { max(next_line(text,pos),min(text.len,pos+2048)) };
+        tree.requested = if whole { 0 } else { pos };
+        tree.recent = [IndentMemo {}; 5];
         tree.layers.clear();
         tree.spans.clear();
         tree.active = -1;
@@ -249,6 +269,34 @@ fn query_indents_at(tree: IndentTree&, text: const u8[:], pos: i64, newline: boo
     return query_indents(tree,text,first,past,if newline { pos } else { -1 });
 }
 
+// A split can change row predicates only when it crosses a node
+// boundary. Inside one leaf on one line, all ancestor starts and ends
+// stay on the same side of the break. Exclude both edges, where
+// @extend, @outdent or an adjacent node can change the answer.
+// Baseline queries are shared only at their exact source byte.
+fn split_indentation(tree: IndentTree&, text: const u8[:], line: LineCursor, pos: i64,
+                     slot: i64, tab_width: i64, unit: i64) -> Indentation, bool {
+    let cached = tree.recent[slot];
+    if cached.layer == tree.active && cached.tab == tab_width && cached.unit == unit &&
+       cached.first <= pos && pos < cached.past { return cached.indent,true; }
+
+    let newline = slot == 0;
+    if !query_indents_at(tree,text,pos,newline) { return Indentation {},false; }
+    let value = containment_accounting(tree,text,pos,newline,tab_width,unit,line);
+    var first = pos;
+    var past = pos+1;
+    if newline {
+        let i = last_node_before(tree.nodes,pos);
+        if i >= 0 && tree.info[i].last < 0 && tree.nodes[i].start < pos && pos < tree.nodes[i].end {
+            first = max(line.start,tree.nodes[i].start+1);
+            past = min(line.lf+1,tree.nodes[i].end);
+        }
+    }
+    tree.recent[slot] = IndentMemo { layer:tree.active,first:first,past:past,tab:tab_width,
+                                     unit:unit,indent:value };
+    return value,true;
+}
+
 // These standalone checks use the document language's query. Unlike
 // indentation itself, an embedded grammar cannot supply its own captures.
 fn is_outdent_token_at(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
@@ -269,7 +317,7 @@ fn is_opaque_interior(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
     return false;
 }
 
-fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, newline: bool,
+fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, start: i64, newline: bool,
                      tab_width: i64, unit: i64) -> i64 {
     let prior = last_node_before(tree.nodes,pos);
     if prior < 0 { return -1; }
@@ -282,7 +330,6 @@ fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, newli
     }
     var i = prior;
     var prevent = false;
-    let start = line_start(text,pos);
     while i >= 0 && i != node {
         let flags = tree.info[i].flags;
         if (flags & PREVENT_ONCE) != 0 { prevent = true; }
@@ -309,10 +356,10 @@ fn indent_scope_flags(tree: const IndentTree&, pos: i64, flag: i64) -> bool {
 // hypothetical split, a node starting at the split moves to the next line
 // while an exclusive end there stays on the previous line.
 fn containment_accounting(tree: const IndentTree&, text: const u8[:], pos: i64, newline: bool,
-                          tab_width: i64, unit: i64) -> Indentation {
-    var node = indent_start_node(tree,text,pos,newline,tab_width,unit);
-    let start = line_start(text,pos);
-    let end = next_line(text,start);
+                          tab_width: i64, unit: i64, line: LineCursor = LineCursor {}) -> Indentation {
+    let start = if line.lf < 0 { line_start(text,pos) } else { line.start };
+    let end = if line.lf < 0 { next_line(text,start) } else { min(line.lf+1,text.len) };
+    var node = indent_start_node(tree,text,pos,start,newline,tab_width,unit);
     let at = if newline { pos } else { start };
     var levels = 0;
     var outdent = 0;
@@ -338,7 +385,7 @@ fn containment_accounting(tree: const IndentTree&, text: const u8[:], pos: i64, 
         let decreases = (flags & (DECREASE | OUTDENT_ALWAYS)) != 0;
         if increases != decreases {
             if within && (flags & INCREASE) != 0 {
-                let row = line_start(text,begin);
+                let row = if begin >= start { start } else { line_start(text,begin) };
                 if row != counted { levels += 1; counted = row; }
             }
             if within && (flags & INDENT_ALWAYS) != 0 { levels += 1; }

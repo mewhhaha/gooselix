@@ -93,6 +93,34 @@ fn compare_file(path: const u8[:]) {
     print("checked\t",count);
 }
 
+// Every split is checked both with a shared command window and a
+// fresh one. Walk the other direction as well, varying widths so an
+// earlier cached level cannot survive a change of indentation style.
+fn check_shared_splits(text: const u8[:], revision: i64) {
+    var tree = hx::IndentTree { revision:revision, .. };
+    var shared: u8[>..] = [];
+    var fresh: u8[>..] = [];
+    hx::index_lines(text,revision);
+    for pass in 2 {
+        for i in text.len+1 {
+            let at = if pass == 0 { i } else { text.len-i };
+            if at < text.len && (text[at]&192) == 128 { continue; }
+            if at > 0 && at < text.len && text[at-1] == '\r' && text[at] == '\n' { continue; }
+            let tab = if pass == 0 { 4 } else { 8 };
+            let style = if pass == 0 || i%11 == 0 { 4 } else { 2 };
+            for h in ["tree-sitter","hybrid"] {
+                shared.clear();
+                fresh.clear();
+                hx::indent_newline_in(tree,text,at,style,tab,true,shared,h);
+                hx::indent_for_newline(text,at,style,tab,true,fresh,h,revision);
+                if shared != fresh { print("split ",at," ",h," expected ",fresh.len," got ",shared.len); }
+                assert(shared == fresh);
+            }
+        }
+    }
+    hx::invalidate_lines();
+}
+
 fn main() {
     ts::activate("rust");
     let av = args();
@@ -148,13 +176,16 @@ fn main() {
     // format-args-macro parent has a query and no string parser is present.
     let adapter = "fn main() {\n    let config = doc\n        .language_config()\n        .ok_or_else(|| anyhow!(\"No debug adapter available for language\"))?;\n}\n";
     check_split(adapter,"No debug",1002,"            ","            ");
+    check_shared_splits("fn f() {\r\n\tlet α = long_name;\r\n\tif α { call(\"abc\"); }\r\n}\r\n",1010);
     ts::activate("python");
+    check_shared_splits("if x:\n    text = \"\"\"\n     raw value\n\t  next line\n    \"\"\"\n    use(text)\n",1011);
     check_indent("print(alpha,\n      beta)","beta",4,"      ");
     check_indent("if x:\n    txt = \"\"\"\n     raw\n    \"\"\"","raw",4,"     ");
     let body = "if x:\n    txt = \"\"\"\n     raw\n    \"\"\"";
     assert(hx::is_opaque_interior(body,find(body,"raw")));
     assert(!hx::is_opaque_interior(body,find(body,"txt")));
     ts::activate("html");
+    check_shared_splits("<div>\n  <script>\n    function f() {\n      return value;\n    }\n  </script>\n</div>",1012);
     let comment = "<script>\n  // test\n</script>";
     assert(hx::continued_line_comment_token(comment,9,"",true) == "//");
     assert(hx::continued_line_comment_token(comment,9,"",false) == "");
