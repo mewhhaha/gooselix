@@ -70,6 +70,7 @@ fn main() {
     test_gutter_focus();
     test_prompt_window();
     test_help();
+    test_selection_length();
     test_status_config();
     test_large_layout();
     test_large_indicator();
@@ -582,6 +583,7 @@ fn test_help() {
 }
 
 fn test_chrome() {
+    var length = tui::SelectionLength {};
     var f = tui::Frame {};
     var out: u8[>..] = [];
     let opts = tui::Options {};
@@ -596,7 +598,7 @@ fn test_chrome() {
     assert(out == "●   2 ▍");
     assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"error").fg);
     out.clear();
-    tui::statusline(f,tui::rect(0,3,50,1),"hello.txt","insert",true,true,13,16,2,1,opts);
+    tui::statusline(f,length,tui::rect(0,3,50,1),"hello.txt","insert",true,true,13,16,2,1,opts);
     tui::snapshot(f,tui::rect(0,3,50,1),out);
     assert(starts_with(out," INS   hello.txt [+]") && ends_with(out," 2/2 sels  14:17 "));
     out.clear();
@@ -1515,7 +1517,52 @@ fn test_large_layout() {
     assert(data.len == 0 && f.layout_bytes.len == 0);
 }
 
+fn test_selection_length() {
+    var seed = rng { s: 74043 };
+    var text: u8[>..] = [];
+    var gaps: i64[>..] = [0];
+    for _ in 300 {
+        for piece in ["密","é","a","𐐷","e","́","👩","‍","💻","\r","\n","\t"] {
+            text.append(piece);
+            gaps.push(text.len);
+        }
+    }
+    var length = tui::SelectionLength {};
+    for _ in 1000 {
+        let first = rand_int(seed,gaps.len);
+        let last = first + rand_int(seed,gaps.len-first);
+        assert(tui::selected_length(length,text,gaps[first],gaps[last]) == last-first);
+        if last+1 < gaps.len {
+            assert(tui::selected_length(length,text,gaps[first],gaps[last+1]) == last-first+1);
+        }
+        if first > 0 {
+            assert(tui::selected_length(length,text,gaps[first-1],gaps[last]) == last-first+1);
+        }
+    }
+
+    // Same-size edits, reversed selections, repeated elements within a
+    // frame, and an unversioned redraw with different content.
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var opts = tui::Options {};
+    opts.status.left = [14,14];
+    opts.status.right = [];
+    var out: u8[>..] = [];
+    for sample,i in ["猫a","abcd","éé","😀"] {
+        opts.revision = if i < 2 { 83000+i } else { -1 };
+        let r = if i%2 == 0 { hx::range(0,4) } else { hx::range(4,0) };
+        tui::begin_frame(f,50,5,"default");
+        tui::draw_view(f,f.bounds,vp,sample,[r],0,"","normal",false,true,opts);
+        out.clear();
+        tui::snapshot(f,tui::rect(0,4,50,1),out);
+        if i == 1 { assert(starts_with(out," 4 chars  4 chars ")); }
+        else if i == 3 { assert(starts_with(out," 1 char  1 char ")); }
+        else { assert(starts_with(out," 2 chars  2 chars ")); }
+    }
+}
+
 fn test_status_config() {
+    var length = tui::SelectionLength {};
     var data: u8[>..] = [];
     var f = tui::Frame {};
     var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: "rust", .. };
@@ -1533,19 +1580,19 @@ fn test_status_config() {
     assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
     out.clear();
     tui::begin_frame(f,90,3,"default");
-    tui::statusline(f,tui::rect(0,0,90,1),"src/lib.rs","normal",false,true,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,0,90,1),"src/lib.rs","normal",false,true,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out," NORMAL  lib.rs ╎main"));
     assert(find(out,"2 chars") > 30 && ends_with(out," CRLF  rust  UTF-16 50%"));
     out.clear();
-    tui::statusline(f,tui::rect(0,1,35,1),"src/lib.rs","normal",false,false,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,1,35,1),"src/lib.rs","normal",false,false,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,1,35,1),out);
     assert(find(out,"2 chars") < 0 && find(out,"NORMAL") < 0 && ends_with(out," UTF-16 50%"));
     out.clear();
     assert(tui::layout_option(opts,data,"statusline.left","set","file-modification-indicator,version-control,spacer,spinner",out));
     opts.encoding = "utf-16le";
     opts.spinner_ms = 80;
-    tui::statusline(f,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,2,90,1),out);
     assert(starts_with(out,"[+]main ⣽") && ends_with(out," UTF-16LE 50%"));
 
@@ -1555,13 +1602,13 @@ fn test_status_config() {
     assert(tui::layout_option(opts,data,"statusline.left","set","diagnostics",out));
     tui::diagnostic(f,0,0,1,1);
     tui::diagnostic_counts(f,[416,32,8,2]);
-    tui::statusline(f,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
+    tui::statusline(f,length,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out,"● 32 ● 416 "));
     out.clear();
     tui::clear_decorations(f);
     tui::diagnostic(f,0,0,1,2);
-    tui::statusline(f,tui::rect(0,0,90,1),"b","normal",false,false,0,0,1,0,opts);
+    tui::statusline(f,length,tui::rect(0,0,90,1),"b","normal",false,false,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out,"● 1    "));
 }

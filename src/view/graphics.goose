@@ -160,7 +160,10 @@ struct ColumnCheckpoint {
     leading: bool = true,
 }
 
+struct SelectionLength { first: i64 = 0, past: i64 = 0, count: i64 = 0 }
+
 struct LineCache {
+    selection: SelectionLength = SelectionLength {},
     revision: i64 = -1,
     size: i64 = -1,
     lines: i64 = 0,

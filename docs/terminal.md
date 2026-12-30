@@ -65,6 +65,11 @@ unwrapped selections without inline text or color hints it remembers up to
 262,144 cursor positions and their columns. Moving the primary selection
 then needs only a check of the unchanged positions. An exact per-column
 mask preserves overlapping primary and secondary styles.
+When a status line displays `primary-selection-length`, the pane counts
+Unicode scalars once per selection. Moving an endpoint in the same revision
+counts only the changed edges or the new selection, whichever is smaller.
+Combining marks and both bytes of CRLF each count separately.
+
 The renderer clips diagnostic, link and color highlights to the rows it
 will paint. Swatches remain in the document layout because they change
 line wrapping and cursor motion. Overlapping color values keep the first

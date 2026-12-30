@@ -120,10 +120,9 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         let border = patch(f.background,get_style(f.theme,"ui.window"));
         for y in a.y..bottom(a) { put(f, right(a), y, "│", 1, border); }
     }
-    let selected = if ranges.len > 0 {
-        text[clamp(hx::lo(ranges[index]),0,text.len)..clamp(hx::hi(ranges[index]),0,text.len)]
-    } else { text[..0] };
-    statusline(f, rect(a.x, bottom(a) - 1, a.width, 1), path, mode, modified,
-        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts,lines,selected,absolute_path);
+    let first = if ranges.len > 0 { clamp(hx::lo(ranges[index]),0,text.len) } else { 0 };
+    let past = if ranges.len > 0 { clamp(hx::hi(ranges[index]),0,text.len) } else { 0 };
+    statusline(f,vp.cache.selection,rect(a.x,bottom(a)-1,a.width,1),path,mode,modified,
+        focused,vp.cache.row,vp.cache.raw_column,ranges.len,index,opts,lines,text,absolute_path,first,past);
     clear_decorations(f);
 }
