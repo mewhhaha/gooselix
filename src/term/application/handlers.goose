@@ -39,7 +39,7 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let split = e.picker_split;
     e.picker_split = 0;
     if file == e.docs[e.doc].path { push_jump(e); }
-    if !open_path(e,file,hx::Position {},split) { return false; }
+    if !open_resolved(e,file,hx::Position {},split) { return false; }
     let start = hx::line_pos(e.text,max(0,row),e.docs[e.doc].revision);
     let pos = clamp(start+col,start,hx::line_end(e.text,start));
     select(e,hx::point(hx::floor_grapheme(e.text,pos)));

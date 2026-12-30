@@ -415,6 +415,60 @@ sys.stdout.buffer.write(data.upper())
         self.assertTrue((path.parent / "started").exists())
         return path, other
 
+    def test_external_save_as_then_open(self):
+        path, _ = self.begin_formatter(b":w destination.txt\r")
+        self.send(b":bn\r")
+        self.expect(b"elsewhere")
+        self.send(b":open destination.txt\riX\x1b[27u")
+        # Give the next command time to reach the blocked formatter.
+        # Opening this name must not create a second, empty document.
+        time.sleep(.08)
+        (path.parent / "release").touch()
+        self.send(b":wq! --no-format\r")
+        self.finish()
+        self.assertEqual((self.root / "destination.txt").read_bytes(), b"XBEFORE\n")
+        self.assertEqual(path.read_bytes(), b"before\n")
+
+    def test_open_waits_only_for_its_queued_save(self):
+        path, _ = self.begin_formatter(b":w destination.txt\r")
+        later = self.file("later/other.fmt", b"second\n")
+        self.file("later/formatter.py", (path.parent / "formatter.py").read_bytes())
+        self.addCleanup((later.parent / "release").touch)
+        self.send(b":open later/other.fmt\r:w\r:echo QUEUED\r")
+        self.expect(b"QUEUED")
+        self.assertFalse((later.parent / "started").exists())
+        self.send(b":open destination.txt\r:echo OPENED\r")
+        time.sleep(.08)
+        (path.parent / "release").touch()
+        self.expect(b"OPENED", timeout=3)
+        self.assertEqual((self.root / "destination.txt").read_bytes(), b"BEFORE\n")
+        self.assertEqual(later.read_bytes(), b"second\n")
+        (later.parent / "release").touch()
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(later.read_bytes(), b"SECOND\n")
+        self.assertFalse((later.parent / "timeout").exists())
+
+    def test_unrelated_buffer_close_during_save(self):
+        path, _ = self.begin_formatter(b":w\r")
+        self.send(b":bc other.txt\r:echo CLOSED\r")
+        self.expect(b"CLOSED", timeout=2)
+        (path.parent / "release").touch()
+        self.expect(b"written")
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"BEFORE\n")
+        self.assertFalse((path.parent / "timeout").exists())
+
+    def test_named_buffer_close_cancels_format(self):
+        path, _ = self.begin_formatter(b":fmt\r")
+        self.send(b":bc src/doc.fmt\r")
+        self.expect(b"elsewhere", timeout=2)
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before\n")
+        self.assertFalse((path.parent / "timeout").exists())
+
     def test_external_save_while_typing(self):
         path, _ = self.begin_formatter(b":w\r")
         self.send(b"A changed\x1b[27u:echo TYPED\r")

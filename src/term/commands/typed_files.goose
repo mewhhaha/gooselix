@@ -96,15 +96,13 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
 }
 
 fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
-    // Finish path assignments before resolving explicit names. A close
-    // by ID can discard its own in-flight :format without waiting for it.
-    if args.items.len > 0 && !wait_for_saves(e) && !force { return; }
     var targets: i64[>..] = [];
     if cmd == "buffer-close" {
         if args.items.len == 0 { targets.push(e.doc); }
         var missing: u8[>..] = [];
         for _,i in args.items {
             let name = reg::get(args,i);
+            if name.len > 0 && !resolve_pending_path(e,name) && !force { return; }
             let id = find_buffer(e,name);
             if id >= 0 { targets.push(id); }
             else {
@@ -188,6 +186,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
                 e.directory_split = split;
                 continue;
             }
+            if !resolve_pending_path(e,path_name) { break; }
             let id = load_document(e,path_name);
             if id < 0 { break; }
             switch(e,id,split);

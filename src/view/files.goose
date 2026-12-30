@@ -87,6 +87,13 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
 }
 
 fn open_path(e: Editor&, file: const u8[:], pos: hx::Position, split: i64 = 0) -> bool {
+    if !resolve_pending_path(e,file) { return false; }
+    return open_resolved(e,file,pos,split);
+}
+
+// A server callback already owns the result slot used for save actions.
+// Only user opens can drive another service request to completion.
+fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -> bool {
     let id = load_document(e,file);
     if id < 0 { return false; }
     switch(e,id,split);
@@ -359,10 +366,11 @@ fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
 // A nonblocking pass either applies an available edit, completes a
 // request or yields to normal terminal input. On exit or a dependent
 // command, finish the outstanding request on the same connection.
-fn advance_saves(e: Editor&, wait: bool, changed: bool&) -> bool {
+fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> bool {
+    var remaining = limit;
     var success = true;
     var errors: u8[>..] = [];
-    while e.preparing.len > 0 {
+    while e.preparing.len > 0 && remaining != 0 {
         let request = e.preparing[0];
         let id = request.doc;
         var ok = true;
@@ -404,6 +412,7 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&) -> bool {
         changed = true;
         for i in 1..e.preparing.len { e.preparing[i-1] = e.preparing[i]; }
         e.preparing.pop_n(1);
+        if remaining > 0 { remaining -= 1; }
         if !ok {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
@@ -421,15 +430,29 @@ fn save_tick(e: Editor&) -> bool {
     return changed;
 }
 
-fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "") -> bool {
-    var relevant = false;
-    for request in e.preparing {
-        if (id < 0 && name.len == 0) || id == request.doc || (name.len > 0 && name == request.name) { relevant = true; break; }
+fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "", renames: bool = false) -> bool {
+    // The formatting and code-action queue is ordered. Drain through
+    // the last matching job, leaving unrelated later requests queued.
+    var limit = 0;
+    for request,i in e.preparing {
+        if renames && (!request.explicit || request.name == e.docs[request.doc].path) { continue; }
+        if (id < 0 && name.len == 0) || id == request.doc || (name.len > 0 && name == request.name) { limit = i+1; }
     }
     var changed = false;
     var ok = true;
-    if relevant { ok = advance_saves(e,true,changed); }
+    if limit > 0 { ok = advance_saves(e,true,changed,limit); }
     return collect_writes(e,true,id,name) && ok;
+}
+
+// Save-as assigns its path only after the new file reaches disk. Resolve
+// both names before opening or closing a buffer by name. Manual formatters
+// cannot change the path and may still be cancelled by close_buffer.
+fn resolve_pending_path(e: Editor&, file: const u8[:]) -> bool {
+    if e.preparing.len == 0 && e.writes.len == 0 { return true; }
+    var name: u8[>..] = [];
+    if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
+    let id = document_id(e,name);
+    return wait_for_saves(e,id,name,true);
 }
 
 // Manual :format jobs make no disk changes. Discard them on close,
