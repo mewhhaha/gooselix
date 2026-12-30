@@ -15,7 +15,33 @@ import lsp_types.completion;
 import tui.text;
 
 struct Response { provider: i64, value: json::WireNode? }
+// Menu::refresh_metrics and replace_option track how many options
+// occupy each column width. The popup is at most 120 cells wide.
+// All larger labels have the same layout within that viewport.
+struct CompletionWidths {
+    labels: u32[121] = [0;121], kinds: u32[16] = [0;16],
+    columns: i64[2] = [0;2],
+}
+
+fn change_width(counts: u32[:], widest: i64&, cells: i64, add: bool) {
+    let width = min(cells, counts.len - 1);
+    if add {
+        counts[width]++;
+        widest = max(widest, width);
+    } else {
+        counts[width]--;
+        while widest > 0 && counts[widest] == 0 { widest--; }
+    }
+}
+
+fn measure_option(widths: CompletionWidths&, item: const CachedCompletion&, add: bool) {
+    let kind = if item.style >= 0 { 7 } else { lsp::completion_kind(item.kind).len };
+    change_width(widths.labels, widths.columns[0], item.cells, add);
+    change_width(widths.kinds, widths.columns[1], kind, add);
+}
+
 struct CompletionQueue {
+    widths: CompletionWidths = CompletionWidths {},
     provider: i64 = 0, incomplete: bool = false,
     data: svc_pool::Span = svc_pool::Span {},
     items: svc_pool::Span = svc_pool::Span {},
@@ -30,7 +56,6 @@ var completion_queues: CompletionQueue[>..] = [];
 // The first keystroke after a request saves each provider's positions
 // before the editor replaces the snapshot. No response payload is copied.
 var pending_positions: CompletionQueue[>..] = [];
-var completion_options_revision: i64 = 0;
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
 var completion_matches = slice_pool<u32> {};
 var filter_version: i64 = -1;
@@ -88,23 +113,6 @@ fn option_width(data: const u8[:], span: CompletionSpan, last: LabelWidth&) -> i
         last.cells = tui::text_width(label[..prefix], 0, 4, 120);
     }
     return last.cells + label.len - prefix, true;
-}
-
-// Enumerate the unfiltered set just once per provider update. Long lists
-// have already been measured in slices. Short replies and individual
-// resolved items are measured on demand.
-fn each_completion_option<F>() {
-    for &queue in completion_queues {
-        let data = svc_pool::view(completion_data, queue.data);
-        var last = LabelWidth {};
-        for &item in svc_pool::view(completion_items, queue.items) {
-            if item.cells < 0 {
-                let cells, _ = option_width(data, item.label, last);
-                item.cells = cells;
-            }
-            F(item.cells, lsp::completion_kind(item.kind), item.style);
-        }
-    }
 }
 
 var local_columns: i64[2] = [0;2];
@@ -181,6 +189,7 @@ fn reset_queue(queue: CompletionQueue&) {
     svc_pool::release(completion_items, queue.items);
     svc_pool::release(completion_shifts, queue.shifts);
     svc_pool::release(completion_matches, queue.matched);
+    queue.widths = CompletionWidths {};
     queue.sparse = false;
     queue.incomplete = false;
     queue.score_version = -1;
@@ -194,7 +203,6 @@ fn clear_positions() {
 
 fn clear_completion_cache() {
     if menu.paged { dismiss(); }
-    completion_options_revision += 1;
     for &queue in completion_queues { reset_queue(queue); }
     completion_queues.clear();
     filter_version = -1;
@@ -242,6 +250,7 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
 // and copied values across polls. Cancellation or an intervening blocking
 // request invalidates the ticket without touching the old completion menu.
 struct CompletionBatch {
+    widths: CompletionWidths = CompletionWidths {},
     ticket: i64 = 0, provider: i64 = 0, next: i64 = -1, ordinal: i64 = 0,
     ready: bool = false, overflow: bool = false, scored: i64 = 0,
     version: i64 = -1, cursor: i64 = -1, last: LabelWidth = LabelWidth {},
@@ -318,6 +327,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         if item.cells < 0 {
             let cells, plain = option_width(staged_data, item.label, completion_batch.last);
             item.cells = cells;
+            measure_option(completion_batch.widths, item, true);
             if plain && at + label.len + 1 + kind.len <= limit {
                 staged_labels.append(label);
                 if kind.len > 0 { staged_labels.push('\t'); staged_labels.append(kind); }
@@ -344,7 +354,6 @@ fn commit_queue(queue: CompletionQueue&, items: const CachedCompletion[:], data:
 }
 
 fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> bool {
-    completion_options_revision += 1;
     queue.provider = source.provider;
     queue.incomplete = rpc::boolean(source.value, "isIncomplete");
     queue.encoding = buffer.encoding;
@@ -364,6 +373,7 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     if completion_batch.ready && completion_batch.provider == source.provider &&
        completion_batch.ticket == incoming::packet.state.ticket {
         completion_batch.ready = false;
+        queue.widths = completion_batch.widths;
         queue.score_version = completion_batch.version;
         queue.score_cursor = completion_batch.cursor;
         if staged_queue.ticket == completion_batch.ticket {
@@ -393,6 +403,12 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     }
     var order = ordering::Order {};
     let _ = order_options(items, data, order, -1);
+    var last = LabelWidth {};
+    for &option in items {
+        let cells, _ = option_width(data, option.label, last);
+        option.cells = cells;
+        measure_option(queue.widths, option, true);
+    }
     commit_queue(queue, items, data)
 }
 

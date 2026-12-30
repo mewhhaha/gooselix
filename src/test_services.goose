@@ -1933,6 +1933,10 @@ fn test_staged_completion() {
     assert(svc::staged_queue.ticket == 0 && svc::menu.items.len == 1024);
     assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"),0]);
     let queue = svc::completion_queues[0];
+    // Restarting scoring must not count the cached widths twice.
+    var measured = 0;
+    for n in queue.widths.labels { measured += n; }
+    assert(measured == 2048 && queue.widths.kinds[0] == 2048);
     for option in svc_pool::view(svc::completion_items, queue.items) {
         assert(option.cells == tui::text_width(svc::cached_field(queue, option.label)));
     }
@@ -4597,7 +4601,44 @@ fn test_completion_rank() {
     svc::dismiss();
 }
 
+// Menu::replace_option can shrink a column when the last widest
+// label or swatch disappears. Cross-check each change with a full scan.
+fn test_completion_width_counts() {
+    var widths = svc::CompletionWidths {};
+    var random = rng { 837001 };
+    var items: svc::CachedCompletion[>..] = [];
+    var bytes: u8[>..] = [];
+    var nodes: json::WireNode[>..] = [];
+    let root, err = json::parse("{\"label\":\"x\"}", nodes, bytes);
+    assert(err.len == 0);
+    var data: u8[>..] = [];
+    let base = svc::cache_option(data, root, "x");
+    for i in 1500 {
+        var item = base;
+        item.cells = rand_int(random, if i % 127 == 0 { 9000 } else { 96 });
+        item.kind = rand_int(random, 26);
+        item.style = if item.kind == 16 && i % 2 == 0 { 0xabcdef } else { -1 };
+        if items.len < 37 { items.push(item); }
+        else {
+            let at = rand_int(random, items.len);
+            svc::measure_option(widths, items[at], false);
+            items[at] = item;
+        }
+        svc::measure_option(widths, item, true);
+        var expected: i64[2] = [0;2];
+        for &option in items {
+            expected[0] = max(expected[0], min(option.cells, 120));
+            let kind = if option.style >= 0 { 7 } else { lsp::completion_kind(option.kind).len };
+            expected[1] = max(expected[1], kind);
+        }
+        assert(widths.columns == expected);
+    }
+    for &option in items { svc::measure_option(widths, option, false); }
+    assert(widths == svc::CompletionWidths {});
+}
+
 fn test_completion_widths() {
+    test_completion_width_counts();
     var last = svc::LabelWidth {};
     var data: u8[>..] = [];
     for label in ["x", "界新1", "界新1000", "é", "é", "éa1", "éa42", "👨‍👨‍👧‍👧_hi", "👨‍👨‍👧‍👧_x",

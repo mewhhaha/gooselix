@@ -76,11 +76,17 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
     // resolved color or deprecation tag can change the visible item even
     // when the server keeps its label. Only send a changed row to the UI.
     var data: u8[>..] = [];
-    let next = cache_option(data,value,label,queue.data.len,true);
+    var next = cache_option(data,value,label,queue.data.len,true);
     let changed = next.kind != option.kind || cached_field(queue,option.label) != label;
-    if changed || (next.style >= 0) != (option.style >= 0) { completion_options_revision += 1; }
     if !svc_pool::reserve(completion_data, queue.data, queue.data.len + data.len, unix::document_limit()) { return; }
     svc_pool::append(completion_data,queue.data,data);
+    if changed {
+        var last = LabelWidth {};
+        let cells, _ = option_width(svc_pool::view(completion_data, queue.data), next.label, last);
+        next.cells = cells;
+    } else { next.cells = option.cells; }
+    measure_option(queue.widths, option, false);
+    measure_option(queue.widths, next, true);
     option = next;
     if !menu.paged { menu.styles[index] = next.style; }
     if changed { menu.revision += 1; }
