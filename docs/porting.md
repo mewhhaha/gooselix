@@ -50,11 +50,14 @@ To compare additional generated sequences directly against Helix, run
 ```sh
 python3 scripts/differential.py ../helix
 python3 scripts/differential.py ../helix --random 18000 --seed 4221 --insert 9000
+python3 scripts/differential.py ../helix --commands-only
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
 
 The second command includes 9,000 insert-mode, newline and undo/redo sequences. On the pinned fork it produced 39,875 matching comparisons and one Rust panic. With the cursor at the end of `one\r\ntwo\r\nthree\r\n`, the sequence `2o<down>u<C-u><C-h>}<home><esc>uuU` triggers the `char_idx <= slice.len_chars()` assertion in `helix-core/src/graphemes.rs`. Gooselix completes the edit. The script counts this case separately because there is no reference result to compare.
+
+The third command checks 230 command-line sessions against the Rust editor, including exact status messages. It covers the 123 leaf settings extracted from the fork's serialized configuration, nested groups, validation, flags, history, expansions and Tab completion. Use `--commands` to include these checks with the editing sequences.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
 

@@ -176,35 +176,7 @@ fn toggle_comments(e: Editor&, cmd: const u8[:]) {
 
 fn join_selections(e: Editor&, select_space: bool) {
     var t = hx::Transaction {};
-    let tokens = comment_tokens(e.docs[e.doc]);
-    var previous = -1;
-    for r in e.ranges {
-        var start = hx::line_start(e.text,hx::lo(r));
-        let last = hx::line_start(e.text,max(hx::lo(r),hx::prev_grapheme(e.text,hx::hi(r))));
-        let stop = if start == last { hx::next_line(e.text,start) } else { last };
-        var current = hx::get_comment_token(e.text,start,tokens);
-        while start < stop {
-            let from = hx::line_end(e.text,start);
-            start = hx::next_line(e.text,start);
-            if from == start || from <= previous { continue; }
-            previous = from;
-            let end = hx::line_end(e.text,start);
-            var to = hx::skip_space(e.text,start,end);
-            if to == e.text.len { to = start; }
-            let token = hx::get_comment_token(e.text,start,tokens);
-            if token.len > 0 {
-                if token == current {
-                    let after = to+token.len;
-                    to = hx::skip_space(e.text,after,end);
-                    if to == e.text.len { to = after; }
-                }
-                else { current = token; }
-            }
-            if select_space && to < end { t.selection.push(hx::point(from+t.offset)); }
-            hx::change(t,from,to,if to < end { " " } else { "" });
-        }
-    }
-    if t.selection.len > 0 { t.primary = 0; }
+    hx::join_selections(e.text,e.ranges,e.docs[e.doc].language,select_space,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
 }
 

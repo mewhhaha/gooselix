@@ -32,6 +32,7 @@ fn show_message(c: Connection, id: json::Node?, params: json::Node?) -> bool {
         prompt_provider = c.client.id;
         rpc::value(prompt_id, id);
         begin_menu(title);
+        result.dialog = true;
         while action {
             var bytes: u8[>..] = [];
             rpc::value(bytes, action);

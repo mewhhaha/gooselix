@@ -64,11 +64,15 @@ fn service_result(e: Editor&) {
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
         if !start_prompt(e,kind) { fail(e,"Invalid prompt"); return; }
+        if kind == "dap_parameter" {
+            e.prompt_label.clear();
+            e.prompt_label.append(svc::result.title);
+        }
         e.prompt.append(svc::result.prompt);
         e.prompt_pos = e.prompt.len;
     }
     if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
-    if svc::result.menu.len > 0 {
+    if svc::result.menu.len > 0 || svc::result.empty_menu {
         if svc::result.completion {
             if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
             e.completion = true;
@@ -78,6 +82,7 @@ fn service_result(e: Editor&) {
             e.completion_selected = -1;
         } else {
             picker_begin(e,"service",svc::result.title);
+            e.service_dialog = svc::result.dialog;
             e.choices.append(svc::result.menu);
             refilter(e);
         }
@@ -127,7 +132,7 @@ fn dismiss_completion(e: Editor&) {
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     let n = line::count(e.completion_items);
     if n < 1 { dismiss_completion(e); return false; }
-    if key == "C-n" || key == "down" || (key == "tab" && !e.config.tab_supersede) {
+    if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
         e.completion_selected = (e.completion_selected+1)%n;
         return true;
     }
@@ -135,13 +140,25 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
         e.completion_selected = if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 };
         return true;
     }
-    if (key == "ret" || key == "C-y") && (e.completion_selected >= 0 || key == "C-y") {
-        svc::accept(max(0,e.completion_selected));
+    if key == "pageup" || key == "C-u" || key == "pagedown" || key == "C-d" {
+        let half = max(1,min(n,e.completion_height)/2);
+        let prev = key == "pageup" || key == "C-u";
+        let base = max(0,e.completion_selected);
+        e.completion_selected = if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 }
+                                else { (base+half)%n };
+        return true;
+    }
+    if key == "C-c" { dismiss_completion(e); return true; }
+    // A selected item is committed before the next key is processed. Escape
+    // also leaves Insert mode. A preview never reaches the language server.
+    if e.completion_selected >= 0 {
+        svc::accept(e.completion_selected);
         e.completion = false;
         e.completion_items.clear();
         service_result(e);
-        return true;
+        sync_services(e);
+        return key == "ret";
     }
     dismiss_completion(e);
-    return key == "C-e";
+    return false;
 }

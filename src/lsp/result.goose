@@ -17,7 +17,7 @@ root struct Result {
     popup: u8[>..] = [],
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
-    menu: u8[>..] = [],
+    menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
     path: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false,
@@ -45,6 +45,8 @@ fn clear_result() {
     result.yank.clear();
     result.title.clear();
     result.menu.clear();
+    result.empty_menu = false;
+    result.dialog = false;
     result.path.clear();
     result.row = 0;
     result.col = 0;
@@ -73,7 +75,7 @@ fn has_workspace_edits() -> bool {
 
 fn busy() -> bool {
     result.path.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
-    result.menu.len > 0 || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
+    result.menu.len > 0 || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
 }
 
 fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
@@ -131,6 +133,7 @@ struct Item {
     start: i64 = -1, end: i64 = -1,
     row: i64 = 0, col: i64 = 0,
     index: i64 = 0, provider: i64 = 0,
+    pending: i64 = 0, resolved: bool = false,
 }
 
 root struct Menu {
@@ -155,6 +158,8 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.title.clear();
     result.title.append(title);
     result.menu.clear();
+    result.empty_menu = false;
+    result.dialog = false;
     result.completion = completion;
 }
 

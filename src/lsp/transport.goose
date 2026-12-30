@@ -192,6 +192,17 @@ fn flush(t: Transport&) -> bool {
 }
 
 // Read at most one packet at a time, retaining trailing bytes between frames.
+// A synchronous editor operation may have to read past interactive
+// responses. Return those frames to the front of the normal receive queue.
+fn restore_input(t: Transport&, deferred: u8[>..]&) {
+    if deferred.len == 0 { return; }
+    deferred.append(t.input[t.consumed..]);
+    t.input.clear();
+    t.input.append(deferred);
+    t.consumed = 0;
+    deferred.clear();
+}
+
 fn receive(t: Transport&, body: u8[>..]&) -> bool {
     body.clear();
     if t.handle <= 0 || t.failed { return false; }

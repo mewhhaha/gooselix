@@ -4,6 +4,7 @@
 namespace hx;
 
 import std;
+import core.syntax.layer_range;
 import core.auto_pairs;
 import core.chars;
 import core.comment;
@@ -15,6 +16,7 @@ import core.selection;
 import core.syntax;
 import core.syntax.config;
 import core.syntax.layers;
+import core.syntax.query;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
 import core.transaction;
@@ -158,6 +160,13 @@ fn treesitter_indent_for_pos(text: const u8[:], pos: i64, style: i64, tab_width:
 fn query_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
                     tab_width: i64, heuristic: const u8[:], out: u8[>..]&) -> bool {
     if heuristic == "simple" || !load_indent_tree(tree,text,pos) { return false; }
+    // indent_for_newline enters the query engine only when the host has
+    // an indent query, even for an injected language with its own query.
+    // Markdown code fences, for example, use the simple fallback.
+    if tree.active > 0 {
+        var root: u8[>..] = [];
+        if !ts::read_query(ts::active,"indents",root) { return false; }
+    }
     let unit = indent_width(style,tab_width);
     let start = line_start(text,pos);
     if !query_indents_at(tree,text,pos,true) { return false; }
@@ -217,6 +226,20 @@ fn indent_for_newline(text: const u8[:], pos: i64, style: i64, tab_width: i64,
                       revision: i64 = -1) {
     var tree = IndentTree { revision: revision, .. };
     indent_newline_in(tree,text,pos,style,tab_width,syntax,out,heuristic);
+}
+
+// I and A pass the empty line itself to indent_for_newline. A simple
+// indent uses the current line's existing width, which is zero. Keep the
+// previous-line lexical heuristic only for a missing native parser.
+fn indent_for_empty_line(text: const u8[:], start: i64, style: i64, tab_width: i64,
+                         syntax: bool, out: u8[>..]&, heuristic: const u8[:] = "hybrid",
+                         revision: i64 = -1) {
+    if !syntax || heuristic == "simple" { return; }
+    var tree = IndentTree { revision: revision, .. };
+    if query_newline_in(tree,text,start,style,tab_width,heuristic,out) { return; }
+    if !tree.ready && start > 0 {
+        indent_newline_in(tree,text,prev_grapheme(text,start),style,tab_width,true,out,heuristic);
+    }
 }
 
 // Remove one partial or complete indent on Backspace, but never cross

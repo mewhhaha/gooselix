@@ -4,9 +4,14 @@
 namespace hx;
 
 import std;
+import core.syntax.layer_range;
 import core.chars;
 import core.graphemes;
 import core.selection;
+import core.syntax;
+import core.syntax.languages;
+import core.syntax.layers;
+import core.syntax.transport;
 
 struct Pair { open: i64, close: i64 }
 
@@ -120,4 +125,61 @@ fn auto_pair_delete(text: const u8[:], r: Range, pairs: const Pair[:]) -> Range,
 
 fn auto_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
     return auto_pair_delete(text, r, DEFAULT_PAIRS);
+}
+
+// Editor::insert_char sees every key. Only ask the native grammar for a
+// language when the key could be a delimiter or a space between two.
+var pair_generation = -1;
+var pair_keys: i64[>..] = [];
+
+fn pair_key(ch: i64, configured: const u8[:]) -> bool {
+    if ch < 0 || char_is_space(ch) { return true; }
+    if pair_generation != syntax::generation {
+        pair_keys.clear();
+        for p in DEFAULT_PAIRS {
+            pair_keys.push(p.open);
+            pair_keys.push(p.close);
+        }
+        for i in syntax::language_count() {
+            let keys = syntax::language(i).pairs;
+            if keys == "default" { continue; }
+            var p = 0;
+            while p < keys.len {
+                let key,next = decode_char(keys,p);
+                if !contains(pair_keys,key) { pair_keys.push(key); }
+                p = next;
+            }
+        }
+        pair_generation = syntax::generation;
+    }
+    if contains(pair_keys,ch) { return true; }
+    if configured != "default" {
+        var p = 0;
+        while p < configured.len {
+            let key,next = decode_char(configured,p);
+            if ch == key { return true; }
+            p = next;
+        }
+    }
+    return false;
+}
+
+// helix-view/src/document.rs::auto_pairs chooses one pair map for all
+// cursors using the primary selection. An injection may override the root
+// even when it lacks its own parser (e.g. comments and format strings).
+fn pair_language(text: const u8[:], primary: Range, document: i64, revision: i64 = -1,
+                 ch: i64 = -1, configured: const u8[:] = "default") -> i64 {
+    if ch == -2 || document < 0 || text.len == 0 || hi(primary) >= text.len ||
+       !pair_key(ch,configured) { return document; }
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    let first = lo(primary);
+    // Any layer containing both ends necessarily contains this first byte.
+    // Combined layers return all their disjoint ranges for this query.
+    if !ts::layers(syntax::language_name(document),text,first,first+1,revision,layers,spans,true) {
+        return document;
+    }
+    let selected = layer_for_range(layers,spans,first,hi(primary));
+    if selected <= 0 { return document; }
+    return syntax::language_id(layers[selected].language);
 }

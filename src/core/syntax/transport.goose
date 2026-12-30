@@ -32,15 +32,23 @@ var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
 
-fn shutdown() {
+// End an editor session without discarding grammar libraries and compiled
+// query slots. New documents can safely start their revision sequence over.
+// A configuration reload still calls shutdown to unload changed queries.
+fn invalidate() {
     generation += 1;
-    for p in parsers { if p.handle > 0 { proc::close(p.handle); } }
+    for &parser in parsers { parser.revision = -1; parser.layer_id = -1; }
     last_error.clear();
     children.clear();
+    reply.clear();
+}
+
+fn shutdown() {
+    invalidate();
+    for p in parsers { if p.handle > 0 { proc::close(p.handle); } }
     parsers.clear();
     helper.clear();
     checked = false;
-    reply.clear();
 }
 
 fn installed() -> bool {

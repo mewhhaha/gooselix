@@ -202,7 +202,7 @@ let STATUS_ELEMENTS: const u8[:][24] = [
 let STATUS_SEVERITIES: const u8[:][4] = ["error","warning","info","hint"];
 
 struct StatusConfig {
-    left: u8[..64] = [0,1,3,6,5,20],
+    left: u8[..64] = [0,1,3,6,5],
     center: u8[..64] = [],
     right: u8[..64] = [11,13,21,15,7],
     separator: u8[..64] = "│",
@@ -238,6 +238,8 @@ struct Options {
     true_color: bool = false,
     undercurl: bool = false,
     kitty_keyboard_protocol: i64 = 0,
+    popup_border: i64 = 0,
+    bufferline: i64 = 0,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
@@ -480,12 +482,32 @@ fn display_flag(dst: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) 
     true
 }
 
+let BUFFERLINES: const u8[:][3] = ["never","multiple","always"];
+let POPUP_BORDERS: const u8[:][4] = ["none","all","popup","menu"];
 let KEYBOARD_MODES: const u8[:][3] = ["auto","disabled","enabled"];
 
 fn display_option(v: Options&, name: const u8[:], op: const u8[:],
                   value: const u8[:], out: u8[>..]&) -> bool {
     if name == "true-color" { return display_flag(v.true_color,op,value,out); }
     if name == "undercurl" { return display_flag(v.undercurl,op,value,out); }
+    if name == "bufferline" {
+        if op == "get" { out.append(BUFFERLINES[v.bufferline]); return true; }
+        if op == "set" {
+            for mode,i in BUFFERLINES {
+                if mode == value { v.bufferline = i; return true; }
+            }
+        }
+        return false;
+    }
+    if name == "popup-border" {
+        if op == "get" { out.append(POPUP_BORDERS[v.popup_border]); return true; }
+        if op == "set" {
+            for mode,i in POPUP_BORDERS {
+                if mode == value { v.popup_border = i; return true; }
+            }
+        }
+        return false;
+    }
     if name == "kitty-keyboard-protocol" {
         if op == "get" { out.append(KEYBOARD_MODES[v.kitty_keyboard_protocol]); return true; }
         if op == "set" {

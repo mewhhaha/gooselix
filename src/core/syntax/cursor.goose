@@ -69,6 +69,21 @@ fn cursor_parent_layer(layer: i64) -> i64 {
     return object_layers[layer].parent;
 }
 
+// For trivia gaps, walking to the first child at a byte is observably
+// different from picking the next visible sibling. A grammar can consume
+// the byte in an invisible subtree with no child to descend into.
+fn cursor_can_descend(text: const u8[:], layer: i64, pos: i64, parent: SyntaxNode) -> bool {
+    if layer < 0 { return true; }
+    var raw: ts::Node[>..] = [];
+    if !ts::layer_branch(object_layers[layer],object_spans,text,raw,pos,object_revision,1) { return true; }
+    var i = raw.len;
+    while i > 0 {
+        i -= 1;
+        if raw[i].start == parent.start && raw[i].end == parent.end { return raw[i].child_for_byte; }
+    }
+    return true;
+}
+
 // goto_first_child enters an injection only when the injection covers
 // the whole host node. It treats the exclusive end as part of this test.
 fn cursor_child_layer(layer: i64, node: SyntaxNode) -> i64 {

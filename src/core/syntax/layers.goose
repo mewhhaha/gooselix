@@ -110,7 +110,9 @@ fn include_content(c: const Capture&, spans: Span[>..]&) {
     var start = c.start;
     if !c.include_children {
         for child in children[c.child_first..c.child_end] {
-            if !child.named && c.include_unnamed { continue; }
+            // Zero-width nodes such as Markdown block_continuation
+            // exclude no bytes. Splitting at one breaks child selection.
+            if child.start >= child.end || (!child.named && c.include_unnamed) { continue; }
             if child.start > start { spans.push(Span { start: start, end: child.start, .. }); }
             start = max(start,child.end);
         }
@@ -129,11 +131,12 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
     for s in spans[first..] {
         while j < host.past && spans[j].end <= s.start { j += 1; }
         var k = j;
+        let capture = clipped.len;
         while k < host.past && spans[k].start < s.end {
             let from = max(s.start,spans[k].start);
             let to = min(s.end,spans[k].end);
             if from < to {
-                if clipped.len > 0 && clipped[clipped.len-1].end == from {
+                if clipped.len > capture && clipped[clipped.len-1].end == from {
                     clipped[clipped.len-1].end = to;
                 } else { clipped.push(Span { start: from, end: to, .. }); }
             }

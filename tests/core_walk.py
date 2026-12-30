@@ -67,6 +67,7 @@ def main():
         assert "build/object" in noignore and ".hidden" in noignore
         assert "skip.generated" not in noignore and ".git/info/exclude" not in noignore
         entries = run("entries")
+        assert "z.tar.gz" not in entries and "z.tar.gz" in run("complete")
         assert entries[0] == "../" and "single/a/b/" in entries and ".hidden" in entries
         assert entries.index("folder/") < entries.index("file.txt")
         print("directory walker and EditorConfig tests passed")

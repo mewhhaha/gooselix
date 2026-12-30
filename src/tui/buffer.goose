@@ -10,6 +10,8 @@ import term.ui.cursor_graphics;
 import view.theme;
 import tui.queries;
 
+struct TextLine { start: i64, end: i64, width: i64 = 0 }
+
 struct Cell {
     style: Style = Style {},
     glyph: i64 = 32,
@@ -116,6 +118,8 @@ root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
     presented: Cursor = Cursor {},
+    completion_anchor: Cursor = Cursor {},
+    completion_visible: bool = false,
     terminal_focused: bool = true,
     cursor_target: CursorTarget = CursorTarget {},
     graphics: CursorGraphics = CursorGraphics {},
@@ -123,6 +127,11 @@ root struct Frame {
     list_area: Rect = Rect {},
     list_offset: i64 = 0,
     list_count: i64 = 0,
+    menu_scroll: i64 = 0,
+    menu_visible: bool = false,
+    menu_source: u8[>..] = [],
+    menu_items: TextLine[>..] = [],
+    menu_columns: i64[>..] = [],
     theme: Theme = Theme {},
     requested: u8[..256] = "",
     protocol_epoch: i64 = -1,
@@ -137,6 +146,16 @@ root struct Frame {
     lexical_points: LexicalCheckpoint[>..] = [],
     preview_revision: i64 = -1,
     preview_source: u8[>..] = [],
+    // Cache one visible documentation page between frames. Narrowing or
+    // widening the terminal only invalidates its wrapped row boundaries.
+    popup_source: u8[>..] = [],
+    popup_text: u8[>..] = [],
+    popup_spans: Highlight[>..] = [],
+    popup_rows: TextLine[>..] = [],
+    popup_swatches: bool = false,
+    popup_values: bool = false,
+    popup_width: i64 = -1,
+    popup_measure: i64 = 0,
     cells: Cell[>..] = [],
     glyphs: u8[>..] = [],
     previous: Cell[>..] = [],
@@ -221,6 +240,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         f.force_clear = true;
         f.protocol_epoch = protocol.epoch;
         clear_cache(f.native_cache);
+        f.popup_source.clear();
         if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
             let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });
         }
@@ -229,8 +249,12 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     }
     f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
         get_style(f.theme, "ui.text"));
+    if !f.completion_visible { f.completion_anchor = Cursor {}; }
+    f.completion_visible = false;
     f.cursor = Cursor {};
     f.cursor_target = CursorTarget {};
+    if !f.menu_visible { f.menu_scroll = 0; f.menu_source.clear(); }
+    f.menu_visible = false;
     f.list_area = Rect {};
     f.list_count = 0;
     f.cells.clear();

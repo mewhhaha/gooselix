@@ -3,30 +3,12 @@
 namespace dap;
 
 import dap.handlers;
+import dap.parameters;
 
 namespace msg = dap_types;
 
-fn launch(arg: const u8[:], remote: bool) {
-    if running() { svc::status("Debugger is already running"); return; }
-    var config = Config {};
-    read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
-    if !remote && config.program.len == 0 {
-        svc::status("No debug adapter available for language", event::Severity.Error);
-        return;
-    }
-    if !start_params(config, arg, remote, svc::buffer.path, svc::buffer.cwd) {
-        svc::status("Invalid debug configuration", event::Severity.Error);
-        return;
-    }
-    if !connect(config, svc::buffer.cwd) {
-        var message: u8[>..] = [];
-        format(message, "Failed to start debug adapter ", config.program);
-        svc::status(message, event::Severity.Error);
-        reset();
-    }
-}
-
 fn launch_picker() {
+    cancel_parameters();
     if running() { svc::status("Debugger is already running"); return; }
     var config = Config {};
     read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
@@ -43,12 +25,15 @@ fn launch_picker() {
     svc::begin_menu("Debug configuration", svc::buffer.version);
     while item {
         let label = rpc::string(item, "name");
-        svc::add_item(label, svc::Item { kind: svc::ItemKind.Template, .. }, label);
+        var encoded: u8[>..] = [];
+        rpc::value(encoded, item);
+        svc::add_item(label, svc::Item { kind: svc::ItemKind.Template, .. }, encoded);
         item .= item.next;
     }
 }
 
 fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
+    if name == "dap_parameter" { submit_parameter(arg); return true; }
     if name == "dap_launch" && arg.len == 0 { launch_picker(); return true; }
     if name == "debug-start" || name == "dbg" || name == "dap_launch" {
         launch(arg, false);

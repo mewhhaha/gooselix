@@ -30,6 +30,18 @@ fn overlaps(a: Range, b: Range) -> bool {
 }
 
 fn contains_range(a: Range, b: Range) -> bool { lo(a) <= lo(b) && hi(a) >= hi(b) }
+
+// Selection::contains uses helix_stdx::is_subset::<true> over normalized
+// ranges. A point on a nonempty range's exclusive end belongs to the next
+// range, while two empty ranges at the same position contain one another.
+fn contains_selection(outer: const Range[:], inner: const Range[:]) -> bool {
+    var i = 0;
+    for r in inner {
+        while i < outer.len && hi(outer[i]) <= lo(r) && lo(outer[i]) != lo(r) { i += 1; }
+        if i >= outer.len || !contains_range(outer[i],r) { return false; }
+    }
+    return true;
+}
 fn contains_pos(r: Range, pos: i64) -> bool { lo(r) <= pos && pos < hi(r) }
 
 fn extend_range(r: Range, start: i64, end: i64) -> Range {

@@ -2,6 +2,7 @@
 namespace hx;
 
 import std;
+import dictionary;
 import core.chars;
 import core.graphemes;
 import core.match_brackets;
@@ -67,7 +68,7 @@ fn find_closest_pairs(text: const u8[:], r: Range, count: i64) -> i64, i64 {
 // negative ch requests the closest pair, and (-1, -1) indicates failure.
 fn find_pairs(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64 {
     if ch < 0 { return find_closest_pairs(text, r, count); }
-    if text.len < 2 || hi(r) >= text.len { return -1, -1; }
+    if next_char(text,0) == text.len || hi(r) >= text.len { return -1, -1; }
     let open, close = get_pair(ch);
     let p = cursor(text, r);
     var left = -1;
@@ -89,9 +90,10 @@ fn find_pairs(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64 {
 fn get_surround_pos(text: const u8[:], ranges: const Range[:], ch: i64,
                     count: i64, positions: i64[>..]&) -> bool {
     var result: i64[>..] = [];
+    var seen = dictionary<i64,bool> {};
     for r in ranges {
         let a, b = find_pairs(text, r, ch, count);
-        if a < 0 || b < 0 || contains(result, a) || contains(result, b) { return false; }
+        if a < 0 || b < 0 || !seen.insert(a,true) || !seen.insert(b,true) { return false; }
         result.push(a);
         result.push(b);
     }

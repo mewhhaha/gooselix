@@ -1,5 +1,6 @@
 import os;
 import loader.walk;
+import loader.ignore;
 import loader.editorconfig;
 import term.settings;
 import view.document;
@@ -20,6 +21,9 @@ fn main() {
         format(out,doc.indent,"|",doc.tab_width,"|",doc.text_width,"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
+    } else if mode == "complete" {
+        let opts = walk::Options { explorer:true, depth:1, all_files:true, .. };
+        assert(walk::enumerate(root,opts,out,err));
     } else if mode == "incremental" {
         assert(walk::begin_files(root,cfg,err));
         assert(walk::next_files(out,clock_ns()));

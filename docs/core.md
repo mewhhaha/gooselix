@@ -21,10 +21,10 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | --- | --- | --- |
 | `chars`, `graphemes` | `chars`, `graphemes`, `unicode_tables` | UTF-8 decoding, character categories, forward and reverse extended grapheme boundaries, display widths |
 | `line_ending`, `position` | `line_ending`, `line_index`, `position` | EOL detection, line offsets, column conversion, revisioned indexes |
-| `selection`, `movement` | `selection`, `movement`, `src/term/commands/movement` | Directed ranges, primary selection, horizontal and vertical motions, words, subwords and paragraphs |
-| `textobject`, `object` | `textobject`, `object`, `structure` | Word, paragraph and pair objects, syntax selections, query captures and object navigation |
+| `selection`, `movement` | `selection`, `movement`, `src/term/commands/movement` | Directed ranges, primary selection, horizontal and vertical motions, words, jump labels, subwords and paragraphs |
+| `textobject`, `object` | `textobject`, `object`, `structure`, `syntax/cursor`, `syntax/layer_range` | Word, paragraph and pair objects, syntax selections, query captures and object navigation |
 | `surround`, `match_brackets` | `surround`, `match_brackets`, `object` | Matching, enclosing pairs, quoted text and syntax-aware matching |
-| `auto_pairs`, `comment` | `auto_pairs`, `comment`, `comment/dispatch` | Pair insertion, skipping and deletion, line and block comments, language resolution inside injections |
+| `auto_pairs`, `comment` | `auto_pairs`, `comment`, `comment/dispatch` | Pair insertion, skipping and deletion, line and block comments, joining lines and language resolution inside injections |
 | `indent` | `indent`, `indent/query` | Detection, indentation commands, opening lines, splitting pairs, comment continuation and syntax indentation |
 | `case_conversion` | `case_conversion`, `chars` | Case mapping, word boundaries and identifier style conversions |
 | `increment/mod`, `increment/integer`, `increment/date_time` | `increment`, `increment/integer`, `increment/date_time` | Signed 128-bit arithmetic, exponent-free integer formats, separators, calendar and clock increments |
@@ -48,7 +48,9 @@ See [the terminal guide](terminal.md) for grammar setup and [the services guide]
 
 ## Compatibility boundaries
 
-The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
+The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. Structural selection and bracket matching keep separate trees for host and embedded languages. The cursor caches complete trees for layers up to 64 KiB. For larger layers it requests ancestors and up to 64 siblings on each side, plus the first and last siblings. Selecting all siblings requests the complete list. The native bridge still limits the number of nodes it can return.
+
+The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
 
 Search uses a prioritized Thompson automaton with Unicode properties, captures, anchors, word boundaries, character class operations and scoped flags. It uses the document's EOL setting when supplied. Parser errors and resource limits can differ from Rust's regex crate. `search/program` bounds programs at 32,768 nodes, recursive parsing at 96 levels, repetition counts at 10,000 and capture groups at 1,024. The fuzzy matcher processes labels synchronously. Its scoring and highlight traceback follow `nucleo-matcher` 0.3.1.
 
@@ -58,7 +60,7 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
 
-Run `python3 -B tests/core_parity.py` for 125,895 additional, deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text and file paths. The default run is offline and only builds the Goose tests.
+Run `python3 -B tests/core_parity.py` for 142,199 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 
@@ -75,6 +77,20 @@ The split-line tests check the exact whitespace returned by both `tree-sitter` a
 ```sh
 python3 -B tests/core_newlines.py
 python3 -B tests/core_newlines.py --repo ../helix --reference-dir ../helix/target/debug/deps
+```
+
+The structural tests cover 182,410 operations across 14 languages. They compare selection expansion, shrinking, sibling motion, bracket matching and text object movement, including nested injections. These tests also use the grammars from `make test-grammars-extended`.
+
+```sh
+python3 -B tests/core_syntax.py
+python3 -B tests/core_syntax.py --reference-dir ../helix/target/debug/deps
+```
+
+Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, and 3,800 language-aware edits through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.
+
+```sh
+python3 -B tests/core_editor.py
+python3 -B tests/core_editor.py --reference ../helix
 ```
 
 For a local microbenchmark, run

@@ -2,7 +2,7 @@
 // a scratch arena. Any value held after dispatch is copied by the recipient.
 namespace svc;
 
-import lsp.requests;
+import lsp.blocking;
 import lsp_types.signature_help;
 
 namespace req = lsp_request;
@@ -20,25 +20,53 @@ fn pull_diagnostics(c: Connection, value: json::Node?) {
     }
 }
 
-// Retain the original completion until resolution succeeds. A server may
-// decline to resolve an item or time out after the user has accepted it.
-fn resolved(c: Connection, r: rpc::Request, value: json::Node?) {
-    if r.id != c.client.resolving { return; }
-    c.client.resolving = 0;
-    buffer.encoding = c.client.encoding;
-    if r.version == buffer.version {
-        if rpc::object(value) && rpc::string(value, "label").len > 0 {
-            apply_completion(value, r.cursor);
-        } else {
-            var bytes: u8[>..] = [];
-            bytes.append(c.client.fallback_item);
-            var parsed: json::Node[>..] = [];
-            var decoded: u8[>..] = [];
-            let original, err = json::parse(bytes, parsed, decoded);
-            if err.len == 0 { apply_completion(original, r.cursor); }
-        }
+// Keep the full overloaded signature list while the popup is visible.
+// The renderer consumes byte coordinates in the first (unformatted) label.
+var signature_source: u8[>..] = [];
+var signature_version: i64 = -1;
+var signature_start: i64 = -1;
+var signature_end: i64 = -1;
+var signature_selected: i64 = -1;
+var signature_count: i64 = 0;
+
+fn signature_parameter() -> i64, i64 { return signature_start, signature_end; }
+fn signature_index() -> i64, i64 { return signature_selected, signature_count; }
+
+fn render_signature(value: json::Node?, out: u8[>..]&) {
+    let signatures .= json::member(value, "signatures");
+    let sig .= rpc::nth(signatures, signature_selected);
+    let a, b = lsp::parameter_span(value, sig);
+    signature_start = a;
+    signature_end = b;
+    lsp::signature_help(value, out, signature_docs, signature_selected);
+}
+
+fn receive_signature(value: json::Node?, out: u8[>..]&) {
+    signature_source.clear();
+    signature_version = buffer.version;
+    signature_count = 0;
+    var entry .= rpc::first(json::member(value, "signatures"));
+    while entry { signature_count++; entry .= entry.next; }
+    signature_selected = rpc::integer(value, "activeSignature");
+    if signature_selected < 0 || signature_selected >= signature_count {
+        signature_selected = if signature_count > 0 { 0 } else { -1 };
     }
-    c.client.fallback_item.clear();
+    if signature_count > 1 { rpc::value(signature_source, value); }
+    render_signature(value, out);
+}
+
+fn move_signature(delta: i64) -> bool {
+    if signature_version != buffer.version || signature_count < 2 || busy() { return false; }
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let value, err = json::parse(signature_source, parsed, decoded);
+    if err.len > 0 { return false; }
+    signature_selected = (signature_selected + delta % signature_count + signature_count) % signature_count;
+    var content: u8[>..] = [];
+    render_signature(value, content);
+    if content.len == 0 { return false; }
+    show("Signature help", content);
+    true
 }
 
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
@@ -58,9 +86,12 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::HoverRequest || method == req::SignatureHelpRequest {
         var text: u8[>..] = [];
         if method == req::HoverRequest { lsp::hover(value, text); }
-        else { lsp::signature_help(value, text, signature_docs); }
+        else {
+            if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
+                                  signature.version != r.version) { return; }
+            receive_signature(value, text);
+        }
         if method == req::SignatureHelpRequest && r.context == 1 {
-            if signature.provider != c.client.id || signature.cursor != r.cursor || signature.version != r.version { return; }
             signature.active = text.len > 0;
             if !signature.active { return; }
         }
@@ -79,7 +110,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::Completion {
         complete(value, r.cursor, r.context == 1, c.client.id);
     } else if method == req::ResolveCompletionItem {
-        resolved(c, r, value);
+        resolved_preview(c, r, value);
     } else if method == req::CodeActionRequest {
         action_picker(c, value);
     } else if method == req::CodeActionResolveRequest {
@@ -105,7 +136,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
-    if r.method == req::ResolveCompletionItem { resolved(c, r, null); return; }
+    if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
     if r.method == req::Initialize { c.wire.failed = true; }
     if r.method == req::Completion { complete(null, r.cursor, r.context == 1); }
     let code = rpc::integer(error, "code");
@@ -147,7 +178,7 @@ fn poll_connection(c: Connection) {
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 {
         if expired.method == req::Initialize { c.wire.failed = true; }
-        if expired.method == req::ResolveCompletionItem { resolved(c, expired, null); }
+        if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }
         if expired.generation > 0 { collect(c, expired, null); }
         var message: u8[>..] = [];
         format(message, c.client.name, ": request timed out: ", expired.method);
@@ -163,10 +194,6 @@ fn poll_connection(c: Connection) {
         var message: u8[>..] = [];
         format(message, c.client.name, ": language server exited");
         status(message, event::Severity.Warning);
-        if c.client.resolving > 0 && !busy() {
-            let item = rpc::take_request(c.wire, c.client.resolving);
-            if item.id > 0 { resolved(c, item, null); }
-        }
         lsp::clear_colors(colors, c.client.id);
         clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
@@ -191,14 +218,22 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
         let meta = rpc::Request { cursor: item.index, version: buffer.version, .. };
         let data = rpc::nonnull(json::member(value, "data"));
         if item.kind == ItemKind.Completion {
-            if c.client.resolve_completion {
-                if c.client.resolving > 0 { let _ = rpc::cancel(c.wire, c.client.resolving); }
-                let id = rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta);
-                c.client.fallback_item.clear();
-                if id > 0 {
-                    c.client.fallback_item.append(bytes);
-                    c.client.resolving = id;
-                    return true;
+            if c.client.resolve_completion && !item.resolved {
+                // Like the Rust UI, finish the acceptance before processing
+                // the next keystroke. A slow or failed resolution falls
+                // back to the original item and never drops the insertion.
+                let id = if item.pending > 0 { item.pending }
+                         else { rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta) };
+                var answer: u8[>..] = [];
+                if wait_response(c, id, rpc::now() + 1000, answer) {
+                    var nodes: json::Node[>..] = [];
+                    var strings: u8[>..] = [];
+                    let resolved, err = json::parse(answer, nodes, strings);
+                    if err.len == 0 && rpc::string(resolved, "label").len > 0 {
+                        buffer.encoding = c.client.encoding;
+                        apply_completion(resolved, item.index);
+                        return true;
+                    }
                 }
             }
             buffer.encoding = c.client.encoding;

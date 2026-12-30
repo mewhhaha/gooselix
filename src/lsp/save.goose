@@ -53,22 +53,13 @@ fn clear_save_actions() {
     saving.checked = false;
 }
 
-fn return_deferred(c: Connection) {
-    if saving.deferred.len == 0 { return; }
-    saving.deferred.append(c.wire.input[c.wire.consumed..]);
-    c.wire.input.clear();
-    c.wire.input.append(saving.deferred);
-    c.wire.consumed = 0;
-    saving.deferred.clear();
-}
-
 fn cancel_save() {
     if saving.waiting > 0 {
         let index = save_client();
         if index >= 0 {
             let client = connections[index];
             let _ = rpc::cancel(client.wire, saving.waiting);
-            return_deferred(client);
+            rpc::restore_input(client.wire, saving.deferred);
         }
     }
     saving.active = false;
@@ -197,7 +188,7 @@ fn await_save(c: Connection) {
         if !rpc::receive(c.wire, bytes) { break; }
         if save_frame(c, bytes) { break; }
     }
-    if saving.waiting == 0 { return_deferred(c); }
+    if saving.waiting == 0 { rpc::restore_input(c.wire, saving.deferred); }
     else if c.wire.failed || c.wire.eof { cancel_save(); }
     else if !busy() { sleep_ms(1); }
 }

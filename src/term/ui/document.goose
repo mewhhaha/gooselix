@@ -155,7 +155,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         let selected = v.focused && line_has_cursor(text, ranges, row.line_start, row.line_end);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
-                selected && f.terminal_focused,row.part == 0,row.line_start == text.len,
+                selected && f.terminal_focused,row.part == 0 || y == v.body.y,row.line_start == text.len,
                 opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
         }
         decorate_line(f, v, opts, row, y, selected);

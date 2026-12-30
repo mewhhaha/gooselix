@@ -166,3 +166,69 @@ fn move_paragraph(text: const u8[:], r: Range, delta: i64, extend: bool) -> Rang
     if extend { anchor = put_cursor(text, r, start, true).anchor; }
     return range(anchor, start);
 }
+
+// helix-term/src/commands.rs::jump_to_word tests both graphemes under a
+// prospective label. A punctuation run is a word for e and b but cannot
+// receive a label. A decomposed grapheme can also contain non-word scalars.
+fn jump_label_fits(text: const u8[:], at: i64, forward: bool) -> bool {
+    var p = at;
+    for _ in 2 {
+        let q = if forward { prev_grapheme(text,p) } else { next_grapheme(text,p) };
+        if p == q { return false; }
+        var i = min(p,q);
+        let stop = max(p,q);
+        while i < stop {
+            let ch,next = decode_char(text,i);
+            if !char_is_word(ch) { return false; }
+            i = next;
+        }
+        p = q;
+    }
+    return true;
+}
+
+fn jump_word_in(text: const u8[:], bound: i64, current: Range&, forward: bool) -> bool {
+    while (forward && current.head < bound) || (!forward && current.head > bound) {
+        let candidate = move_word(text,current,1,forward,forward,WORD,false);
+        if (forward && candidate.head <= current.head) ||
+           (!forward && candidate.head >= current.head) { break; }
+        current = candidate;
+        if !jump_label_fits(text,current.head,forward) { continue; }
+        if forward {
+            while current.anchor < text.len && !char_is_word(char_at(text,current.anchor)) {
+                current.anchor = next_char(text,current.anchor);
+            }
+        } else {
+            while current.anchor > 0 && !char_is_word(char_before(text,current.anchor)) {
+                current.anchor = prev_char(text,current.anchor);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// Collect alternating forward/backward targets, preserving the direction
+// for extend_to_word. Search from the cursor and stop once the last label
+// is assigned, even if a single visible line contains millions of words.
+fn jump_words(text: const u8[:], start: i64, end: i64, pos: i64, limit: i64, words: Range[>..]&) {
+    words.clear();
+    if limit <= 0 { return; }
+    var ahead = point(pos);
+    var behind = point(pos);
+    if pos < text.len && !char_is_space(char_at(text,pos)) {
+        let right = move_word(text,ahead,1,true,true,WORD,false);
+        if right.anchor == pos { ahead = right; }
+        let left = move_word(text,behind,1,false,false,WORD,false);
+        if left.anchor == next_grapheme(text,pos) { behind = left; }
+    }
+    while words.len < limit {
+        let n = words.len;
+        if jump_word_in(text,end,ahead,true) {
+            words.push(ahead);
+            if words.len == limit { return; }
+        }
+        if jump_word_in(text,start,behind,false) { words.push(behind); }
+        if n == words.len { break; }
+    }
+}

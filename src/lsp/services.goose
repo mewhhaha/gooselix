@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.handlers;
+import lsp.file_requests;
 import vcs.service;
 import dap.lib;
 
@@ -159,6 +160,7 @@ fn saved() {
 }
 
 fn stop() {
+    stop_git();
     cancel_signature();
     clear_highlights();
     clear_groups();

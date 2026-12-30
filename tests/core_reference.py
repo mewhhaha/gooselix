@@ -1,4 +1,4 @@
-"""Optional Helix test adapters for core_parity.py and core_newlines.py.
+"""Optional Helix test adapters for the core differential suites.
 
 Each adapter only invokes the reference crate and serializes its public
 results. It runs in a temporary directory, using pre-built dependencies.
@@ -206,6 +206,7 @@ use std::io::{BufRead,stdin};
 fn main() {
     let mut matcher = Matcher::default();
     let paths = std::env::args().nth(1).as_deref() == Some("--path-indices");
+    matcher.config.prefer_prefix = std::env::args().nth(1).as_deref() == Some("--prefix-indices");
     let mut display = Matcher::default();
     if paths {
         matcher.config = nucleo_matcher::Config::DEFAULT.match_paths();
@@ -274,6 +275,120 @@ fn main() -> io::Result<()> {
 """
 
 
+SYNTAX = r"""
+use helix_core::{
+    match_brackets,
+    movement::{self, Direction, Movement},
+    object::*,
+    textobject::{self, TextObject},
+    Range, Rope, Selection, Syntax,
+};
+use std::io::{self, Read, Write};
+fn main() -> io::Result<()> {
+    let loader = helix_core::config::default_lang_loader();
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    for line in buf.split_terminator('\0') {
+        let (lang, rest) = line.split_once('\t').unwrap();
+        let (points, content) = rest.split_once('\t').unwrap();
+        let language = loader.language_for_name(lang).unwrap();
+        let doc = Rope::from_str(content);
+        let text = doc.slice(..);
+        let syntax = Syntax::new(text, language, &loader).unwrap();
+        let to_byte = |c: usize| text.char_to_byte(c.min(text.len_chars()));
+        for pair in points.split(';') {
+            let (a, b) = pair.split_once(',').unwrap();
+            let a = text.byte_to_char(a.parse().unwrap());
+            let b = text.byte_to_char(b.parse().unwrap());
+            let r = Range::new(a, b);
+            for f in [
+                expand_selection,
+                shrink_selection,
+                select_next_sibling,
+                select_prev_sibling,
+                select_all_children,
+                select_all_siblings,
+            ] {
+                let sel = f(&syntax, text, Selection::single(a, b));
+                for (idx, r) in sel.iter().enumerate() {
+                    if idx > 0 {
+                        write!(out, ";")?;
+                    }
+                    write!(out, "{},{}", to_byte(r.anchor), to_byte(r.head))?;
+                }
+                write!(out, "\t")?;
+            }
+            for d in [Direction::Forward, Direction::Backward] {
+                for how in [Movement::Move, Movement::Extend] {
+                    let s = movement::move_parent_node_end(
+                        &syntax,
+                        text,
+                        Selection::single(a, b),
+                        d,
+                        how,
+                    );
+                    let rr = s.primary();
+                    write!(out, "{},{}\t", to_byte(rr.anchor), to_byte(rr.head))?;
+                }
+            }
+            for f in [
+                match_brackets::find_matching_bracket,
+                match_brackets::find_matching_bracket_fuzzy,
+            ] {
+                let pos = f(&syntax, text, r.cursor(text));
+                write!(out, "{}\t", pos.map_or(-1, |c| to_byte(c) as i64))?;
+            }
+            for ch in ['\0', '(', '[', '{', '<', '"', '\'', '|', '\u{60}'] {
+                for n in 1..=2 {
+                    let rr = if ch == '\0' {
+                        textobject::textobject_pair_surround_closest(
+                            Some(&syntax),
+                            text,
+                            r,
+                            TextObject::Around,
+                            n,
+                        )
+                    } else {
+                        textobject::textobject_pair_surround(
+                            Some(&syntax),
+                            text,
+                            r,
+                            TextObject::Around,
+                            ch,
+                            n,
+                        )
+                    };
+                    write!(out, "{},{}\t", to_byte(rr.anchor), to_byte(rr.head))?;
+                }
+            }
+            for obj in [
+                "function",
+                "class",
+                "parameter",
+                "comment",
+                "test",
+                "entry",
+                "xml-element",
+            ] {
+                for kind in [TextObject::Inside, TextObject::Around] {
+                    let rr =
+                        textobject::textobject_treesitter(text, r, kind, obj, &syntax, &loader, 1);
+                    write!(out, "{},{}\t", to_byte(rr.anchor), to_byte(rr.head))?;
+                }
+                for d in [Direction::Forward, Direction::Backward] {
+                    let rr = movement::goto_treesitter_object(text, r, obj, d, &syntax, &loader, 1);
+                    write!(out, "{},{}\t", to_byte(rr.anchor), to_byte(rr.head))?;
+                }
+            }
+            writeln!(out)?;
+        }
+    }
+    out.flush()
+}
+"""
+
+
 def compile_adapter(deps, tmp, name, source, libraries):
     path = tmp / f"{name}.rs"
     path.write_text(source)
@@ -299,3 +414,15 @@ def compile_adapters(deps, tmp):
             deps, tmp, "fuzzy_cases", FUZZY, ["nucleo_matcher", "unicode_segmentation"]
         ),
     )
+
+
+def native_adapter(deps, tmp, env, name, source):
+    from pathlib import Path
+
+    reference = compile_adapter(deps, tmp, name, source, ["helix_core"])
+    (tmp / "grammars").symlink_to(Path(env["GOOSELIX_RUNTIME"]).resolve() / "grammars")
+    (tmp / "queries").symlink_to(
+        Path(__file__).resolve().parents[1] / "runtime/queries"
+    )
+    env["HELIX_RUNTIME"] = str(tmp)
+    return reference

@@ -30,7 +30,7 @@ fn increment(e: Editor&, sign: i64) {
 }
 
 fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
-    if e.ranges.len < 2 { fail(e,"Sorting requires multiple selections. Hint: split selection first"); return; }
+    if e.ranges.len < 2 { fail(e,"'sort': Sorting requires multiple selections. Hint: split selection first"); return; }
     var keys = reg::Values {};
     var order: i64[>..] = [];
     var lowered: u8[>..] = [];

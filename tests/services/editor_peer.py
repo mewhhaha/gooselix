@@ -2,6 +2,7 @@
 """A local language server fixture for editor.py."""
 import os
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -17,6 +18,8 @@ def run(log):
     other = (Path.cwd() / "more text.rs").as_uri()
     renamed = (Path.cwd() / "renamed helper.rs").as_uri()
     created = (Path.cwd() / "modules" / "new file.rs").as_uri()
+    choices = [dict(title="Dismiss"), dict(title="Proceed", data=dict(target=42))]
+    dialog = os.environ.get("REQUEST_DIALOG")
     versions = {}
     texts = {}
     while message := read():
@@ -31,13 +34,35 @@ def run(log):
             assert snippets == ("EXPECT_OPTIONS" not in os.environ)
             options = dict(filters=[dict(pattern=dict(glob="**/*.rs", matches="file"))])
             workspace = dict(fileOperations=dict(didCreate=options, didRename=options, didDelete=options))
+            if "WILL_OPERATIONS" in os.environ:
+                operations = p["capabilities"]["workspace"]["fileOperations"]
+                assert all(operations["will" + name] for name in ("Create", "Rename", "Delete"))
+                workspace["fileOperations"].update(willCreate=options, willRename=options, willDelete=options)
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
                                              workspace=workspace, hoverProvider=True, documentLinkProvider={},
                                              referencesProvider=True, documentHighlightProvider=True,
                                              codeActionProvider=True,
                                              signatureHelpProvider=dict(triggerCharacters=["(", ","]),
                                              renameProvider=dict(prepareProvider=True),
-                                             completionProvider={}))
+                                             completionProvider=dict(resolveProvider="RESOLVE_ITEM" in os.environ)))
+        elif method == "workspace/willRenameFiles":
+            assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
+            assert (Path.cwd() / "main.rs").exists() and not (Path.cwd() / "moved.rs").exists()
+            write(dict(jsonrpc="2.0", id="cfg", method="workspace/configuration", params=dict(items=[])))
+            reply = read()
+            assert reply["id"] == "cfg" and reply["result"] == [], reply
+            result = dict(documentChanges=[
+                dict(textDocument=dict(uri=key, version=versions.get(key)),
+                     edits=[dict(range=span(), newText="moved")]) for key in (uri, other)])
+        elif method == "workspace/willCreateFiles":
+            assert p["files"] == [dict(uri=created)], p
+            assert not (Path.cwd() / "modules/new file.rs").exists()
+            end = span()["end"]
+            result = dict(changes={uri: [dict(range=dict(start=end, end=end), newText="+new")]})
+        elif method == "workspace/willDeleteFiles":
+            assert p["files"] == [dict(uri=other)]
+            assert (Path.cwd() / "more text.rs").exists()
+            result = dict(changes={uri: [dict(range=span(), newText="PR")]})
         elif method == "workspace/didRenameFiles":
             if "RENAME_HELPER" in os.environ:
                 assert p["files"] == [dict(oldUri=other, newUri=renamed)], p
@@ -97,6 +122,10 @@ def run(log):
                 assert p == dict(command="fixture.after", arguments=[777]), p
                 assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
                 result = "AFTERRENAME"
+        elif not method and message["id"] == "select":
+            assert message["result"] == (choices[1] if dialog == "accept" else None), message
+            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="DIALOGREPLIED")))
+            continue
         elif not method and message["id"] == "rename/helper":
             assert message["result"]["applied"] == (
                 "REJECT_RENAME" not in os.environ and "REJECT_RESOURCES" not in os.environ), message
@@ -144,7 +173,8 @@ def run(log):
             assert p["context"]["triggerKind"] in (2, 3)
             assert texts[uri].startswith("pr(")
             result = dict(signatures=[dict(label="pr(argument)", parameters=[
-                dict(label=[3, 11], documentation="SIGNATURE")])])
+                dict(label=[3, 11], documentation="SIGNATURE")]),
+                dict(label="pr()", documentation="OVERLOAD")])
         elif method == "textDocument/hover":
             result = dict(contents="Display the argument")
         elif method == "textDocument/prepareRename":
@@ -161,15 +191,32 @@ def run(log):
                 result = dict(changes={uri: [edit], other: [edit]})
         elif method == "textDocument/completion":
             assert p["position"] == span()["end"], p
-            result = [dict(label="print", kind=3, insertTextFormat=2,
-                           textEdit=dict(range=span(), newText="print(${1:input})$0"))]
+            if "INSERT_REPLACE" in os.environ:
+                replace = dict(start=span()["start"], end=dict(line=0, character=5))
+                result = [dict(label="print", kind=3, documentation="PREVIEWDOC",
+                               textEdit=dict(insert=span(), replace=replace, newText="SUGGESTED"))]
+            else:
+                result = [dict(label="print", kind=3, insertTextFormat=2,
+                               textEdit=dict(range=span(), newText="print(${1:input})$0"))]
+        elif method == "completionItem/resolve":
+            assert p["label"] == "print"
+            if "NO_REPLY" in os.environ:
+                continue
+            result = dict(p, detail="fn print(value)", documentation=dict(kind="markdown", value="ITEMDOC"))
+            if "DELAY_RESOLVE" in os.environ:
+                time.sleep(0.06)
+                result["textEdit"]["newText"] = "resolved(${1:input})$0"
         elif method == "exit":
             return
         elif "id" not in message:
             continue
         write(dict(jsonrpc="2.0", id=message["id"], result=result))
         if method == "textDocument/documentLink":
-            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="Peer ready")))
+            if dialog:
+                write(dict(jsonrpc="2.0", method="window/showMessageRequest", id="select",
+                           params=dict(type=3, message="Select a target", actions=choices)))
+            else:
+                write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="Peer ready")))
 
 
 if __name__ == "__main__":

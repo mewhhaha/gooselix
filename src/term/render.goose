@@ -9,6 +9,15 @@ import core.line_ending;
 import core.selection;
 import core.syntax;
 import lsp.connections;
+import lsp.completion;
+import lsp.result;
+import term.ui.completion_preview;
+import lsp.handlers;
+import term.commands.signature;
+import term.commands.complete;
+import term.ui.bufferline;
+import term.ui.lsp.hover;
+import term.ui.lsp.signature_help;
 import lsp.decorations;
 import vcs.service;
 import stdx.path;
@@ -30,6 +39,7 @@ import term.ui.picker;
 import term.ui.popup;
 import term.ui.overlay;
 import term.ui.prompt;
+import term.ui.select;
 
 fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let node = e.tree.nodes[view];
@@ -59,6 +69,17 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let modified = hx::modified(doc.branch);
     svc::decorate(f,doc.path);
     if focused {
+        if e.completion && e.completion_selected >= 0 && e.config.preview_completion {
+            var edits: svc::Edit[>..] = [];
+            var replacement: u8[>..] = [];
+            var ranges: hx::Range[>..] = [];
+            let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
+            if edits.len > 0 {
+                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,e.text,e.ranges,e.primary,
+                                           file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected);
+                return;
+            }
+        }
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,e.text,e.ranges,e.primary,
                        file,mode_name(e.mode),modified,true,opts);
     } else {
@@ -133,28 +154,33 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::invalidate(f);
         e.redraw = false;
     }
-    tui::begin_frame(f,cols,rows,e.config.theme);
-    tui::resize(e.tree,tui::screen(f.bounds.width,f.bounds.height));
+    tui::begin_frame(f,cols,rows,if e.prompt_theme.len > 0 { e.prompt_theme[..] } else { e.config.theme[..] });
+    let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
+    tui::resize(e.tree,viewport);
     for id in 1..e.tree.nodes.len {
         if tui::is_view(e.tree,id) && id != e.tree.focus { render_pane(e,f,id); }
     }
     render_pane(e,f,e.tree.focus);
     render_labels(e,f);
     if e.prompt_kind.len > 0 {
+        option_labels(e);
         tui::prompt(f,e.prompt_label,e.prompt,e.prompt_pos);
-        if e.prompt_options.len > 0 { tui::completion(f,e.prompt_options,e.prompt_complete); }
+        var docs: u8[>..] = [];
+        if e.prompt_kind == "command_mode" { command_documentation(e.prompt,docs); }
+        tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs);
     } else {
         var pending: u8[>..] = [];
-        if e.recording >= 0 { pending.append("rec @"); push_utf8(pending,e.recording); pending.push(' '); }
         if e.count > 0 { format(pending,e.count); }
         if e.register >= 0 { pending.push('"'); push_utf8(pending,e.register); }
-        pending.append(e.prefix);
-        if e.pending.len > 0 { pending.append(e.pending); }
-        if e.status.len > 0 { tui::message(f,e.status,e.error,pending); }
-        else { tui::message(f,svc::diagnostic_at(cursor(e)),false,pending); }
+        tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] });
+        if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
+        else { tui::message(f,svc::diagnostic_at(cursor(e)),false,pending,e.restricted,e.recording); }
         render_info(e,f);
     }
-    if e.picker.len > 0 {
+    if e.service_dialog {
+        tui::select_dialog(f,e.title,e.choices,e.choice);
+        e.picker_page = max(1,f.list_area.height);
+    } else if e.picker.len > 0 {
         if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len,
@@ -162,16 +188,19 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
                     e.picker_preview && e.picker != "service" && e.picker != "command_palette");
         e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
-        tui::completion(f,e.completion_items,e.completion_selected);
+        var docs: u8[>..] = [];
+        let _ = svc::completion_documentation(e.completion_selected,docs);
+        tui::completion(f,e.completion_items,e.completion_selected,docs);
+        e.completion_height = max(1,f.list_area.height);
     } else if e.popup.len > 0 {
-        tui::popup(f,e.title,e.popup,e.popup_offset);
+        if e.title == "Signature help" {
+            let a,b = svc::signature_parameter();
+            let index,count = svc::signature_index();
+            tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
+                                a,b,index,count,e.popup_offset);
+        } else if e.title == "Hover" { tui::hover(f,e.popup,e.popup_offset); }
+        else { tui::popup(f,e.title,e.popup,e.popup_offset); }
     }
-    if e.ask_trust {
-        var body: u8[>..] = [];
-        format(body,e.root,"\n\n");
-        if e.trust_stale { body.append("Workspace settings have changed.\n"); }
-        body.append("Local settings can run commands.\n\n[y] Trust workspace   [n] Skip   [x] Always exclude");
-        tui::popup(f,"Trust this workspace?",body);
-    }
+    if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }
     tui::end_frame(f,out);
 }

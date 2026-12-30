@@ -6,6 +6,7 @@ fn score_inputs() {
     var lines: u8[>..] = [];
     var matcher = fuzzy::Matcher {};
     let av = args();
+    matcher.prefer_prefix = av[1] == "--prefix" || av[1] == "--prefix-indices";
     var positions: i64[>..] = [];
     var result: u8[>..] = [];
     read_stdin(lines);
@@ -14,10 +15,11 @@ fn score_inputs() {
         if !ok { continue; }
         let paths = av[1] == "--path-indices";
         fuzzy::parse(matcher,query,paths);
-        if av[1] == "--indices" || paths {
+        if av[1] == "--indices" || av[1] == "--prefix-indices" || paths {
             positions.clear();
             result.clear();
             let score = fuzzy::indices(matcher,label,positions);
+            if !paths { assert(fuzzy::score(matcher,label) == score); }
             format(result,if paths { fuzzy::score(matcher,label) } else { score });
             for p in positions { format(result,",",p); }
             print(result);
@@ -28,6 +30,10 @@ fn score_inputs() {
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     stream_tests();
+    var prefix = fuzzy::Matcher { prefer_prefix:true, .. };
+    fuzzy::parse(prefix,"md");
+    assert(fuzzy::score(prefix,"Moby Dick") == 64);
+    assert(fuzzy::score(prefix,"Though I cannot tell why it was exactly that those stage managers, the Fates, put me down for this shabby part of a whaling voyage") == 58);
     var candidates: i64[>..] = [];
     var out: u8[>..] = [];
     pick::filter("hello\nworld\nhi","h",candidates,out);

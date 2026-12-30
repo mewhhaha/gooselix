@@ -7,8 +7,6 @@ import core.graphemes;
 import core.line_ending;
 import tui.text;
 
-struct TextLine { start: i64, end: i64, width: i64 = 0 }
-
 fn item_lines(text: const u8[:], rows: TextLine[>..]&) {
     rows.clear();
     var start = 0;

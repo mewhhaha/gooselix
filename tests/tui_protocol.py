@@ -1,4 +1,4 @@
-"""Simulate terminal capability reports without relying on the host TTY."""
+"""Exercise terminal negotiation and interactive layers in a real PTY."""
 import time
 import unittest
 
@@ -37,6 +37,43 @@ inherits = "dark"
 [palette]
 base = "#fedcba"
 """)
+
+    def preview(self):
+        path = self.file("preview.txt", b"\nalphabetical\n")
+        self.start(path.name)
+        self.send(b"ialph\x18")
+        self.expect(b"word")
+        self.send(b"\x0e")
+        self.expect(b"1:13")
+        self.assertIn(b"abetical", terminal.CSI.sub(b"", self.packet))
+        return path
+
+    def test_completion_preview_abort(self):
+        path = self.preview()
+        # Control-C discards the preview. Only the typed prefix is written.
+        self.send(b"\x03\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"alph\nalphabetical\n")
+
+    def test_completion_preview_commit(self):
+        path = self.preview()
+        self.send(b"!\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"alphabetical!\nalphabetical\n")
+
+    def test_command_documentation_and_bufferline(self):
+        path = self.file("buffers.txt", b"first\n")
+        self.start(path.name)
+        self.send(b":set-option bufferline always\r")
+        self.expect(b"buffers.txt")
+        self.send(b":w")
+        self.expect(b"write-quit-all")
+        visible = terminal.CSI.sub(b"", self.packet)
+        self.assertIn(b"Write changes to disk.", visible)
+        self.assertIn(b"Aliases: w", visible)
+        self.assertIn(b"--no-format", visible)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
 
     def test_adaptive_theme_and_keyboard_flags(self):
         self.file("config/helix/config.toml", b'theme = {dark="dark", light="light"}\n')

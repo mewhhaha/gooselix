@@ -49,6 +49,34 @@ support. A second query verifies the active flags. Incomplete support
 restores the original keyboard mode. The `"enabled"` and `"disabled"`
 settings force the corresponding behavior.
 
+## Prompts and popups
+
+The command prompt shows matching names in columns above the input row.
+Type `:w` to see the write command's description, aliases and available
+flags. The completion grid pages when the selection crosses a screenful.
+Set `editor.bufferline` to `"multiple"` to show file names above the
+views when more than one document is open. The other modes are `"always"`
+and the default `"never"`. Modified tabs show `[+]`.
+
+In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
+to select a suggestion. The temporary view applies a replacement at each
+matching cursor, shows the first snippet placeholder, and maps mouse hit
+positions back to the original document. The preview leaves history and
+the language server's document unchanged. `Ctrl-c` discards it. Typing
+accepts the item and then inserts the typed character. Set
+`editor.preview-completion-insert = false` to disable the preview.
+Completion documentation uses the area to the right of the menu when
+there is room. The menu keeps its original column during previews on
+the same visual row.
+
+Hover and signature popups wrap documentation to the available space.
+Signature help uses the active language's syntax colors, highlights the
+current parameter and shows the selected overload. Popup Markdown keeps
+a single styled page and its line breaks in memory between frames.
+Theme and color setting changes invalidate the page. A resize reflows it.
+The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
+`"popup"`. Very small viewports omit borders to conserve space.
+
 ## Pickers
 
 `Space f` browses files, `Space b` lists open buffers, and `Space /` searches
@@ -123,6 +151,8 @@ theme = "default"
 
 [editor]
 rainbow-brackets = true
+bufferline = "multiple"
+popup-border = "all"
 gutters = ["diagnostics", "spacer", "line-numbers", "spacer", "diff"]
 rulers = [80, 100]
 end-of-line-diagnostics = "info"
@@ -202,7 +232,11 @@ predicate evaluation, nested injections, local names, rainbow brackets,
 and styling run in Goose. The adapter can reuse the previous tree after
 an edit. A pool retains up to six active language processes. Ranged node
 requests for indentation seek to the relevant subtree and retain ancestors,
-the last preceding leaf, and following siblings.
+the last preceding leaf, and following siblings. A branch request walks
+the ancestor chain at a byte and includes its immediate siblings. It
+keeps the first and last child in bounded mode and records the parser's
+child lookup result for hidden token gaps. Embedded syntax ranges exclude
+only nonempty children and merge adjacent pieces of the same capture.
 
 ## Verification and limits
 
@@ -211,7 +245,8 @@ the last preceding leaf, and following siblings.
   `tests/tui_cursor.py` independently decodes the generated Kitty packets
   with Python's base64 and zlib implementations. `tests/tui_protocol.py`
   sends simulated terminal replies over a real pseudo-terminal and checks
-  keyboard negotiation, adaptive colors, and restoration on exit.
+  keyboard negotiation, adaptive colors, completion preview cancellation
+  and acceptance, command help, the bufferline, and restoration on exit.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
   standard TOML parser across every bundled theme and scope. This test
   requires Python 3.11 or newer.
@@ -229,7 +264,8 @@ The lexical fallback recognizes literal query tokens and common language
 constructs. It cannot reproduce a full parse. The native protocol limits
 source and response payloads to 32 MiB and bounds nested injections to
 eight levels and 128 rendering layers. Commands that also request language
-metadata for missing grammars can retain up to 2,048 layers. Very large responses, incompatible grammars,
+metadata for missing grammars can retain up to 2,048 layers. Very large
+responses, incompatible grammars,
 and unsupported queries can fall back to lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing and directory reads run synchronously. The first jump deep into a

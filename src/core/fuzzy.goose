@@ -33,6 +33,7 @@ root struct Matcher {
     parents: i64[>..] = [],
     positions: i64[>..] = [],
     paths: bool = false,
+    prefer_prefix: bool = false,
     length: i64 = 0,
 }
 
@@ -141,8 +142,15 @@ fn consecutive(prev: Score, bonus: i64) -> Score {
     return Score { value:prev.value + 16 + max(first,bonus),bonus:first };
 }
 
+// Nucleo's exact and greedy scorers add their prefix bonus after the
+// final match. In the optimal matrix it belongs on the first row so it
+// also influences which path wins.
+fn prefix_bonus(start: i64, enabled: bool) -> i64 {
+    if enabled { max(0,8-3*start/2) } else { 0 }
+}
+
 fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
-              trace: bool, matches: i64[>..]&, paths: bool) -> i64 {
+              trace: bool, matches: i64[>..]&, paths: bool, prefer: bool, base: i64 = 0) -> i64 {
     var a = 0;
     var end = hay.len;
     if (kind == Kind.Prefix || kind == Kind.Exact) && !hx::char_is_space(needle[0]) {
@@ -165,13 +173,14 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
     if trace { for j in needle.len { matches.push(start+j); } }
     var cell = Score { value:16 + 2 * bonuses[start],bonus:bonuses[start] };
     for i in 1..needle.len { cell = consecutive(cell,bonuses[start + i]); }
-    return cell.value;
+    let single = needle.len == 1 && hay.len > 1 && kind == Kind.Substring;
+    return cell.value + prefix_bonus(base+start,prefer && !single);
 }
 
 // Very long inputs use a forward subsequence scan followed by a backward
 // pass to remove unnecessary leading gaps, just like Nucleo's greedy path.
 fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64,
-          trace: bool, matches: i64[>..]&) -> i64 {
+          trace: bool, matches: i64[>..]&, prefer: bool) -> i64 {
     var start = end;
     var n = needle.len;
     while n > 0 {
@@ -195,27 +204,38 @@ fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64
             gap = true;
         }
     }
-    return cell.value;
+    return cell.value + prefix_bonus(start,prefer);
 }
 
 fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&,
-           trace: bool, parents: i64[>..]&, matches: i64[>..]&, paths: bool) -> i64 {
+           trace: bool, parents: i64[>..]&, matches: i64[>..]&, paths: bool,
+           prefer: bool, base: i64 = 0) -> i64 {
     if hay.len < needle.len { return -1; }
     if hay.len == needle.len || needle.len == 1 {
-        return contiguous(hay,bonus,needle,Kind.Substring,trace,matches,paths);
+        return contiguous(hay,bonus,needle,Kind.Substring,trace,matches,paths,prefer,base);
     }
     // A linear prefilter rejects most labels without building any matrix.
     var p = 0;
-    for ch in needle {
+    var start = 0;
+    for ch,k in needle {
         while p < hay.len && hay[p] != ch { p += 1; }
         if p == hay.len { return -1; }
+        if k == 0 { start = p; }
         p += 1;
     }
-    if hay.len * needle.len > 100000 { return greedy(hay,bonus,needle,p,trace,matches); }
+    if prefer && p-start == needle.len && !contains(hay[p..],needle[needle.len-1]) {
+        return contiguous(hay,bonus,needle,Kind.Substring,trace,matches,paths,prefer,base);
+    }
+    if hay.len * needle.len > 100000 { return greedy(hay,bonus,needle,p,trace,matches,prefer); }
     if trace { parents.resize(hay.len*needle.len,-1); }
     row.clear();
     for ch,i in hay {
-        if ch == needle[0] { row.push(Score { value:16 + 2 * bonus[i],bonus:bonus[i] }); }
+        if ch == needle[0] {
+            // Twice the bonus keeps half-point gaps until the last step.
+            let initial = if start+base == 0 { 16 } else { 14 };
+            let extra = if prefer { max(0,initial-base-i)/2 } else { 0 };
+            row.push(Score { value:16 + 2 * bonus[i] + extra,bonus:bonus[i] });
+        }
         else { row.push(Score {}); }
     }
     for k in 1..needle.len {
@@ -259,6 +279,36 @@ fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sc
     return best;
 }
 
+// Unicode substring candidates in nucleo-matcher 0.3.1 update the
+// preceding class on occurrences of the first pattern scalar only. That
+// affects both which occurrence wins and single-character scores.
+fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
+    let hay = m.normalized[..];
+    let single = needle.len == 1;
+    let end = if single { hay.len } else { hay.len-needle.len };
+    var previous = if m.paths { Class.Delimiter } else { Class.Space };
+    var found = false;
+    var start = -1;
+    var best = -1;
+    for i in end {
+        if hay[i] != needle[0] { continue; }
+        let current = classify(m.chars[i],m.paths,trace);
+        let bonus = if found { bonus_for(previous,current,m.paths) } else { m.bonus[i] };
+        previous = current;
+        found = true;
+        if bonus <= best || (!single && hay[i..i+needle.len] != needle) { continue; }
+        start = i;
+        best = bonus;
+        if bonus >= (if m.paths { 8 } else { 10 }) { break; }
+    }
+    if start < 0 { return -1; }
+    if trace { for j in needle.len { m.positions.push(start+j); } }
+    if single { return 16+2*best; }
+    var cell = Score { value:16+2*m.bonus[start],bonus:m.bonus[start] };
+    for i in 1..needle.len { cell = consecutive(cell,m.bonus[start+i]); }
+    return cell.value+prefix_bonus(start,m.prefer_prefix);
+}
+
 fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, trace: bool) -> i64 {
     // Nucleo's ASCII substring prefilter searches for a literal prefix
     // when the first alphabetic byte follows several punctuation bytes.
@@ -268,10 +318,10 @@ fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, tra
         while first < needle.len && !hx::char_is_lowercase(needle[first]) { first += 1; }
         if first >= 2 && first < needle.len {
             let end = m.chars.len - needle.len + first;
-            return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions,m.paths);
+            return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix);
         }
     }
-    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths);
+    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix);
 }
 
 // Most paths are ASCII and a single fuzzy atom rejects most candidates.
@@ -309,11 +359,15 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
         } else if c == needle[needle.len-1] { past = i + 1; }
     }
     m.length = label.len;
-    if needle.len == 1 { return if best < 0 { -1 } else { 16+2*best }; }
+    if needle.len == 1 {
+        return if best < 0 { -1 } else { 16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1) };
+    }
     if at != needle.len { return -1; }
     // A contiguous run at the highest possible boundary attains the upper
     // bound on every transition. Only display tracing needs the winning path.
-    if best == (if m.paths { 9 } else { 10 }) { return needle.len*(16+best)+best; }
+    if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || first == 0) {
+        return needle.len*(16+best)+best+prefix_bonus(first,m.prefer_prefix);
+    }
     if label.len*needle.len > 100000 { return -2; }
     m.bonus.clear();
     m.normalized.clear();
@@ -324,7 +378,7 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
         m.normalized.push(if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
         prev = class;
     }
-    return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths);
+    return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,first);
 }
 
 fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
@@ -344,8 +398,13 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
             m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
         }
         let needle = m.needle[atom.start..atom.end];
-        let value = if atom.kind == Kind.Fuzzy { optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths) }
-                    else { literal_score(m,atom,needle,m.chars.len == label.len,trace) };
+        let ascii = m.chars.len == label.len;
+        let substring = atom.kind == Kind.Substring || (atom.kind == Kind.Fuzzy && needle.len == 1);
+        let value = if !ascii && substring && needle.len < m.chars.len {
+            unicode_substring(m,needle,trace)
+        } else if atom.kind == Kind.Fuzzy {
+            optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths,m.prefer_prefix)
+        } else { literal_score(m,atom,needle,ascii,trace) };
         if atom.invert == (value >= 0) { return -1; }
         if value > 0 { total += value; }
     }

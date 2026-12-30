@@ -27,11 +27,15 @@ fn basename(file: const u8[:]) -> const u8[:] {
     file[i..]
 }
 
-fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> bool {
-    var argv: u8[>..] = [];
+fn git_arguments(args: const u8[:], argv: u8[>..]&) {
     argv.append("--no-pager\x00--no-optional-locks\x00--literal-pathspecs\x00");
     argv.append("-c\x00core.fsmonitor=false\x00-c\x00core.hooksPath=/dev/null\x00");
     argv.append(args);
+}
+
+fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> bool {
+    var argv: u8[>..] = [];
+    git_arguments(args, argv);
     return proc::run("git", argv, cwd, "", out) == 0;
 }
 
@@ -69,19 +73,47 @@ fn get_current_head_name(file: const u8[:], out: u8[>..]&) -> bool {
     true
 }
 
+// -1 defers to the repository's autocrlf setting.
+fn attr_crlf(attrs: const u8[:]) -> i64 {
+    let fields = split(attrs, '\x00');
+    if fields.len >= 6 {
+        if fields[2] == "unset" || fields[5] == "lf" { return 0; }
+        if fields[5] == "crlf" { return 1; }
+    }
+    -1
+}
+
 fn crlf(cwd: const u8[:], name: const u8[:]) -> bool {
     var args: u8[>..] = [];
     format(args, "check-attr\x00-z\x00text\x00eol\x00--\x00", name);
     var attrs: u8[>..] = [];
     if git(cwd, args, attrs) {
-        let fields = split(attrs, '\x00');
-        if fields.len >= 6 {
-            if fields[2] == "unset" || fields[5] == "lf" { return false; }
-            if fields[5] == "crlf" { return true; }
-        }
+        let setting = attr_crlf(attrs);
+        if setting >= 0 { return setting == 1; }
     }
     var mode: u8[>..] = [];
     return git_line(cwd, "config\x00--get\x00core.autocrlf", mode) && mode == "true";
+}
+
+fn blob_tab(entry: const u8[:]) -> i64 {
+    // Reject directories, symlinks and submodules even when the object
+    // listed by ls-tree has type blob.
+    if !starts_with(entry, "100644 blob ") && !starts_with(entry, "100755 blob ") { return -1; }
+    let tab = find(entry, "\t");
+    if tab != 52 && tab != 76 { return -1; }
+    tab
+}
+
+fn convert_to_crlf(data: const u8[:]) -> bool {
+    find(data, "\n") >= 0 && find(data, "\r\n") < 0 && find(data, "\x00") < 0
+}
+
+fn convert_lines(data: const u8[:], crlf: bool, out: u8[>..]&) {
+    if !crlf { out.append(data); return; }
+    for c in data {
+        if c == '\n' { out.push('\r'); }
+        out.push(c);
+    }
 }
 
 fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missing: bool,
@@ -94,11 +126,8 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     var entry: u8[>..] = [];
     if !git(dir, args, entry) { return false; }
     if entry.len == 0 { return allow_missing; }
-    // Reject directories, symlinks and submodules even when the object
-    // listed by ls-tree has type blob.
-    if !starts_with(entry, "100644 blob ") && !starts_with(entry, "100755 blob ") { return false; }
-    let tab = find(entry, "\t");
-    if tab != 52 && tab != 76 { return false; }
+    let tab = blob_tab(entry);
+    if tab < 0 { return false; }
     args.clear();
     if trusted {
         // Explicit trust allows Git's normal worktree conversion pipeline,
@@ -114,12 +143,7 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     if !git(dir, args, data) { return false; }
     // Do built-in text conversion without executing repository-local
     // clean/smudge commands. Leave binary and existing CRLF content alone.
-    if find(data, "\n") >= 0 && find(data, "\r\n") < 0 && find(data, "\x00") < 0 && crlf(dir, name) {
-        for c in data {
-            if c == '\n' { out.push('\r'); }
-            out.push(c);
-        }
-    } else { out.append(data); }
+    convert_lines(data, convert_to_crlf(data) && crlf(dir, name), out);
     true
 }
 
@@ -150,12 +174,11 @@ fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {
     git_line(cwd, "rev-parse\x00--show-toplevel", root)
 }
 
-fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
+let DRIVER_KEYS: const u8[:] = "config\x00-z\x00--name-only\x00--get-regexp\x00^filter\\..*\\.(clean|process)$";
+
+fn status_arguments(keys: const u8[:], args: u8[>..]&) {
     // git status may clean modified worktree entries. Disable external
     // drivers here as well as avoiding smudge filters in read_blob.
-    var keys: u8[>..] = [];
-    let _ = git(cwd, "config\x00-z\x00--name-only\x00--get-regexp\x00^filter\\..*\\.(clean|process)$", keys);
-    var args: u8[>..] = [];
     for key in split(keys, '\x00') {
         if key.len <= 7 { continue; }
         let suffix = if ends_with(key, ".clean") { 6 } else { 8 };
@@ -163,6 +186,13 @@ fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
         format(args, "-c\x00", key, "=\x00-c\x00", key[..key.len - suffix], ".required=false\x00");
     }
     args.append("status\x00--porcelain=v1\x00-z\x00--untracked-files=all\x00--ignore-submodules=all\x00--renames");
+}
+
+fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
+    var keys: u8[>..] = [];
+    let _ = git(cwd, DRIVER_KEYS, keys);
+    var args: u8[>..] = [];
+    status_arguments(keys, args);
     return git(cwd, args, out);
 }
 

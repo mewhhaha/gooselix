@@ -10,6 +10,7 @@ import lsp.state;
 import lsp.completion;
 import view.document;
 import view.editor;
+import vcs.service;
 import stdx.path;
 
 fn sync_services(e: Editor&) {
@@ -32,10 +33,13 @@ fn sync_services(e: Editor&) {
         if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
             var root: u8[>..] = [];
             if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
+            svc::set_git_async(!e.headless);
             svc::trust(e.local_trust && root == e.root);
             svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
                              e.config.display_messages,e.config.display_progress,e.config.hint_limit);
             svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
+            svc::completion_options(e.config.completion_replace,e.config.preview_completion);
+            svc::workspace_roots(e.config.workspace_roots);
             svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger);
             if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
             e.config_changed = false;

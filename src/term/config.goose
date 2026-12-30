@@ -68,7 +68,34 @@ fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]
     true
 }
 
+// A missing optional value differs from an explicit value equal to its
+// fallback. Rendering always operates on concrete values.
+fn optional_wrap(name: const u8[:]) -> i64 {
+    if name == "soft-wrap.max-wrap" { return 1; }
+    if name == "soft-wrap.max-indent-retain" { return 2; }
+    if name == "soft-wrap.wrap-at-text-width" { return 4; }
+    if name == "soft-wrap.wrap-indicator" { return 8; }
+    return 0;
+}
+
+fn reset_wrap(c: editor::Config&, bit: i64) {
+    let v = tui::Options {};
+    if bit == 1 { c.view.max_wrap = v.max_wrap; }
+    if bit == 2 { c.view.max_indent_retain = v.max_indent_retain; }
+    if bit == 4 { c.view.wrap_at_text_width = v.wrap_at_text_width; }
+    if bit == 8 { c.view.wrap_indicator = v.wrap_indicator; }
+    c.wrap_set &= ~bit;
+}
+
 fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+    let bit = optional_wrap(name);
+    if op == "get" && bit != 0 && (c.wrap_set & bit) == 0 { out.append("null"); return true; }
+    if !raw_option(c,name,op,value,out) { return false; }
+    if op != "get" { c.wrap_set |= bit; }
+    return true;
+}
+
+fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
     if starts_with(name,"clipboard-provider") {
         return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
@@ -76,6 +103,17 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
     if starts_with(name,"inline-diagnostics.") || name == "end-of-line-diagnostics" {
         return tui::diagnostic_option(v,name,op,value,out);
+    }
+    if name == "preview-completion-insert" { return boolean(c.preview_completion,op,value,out); }
+    if name == "completion-replace" { return boolean(c.completion_replace,op,value,out); }
+    if name == "workspace-lsp-roots" { return arguments(c.workspace_roots,op,value,out); }
+    if name == "workspace-trust.trusted" { return arguments(c.trusted,op,value,out); }
+    if name == "idle-timeout" { return integer(c.idle_timeout,op,value,out,0,2147483647); }
+    if name == "mouse-yank-register" {
+        if op == "get" { push_utf8(out,c.mouse_yank); }
+        else if hx::next_char(value,0) == value.len && value.len > 0 { c.mouse_yank = hx::char_at(value,0); }
+        else { return false; }
+        return true;
     }
     if name == "mouse" { return boolean(c.mouse,op,value,out); }
     if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
@@ -104,7 +142,11 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     if name == "file-picker.ignore" { return boolean(c.ignore,op,value,out); }
     if name == "file-picker.git-global" { return boolean(c.git_global,op,value,out); }
     if name == "file-picker.git-exclude" { return boolean(c.git_exclude,op,value,out); }
-    if name == "file-picker.max-depth" { return integer(c.max_depth,op,value,out,-1,65536); }
+    if name == "file-picker.max-depth" {
+        if op == "get" && c.max_depth < 0 { out.append("null"); return true; }
+        if op == "set" && value == "null" { c.max_depth = -1; return true; }
+        return integer(c.max_depth,op,value,out,0,2147483647);
+    }
     if name == "buffer-picker.start-position" {
         if op == "get" { out.append(if c.buffer_previous { "previous" } else { "current" }); }
         else if op == "set" && (value == "previous" || value == "current") { c.buffer_previous = value == "previous"; }
@@ -132,6 +174,20 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
         return true;
     }
     if name == "workspace-trust.prompt" { return boolean(c.trust_prompt,op,value,out); }
+    if name == "shell" {
+        var shell: u8[>..] = [];
+        if op == "get" {
+            shell.append(c.shell);
+            if c.shell_args.len > 0 { shell.push(0); shell.append(c.shell_args); }
+            return arguments(shell,op,value,out);
+        }
+        if !arguments(shell,op,value,out) { return false; }
+        let program,rest,_ = split_once(shell,0);
+        if program.len == 0 { return false; }
+        c.shell.clear(); c.shell.append(program);
+        c.shell_args.clear(); c.shell_args.append(rest);
+        return true;
+    }
     if name == "terminal.command" { return text_field(c.terminal_command,op,value,out); }
     if name == "terminal.args" { return arguments(c.terminal_args,op,value,out); }
     if name == "lsp.snippets" { return boolean(c.snippets,op,value,out); }
@@ -184,14 +240,17 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
         else { return false; }
         return true;
     }
-    if name == "true-color" || name == "undercurl" || name == "kitty-keyboard-protocol" ||
+    if name == "bufferline" || name == "popup-border" || name == "true-color" || name == "undercurl" || name == "kitty-keyboard-protocol" ||
        name == "gutters" || name == "gutters.layout" || name == "rulers" || starts_with(name,"whitespace.") ||
        starts_with(name,"indent-guides.") || starts_with(name,"soft-wrap.") {
         return tui::display_option(v,name,op,value,out);
     }
     if name == "default-line-ending" {
-        if op == "get" { out.append(if c.default_crlf { "crlf" } else { "lf" }); }
-        else { c.default_crlf = value == "crlf"; }
+        if op == "get" { out.append(if c.native_line_ending { "native" } else if c.default_crlf { "crlf" } else { "lf" }); }
+        else if op == "set" && (value == "native" || value == "crlf" || value == "lf") {
+            c.default_crlf = value == "crlf";
+            c.native_line_ending = value == "native";
+        } else { return false; }
         return true;
     }
     if name == "default-yank-register" {
@@ -288,17 +347,8 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
             }
             continue;
         }
-        if key == "workspace-trust.trusted" {
-            c.trusted.clear();
-            if !toml::array(raw,c.trusted,0) { return false; }
-        } else if key == "shell" {
-            var shell: u8[>..] = [];
-            if !toml::array(raw,shell,0) { return false; }
-            let program,rest,_ = split_once(shell,0);
-            c.shell.clear();
-            c.shell.append(program);
-            c.shell_args.clear();
-            c.shell_args.append(rest);
+        if key == "workspace-trust.trusted" || key == "workspace-lsp-roots" || key == "shell" {
+            if !option(c,key,"set",raw,ignored) { return false; }
         } else if key == "auto-pairs" && raw[0] == '{' {
             for item in toml::elements(raw) {
                 let at = toml::key_end(item,0,'=');
@@ -402,6 +452,13 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.clipboard_data.append(src.clipboard_data);
     clipboard::install(c.clipboard,c.clipboard_data);
     c.mouse = src.mouse;
+    c.mouse_yank = src.mouse_yank;
+    c.idle_timeout = src.idle_timeout;
+    c.workspace_roots.clear(); c.workspace_roots.append(src.workspace_roots);
+    c.native_line_ending = src.native_line_ending;
+    c.wrap_set = src.wrap_set;
+    c.preview_completion = src.preview_completion;
+    c.completion_replace = src.completion_replace;
     c.middle_click_paste = src.middle_click_paste;
     c.scroll_lines = src.scroll_lines;
     c.yank_register = src.yank_register;

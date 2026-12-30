@@ -26,6 +26,7 @@ struct Options {
     depth: i64 = -1,
     explorer: bool = false,
     flatten: bool = false,
+    all_files: bool = false,
 }
 
 fn options(c: const editor::Config&, explorer: bool) -> Options {
@@ -33,11 +34,11 @@ fn options(c: const editor::Config&, explorer: bool) -> Options {
         return Options { hidden:c.explorer_hidden,follow:c.explorer_follow_symlinks,
                          dedup:false,parents:c.explorer_parents,ignore:c.explorer_ignore,
                          git_ignore:c.explorer_git_ignore,git_global:c.explorer_git_global,
-                         git_exclude:c.explorer_git_exclude,depth:1,explorer:true,flatten:c.explorer_flatten_dirs };
+                         git_exclude:c.explorer_git_exclude,depth:1,explorer:true,flatten:c.explorer_flatten_dirs, .. };
     }
     return Options { hidden:c.hidden,follow:c.follow_symlinks,dedup:c.deduplicate_links,
                      parents:c.parents,ignore:c.ignore,git_ignore:c.git_ignore,git_global:c.git_global,
-                     git_exclude:c.git_exclude,depth:c.max_depth,explorer:false,flatten:false };
+                     git_exclude:c.git_exclude,depth:c.max_depth,explorer:false,flatten:false, .. };
 }
 
 struct Rule {

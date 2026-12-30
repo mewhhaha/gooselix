@@ -5,8 +5,15 @@ import tui.buffer;
 
 fn list_bounds(f: Frame&, a: Rect, total: i64, selected: i64, pages: bool) -> i64 {
     let current = clamp(selected, 0, max(0,total - 1));
-    let offset = if pages { current - current % max(1,a.height) }
-        else { clamp(current + 1 - a.height, 0, max(0,total - a.height)) };
+    // Pickers move by pages. Menus retain their current top row until
+    // the selection would leave the visible window in either direction.
+    var offset = current - current % max(1,a.height);
+    if !pages {
+        let first = max(0,current+1-max(1,a.height));
+        offset = clamp(f.menu_scroll,first,current);
+        f.menu_scroll = offset;
+        f.menu_visible = true;
+    }
     f.list_area = a;
     f.list_offset = offset;
     f.list_count = total;
@@ -19,13 +26,13 @@ fn item_at(f: const Frame&, x: i64, y: i64) -> i64 {
     if index < f.list_count { index } else { -1 }
 }
 
-fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style) {
+fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style, left: bool = false) {
     if total <= a.height || a.height == 0 || a.width == 0 { return; }
     let thumb = min(a.height, (a.height * a.height + total - 1) / total);
     let at = (a.height - thumb) * offset / max(1, total - a.height);
     let color = get_style(f.theme, "ui.menu.scroll");
     for i in a.height {
         let fg = if i >= at && i < at + thumb { color.fg } else { color.bg };
-        put(f,right(a) - 1,a.y + i,"▐",1,patch(base,Style { fg: fg, .. }));
+        put(f,right(a) - 1,a.y + i,if left { "▌" } else { "▐" },1,patch(base,Style { fg: fg, .. }));
     }
 }

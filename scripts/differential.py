@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -36,6 +37,12 @@ use termina::event::{Event, KeyEvent};
 fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
     let mut app = Application::new(Default::default(),helpers::test_config(),Default::default(),
                                    WorkspaceTrust::fully_trusted())?;
+    if spec["commands"].as_bool().unwrap_or_default() {
+        use std::sync::{Arc, OnceLock};
+        static LOADER: OnceLock<Arc<helix_core::syntax::Loader>> = OnceLock::new();
+        let loader = LOADER.get_or_init(|| Arc::new(helix_core::config::default_lang_loader()));
+        app.editor.syn_loader.store(loader.clone());
+    }
     let text = spec["input"].as_str().unwrap_or_default();
     let ranges = spec["ranges"].as_array().unwrap();
     let to_char = |n: &serde_json::Value| text[..n.as_u64().unwrap() as usize].chars().count();
@@ -156,7 +163,45 @@ def insert_sequences(count, seed):
         yield dict(**rng.choice(states), keys=keys)
 
 
-def build(source, work):
+def commands():
+    # Cover all serialized options, every intermediate object, and the
+    # status produced by incomplete commands, expansions, flags and history.
+    table = (ROOT / "src/term/commands/setting_names.goose").read_text()
+    settings = re.findall(r'^    "([^"]+)",$', table, re.MULTILINE)
+    assert settings
+    groups = {name.rsplit(".", 1)[0] for name in settings if "." in name}
+    groups.update(name.split(".")[0] for name in groups.copy())
+    cases = ["get " + name for name in settings + sorted(groups)]
+    cases.extend([
+        "echo", "sort -ir", "sort --reverse -r", "sort --odd", "q foo", "wq --bad",
+        "echo -- -a", "echo %u{0001}", "echo %reg{a}", "echo --", "set-register a --test",
+        "echo %reg{}}", "set x a", "get x", "get SCROLLOFF", "toggle mouse", "toggle line-number",
+        "set scrolloff 9", "set scrolloff test", "theme", "set-language", "encoding", "line-ending",
+        "indent-style", "character-info", "goto 2", "2", "bogus", "no", "noop", "noop -", "echo -",
+        "echo -name", "sh --wrong", "set-register", "set-register a", "set-register a b c",
+        "cquit -1", "update --no-code-actions", "get scrolloff a", "set-language blah",
+        "set mouse false", "set cursor-shape.normal bar", "toggle line-number relative absolute",
+        "toggle scrolloff 8 9", "set shell ['sh', '-c']", "pw<tab>", "ec<tab> hello", "g<tab>",
+        "get scrollo<tab>", "get srlof<tab>", "get text-wid<tab>", "set-language rus<tab>",
+        "echo %{cursor_l<tab>}", "echo %u<tab>{0041}", "sort --rev<tab>", "echo %sh<tab>{printf hi}",
+        "echo abc<ret>:<ret>:<up>", "echo one<ret>:echo two<ret>:<down>",
+        "echo one<ret>:echo two<ret>:<up><up>", "echo abc<ret>:", "echo <C-s>",
+        "echo one<ret>:echo two<ret>:echo %reg{:}", "echo one<ret>:echo one<ret>:echo %reg{:}",
+        "toggle scrolloff", "toggle scrolloff x 4", "toggle scrolloff 4 x", "toggle scrolloff 5 true",
+        "toggle line-number x y", "toggle line-number relative 100", "toggle mouse true",
+        "toggle soft-wrap.max-wrap 7 9", "toggle rulers [80, 90] [120]", "get shell.0",
+        "get terminal.command", 'set auto-pairs {"x":"y"}', "set soft-wrap.wrap-indicator +",
+        'set soft-wrap.wrap-indicator "+"', "set scrolloff -1", "set lsp.enable z",
+        "set-language plaintext", "set mouse 1", 'set cursor-shape {"normal":"bar"}',
+        'set soft-wrap {"enable":true}', 'toggle shell ["fish","-c"] ["sh","-c"]',
+        'set terminal {"command":"term","args":[]}',
+    ])
+    for command in cases:
+        yield dict(input="hello world\nfoo bar\n", ranges=[[0, 1]], primary=0,
+                   keys=f":{command}<ret>", commands=True)
+
+
+def build(source, work, oracle=ORACLE):
     tree = work / "helix"
     shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
     app = tree / "helix-term/src/application.rs"
@@ -165,7 +210,7 @@ def build(source, work):
     if text.count(private) != 1:
         raise RuntimeError("Unexpected source. Check the pinned Helix revision.")
     app.write_text(text.replace(private, "    pub fn handle_terminal_event("))
-    (tree / "helix-term/tests/gooselix.rs").write_text(ORACLE)
+    (tree / "helix-term/tests/gooselix.rs").write_text(oracle)
     env = dict(os.environ, HELIX_DISABLE_AUTO_GRAMMAR_BUILD="1")
     env.setdefault("CARGO_TARGET_DIR", str(ROOT / "build/reference"))
     proc = subprocess.run(
@@ -211,8 +256,11 @@ def reference(oracle, cases, work):
 
 
 def compare(args, work, oracle):
-    cases = list(generate(args.random, args.seed))
-    cases.extend(insert_sequences(args.insert, args.insert_seed))
+    cases = [] if args.commands_only else list(generate(args.random, args.seed))
+    if not args.commands_only:
+        cases.extend(insert_sequences(args.insert, args.insert_seed))
+    if args.commands or args.commands_only:
+        cases.extend(commands())
     binary = ROOT / "build/test_cases"
     proc = subprocess.run([binary, "--allow-files", "/", "--allow-env", "*", "--"],
                           cwd=work, input=wire(cases), stdout=subprocess.PIPE,
@@ -225,7 +273,8 @@ def compare(args, work, oracle):
         expected = [entry for group in groups for entry in group]
 
     def project(state):
-        return {key: state[key] for key in FIELDS}
+        fields = (*FIELDS, "status") if case.get("commands") else FIELDS
+        return {key: state[key] for key in fields}
 
     errors = 0
     variants = 0
@@ -259,6 +308,8 @@ def compare(args, work, oracle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Checkout of mewhhaha/helix")
+    parser.add_argument("--commands", action="store_true", help="Also compare prompt status messages")
+    parser.add_argument("--commands-only", action="store_true", help="Compare prompt cases only")
     parser.add_argument("--random", type=int, default=4500, help="Extra mixed command sequences")
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--insert", type=int, default=0, help="Extra insert/repeat/undo sequences")

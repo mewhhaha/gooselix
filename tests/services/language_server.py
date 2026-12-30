@@ -177,7 +177,8 @@ def server():
                 send(id=identifier, error={"code": -32603, "message": "Resolution unavailable"})
                 continue
             assert p["data"] == {"item": 1}
-            reply = {**p, "textEdit": {"range": span(), "newText": "print(${1:input})$0"}}
+            reply = {**p, "documentation": {"kind": "markdown", "value": "Print a line"},
+                     "textEdit": {"range": span(), "newText": "print(${1:input})$0"}}
         elif method == "$/cancelRequest":
             if p["id"] == pending:
                 send(id=pending, result={"contents": "stale hover"})

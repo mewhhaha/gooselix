@@ -1,7 +1,10 @@
 import std;
+import os;
+import core.syntax.cursor;
 import core.syntax.tree_sitter;
 import core.syntax.transport;
 import core.object;
+import core.auto_pairs;
 import core.comment.dispatch;
 import core.transaction;
 import core.syntax;
@@ -10,6 +13,7 @@ import core.selection;
 import core.structure;
 
 fn main() {
+    if arg_count() > 1 { syntax_cases(); return; }
     ts::activate("rust");
     let rust = "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n";
     if ts::nodes(rust).len == 0 {
@@ -18,6 +22,12 @@ fn main() {
         return;
     }
     assert(ts::objects(rust).len > 0);
+    let doc = syntax::language_id("rust");
+    let literal = "fn f() { let x = json!({\n   \"a\": 1,\n}); }\n";
+    assert(hx::pair_language(literal,hx::range(24,25),doc,-1,39) == syntax::language_id("json"));
+    assert(hx::pair_language(literal,hx::range(1,2),doc,-1,39) == doc);
+    assert(hx::pair_language(literal,hx::range(24,25),doc,-1,'x') == doc);
+    assert(hx::pair_language(literal,hx::range(24,25),doc,-1,'x',"xy") == syntax::language_id("json"));
     assert(hx::goto_object(rust,hx::range(0,1),'f',1) == hx::range(15,50));
     assert(hx::goto_object(rust,hx::range(0,1),'f',2) == hx::range(66,101));
     assert(hx::goto_object(rust,hx::range(15,101),'f',-1) == hx::range(15,50));
@@ -46,6 +56,7 @@ fn main() {
     assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,false,1)) == "foo)");
     assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,2)) == "(\"foo)\")");
     assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,3)) == "{\n        testing!(\"foo)\");\n    }");
+    large_document();
     ts::activate("html");
     let html = "<script>let x = 1;</script>\n";
     assert(hx::expand_selection(html,hx::range(13,12)) == hx::range(17,12));
@@ -66,6 +77,9 @@ fn main() {
     assert(hx::object_entries.len == 3);
     var t = hx::Transaction {};
     let id = syntax::language_id("html");
+    assert(hx::pair_language(html,hx::range(13,12),id,-1,'<') == syntax::language_id("javascript"));
+    assert(hx::pair_language(html,hx::range(18,8),id,-1,'<') == id);
+    assert(hx::pair_language(html,hx::range(13,12),id,-1,-2) == id);
     var content: u8[>..] = [];
     content.append("<script>\n  var x;\n</script>");
     hx::toggle_comments(content,[hx::range(13,14)],0,"toggle_comments",id,t);
@@ -77,6 +91,97 @@ fn main() {
     assert(hx::prepare(t,content.len));
     hx::apply_text(content,t);
     assert(content == "<script>\n  var x;\n</script>");
+    content.clear();
+    content.append("<script>\n  // one\n  // two\n</script>\n");
+    hx::reset(t);
+    hx::join_selections(content,[hx::point(12)],id,true,t,801);
+    assert(hx::prepare(t,content.len));
+    hx::apply_text(content,t);
+    assert(content == "<script>\n  // one two\n</script>\n");
+    assert(t.selection.len == 1 && t.selection[0].head == 17);
     ts::shutdown();
     print("native Tree-sitter object tests passed");
+}
+
+fn large_document() {
+    var text: u8[>..] = [];
+    let line = "fn call() { other(value); }\n";
+    for _ in 5000 { text.append(line); }
+    let base = 3321*line.len;
+    let pos = base+find(line,"value");
+    let r = hx::range(pos,pos+1);
+    let revision = 836;
+    let selected = hx::expand_selection(text,r,revision);
+    assert(hx::fragment(text,selected) == "value");
+    assert(hx::cursor_nodes.len < 200);
+    let count = hx::cursor_nodes.len;
+    assert(hx::find_matching_bracket_fuzzy(text,pos,revision) == pos+5);
+    assert(hx::cursor_nodes.len == count);
+    assert(hx::move_parent_node_end(text,r,true,false,revision) == hx::range(pos+5,pos+6));
+    let parens = hx::textobject_pair_syntax(text,r,'(',true,1,revision);
+    assert(hx::fragment(text,parens) == "(value)");
+    var ranges: hx::Range[>..] = [hx::range(base,base+line.len-1)];
+    var primary = 0;
+    hx::select_all_siblings(text,ranges,primary,revision);
+    assert(ranges.len == 5000 && ranges[4999].head == text.len-1);
+    // Replacing a single byte retains the length but invalidates the branch.
+    text[pos] = ' ';
+    assert(hx::expand_selection(text,r,revision+1) != selected);
+}
+
+fn emit(output: u8[>..]&, r: hx::Range) {
+    format(output,r.anchor,",",r.head,"\t");
+}
+
+// Output the same sequence of byte ranges as the optional reference
+// adapter in tests/core_reference.py for each selection in the batch.
+fn syntax_cases() {
+    var input: u8[>..] = [];
+    var out: u8[>..] = [];
+    read_stdin(input);
+    var rev = 1;
+    for line in split(input,'\0') {
+        if line.len == 0 { continue; }
+        let lang,rest,_ = split_once(line,'\t');
+        let points,text,_ = split_once(rest,'\t');
+        ts::activate(lang);
+        rev += 1;
+        for pair in split(points,';') {
+            let start,end,_ = split_once(pair,',');
+            let a,_ = parse_int(start);
+            let b,_ = parse_int(end);
+            let r = hx::range(a,b);
+            emit(out,hx::expand_selection(text,r,rev));
+            emit(out,hx::shrink_selection(text,r,rev));
+            for d in [true,false] { emit(out,hx::select_sibling(text,r,d,rev)); }
+            for siblings in [false,true] {
+                var ranges: hx::Range[>..] = [r];
+                var primary = 0;
+                hx::select_children(text,ranges,primary,siblings,rev);
+                for rr,i in ranges {
+                    if i > 0 { out.push(';'); }
+                    format(out,rr.anchor,",",rr.head);
+                }
+                out.push('\t');
+            }
+            for d in [true,false] {
+                for extend in [false,true] {
+                    emit(out,hx::move_parent_node_end(text,r,d,extend,rev));
+                }
+            }
+            for fuzzy in [false,true] {
+                format(out,hx::matching_bracket(text,hx::cursor(text,r),fuzzy,rev),"\t");
+            }
+            for ch in [-1,'(','[','{','<','"','\'','|',96] {
+                for n in 1..3 { emit(out,hx::textobject_pair_syntax(text,r,ch,true,n,rev)); }
+            }
+            for ch in ['f','t','a','c','T','e','x'] {
+                for around in [false,true] { emit(out,hx::textobject_syntax(text,r,ch,around,rev)); }
+                for d in [1,-1] { emit(out,hx::goto_object(text,r,ch,d,rev)); }
+            }
+            out.push('\n');
+        }
+    }
+    write_stdout(out);
+    ts::shutdown();
 }

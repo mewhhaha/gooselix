@@ -67,7 +67,7 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         e.docs[id].encoding.clear();
         e.docs[id].encoding.append(name);
     }
-    if n > 0 && !e.error && !e.headless {
+    if n > 0 && !e.error && !e.headless && e.status.len == 0 {
         format(e.status,"Loaded ",n,if n == 1 { " file." } else { " files." });
     }
     if directory { file_picker(e,opts.files[0].path,false); }

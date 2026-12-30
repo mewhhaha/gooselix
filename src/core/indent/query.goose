@@ -4,6 +4,7 @@
 namespace hx;
 
 import std;
+import core.syntax.layer_range;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -119,15 +120,6 @@ fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, ne
         }
     }
     return true;
-}
-
-fn layer_contains(layer: ts::Layer, spans: const ts::Span[:], pos: i64) -> bool {
-    if layer.start > pos || layer.end <= pos { return false; }
-    if layer.first == layer.past { return true; }
-    for span in spans[layer.first..layer.past] {
-        if span.start <= pos && pos < span.end { return true; }
-    }
-    return false;
 }
 
 // Keep the layer map and node table for the duration of one command.

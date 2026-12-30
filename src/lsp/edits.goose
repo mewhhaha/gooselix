@@ -228,10 +228,18 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) {
     for change in changes { edit(change.start, change.end, updated[change.a..change.b]); }
 }
 
-fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?) -> bool {
+fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?,
+                  before_operation: bool = false) -> bool {
     var file: u8[>..] = [];
-    if !rpc::array(items) || !file_name(uri, file) || !original_path(file) ||
-       staged(result.deletes, file) { return false; }
+    if !rpc::array(items) || !file_name(uri, file) { return false; }
+    if before_operation {
+        // A pre-operation request addresses the old paths. It cannot
+        // supply text for a destination that does not exist yet.
+        if staged(result.creates, file) { return false; }
+        for r in result.renames {
+            if result.data[r.new_a..r.new_b] == file { return false; }
+        }
+    } else if !original_path(file) || staged(result.deletes, file) { return false; }
     var edits: lsp::TextEdit[>..] = [];
     if !lsp::read_edits(items, edits) { return false; }
     if file == buffer.path {
@@ -253,6 +261,18 @@ var failed_change: i64 = -1;
 fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
     failed_change = -1;
     if !rpc::object(changes) || busy() { return false; }
+    if merge_workspace_edit(c, changes, false) { return true; }
+    // Never hand the editor half an operation if a later document failed.
+    result.edits.clear();
+    result.files.clear();
+    result.renames.clear();
+    result.creates.clear();
+    result.deletes.clear();
+    result.data.clear();
+    false
+}
+
+fn merge_workspace_edit(c: Connection, changes: json::Node?, before_operation: bool) -> bool {
     let documents .= json::member(changes, "documentChanges");
     let files .= json::member(changes, "changes");
     var ok = true;
@@ -262,11 +282,12 @@ fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
         while record {
             let target .= json::member(record, "textDocument");
             let kind = rpc::string(record, "kind");
-            if kind == "rename" { ok = stage_rename(record); }
+            if before_operation && kind.len > 0 { ok = false; }
+            else if kind == "rename" { ok = stage_rename(record); }
             else if kind == "create" || kind == "delete" { ok = stage_resource(record, kind == "create"); }
             else if kind.len == 0 {
                 ok = document_edits(c, rpc::string(target, "uri"), rpc::integer(target, "version", -1),
-                                    json::member(record, "edits"));
+                                    json::member(record, "edits"), before_operation);
             } else { ok = false; }
             if !ok { break; }
             index++;
@@ -275,20 +296,11 @@ fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
     } else if rpc::object(files) {
         var file .= rpc::first(files);
         while file {
-            if !document_edits(c, file.key, -1, file) { ok = false; break; }
+            if !document_edits(c, file.key, -1, file, before_operation) { ok = false; break; }
             index++;
             file .= file.next;
         }
     } else { return !rpc::nonnull(documents) && !rpc::nonnull(files); }
-    if !ok {
-        failed_change = index;
-        // Never hand the editor half an operation if a later document failed.
-        result.edits.clear();
-        result.files.clear();
-        result.renames.clear();
-        result.creates.clear();
-        result.deletes.clear();
-        result.data.clear();
-    }
+    if !ok && !before_operation { failed_change = index; }
     return ok;
 }

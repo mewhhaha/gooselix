@@ -28,7 +28,10 @@ fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[
     var r = Read {};
     while r.at < reply.len {
         var node = Node { start: layer.start + number(r), end: layer.start + number(r),
-                          parent: number(r)-1, named: number(r) != 0, .. };
+                          parent: number(r)-1, named: false, .. };
+        let flags = number(r);
+        node.named = (flags & 1) != 0;
+        node.child_for_byte = (flags & 2) != 0;
         let kind = bytes(r);
         let field = bytes(r);
         if r.failed || node.end > layer.end || node.start > node.end || node.parent >= out.len ||

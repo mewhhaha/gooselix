@@ -8,7 +8,7 @@ fn completion_kind(number: i64) -> const u8[:] {
     let names: const u8[:][26] = [
         "", "text", "method", "function", "constructor", "field", "variable", "class", "interface",
         "module", "property", "unit", "value", "enum", "keyword", "snippet", "color", "file",
-        "reference", "folder", "enum member", "constant", "struct", "event", "operator", "type parameter"
+        "reference", "folder", "enum_member", "constant", "struct", "event", "operator", "type_param"
     ];
     if number < 0 || number >= names.len { return ""; }
     names[number]

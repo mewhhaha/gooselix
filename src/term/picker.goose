@@ -28,6 +28,7 @@ import term.ui.preview;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     cancel_scan();
+    e.service_dialog = false;
     e.picker_busy = false;
     e.picker_due = -1;
     e.picker_accept = -1;
@@ -334,6 +335,7 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
 }
 
 fn hide_picker(e: Editor&) {
+    e.service_dialog = false;
     e.last_picker.clear();
     cancel_scan();
     e.picker_busy = false;

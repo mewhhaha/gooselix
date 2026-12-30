@@ -57,7 +57,11 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     cmd.append(e.pending);
     e.pending.clear();
     let ch = keys::character(key);
-    if ch < 0 { e.pending_ch = -1; return false; }
+    if ch < 0 {
+        if cmd == "surround_replace" && e.pending_ch >= 0 { let _ = restore_surround(e); }
+        e.pending_ch = -1;
+        return false;
+    }
     if cmd == "select_register" { e.register = ch; return true; }
     if cmd == "insert_register" { paste_register(e,ch,Paste.Cursor); }
     else if is_find(cmd) {
@@ -66,6 +70,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     } else if cmd == "replace" { replace_char(e,ch); }
     else if cmd == "copy_between_registers" || cmd == "surround_replace" {
         if e.pending_ch < 0 {
+            if cmd == "surround_replace" && !prepare_surround(e,ch,true) { return false; }
             e.pending_ch = ch;
             e.pending.append(cmd);
             return true;

@@ -33,6 +33,10 @@ fn get_comment_token(text: const u8[:], line: i64, tokens: const u8[:]) -> const
     if tokens.len == 0 { return ""; }
     let end = line_end(text, line);
     let first = skip_space(text, line, end);
+    return comment_leader(text,first,end,tokens);
+}
+
+fn comment_leader(text: const u8[:], first: i64, end: i64, tokens: const u8[:]) -> const u8[:] {
     var longest = 0;
     var start = 0;
     for i in tokens.len + 1 {

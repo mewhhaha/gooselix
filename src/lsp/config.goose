@@ -7,6 +7,7 @@ import stdx.path;
 import loader.toml;
 import lsp.registry;
 import lsp.lib;
+import lsp.file_operations;
 import platform.process;
 
 root struct ServerConfig {
@@ -16,6 +17,7 @@ root struct ServerConfig {
     settings: u8[>..] = [],
     environment: u8[>..] = [],
     only: u8[>..] = [], excluded: u8[>..] = [],
+    required_roots: u8[>..] = [], require_root: bool = false,
     timeout: i64 = 20,
 }
 
@@ -105,10 +107,15 @@ fn language_features(user: const u8[:], lang: const u8[:], plan: ServerConfig&) 
     }
 }
 
-fn workspace(user: const u8[:], lang: const u8[:], file: const u8[:], cwd: const u8[:], out: u8[>..]&) {
+fn workspace(user: const u8[:], lang: const u8[:], file: const u8[:], cwd: const u8[:],
+             out: u8[>..]&, root_dirs: const u8[:] = "") {
     var roots: u8[>..] = [];
     if !toml::array(language_option(user, lang, "roots"), roots, 0) { roots.append(language(lang).roots); }
-    find_workspace(file, cwd, roots, out);
+    var configured: u8[>..] = [];
+    if !toml::array(language_option(user, lang, "workspace-lsp-roots"), configured, 0) {
+        configured.append(root_dirs);
+    }
+    find_workspace(file, cwd, roots, out, configured);
 }
 
 fn write_scalar(out: u8[>..]&, raw: const u8[:]) {
@@ -215,6 +222,10 @@ fn config_option(plan: ServerConfig&, settings: Settings&, key: const u8[:], raw
     } else if key == "args" {
         plan.arguments.clear();
         let _ = toml::array(raw, plan.arguments, 0);
+    } else if key == "required-root-patterns" {
+        plan.required_roots.clear();
+        plan.require_root = true;
+        let _ = toml::array(raw, plan.required_roots, 0);
     } else if key == "environment" {
         for entry in toml::elements(raw) {
             let eq = toml::key_end(entry, 0, '=');
@@ -269,22 +280,50 @@ fn configure(user: const u8[:], name: const u8[:], plan: ServerConfig&) {
     }
 }
 
-fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:], out: u8[>..]&) {
+fn matches_roots(dir: const u8[:], roots: const u8[:]) -> bool {
+    var entries: u8[>..] = [];
+    var candidate: u8[>..] = [];
+    for marker in split(roots, '\x00') {
+        if marker.len == 0 { continue; }
+        if find(marker, "*") >= 0 || find(marker, "?") >= 0 || find(marker, "{") >= 0 {
+            if entries.len == 0 && !list_dir(dir, entries) { continue; }
+            for entry in split(entries, '\n') {
+                if entry.len > 0 && glob(marker, entry, false) { return true; }
+            }
+        } else {
+            candidate.clear();
+            path::join(dir, marker, candidate);
+            if file_exists(candidate) || is_dir(candidate) { return true; }
+        }
+    }
+    false
+}
+
+fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
+                  out: u8[>..]&, root_dirs: const u8[:] = "") {
     let dir = path::parent(file);
     var workspace: u8[>..] = [];
     path::workspace(if path::relative(dir, cwd).len < dir.len || dir == cwd { cwd } else { dir }, workspace);
+    // A configured subworkspace stops the marker search before it reaches
+    // the root of a monorepo. Prefer the outermost marker below that limit.
+    var limit: u8[>..] = [];
+    for root in split(root_dirs, '\x00') {
+        if root.len == 0 { continue; }
+        var joined: u8[>..] = [];
+        var normal: u8[>..] = [];
+        path::join(workspace, root, joined);
+        if path::canonicalize(joined, normal) && normal.len > limit.len &&
+           (normal == dir || path::relative(dir, normal).len < dir.len) {
+            limit.clear();
+            limit.append(normal);
+        }
+    }
     var top = dir;
-    var candidate: u8[>..] = [];
     var found = false;
     var path = dir;
     loop {
-        for marker in split(roots, '\x00') {
-            if marker.len == 0 { continue; }
-            candidate.clear();
-            path::join(path, marker, candidate);
-            if file_exists(candidate) || is_dir(candidate) { top = path; found = true; break; }
-        }
-        if path == workspace || path == "." || path == "/" { break; }
+        if matches_roots(path, roots) { top = path; found = true; }
+        if path == limit || path == workspace || path == "." || path == "/" { break; }
         path = path::parent(path);
     }
     if found { out.append(top); } else { out.append(workspace); }

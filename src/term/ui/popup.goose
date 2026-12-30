@@ -2,6 +2,7 @@
 // above/below placement and scroll overflowing documentation in half-pages.
 namespace tui;
 import std;
+import tui.backend.protocol;
 import tui.widgets.borders;
 import tui.widgets.list;
 import term.ui.markdown;
@@ -37,11 +38,32 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
 
 fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
     var doc = Markdown {};
-    render_markdown(f,doc,body);
     var rows: TextLine[>..] = [];
     let margin = if title.len == 0 { 2 } else { 4 };
     let max_width = min(f.bounds.width - 2,120) - margin;
-    let width = wrap_text(doc.text,max_width,false,rows);
+    let width = layout_markdown(f,doc,body,max_width,rows);
     let a = popup_area(f,max(width,text_width(title)) + margin,rows.len + margin - 2,false);
     markdown_box(f,a,title,doc,half_pages);
+}
+
+// Popup borders are additional to the child's own padding. Suppress
+// them on a narrow terminal to keep at least two rows for the content.
+fn popup_limits(f: const Frame&, prefer_above: bool, border: bool) -> Rect,bool {
+    var a = popup_area(f,120,26,prefer_above);
+    let draw = border && a.width > 3 && a.height > 3;
+    if draw { a = inner(a,Margin { horizontal: 1, vertical: 1 }); }
+    return a,draw;
+}
+
+fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
+               border: bool, style: Style) -> Rect {
+    let extra = if border { 2 } else { 0 };
+    let a = popup_area(f,width+extra,height+extra,prefer_above);
+    if border { return bordered(f,a,"",style,style); }
+    fill(f,a,style);
+    a
+}
+
+fn popup_scroll(rows: i64, height: i64, half_pages: i64) -> i64 {
+    min(max(0,rows-height),clamp(half_pages,0,rows)*max(1,height/2))
 }

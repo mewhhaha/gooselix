@@ -130,6 +130,18 @@ fn additional_languages() {
     var marks: ts::Mark[>..] = [];
     assert(ts::highlights("markdown",markdown,0,markdown.len,-1,0,marks));
     assert(scope_count(markdown,marks,"function","f") == 1);
+    var fenced: ts::Layer[>..] = [];
+    var pieces: ts::Span[>..] = [];
+    assert(ts::layers("markdown",markdown,0,markdown.len,-1,fenced,pieces));
+    var python = false;
+    for layer in fenced {
+        if layer.language != "python" { continue; }
+        assert(layer.past == layer.first+1);
+        let source = pieces[layer.first];
+        assert(trim(markdown[source.start..source.end]) == "def f(a):\n    return a");
+        python = true;
+    }
+    assert(python);
 }
 
 fn main() {
@@ -154,6 +166,7 @@ fn main() {
     long_function();
     partial_nodes();
     branch_nodes();
+    session_reset();
     format_injection();
     javascript_predicates();
     rendering();
@@ -202,6 +215,14 @@ fn javascript_predicates() {
 }
 
 fn bounded_ranges() {
+    var content: ts::Span[>..] = [];
+    let index = ts::children.len;
+    ts::children.push(ts::Span { start: 74, end: 74, named: true });
+    let cap = ts::Capture { start: 65, end: 83, group: 0,
+                        child_first: index, child_end: index+1, .. };
+    ts::include_content(cap,content);
+    ts::children.pop_n(1);
+    assert(content.len == 1 && content[0].start == 65 && content[0].end == 83);
     var ranges: ts::Span[>..] = [
         ts::Span { start: 0, end: 10, .. },
         ts::Span { start: 17, end: 25, .. },
@@ -341,6 +362,7 @@ fn branch_nodes() {
     for at in source.len+1 {
         branch.clear();
         assert(ts::layer_branch(layers[0],spans,source,branch,at,2440));
+        assert(branch[0].child_for_byte == (at < source.len));
         var n = 0;
         for &node in nodes {
             if node.parent >= 0 {
@@ -360,4 +382,22 @@ fn branch_nodes() {
         }
         assert(n == branch.len);
     }
+}
+
+fn session_reset() {
+    let a = "fn first() {}";
+    let b = "fn second() {}";
+    var out: ts::Mark[>..] = [];
+    assert(ts::highlights("rust",a,0,a.len,42,0,out));
+    assert(scope_count(a,out,"function","first") == 1);
+    let parser = ts::parser_for("rust");
+    let handle = ts::parsers[parser].handle;
+    let generation = ts::generation;
+    ts::invalidate();
+    assert(ts::generation == generation+1);
+    assert(ts::parsers[parser].revision < 0 && ts::parsers[parser].layer_id < 0);
+    out.clear();
+    assert(ts::highlights("rust",b,0,b.len,42,0,out));
+    assert(scope_count(b,out,"function","second") == 1);
+    assert(ts::parsers[parser].handle == handle);
 }

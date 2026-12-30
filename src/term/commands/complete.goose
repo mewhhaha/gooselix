@@ -1,0 +1,309 @@
+// helix-term/src/commands/typed.rs::complete_command_line and ui::completers.
+// Parse incomplete tokens without expanding a register, executing a shell
+// command, or mutating the document.
+namespace editor;
+import os;
+import dap.parameters;
+import core.chars;
+import core.command_line;
+import core.fuzzy;
+import core.graphemes;
+import core.line_ending;
+import core.syntax;
+import loader.ignore;
+import loader.walk;
+import lsp.commands;
+import stdx.path;
+import view.document;
+import view.editor;
+import view.expansion;
+import view.register;
+import view.theme;
+import term.keymap;
+import term.commands.flags;
+import term.commands.registry;
+import term.commands.setting_names;
+import term.commands.signature;
+import term.ui.line;
+
+struct Suggestion { a: i64, b: i64, score: i64 }
+
+fn argument_completer(spec: keys::Typable, index: i64) -> const u8[:] {
+    if spec.variadic { return spec.completer; }
+    var n = 0;
+    for name in split(spec.completer,' ') {
+        if n == index { return name; }
+        n += 1;
+    }
+    return "";
+}
+
+fn register_options(e: const Editor&, out: u8[>..]&, preview: bool, writable: bool = false) {
+    for entry in e.registers.list {
+        if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
+        if out.len > 0 { out.push('\n'); }
+        push_utf8(out,entry.name);
+        if preview {
+            var values = reg::Values {};
+            reg::saved(e.registers,entry.name,values);
+            let value = reg::get(values,0);
+            let end = hx::floor_grapheme(value,min(120,hx::line_end(value,0)));
+            format(out," ",value[..end]);
+        }
+    }
+    for item in ["_ <empty>","# <selection indices>",". <selection contents>","% <document path>",
+                 "+ <system clipboard>","* <primary clipboard>"] {
+        if writable && (item[0]=='%' || item[0]=='#' || item[0]=='.') { continue; }
+        line::add(out,if preview { item } else { item[..1] });
+    }
+}
+
+var programs: u8[>..] = [];
+var program_dirs: u8[>..] = [];
+
+fn program_names(out: u8[>..]&) {
+    var dirs: u8[>..] = [];
+    if !env("PATH",dirs) { return; }
+    if program_dirs != dirs {
+        program_dirs.clear();
+        program_dirs.append(dirs);
+        programs.clear();
+        var names: u8[..256][>..] = [];
+        var entries: u8[>..] = [];
+        var full: u8[>..] = [];
+        for dir in split(dirs,':') {
+            entries.clear();
+            if !list_dir(dir,entries) { continue; }
+            for file in split(entries,'\n') {
+                if file.len == 0 || file.len > 256 { continue; }
+                full.clear();
+                path::join(dir,file,full);
+                let kind = path::metadata(full,false).mode & 0xF000;
+                if kind != 0x8000 && kind != 0xA000 { continue; }
+                var item: u8[..256] = "";
+                item.append(file);
+                names.push(item);
+            }
+        }
+        sort(names) { a,b => compare(a,b) < 0 };
+        for &name,i in names {
+            if i == 0 || names[i-1] != name { line::add(programs,name); }
+        }
+    }
+    out.append(programs);
+}
+
+fn file_names(e: const Editor&, part: const u8[:], directory: bool, out: u8[>..]&) -> i64 {
+    if part == "~" {
+        path::expand_tilde(part,out);
+        if !directory && !ends_with(out,"/") { out.push('/'); }
+        return 0;
+    }
+    let slash = path::last_separator(part,'/')+1;
+    var dir: u8[>..] = [];
+    if slash == 0 { dir.append(e.cwd); } else { path::expand_tilde(part[..slash],dir); }
+    let opts = walk::Options { explorer:true, depth:1, parents:true, ignore:true, git_ignore:true,
+                              git_global:true,git_exclude:true,all_files:true, .. };
+    var files: u8[>..] = [];
+    var err: u8[>..] = [];
+    if !walk::enumerate(dir,opts,files,err) { return slash; }
+    for name in split(files,'\n') {
+        if name.len == 0 || name == "../" { continue; }
+        if directory {
+            if ends_with(name,"/") { line::add(out,name[..name.len-1]); }
+        } else { line::add(out,name); }
+    }
+    return slash;
+}
+
+// Stable ordering on a single fuzzy atom mirrors nucleo::Atom::match_list.
+// Use literal punctuation here. Picker-specific query syntax is not active.
+fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, from: i64,
+               kind: cmdline::TokenKind, paths: bool = false, flags: bool = false) {
+    let query = token[from..];
+    var m = fuzzy::Matcher {};
+    fuzzy::parse(m,if token == "~" && paths { "" } else { query },paths,false);
+    var matches: Suggestion[>..] = [];
+    var a = 0;
+    for name in split(names,'\n') {
+        let score = if query.len == 0 { 0 } else { fuzzy::score(m,name) };
+        if name.len > 0 && score >= 0 { matches.push(Suggestion { a:a,b:a+name.len,score:score }); }
+        a += name.len+1;
+    }
+    if query.len > 0 {
+        sort(matches) { x,y => x.score > y.score || (x.score == y.score && x.a < y.a) };
+    } else if paths {
+        sort(matches) { x,y => compare(names[x.a..x.b],names[y.a..y.b]) < 0 };
+    }
+    for hit in matches {
+        let name = names[hit.a..hit.b];
+        var base = offset+from;
+        if e.prompt_options.len > 0 { e.prompt_options.push('\n'); }
+        if flags {
+            base = offset;
+            format(e.prompt_options,"--",name);
+        } else if kind == cmdline::TokenKind.Unquoted &&
+                  (contains(name,' ') || contains(name,'\t') || contains(name,'%') ||
+                  (from == 0 && (name[0] == '\'' || name[0] == '"' || name[0] == 96))) {
+            base = offset;
+            e.prompt_options.push('\'');
+            format_replaced(e.prompt_options,token[..from],"'","''");
+            format_replaced(e.prompt_options,name,"'","''");
+            e.prompt_options.push('\'');
+        } else if kind == cmdline::TokenKind.Single { format_replaced(e.prompt_options,name,"'","''"); }
+        else if kind == cmdline::TokenKind.Backtick {
+            for ch in name { e.prompt_options.push(ch); if ch == 96 { e.prompt_options.push(ch); } }
+        } else if kind == cmdline::TokenKind.Expand {
+            format_replaced(e.prompt_options,name,"\"","\"\"");
+        } else { e.prompt_options.append(name); }
+        e.prompt_offsets.push(base);
+    }
+}
+
+fn expansions(e: Editor&, kind: cmdline::TokenKind, content: const u8[:], offset: i64) -> bool {
+    var names: u8[>..] = [];
+    if kind == cmdline::TokenKind.Variable {
+        for name in cmdline::VARIABLES { line::add(names,name); }
+    } else if kind == cmdline::TokenKind.Register { register_options(e,names,false); }
+    else if kind == cmdline::TokenKind.ExpansionKind { names.append("u\nsh\nreg"); }
+    else if kind == cmdline::TokenKind.Unicode { return true; }
+    else { return false; }
+    offer_names(e,names,content,offset,0,kind);
+    return true;
+}
+
+fn complete_expansion(e: Editor&, kind: cmdline::TokenKind, content: const u8[:], offset: i64) -> bool {
+    if expansions(e,kind,content,offset) { return true; }
+    if kind != cmdline::TokenKind.Expand && kind != cmdline::TokenKind.Shell { return false; }
+    var p = 0;
+    var atom: u8[>..] = [];
+    var err: u8[>..] = [];
+    while p < content.len {
+        if content[p] != '%' { p += 1; continue; }
+        if p+1 < content.len && content[p+1] == '%' { p += 2; continue; }
+        atom.clear();
+        let tok = cmdline::percent_token(content,p,false,atom,err);
+        if !tok.terminated {
+            if tok.kind == cmdline::TokenKind.Shell { p = tok.content_start; continue; }
+            return expansions(e,tok.kind,atom,offset+tok.content_start);
+        }
+    }
+    return false;
+}
+
+fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, content: const u8[:], offset: i64) {
+    var names: u8[>..] = [];
+    var from = 0;
+    var paths = false;
+    if name == "theme" { tui::theme_names(names); }
+    else if name == "language" {
+        for i in syntax::language_count() { line::add(names,syntax::language_name(i)); }
+        line::add(names,"text");
+    } else if name == "setting" {
+        for key in keys::SETTINGS { line::add(names,key); }
+    } else if name == "buffer" {
+        paths = true;
+        for &doc in e.docs {
+            if !doc.active { continue; }
+            line::add(names,if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) });
+        }
+    } else if name == "register" { register_options(e,names,false,true); }
+    else if name == "program" { program_names(names); }
+    else if name == "filename" || name == "directory" || name == "repeating_filenames" {
+        paths = true;
+        if name == "repeating_filenames" {
+            var pos = 0;
+            var arg: u8[>..] = [];
+            var err: u8[>..] = [];
+            while pos < content.len {
+                let t = cmdline::next_token(content,pos,false,false,arg,err);
+                from = t.content_start;
+            }
+        }
+        from += file_names(e,content[from..],name == "directory",names);
+    } else if name == "lsp_workspace_command" || ends_with(name,"language_servers") {
+        svc::prompt_names(name,names);
+    } else { return; }
+    offer_names(e,names,content,offset,from,kind,paths);
+}
+
+fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: i64) {
+    var pos = 0;
+    var n = 0;
+    var flags = true;
+    var content: u8[>..] = [];
+    var err: u8[>..] = [];
+    while true {
+        let raw = spec.raw_after >= 0 && n >= spec.raw_after;
+        let token = cmdline::next_token(input,pos,raw,false,content,err);
+        let flag = flags && !raw && starts_with(content,"-");
+        if pos >= input.len {
+            if token.terminated { return; }
+            let at = offset+token.content_start;
+            let kind = if token.kind == cmdline::TokenKind.End { cmdline::TokenKind.Unquoted } else { token.kind };
+            if complete_expansion(e,kind,content,at) { return; }
+            if flag {
+                var names: u8[>..] = [];
+                for item,i in keys::FLAGS { if accepts_flag(spec,i) { line::add(names,item.name); } }
+                var from = 0;
+                while from < content.len && content[from]=='-' { from += 1; }
+                offer_names(e,names,content,at,from,kind,false,true);
+            } else {
+                let completer = argument_completer(spec,n);
+                suggest_argument(e,completer,kind,content,at);
+            }
+            return;
+        }
+        if content == "--" && flags { flags = false; }
+        else if !flag { n += 1; }
+    }
+}
+
+fn option_labels(e: Editor&) {
+    if !e.prompt_dirty { return; }
+    e.prompt_dirty = false;
+    e.prompt_complete = -1;
+    e.prompt_options.clear();
+    e.prompt_offsets.clear();
+    e.prompt_original.clear();
+    e.prompt_original.append(e.prompt);
+    if e.prompt_register { register_options(e,e.prompt_options,true); return; }
+    let shell = starts_with(e.prompt_kind,"shell_");
+    if e.prompt_kind == "dap_parameter" {
+        var input: u8[>..] = [];
+        input.append(e.prompt);
+        // DAP parameters are literal text, including embedded whitespace.
+        suggest_argument(e,dap::parameter_completion(),cmdline::TokenKind.End,input,0);
+        return;
+    }
+    if e.prompt_kind != "command_mode" && !shell { return; }
+    var input: u8[>..] = [];
+    input.append(e.prompt);
+    if shell {
+        argument_labels(e,keys::TYPABLE[keys::typed("sh")],input,0);
+        return;
+    }
+    let command,tail,complete = cmdline::split_command(input);
+    if complete {
+        var names: u8[>..] = [];
+        for item in keys::TYPABLE { line::add(names,item.name); }
+        offer_names(e,names,input,0,0,cmdline::TokenKind.Unquoted);
+        return;
+    }
+    let id = keys::typed(command);
+    if id >= 0 { argument_labels(e,keys::TYPABLE[id],tail,command.len+1); }
+}
+
+fn complete_prompt(e: Editor&, direction: i64) {
+    option_labels(e);
+    let n = e.prompt_offsets.len;
+    if n == 0 { return; }
+    if e.prompt_complete < 0 && direction < 0 { e.prompt_complete = 0; }
+    e.prompt_complete = (e.prompt_complete+direction+n)%n;
+    let offset = min(e.prompt_original.len,e.prompt_offsets[e.prompt_complete]);
+    e.prompt.clear();
+    e.prompt.append(e.prompt_original[..offset]);
+    e.prompt.append(line::nth(e.prompt_options,e.prompt_complete));
+    e.prompt_pos = e.prompt.len;
+    if n == 1 && ends_with(e.prompt,"/") && direction > 0 { e.prompt_dirty = true; }
+}

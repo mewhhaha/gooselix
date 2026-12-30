@@ -21,6 +21,7 @@ fn shifted(r: hx::Range, delta: i64) -> hx::Range {
 // As in Transaction::change_by_and_with_selection, first map the selection
 // through its own edit, then account for earlier cursors' changes.
 fn insert_char(e: Editor&, ch: i64) {
+    refresh_pairs(e,ch);
     var t = hx::Transaction {};
     var inserted: u8[>..] = [];
     for r in e.ranges {
@@ -112,10 +113,8 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
         let end = hx::line_end(e.text,pos);
         if start == end {
             indent.clear();
-            let at = if start == 0 { 0 } else { hx::prev_grapheme(e.text,start) };
-            if doc.language >= 0 {
-                hx::indent_for_newline(e.text,at,doc.indent,doc.tab_width,true,indent,e.config.indent_heuristic,doc.revision);
-            }
+            hx::indent_for_empty_line(e.text,start,doc.indent,doc.tab_width,doc.language>=0,indent,
+                                      e.config.indent_heuristic,doc.revision);
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t,start,start,indent);
         } else {
@@ -154,6 +153,7 @@ fn delete_mapping(pos: i64, left: i64, right: i64) -> i64 {
 }
 
 fn backspace(e: Editor&) {
+    refresh_pairs(e,-1);
     var t = hx::Transaction {};
     let doc .= e.docs[e.doc];
     var last = 0;
@@ -230,6 +230,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
             cmd == "kill_to_line_start" || cmd == "kill_to_line_end" { delete_in_insert(e,cmd); }
     else if cmd == "insert_newline" || cmd == "smart_tab" || cmd == "insert_tab" || cmd == "indent" || cmd == "unindent" {
         var t = hx::Transaction {};
+        if cmd == "insert_newline" { refresh_pairs(e,-1); }
         let doc .= e.docs[e.doc];
         if cmd == "insert_newline" {
             let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };

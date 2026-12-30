@@ -13,6 +13,7 @@ import view.clipboard;
 import view.editor;
 import view.sync;
 import view.files;
+import vcs.service;
 import view.graphics;
 import view.input;
 import view.tree;
@@ -25,10 +26,13 @@ import tui.widgets.list;
 import term.application;
 import term.handlers.auto_save;
 import term.application.handlers;
+import term.input;
 import term.commands.edit;
 import term.commands.insert;
 import term.commands.movement;
 import term.render;
+import term.ui.formatter;
+import dap.breakpoints;
 import term.picker;
 
 struct Terminal {
@@ -110,14 +114,13 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64) 
     let source = tui::source_byte(f,x,y);
     if source >= 0 { return min(source,e.text.len); }
     let node = e.tree.nodes[view];
-    let row = node.vp.top+y-node.area.y;
-    if row < 0 || row >= hx::line_count(e.text,e.docs[e.doc].revision) { return e.text.len; }
-    let col = max(0,x-node.area.x-node.vp.gutter+node.vp.left);
-    return hx::pos_at_visual_coords(e.text,hx::Position { row:row, col:col },e.docs[e.doc].tab_width);
+    let opts = display_options(e.config,e.docs[e.doc]);
+    let col = max(0,x-node.area.x-node.vp.gutter)+node.vp.left;
+    return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col);
 }
 
 fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
-    if !e.config.mouse { return; }
+    if !e.config.mouse || e.ask_trust || e.service_dialog { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
     if e.picker.len != 0 || e.completion {
@@ -133,43 +136,80 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
         return;
     }
     if e.prompt_kind.len > 0 || e.popup.len > 0 || e.ask_trust { return; }
+    if kind != "move" { cancel_pending(e); }
     let view = tui::view_at(e.tree,x,y);
     if view == 0 { return; }
-    if kind == "release" { e.drag_anchor = -1; return; }
+    if kind == "release" || kind == "alt-release" {
+        let r = e.ranges[e.primary];
+        if e.config.middle_click_paste && e.drag_anchor >= 0 &&
+           (e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head) {
+            let _ = yank(e,e.config.mouse_yank,true,false,"");
+        }
+        e.drag_anchor = -1;
+        return;
+    }
     if kind == "scroll-up" || kind == "scroll-down" {
         let amount = e.config.scroll_lines;
         if amount == 0 { return; }
-        let down = (kind == "scroll-down") == (amount > 0);
+        let down = kind == "scroll-down";
         if view == e.tree.focus {
             let old = e.count;
             e.count = abs(amount);
             let _ = scroll(e,if down { "scroll_down" } else { "scroll_up" });
             e.count = old;
         } else {
-            let vp .= e.tree.nodes[view].vp;
-            vp.top = max(0,vp.top+(if down { abs(amount) } else { -abs(amount) }));
+            let node .= e.tree.nodes[view];
+            let doc = e.docs[node.doc];
+            let opts = display_options(e.config,doc);
+            let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
+            tui::scroll_rows(text,node.vp,opts,if down { abs(amount) } else { -abs(amount) });
         }
         return;
     }
-    if kind != "left" && kind != "drag" && kind != "middle" { return; }
-    focus(e,view);
+    let left = kind == "left" || kind == "alt-left";
+    let right = kind == "release-right" || kind == "alt-release-right";
+    let middle = kind == "release-middle" || kind == "alt-release-middle";
+    if !left && !right && !middle && kind != "drag" { return; }
+    if middle && !e.config.middle_click_paste { return; }
+    if kind == "alt-release-middle" {
+        paste_register(e,e.config.mouse_yank,Paste.Replace);
+        return;
+    }
     let node = e.tree.nodes[view];
-    if y+1 >= node.area.y+node.area.height { return; }
+    let gutter = x < node.area.x+node.vp.gutter;
+    if y+1 >= node.area.y+node.area.height || (right && !gutter) || (middle && gutter) { return; }
+    if kind == "drag" && (view != e.tree.focus || gutter || e.drag_anchor < 0) { return; }
+    focus(e,view);
     let pos = source_at(e,f,view,x,y);
-    if kind == "left" {
+    if gutter {
+        e.drag_anchor = -1;
+        if e.docs[e.doc].path.len == 0 || !e.server_trust { return; }
+        if left {
+            sync_services(e);
+            dap::edit_breakpoint("dap_toggle_breakpoint","",pos);
+        } else if right {
+            select(e,hx::point(pos));
+            let _ = invoke_service(e,if kind == "alt-release-right" { "prepare_log" } else { "prepare_condition" },"");
+        }
+        return;
+    }
+    if left {
         if e.mode == Mode.Insert { checkpoint(e); }
         e.drag_anchor = pos;
-        if x < node.area.x+node.vp.gutter {
-            select(e,hx::range(hx::line_start(e.text,pos),hx::next_line(e.text,pos)));
+        if kind == "alt-left" {
+            e.ranges.push(hx::point(pos));
+            e.primary = e.ranges.len-1;
+            normalize(e);
+        } else if e.mode == Mode.Select {
+            select(e,hx::put_cursor(e.text,e.ranges[e.primary],pos,true));
         } else { select(e,hx::point(pos)); }
-    } else if kind == "drag" && e.drag_anchor >= 0 {
-        let start = min(e.drag_anchor,e.text.len);
-        if pos >= start { select(e,hx::range(start,hx::next_grapheme(e.text,pos))); }
-        else { select(e,hx::range(hx::next_grapheme(e.text,start),pos)); }
-    } else if kind == "middle" && e.config.middle_click_paste {
+        e.mouse_down = e.ranges[e.primary];
+    } else if kind == "drag" {
+        e.ranges[e.primary] = hx::put_cursor(e.text,e.ranges[e.primary],pos,true);
+        normalize(e);
+    } else if middle {
         select(e,hx::point(pos));
-        paste_register(e,'*',Paste.Cursor);
-        if e.mode != Mode.Insert { checkpoint(e); }
+        paste_register(e,e.config.mouse_yank,Paste.Before);
     }
     e.follow = true;
 }
@@ -272,6 +312,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
+        if svc::git_pending() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }

@@ -23,7 +23,6 @@ root struct Client {
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
     sync_kind: i64 = 1, send_save: bool = true, save_text: bool = false,
     resolve_completion: bool = false,
-    resolving: i64 = 0, fallback_item: u8[>..] = [],
     resolve_action: bool = false,
     prepare_rename: bool = false,
     links: bool = false, resolve_link: bool = false,
@@ -56,8 +55,6 @@ fn reset(client: Client&) {
     client.send_save = true;
     client.save_text = false;
     client.resolve_completion = false;
-    client.resolving = 0;
-    client.fallback_item.clear();
     client.resolve_action = false;
     client.prepare_rename = false;
     client.links = false;
@@ -96,7 +93,8 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
     p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
     p.append("\"workspaceEdit\":{\"documentChanges\":true,\"resourceOperations\":[\"create\",\"rename\",\"delete\"]},\"diagnostics\":{\"refreshSupport\":true},");
-    p.append("\"fileOperations\":{\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
+    p.append("\"fileOperations\":{\"willCreate\":true,\"willRename\":true,\"willDelete\":true,");
+    p.append("\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
     p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
     p.append("\"textDocument\":{\"synchronization\":{\"didSave\":true},");
     p.append("\"completion\":{\"completionItem\":{\"snippetSupport\":");

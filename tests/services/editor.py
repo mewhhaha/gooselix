@@ -1,7 +1,9 @@
 """Black-box service checks against the actual editor and its terminal loop."""
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,6 +42,15 @@ class Motions(Sandbox):
         self.assertTrue(self.snapshot(":diffg<ret>", path.name)["error"])
         self.assertEqual(path.read_text(), current)
 
+    def test_changed_files(self):
+        self.git("init", "--initial-branch=main")
+        original = self.file("original.txt", b"first\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "Original")
+        other = self.file("other.txt", b"second\n")
+        result = self.snapshot("<space>gother<ret>", original.name)
+        self.assertEqual(result["text"], other.read_text(), result)
+
     def test_encoded_change(self):
         self.git("init", "--initial-branch=main")
         path = self.file("changes.txt", "a\nb\nc\n".encode("utf-16"))
@@ -53,7 +64,7 @@ class Motions(Sandbox):
     def test_hidden_word_completion(self):
         path = self.file("word.txt", b"shar\n")
         other = self.file("hidden.txt", b"sharedword\n")
-        result = self.snapshot("A<C-x><C-y><esc>", path.name, other.name)
+        result = self.snapshot("A<C-x><C-n><ret><esc>", path.name, other.name)
         self.assertEqual(result["text"], "sharedword\n")
         self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n"
                   b"word-completion.enable=false\npath-completion=false\n")
@@ -63,11 +74,30 @@ class Motions(Sandbox):
 
     def test_local_completion(self):
         path = self.file("file.txt", b"prefix\npr\n")
-        result = self.snapshot("jA<C-x><C-y><esc>", path.name)
+        result = self.snapshot("jA<C-x><C-n><ret><esc>", path.name)
         self.assertEqual(result["text"], "prefix\nprefix\n")
         self.file("blueberry.cfg")
-        result = self.snapshot("i./blue<C-x><C-y><esc>", path.name)
+        result = self.snapshot("i./blue<C-x><C-n><ret><esc>", path.name)
         self.assertEqual(result["text"], "./blueberry.cfgprefix\npr\n")
+
+
+    def test_completion_ctrl_y(self):
+        path = self.file("word.txt", b"prefix\npr\n")
+        self.assertEqual(self.snapshot("jA<C-x><C-n><C-y><esc>", path.name)["text"], "prefix\nprefixy\n")
+
+    def test_multicursor_word_completion(self):
+        path = self.file("word.txt", b"xpr\npr\nprefix\n")
+        keys = "%s^x?pr$<ret>)A<C-x><C-n><ret><esc>"
+        self.assertEqual(self.snapshot(keys, path.name)["text"], "prefix\n" * 3)
+        self.assertEqual(self.snapshot(keys + "u", path.name)["text"], path.read_text())
+
+    def test_multicursor_path_completion(self):
+        path = self.file("paths.txt", b"plain\nother/ba\n./f\n./fo\n")
+        self.file("other/bar")
+        self.file("foo")
+        keys = "%s.+<ret>(A<C-x><C-n><ret><esc>"
+        self.assertEqual(self.snapshot(keys, path.name)["text"], "plain\nother/ba\n./foo\n./foo\n")
+        self.assertEqual(self.snapshot(keys + "u", path.name)["text"], path.read_text())
 
 
 class Session(terminal.Terminal):
@@ -88,6 +118,89 @@ class Session(terminal.Terminal):
         for method in methods:
             self.assertIn(method, log)
         self.assertIn("shutdown", log)
+
+    def test_background_git(self):
+        Motions.git(self, "init", "--initial-branch=background")
+        Motions.git(self, "add", "main.rs")
+        Motions.git(self, "commit", "-m", "Initial")
+        git = shutil.which("git")
+        wrapper = self.file("bin/git", b"""#!/bin/sh
+if [ ! -f .git/proceed ]; then
+    echo waiting > .git/waiting
+    i=0
+    while [ ! -f .git/proceed ] && [ "$i" -lt 400 ]; do
+        sleep 0.02
+        i=$((i+1))
+    done
+fi
+exec "$ORIGINAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"], ORIGINAL_GIT=git,
+                        GOOSELIX_LSP="")
+        self.start(self.source.name)
+        self.send(b"Atyping\x1b[27u")
+        self.expect(b"typing")
+        gate = self.root / ".git/waiting"
+        until = time.monotonic() + 1
+        while not gate.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertTrue(gate.is_file())
+        self.file(".git/proceed")
+        self.expect("▍".encode())
+        self.send(b" g")
+        self.expect(b"Changed files")
+        self.send(b"more\r")
+        self.expect(b"more text.rs")
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_debug_template(self):
+        target = self.file("💡 test.rs", "💡 pr\npr\n".encode())
+        (self.root / ".git").mkdir()
+        self.env.update(GOOSELIX_LSP="", GOOSELIX_TEST_REPOSITORY=str(self.root),
+                        GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
+        self.start(target.name)
+        self.send(b" Gl")
+        self.expect(b"Debug configuration")
+        self.send(b"\r")
+        self.expect(b"binary:")
+        self.send(target.name.encode() + b"\r")
+        self.expect("▶".encode())
+        self.send(b" Gsf")
+        self.expect(b"inner")
+        self.send(b"\x1b[27u Gt")
+        self.expect(b"ended")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        log = (self.root / ".git/dap.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertIn("launch", log)
+        self.assertIn("stackTrace", log)
+        self.assertTrue(log.endswith("disconnect\n"), log)
+
+    def dialog(self, scenario, key):
+        self.env["REQUEST_DIALOG"] = scenario
+        self.start(self.source.name)
+        self.expect(b"Proceed")
+        self.send(key)
+        self.expect(b"DIALOGREPLIED")
+        if scenario == "forward":
+            self.send(b"forwarded\x1b[27u:wq\r")
+        else:
+            self.send(b":q\r")
+        self.finish()
+        self.transcript("reply:select")
+        self.assertEqual(self.source.read_text(), "forwardedpr\n" if scenario == "forward" else "pr\n")
+
+    def test_accept_dialog(self):
+        self.dialog("accept", b"\x0e\r")
+
+    def test_cancel_dialog(self):
+        self.dialog("cancel", b"\x1b[27u")
+
+    def test_close_dialog_and_forward(self):
+        self.dialog("forward", b"i")
 
     def test_workspace_rename(self):
         self.begin()
@@ -263,7 +376,33 @@ class Session(terminal.Terminal):
                         "didSave new%20file.rs")
         log = (self.root / "peer.log").read_text()
         self.assertLess(log.index("didSave new%20file.rs"), log.index("didClose more%20text.rs"), log)
-        self.assertEqual(self.source.read_text(), "pr\n")
+        if "WILL_OPERATIONS" in self.env:
+            self.assertLess(log.index("willCreateFiles"), log.index("didCreateFiles"), log)
+            self.assertLess(log.index("willDeleteFiles"), log.index("didDeleteFiles"), log)
+            self.assertEqual(self.source.read_text(), "PR+new\n")
+        else:
+            self.assertEqual(self.source.read_text(), "pr\n")
+
+    def test_will_create_and_delete(self):
+        self.env["WILL_OPERATIONS"] = "1"
+        self.file_resources()
+
+    def test_will_rename(self):
+        self.env["WILL_OPERATIONS"] = "1"
+        self.begin()
+        self.send(b":move moved.rs\r")
+        self.expect(b"RENAMED")
+        target = self.root / "moved.rs"
+        self.assertFalse(self.source.exists())
+        self.assertEqual(target.read_text(), "pr\n")
+        self.assertEqual(self.other.read_text(), "pr();\n")
+        self.send(b":wa\r")
+        self.expect(b"SAVEDOTHER")
+        self.send(b":qa\r")
+        self.finish()
+        self.transcript("willRenameFiles", "didRenameFiles", "didSave moved.rs")
+        self.assertEqual(target.read_text(), "moved\n")
+        self.assertEqual(self.other.read_text(), "moved();\n")
 
     def test_delete_active(self):
         self.env["DELETE_ACTIVE"] = "1"
@@ -318,6 +457,31 @@ class Session(terminal.Terminal):
         self.finish()
         self.transcript("documentHighlight", "references")
 
+    def test_workspace_lsp_root(self):
+        self.file("config/helix/config.toml", b"[editor]\nworkspace-lsp-roots=['sub']\n")
+        self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\nroots=['Cargo.toml']\n")
+        self.file("Cargo.toml")
+        self.file("sub/Cargo.toml")
+        self.file("sub/main.rs", b"pr\n")
+        self.start("sub/main.rs")
+        self.expect(b"Peer ready")
+        self.send(b":q\r")
+        self.finish()
+        self.assertIn("didOpen main.rs", (self.root / "sub/peer.log").read_text())
+        self.assertFalse((self.root / "peer.log").exists())
+
+    def test_signature_overloads(self):
+        self.begin()
+        self.send(b"A(")
+        self.expect(b"SIGNATURE")
+        self.send(b"\x1b[110;3u")
+        self.expect(b"OVERLOAD")
+        self.send(b"\x1b[112;3u")
+        self.expect(b"SIGNATURE")
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+        self.transcript("signatureHelp")
+
     def test_signature_help(self):
         self.begin()
         self.send(b"A(")
@@ -327,22 +491,94 @@ class Session(terminal.Terminal):
         self.transcript("signatureHelp")
         self.assertEqual(self.source.read_text(), "pr(value)\n")
 
+    def insert_replace(self, replace, preview):
+        self.env["INSERT_REPLACE"] = "1"
+        self.source.write_text("prEnd\n")
+        config = (f"[editor]\ncompletion-replace={str(replace).lower()}\n"
+                  f"preview-completion-insert={str(preview).lower()}\n")
+        self.file("config/helix/config.toml", config.encode())
+        self.begin()
+        self.send(b"lli\x18")
+        self.expect(b"function")
+        self.send(b"\x0e")
+        while b"PREVIEWDOC" not in terminal.CSI.sub(b"", self.data):
+            self.read(1)
+        self.assertEqual(b"SUGGESTED" in terminal.CSI.sub(b"", self.data), preview)
+        self.data = b""
+        self.send(b"\x03\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        expected = "SUGGESTED\n" if replace else "SUGGESTEDEnd\n"
+        self.assertEqual(self.source.read_text(), expected)
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("didChange main.rs"), 1, log)
+
+    def test_completion_insert(self):
+        self.insert_replace(False, True)
+
+    def test_completion_replace(self):
+        self.insert_replace(True, False)
+
     def test_snippet(self):
         self.begin()
         self.send(b"A\x18")
         self.expect(b"function")
-        self.send(b"\x19")
+        self.send(b"\x0e\r")
         self.expect(b"input")
         self.send(b"\t\x1b[27u:wq\r")
         self.finish()
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), "print(input)\n")
 
+    def commit_completion(self, keys, expected, no_reply=False):
+        self.env.update(RESOLVE_ITEM="1", DELAY_RESOLVE="1")
+        if no_reply:
+            self.env["NO_REPLY"] = "1"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e" + keys + b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), expected)
+        self.transcript("completion")
+        log = (self.root / "peer.log").read_text()
+        if keys != b"\x03":
+            self.assertEqual(log.count("completionItem/resolve"), 1, log)
+        if no_reply:
+            self.assertIn("$/cancelRequest", log)
+
+    def test_typed_completion_before_resolution(self):
+        self.commit_completion(b"value\t", "resolved(value)\n")
+
+    def test_escape_before_resolution(self):
+        self.commit_completion(b"", "resolved(input)\n")
+
+    def test_cancel_completion_preview(self):
+        self.commit_completion(b"\x03", "pr\n")
+
+    def test_completion_resolution_timeout(self):
+        self.commit_completion(b"value\t", "print(value)\n", no_reply=True)
+
+    def test_delayed_completion_documentation(self):
+        self.env["RESOLVE_ITEM"] = "1"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e")
+        self.expect(b"ITEMDOC")
+        self.send(b"\rvalue\t\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "print(value)\n")
+        self.transcript("completionItem/resolve")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("completionItem/resolve"), 1, log)
+
     def test_placeholder_replacement(self):
         self.begin()
         self.send(b"A\x18")
         self.expect(b"function")
-        self.send(b"\x19")
+        self.send(b"\x0e\r")
         self.expect(b"input")
         self.send(b"value\t!\x1b[27u:wq\r")
         self.finish()

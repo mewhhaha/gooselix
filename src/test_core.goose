@@ -54,6 +54,9 @@ fn main() {
     assert(hx::move_paragraph("abc\n\ndef", hx::point(0), 1, false) == hx::range(0,5));
     assert(hx::move_vertically("abc\nde", hx::point(0), 1, false, 4).head == 4);
     selection_tests();
+    containment_tests();
+    jump_tests();
+    surround_position_tests();
     grapheme_conformance();
     assert(hx::char_at("👩", 0) == 0x1F469);
     assert(hx::char_is_word(hx::char_at("字", 0)));
@@ -855,4 +858,62 @@ fn capture_cache_tests() {
         if found { assert(value == hx::range(120,125)); }
     }
     hx::prepare_object_cache("",-1);
+}
+
+// Word jump labels alternate from the cursor. Skipped one-grapheme words
+// and punctuation do not consume labels, and backward targets stay reversed.
+fn jump_tests() {
+    var words: hx::Range[>..] = [];
+    let line = "aa bb c d == here xxxx 1234 __";
+    hx::jump_words(line,0,line.len,14,4,words);
+    assert(words.len == 4);
+    assert(words[0] == hx::range(18,22));
+    assert(words[1] == hx::range(5,3));
+    assert(words[2] == hx::range(23,27));
+    assert(words[3] == hx::range(2,0));
+    hx::jump_words(line,0,line.len,0,1,words);
+    assert(words.len == 1 && words[0] == hx::range(3,5));
+    hx::jump_words(line,0,line.len,line.len,1,words);
+    assert(words.len == 1 && words[0] == hx::range(30,28));
+    hx::jump_words(line,0,line.len,0,0,words);
+    assert(words.len == 0);
+    let unicode = "éx ___ = éff 中 字 字中";
+    hx::jump_words(unicode,0,unicode.len,4,12,words);
+    assert(words.len == 3 && words[1] == hx::range(3,0));
+    assert(unicode[words[0].anchor..words[0].head] == "ff");
+    assert(unicode[words[2].anchor..words[2].head] == "字中");
+}
+
+fn surround_position_tests() {
+    var positions: i64[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    ranges.push(hx::range(0,1));
+    assert(hx::surround_positions("x",ranges,'(',1,positions,false) == "Surround pair not found around all cursors");
+    assert(hx::surround_positions("\"x\"",ranges,'"',1,positions,false) == "Cursor on ambiguous surround pair");
+    ranges[0] = hx::range(2,3);
+    assert(hx::surround_positions("(x)",ranges,'(',1,positions,false) == "Cursor range exceeds text length");
+    ranges[0] = hx::range(1,2);
+    ranges.push(hx::range(3,2));
+    assert(hx::surround_positions("(ab)",ranges,'(',1,positions,false) == "Cursors overlap for a single surround pair range");
+    assert(positions.len == 0);
+    ranges[1] = hx::range(4,3);
+    assert(hx::surround_positions("(a(b)c)",ranges,'(',1,positions,false).len == 0);
+    assert(positions.len == 4 && positions[0] == 0 && positions[1] == 6 &&
+           positions[2] == 2 && positions[3] == 4);
+}
+
+fn containment_tests() {
+    var outer: hx::Range[>..] = [];
+    var inner: hx::Range[>..] = [];
+    outer.push(hx::range(0,63));
+    inner.push(hx::point(63));
+    assert(!hx::contains_selection(outer,inner));
+    outer.push(hx::point(63));
+    assert(hx::contains_selection(outer,inner));
+    inner.clear();
+    inner.push(hx::range(9,5));
+    inner.push(hx::range(20,63));
+    assert(hx::contains_selection(outer,inner));
+    inner.push(hx::range(63,64));
+    assert(!hx::contains_selection(outer,inner));
 }

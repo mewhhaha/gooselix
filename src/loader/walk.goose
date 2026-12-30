@@ -147,7 +147,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
                 let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git);
             }
-        } else if path::regular(meta) && !compressed(name) {
+        } else if path::regular(meta) && (opts.all_files || !compressed(name)) {
             if opts.explorer { add(w.files_only,w.full[w.offset..],false); }
             else { add(out,w.full[w.offset..],false); }
         }

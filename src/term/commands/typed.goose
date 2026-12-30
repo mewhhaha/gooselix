@@ -4,9 +4,11 @@ namespace editor;
 import term.logging;
 import os;
 import core.chars;
+import core.command_line;
 import core.history;
 import core.syntax;
 import core.line_ending;
+import loader.editorconfig;
 import core.selection;
 import core.transaction;
 import view.editor;
@@ -20,6 +22,8 @@ import tui.backend.protocol;
 import term.config;
 import term.keymap;
 import term.commands.registry;
+import term.commands.signature;
+import term.commands.options;
 import term.commands.edit;
 import term.commands.movement;
 import term.commands.shell;
@@ -59,48 +63,23 @@ fn set_theme(e: Editor&, name: const u8[:]) {
 fn set_buffer_language(e: Editor&, name: const u8[:]) {
     if name.len == 0 { message(e,syntax::language_name(e.docs[e.doc].language)); return; }
     let id = syntax::language_id(name);
-    if id < 0 && name != "text" && name != "plaintext" { fail(e,"Unknown language"); return; }
+    if id < 0 && name != "text" {
+        var error: u8[>..] = [];
+        format(error,"invalid language id: ",name);
+        command_error(e,"set-language",error);
+        return;
+    }
     set_language(e.docs[e.doc],id);
+    detect_indent_and_line_ending(e.docs[e.doc],e.text);
+    if e.config.editor_config && e.docs[e.doc].path.len > 0 {
+        let encoding = e.docs[e.doc].encoding;
+        ec::apply(e.docs[e.doc]);
+        e.docs[e.doc].encoding = encoding;
+    }
     if name.len <= e.docs[e.doc].manual_language.cap { e.docs[e.doc].manual_language.append(name); }
     refresh_pairs(e);
     changed(e);
     hx::index_lines(e.text,e.docs[e.doc].revision);
-}
-
-fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
-    var msg: u8[>..] = [];
-    format(msg,"'",cmd,"': ",err);
-    fail(e,msg);
-}
-
-fn command_option(e: Editor&, cmd: const u8[:], key: const u8[:], value: const u8[:]) {
-    let op = if cmd == "get-option" { "get" } else if cmd == "set-option" { "set" } else { "toggle" };
-    var out: u8[>..] = [];
-    var valid = false;
-    if op == "toggle" && value.len > 0 {
-        var current: u8[>..] = [];
-        if config::option(e.config,key,"get","",current) {
-            var next = false;
-            var target: u8[>..] = [];
-            for part in split(value,' ') {
-                if part.len == 0 { continue; }
-                if next { target.clear(); target.append(part); break; }
-                if target.len == 0 { target.append(part); }
-                next = part == current;
-            }
-            valid = config::option(e.config,key,"set",target,out);
-        }
-    } else { valid = config::option(e.config,key,op,value,out); }
-    if !valid { fail(e,"Unknown option or invalid value"); return; }
-    if op == "toggle" { out.clear(); let _ = config::option(e.config,key,"get","",out); }
-    if out.len > 0 { message(e,out); }
-    if key == "auto-pairs" { refresh_pairs(e); }
-    if op != "get" {
-        if starts_with(key,"clipboard-provider") { clipboard::install(e.config.clipboard,e.config.clipboard_data); }
-        e.config_changed = true;
-        if !e.config.save_after_delay { e.save_due = -1; }
-    }
-    e.redraw = true;
 }
 
 fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:]) {
@@ -159,52 +138,23 @@ fn typed_shell(e: Editor&, cmd: const u8[:], line: const u8[:]) {
 }
 
 fn typed(e: Editor&, line: const u8[:]) {
-    let text = trim_start(line);
-    if text.len == 0 { return; }
-    let command,tail,_ = split_once(text,' ');
+    let command,tail,_ = cmdline::split_command(line);
+    if command.len == 0 { return; }
     let number,numeric = parse_int(command);
-    if numeric && number >= 0 { goto_line(e,number-1,e.mode == Mode.Select); return; }
+    if numeric && number >= 0 && trim(tail).len == 0 { goto_line(e,number-1,e.mode == Mode.Select); return; }
     let index = keys::typed(command);
-    if index < 0 { command_error(e,command,"No such command"); return; }
+    var err: u8[>..] = [];
+    if index < 0 { format(err,"no such command: '",command,"'"); fail(e,err); return; }
     let spec = keys::TYPABLE[index];
     let cmd = spec.name;
     hxlog::record(hxlog::TRACE,"helix_term::commands::typed",cmd);
-    var params = reg::Values {};
     var args = reg::Values {};
-    var err: u8[>..] = [];
-    if !cmdline::parse(e,tail,params,err,spec.raw_after) {
-        command_error(e,cmd,err);
-        return;
-    }
-    var insensitive = false;
-    var reverse = false;
-    var auto = true;
-    var actions = true;
-    var flags = true;
-    var skip_visible = false;
-    for _,i in params.items {
-        let value = reg::get(params,i);
-        if flags && value == "--" && spec.raw_after < 0 { flags = false; continue; }
-        if flags && cmd == "sort" {
-            if value == "--insensitive" || value == "-i" { insensitive = true; continue; }
-            if value == "--reverse" || value == "-r" { reverse = true; continue; }
-            if value == "-ir" || value == "-ri" { insensitive = true; reverse = true; continue; }
-        }
-        if flags && starts_with(cmd,"buffer-close-others") && (value == "-s" || value == "--skip-visible") {
-            skip_visible = true;
-            continue;
-        }
-        if flags && (starts_with(cmd,"write") || starts_with(cmd,"exit") || cmd == "update") {
-            if value == "--no-format" { auto = false; continue; }
-            if value == "--no-code-actions" { actions = false; continue; }
-        }
-        reg::add(args,value);
-    }
+    var flags = 0;
+    if !command_args(e,spec,tail,args,flags,err) { command_error(e,cmd,err); return; }
     let n = args.items.len;
-    if n < spec.minimum || (spec.maximum >= 0 && n > spec.maximum) {
-        command_error(e,cmd,if n < spec.minimum { "Too few arguments" } else { "Too many arguments" });
-        return;
-    }
+    let auto = !has_flag(flags,"no-format");
+    let actions = !has_flag(flags,"no-code-actions");
+    let skip_visible = has_flag(flags,"skip-visible");
     let arg = reg::get(args,0);
     let value = if n > 1 { reg::get(args,1) } else { "" };
     if typed_files(e,cmd,args,auto,actions,skip_visible) { return; }
@@ -223,7 +173,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         set_theme(e,arg);
         if arg.len > 0 && !e.error { tui::constant_theme(e.config.view); }
     }
-    else if cmd == "sort" { sort_selections(e,insensitive,reverse); }
+    else if cmd == "sort" { sort_selections(e,has_flag(flags,"insensitive"),has_flag(flags,"reverse")); }
     else if cmd == "reflow" { reflow(e,arg); }
     else if cmd == "character-info" { character_info(e); }
     else if cmd == "get-option" || cmd == "set-option" || cmd == "toggle-option" {

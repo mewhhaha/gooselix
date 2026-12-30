@@ -123,6 +123,13 @@ fn main() {
     result.clear();
     hx::indent_for_newline(custom,at,4,4,true,result,"hybrid");
     assert(result == "      ");
+    let blank = "fn f() {\n    if true {\n\n    }\n}\n";
+    let empty = find(blank,"\n\n")+1;
+    result.clear();
+    hx::indent_for_empty_line(blank,empty,4,4,true,result,"simple",201);
+    assert(result == "");
+    hx::indent_for_empty_line(blank,empty,4,4,true,result,"hybrid",201);
+    assert(result == "        ");
     check_indent(code,"if f() {",4,"        ",true);
     check_indent("fn a() {}","fn a() {",4,"",true);
     check_indent("fn a() {\n\tstruct X;\n}","struct",0,"\t");

@@ -1,5 +1,6 @@
 """Exercise the actual Linux terminal backend over a pseudo-terminal."""
 import base64
+import codecs
 import fcntl
 import os
 import re
@@ -10,12 +11,83 @@ import subprocess
 import termios
 import time
 import unittest
+import unicodedata
 
 from cli import EXE, Sandbox
 
 
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 LEAVE = b"\x1b[?1049l"
+
+
+class Frames:
+    """Track cells reused by the diff renderer, using its absolute cursor moves.
+
+    A status such as SAVEDOTHER can arrive as SAV, a move over an unchanged E,
+    and DOTHER. Compare changed rows in *each* frame, even when two frames
+    arrive in the same tty read. Raw protocol tests still see the original bytes.
+    """
+
+    def __init__(self):
+        self.x = self.y = 0
+        self.rows = {}
+        self.dirty = set()
+        self.rendered = []
+        self.pending = ""
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def snapshot(self):
+        for y in self.dirty:
+            self.rendered.append("".join(self.rows[y]).encode())
+        self.dirty.clear()
+
+    def feed(self, chunk):
+        data = self.pending + self.decoder.decode(chunk)
+        self.pending = ""
+        i = 0
+        while i < len(data):
+            if data[i] == "\x1b":
+                if i+1 == len(data):
+                    break
+                kind = data[i+1]
+                if kind in "]_P":
+                    end = re.search(r"\x07|\x1b\\", data[i+2:])
+                    if not end:
+                        break
+                    i += 2+end.end()
+                elif kind == "[":
+                    end = i+2
+                    while end < len(data) and not "@" <= data[end] <= "~":
+                        end += 1
+                    if end == len(data):
+                        break
+                    code = data[i+2:end]
+                    if data[end] == "H":
+                        row, _, col = code.partition(";")
+                        self.y, self.x = int(row or 1)-1, int(col or 1)-1
+                    elif data[end] == "J" and code == "2":
+                        self.snapshot()
+                        self.rows.clear()
+                    elif data[end] == "l" and code == "?2026":
+                        self.snapshot()
+                    i = end+1
+                else:
+                    i += 2
+                continue
+            ch = data[i]
+            i += 1
+            if ch < " ":
+                continue
+            cells = self.rows.setdefault(self.y, [])
+            self.dirty.add(self.y)
+            if unicodedata.combining(ch) and self.x and self.x <= len(cells):
+                cells[self.x-1] += ch
+                continue
+            width = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+            cells.extend([" "] * (self.x + width - len(cells)))
+            cells[self.x:self.x+width] = [ch] + [""] * (width-1)
+            self.x += width
+        self.pending = data[i:]
 
 
 class Terminal(Sandbox):
@@ -35,6 +107,7 @@ class Terminal(Sandbox):
                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.cleanup_process)
         self.data = b""
+        self.frames = Frames()
         # Wait for the first complete frame. The enter sequence precedes
         # service startup and the editor may not yet be polling the tty.
         self.expect(b"\x1b[?2026l")
@@ -48,11 +121,16 @@ class Terminal(Sandbox):
     def read(self, timeout=5):
         if not select.select([self.master], [], [], max(timeout, 0))[0]:
             self.fail(f"timeout with rc={self.app.poll()}, last screen output {self.data[-400:]!r}")
-        self.data += os.read(self.master, 65536)
+        chunk = os.read(self.master, 65536)
+        if not self.data:
+            self.frames.rendered.clear()
+        self.frames.feed(chunk)
+        self.data += chunk
 
     def expect(self, token, timeout=5):
         end = time.monotonic() + timeout
-        while token not in self.data and token not in CSI.sub(b"", self.data):
+        while token not in self.data and token not in CSI.sub(b"", self.data) and not (
+                self.data and any(token in line for line in self.frames.rendered)):
             self.read(end - time.monotonic())
         self.data = b""
 
@@ -70,6 +148,77 @@ class Terminal(Sandbox):
         self.expect(LEAVE)
         self.assertEqual(self.app.wait(timeout=5), rc)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_mouse_drag_register_and_middle_button(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\ngutters = []\nmouse-yank-register = "a"\nclipboard-provider = "none"\n')
+        path = self.file("sample.txt", b"abc def\n")
+        self.start(path.name)
+        # Click and drag over the three initial letters. Only release yanks.
+        self.send(b"\x1b[<0;1;1M\x1b[<32;3;1M\x1b[<0;3;1m")
+        self.send(b"\x1b[<1;5;1M\x1b[<1;5;1m:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"abc abcdef\n")
+
+    def test_mouse_multiple_cursors(self):
+        self.file("config/helix/config.toml", b'[editor]\ngutters = []\n')
+        path = self.file("sample.txt", b"abc\ndef\n")
+        self.start(path.name)
+        self.send(b"\x1b[<0;2;1M\x1b[<0;2;1m\x1b[<8;2;2M\x1b[<8;2;2m")
+        self.send(b"rX:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"aXc\ndXf\n")
+
+    def test_mouse_breakpoint(self):
+        path = self.file("sample.txt", b"line 1\nline 2\n")
+        self.start(path.name)
+        self.send(b"\x1b[<0;1;2M\x1b[<0;1;2m\x1b[<2;1;2M\x1b[<2;1;2m")
+        self.expect(b"condition:")
+        self.send(b"x > 1\r")
+        self.expect(b"\x1b[?2026l")
+        self.send(b"\x1b[<10;1;2M\x1b[<10;1;2m")
+        self.expect(b"log-message:")
+        self.send(b"hello\r:qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"line 1\nline 2\n")
+
+    def test_command_help(self):
+        self.start()
+        self.send(b":write ")
+        self.expect(b"--no-format")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+
+    def test_workspace_trust(self):
+        path = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
+        self.start()
+        self.send(b"\r:get line-number\r")
+        self.expect(b'"relative"')
+        self.send(b":q\r")
+        self.finish()
+        self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"relative"')
+        path.write_bytes(path.read_bytes() + b"# changed\n")
+        self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"absolute"')
+
+    def test_workspace_exclude(self):
+        self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
+        self.start()
+        self.send(b"\x0e\r:get line-number\r")
+        self.expect(b'"absolute"')
+        self.send(b":q\r")
+        self.finish()
+        entries = list((self.root / "data/helix/workspace_trust").iterdir())
+        self.assertEqual(len(entries), 1)
+        self.assertIn(b"excluded = true", entries[0].read_bytes())
+
+    def test_dismiss_workspace(self):
+        self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
+        path = self.file("session.txt")
+        self.start(path.name)
+        self.send(b"iForwarded\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"Forwarded\n")
+        self.assertFalse((self.root / "data/helix/workspace_trust").exists())
 
     def test_paste_resize_and_write(self):
         path = self.file("session.txt")

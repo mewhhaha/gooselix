@@ -2,32 +2,72 @@
 namespace svc;
 
 import vcs.lib;
+import vcs.jobs;
 import lsp.state;
 import view.encoding;
 
 var git_diff = vcs::DiffWorker {};
 var git_head: u8[>..] = [];
+var git_async = true;
+var base_job = vcs::GitJob {};
+var status_job = vcs::GitJob {};
+var status_version: i64 = -1;
+
+fn set_git_async(enabled: bool) { git_async = enabled; }
+
+fn git_pending() -> bool {
+    base_job.handle > 0 || status_job.handle > 0
+}
 
 fn head() -> const u8[:] { git_head[..] }
+
+fn stop_git() {
+    vcs::cancel_job(base_job);
+    vcs::cancel_job(status_job);
+    vcs::reap_jobs(true);
+    vcs::reset(git_diff);
+    git_head.clear();
+}
 
 fn refresh_git() {
     git_head.clear();
     vcs::reset(git_diff);
-    var baseline: u8[>..] = [];
-    if vcs::prepare_vcs(buffer.path, baseline, git_head, trusted) {
-        var utf8: u8[>..] = [];
-        var name: u8[>..] = [];
-        var bom = false;
-        if encoding::decode(baseline, "", utf8, name, bom) {
-            vcs::update_diff_base(git_diff, utf8, rpc::now());
-        }
-    }
+    vcs::start_base(base_job, buffer.path, trusted);
     event::request_redraw(redraw);
 }
 
+fn load_base(bytes: const u8[:]) {
+    var utf8: u8[>..] = [];
+    var name: u8[>..] = [];
+    var bom = false;
+    if encoding::decode(bytes, "", utf8, name, bom) {
+        vcs::update_diff_base(git_diff, utf8, rpc::now());
+    }
+}
+
 fn poll_git(flush: bool) {
+    vcs::reap_jobs();
+    if vcs::pump_job(base_job, flush) {
+        git_head.clear();
+        git_head.append(base_job.branch);
+        if base_job.success {
+            if base_job.crlf {
+                var converted: u8[>..] = [];
+                vcs::convert_lines(base_job.data, true, converted);
+                load_base(converted);
+            } else { load_base(base_job.data); }
+        }
+        vcs::cancel_job(base_job);
+        event::request_redraw(redraw);
+    }
     if vcs::poll(git_diff, buffer.text, rpc::now(), flush) {
         event::request_redraw(redraw);
+    }
+    if status_job.step == vcs::Step.Idle { return; }
+    if status_version != buffer.version { vcs::cancel_job(status_job); }
+    else if vcs::pump_job(status_job, !git_async) && !busy() {
+        show_changed_files();
+        vcs::cancel_job(status_job);
     }
 }
 
@@ -86,12 +126,20 @@ fn reset_change(start: i64, end: i64) {
 }
 
 fn changed_file_picker() {
-    var root: u8[>..] = [];
-    if !vcs::get_root(buffer.cwd, root) { status("No Git repository found"); return; }
+    status_version = buffer.version;
+    vcs::start_status(status_job, buffer.cwd);
+}
+
+fn show_changed_files() {
+    if !status_job.success {
+        if status_job.cwd.len == 0 { status("No Git repository found"); }
+        else { status("Unable to read Git status", event::Severity.Error); }
+        return;
+    }
     begin_menu("Changed files");
-    let ok = vcs::for_each_changed_file(root) { change =>
+    let ok = vcs::parse_status(status_job.output) { change =>
         var name: u8[>..] = [];
-        path::join(root, change.path, name);
+        path::join(status_job.cwd, change.path, name);
         var label: u8[>..] = [];
         let staged = vcs::label(change.staged);
         let unstaged = vcs::label(change.unstaged);

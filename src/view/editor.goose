@@ -74,7 +74,11 @@ root struct Editor {
     local_trust: bool = false,
     server_trust: bool = true,
     ask_trust: bool = false,
+    trust_selection: i64 = 0,
+    trust_prompted: u8[>..] = [],
+    service_dialog: bool = false,
     trust_stale: bool = false,
+    restricted: bool = false,
     config_changed: bool = false,
     root_changed: bool = false,
     synced_doc: i64 = -1,
@@ -90,7 +94,12 @@ root struct Editor {
     count: i64 = 0,
     register: i64 = -1,
     pending: u8[>..] = [],
+    pending_keys: u8[>..] = [],
     pending_ch: i64 = -1,
+    surround_positions: i64[>..] = [],
+    surround_saved: hx::Range[>..] = [],
+    surround_primary: i64 = 0,
+    surround_revision: i64 = -1,
     prefix: u8[>..] = [],
     sticky: u8[>..] = [],
     last_motion: u8[>..] = [],
@@ -111,10 +120,13 @@ root struct Editor {
     prompt_primary: i64 = 0,
     prompt_history: i64 = -1,
     prompt_register: bool = false,
-    prompt_saved: u8[>..] = [],
+    prompt_original: u8[>..] = [],
+    prompt_offsets: i64[>..] = [],
+    prompt_dirty: bool = true,
+    prompt_goto: bool = false,
+    prompt_theme: u8[>..] = [],
     prompt_options: u8[>..] = [],
     prompt_complete: i64 = -1,
-    prompt_base: i64 = 0,
     search_reverse: bool = false,
     picker: u8[>..] = [],
     picker_root: u8[>..] = [],
@@ -158,6 +170,8 @@ root struct Editor {
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
     drag_anchor: i64 = -1,
+    mouse_down: hx::Range = hx::Range { anchor:0, head:0, .. },
+    completion_height: i64 = 10,
     labels: hx::Range[>..] = [],
     alphabet: i64[>..] = [],
     label_first: i64 = -1,
@@ -165,10 +179,20 @@ root struct Editor {
     syntax_stack: hx::State[>..] = [],
 }
 
+// Shared parser and search caches may outlive an Editor instance. Even
+// newly opened documents must have distinct identities within the process.
+var revision_counter = 0;
+fn advance_revision(e: Editor&) {
+    revision_counter += 1;
+    e.revision = revision_counter;
+}
+
 fn init(e: Editor&) {
     let _ = unix::cwd(e.cwd);
     path::workspace(e.cwd,e.root);
-    tui::resize(e.tree,tui::screen(120,40));
+    // Match the fork's TestBackend for commands run without a terminal.
+    // The first real frame replaces this rectangle with the tty dimensions.
+    tui::resize(e.tree,tui::screen(120,150));
 }
 
 fn clear_status(e: Editor&) { e.status.clear(); e.error = false; }
@@ -212,10 +236,12 @@ fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     return false;
 }
 
-fn refresh_pairs(e: Editor&) {
+fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     e.pairs.clear();
     if !e.config.auto_pairs { return; }
-    let id = e.docs[e.doc].language;
+    let doc = e.docs[e.doc];
+    let id = if ch == -2 || e.ranges.len == 0 { doc.language }
+             else { hx::pair_language(e.text,e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs) };
     if id >= 0 && syntax::language(id).pairs != "default" {
         load_pairs(syntax::language(id).pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }
@@ -260,7 +286,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
     let doc .= e.docs.push(Document {});
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
-    e.revision += 1;
+    advance_revision(e);
     doc.revision = e.revision;
     detect(doc,text);
     if text.len == 0 { doc.crlf = e.config.default_crlf; }
@@ -357,7 +383,7 @@ fn release(e: Editor&) {
 }
 
 fn changed(e: Editor&) {
-    e.revision += 1;
+    advance_revision(e);
     e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     e.docs[e.doc].last_edit = e.serial;

@@ -103,9 +103,18 @@ fn configure(e: Editor&, prompt: bool) -> bool {
     if !load_settings(c,c.config_file,err) { e.local_trust = false; return invalid_config(e,err); }
     let state = trust::status(e.root);
     let local,servers = trust::allowed(c,e.root,state);
-    e.ask_trust = prompt && c.trust_prompt && !local && state != trust::Status.Excluded &&
-                  (!servers || trust::local_config(e.root));
     e.trust_stale = state == trust::Status.Stale;
+    e.restricted = !local && state != trust::Status.Excluded &&
+                   (!servers || e.trust_stale || trust::local_config(e.root));
+    e.ask_trust = prompt && c.trust_prompt && e.restricted && !e.trust_stale;
+    if e.ask_trust {
+        for root in split(e.trust_prompted,0) { if e.root == root { e.ask_trust = false; break; } }
+        if e.ask_trust {
+            e.trust_selection = 0;
+            e.trust_prompted.append(e.root);
+            e.trust_prompted.push(0);
+        }
+    }
     e.local_trust = local;
     e.server_trust = servers;
     if local {
@@ -124,6 +133,9 @@ fn configure(e: Editor&, prompt: bool) -> bool {
     if e.error {
         e.config.theme.clear();
         e.config.theme.append("default");
+    }
+    if !e.error && e.trust_stale && !local {
+        message(e,"Workspace \x60.helix/\x60 config changed since \x60:workspace-trust\x60. Local config not loaded. Run \x60:workspace-trust\x60 to re-allow.");
     }
     return !e.error;
 }

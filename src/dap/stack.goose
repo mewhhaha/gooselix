@@ -2,6 +2,7 @@
 namespace dap;
 
 import dap.breakpoints;
+import dap.parameters;
 import lsp.symbols;
 
 namespace msg = dap_types;
@@ -180,19 +181,7 @@ fn receive_variables(body: json::Node?, scope: i64) {
 }
 
 fn accept(item: svc::Item, payload: const u8[:]) {
-    if item.kind == svc::ItemKind.Template {
-        svc::result.prompt.append("debug-start ");
-        let quote = find(payload, " ") >= 0;
-        if quote { svc::result.prompt.push('\''); }
-        for byte in payload {
-            if quote && byte == '\'' { svc::result.prompt.push('\''); }
-            svc::result.prompt.push(byte);
-        }
-        if quote { svc::result.prompt.push('\''); }
-        svc::result.prompt.push(' ');
-        event::request_redraw(svc::redraw);
-        return;
-    }
+    if item.kind == svc::ItemKind.Template { choose_template(payload); return; }
     if item.provider != session().generation { svc::status("The debug context has changed"); return; }
     if item.kind == svc::ItemKind.Thread { stack_trace(item.index); }
     else if item.kind == svc::ItemKind.Frame { select_frame(item.index); }

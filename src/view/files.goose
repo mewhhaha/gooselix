@@ -25,6 +25,7 @@ import view.sync;
 import lsp.save;
 import lsp.result;
 import lsp.edits;
+import lsp.file_requests;
 
 fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     for doc,i in e.docs { if doc.active && doc.path == name { return i; } }
@@ -113,7 +114,16 @@ fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
 }
 
 fn set_encoding(e: Editor&, label: const u8[:]) {
-    if label.len == 0 { message(e,e.docs[e.doc].encoding); return; }
+    if label.len == 0 {
+        let enc = e.docs[e.doc].encoding;
+        if encoding::utf8(enc) { message(e,"UTF-8"); }
+        else if starts_with(enc,"utf-") {
+            var name: u8[>..] = [];
+            for c in enc { name.push(if c >= 'a' && c <= 'z' { c-32 } else { c }); }
+            message(e,name);
+        } else { message(e,enc); }
+        return;
+    }
     var test: u8[>..] = [];
     if !encoding::convert("","utf-8",label,test) { fail(e,"unknown encoding"); return; }
     let doc .= e.docs[e.doc];
@@ -215,6 +225,7 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
 // Validate the server's base text before changing any buffer. Keep all
 // edits undoable and unsaved just as if the user had typed them.
 fn service_edits(e: Editor&) -> bool {
+    svc::will_resources();
     var ids: i64[>..] = [];
     let original = e.doc;
     let mode = e.mode;
@@ -415,5 +426,18 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
             return false;
         }
     }
-    return rename_path(e,doc.path,target,true);
+    var old: u8[>..] = [];
+    old.append(doc.path);
+    if e.service_active {
+        sync_services(e);
+        svc::will_move(old,target);
+        if svc::has_workspace_edits() {
+            let ok = service_edits(e);
+            svc::edits_applied(ok);
+            svc::clear_result();
+            if !ok { return false; }
+            sync_services(e);
+        }
+    }
+    return rename_path(e,old,target,true);
 }

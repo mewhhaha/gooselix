@@ -96,21 +96,50 @@ def commands(root):
     table("src/term/keymap/default.goose", path, "keys", "BINDINGS", "Binding",
           dict(mode=s, prefix=s, key=s, command=s, title=s, sticky="bool"), bindings)
     path = "helix-term/src/commands/typed.rs"
-    code = (root / path).read_text().split("pub const TYPABLE_COMMAND_LIST:", 1)[1].split("\n];", 1)[0]
+    source = (root / path).read_text()
+    code = source.split("pub const TYPABLE_COMMAND_LIST:", 1)[1].split("\n];", 1)[0]
+    definitions = dict(re.findall(
+        r"const (\w+): (?:Signature|Flag) = (?:Signature|Flag) \{(.*?)\n\};", source, re.S))
+    flags = []
     typed = []
     for cmd in code.split("\n    TypableCommand {")[1:]:
         def get(field):
             return re.search(rf"^        {field}: (.*),\s*(?://.*)?$", cmd, re.M)[1]
+
         aliases = ast.literal_eval(get("aliases")[1:])
-        signature = re.search(r"positionals: \((\d+), (?:Some\((\d+)\)|None)\)", cmd)
-        lo, hi = (int(signature[1]), int(signature[2] or -1)) if signature else (0, 0)
-        raw = 1 if "raw_after: Some(1)" in cmd else -1
-        if "signature: SHELL_SIGNATURE" in cmd:
-            lo,hi,raw = 1,2,1
+        signature = cmd.split("\n        signature: ", 1)[1].strip()
+        if not signature.startswith("Signature"):
+            signature = definitions[signature.split(",")[0]]
+        positionals = re.search(r"positionals:\s*\((\d+),\s*(?:Some\((\d+)\)|None)\)", signature)
+        assert positionals or "Signature::DEFAULT" in signature, signature
+        lo, hi = (int(positionals[1]), int(positionals[2] or -1)) if positionals else (0, 0)
+        raw_field = re.search(r"raw_after:\s*Some\((\d+)\)", signature)
+        raw = int(raw_field[1]) if raw_field else -1
+        mask = 0
+        for match in re.finditer(r"\b([A-Z_]+_FLAG)\b|Flag \{(.*?)\}", signature, re.S):
+            flag = definitions[match[1]] if match[1] else match[2]
+            name = ast.literal_eval(re.search(rf"name:\s*({STRING})", flag)[1])
+            doc = ast.literal_eval(re.search(rf"doc:\s*({STRING})", flag)[1])
+            alias = re.search(r"alias:\s*Some\('(.)'\)", flag)
+            assert "completions: Some" not in flag, flag
+            item = (name, alias[1] if alias else "", doc)
+            if item not in flags:
+                flags.append(item)
+            mask |= 1 << flags.index(item)
+        assert "flags:" not in signature or mask, signature
+        completion = cmd.split("\n        completer:", 1)[1].split("\n        signature:", 1)[0]
+        if "SHELL_COMPLETER" in completion:
+            completion = source.split("pub const SHELL_COMPLETER:", 1)[1].split(";", 1)[0]
+        names = re.findall(r"completers::(\w+)", completion)
+        assert names or "CommandCompleter::none()" in completion, completion
         typed.append((ast.literal_eval(get("name")), " ".join(aliases),
-                      ast.literal_eval(get("doc")), get("fun"), lo, hi, raw))
+                      ast.literal_eval(get("doc")), get("fun"), lo, hi, raw, mask,
+                      " ".join(names), "CommandCompleter::all(" in completion))
+    table("src/term/commands/flags.goose", path, "keys", "FLAGS", "Flag",
+          dict(name=s, alias=s, doc=s), flags)
     table("src/term/commands/registry.goose", path, "keys", "TYPABLE", "Typable",
-          dict(name=s, aliases=s, doc=s, handler=s, minimum="i64", maximum="i64", raw_after="i64"), typed)
+          dict(name=s, aliases=s, doc=s, handler=s, minimum="i64", maximum="i64", raw_after="i64",
+               flags="i64", completer=s, variadic="bool"), typed)
 
 
 def language_table(root):

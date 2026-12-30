@@ -38,6 +38,15 @@ var connections = [
     Connection { server5, transport5, files5 },
 ];
 
+var root_directories: u8[>..] = [];
+
+fn workspace_roots(paths: const u8[:]) {
+    if paths == root_directories { return; }
+    root_directories.clear();
+    root_directories.append(paths);
+    trust_changed = true;
+}
+
 var next_server = 1;
 var lsp_enabled = true;
 var inlay_hints = false;
@@ -237,6 +246,7 @@ fn matches_plan(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:])
 
 fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool, rank: i64 = 0) {
     if plan.program.len == 0 || blocked(documents[index], plan.name) { return; }
+    if plan.require_root && !lsp::matches_roots(dir, plan.required_roots) { return; }
     var slot = -1;
     var free = -1;
     var oldest = -1;
@@ -285,7 +295,7 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
     var dir: u8[>..] = [];
-    lsp::workspace(user, lang, stored(doc.file), stored(doc.cwd), dir);
+    lsp::workspace(user, lang, stored(doc.file), stored(doc.cwd), dir, root_directories);
     // Session-local overrides outrank user config and the default registry.
     for j in overrides.len {
         let o = overrides[overrides.len - j - 1];
@@ -358,10 +368,6 @@ fn cancel_stale(c: Connection) {
     while i < c.wire.pending.len {
         let pending = c.wire.pending[i];
         if pending.version >= 0 && pending.version != buffer.version {
-            if pending.id == c.client.resolving {
-                c.client.resolving = 0;
-                c.client.fallback_item.clear();
-            }
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }

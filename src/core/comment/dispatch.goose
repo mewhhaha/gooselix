@@ -3,7 +3,9 @@
 namespace hx;
 
 import std;
+import core.syntax.layer_range;
 import core.comment;
+import core.graphemes;
 import core.indent.query;
 import core.line_ending;
 import core.selection;
@@ -48,4 +50,51 @@ fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd:
     let found = get_comment_token(text,line_start(text,pos),lang.comment_tokens);
     let line = if found.len > 0 { found } else { lang.comment };
     comment_command(text,ranges,cmd,line,lang.block_start,lang.block_end,lang.block_tokens,t);
+}
+
+// Unlike comment toggling, J resolves the layer at the first byte of
+// each selection's opening line and uses just that language's tokens.
+fn join_language(tree: IndentTree&, text: const u8[:], start: i64, fallback: i64) -> i64 {
+    if !prepare_indent_layers(tree,text,start) { return fallback; }
+    let selected = layer_for_range(tree.layers,tree.spans,start,start);
+    return syntax::language_id(tree.layers[selected].language);
+}
+
+fn join_skip(text: const u8[:], start: i64, end: i64) -> i64 {
+    var p = start;
+    while p < end && (text[p] == ' ' || text[p] == '\t') { p += 1; }
+    return if p == text.len { start } else { p };
+}
+
+fn join_selections(text: const u8[:], ranges: const Range[:], language: i64, select_space: bool,
+                   t: Transaction&, revision: i64 = -1) {
+    var tree = IndentTree { revision: revision, .. };
+    var previous = -1;
+    for r in ranges {
+        var start = line_start(text,lo(r));
+        let last = line_start(text,max(lo(r),prev_grapheme(text,hi(r))));
+        let stop = if start == last { next_line(text,start) } else { last };
+        let id = join_language(tree,text,start,language);
+        let tokens = if id < 0 { "" } else { syntax::language(id).comment_tokens };
+        var end = line_end(text,start);
+        var current = comment_leader(text,join_skip(text,start,end),end,tokens);
+        while start < stop {
+            let from = end;
+            start = next_line(text,end);
+            if from == start { break; }
+            end = line_end(text,start);
+            var to = join_skip(text,start,end);
+            let token = comment_leader(text,to,end,tokens);
+            if token.len > 0 {
+                if token == current { to = join_skip(text,to+token.len,end); }
+                else { current = token; }
+            }
+            // Multiple point selections on the same line request one join.
+            if from <= previous { continue; }
+            previous = from;
+            if select_space && to < end { t.selection.push(point(from+t.offset)); }
+            change(t,from,to,if to < end { " " } else { "" });
+        }
+    }
+    if t.selection.len > 0 { t.primary = 0; }
 }

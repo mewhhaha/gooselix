@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Exercise the language-aware commands through the actual editor key handler.
+
+Run make test-grammars-extended to install the pinned grammars first.
+The default run checks digests of Helix's output without invoking Cargo.
+An optional source checkout or built integration adapter enables case-by-case
+comparison with the Rust editor.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unicodedata import combining
+
+from core_syntax import EXAMPLES
+
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = ("text", "selections", "index", "mode", "status")
+EXPECTED = {
+    "word": "322c9489701771602539665673d7bc7353857d4cd9ee3b6a621e11d9139cdd26",
+    "syntax": "2597fcd13fd726f6c9d3f990b0b7fe4656cb2d470c40462697cf6d7cb8e22615",
+    "edit": "b6a6d3371b41daf179e8db5866ac866f61e5e40ed4d813d304f03e71c83c20a3",
+}
+
+LANGUAGES = [(lang, text) for lang, texts in EXAMPLES.items() for text in texts]
+EDIT = LANGUAGES + [
+    (
+        "rust",
+        "fn foo(x: i32) {\n    if true {\n\n        // hi\n        // hello\n    }\n}\n",
+    ),
+    ("rust", "// foo\n// bar\n//// thing\n/// comment\n//! inner\nprintln!();\n"),
+    ("rust", 'fn main() {\r\n    let x = 5;\r\n    println!("{}", x);\r\n}\r\n'),
+    (
+        "html",
+        "<script>\n   function hello() {\n    // hello\n    // world\n   }\n</script>\n",
+    ),
+    (
+        "python",
+        "class Name:\n    # doc\n    # abc\n    def __init__(self):\n        pass\n",
+    ),
+]
+WORDS = [
+    ("", text)
+    for text in (
+        "a b abc de fgh\n",
+        "foo\nbar\nbaz\n",
+        "b c a 中 字 xy αβ aab cc ddee\n",
+        "wórd éffect abc d \n",
+        "foo == bar__45 \n.... \n   -->xx.yy \n",
+        "first second 3rd 44 fourth \r\n",
+        "👨‍👩‍👧‍👦 coöperation \n中。文。文字\n",
+        "δ=βχ word\n",
+        "ab\ndef\n xy",
+        "a one three x.\n",
+        "a",
+        "two three",
+        "x\ny\n",
+    )
+]
+WORD_KEYS = ["gw" + k for k in ("aa", "ab", "ac", "ad", "ae", "af")]
+WORD_KEYS += ["vgw" + k for k in ("aa", "ab", "ac", "ad")]
+SYNTAX_KEYS = [
+    "mm",
+    "mim",
+    "mam",
+    "mi(",
+    "ma(",
+    'mi"',
+    'ma"',
+    "mdm",
+    "mrm[",
+    'mrm"',
+    "mif",
+    "maf",
+    "mia",
+    "maa",
+    "mic",
+    "mac",
+    "mic",
+    "mao",
+    "mit",
+    "mat",
+    "mii",
+    "mai",
+    "mik",
+    "mak",
+    "]f",
+    "[f",
+    "]a",
+    "[a",
+    "]c",
+    "[c",
+    "]t",
+    "[t",
+    "]T",
+    "[T",
+    "2]f",
+    "v]f",
+    "v[f",
+    "<A-o>",
+    "<A-i>",
+    "<A-n>",
+    "<A-p>",
+    "<A-a>",
+    "<A-o><A-o>",
+    "<A-o><A-i>",
+    "<A-o><A-p>",
+    "<A-o><A-n>",
+    "<A-o><A-a>",
+    "<A-p><A-n>",
+    "<A-n><A-p>",
+    "<A-p><A-o>",
+    "<A-n><A-o>",
+    "<A-o><A-n><A-o>",
+    "<A-o><A-a><A-p>",
+    "<A-o><A-i><A-n>",
+    "vmm",
+    "vmaf",
+    "vma(",
+    "vmim",
+    "vmia",
+    "2mm",
+    "2mim",
+    "2mif",
+    "2maf",
+]
+EDIT_KEYS = [
+    "i<ret><esc>",
+    "a<ret><esc>",
+    "i(<ret><esc>",
+    "i{<ret><esc>",
+    "o<esc>",
+    "OX<esc>",
+    "2oX<esc>",
+    "2OX<esc>",
+    "J",
+    "2J",
+    "<A-J>",
+    "<C-c>",
+    "<C-c><C-c>",
+    "<C-c>J",
+    "I<esc>",
+    "A<esc>",
+    "i<backspace><esc>",
+    "<gt>",
+    "<lt>",
+    "i<C-t><esc>",
+    "i<C-d><esc>",
+    'i"<esc>',
+    "i'<esc>",
+    "i{<esc>",
+    "i}<esc>",
+    "i)<esc>",
+    "i}<ret><esc>",
+    "i<ret><backspace><esc>",
+    "O<ret><esc>",
+    "o<ret><esc>",
+    "I<ret><esc>",
+    "A<ret><esc>",
+    "i<ret>x<esc>",
+    "i<ret><ret><esc>",
+]
+
+
+def positions(text):
+    # Avoid splitting the combining marks, emoji families and CRLFs in these
+    # specific fixtures. End-of-file points are legitimate Helix selections.
+    return [
+        len(text[:i].encode())
+        for i, c in enumerate(text)
+        if c not in ("\u200d", "\ufe0f")
+        and not combining(c)
+        and (i == 0 or text[i - 1] != "\u200d")
+        and not (i > 0 and text[i - 1] == "\r" and c == "\n")
+    ] + [len(text.encode())]
+
+
+def scenarios(count, documents, keys):
+    rng = random.Random(64)
+    cases = []
+    for i in range(count):
+        language, text = rng.choice(documents)
+        offsets = positions(text)
+        one = rng.randrange(len(offsets) - 1)
+        if i % 19 == 0:
+            pairs = [[offsets[0], offsets[-1]]]
+        elif i % 11 == 0:
+            pairs = [[offsets[-1], offsets[-1]]]
+        elif i % 7 == 0:
+            size = len(offsets) - 1
+            targets = sorted(rng.sample(range(size), min(3, size)))
+            pairs = [[offsets[j], offsets[j + 1]] for j in targets]
+        elif i % 5 == 0:
+            pairs = [[offsets[one], rng.choice(offsets)]]
+        elif i % 4 == 0:
+            pairs = [[offsets[one + 1], offsets[one]]]
+        else:
+            pairs = [[offsets[one], offsets[one + 1]]]
+        prefix = f":lang<space>{language}<ret>" if language else ""
+        cases.append(
+            {
+                "input": text,
+                "ranges": pairs,
+                "primary": rng.randrange(len(pairs)),
+                "keys": prefix + rng.choice(keys),
+                "commands": True,
+            }
+        )
+    # Reuse parser processes and compiled queries across adjacent documents.
+    return sorted(cases, key=lambda case: case["keys"].split("<ret>", 1)[0])
+
+
+def project(state):
+    return [state[name] for name in FIELDS]
+
+
+def check(name, cases, adapter, oracle, work):
+    actual = subprocess.check_output(
+        [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
+        cwd=work,
+        input=adapter.wire(cases),
+    )
+    states = [project(json.loads(line)) for line in actual.splitlines()]
+    assert len(states) == len(cases)
+    if oracle:
+        groups = [cases[i : i + 100] for i in range(0, len(cases), 100)]
+        with ThreadPoolExecutor(2) as pool:
+            batches = pool.map(lambda g: adapter.reference(oracle, g, work), groups)
+            reference = [state for batch in batches for state in batch]
+        for case, got, expected in zip(cases, states, reference, strict=True):
+            assert "panic" not in expected, (case, expected)
+            assert got == project(expected), (case, got, expected)
+    data = json.dumps(states, separators=(",", ":"), ensure_ascii=False).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    assert digest == EXPECTED[name], (
+        f"{name} produced {digest}. Install extended grammars or use --reference."
+    )
+    print(f"{len(cases)} {name} command cases passed", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--reference", type=Path, help="Checkout of mewhhaha/helix")
+    source.add_argument(
+        "--oracle", type=Path, help="Prebuilt scripts/differential.py adapter"
+    )
+    options = parser.parse_args()
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import differential
+
+    subprocess.run(["make", "build/test_cases"], cwd=ROOT, check=True)
+    runtime = os.environ.setdefault(
+        "GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime")
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        oracle = None
+        if options.reference or options.oracle:
+            native = work / "runtime"
+            native.mkdir()
+            (native / "grammars").symlink_to(Path(runtime).resolve() / "grammars")
+            (native / "queries").symlink_to(ROOT / "runtime/queries")
+            os.environ["HELIX_RUNTIME"] = str(native)
+            oracle = (
+                options.oracle.resolve()
+                if options.oracle
+                else differential.build(options.reference.resolve(), work)
+            )
+        for name, count, documents, keys in [
+            ("word", 1200, WORDS, WORD_KEYS),
+            ("syntax", 3400, LANGUAGES, SYNTAX_KEYS),
+            ("edit", 3800, EDIT, EDIT_KEYS),
+        ]:
+            check(name, scenarios(count, documents, keys), differential, oracle, work)
+
+
+if __name__ == "__main__":
+    main()

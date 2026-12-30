@@ -1,0 +1,80 @@
+// helix-view/src/editor.rs move_path_with_overwrite, create_path and
+// delete_path. Ask interested language servers for accompanying text edits
+// before touching disk. Each server can fail without blocking the operation.
+namespace svc;
+
+import lsp.blocking;
+
+namespace req = lsp_request;
+
+fn merge_before_operation(c: Connection, changes: json::Node?) {
+    if !rpc::object(changes) { return; }
+    var edits: Edit[>..] = [];
+    var files: FileEdit[>..] = [];
+    edits.append(result.edits);
+    files.append(result.files);
+    let at = result.data.len;
+    if merge_workspace_edit(c, changes, true) { return; }
+    // Preserve the main workspace edit when the server returned an invalid
+    // change or a resource operation that would recursively invoke itself.
+    result.edits.clear();
+    result.edits.append(edits);
+    result.files.clear();
+    result.files.append(files);
+    result.data.resize(at, 0);
+}
+
+fn request_operation(c: Connection, method: const u8[:], params: const u8[:], deadline: i64) {
+    var name: u8[>..] = [];
+    var data: u8[>..] = [];
+    name.append(method);
+    data.append(params);
+    send_changes(c);
+    let seq = rpc::request(c.wire, name, data);
+    var response: u8[>..] = [];
+    if !wait_response(c, seq, deadline, response) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let value, err = json::parse(response, nodes, decoded);
+    if err.len == 0 { merge_before_operation(c, value); }
+}
+
+fn before_operation(key: const u8[:], method: const u8[:], destination: const u8[:], source: const u8[:],
+                    directory: bool, deadline: i64) {
+    // The response can append new replacements to result.data.
+    var name: u8[>..] = [];
+    var option: u8[>..] = [];
+    name.append(method);
+    option.append(key);
+    var target: u8[>..] = [];
+    var origin: u8[>..] = [];
+    target.append(destination);
+    origin.append(source);
+    for c in connections {
+        if !c.client.initialized || c.wire.handle <= 0 || rpc::now() >= deadline { continue; }
+        var params: u8[>..] = [];
+        if lsp::operation_params(c.client.capabilities, option, target, origin, directory, params) {
+            request_operation(c, name, params, deadline);
+        }
+    }
+}
+
+fn will_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
+    if !lsp_enabled || busy() || origin == target { return; }
+    before_operation("willRename", req::WillRenameFiles, target, origin, directory, rpc::now() + 5000);
+}
+
+fn will_resources() {
+    if !lsp_enabled || (result.creates.len == 0 && result.renames.len == 0 && result.deletes.len == 0) { return; }
+    let deadline = rpc::now() + 5000;
+    for r in result.creates {
+        before_operation("willCreate", req::WillCreateFiles, result.data[r.path_a..r.path_b], "", false, deadline);
+    }
+    for r in result.renames {
+        before_operation("willRename", req::WillRenameFiles, result.data[r.new_a..r.new_b],
+                         result.data[r.old_a..r.old_b], false, deadline);
+    }
+    for r in result.deletes {
+        before_operation("willDelete", req::WillDeleteFiles, result.data[r.path_a..r.path_b], "", false, deadline);
+    }
+}

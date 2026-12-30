@@ -100,11 +100,15 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     return opts;
 }
 
-fn detect(doc: Document&, text: const u8[:]) {
-    set_language(doc,syntax::detect(doc.path,text));
+fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {
     let indent = hx::auto_detect_indent_style(text);
     if indent >= 0 { doc.indent = indent; }
-    doc.crlf = hx::auto_detect_line_ending(text) == "\r\n";
+    if contains(text,'\n') { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
+}
+
+fn detect(doc: Document&, text: const u8[:]) {
+    set_language(doc,syntax::detect(doc.path,text));
+    detect_indent_and_line_ending(doc,text);
 }
 
 fn eol(doc: const Document&) -> const u8[:] { if doc.crlf { "\r\n" } else { "\n" } }

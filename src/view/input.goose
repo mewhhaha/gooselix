@@ -144,15 +144,27 @@ fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, bits: i64) {
 
 fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
     if x < 1 || y < 1 { return; }
+    if code < 0 || code > 127 { return; }
     let button = code & 3;
     key.append("mouse-");
     if (code & 64) != 0 {
         key.append(match button {
             0 => "scroll-up", 1 => "scroll-down", 2 => "scroll-left", _ => "scroll-right",
         });
-    } else if released || (button == 3 && (code & 32) == 0) { key.append("release"); }
-    else if (code & 32) != 0 { key.append(if button == 3 { "move" } else { "drag" }); }
-    else { key.append(match button { 0 => "left", 1 => "middle", _ => "right", }); }
+    } else if (code & 32) != 0 && !released {
+        key.append(match button {
+            0 => "drag", 1 => "drag-middle", 2 => "drag-right", _ => "move",
+        });
+    } else {
+        // SGR identifies which button was released. The legacy protocol
+        // sends a generic button 3 release and cannot distinguish them.
+        if (code & 28) == 8 { key.append("alt-"); }
+        if released || button == 3 {
+            key.append(match button { 1 => "release-middle", 2 => "release-right", _ => "release", });
+        } else {
+            key.append(match button { 0 => "left", 1 => "middle", _ => "right", });
+        }
+    }
     format(key, ":", x - 1, ":", y - 1);
 }
 

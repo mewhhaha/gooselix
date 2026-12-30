@@ -148,16 +148,11 @@ def main():
         work = Path(tmp)
         reference = None
         if args.reference_dir:
-            from core_reference import NEWLINES, compile_adapter
+            from core_reference import NEWLINES, native_adapter
 
-            reference = compile_adapter(
-                args.reference_dir.resolve(), work, "indent", NEWLINES, ["helix_core"]
+            reference = native_adapter(
+                args.reference_dir.resolve(), work, env, "indent", NEWLINES
             )
-            (work / "grammars").symlink_to(
-                Path(env["GOOSELIX_RUNTIME"]).resolve() / "grammars"
-            )
-            (work / "queries").symlink_to(ROOT / "runtime/queries")
-            env["HELIX_RUNTIME"] = str(work)
         check("multilingual", multilingual(), env, reference)
         if args.repo:
             check("rust", rust(corpus(args.repo.resolve(), work)), env, reference)

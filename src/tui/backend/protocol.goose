@@ -16,6 +16,7 @@ struct TerminalProtocol {
     mode: i64 = 0,
     mode_updates: bool = false,
     keyboard: i64 = 0,
+    popup_border: i64 = 0,
     flags_reported: bool = false,
     flags_pushed: bool = false,
     flags_pending: bool = false,
@@ -38,6 +39,7 @@ fn terminal_options(v: const Options&) {
     protocol.force_rgb = v.true_color;
     protocol.force_underlines = v.undercurl;
     protocol.keyboard = v.kitty_keyboard_protocol;
+    protocol.popup_border = v.popup_border;
     protocol.adaptive = v.adaptive;
 }
 
@@ -55,6 +57,8 @@ fn requested_theme(name: const u8[:]) -> const u8[:] {
     name
 }
 
+fn popup_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 2 }
+fn menu_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 3 }
 fn true_color() -> bool { !protocol.active || protocol.rgb || protocol.force_rgb }
 fn extended_underlines() -> bool { !protocol.active || protocol.underlines || protocol.force_underlines }
 

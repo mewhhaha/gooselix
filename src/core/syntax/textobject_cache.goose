@@ -2,6 +2,7 @@
 // up to four capture indexes and 8 MiB of extents. Ties use query order.
 namespace hx;
 import std;
+import core.syntax.layer_range;
 import core.line_ending;
 import core.selection;
 import core.syntax.layers;
@@ -113,22 +114,11 @@ fn prepare_object_cache(text: const u8[:], revision: i64) {
 }
 
 fn in_object_span(layer: ts::Layer, pos: i64) -> bool {
-    if pos < layer.start || pos >= layer.end { return false; }
-    if layer.first == layer.past { return true; }
-    for span in object_spans[layer.first..layer.past] {
-        if span.start <= pos && pos < span.end { return true; }
-    }
-    return false;
+    layer_contains(layer,object_spans,pos)
 }
 
 fn layer_for_object_range(start: i64, end: i64) -> i64 {
-    if object_layers.len == 0 { return -1; }
-    var pick = 0;
-    for layer,i in object_layers {
-        if layer.parent != pick { continue; }
-        if in_object_span(layer,start) && (start == end || in_object_span(layer,end)) { pick = i; }
-    }
-    return pick;
+    layer_for_range(object_layers,object_spans,start,end)
 }
 
 fn layer_at_object(pos: i64) -> i64 { layer_for_object_range(pos,pos) }
@@ -184,7 +174,7 @@ fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Ran
     let source = text[layer.start..layer.end];
     if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
                            if layer.parent < 0 { object_revision } else { -1 },
-                           ts::layer_ranges(layer,object_spans),layer.start,-1,layer.id) { return false; }
+                           ts::layer_ranges(layer,object_spans),layer.start,layer.id) { return false; }
     var names: const u8[:][>..] = [];
     var patterns: ts::Pattern[>..] = [];
     var raw: ts::RawCapture[>..] = [];

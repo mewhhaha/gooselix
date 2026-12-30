@@ -7,23 +7,11 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
-
+import lsp.path;
 import lsp.save;
-
-
 import lsp.word_index;
-
 import dap.terminal;
-
 import lsp.documents;
-
-
-
-
-
-
-
-
 import lsp.decorations;
 import lsp.symbols;
 import lsp.diagnostics;
@@ -47,7 +35,6 @@ import lsp.jsonrpc;
 import vcs.lib;
 import os;
 import vcs.diff.worker;
-
 import core.diff;
 import event.lib;
 import lsp.registry;
@@ -285,6 +272,38 @@ fn test_repository(dir: const u8[:]) {
     var head: u8[>..] = [];
     assert(vcs::prepare_vcs(file, base, head));
     assert(base == "feature\n" && head == "feature");
+    var job = vcs::GitJob {};
+    for trust in [false, true] {
+        vcs::start_base(job, file, trust);
+        assert(job.step == vcs::Step.Head && proc::alive(job.handle));
+        let end = rpc::now() + 3000;
+        while !vcs::pump_job(job) && rpc::now() < end { sleep_ms(1); }
+        assert(job.success && job.data == base && job.branch == head && !job.crlf);
+    }
+    vcs::start_base(job, file, false);
+    let handle = job.handle;
+    vcs::cancel_job(job);
+    assert(!proc::alive(handle) && job.step == vcs::Step.Idle);
+    vcs::reap_jobs(true);
+    assert(vcs::retiring.len == 0);
+    vcs::start_status(job, dir);
+    assert(vcs::pump_job(job, true) && job.success && job.cwd == dir);
+    var snapshot: u8[>..] = [];
+    assert(vcs::changed_files(dir, snapshot) && job.output == snapshot);
+    vcs::cancel_job(job);
+    var workspace: u8[>..] = [];
+    lsp::find_workspace(file, dir, "*.txt\x00.git", workspace, "sub");
+    var sub: u8[>..] = [];
+    format(sub, dir, "/sub");
+    assert(workspace == sub);
+    workspace.clear();
+    lsp::workspace("[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n",
+                   "test", file, dir, workspace, "sub");
+    assert(workspace == dir);
+    workspace.clear();
+    lsp::workspace("[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n",
+                   "test", file, dir, workspace);
+    assert(workspace == sub);
     base.clear();
     var revision = vcs::ReviewRevision {};
     assert(vcs::get_review_base(file, "main", revision, base));
@@ -300,6 +319,9 @@ fn test_repository(dir: const u8[:]) {
     assert(vcs::get_review_base(file, "main", revision, base) && base.len == 0);
     file.clear(); format(file, dir, "/untracked");
     assert(!vcs::get_diff_base(file, base));
+    vcs::start_base(job, file, false);
+    assert(vcs::pump_job(job, true) && !job.success && job.branch == head);
+    vcs::cancel_job(job);
     var count = 0;
     let ok = vcs::for_each_changed_file(dir) { c =>
         if c.path == "sub/-file *.txt" {
@@ -603,7 +625,7 @@ fn test_completions() {
     assert(completion::source_filename_len("file:///a%2fb.rs") == 4);
     svc::update_buffer("", "print print pr", "rust", "/", true);
     svc::complete(null, 14);
-    assert(svc::result.menu == "print" && svc::menu.items.len == 1);
+    assert(svc::result.menu == "print\tword" && svc::menu.items.len == 1);
     let word = svc::menu.items[0];
     svc::clear_result();
     svc::local_completion(word, "print");
@@ -617,7 +639,7 @@ fn test_completions() {
     let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"kind\":3,\"insertTextFormat\":2,\"insertText\":\"print(${1:arg})$0\"}]}", doc, decoded);
     assert(err.len == 0);
     svc::complete(root, 2);
-    assert(svc::result.menu == "print  function" && svc::result.completion);
+    assert(svc::result.menu == "print\tfunction" && svc::result.completion);
     svc::clear_result();
     svc::apply_completion(rpc::first(json::member(root, "items")), 2);
     assert(svc::result.edits.len == 2 && svc::result.data == "print(arg)print(arg)");
@@ -803,6 +825,12 @@ fn test_language_server(root: const u8[:]) {
     // This first command arrives while the server is initializing.
     issue("hover");
     assert(svc::result.popup == "💡 help");
+    var names: u8[>..] = [];
+    svc::prompt_names("lsp_workspace_command", names);
+    assert(names == "fixture.apply");
+    names.clear();
+    svc::prompt_names("active_language_servers", names);
+    assert(names == "rust");
     svc::clear_result();
     wait_service("diagnostics");
     assert(svc::diagnostic_at(6) == "Check pr");
@@ -882,13 +910,25 @@ fn test_language_server(root: const u8[:]) {
     svc::clear_result();
     svc::accept(1);
     issue("completion", "", 7);
-    assert(starts_with(svc::result.menu, "print  function"));
+    assert(starts_with(svc::result.menu, "print\tfunction"));
     svc::clear_result();
+    var docs: u8[>..] = [];
+    assert(!svc::completion_documentation(1, docs));
+    let pending = svc::menu.items[1].pending;
+    assert(pending > 0);
     svc::accept(1);
     wait_service("response");
     assert(svc::result.data == "println()");
     issue("completion", "", 7);
     svc::clear_result();
+    assert(!svc::completion_documentation(0, docs));
+    let preview_end = rpc::now() + 1000;
+    while !svc::menu.items[0].resolved && rpc::now() < preview_end {
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(svc::completion_documentation(0, docs) && docs == "Print a line");
+    assert(!svc::has_workspace_edits());
     svc::accept(0);
     wait_service("response");
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7);
@@ -946,7 +986,8 @@ fn test_adapter(root: const u8[:]) {
     assert(starts_with(svc::result.menu, "binary"));
     svc::clear_result();
     svc::accept(0);
-    assert(svc::result.prompt == "debug-start binary ");
+    assert(svc::result.prompt_kind == "dap_parameter" && svc::result.title == "binary: ");
+    assert(dap::parameter_completion() == "filename");
     svc::clear_result();
     assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
     assert(svc::command("dap_edit_condition", "x > 0", 8, 8, 9));
@@ -956,7 +997,7 @@ fn test_adapter(root: const u8[:]) {
     assert(svc::result.prompt_kind == "dap_edit_log" && svc::result.prompt == "x={x}");
     issue("prepare_condition", "", 8);
     assert(svc::result.prompt_kind == "dap_edit_condition" && svc::result.prompt == "x > 0");
-    issue("debug-start");
+    issue("dap_parameter", file);
     assert(dap::stopped() && dap::session().thread == 11 && dap::session().frames.len == 2);
     assert(svc::result.selections[0] == hx::range(8, 9) && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified && dap::points.entries[0].id == 99);
@@ -1155,6 +1196,9 @@ fn test_language_filters() {
     var client = lsp::Client {};
     client.only.append(paired.only);
     client.excluded.append(paired.excluded);
+    var required = lsp::ServerConfig {};
+    lsp::configure("[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']", "gopls", required);
+    assert(required.require_root && required.required_roots == "go.mod\x00go.*");
     assert(!lsp::has_feature(client, "hover") && !lsp::has_feature(client, "diagnostics"));
     assert(lsp::has_feature(client, "completion"));
 }
@@ -1166,6 +1210,12 @@ fn test_multiple_providers(directory: const u8[:]) {
     issue("hover");
     assert(svc::result.popup == "First\n\n---\n\nSecond");
     assert(svc::diagnostics.entries.len == 1 && svc::diagnostic_at(6) == "Second");
+    var names: u8[>..] = [];
+    svc::prompt_names("configured_language_servers", names);
+    assert(names == "first\nsecond");
+    names.clear();
+    svc::prompt_names("active_language_servers", names);
+    assert(names == "first\nsecond");
     issue("goto_definition");
     assert(svc::menu.items.len == 2);
     svc::clear_result();
@@ -1181,8 +1231,10 @@ fn test_multiple_providers(directory: const u8[:]) {
     issue("completion", "", 7);
     assert(svc::menu.items.len == 2);
     assert(svc::menu.items[0].provider != svc::menu.items[1].provider);
+    // helix-term request.rs assigns -(priority as i8) to completion providers.
+    assert(svc::result.menu == "prSecond\nprFirst");
     svc::clear_result();
-    svc::accept(1);
+    svc::accept(0);
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7 && svc::result.data == "prSecond");
     issue("symbol_picker");
     assert(svc::result.menu == "First  function  1\nSecond  function  1");
@@ -1421,7 +1473,7 @@ fn test_document_words() {
     assert(svc::word_threshold() == 4);
     assert(!svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
     svc::complete(null, 4, true);
-    assert(svc::result.menu == "sharedword" && word_index::count("sharedword") == 2);
+    assert(svc::result.menu == "sharedword\tword" && word_index::count("sharedword") == 2);
     svc::clear_result();
     svc::sync_hidden("/other.name", "sharedword\nchanged\n", "text", "/");
     assert(word_index::count("sharedword") == 1 && word_index::count("changed") == 1);
@@ -1430,7 +1482,7 @@ fn test_document_words() {
     assert(word_index::count("sharedword") == 0 && word_index::count("sharedsecond") == 1);
     svc::sync("/first.name", "shar", "markdown", "/");
     svc::complete(null, 4);
-    assert(svc::result.menu == "sharedsecond");
+    assert(svc::result.menu == "sharedsecond\tword");
     svc::clear_result();
     svc::closed("/other.name");
     svc::complete(null, 4, true);
@@ -1462,7 +1514,7 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     assert(dap::session().stage == dap::Stage.Connecting);
     // Launching a TCP subprocess must not block local editor commands.
     issue("completion", "", 9);
-    assert(svc::result.menu == "prefix" && dap::session().stage == dap::Stage.Connecting);
+    assert(svc::result.menu == "prefix\tword" && dap::session().stage == dap::Stage.Connecting);
     svc::clear_result();
     wait_service("response");
     assert(dap::stopped() && dap::session().selected == 0);
@@ -1651,6 +1703,203 @@ fn test_apply_results() {
     rpc::disconnect(c.wire);
 }
 
+fn test_language_previews() {
+    svc::clear_result();
+    svc::update_buffer("/test.rs", "pr", "rust", "/", true);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"detail\":\"fn print()\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"A **line**\"}}],\"signatures\":[{\"label\":\"x(💡)\",\"parameters\":[{\"label\":[2,4]}]},{\"label\":\"x(item, item)\",\"parameters\":[{\"label\":\"item\"},{\"label\":\"item\"}]}],\"activeSignature\":1,\"activeParameter\":1}", nodes, strings);
+    assert(err.len == 0);
+    svc::complete(root, 2);
+    var out: u8[>..] = [];
+    assert(!svc::completion_documentation(-1, out));
+    assert(svc::completion_documentation(0, out));
+    assert(out == "\x60\x60\x60rust\nfn print()\n\x60\x60\x60\n\nA **line**");
+    svc::dismiss();
+    svc::clear_result();
+    out.clear();
+    svc::receive_signature(root, out);
+    assert(out == "x(item, item)");
+    let a, b = svc::signature_parameter();
+    let idx, n = svc::signature_index();
+    assert(idx == 1 && n == 2 && a == 8 && b == 12);
+    assert(svc::move_signature(1));
+    assert(svc::result.popup == "x(💡)");
+    let x, y = svc::signature_parameter();
+    assert(x == -1 && y == -1);
+    svc::clear_result();
+    assert(svc::move_signature(-1));
+    assert(svc::result.popup == out);
+    svc::clear_result();
+}
+
+fn test_preview_replacement() {
+    svc::clear_result();
+    svc::update_buffer("/test.rs", "prEnd prEnd", "rust", "/", true);
+    svc::selections([hx::point(2), hx::point(8)], 1, false, 1);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let root, err = json::parse("[{\"label\":\"print\",\"insertTextFormat\":2,\"textEdit\":{\"insert\":{\"start\":{\"line\":0,\"character\":6},\"end\":{\"line\":0,\"character\":8}},\"replace\":{\"start\":{\"line\":0,\"character\":6},\"end\":{\"line\":0,\"character\":11}},\"newText\":\"print(${1:input})$0\"}}]", nodes, strings);
+    assert(err.len == 0);
+    svc::complete(root, 8);
+    var out: u8[>..] = [];
+    var edits: svc::Edit[>..] = [];
+    svc::completion_options(false, false);
+    assert(svc::completion_preview(0, out, edits) < 0);
+    assert(out.len == 0 && edits.len == 0);
+    svc::completion_options(false, true);
+    let a, b = svc::completion_preview(0, out);
+    assert(a == 6 && b == 8 && out == "print(input)");
+    out.clear();
+    svc::completion_options(true, true);
+    assert(svc::completion_preview(0, out, edits) == 1);
+    assert(edits.len == 2 && edits[0].start == 0 && edits[0].end == 5 && edits[1].end == 11);
+    assert(out == "print(input)print(input)" && edits[1].a == 12);
+    out.clear();
+    edits.clear();
+    var selections: hx::Range[>..] = [];
+    assert(svc::completion_preview(0, out, edits, selections) == 1);
+    assert(selections.len == 2 && selections[0] == hx::range(6, 11) && selections[1] == hx::range(19, 24));
+    assert(svc::result.edits.len == 0 && !snippet::running(svc::active));
+    svc::clear_result();
+    svc::apply_completion(rpc::first(root), 8);
+    assert(svc::result.edits.len == 2 && svc::result.data == out);
+    for e, i in svc::result.edits {
+        assert(e.start == edits[i].start && e.end == edits[i].end);
+    }
+    svc::completion_options(false, true);
+    svc::clear_result();
+    svc::dismiss();
+}
+
+fn test_parameter_prompts() {
+    svc::clear_result();
+    svc::update_buffer("/test.rs", "main", "rust", "/", true);
+    dap::choose_template("{\"name\":\"target name\", \"completion\":[{\"name\":\"server\",\"default\":\"localhost:1234\"},{\"name\":\"program\",\"completion\":\"filename\"},\"pid\"]}");
+    assert(svc::result.title == "server: " && svc::result.prompt == "localhost:1234");
+    svc::clear_result();
+    dap::submit_parameter("");
+    assert(svc::result.title == "program: " && dap::parameter_completion() == "filename");
+    svc::clear_result();
+    dap::submit_parameter("bin/O'Reilly file");
+    assert(svc::result.title == "pid: " && dap::parameter_completion() == "");
+    assert(dap::parameters.words == "'target name' 'localhost:1234' 'bin/O''Reilly file'");
+    dap::cancel_parameters();
+    svc::clear_result();
+}
+
+fn test_dialog_menu() {
+    svc::clear_result();
+    svc::workspace_commands("");
+    assert(svc::result.empty_menu && svc::busy() && svc::result.title == "Workspace commands");
+    svc::clear_result();
+    assert(!svc::result.empty_menu && !svc::busy());
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("{\"id\":12,\"message\":\"Pick a target\",\"actions\":[{\"title\":\"first\"},{\"title\":\"second\",\"data\":42}]}", nodes, decoded);
+    assert(err.len == 0);
+    let c = svc::connections[0];
+    let previous = c.client.id;
+    c.client.id = 42;
+    assert(svc::show_message(c, json::member(root, "id"), root));
+    assert(svc::result.dialog && svc::result.title == "Pick a target" && svc::result.menu == "first\nsecond");
+    assert(svc::prompt_provider == 42 && svc::prompt_id == "12");
+    svc::clear_result();
+    assert(!svc::result.dialog && !svc::busy());
+    svc::accept(1);
+    c.client.id = previous;
+    assert(svc::prompt_provider == 0 && svc::prompt_id.len == 0 && svc::menu.items.len == 0);
+}
+
+fn test_word_preview() {
+    svc::clear_result();
+    svc::update_buffer("", "alphtest\nalphabetical\n", "text", "/", true);
+    svc::selections([hx::point(4)], 0, false, 1);
+    svc::complete(null, 4);
+    assert(svc::result.menu == "alphabetical\tword");
+    svc::clear_result();
+    svc::update_buffer("", "xpr\npr\nprefix\n", "text", "/", true);
+    svc::selections([hx::point(3), hx::point(6)], 1, false, 1);
+    svc::complete(null, 6);
+    assert(starts_with(svc::result.menu, "prefix\tword"));
+    var edits: svc::Edit[>..] = [];
+    var out: u8[>..] = [];
+    assert(svc::completion_preview(0, out, edits) == 1);
+    assert(edits.len == 2 && edits[0].start == 0 && edits[0].end == 3 && edits[1].start == 4 && edits[1].end == 6);
+    assert(out == "prefixprefix");
+    svc::clear_result();
+    svc::accept(0);
+    assert(svc::result.data == out && svc::result.primary == 1 && svc::result.selections.len == 2);
+    assert(svc::result.selections[0] == hx::point(6) && svc::result.selections[1] == hx::point(13));
+    svc::clear_result();
+}
+
+fn test_completion_rank() {
+    svc::clear_result();
+    svc::update_buffer("", "PR", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"label\":\"prefix\",\"sortText\":\"02\"},{\"label\":\"printer\",\"sortText\":\"01\"},{\"label\":\"hidden\",\"filterText\":\"pr\",\"preselect\":true},{\"label\":\"prompt\",\"filterText\":\"abc\"}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::complete(root, 2);
+    assert(svc::result.menu == "hidden\nprinter\nprefix");
+    svc::clear_result();
+    svc::dismiss();
+}
+
+fn test_path_prefix() {
+    assert(completion::path_prefix("abc ./folder/file", 17) == "./folder/file");
+    assert(completion::path_prefix("foo=/bar/é", 11) == "/bar/é");
+    assert(completion::path_prefix("path:./a", 8) == "./a");
+    assert(completion::path_prefix("../folder/", 10) == "../folder/");
+    assert(completion::path_prefix("file:///tmp/%66", 15) == "file:///tmp/%66");
+    let fallback = "name=${HOME:-tmp}/f";
+    assert(completion::path_prefix(fallback, fallback.len) == fallback[5..]);
+    assert(completion::path_prefix("plain", 5) == "");
+}
+
+fn test_path_edits() {
+    svc::clear_result();
+    svc::update_buffer("/work/main.rs", "plain\nother/ba\n./fo\n", "rust", "/", true);
+    svc::selections([hx::point(5), hx::point(14), hx::point(19)], 2, false, 1);
+    var ranges: hx::Range[>..] = [];
+    svc::path_ranges(19, hx::range(17, 19), ranges);
+    assert(ranges.len == 1 && ranges[0] == hx::range(17, 19));
+
+    svc::update_buffer("/work/main.rs", "./f\n./fo\n", "rust", "/", true);
+    svc::selections([hx::point(3), hx::point(8)], 1, false, 1);
+    let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, index: 8, row: 2, col: 0x81a0, .. };
+    svc::begin_menu("Completions", svc::buffer.version, true);
+    svc::add_item("foo", item, "foo");
+    var info: u8[>..] = [];
+    assert(svc::completion_documentation(0, info));
+    assert(info == "type: \x60file\x60\npermissions: \x60[rw-r-----]\x60\nfull path: \x60/work/foo\x60");
+    var out: u8[>..] = [];
+    var edits: svc::Edit[>..] = [];
+    assert(svc::completion_preview(0, out, edits) == 1);
+    assert(edits.len == 2 && edits[0].start == 2 && edits[0].end == 3 && edits[1].start == 6 && edits[1].end == 8);
+    svc::clear_result();
+    svc::accept(0);
+    assert(svc::result.data == out && out == "foofoo" && svc::result.primary == 1);
+    svc::clear_result();
+
+    svc::update_buffer("/work/main.rs", "./foo", "rust", "/", true);
+    svc::selections([hx::point(3), hx::point(5)], 0, false, 1);
+    ranges.clear();
+    svc::path_ranges(3, hx::range(2, 3), ranges);
+    assert(ranges.len == 1 && ranges[0] == hx::range(2, 3));
+    let source = "file:///work%2f%66o";
+    svc::update_buffer("/work/main.rs", source, "rust", "/", true);
+    var parent: u8[>..] = [];
+    var name: u8[>..] = [];
+    assert(svc::path_at_cursor(source.len, parent, name) == source.len - 4);
+    assert(parent == "/work" && name == "fo");
+    var expanded: u8[>..] = [];
+    svc::expand_path_variables("${GOOSELIX_ABSENT_VAR:-/docs}/file", expanded);
+    assert(expanded == "/docs/file");
+}
+
 fn main() {
     var save: u8[>..] = [];
     if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
@@ -1706,5 +1955,13 @@ fn main() {
     if env("GOOSELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
     test_save_options();
     test_apply_results();
+    test_language_previews();
+    test_preview_replacement();
+    test_parameter_prompts();
+    test_dialog_menu();
+    test_word_preview();
+    test_completion_rank();
+    test_path_prefix();
+    test_path_edits();
     print("Service tests passed");
 }

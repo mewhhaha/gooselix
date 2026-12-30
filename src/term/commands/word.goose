@@ -5,6 +5,7 @@ import std;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
+import core.movement;
 import core.selection;
 import view.editor;
 import term.keymap;
@@ -21,26 +22,10 @@ fn word_jump(e: Editor&, extend: bool) {
     if limit == 0 { return; }
     let vp = e.tree.nodes[e.tree.focus].vp;
     let start = hx::line_pos(e.text,vp.top,e.docs[e.doc].revision);
-    let end = hx::line_pos(e.text,vp.top+max(1,vp.height),e.docs[e.doc].revision);
+    let height = if vp.height > 0 { vp.height } else { max(1,e.tree.nodes[e.tree.focus].area.height-1) };
+    let end = hx::line_pos(e.text,vp.top+height,e.docs[e.doc].revision);
     let pos = cursor(e);
-    var words: hx::Range[>..] = [];
-    var split = 0;
-    i = start;
-    while i < end {
-        let ch,next = hx::decode_char(e.text,i);
-        if !hx::char_is_word(ch) { i = next; continue; }
-        let first = i;
-        i = next;
-        while i < end && hx::char_is_word(hx::char_at(e.text,i)) { i = hx::next_char(e.text,i); }
-        if hx::next_grapheme(e.text,first) >= i || (first <= pos && i > pos) { continue; }
-        if i <= pos { split += 1; }
-        words.push(hx::range(first,i));
-    }
-    e.labels.clear();
-    for off in max(split,words.len-split) {
-        if e.labels.len < limit && split+off < words.len { e.labels.push(words[split+off]); }
-        if e.labels.len < limit && off < split { e.labels.push(hx::flip(words[split-off-1])); }
-    }
+    hx::jump_words(e.text,start,end,pos,limit,e.labels);
     e.label_extend = extend;
     e.label_first = -1;
 }
@@ -50,7 +35,7 @@ fn label_key(e: Editor&, key: const u8[:]) {
     let i = position(e.alphabet,c);
     if i < 0 { e.labels.clear(); return; }
     if e.label_first < 0 {
-        if i*e.alphabet.len < e.labels.len { e.label_first = i; }
+        if i*e.alphabet.len <= e.labels.len { e.label_first = i; }
         else { e.labels.clear(); }
         return;
     }

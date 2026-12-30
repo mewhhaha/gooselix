@@ -24,7 +24,11 @@ fn fixture(s: const u8[:]) {
     var history = hx::History {};
     var registers = reg::Registers {};
     var cfg = editor::Config {};
+    // Match test_editor_config() and the integration terminal in the fork.
     cfg.lsp = false;
+    cfg.word_completion = false;
+    cfg.trust_level = 2;
+    cfg.theme.clear(); cfg.theme.append("base16_default");
     cfg.auto_pairs = rpc::boolean(root,"pairs",true);
     var pair .= rpc::first(json::member(root,"pairs"));
     if pair { cfg.pairs.clear(); }

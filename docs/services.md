@@ -20,11 +20,18 @@ language-servers = [
 command = "pylsp"
 timeout = 20
 environment = { PYTHONUTF8 = "1" }
+required-root-patterns = ["pyproject.toml", "setup.py"]
 ```
+
+`required-root-patterns` starts that server only if a name at the selected root matches. In a monorepo, set `workspace-lsp-roots` under `[editor]` to a list of workspace-relative directories to limit the upward marker search. An entry on a language in `languages.toml` replaces that editor list.
 
 Editor LSP settings are read from `config.toml`. For example, these settings enable symbol highlighting and cap the display width of inlay hints.
 
 ```toml
+[editor]
+completion-replace = false
+preview-completion-insert = true
+
 [editor.lsp]
 auto-document-highlight = true
 display-inlay-hints = true
@@ -45,6 +52,8 @@ path-completion = true
 auto-format = true
 code-actions-on-save = ["source.organizeImports"]
 ```
+
+Use `Space G l` to select a debugger template. The editor prompts for each parameter in order, with defaults and filename or directory completion when configured. `:debug-start` and `:debug-remote` also accept template names followed by arguments.
 
 Debug adapters can request an external terminal when `[editor.terminal]` contains an installed `command` and its `args`. Gooselix passes the configured arguments followed by the adapter’s literal argument list. Without a configured terminal the debugger advertises that the feature is unavailable.
 
@@ -67,7 +76,7 @@ Each open buffer keeps its server association and revision across focus changes.
 
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
-Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly and `Ctrl-y` accepts a candidate.
+Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly. Use `Ctrl-n` and `Ctrl-p` to navigate and `Ctrl-y` to accept a candidate. A selected item can request documentation from the server. Accepting it with `Ctrl-y`, typing or leaving insert mode waits up to one second for an outstanding resolution. If the server times out or returns an error, the editor inserts the original candidate. Use `Ctrl-c` to dismiss it. Preview edits use the same insertion ranges and snippet expansion as acceptance, without changing history or sending text updates. In a signature popup, `Alt-n` and `Alt-p` cycle overloads.
 
 ### Saving and workspace edits
 
@@ -75,9 +84,9 @@ For each configured save action, Gooselix asks an initialized provider for match
 
 The service interface starts the sequence with `svc::begin_save` and advances it with `svc::save_step`. The editor checks `svc::has_workspace_edits()`, reads `svc::result`, validates the base documents and calls `svc::edits_applied(ok)` before clearing the result. The same handoff handles server requests and interactive refactors. It delays the reply to `workspace/applyEdit` until the editor reports success or failure. A command supplied with an interactive code action runs after the edit succeeds and the changed documents have been synchronized.
 
-File creation, renaming and deletion affect the filesystem immediately. Following text edits stay in unsaved buffers. An edit sent to the new URI after a rename updates the moved document. The editor keeps open documents available after deletion. Resource changes respect the protocol's overwrite and ignore flags. Overwriting an existing open destination is rejected.
+File creation, renaming and deletion affect the filesystem immediately. Following text edits stay in unsaved buffers. An edit sent to the new URI after a rename updates the moved document. The editor keeps open documents available after deletion. Resource changes respect the protocol's overwrite and ignore flags. Providers with matching file-operation filters can return text edits from `workspace/willCreateFiles`, `workspace/willRenameFiles` and `workspace/willDeleteFiles`. A manual `:move` also asks the matching rename providers first. Overwriting an existing open destination is rejected.
 
-For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
+For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The [Git jobs](../src/vcs/jobs.goose) run in the background. Opening a different file cancels the previous lookup, and a motion or reset can wait for the pending comparison. The changed-file picker runs a separate status job. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
 
 ## Local review threads
 
@@ -127,8 +136,8 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 
 - A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Pull diagnostics, inlays and automatic reference highlights refresh for the focused document.
 - Workspace resource operations support regular files. Recursive deletion, directory operations, symlinks and overlapping operations on the same path are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
-- The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher or support for `workspace/willCreateFiles`, `workspace/willRenameFiles` and `workspace/willDeleteFiles`.
+- The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
 - DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. Environment overrides from these requests are ignored. Breakpoints persist across debugging sessions for the lifetime of the editor.
-- Git uses the installed Git CLI. Status and baseline reads run synchronously. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.
+- Git uses the installed Git CLI. The interactive loop reads process output in batches and computes the line diff in the editor after a debounce. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.
 - Review locking requires Linux `/proc/self/fd`. Sidecar IDs and numeric positions use signed 64-bit integers.

@@ -5,6 +5,11 @@ import tui.widgets.table;
 import tui.widgets.borders;
 import tui.widgets.paragraph;
 import term.ui.editor;
+import term.ui.completion_preview;
+import term.ui.bufferline;
+import term.ui.select;
+import term.ui.lsp.hover;
+import term.ui.lsp.signature_help;
 import term.ui.formatter;
 import term.ui.statusline;
 import term.ui.prompt;
@@ -50,15 +55,22 @@ fn main() {
     test_chrome();
     test_status_config();
     test_formatter();
+    test_visual_offsets();
     test_document();
     test_widgets();
     test_picker();
     test_popup();
+    test_lsp_popups();
+    test_command_suggestions();
+    test_bufferline();
+    test_modal_select();
+    test_completion_preview();
     test_queries();
     test_highlighting();
     test_highlight_cache();
     test_long_lines();
     test_markdown_syntax();
+    test_markdown_layout();
     test_diagnostic_options();
     test_inline_diagnostics();
     test_display_options();
@@ -156,6 +168,19 @@ fn test_input() {
     check_key("\x1b[?1;2c", "");
     check_key("\x1b[<0;4;3M", "mouse-left:3:2");
     check_key("\x1b[<0;4;3m", "mouse-release:3:2");
+    check_key("\x1b[<1;4;3m", "mouse-release-middle:3:2");
+    check_key("\x1b[<2;4;3m", "mouse-release-right:3:2");
+    check_key("\x1b[<8;4;3M", "mouse-alt-left:3:2");
+    check_key("\x1b[<8;4;3m", "mouse-alt-release:3:2");
+    check_key("\x1b[<9;4;3M", "mouse-alt-middle:3:2");
+    check_key("\x1b[<9;4;3m", "mouse-alt-release-middle:3:2");
+    check_key("\x1b[<10;4;3m", "mouse-alt-release-right:3:2");
+    check_key("\x1b[<12;4;3M", "mouse-left:3:2");
+    check_key("\x1b[<32;4;3M", "mouse-drag:3:2");
+    check_key("\x1b[<33;4;3M", "mouse-drag-middle:3:2");
+    check_key("\x1b[<34;4;3M", "mouse-drag-right:3:2");
+    check_key("\x1b[<35;4;3M", "mouse-move:3:2");
+    check_key("\x1b[<128;4;3M", "");
     check_key("\x1b[<65;4;3M", "mouse-scroll-down:3:2");
     let kind, x, y = tui::parse_mouse("mouse-drag:14:451");
     assert(kind == "drag" && x == 14 && y == 451);
@@ -261,6 +286,14 @@ fn test_chrome() {
     tui::message(f,"Oops",true,"gg");
     tui::snapshot(f,tui::rect(0,4,50,1),out);
     assert(starts_with(out,"Oops") && out[35..37] == "gg");
+    out.clear();
+    var pending: u8[>..] = [];
+    tui::pending_keys(pending,"space C-w m");
+    assert(pending == "<space><C-w>m");
+    tui::message(f,"Loaded",false,pending,true,'q');
+    tui::snapshot(f,tui::rect(0,4,50,1),out);
+    assert(starts_with(out,"Loaded") && ends_with(out,"<space><C-w>m  [⚠][q]"));
+    assert((tui::cell_at(f,45,4).style.add & tui::BOLD) != 0);
     tui::prompt(f,":","wq",2);
     assert(f.cursor.x == 3 && f.cursor.y == 4);
     tui::begin_frame(f,5,2,"default");
@@ -410,8 +443,12 @@ fn test_popup() {
             tui::begin_frame(f,width,height,"default");
             tui::popup(f,"tiny","A long message\nwith lots of lines\nand words.");
             tui::picker(f,"Pick","ab","a\nb\nc",0);
-            tui::completion(f,"abc\nxyz",1);
+            tui::completion(f,"abc\nxyz",1,"docs");
+            tui::hover(f,"hi");
+            tui::signature_help(f,"f()\n\nmore","","".len,1,1,3);
+            tui::prompt_suggestions(f,"quit\nwrite",0,"doc");
             tui::info(f,"Help","viewport limits");
+            tui::workspace_trust(f,1);
         }
     }
 }
@@ -455,6 +492,9 @@ fn test_status_config() {
     var f = tui::Frame {};
     var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: "rust", .. };
     var out: u8[>..] = [];
+    assert(tui::status_option(opts,"statusline.left","get","",out));
+    assert(out == "[\"mode\", \"spinner\", \"file-name\", \"read-only-indicator\", \"file-modification-indicator\"]");
+    out.clear();
     assert(tui::status_option(opts,"statusline.left","set","['mode','file-base-name','separator','version-control']",out));
     assert(tui::status_option(opts,"statusline.separator","set","╎",out));
     assert(tui::status_option(opts,"statusline.mode.normal","set","NORMAL",out));
@@ -548,7 +588,7 @@ fn test_markdown_syntax() {
     tui::begin_frame(f,90,30,"default");
     var doc = tui::Markdown {};
     tui::render_markdown(f,doc,"# Sample\n~~~rust,no_run\nfn sample() {}\n~~~\nEnd");
-    assert(doc.code.len == 1 && doc.text == "Sample\nfn sample() {}\nEnd");
+    assert(doc.code.len == 1 && doc.text == "Sample\n\nfn sample() {}\n\nEnd");
     let at = find(doc.text,"sample");
     var cursor = tui::OverlayCursor {};
     let style = tui::overlay_at(cursor,doc.spans,at);
@@ -714,6 +754,20 @@ fn test_wrap_windows() {
                 for row,i in nearby { assert(row == all[first+i]); }
             }
         }
+        var viewport = tui::Viewport { width: width, height: 6, .. };
+        let far = all.len-20;
+        tui::scroll_rows(text,viewport,opts,far);
+        assert(viewport.wrap_offset == far && tui::viewport_line(text,viewport,opts,3) == all[far+3].start);
+        tui::scroll_rows(text,viewport,opts,-far+3);
+        assert(viewport.wrap_offset == 3 && tui::viewport_line(text,viewport,opts,-1) == all[2].start);
+        tui::align_view(text,viewport,opts,text.len,2);
+        assert(tui::last_visual_line(text,viewport,opts) == 2);
+        let jumped = tui::move_visual(text,hx::point(0),far,false,viewport,opts);
+        assert(jumped.head == all[far].start);
+        let back = tui::move_visual(text,jumped,-far,false,viewport,opts);
+        assert(back.head == 0);
+        let overshot = tui::move_visual(text,jumped,1000000000,false,viewport,opts);
+        assert(overshot.head == text.len);
         let here = all[all.len-20].start;
         let next = tui::move_visual(text,hx::point(here),7,false,tui::Viewport { width: width, .. },opts);
         assert(next.head == all[all.len-13].start);
@@ -883,4 +937,271 @@ fn test_protocol() {
     assert(find(out,"\x1b[?2031l") >= 0 && find(out,"\x1b[<u") >= 0);
     assert(find(out,"\x1b]11;rgb:0/f06B/AAAA\x1b\\") >= 0);
     assert(!tui::protocol.active && tui::active_theme(theme) == theme);
+}
+
+fn test_lsp_popups() {
+    var f = tui::Frame {};
+    var opts = tui::Options {};
+    var out: u8[>..] = [];
+    assert(!tui::display_option(opts,"popup-border","set","rounded",out));
+    assert(tui::display_option(opts,"popup-border","get","",out) && out == "none");
+    out.clear();
+    for mode in ["none","all","menu","popup"] {
+        assert(tui::display_option(opts,"popup-border","set",mode,out));
+        tui::terminal_options(opts);
+        let popup = mode == "all" || mode == "popup";
+        let menu = mode == "all" || mode == "menu";
+        assert(tui::popup_border() == popup && tui::menu_border() == menu);
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,5,14,tui::BAR);
+        tui::signature_help(f,"fn hello(π: i32)\n\n**Example** here","rust",9,16,1,3);
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"fn hello(π: i32)") >= 0);
+        assert(find(out,"(2/3)") >= 0 && find(out,"Example here") >= 0);
+        assert(find(out,"─────") >= 0 && (find(out,"┌") >= 0) == popup);
+        let x = if popup { 16 } else { 15 };
+        let y = if popup { 9 } else { 10 };
+        assert(tui::cell_at(f,x,y).style.bg == tui::get_style(f.theme,"ui.selection").bg);
+        assert(tui::cell_at(f,x+5,y).style.bg == tui::get_style(f.theme,"ui.selection").bg);
+        assert(tui::cell_at(f,x+6,y).style.bg != tui::get_style(f.theme,"ui.selection").bg);
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,3,2,tui::BAR);
+        tui::hover(f,"**Hello** world");
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"Hello world") >= 0 && (find(out,"┌") >= 0) == popup);
+        assert(find(out,"Hover") < 0);
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,3,2,tui::BAR);
+        tui::completion(f,"one\ntwo",0,"**hello**");
+        assert(tui::item_at(f,4,if menu { 4 } else { 3 }) == 0);
+        let first = f.list_area.x;
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"hello") >= 0 && find(out,"two") >= 0);
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,15,2,tui::BAR);
+        tui::completion(f,"one\ntwo",1);
+        assert(first == f.list_area.x && f.cursor.x == 15);
+    }
+    assert(tui::display_option(opts,"popup-border","set","none",out));
+    tui::terminal_options(opts);
+    tui::begin_frame(f,30,10,"default");
+    tui::set_cursor(f,0,0,tui::BAR);
+    tui::signature_help(f,"f()\n\none\ntwo\nthree\nfour\nfive\nsix\nseven","",0,1,0,1,999);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"f()") < 0 && find(out,"seven") >= 0);
+}
+
+fn test_command_suggestions() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,96,16,"default");
+    tui::prompt(f,":","w",1);
+    tui::prompt_suggestions(f,"write\nwrite-all\nwrite!\nwrite-quit",2,"Write to disk\nAliases: w");
+    assert(f.cursor.x == 2 && f.cursor.y == 15);
+    tui::snapshot(f,tui::rect(0,13,96,3),out);
+    assert(starts_with(out,"write") && find(out,"write!") == 32 && find(out,"write-all") == 97);
+    assert(find(out,":w") >= 0);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,0,96,13),out);
+    assert(find(out,"Write to disk") >= 0 && find(out,"Aliases: w") >= 0);
+    out.clear();
+    tui::begin_frame(f,40,4,"default");
+    tui::prompt(f,":","",0);
+    tui::prompt_suggestions(f,"aa\nbb\ncc\ndd\nee\nff",4);
+    tui::snapshot(f,f.bounds,out);
+    assert(starts_with(out,"dd") && find(out,"ee") >= 0 && find(out,"aa") < 0);
+}
+
+fn test_bufferline() {
+    var docs = [editor::Document {},editor::Document {},editor::Document {}];
+    var opts = tui::Options {};
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    docs[0].path.append("/work/abc.goose");
+    docs[1].active = false;
+    docs[2].branch.pending = true;
+    tui::begin_frame(f,90,10,"default");
+    assert(tui::display_option(opts,"bufferline","get","",out) && out == "never");
+    out.clear();
+    assert(tui::bufferline(f,docs,2,opts.bufferline) == tui::screen(90,10));
+    assert(tui::display_option(opts,"bufferline","set","multiple",out));
+    assert(tui::bufferline(f,docs[..2],0,opts.bufferline) == tui::screen(90,10));
+    assert(tui::bufferline(f,docs,2,opts.bufferline) == tui::rect(0,1,90,8));
+    tui::snapshot(f,tui::rect(0,0,90,1),out);
+    assert(starts_with(out," abc.goose  [scratch][+] "));
+    assert(tui::display_option(opts,"bufferline","set","always",out));
+    assert(tui::bufferline(f,docs[..2],0,opts.bufferline) == tui::rect(0,1,90,8));
+}
+
+fn test_completion_preview() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    let original = vp;
+    let opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 602, .. };
+    let text = "prin\nx = p\n";
+    let ranges = [hx::point(4),hx::point(10)];
+    let edits = [svc::Edit { start: 0, end: 4, a: 0, b: 7 },svc::Edit { start: 9, end: 10, a: 0, b: 7 }];
+    var out: u8[>..] = [];
+    tui::begin_frame(f,40,9,"default");
+    tui::highlight_style(f,5,6,tui::Style { bg: 0x123456, .. });
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"","insert",true,true,opts,
+                              edits,"println");
+    assert(vp == original && ranges[1].head == 10);
+    assert(tui::cell_at(f,0,1).style.bg == 0x123456);
+    assert(tui::source_byte(f,0,1) == 5 && tui::source_byte(f,9,1) == 9);
+    tui::snapshot(f,f.bounds,out);
+    assert(starts_with(out,"println") && find(out,"x = println") >= 0);
+    assert(f.cursor.x == 11 && f.cursor.y == 1);
+    tui::begin_frame(f,40,9,"default");
+    let snippet = [svc::Edit { start: 0, end: 4, a: 0, b: 8 }];
+    let active = [hx::range(6,7)];
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges[..1],0,"","insert",true,true,
+                              opts,snippet,"fn\nfoo()",active,0);
+    assert(f.cursor.x == 3 && f.cursor.y == 1 && tui::source_byte(f,0,2) == 5);
+    tui::begin_frame(f,40,9,"default");
+    let stale = [svc::Edit { start: 9, end: 88, a: 0, b: 6 }];
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"","insert",true,true,opts,
+                              stale,"stale!");
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(starts_with(out,"prin ") && find(out,"stale!") < 0);
+}
+
+fn test_markdown_layout() {
+    var f = tui::Frame {};
+    var doc = tui::Markdown {};
+    var rows: tui::TextLine[>..] = [];
+    tui::begin_frame(f,80,24,"default");
+    let source = "# Heading\nParagraph &amp; &#x1f642; **bold** *em* ~~old~~\n\n3. one\n   - nested\n3. two\n\n---\n[`link`](https://example.com/a_(b))";
+    let width = tui::layout_markdown(f,doc,source,75,rows);
+    assert(doc.text == "Heading\n\nParagraph & 🙂 bold em old\n\n3. one\n  • nested\n4. two\n\n───\n\nlink");
+    assert(width > 20 && rows.len == 11);
+    var cursor = tui::OverlayCursor {};
+    let strong = tui::overlay_at(cursor,doc.spans,find(doc.text,"bold"));
+    let emphasis = tui::overlay_at(cursor,doc.spans,find(doc.text,"em"));
+    let struck = tui::overlay_at(cursor,doc.spans,find(doc.text," old")+1);
+    assert((struck.add & tui::CROSSED_OUT) != 0);
+    assert((strong.add & tui::BOLD) != 0 && (emphasis.add & tui::ITALIC) != 0);
+    assert(f.popup_source == source && f.popup_rows.len == 11);
+    let same = tui::layout_markdown(f,doc,source,75,rows);
+    assert(same == width && rows.len == 11);
+    let narrow = tui::layout_markdown(f,doc,source,10,rows);
+    assert(narrow <= 10 && rows.len > 11);
+    f.color_swatches = false;
+    f.color_values = false;
+    let color = "`#abc`";
+    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    assert(doc.text == "#abc");
+    f.color_swatches = true;
+    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    assert(doc.text == "■ #abc");
+    tui::begin_frame(f,80,24,"base16_default");
+    assert(f.popup_source.len == 0);
+    tui::parse_markdown(doc,f.theme,"\\* literal \\* x_y_z ` code ` <code>A_B</code> <https://helix-editor.com>");
+    assert(doc.text == "* literal * x_y_z code A_B https://helix-editor.com");
+    f.color_values = true;
+    tui::render_markdown(f,doc,"~~~css\n.foo { color: red; background: #00f; }\n~~~");
+    assert(doc.text == ".foo { color: ■ red; background: ■ #00f; }");
+    assert(doc.offsets.len == 2 && doc.code.len == 1);
+    var overlay = tui::OverlayCursor {};
+    for c in ["red","#00f"] {
+        let start = find(doc.text,c);
+        let style = tui::overlay_at(overlay,doc.spans,start);
+        assert(style.bg == (if c == "red" { 0xff0000 } else { 0x0000ff }));
+    }
+}
+
+fn test_modal_select() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,96,24,"default");
+    tui::workspace_trust(f,1);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Trust this workspace?") >= 0);
+    assert(find(out,"execute arbitrary code") >= 0);
+    assert(find(out,"`.helix/*`") >= 0);
+    assert(f.list_count == 2 && f.list_area.height == 2 && f.list_area.width == 80);
+    let at = f.list_area;
+    assert(tui::item_at(f,at.x+1,at.y+1) == 1);
+    let selected = tui::cell_at(f,at.x+1,at.y+1);
+    assert(selected.style.bg == tui::get_style(f.theme,"ui.menu.selected").bg);
+    let choices = "A\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM";
+    for i in [0,10,11,12,11,10,9,3,2,1,0] {
+        tui::begin_frame(f,96,24,"default");
+        tui::select_dialog(f,"Select action",choices,i);
+        assert(f.list_count == 13 && f.list_area.height == 10);
+        if i >= 3 && i <= 9 { assert(f.list_offset == 3); }
+        if i <= 2 { assert(f.list_offset == i); }
+    }
+    assert(f.menu_source == choices && f.menu_items.len == 13 && f.menu_columns.len == 1);
+}
+
+fn check_visual_offsets(text: const u8[:], hints: const tui::Inlay[:], opts: const tui::Options&,
+                        width: i64, height: i64) {
+    var rows: tui::VisualLine[>..] = [];
+    let line_count = hx::line_count(text);
+    for line in line_count {
+        let start = hx::line_pos(text,line);
+        let end = hx::line_end(text,start);
+        tui::format_line(rows,text,line,start,end,width,opts,hints);
+    }
+    for source,i in rows {
+        let vp = tui::Viewport { top: source.line, wrap_offset: source.part,
+                                 width: width, height: height, .. };
+        assert(tui::last_visual_line(text,vp,opts,hints) == min(height-1,rows.len-i-1));
+        for delta in [-100000,-3,-1,0,1,2,5,100000] {
+            let at = clamp(i+delta,0,rows.len-1);
+            let dst = rows[at];
+            let seen = tui::visual_offset(text,vp,opts,delta,hints);
+            assert(seen.moved == at-i && seen.line == dst.line && seen.part == dst.part);
+            assert(seen.byte == dst.start);
+            let expected = if i+delta >= rows.len { text.len } else { dst.start };
+            assert(tui::viewport_line(text,vp,opts,delta,-1,hints) == expected);
+            var view = vp;
+            tui::scroll_rows(text,view,opts,delta,hints);
+            assert(view.top == dst.line && view.wrap_offset == dst.part);
+        }
+        var view = tui::Viewport { width: width, height: height, .. };
+        tui::align_view(text,view,opts,source.start,height/2,hints);
+        let target = rows[max(0,i-height/2)];
+        assert(view.top == target.line && view.wrap_offset == target.part);
+    }
+}
+
+fn test_visual_offsets() {
+    let source = "    a\tb界cd long words é ff\r\n\r\nabc\ndefghijklmnopqrstuv\n";
+    let hints = [tui::Inlay { pos: 4, start: 0, end: 4, columns: 4, .. }];
+    let no_hints: tui::Inlay[0] = [];
+    for wrap in [false,true] {
+        let opts = tui::Options { soft_wrap: wrap, revision: 1201, .. };
+        hx::index_lines(source,opts.revision);
+        for width in [8,11,14,24,90] {
+            check_visual_offsets(source,no_hints,opts,width,5);
+            check_visual_offsets(source,hints,opts,width,8);
+        }
+    }
+    let opts = tui::Options {};
+    var vp = tui::Viewport { left: 3, .. };
+    tui::measure_viewport(source,vp,opts,tui::rect(0,0,80,24));
+    assert(vp.gutter == 7 && vp.width == 73 && vp.height == 23);
+    assert(tui::viewport_line(source,vp,opts,0) == 3);
+    assert(tui::viewport_line(source,vp,opts,0,0) == 0);
+    assert(tui::viewport_line(source,vp,opts,0,5,hints) == 3);
+    assert(tui::viewport_line(source,vp,opts,0,8,hints) == 4);
+    assert(tui::viewport_line(source,vp,opts,0,9,hints) == 5);
+    assert(tui::viewport_line(source,vp,opts,1) == hx::line_pos(source,1));
+    check_visual_offsets("",no_hints,opts,8,2);
+    var narrow = tui::Options { soft_wrap: true, .. };
+    narrow.wrap_at_text_width = true;
+    narrow.text_width = 12;
+    let exact = "abcdefghijkl";
+    var display: tui::VisualLine[>..] = [];
+    tui::format_line(display,exact,0,0,exact.len,30,narrow,no_hints);
+    assert(display.len == 1 && display[0].end == exact.len+1);
+    display.clear();
+    tui::format_line(display,exact,0,0,exact.len,12,narrow,no_hints);
+    assert(display.len == 2 && display[1].start == exact.len);
 }

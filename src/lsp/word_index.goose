@@ -127,9 +127,11 @@ fn rank(candidates: Candidate[>..]&) {
 fn matches<F>(query: const u8[:]) {
     if query.len == 0 { return; }
     var ranked: Candidate[>..] = [];
+    var matcher = fuzzy::Matcher {};
+    completion::prepare_filter(matcher, query);
     for entry, i in entries {
         if entry.occurrences <= 0 || label(entry) == query { continue; }
-        let score = completion::score(label(entry), query);
+        let score = fuzzy::score(matcher, label(entry));
         if score >= 0 {
             ranked.push(Candidate { i, score });
             if ranked.len == 1024 { rank(ranked); }

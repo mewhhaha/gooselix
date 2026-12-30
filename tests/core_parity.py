@@ -33,6 +33,7 @@ EXPECTED = {
     "unicode": "54a6f04bacb9e00395ae82c1d0f75fd4cdd5830c06ead3d7bc510a45075d287e",
     "extended": "91f5848c7e81a438440e7b2e3b892e1c6cee81ac9fb7211d17ab60b33ded4159",
     "fuzzy": "587ce205b0b6a66e8acb7ea46fb6bc2ec64b6e894350e4f041c324cfa02766aa",
+    "prefix": "bad558c1d4eeb32b36cd862fae6dd032b582fe54affde9cc94fb6881047541f7",
     "paths": "2c484461be5571dafd20ab2a8c986291cf03acc03697629c9c2a70b85d975585",
 }
 
@@ -192,6 +193,16 @@ def fuzzy():
         ]:
             pairs.append((q, word))
     return [f"{q}\t{w}" for q, w in pairs]
+
+
+def prefix_fuzzy():
+    cases = fuzzy()
+    rng = random.Random(76545)
+    for _ in range(4096):
+        query = "".join(rng.choices("abca bB", k=rng.randint(1, 7)))
+        label = "".join(rng.choices("aabc AB-.αét", k=rng.randint(1, 25)))
+        cases.append(f"{query}\t{label}")
+    return cases
 
 
 def objects():
@@ -458,12 +469,13 @@ def grammar():
 
 # fmt: on
 def batch(name, cases, reference):
-    picker = name in ("fuzzy", "paths")
+    picker = name in ("fuzzy", "paths", "prefix")
     separator = b"\n" if picker else b"\0"
     data = separator.join(case.encode() for case in cases) + separator
     binary = ROOT / "build" / ("test_core_fuzzy" if picker else "test_core_parity")
     args = [binary, "--allow-files", "/", "--allow-env", "*", "--"]
-    mode = ["--path-indices" if name == "paths" else "--indices"] if picker else []
+    options = {"paths": "--path-indices", "prefix": "--prefix-indices", "fuzzy": "--indices"}
+    mode = [options[name]] if picker else []
     args.extend(mode)
     actual = subprocess.check_output(args, input=data)
     assert actual.count(separator) == len(cases), f"{name} returned a partial batch"
@@ -517,6 +529,7 @@ def main():
             ("grammar", grammar),
             ("fuzzy", fuzzy),
             ("paths", fuzzy),
+            ("prefix", prefix_fuzzy),
         ]:
             batch(name, build(), reference)
 

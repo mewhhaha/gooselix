@@ -46,10 +46,10 @@ fn edit(s: u8[>..]&, pos: i64&, key: const u8[:]) -> bool {
     else if key == "end" || key == "C-e" { pos = s.len; }
     else if key == "C-left" || key == "A-b" { pos = word_left(s,pos); }
     else if key == "C-right" || key == "A-f" { pos = word_right(s,pos); }
-    else if key == "backspace" || key == "C-h" { replace(s,pos,hx::prev_grapheme(s,pos),pos,""); }
+    else if key == "backspace" || key == "C-h" || key == "S-backspace" { replace(s,pos,hx::prev_grapheme(s,pos),pos,""); }
     else if key == "del" || key == "C-d" { replace(s,pos,pos,hx::next_grapheme(s,pos),""); }
-    else if key == "C-w" || key == "A-backspace" { replace(s,pos,word_left(s,pos),pos,""); }
-    else if key == "A-d" { replace(s,pos,pos,word_right(s,pos),""); }
+    else if key == "C-w" || key == "A-backspace" || key == "C-backspace" { replace(s,pos,word_left(s,pos),pos,""); }
+    else if key == "A-d" || key == "C-del" || key == "A-del" { replace(s,pos,pos,word_right(s,pos),""); }
     else if key == "C-u" { replace(s,pos,0,pos,""); }
     else if key == "C-k" { replace(s,pos,pos,s.len,""); }
     else {

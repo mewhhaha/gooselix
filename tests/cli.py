@@ -54,6 +54,91 @@ class CLI(Sandbox):
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
 
+    def test_command_flags(self):
+        for command, expected in {
+            ":sort -r --reverse": "'sort': flag '--reverse' specified more than once",
+            ":sort -ir": "'sort': unknown flag '-ir'",
+            ":echo -name": "'echo': unknown flag '-name'",
+            ":echo -- -name": "-name",
+            ":echo": "'echo': expected at least 1 argument, got 0",
+            ":set-register a": "'set-register': expected exactly 2 arguments, got 1",
+            ":update --no-code-actions": "'update': unknown flag '--no-code-actions'",
+            ":q foo": "'quit': expected no arguments, got 1",
+            ":set-register a --raw value<ret>:echo -- %reg{a}": "--raw value",
+        }.items():
+            self.assertEqual(self.snapshot(command + "<ret>")["status"], expected)
+        result = self.snapshot(":sort -z %sh{touch unexpected}<ret>")
+        self.assertIn("unknown flag", result["status"])
+        self.assertFalse((self.root / "unexpected").exists())
+
+    def test_prompt_completion(self):
+        for command, expected in {
+            ":ec<tab> hello": "hello",
+            ":echo %{cursor_l<tab>}": "1",
+            ":echo %u<tab>{0041}": "A",
+            ":get scrollo<tab>": "5",
+            ":get srlof<tab>": "5",
+            ":echo <C-s>": "hello",
+            ":echo abc<ret>:": "abc",
+            ":echo one<ret>:echo two<ret>:<up><up>": "one",
+            ":echo one<ret>:echo one<ret>:echo %reg{:}": "echo %reg{:}echo one",
+        }.items():
+            with self.subTest(command=command):
+                self.assertEqual(self.snapshot(command+"<ret>", data=b"hello world\n")["status"], expected)
+        self.assertEqual(self.snapshot(":2<esc>", data=b"one\ntwo\n")["selections"], [[0, 1]])
+        for part, name in [("some", "some name%"), ("quo", "quoted'name space%"),
+                           ("lead", "'leading"), ("nest/l", "nest/long.txt")]:
+            path = self.file(name, b"opened\n")
+            result = self.snapshot(f":open {part}<tab><ret>")
+            self.assertEqual(result["file"], str(path))
+            self.assertEqual(result["text"], "opened\n")
+
+    def test_runtime_options(self):
+        for command, expected in {
+            "get SCROLLOFF": "5",
+            "get file-picker.max-depth": "null",
+            "get unknown": "'get-option': Unknown key `unknown`",
+            "get shell.0": '"sh"',
+            "get terminal": "null",
+            "toggle mouse": "'mouse' is now set to false",
+            "toggle scrolloff 8 9": "'scrolloff' is now set to 8",
+            "toggle rulers [72, 81] [100]": "'rulers' is now set to [72,81]",
+            "toggle rulers [72, 81] [100]<ret>:toggle rulers [72,81] [100]": "'rulers' is now set to [100]",
+            "set shell.0 bash<ret>:get shell": '["bash","-c"]',
+            "set auto-pairs {\"q\":\"Q\"}<ret>:get auto-pairs": '{"q":"Q"}',
+            "set line-number relative<ret>:toggle line-number absolute relative":
+                "'line-number' is now set to \"absolute\"",
+        }.items():
+            with self.subTest(command=command):
+                result = self.snapshot(":"+command+"<ret>")
+                self.assertEqual(result["status"], expected)
+        for command in ["set scrolloff -1", "set mouse 1", "set shell ['sh', '-c']",
+                        "set cursor-shape.normal sideways", "toggle line-number", "toggle mouse true"]:
+            with self.subTest(command=command):
+                self.assertTrue(self.snapshot(":"+command+"<ret>")["error"])
+        for command, key, expected in [
+            ('set cursor-shape {"normal":"bar"}', "cursor-shape",
+             {"normal": "bar", "insert": "block", "select": "block"}),
+            ('set cursor-shape {"normal":"bar","insert":"bad"}', "cursor-shape.normal", "block"),
+            ('set terminal {"command":"term","args":["--open","two words"]}', "terminal",
+             {"command": "term", "args": ["--open", "two words"]}),
+            ('set soft-wrap.wrap-indicator "=<gt> "', "soft-wrap.wrap-indicator", "=> "),
+            ('set workspace-lsp-roots ["src","test files"]', "workspace-lsp-roots", ["src", "test files"]),
+            ("set soft-wrap.max-wrap 48<ret>:set soft-wrap.max-wrap null", "soft-wrap.max-wrap", None),
+        ]:
+            with self.subTest(command=command):
+                raw = self.snapshot(f":{command}<ret>:get {key}<ret>")["status"]
+                self.assertEqual(json.loads(raw), expected)
+
+    def test_surround_preview(self):
+        data = b"(foo) (bar)\n"
+        self.assertEqual(self.snapshot("lmr(", data=data)["selections"], [[0, 1], [4, 5]])
+        self.assertEqual(self.snapshot("lmr(<esc>", data=data)["selections"], [[1, 2]])
+        self.assertEqual(self.snapshot("lmr([", data=data)["text"], "[foo] (bar)\n")
+        # A missing source delimiter must not consume the next command.
+        self.assertEqual(self.snapshot("lmr{d", data=data)["text"], "(oo) (bar)\n")
+        self.assertEqual(self.snapshot("lmd{", data=data)["status"], "Surround pair not found around all cursors")
+
     def test_logging(self):
         path = self.root / "logs/sample.log"
         for verbosity, last in enumerate(["WARN", "INFO", "DEBUG", "TRACE"]):
@@ -83,7 +168,7 @@ class CLI(Sandbox):
         self.assertEqual(self.snapshot(":echo %sh{printf hello}<ret>")["status"], "hello")
         self.assertEqual(self.invoke("--keys", "%|tr a-z A-Z<ret>", data=b"abc\n"), b"ABC\n")
         self.assertTrue(self.snapshot(":bogus<ret>")["error"])
-        self.assertIn(b"No such command", self.invoke("--strict", "--keys", ":bogus<ret>", rc=1))
+        self.assertIn(b"no such command", self.invoke("--strict", "--keys", ":bogus<ret>", rc=1))
 
     def test_global_search(self):
         chosen = self.file("src/main.rs", b"first\r\nhello WORLD\r\nnext line\r\nend\r\n")
@@ -267,7 +352,7 @@ class CLI(Sandbox):
                   b'[editor.statusline]\nleft = ["mode", "file-name"]\n'
                   b'[keys.normal]\nF2 = ":echo custom"\n')
         args = ("-c", "custom.toml", "-v", "--log", "logs/editor.log")
-        self.assertEqual(self.snapshot(":get line-number<ret>", *args)["status"], "relative")
+        self.assertEqual(json.loads(self.snapshot(":get line-number<ret>", *args)["status"]), "relative")
         self.assertEqual(json.loads(self.snapshot(":get statusline.left<ret>", *args)["status"]),
                          ["mode", "file-name"])
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
@@ -290,22 +375,22 @@ render = {default = "none", tab = "all"}
 auto-signature-help = false
 ''')
         for option, expected in {
-            "rulers": "[72, 80, 120]",
-            "gutters.layout": '["diagnostics", "line-numbers", "spacer"]',
-            "auto-save.after-delay.enable": "true",
-            "auto-save.after-delay.timeout": "2500",
+            "rulers": [72, 80, 120],
+            "gutters.layout": ["diagnostics", "line-numbers", "spacer"],
+            "auto-save.after-delay.enable": True,
+            "auto-save.after-delay.timeout": 2500,
             "soft-wrap.wrap-indicator": "->",
-            "soft-wrap.wrap-at-text-width": "true",
+            "soft-wrap.wrap-at-text-width": True,
             "whitespace.render.tab": "all",
             "whitespace.render.space": "none",
             "indent-guides.character": "|",
-            "indent-guides.skip-levels": "2",
+            "indent-guides.skip-levels": 2,
             "terminal.command": "term",
-            "terminal.args": '["split", "two words"]',
-            "lsp.auto-signature-help": "false",
+            "terminal.args": ["split", "two words"],
+            "lsp.auto-signature-help": False,
         }.items():
             with self.subTest(option=option):
-                self.assertEqual(self.snapshot(f":get {option}<ret>")["status"], expected)
+                self.assertEqual(json.loads(self.snapshot(f":get {option}<ret>")["status"]), expected)
 
     def test_language_overrides(self):
         self.file("config/helix/languages.toml", b'''
@@ -449,13 +534,13 @@ undercurl = true
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         get = ":get line-number<ret>"
-        self.assertEqual(self.snapshot(get)["status"], "absolute")
-        self.assertEqual(self.snapshot(":workspace-trust<ret>" + get)["status"], "relative")
-        self.assertEqual(self.snapshot(get)["status"], "relative")
+        self.assertEqual(self.snapshot(get)["status"], '"absolute"')
+        self.assertEqual(self.snapshot(":workspace-trust<ret>" + get)["status"], '"relative"')
+        self.assertEqual(self.snapshot(get)["status"], '"relative"')
         local.write_bytes(local.read_bytes() + b"# changed\n")
-        self.assertEqual(self.snapshot(get)["status"], "absolute")
-        self.assertEqual(self.snapshot(":workspace-exclude<ret>" + get)["status"], "absolute")
-        self.assertEqual(self.snapshot(":workspace-untrust<ret>" + get)["status"], "absolute")
+        self.assertEqual(self.snapshot(get)["status"], '"absolute"')
+        self.assertEqual(self.snapshot(":workspace-exclude<ret>" + get)["status"], '"absolute"')
+        self.assertEqual(self.snapshot(":workspace-untrust<ret>" + get)["status"], '"absolute"')
 
 
 if __name__ == "__main__":

@@ -6,25 +6,35 @@ import term.ui.menu;
 
 fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:] = "") {
     if items.len == 0 { return; }
+    // The trigger column survives provisional insertion on this row.
+    // Moving to a different visual line reanchors the popup.
+    let actual = f.cursor;
+    if f.completion_anchor.y != actual.y || f.completion_anchor.x < 0 {
+        f.completion_anchor = actual;
+    }
+    f.completion_visible = true;
+    f.cursor = f.completion_anchor;
     let a = menu(f,items,selected);
+    f.cursor = actual;
     if documentation.len == 0 || area(a) == 0 { return; }
     let available = clip_bottom(f.bounds,1);
     let right_space = right(available) - right(a);
+    var doc = Markdown {};
+    var rows: TextLine[>..] = [];
     var box = Rect {};
     if right_space > 30 {
-        box = rect(right(a),a.y,right_space,bottom(available) - a.y);
+        let width = layout_markdown(f,doc,documentation,min(120,right_space-2),rows);
+        box = rect(right(a),a.y,width+2,min(rows.len+2,bottom(available)-a.y));
     } else {
         let above = max(0,min(f.cursor.y,a.y) - 1);
-        let below = max(0,bottom(available) - max(f.cursor.y + 1,bottom(a)));
+        let below = max(0,bottom(available) - max(f.cursor.y,bottom(a)) - 1);
         if max(above,below) < 2 { return; }
         let h = min(15,max(above,below));
-        box = rect(0,if above > below { 0 } else { available.height - h },available.width,h);
+        box = rect(0,if above > below { 0 } else { bottom(available)-below },available.width,h);
+        let _ = layout_markdown(f,doc,documentation,box.width-2,rows);
     }
-    var doc = Markdown {};
-    render_markdown(f,doc,documentation);
-    var rows: TextLine[>..] = [];
-    let width = wrap_text(doc.text,box.width - 2,false,rows);
-    box.width = min(box.width,width + 2);
-    box.height = min(box.height,rows.len);
-    markdown_box(f,box,"",doc,0);
+    let style = themed(f,"ui.popup");
+    if popup_border() { let _ = bordered(f,box,"",style,style); }
+    else { fill(f,box,style); }
+    paragraph(f,inner(box,Margin { horizontal: 1, vertical: 1 }),doc.text,rows,0,style,doc.spans);
 }

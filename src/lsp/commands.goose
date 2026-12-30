@@ -293,6 +293,38 @@ fn workspace_arguments(raw: const u8[:], out: u8[>..]&) -> bool {
     true
 }
 
+// helix-term/src/ui/mod.rs language-server prompt completers. Keep the
+// language's provider order and let the prompt rank names against its query.
+fn prompt_name(name: const u8[:], out: u8[>..]&) {
+    if name.len == 0 || find(name, "\n") >= 0 || find(name, "\r") >= 0 { return; }
+    if out.len > 0 { out.push('\n'); }
+    out.append(name);
+}
+
+fn prompt_names(kind: const u8[:], out: u8[>..]&) {
+    if kind == "configured_language_servers" {
+        var user: u8[>..] = [];
+        var names: u8[>..] = [];
+        lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+        lsp::server_names(user, buffer.language, names);
+        for name in split(names, '\x00') { prompt_name(name, out); }
+        return;
+    }
+    for c in connections {
+        if !c.client.focused || c.wire.handle <= 0 { continue; }
+        if kind == "active_language_servers" { prompt_name(c.client.name, out); }
+        else if kind == "lsp_workspace_command" && c.client.initialized &&
+                lsp::has_feature(c.client, "workspace-command") {
+            var parsed: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
+            let options .= json::member(caps, "executeCommandProvider");
+            var cmd .= rpc::first(json::member(options, "commands"));
+            while cmd { prompt_name(rpc::text(cmd), out); cmd .= cmd.next; }
+        }
+    }
+}
+
 fn workspace_commands(arg: const u8[:]) {
     let split_at = find(arg, " ");
     let name = if split_at < 0 { arg } else { arg[..split_at] };
@@ -317,7 +349,7 @@ fn workspace_commands(arg: const u8[:]) {
         }
     }
     if name.len == 0 {
-        if menu.items.len == 0 { status("No matching workspace command"); }
+        result.empty_menu = menu.items.len == 0;
         return;
     }
     if provider < 0 || duplicates {

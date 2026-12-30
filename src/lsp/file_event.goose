@@ -84,14 +84,22 @@ fn file_event(wire: rpc::Transport&, w: const Watchers&, file: const u8[:], typ:
 // initialization. A post-rename callback matches the destination path.
 fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: const u8[:],
                   target: const u8[:], origin: const u8[:], directory: bool) {
+    var params: u8[>..] = [];
+    if operation_params(capabilities, key, target, origin, directory, params) {
+        let _ = rpc::notification(wire, method, params);
+    }
+}
+
+fn operation_params(capabilities: const u8[:], key: const u8[:], target: const u8[:],
+                    origin: const u8[:], directory: bool, params: u8[>..]&) -> bool {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(capabilities, parsed, decoded);
-    if err.len > 0 { return; }
+    if err.len > 0 { return false; }
     let workspace .= json::member(root, "workspace");
     let operations .= json::member(workspace, "fileOperations");
-    if !has_interest(json::member(operations, key), target, directory) { return; }
-    var params: u8[>..] = [];
+    let match_path = if key == "willRename" { origin } else { target };
+    if !has_interest(json::member(operations, key), match_path, directory) { return false; }
     var uri: u8[>..] = [];
     params.append("{\"files\":[{");
     if origin.len > 0 {
@@ -106,5 +114,5 @@ fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u
     if directory && !ends_with(uri, "/") { uri.push('/'); }
     json::format_string(params, uri);
     params.append("}]}");
-    let _ = rpc::notification(wire, method, params);
+    true
 }

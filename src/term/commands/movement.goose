@@ -39,8 +39,12 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         for &r in e.ranges { r = hx::move_horizontally(e.text,r,delta,ext); }
     } else if op == "line_up" || op == "line_down" || op == "visual_line_up" || op == "visual_line_down" {
         let delta = if ends_with(op,"_up") { -n } else { n };
-        let vp = e.tree.nodes[e.tree.focus].vp;
         let opts = display_options(e.config,e.docs[e.doc]);
+        let node .= e.tree.nodes[e.tree.focus];
+        if node.vp.height == 0 || (e.headless && opts.soft_wrap) {
+            tui::measure_viewport(e.text,node.vp,opts,node.area);
+        }
+        let vp = node.vp;
         for &r in e.ranges {
             if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
             else { r = hx::move_vertically(e.text,r,delta,ext,width,e.docs[e.doc].revision); }
@@ -86,12 +90,16 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
             r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select));
         }
     } else if starts_with(cmd,"goto_window_") {
-        let vp = e.tree.nodes[e.tree.focus].vp;
-        let off = min(e.config.view.scrolloff,max(0,(vp.height-1)/2));
+        let opts = display_options(e.config,e.docs[e.doc]);
+        let node .= e.tree.nodes[e.tree.focus];
+        tui::measure_viewport(e.text,node.vp,opts,node.area);
+        let vp = node.vp;
+        let off = min(opts.scrolloff,max(0,(vp.height-1)/2));
+        let last = tui::last_visual_line(e.text,vp,opts);
         let row = if ends_with(cmd,"top") { off+n-1 }
-            else if ends_with(cmd,"bottom") { vp.height-off-n } else { vp.height/2 };
-        let p = hx::line_pos(e.text,min(last_row(e),vp.top+max(0,row)),e.docs[e.doc].revision);
-        goto_position(e,hx::first_non_whitespace(e.text,p),e.mode == Mode.Select);
+            else if ends_with(cmd,"bottom") { last-off-n+1 } else { last/2 };
+        let pos = tui::viewport_line(e.text,vp,opts,min(max(row,off),max(0,last-off)));
+        for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select); }
     } else { return false; }
     normalize(e);
     return true;
@@ -106,34 +114,48 @@ fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
 }
 
 fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
-    let n = count(e);
-    let vp .= e.tree.nodes[e.tree.focus].vp;
+    let align = starts_with(cmd,"align_view_");
+    let single = starts_with(cmd,"scroll_");
+    if !align && !single && !starts_with(cmd,"page_") && !starts_with(cmd,"half_page_") { return false; }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    let node .= e.tree.nodes[e.tree.focus];
+    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    let vp .= node.vp;
     let height = max(1,vp.height);
-    let line = hx::line_number(e.text,cursor(e),e.docs[e.doc].revision);
-    if starts_with(cmd,"align_view_") {
-        if cmd == "align_view_top" { vp.top = line; }
-        if cmd == "align_view_bottom" { vp.top = max(0,line-height+1); }
-        if cmd == "align_view_center" { vp.top = max(0,line-height/2); }
+    let at = cursor(e);
+    if align {
         if cmd == "align_view_middle" {
-            vp.left = max(0,hx::visual_col(e.text,cursor(e),e.docs[e.doc].tab_width,e.docs[e.doc].revision)-vp.width/2);
-        }
-    } else if starts_with(cmd,"scroll_") || starts_with(cmd,"page_") || starts_with(cmd,"half_page_") {
-        let sign = if ends_with(cmd,"up") { -1 } else { 1 };
-        let amount = if starts_with(cmd,"scroll_") { 1 }
-            else if find(cmd,"half") >= 0 { max(1,height/2) } else { max(1,height-2) };
-        let delta = n*sign*amount;
-        vp.top = clamp(vp.top+delta,0,last_row(e));
-        let off = min(e.config.view.scrolloff,(height-1)/2);
-        let target = if find(cmd,"cursor") >= 0 { line+delta }
-            else { clamp(line,vp.top+off,vp.top+height-1-off) };
-        if target != line {
-            for &r in e.ranges {
-                r = hx::move_vertically(e.text,r,target-line,e.mode == Mode.Select,e.docs[e.doc].tab_width,e.docs[e.doc].revision);
+            if !tui::wraps(vp.width,opts) {
+                vp.left = max(0,hx::visual_col(e.text,at,opts.tab_width,opts.revision)-vp.width/2);
             }
-            normalize(e);
+        } else {
+            let where = if cmd == "align_view_top" { 0 }
+                        else if cmd == "align_view_bottom" { height-1 } else { (height-1)/2 };
+            tui::align_view(e.text,vp,opts,at,where);
         }
-    } else { return false; }
-    e.follow = false;
+    } else {
+        let forward = !ends_with(cmd,"up");
+        let amount = if single { count(e) } else if find(cmd,"half") >= 0 { height/2 } else { height };
+        let delta = if forward { amount } else { -amount };
+        tui::scroll_rows(e.text,vp,opts,delta);
+        let extend = e.mode == Mode.Select;
+        if find(cmd,"cursor") >= 0 {
+            for &r in e.ranges { r = tui::move_visual(e.text,r,delta,extend,vp,opts); }
+            normalize(e);
+        } else {
+            // Page scroll keeps existing cursors until the primary crosses
+            // the scrolloff boundary. Only that range then moves.
+            let off = min(opts.scrolloff,(height-1)/2);
+            let row = if forward { off } else { height-off-1 };
+            let head = tui::viewport_line(e.text,vp,opts,row,0);
+            if (forward && head > at) || (!forward && head < at) {
+                let anchor = if extend { e.ranges[e.primary].anchor } else { head };
+                e.ranges[e.primary] = hx::range(anchor,head);
+                normalize(e);
+            }
+        }
+    }
+    e.follow = true;
     return true;
 }
 

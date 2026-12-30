@@ -24,6 +24,7 @@ import term.picker;
 import term.prompt;
 import term.ui.line;
 import lsp.services;
+import lsp.handlers;
 import lsp.state;
 import lsp.result;
 
@@ -51,15 +52,50 @@ fn handle_request(e: Editor&) {
     }
 }
 
+// helix-term/src/ui/select.rs -- trust and server choices are menus,
+// without a filter. An unrelated key closes the menu and reaches the editor.
+fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: bool) -> bool {
+    if n <= 0 || (supersede && (key == "tab" || key == "S-tab")) { return false; }
+    var step = 0;
+    if key == "down" || key == "C-n" || key == "tab" { step = 1; }
+    else if key == "up" || key == "C-p" || key == "S-tab" { step = -1; }
+    else if key == "pageup" || key == "C-u" { step = -max(1,lines/2); }
+    else if key == "pagedown" || key == "C-d" { step = max(1,lines/2); }
+    else { return false; }
+    selected = (selected+n+step%n)%n;
+    return true;
+}
+
 fn app_key(e: Editor&, key: const u8[:]) {
     if e.quit || e.doc < 0 { return; }
+    let supersede = e.config.tab_smart && e.config.tab_supersede;
     if e.ask_trust && !e.headless {
+        if select_move(key,e.trust_selection,2,2,supersede) { return; }
         e.ask_trust = false;
-        if key == "y" || key == "t" { workspace_command(e,"workspace-trust"); }
-        else if key == "x" { workspace_command(e,"workspace-exclude"); }
-        else { message(e,"Workspace settings disabled"); }
-        sync_services(e);
-        return;
+        if key == "ret" {
+            workspace_command(e,if e.trust_selection == 0 { "workspace-trust" } else { "workspace-exclude" });
+            sync_services(e);
+            return;
+        }
+        if key == "esc" || key == "C-c" { return; }
+    }
+    if e.service_dialog {
+        if select_move(key,e.choice,e.candidates.len,e.picker_page,supersede) { return; }
+        let choice = e.choice;
+        hide_picker(e);
+        if key == "ret" {
+            svc::accept(choice);
+            service_result(e);
+            return;
+        }
+        svc::dismiss();
+        if key == "esc" || key == "C-c" { return; }
+    }
+    if e.popup.len > 0 && e.title == "Signature help" && (key == "A-n" || key == "A-p") {
+        if svc::move_signature(if key == "A-n" { 1 } else { -1 }) {
+            service_result(e);
+            return;
+        }
     }
     let before = e.revision;
     e.completion_due = -1;
@@ -106,6 +142,7 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {
+    if e.ask_trust || e.service_dialog { return; }
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
@@ -115,6 +152,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
         update_prompt(e);
     } else {
         if e.completion { dismiss_completion(e); }
+        cancel_pending(e);
         paste_text(e,data);
         if e.mode != Mode.Insert { checkpoint(e); }
     }

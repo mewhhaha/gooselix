@@ -37,6 +37,17 @@ fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
     return true,binding.sticky;
 }
 
+fn cancel_pending(e: Editor&) {
+    clear_status(e);
+    if e.pending.len > 0 { let _ = character_callback(e,"esc"); }
+    e.prefix.clear();
+    e.sticky.clear();
+    e.pending_keys.clear();
+    e.labels.clear();
+    e.count = 0;
+    e.register = -1;
+}
+
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
@@ -68,6 +79,8 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if mode == Mode.Insert { keys::encode(key,e.last_insert); }
     if e.pending.len > 0 {
         if !character_callback(e,key) { finish_action(e); }
+        if e.pending.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
+        else { e.pending_keys.clear(); }
         return;
     }
     if key == "esc" && e.prefix.len > 0 {
@@ -116,6 +129,11 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         }
         let code = keys::printable(key);
         if code >= 0 { insert_char(e,code); }
+    }
+    if e.pending.len > 0 {
+        e.pending_keys.clear();
+        if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
+        e.pending_keys.append(key);
     }
     if e.mode == Mode.Insert && mode != Mode.Insert {
         e.last_insert.clear();
