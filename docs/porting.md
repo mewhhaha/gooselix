@@ -67,6 +67,14 @@ The optional `make test-grammars-all` target uses a separate `build/ts_all/runti
 python3 -B tests/grammar_corpus.py --reference ../helix/target/debug/xtask
 ```
 
+An additional comparison samples real files from the Helix checkout and the grammar sources downloaded by `make test-grammars-all`. Run it from Gooselix with both tools built.
+
+```sh
+python3 -B tests/grammar_sources.py --reference ../helix/target/debug/xtask
+```
+
+With the default seed and pinned sources, 763 of 773 files in 40 languages had identical dumps across a sample of 316,988 spans. In the other ten files a predicate result in the Rust build depended on where a token fell across Ropey chunks. Gooselix evaluates the full token. The script classifies a result as position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. Other differences fail the comparison. Use `--strict` to fail on every difference.
+
 ## Regenerating data
 
 From this checkout, with a matching read-only Helix source at `../helix`, run
