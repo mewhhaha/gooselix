@@ -6,6 +6,7 @@ import std;
 import platform.linux;
 import core.chars;
 import view.codec_indexes;
+import view.transcode;
 
 fn codec(name: const u8[:]) -> i64 {
     if name == "Big5" { return BIG5; }
@@ -37,7 +38,7 @@ fn mapped_scalar(id: i64, pointer: i64, out: u8[>..]&) -> bool {
     return false;
 }
 
-fn mapped_pair(id: i64, ch: i64, out: u8[>..]&) -> bool {
+fn pair_index(id: i64, ch: i64) -> i64 {
     let table = CODECS[id];
     var lo = 0;
     var hi = table.count;
@@ -45,15 +46,15 @@ fn mapped_pair(id: i64, ch: i64, out: u8[>..]&) -> bool {
         let mid = (lo+hi)/2;
         let offset = table.reverse+mid*(table.width+2);
         let value = index_char(offset,table.width);
-        if value == ch {
-            let at = offset+table.width;
-            out.push(MULTIBYTE[at]);
-            out.push(MULTIBYTE[at+1]);
-            return true;
-        }
+        if value == ch { return offset+table.width; }
         if value < ch { lo = mid+1; } else { hi = mid; }
     }
-    return false;
+    return -1;
+}
+
+fn write_pair(out: u8[>..]&, at: i64) {
+    out.push(MULTIBYTE[at]);
+    out.push(MULTIBYTE[at+1]);
 }
 
 // The GB18030 range index advances both columns by one between rows.
@@ -239,7 +240,7 @@ fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
 // ISO-2022-JP. encoding_rs reports U+FFFD for these three failures.
 fn iso_control(ch: i64) -> bool { ch == 14 || ch == 15 || ch == 27 }
 
-fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
+fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document: bool) -> bool {
     let limit = unix::document_limit();
     let id = codec(name);
     if id < 0 { return false; }
@@ -252,18 +253,23 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool 
         p = q;
         if ch < 128 {
             if id == ISO_2022_JP {
-                if iso_control(ch) { return false; }
                 if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state,ASCII_SET,out); }
+                if iso_control(ch) {
+                    if !document { return false; }
+                    numeric_reference(out,0xfffd);
+                    continue;
+                }
             }
             out.push(ch as u8);
             continue;
         }
         if id == GB18030 {
-            if ch == 0xe5e5 { return false; }
             if ch == 0x20ac && name == "GBK" { out.push(0x80); continue; }
-            if mapped_pair(id,ch,out) { continue; }
-            if name == "GBK" { return false; }
-            gb18030_encode(ch,out);
+            let at = pair_index(id,ch);
+            if ch != 0xe5e5 && at >= 0 { write_pair(out,at); }
+            else if ch != 0xe5e5 && name != "GBK" { gb18030_encode(ch,out); }
+            else if document { numeric_reference(out,ch); }
+            else { return false; }
             continue;
         }
         if id == JIS0208 || id == SHIFT_JIS || id == ISO_2022_JP {
@@ -272,8 +278,7 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool 
                 out.push(if ch == 0xa5 { 0x5c } else { 0x7e });
                 continue;
             }
-            if id == ISO_2022_JP { iso_state(state,KANJI,out); }
-            else if ch >= 0xff61 && ch <= 0xff9f {
+            if id != ISO_2022_JP && ch >= 0xff61 && ch <= 0xff9f {
                 if id == JIS0208 { out.push(0x8e); }
                 out.push((ch-0xff61+0xa1) as u8);
                 continue;
@@ -282,12 +287,22 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool 
             if ch == 0x2212 {
                 if id == SHIFT_JIS { out.append("\x81\x7c"); }
                 else if id == JIS0208 { out.append("\xa1\xdd"); }
-                else { out.append("\x21\x5d"); }
+                else { iso_state(state,KANJI,out); out.append("\x21\x5d"); }
                 continue;
             }
         }
-        if !mapped_pair(id,ch,out) { return false; }
+        let at = pair_index(id,ch);
+        if at >= 0 {
+            if id == ISO_2022_JP { iso_state(state,KANJI,out); }
+            write_pair(out,at);
+        } else if document {
+            // Numeric references are safe in both Roman and ASCII states.
+            if state == KANJI { iso_state(state,ASCII_SET,out); }
+            numeric_reference(out,ch);
+        } else { return false; }
     }
-    if state != ASCII_SET { iso_state(state,ASCII_SET,out); }
+    // Helix passes an empty final chunk to Encoder::encode_from_utf8,
+    // which returns before encoding_rs can emit a trailing escape.
+    if !document && state != ASCII_SET { iso_state(state,ASCII_SET,out); }
     return out.len <= limit;
 }

@@ -699,9 +699,27 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                 result = self.snapshot("i1<ret>2<esc>:w<ret>", path.name)
                 self.assertFalse(result["error"], result)
                 self.assertEqual(path.read_bytes(), bom + "1\r\n2café\r\n".encode(codec))
-        path = self.file("latin", b"\xa3\n")
-        self.assertTrue(self.snapshot("i😀<esc>:w<ret>", path.name)["error"])
-        self.assertEqual(path.read_bytes(), b"\xa3\n")
+        path = self.file("latin", "£\n".encode())
+        result = self.snapshot("i😀<esc>:encoding windows-1252<ret>:w<ret>", path.name)
+        self.assertFalse(result["error"], result)
+        self.assertFalse(result["modified"])
+        self.assertEqual(result["text"], "😀£\n")
+        self.assertEqual(path.read_bytes(), b"&#128512;\xa3\n")
+
+    def test_write_references_and_escape_state(self):
+        for text, expected in [
+            ("日", b"\x1b$BF|"),
+            ("日\x0f", b"\x1b$BF|\x1b(B&#65533;"),
+            ("¥😀", b"\x1b(J\\&#128512;"),
+            ("¥😄日😄¥", b"\x1b(J\\&#128516;\x1b$BF|\x1b(B&#128516;\x1b(J\\"),
+        ]:
+            with self.subTest(text=text):
+                path = self.file("jis.txt", text.encode())
+                result = self.snapshot(
+                    ":set insert-final-newline false<ret>:encoding ISO-2022-JP<ret>:w<ret>", path.name)
+                self.assertFalse(result["error"], result)
+                self.assertEqual(result["text"], text)
+                self.assertEqual(path.read_bytes(), expected)
 
     def test_detect_encoding(self):
         for codec, canonical, line in [

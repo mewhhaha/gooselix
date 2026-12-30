@@ -109,7 +109,7 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     var converted: u8[>..] = [];
     let direct = !doc.bom && encoding::utf8(doc.encoding);
     if (direct && !encoding::valid_utf8(contents)) ||
-       (!direct && !encoding::encode(contents,doc.encoding,doc.bom,converted)) {
+       (!direct && !encoding::encode(contents,doc.encoding,doc.bom,converted,true)) {
         fail(e,if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
                else { "Cannot represent text in the selected encoding" });
         return false;

@@ -86,17 +86,21 @@ fn decode_text(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool
 
 fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) -> bool {
     if utf8(to) { return decode_text(src,from,out,false); }
-    if !utf8(from) { return false; }
+    return utf8(from) && from_utf8(src,to,out,false);
+}
+
+fn from_utf8(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool) -> bool {
+    if utf8(to) { return decode_text(src,to,out,false); }
     let units = unicode_units(to);
     if units != 0 { return encode_units(src,units,out); }
     let index = single_byte_index(to);
-    if index >= 0 { return encode_single(src,index,out); }
+    if index >= 0 { return encode_single(src,index,out,document); }
     if to == "replacement" {
         if src.len > unix::document_limit()-out.len { return false; }
         out.append(src);
         return true;
     }
-    return encode_multibyte(src,to,out);
+    return encode_multibyte(src,to,out,document);
 }
 
 fn identify(data: const u8[:], preferred: const u8[:], name: u8[>..]&) -> i64 {
@@ -143,7 +147,7 @@ fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bo
     return decode_text(raw,name,data,true);
 }
 
-fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> bool {
+fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&, document: bool = false) -> bool {
     if bom {
         if utf8(name) { out.append("\xef\xbb\xbf"); }
         if name == "utf-32le" || name == "UTF-32LE" { out.append("\xff\xfe\x00\x00"); }
@@ -151,5 +155,5 @@ fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> boo
         if name == "utf-16le" || name == "UTF-16LE" { out.append("\xff\xfe"); }
         if name == "utf-16be" || name == "UTF-16BE" { out.append("\xfe\xff"); }
     }
-    return convert(text,"utf-8",name,out);
+    return from_utf8(text,name,out,document);
 }

@@ -452,6 +452,13 @@ def run(root):
     check(root, ":set insert-final-newline false<ret>:encoding utf-16le<ret>:w<ret>", text,
           message=b"Encoded file exceeds the document size limit")
     assert text.read_bytes() == original
+    # Numeric character references can exceed the limit even when the
+    # original text and every individual code point fit comfortably.
+    large = "β".encode() * (3 * MIB) + b"\n"
+    text.write_bytes(large)
+    check(root, ":encoding windows-1252<ret>:w<ret>", text,
+          message=b"Encoded file exceeds the document size limit")
+    assert text.read_bytes() == large
     check(root, "", data=original + b"x", message=b"Could not read stdin")
     text.write_bytes(b"\xff\xfe" + "中".encode("utf-16le") * (6 * MIB))
     check(root, "", text, message=b"Decoded text exceeds the document size limit")

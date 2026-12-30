@@ -75,6 +75,8 @@ build/hx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
 
 Use `:w --no-format` or `:w --no-code-actions` to skip that part of saving. For a rename in the current directory, use `:mv ./new-name`. The fork checks the supplied parent directory, so a bare filename has an empty parent. `:mv!` also creates missing parent directories. Both commands can replace a destination file.
 
+Use `:encoding` to check the file encoding. Saving a character that the encoding cannot represent writes a decimal character reference to disk, as in Helix. For example, saving `β` as Windows-1252 writes `&#946;`. The buffer keeps the original character until you reload. Choose `:encoding utf-8` before saving to keep the character in the file.
+
 Edits reach disk through write commands. Commands in `--keys` can execute programs and change files, so only supply trusted input.
 
 ## Development

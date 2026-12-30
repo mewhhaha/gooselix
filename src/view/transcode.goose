@@ -1,6 +1,6 @@
 // helix-view/src/document.rs::Encoder, and the WHATWG single-byte codecs.
-// The encoder works on the editor's UTF-8 byte stream. A failed conversion
-// aborts the save before any file is opened for writing.
+// Save uses encoding_rs numeric character references for unrepresentable
+// scalars. Strict conversions (including :character-info) report failure.
 namespace encoding;
 import std;
 import platform.linux;
@@ -44,7 +44,11 @@ fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = fa
     return out.len <= limit;
 }
 
-fn encode_single(src: const u8[:], index: i64, out: u8[>..]&) -> bool {
+fn numeric_reference(out: u8[>..]&, ch: i64) {
+    format(out,"&#",ch,";");
+}
+
+fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool) -> bool {
     let limit = unix::document_limit();
     var p = 0;
     while p < src.len {
@@ -53,8 +57,9 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&) -> bool {
         let ch,q = hx::decode_char(src,p);
         var i = 0;
         while i < 128 && INDEXES[index][i] != ch { i += 1; }
-        if i == 128 { return false; }
-        out.push((128+i) as u8);
+        if i < 128 { out.push((128+i) as u8); }
+        else if document && q > p+1 { numeric_reference(out,ch); }
+        else { return false; }
         p = q;
     }
     return out.len <= limit;

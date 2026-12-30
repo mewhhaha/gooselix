@@ -1,7 +1,7 @@
 """Verify the disk codecs against the exact encoding_rs version used by Helix.
 
-Compare strict conversions and the document reader’s replacement mode
-separately. Include malformed input at the beginning, middle and end.
+Compare strict conversions, replacement decoding and saving separately.
+Include malformed input at the beginning, middle and end.
 """
 import argparse
 import hashlib
@@ -14,13 +14,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "96c84f68a029cef79463bd1f9dc6e02d6a6fc22cafb762faba19b19123560764"
 LOSSY = "eb9ecd0f1804f20df9667a684b79e60acb1bc9d93917af85860de7334ca5a74f"
+WRITTEN = "918dfc0dac4ee065587ca7cd11403beda106fff8d0e73191597c5c657cdbcd1a"
+STRICT, READ, SAVE = range(3)
 REFERENCE = r"""
-use encoding_rs::{Encoding, EncoderResult};
+use encoding_rs::{Encoding, EncoderResult, CoderResult};
 use std::io::{self, Read, Write};
 fn main() {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input).unwrap();
-    let replace = input[0] != 0;
+    let mode = input[0];
     let mut it = input[1..].splitn(2, |&b| b == 0);
     let codec = Encoding::for_label(it.next().unwrap()).unwrap();
     let mut data = it.next().unwrap();
@@ -29,7 +31,18 @@ fn main() {
     while let Some((&n, rest)) = data.split_first() {
         let (bytes, next) = rest.split_at((n & 127) as usize);
         data = next;
-        if replace {
+        if mode == 2 {
+            // helix_view::document::to_writer encodes each nonempty
+            // chunk with last=false and returns early on the empty one.
+            let text = std::str::from_utf8(bytes).unwrap();
+            let (result, read, written, _) = codec.new_encoder()
+                .encode_from_utf8(text, &mut scratch, false);
+            assert_eq!(result, CoderResult::InputEmpty);
+            assert_eq!(read, text.len());
+            assert!(written < 255);
+            output.push(written as u8);
+            output.extend_from_slice(&scratch[..written]);
+        } else if mode == 1 {
             let (text, _) = codec.decode_without_bom_handling(bytes);
             output.push(text.len() as u8);
             output.extend_from_slice(text.as_bytes());
@@ -90,10 +103,11 @@ def byte_sequences(codec, single):
         yield from map(four, [188999, 189000, 189001, 1237574, 1237575, 1237576])
 
 
-def records(codec, single, replace):
-    for raw in byte_sequences(codec, single):
-        yield False, raw
-    if replace:
+def records(codec, single, mode):
+    if mode != SAVE:
+        for raw in byte_sequences(codec, single):
+            yield False, raw
+    if mode == READ:
         if codec not in single:
             rng = random.Random(56221)
             for _ in range(5000):
@@ -114,12 +128,17 @@ def records(codec, single, replace):
         yield True, chr(cp).encode()
     for text in ["¥abc\\¥~", "ABC日本語¥ 食~", "ｶﾅ日本語Ａ", "中文 € עברית", "東京\n日本", "a\x1bb"]:
         yield True, text.encode()
+    if mode == SAVE:
+        rng = random.Random(27393)
+        chars = "A~\\¥؏王⻘‾ｸ€ἆ🙂師歩あい\ue5e5中กא界升簡ǐ\x0e\x0f\x1b\n"
+        for _ in range(500):
+            yield True, "".join(rng.choices(chars, k=15)).encode()
 
 
-def data_for(codec, single, replace):
-    data = bytearray(bytes([replace]) + codec.encode() + b"\0")
+def data_for(codec, single, mode):
+    data = bytearray(bytes([mode]) + codec.encode() + b"\0")
     count = 0
-    for encode, record in records(codec, single, replace):
+    for encode, record in records(codec, single, mode):
         count += 1
         data.append(len(record) + 128 * encode)
         data.extend(record)
@@ -138,18 +157,18 @@ def unpack(data):
             pos += length
 
 
-def check(oracle, replace):
+def check(oracle, mode):
     table = (ROOT / "src/view/encoding_labels.goose").read_text()
     single = set(re.findall(r'if name == "([^"]+)"', table))
     codecs = single | {"ISO-2022-JP", "EUC-JP", "EUC-KR", "gb18030", "GBK", "Shift_JIS", "Big5"}
     assert len(codecs) == 36
-    if replace:
+    if mode == READ:
         codecs.update(["UTF-8", "UTF-16LE", "UTF-16BE"])
     total = 0
     digest = hashlib.sha256()
     errors = 0
     for codec in sorted(codecs):
-        data, count = data_for(codec, single, replace)
+        data, count = data_for(codec, single, mode)
         got = subprocess.check_output([ROOT / "build/test_codecs", "--"], input=data)
         digest.update(codec.encode() + b"\0")
         digest.update(got)
@@ -158,7 +177,7 @@ def check(oracle, replace):
             expected = subprocess.check_output([oracle], input=data)
             if got != expected:
                 bad = 0
-                for item, answer, ref in zip(records(codec, single, replace), unpack(got), unpack(expected), strict=True):
+                for item, answer, ref in zip(records(codec, single, mode), unpack(got), unpack(expected), strict=True):
                     if answer != ref:
                         if bad < 4:
                             print(codec, item, "got", answer, "expected", ref, flush=True)
@@ -166,7 +185,7 @@ def check(oracle, replace):
                 print(codec, bad, "differences", flush=True)
                 errors += bad
     assert errors == 0, errors
-    expected_digest = LOSSY if replace else DIGEST
+    expected_digest = (DIGEST, LOSSY, WRITTEN)[mode]
     assert digest.hexdigest() == expected_digest, (digest.hexdigest(), "Rerun with --reference-dir to compare records")
     print(f"{total} codec conversions across {len(codecs)} encodings passed")
 
@@ -176,8 +195,8 @@ def main():
     parser.add_argument("--reference-dir", type=Path, help="target/debug/deps from the reference editor")
     args = parser.parse_args()
     if not args.reference_dir:
-        check(None, False)
-        check(None, True)
+        for mode in (STRICT, READ, SAVE):
+            check(None, mode)
         return
     deps = args.reference_dir.resolve()
     lib = max(deps.glob("libencoding_rs-*.rlib"), key=lambda f: f.stat().st_mtime)
@@ -185,8 +204,8 @@ def main():
         exe = Path(work) / "reference"
         subprocess.run(["rustc", "--edition=2021", "-O", "-", "-L", f"dependency={deps}",
                         "--extern", f"encoding_rs={lib}", "-o", exe], input=REFERENCE.encode(), check=True)
-        check(exe, False)
-        check(exe, True)
+        for mode in (STRICT, READ, SAVE):
+            check(exe, mode)
 
 
 if __name__ == "__main__":
