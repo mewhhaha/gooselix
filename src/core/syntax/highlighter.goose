@@ -321,7 +321,8 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
 }
 
 fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
-               past: i64, revision: i64, marks: Mark[>..]&, locals: Span[>..]&) {
+               past: i64, revision: i64, marks: Mark[>..]&, locals: Span[>..]&,
+               dump: bool, edges: i64[>..]&) {
     if prefix_generation != generation {
         prefixes.clear();
         prefix_source.clear();
@@ -330,7 +331,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         prefix_generation = generation;
     }
     var caps: Capture[>..] = [];
-    let large = layer.parent < 0 && revision >= 0 && first > 16384;
+    let large = !dump && layer.parent < 0 && revision >= 0 && first > 16384;
     let slot = if large { matching_prefix(layer.language,text,first,revision) } else { -1 };
     if slot >= 0 {
         let entry = prefixes[slot];
@@ -348,6 +349,15 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     if !large {
         let until = if layer.end-layer.start <= 65536 { layer.end } else { past };
         if layer_query(layer,spans,text,"locals",layer.start,until,revision,caps) {
+            // The highlighter sees references and discard captures even
+            // when they supply no style. Each still starts a dump span.
+            if dump {
+                for &c in caps {
+                    if c.start < c.end && c.name != "local.scope" && !starts_with(c.name,"local.definition.") {
+                        edges.push(c.start);
+                    }
+                }
+            }
             let _ = references(text,caps,first,past,marks,locals);
         }
         return;
@@ -449,7 +459,7 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
-    local_marks(layer,spans,text,first,past,revision,marks,locals);
+    local_marks(layer,spans,text,first,past,revision,marks,locals,dump,edges);
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }

@@ -91,6 +91,8 @@ def compare(goose, reference, env):
     for language, text, member, expected in [
         ("ron", "Config(start_difficulty: Easy,)\n", "Easy", "variable.other.member"),
         ("dart", "void f() { var get = 1; var set = 2; }\n", "get", "variable.builtin"),
+        # An unresolved local reference still begins a new output span.
+        ("dart", "void f() { print('done ${100 / lines}%'); }\n", "lines", "embedded"),
     ]:
         path = Path(env["HOME"]) / f"capture.{language}"
         path.write_text(text, encoding="utf-8")
