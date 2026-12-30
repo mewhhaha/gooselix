@@ -3,6 +3,7 @@
 // interpolation nodes excluded unless a pattern requests their inclusion.
 namespace ts;
 import std;
+import platform.linux;
 import core.syntax;
 import core.line_ending;
 import core.syntax.query_result;
@@ -21,6 +22,21 @@ struct Layer {
     id: i64 = -1,
     first: i64 = 0,
     past: i64 = 0,
+}
+
+// Both the display and the command paths can visit thousands of small
+// injections. Bound the storage used by complete layers and their ranges,
+// including scratch ranges used to resolve overlapping injections.
+struct LayerLimits {
+    layers: i64,
+    spans: i64,
+}
+
+fn layer_limits() -> LayerLimits {
+    let budget = min(unix::document_limit(),MAX_PAYLOAD);
+    let layer = [Layer { .. }];
+    let span = [Span { .. }];
+    LayerLimits { layers: budget/bytes_of(layer).len, spans: budget/bytes_of(span).len }
 }
 
 struct Candidate {
@@ -92,26 +108,33 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     if out.len > begin+1 { for j in begin..out.len { out[j].same_match = true; } }
 }
 
-fn include_content(c: const Capture&, spans: Span[>..]&, sequence: i64 = -1) {
+fn include_content(c: const Capture&, spans: Span[>..]&, limit: i64, sequence: i64 = -1) -> bool {
     var start = c.start;
     if !c.include_children {
         for child in children[c.child_first..c.child_end] {
             // Zero-width nodes such as Markdown block_continuation
             // exclude no bytes. Splitting at one breaks child selection.
             if child.start >= child.end || (!child.named && c.include_unnamed) { continue; }
-            if child.start > start { spans.push(Span { start: start, end: child.start, sequence: sequence, .. }); }
+            if child.start > start {
+                if spans.len >= limit { return false; }
+                spans.push(Span { start: start, end: child.start, sequence: sequence, .. });
+            }
             start = max(start,child.end);
         }
     }
-    if c.end > start { spans.push(Span { start: start, end: c.end, sequence: sequence, .. }); }
+    if c.end > start {
+        if spans.len >= limit { return false; }
+        spans.push(Span { start: start, end: c.end, sequence: sequence, .. });
+    }
+    true
 }
 
 // A nested injection must not reintroduce a portion of text deliberately
 // omitted by its host, such as a template interpolation between two spans.
-fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
+fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64, limit: i64) -> bool {
     if first == spans.len || host.first == host.past ||
        (host.first+1 == host.past && spans[host.first].start == host.start &&
-        spans[host.first].end == host.end) { return; }
+        spans[host.first].end == host.end) { return true; }
     var clipped: Span[>..] = [];
     var j = host.first;
     var high = host.past;
@@ -129,13 +152,17 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
             if from < to {
                 if clipped.len > capture && clipped[clipped.len-1].end == from {
                     clipped[clipped.len-1].end = to;
-                } else { clipped.push(Span { start: from, end: to, sequence: s.sequence, .. }); }
+                } else {
+                    if clipped.len >= limit-first { return false; }
+                    clipped.push(Span { start: from, end: to, sequence: s.sequence, .. });
+                }
             }
             k += 1;
         }
     }
     spans.pop_n(spans.len-first);
     spans.append(clipped);
+    true
 }
 
 fn visible_content(spans: const Span[:], first: i64, past: i64) -> bool {
@@ -154,7 +181,7 @@ fn source_order(a: Candidate, b: Candidate) -> bool {
 // only competes with identical matches. Including children also puts
 // nested content in competition, with later query patterns tried first.
 fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
-              spans: Span[>..]&) {
+              spans: Span[>..]&, limit: i64) -> bool {
     sort(queue) { a,b => source_order(a,b) };
     let scratch = spans.len;
     var first = 0;
@@ -197,8 +224,10 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
                 }
                 if at < n && spans[at].start < item.end { item.used = true; continue; }
             }
-            include_content(results[item.index],spans,i);
-            restrict_spans(host,spans,n);
+            if !include_content(results[item.index],spans,limit,i) || !restrict_spans(host,spans,n,limit) {
+                spans.pop_n(spans.len-scratch);
+                return false;
+            }
             if n == spans.len { item.used = true; continue; }
             if at < n {
                 reverse(spans[at..n]);
@@ -217,11 +246,12 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
         sort(queue[first..past]) { a,b => source_order(a,b) };
         first = past;
     }
+    true
 }
 
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64,
-                unavailable: bool = false, capacity: i64 = 0, revision: i64 = -1) {
+                unavailable: bool, limits: LayerLimits, revision: i64 = -1) -> bool {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
@@ -231,27 +261,33 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         first = past;
     }
     let host = layers[parent];
-    prioritize(queue,results,host,spans);
-    let limit = if capacity > 0 { capacity } else if unavailable { 2048 } else { 128 };
+    if !prioritize(queue,results,host,spans,limits.spans) { return false; }
     var origin = host.origin;
     var previous = host.start;
     for c,i in queue {
-        if c.used || layers.len >= limit { continue; }
+        if c.used { continue; }
+        if layers.len >= limits.layers { return false; }
         let item .= results[c.index];
         var layer = Layer { language: c.language, start: c.start, end: c.end, parent: parent,
                             depth: host.depth + 1, first: spans.len, .. };
-        include_content(item,spans,c.sequence);
-        if item.combined || c.same_match {
+        var fits = include_content(item,spans,limits.spans,c.sequence);
+        if fits && (item.combined || c.same_match) {
             for j in i+1..queue.len {
                 let other .= queue[j];
                 if other.used || other.language != c.language || other.pattern != c.pattern { continue; }
                 if !item.combined && results[other.index].group != item.group { continue; }
-                include_content(results[other.index],spans,other.sequence);
+                if !include_content(results[other.index],spans,limits.spans,other.sequence) {
+                    fits = false;
+                    break;
+                }
                 other.used = true;
                 layer.end = other.end;
             }
         }
-        restrict_spans(host,spans,layer.first);
+        if !fits || !restrict_spans(host,spans,layer.first,limits.spans) {
+            spans.pop_n(spans.len-layer.first);
+            return false;
+        }
         layer.past = spans.len;
         if !visible_content(spans[layer.first..],view_start,view_end) {
             spans.pop_n(spans.len-layer.first);
@@ -261,10 +297,10 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         var cycle = false;
         while ancestor >= 0 {
             let outer .= layers[ancestor];
-            if outer.language == layer.language && outer.start == layer.start && outer.end == layer.end {
-                cycle = true;
-                break;
-            }
+            // Each query is confined to its host. Once the source range
+            // shrinks, no more distant ancestor can be an exact cycle.
+            if outer.start != layer.start || outer.end != layer.end { break; }
+            if outer.language == layer.language { cycle = true; break; }
             ancestor = outer.parent;
         }
         if !cycle {
@@ -289,6 +325,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             layers.push(layer);
         } else { spans.pop_n(spans.len-layer.first); }
     }
+    true
 }
 
 // injection.combined needs the full query even for a single visible
@@ -305,13 +342,14 @@ var display_index = InjectionIndex {};
 var metadata_index = InjectionIndex {};
 
 fn indexed_children(index: const InjectionIndex&, revision: i64, first: i64, past: i64,
-                    layers: Layer[>..]&, spans: Span[>..]&, unavailable: bool) -> bool {
+                    layers: Layer[>..]&, spans: Span[>..]&) -> bool {
     if revision < 0 || index.generation != generation || revision != index.revision ||
        index.layers.len == 0 || index.layers[0].language != layers[0].language ||
        index.layers[0].end != layers[0].end { return false; }
-    let limit = if unavailable { 2048 } else { 128 };
+    // A cached root already fit within both budgets. A viewport can
+    // only remove layers and ranges from this set.
     for &item in index.layers[1..] {
-        if layers.len >= limit || item.start >= past { break; }
+        if item.start >= past { break; }
         if item.end <= first { continue; }
         let pieces = index.spans[item.first..item.past];
         if !visible_content(pieces,first,past) { continue; }
@@ -325,7 +363,7 @@ fn indexed_children(index: const InjectionIndex&, revision: i64, first: i64, pas
 }
 
 fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revision: i64,
-                  results: const Capture[:], unavailable: bool) -> bool {
+                  results: const Capture[:], unavailable: bool, limits: LayerLimits) -> bool {
     // At most one node per capture and one more range per excluded child.
     // Larger inputs fall back to resolving only the requested viewport.
     if revision < 0 || revision >= PREVIEW_REVISION_BASE ||
@@ -333,7 +371,10 @@ fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revisi
     index.layers.clear();
     index.spans.clear();
     index.layers.push(root);
-    add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,results.len+1,revision);
+    index.revision = -1;
+    if !add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,limits,revision) {
+        return false;
+    }
     index.revision = revision;
     index.generation = generation;
     true
@@ -401,17 +442,17 @@ fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
     // persistent revision reuse the tree across related syntax queries.
     layer_serial += 1;
     out.push(Layer { language: language, start: 0, end: text.len, id: layer_serial, .. });
-    var i = if indexed_children(index,revision,first,past,out,spans,unavailable) { 1 } else { 0 };
+    let limits = layer_limits();
+    var i = if indexed_children(index,revision,first,past,out,spans) { 1 } else { 0 };
     var results: Capture[>..] = [];
     while i < out.len {
         let layer = out[i];
         results.clear();
-        if layer.depth >= 8 { i += 1; continue; }
         let ok,combined = query_injections(layer,spans,text,first,past,revision,results);
         if ok {
-            if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable) ||
-               !indexed_children(index,revision,first,past,out,spans,unavailable) {
-                add_children(i,text,results,out,spans,first,past,unavailable,0,revision);
+            if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable,limits) ||
+               !indexed_children(index,revision,first,past,out,spans) {
+                if !add_children(i,text,results,out,spans,first,past,unavailable,limits,revision) { break; }
             }
         }
         i += 1;

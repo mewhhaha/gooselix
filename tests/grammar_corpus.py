@@ -58,6 +58,15 @@ def combined_cases():
             yield "rust", "".join(prefix + line + "\n" for line in lines)
 
 
+def nested_cases():
+    """Exercise deep macro expansion and many sibling syntax layers."""
+    for depth in (7, 8, 9, 16, 24, 51):
+        body = "outer!(" * depth + 'println!("hello {user}")' + ")" * depth
+        yield "rust", "fn main() { " + body + "; }\n"
+    for blocks in (127, 130, 2047, 2050, 2500):
+        yield "html", "<script>var x=2;</script>\n" * blocks
+
+
 def fixtures():
     for path in sorted((ROOT / "tests/indent").iterdir()):
         if path.is_file():
@@ -147,6 +156,7 @@ def compare(goose, reference, env):
 
     for name, cases, expected in [
         ("injection", injection_cases, "925e8b71a83b54361f48aa380d86dddb3a1e19dd7cb1c95848716a73aea4c401"),
+        ("nested injection", nested_cases, "fd12c7a9e8022276059ab5ddfb1bcab4ade198e8b450c342942bf6d9fb86629a"),
         ("Rust documentation", combined_cases, "c7a97e45d013ff594aa1349c3a25ad1cc7d0fedfb960bd696d021314ad61fdf8"),
     ]:
         digest = hashlib.sha256()

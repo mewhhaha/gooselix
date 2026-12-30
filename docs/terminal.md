@@ -812,10 +812,11 @@ edits, undo and redo, the lexer only reuses states before the first
 changed byte. If the necessary transactions have fallen out of the last
 128 changes, it starts again at the beginning of the file. It cannot reproduce a full parse. The native protocol limits
 query text, range storage and individual replies to 32 MiB each. Decoded
-syntax records must also fit in the build’s stack reserve. Nested injections
-are limited to eight levels and 128 rendering layers. Commands that also request language
-metadata for missing grammars can retain up to 2,048 layers. Very large
-responses, incompatible grammars, and unsupported queries can fall back to
+syntax records must also fit in the build’s stack reserve. The injection
+walker visits children iteratively and stops cycles that would parse the
+same language at the same offsets. Its layer and range tables each use up
+to 32 MiB or the build's document limit, whichever is smaller. On exhaustion
+it keeps complete layers already collected. Very large responses, incompatible grammars, and unsupported queries can fall back to
 lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing of an opened document runs synchronously. The first jump deep into a

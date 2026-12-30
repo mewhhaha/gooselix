@@ -406,6 +406,7 @@ fn main() {
     rainbow_scopes();
     bracket_overlay();
     match_slots();
+    many_injections();
     incremental();
     long_function();
     paged_locals();
@@ -669,7 +670,7 @@ fn bounded_ranges() {
     ts::children.push(ts::Span { start: 74, end: 74, named: true, .. });
     let cap = ts::Capture { start: 65, end: 83, group: 0,
                         child_first: index, child_end: index+1, .. };
-    ts::include_content(cap,content);
+    assert(ts::include_content(cap,content,32));
     ts::children.pop_n(1);
     assert(content.len == 1 && content[0].start == 65 && content[0].end == 83);
     var ranges: ts::Span[>..] = [
@@ -678,7 +679,8 @@ fn bounded_ranges() {
         ts::Span { start: 2, end: 20, .. },
     ];
     let layer = ts::Layer { start: 0, end: 25, first: 0, past: 2, .. };
-    ts::restrict_spans(layer,ranges,2);
+    assert(!ts::restrict_spans(layer,ranges,2,3) && ranges.len == 3);
+    assert(ts::restrict_spans(layer,ranges,2,32));
     assert(ranges.len == 4 && ranges[2].start == 2 && ranges[2].end == 10);
     assert(ranges[3].start == 17 && ranges[3].end == 20);
     var out: ts::Mark[>..] = [];
@@ -823,10 +825,31 @@ fn injection_precedence() {
         ts::Capture { start: 25, end: 29, name: "injection.content", group: 3, pattern: 8,
                       injection: syntax::language_id("html"), .. },
     ];
-    ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true);
+    assert(ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,ts::layer_limits()));
     assert(layers.len == 4 && layers[1].language == syntax::language_id("json"));
     assert(layers[2].start == 15 && layers[2].end == 22 && layers[2].past-layers[2].first == 2);
     assert(layers[3].start == 25 && layers[3].end == 29);
+    // Capacity exhaustion must not retain the first half of a disjoint
+    // layer or invalidate the preceding sibling's range.
+    for limits in [ts::LayerLimits { layers: 2, spans: 9 },ts::LayerLimits { layers: 8, spans: 2 }] {
+        layers.pop_n(layers.len-1);
+        spans.clear();
+        assert(!ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,limits));
+        assert(layers.len == 2 && spans.len == 1 && spans[0].start == 3 && spans[0].end == 13);
+    }
+    // A chain of aliases injecting each other at the same offsets must
+    // terminate even though legitimate nesting has no fixed depth.
+    let json = syntax::language_id("json");
+    let rust = syntax::language_id("rust");
+    layers.pop_n(1);
+    spans.clear();
+    for lang in [json,rust] {
+        let same = [ts::Capture { start: 0, end: 30, name: "injection.content", group: 0,
+                                  injection: lang, include_children: true, .. }];
+        let parent = layers.len-1;
+        assert(ts::add_children(parent,"012345678901234567890123456789",same,layers,spans,0,30,true,ts::layer_limits()));
+    }
+    assert(layers.len == 2 && spans.len == 1 && layers[1].language == json);
     var adjacent: ts::Span[>..] = [
         ts::Span { start: 0, end: 10, .. },
         ts::Span { start: 10, end: 20, .. },
@@ -834,8 +857,34 @@ fn injection_precedence() {
         ts::Span { start: 2, end: 23, .. },
     ];
     let layer = ts::Layer { start: 0, end: 25, first: 0, past: 3, .. };
-    ts::restrict_spans(layer,adjacent,3);
+    assert(ts::restrict_spans(layer,adjacent,3,4));
     assert(adjacent.len == 4 && adjacent[3].start == 2 && adjacent[3].end == 23);
+}
+
+fn many_injections() {
+    var html: u8[>..] = [];
+    let line = "<script>var x=2;</script>\n";
+    for _ in 160 { html.append(line); }
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("html",html,0,html.len,53012,0,marks));
+    assert(scope_count(html,marks,"constant.numeric.float","2") == 160);
+
+    // Combined documentation causes the root candidates to be indexed.
+    // Reusing that index must preserve macros past the first 128 children.
+    var rust: u8[>..] = [];
+    rust.append("/// many calls\nfn main() {\n");
+    for _ in 160 { rust.append("go!(1);\n"); }
+    rust.append("}\n");
+    for _ in 2 {
+        var stack: ts::Layer[>..] = [];
+        var spans: ts::Span[>..] = [];
+        assert(ts::layers("rust",rust,0,rust.len,53013,stack,spans));
+        var calls = 0;
+        for layer in stack {
+            if layer.parent == 0 && layer.language == syntax::language_id("rust") { calls += 1; }
+        }
+        assert(calls == 160);
+    }
 }
 
 fn format_injection() {
