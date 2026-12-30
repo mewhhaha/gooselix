@@ -109,8 +109,9 @@ fn cycle_buffer(e: Editor&, delta: i64) {
 
 fn windows(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "vsplit" || cmd == "hsplit" || cmd == "vsplit_new" || cmd == "hsplit_new" {
-        let id = if ends_with(cmd,"_new") { new_scratch(e) } else { e.doc };
-        switch(e,id,if cmd[0] == 'v' { 1 } else { 2 });
+        let split = if cmd[0] == 'v' { 1 } else { 2 };
+        if ends_with(cmd,"_new") { switch(e,new_scratch(e),split); }
+        else { split_current(e,split); }
     } else if cmd == "wclose" { close(e,false,false); }
     else if cmd == "wonly" {
         for node,i in e.tree.nodes {

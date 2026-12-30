@@ -95,7 +95,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make xtask ARGS="highlight-check rust python"` | Verify exact syntax highlight names in the original fixtures |
 | `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
-| `make test-buffers` | Replay [11,207 file sessions](docs/porting.md#file-backed-comparisons) covering panes, reads, saves, moves, encodings and EditorConfig |
+| `make test-buffers` | Replay [12,374 file sessions](docs/porting.md#file-backed-comparisons) covering panes, reads, saves, moves, encodings and EditorConfig |
 | `make bench-words` | Compare serial and parallel word completion on 150,000 distinct words |
 | `make bench-cursor` | Time cursor rasterization, individual terminal frames and full playback clips |
 | `make bench-latency` | Measure terminal redraw time after individual inserts at the start and end of large files |

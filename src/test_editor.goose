@@ -706,7 +706,10 @@ fn object_selection_tests() {
     let left = e.tree.focus;
     let original = [hx::range(3,1),hx::range(7,8)];
     editor::remember_expansion(e,original,1);
-    editor::switch(e,doc,1);
+    editor::select(e,hx::range(7,3));
+    e.tree.nodes[left].vp.top = 4;
+    editor::split_current(e,1);
+    assert(e.ranges[..] == [hx::range(7,3)] && e.tree.nodes[e.tree.focus].vp.top == 4);
     let right = e.tree.focus;
     assert(e.syntax_stack.len == 2 && e.syntax_ranges.len == 4);
     editor::remember_expansion(e,[hx::range(1,7)],0);
@@ -725,7 +728,7 @@ fn object_selection_tests() {
     // An incompatible selection invalidates only the focused view.
     editor::remember_expansion(e,original,1);
     editor::switch(e,doc,2);
-    editor::select(e,hx::range(0,1));
+    assert(e.ranges[..] == [hx::range(0,1)] && e.tree.nodes[e.tree.focus].vp.top == 0);
     assert(!editor::restore_expansion(e));
     assert(e.syntax_stack.len == 1 && e.syntax_ranges.len == 2);
     editor::close(e,false,false);

@@ -471,9 +471,23 @@ fn save_view(e: Editor&) {
     e.views[index].vp = e.tree.nodes[view].vp;
 }
 
-fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
+fn restore_view(e: Editor&, source: i64) {
+    let index = state_index(e,source,e.doc);
+    if index >= 0 {
+        let s = e.views[index];
+        e.tree.nodes[e.tree.focus].vp = s.vp;
+        e.ranges.clear();
+        e.ranges.append(stored_ranges(s));
+        e.primary = s.primary;
+        normalize(e);
+    } else {
+        e.tree.nodes[e.tree.focus].vp = tui::Viewport {};
+        select(e,hx::point(0));
+    }
+}
+
+fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
-    let old_view = if source < 0 { e.tree.focus } else { source };
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
         hx::load_window(e.text_bytes,e.window,stored_text(e.docs[doc]),unix::document_limit());
@@ -486,19 +500,7 @@ fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
     e.serial += 1;
     e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
-    var index = state_index(e,view,doc);
-    if index < 0 && source >= 0 && old == doc { index = state_index(e,old_view,doc); }
-    if index >= 0 {
-        let s = e.views[index];
-        e.tree.nodes[view].vp = s.vp;
-        e.ranges.clear();
-        e.ranges.append(stored_ranges(s));
-        e.primary = s.primary;
-        normalize(e);
-    } else {
-        e.tree.nodes[view].vp = tui::Viewport {};
-        select(e,hx::point(0));
-    }
+    restore_view(e,view);
     e.mode = Mode.Normal;
     e.restore_cursor = false;
     e.follow = true;
@@ -591,7 +593,16 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
             list.current = 0;
         }
     }
-    activate(e,view,doc,source);
+    activate(e,view,doc);
+}
+
+// commands.rs::split copies the selection and scroll offset after switching.
+// Explicit file and picker targets keep the new pane's initial position,
+// even when they name the same document. Both paths clone the view history.
+fn split_current(e: Editor&, split: i64) {
+    let source = e.tree.focus;
+    switch(e,e.doc,split);
+    restore_view(e,source);
 }
 
 fn focus(e: Editor&, view: i64) {

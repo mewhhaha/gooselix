@@ -98,6 +98,39 @@ def command_paths(reference):
     print(f"{len(cases)} command prompt path completions matched the expected files")
 
 
+def same_document(exe, picker, action, interactive):
+    """Opening this file as a split starts at byte zero. A plain split copies the cursor."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        root.mkdir()
+        (root / ".helix").mkdir()
+        start = root / "start.txt"
+        start.write_text("abcdefghijk\n")
+        env = environment(tmp)
+        if interactive:
+            steps = [(b"3l", 0.1, None)]
+            if picker:
+                steps.extend([(b" " + picker.encode(), 0.2, None),
+                              (b"start", 0.23, None),
+                              (b"\x16" if action == "v" else b"\x13", 0.2, None)])
+            else:
+                steps.append((b"\x17" + action.encode(), 0.2, None))
+            steps.extend([(b"iX\x1b[27u:w\r", 5, b"written"),
+                          (b":q\r", 0.1, None),
+                          (b"iY\x1b[27u:wq\r", 5, None)])
+            code = terminal_exit(exe, start, env, steps)
+            assert code == 0, (exe, picker, action, code)
+        else:
+            split = f"<space>{picker}start<C-{action}>" if picker else f"<C-w>{action}"
+            keys = f"3l{split}iX<esc>:w<ret>:q<ret>iY<esc>:w<ret>"
+            row = subprocess.check_output([exe, "--json", "--keys", keys, start.name],
+                                          cwd=root, env=env, timeout=10)
+            assert json.loads(row)["views"] == 1, (picker, action, row)
+        expected = "XabcYdefghijk\n" if picker else "abcXYdefghijk\n"
+        assert start.read_text() == expected, (exe, picker, action, start.read_text(), expected)
+
+
 def duplicates():
     # Identical display labels must still point to different inodes, also
     # after restoring the last picker or switching to a split.
@@ -128,7 +161,13 @@ def main():
                     exercise(exe, name, picker, True)
             count += 1
     duplicates()
-    print(f"{count} file picker and search saves plus 3 pairs with matching display labels passed")
+    for picker in ("", "b", "f"):
+        for action in "sv":
+            same_document(EXE, picker, action, False)
+            if args.reference:
+                for exe in (args.reference.absolute(), EXE):
+                    same_document(exe, picker, action, True)
+    print(f"{count} file picker and search saves, 3 pairs with matching labels and 6 split checks passed")
 
 
 if __name__ == "__main__":

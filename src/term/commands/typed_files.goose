@@ -237,7 +237,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         switch(e,new_scratch(e),split);
     } else if cmd == "open" || cmd == "vsplit" || cmd == "hsplit" {
         let split = if cmd == "open" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
-        if args.items.len == 0 { switch(e,e.doc,split); }
+        if args.items.len == 0 && split != 0 { split_current(e,split); }
         for _,i in args.items {
             let file,pos = cli::parse_file(reg::get(args,i));
             var path_name: u8[>..] = [];

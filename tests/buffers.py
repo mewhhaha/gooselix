@@ -436,6 +436,34 @@ def open_commands():
     yield from open_multiple(["", "gn", "gp", "<C-w>w", "<C-o>", "<C-i>", "ga"])
 
 
+def goto_files():
+    """Quoted local names, multiple selections and paths relative to a nested file."""
+    for name in ["b.txt", "a.txt", "nest/d.txt", "missing.txt", "lib.rs", "日本語.txt", "base file.txt"]:
+        for move, layout, wrap in itertools.product(
+            ["%", "gg", "ge", "ggl", "geh", "gg3l", "%<A-;>"],
+            ("gf", "<C-w>f", "<C-w>F"), ("@", "'@'", "(@)", " @ ", "x=@,"),
+        ):
+            text = wrap.replace("@", name).replace(" ", "<space>")
+            yield dict(files=["a.txt", "b.txt"], split="", keys="%c" + text + "<esc>" + move + layout)
+
+    for targets in [
+        ("b.txt", "c.txt"), ("a.txt", "b.txt"), ("b.txt", "b.txt"), ("c.txt", "a.txt", "b.txt"),
+        ("b.txt", "nest/d.txt", "lib.rs"), ("nest/d.txt", "missing.txt"), ("lib.rs", "lib.py"),
+        ("b.txt", "", "c.txt"), ("d.txt", "../a.txt", "../c.txt"), ("café.txt", "café.txt"),
+        (" b.txt ", "  c.txt "), ("b.txt", "a.txt", "b.txt", "a.txt"),
+    ]:
+        first = "nest/d.txt" if targets[0] == "d.txt" else "a.txt"
+        text = "<ret>".join(targets).replace(" ", "<space>")
+        for layout, extra, split in itertools.product(
+            ("gf", "<C-w>f", "<C-w>F"), ("", "<C-o>", "ga", "<C-w>w", "gp", "gn"), ("", "vsplit"),
+        ):
+            keys = "%c" + text + "<esc>%<A-s>" + layout + extra
+            files = [first, "b.txt"]
+            if split and first == "nest/d.txt":
+                files.reverse()  # Keep both relative paths inside this session's directory.
+            yield dict(files=files, split=split, keys=keys)
+
+
 def navigation():
     """These unserved requests deliver their status via an editor callback."""
     yield from open_multiple(["gd", "gD", "gy", "gi", "gr"], wait=True)
@@ -496,6 +524,8 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "goto_files": "6676e3202c0a9dd365011a2ad145598054e680090a6dde40d386d6dd1a2f982e",
+    "links": "a11d4e57499bdf03e0bd5a0065bfb44dbd4d082168fac11824f05d362a8f4cc7",
     "configuration_edits": "7a99f566dd6995cadc6b7d938e3c1b0458b00716bf873dbe17f2a23123feeda3",
     "refresh": "4bc6a25c3f44e21c0e3773b477c7b068fac5b328a19d05e0ebb5ca2e963b699a",
     "settings_commands": "58efff60c7306967546ad87897d7ada70b049d7f51f9d6f2369f4cd0f1af1742",
@@ -585,6 +615,7 @@ def main():
             verify("destinations", focus, oracle, work)
             locations = list(read_commands())[::96] + list(open_commands())[::96]
             verify("locations", locations, oracle, work)
+            verify("links", list(goto_files())[::23], oracle, work)
             verify("layered", list(settings_commands())[::41], oracle, work)
             verify("refresh", list(configuration_edits())[::19], oracle, work)
         else:
@@ -602,6 +633,7 @@ def main():
             verify("long_paths", list(long_paths()), oracle, work)
             verify("read_commands", list(read_commands()), oracle, work)
             verify("open_commands", list(open_commands()), oracle, work)
+            verify("goto_files", list(goto_files()), oracle, work)
             verify("navigation", list(navigation()), oracle, work)
 
 
