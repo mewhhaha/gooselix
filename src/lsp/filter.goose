@@ -7,6 +7,8 @@ namespace svc;
 import lsp.connections;
 import lsp.incoming;
 import stdx.pool;
+import stdx.order;
+import core.completion;
 import lsp_types.completion;
 
 struct Response { provider: i64, value: json::Node? }
@@ -14,7 +16,7 @@ struct CompletionSpan { a: i64, b: i64 }
 struct CachedCompletion {
     label: CompletionSpan, filter: CompletionSpan, sort_key: CompletionSpan,
     kind: i64, preselect: bool, style: i64, encoded: CompletionSpan,
-    resolved: bool = false,
+    resolved: bool = false, display: CompletionSpan = CompletionSpan { 0, 0 }, score: i64 = -2,
 }
 
 struct CompletionQueue {
@@ -22,12 +24,15 @@ struct CompletionQueue {
     data: svc_pool::Span = svc_pool::Span {},
     items: svc_pool::Span = svc_pool::Span {},
     shifts: svc_pool::Span = svc_pool::Span {},
+    rows: svc_pool::Span = svc_pool::Span {},
     encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
+    score_version: i64 = -1, score_cursor: i64 = -1,
 }
 
 var completion_queues: CompletionQueue[>..] = [];
 var completion_options_revision: i64 = 0;
 var completion_data = slice_pool<u8> {};
+var completion_rows = slice_pool<u8> {};
 var completion_items = slice_pool<CachedCompletion> {};
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
 var filter_version: i64 = -1;
@@ -51,8 +56,9 @@ fn cache_option(data: u8[>..]&, item: json::Node?, label: const u8[:],
     let a = data.len;
     if raw.len > 0 { data.append(raw); } else { rpc::value(data,item); }
     let kind = rpc::integer(item,"kind");
-    CachedCompletion { name,filter,sort_key,kind,rpc::boolean(item,"preselect"),
-                       lsp::completion_style(item,kind),CompletionSpan { base+a,base+data.len },resolved }
+    CachedCompletion { label: name, filter: filter, sort_key: sort_key, kind: kind,
+                       preselect: rpc::boolean(item,"preselect"), style: lsp::completion_style(item, kind),
+                       encoded: CompletionSpan { base+a, base+data.len }, resolved: resolved, .. }
 }
 
 fn cached_field(queue: const CompletionQueue&, span: CompletionSpan) -> const u8[:] {
@@ -63,8 +69,12 @@ fn cached_field(queue: const CompletionQueue&, span: CompletionSpan) -> const u8
 // frontend measures labels even if the current filter hides them.
 fn each_completion_option<F>() {
     for &queue in completion_queues {
+        let lines = svc_pool::view(completion_rows, queue.rows);
         for item in svc_pool::view(completion_items, queue.items) {
-            F(cached_field(queue,item.label),lsp::completion_kind(item.kind),item.style);
+            let label = if lines.len > 0 && item.display.b > item.display.a {
+                lines[item.display.a..item.display.a + item.label.b - item.label.a]
+            } else { cached_field(queue, item.label) };
+            F(label, lsp::completion_kind(item.kind), item.style);
         }
     }
 }
@@ -81,9 +91,12 @@ fn completion_payload(item: Item) -> const u8[:] {
 
 fn reset_queue(queue: CompletionQueue&) {
     svc_pool::release(completion_data, queue.data);
+    svc_pool::release(completion_rows, queue.rows);
     svc_pool::release(completion_items, queue.items);
     svc_pool::release(completion_shifts, queue.shifts);
     queue.incomplete = false;
+    queue.score_version = -1;
+    queue.score_cursor = -1;
 }
 
 fn clear_completion_cache() {
@@ -123,16 +136,33 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
 // request invalidates the ticket without touching the old completion menu.
 struct CompletionBatch {
     ticket: i64 = 0, provider: i64 = 0, next: i64 = -1, ordinal: i64 = 0,
-    ready: bool = false, overflow: bool = false,
+    ready: bool = false, overflow: bool = false, scored: i64 = 0,
 }
 var completion_batch = CompletionBatch {};
+var option_order = ordering::Order {};
 var staged_options: CachedCompletion[>..] = [];
 var staged_data: u8[>..] = [];
+var staged_labels: u8[>..] = [];
+var staged_matcher = fuzzy::Matcher {};
 
-fn prepare_options(c: Connection, array: i64, payload: const u8[:], deadline_ns: i64) -> bool {
+// helix-term/src/handlers/completion/request.rs sorts by sortText
+// exactly once, before filtering. Keep equal keys in wire order and
+// leave an already visible option in place when it is resolved.
+fn order_options(items: CachedCompletion[:], data: const u8[:],
+                 order: ordering::Order&, deadline_ns: i64) -> bool {
+    return ordering::stable_until(items, order, deadline_ns) { a, b =>
+        compare(data[a.sort_key.a..a.sort_key.b], data[b.sort_key.a..b.sort_key.b]) < 0
+    };
+}
+
+fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64, deadline_ns: i64) -> bool {
     if completion_batch.ticket != c.wire.decode_ticket {
+        ordering::reset(option_order);
         staged_options.clear();
         staged_data.clear();
+        staged_labels.clear();
+        let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+        completion::prepare_filter(staged_matcher, prefix);
         completion_batch = CompletionBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id,
             next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
@@ -154,6 +184,30 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], deadline_ns:
         completion_batch.next = incoming::following(completion_batch.next);
         completion_batch.ordinal++;
         if (completion_batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    if !completion_batch.overflow && !order_options(staged_options, staged_data, option_order, deadline_ns) {
+        return false;
+    }
+    while !completion_batch.overflow && completion_batch.scored < staged_options.len {
+        let item .= staged_options[completion_batch.scored];
+        item.score = fuzzy::score(staged_matcher, staged_data[item.filter.a..item.filter.b]);
+        let label = staged_data[item.label.a..item.label.b];
+        let kind = lsp::completion_kind(item.kind);
+        let at = staged_labels.len;
+        // Keeping rows next to each other in sorted order avoids chasing
+        // the full JSON payload for every match on every keystroke.
+        if at + label.len + 1 + kind.len <= limit {
+            // A control character must still be sanitized for display
+            // while the matcher uses the original string.
+            let plain = all(label) { ch => ch >= 32 && ch != 127 };
+            if plain {
+                staged_labels.append(label);
+                if kind.len > 0 { staged_labels.push('\t'); staged_labels.append(kind); }
+                item.display = CompletionSpan { at, staged_labels.len };
+            }
+        }
+        completion_batch.scored++;
+        if (completion_batch.scored & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
     completion_batch.ready = true;
     true
@@ -181,9 +235,14 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     if completion_batch.ready && completion_batch.provider == source.provider &&
        completion_batch.ticket == incoming::reader.ticket {
         completion_batch.ready = false;
+        queue.score_version = buffer.version;
+        queue.score_cursor = cursor;
         if completion_batch.overflow || !commit_queue(queue, staged_options, staged_data) {
             status("Completion list exceeds memory limit", event::Severity.Error);
             return false;
+        }
+        if pooled::fits(completion_rows, staged_labels.len, unix::document_limit()) {
+            svc_pool::replace(completion_rows, queue.rows, staged_labels);
         }
         return true;
     }
@@ -196,6 +255,8 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
         if label.len > 0 { items.push(cache_option(data,item,label)); }
         item .= item.next;
     }
+    var order = ordering::Order {};
+    let _ = order_options(items, data, order, -1);
     commit_queue(queue, items, data)
 }
 

@@ -2,6 +2,7 @@
 namespace diagnostic;
 
 import std;
+import stdx.order;
 import dictionary;
 import platform.linux;
 import core.chars;
@@ -81,91 +82,13 @@ fn precedes(a: Diagnostic, b: Diagnostic, first: const u8[:], second: const u8[:
     left.len < right.len
 }
 
-// Stable merge passes operate on compact indices. Once sorted, walk the
-// permutation in place. Every phase, including a long cycle, can yield at
-// a deadline without keeping a reference into a document across calls.
-root struct Order {
-    checked: i64 = 1, width: i64 = 0, left: i64 = 0, right: i64 = 1,
-    start: i64 = 0, cursor: i64 = 0, done: bool = false,
-    indices: u32[>..] = [], merged: u32[>..] = [],
-}
-
-fn reset(ordering: Order&) {
-    ordering.checked = 1;
-    ordering.width = 0;
-    ordering.left = 0;
-    ordering.right = 1;
-    ordering.start = 0;
-    ordering.cursor = 0;
-    ordering.done = false;
-    ordering.indices.clear();
-    ordering.merged.clear();
-}
-
-fn order_until(d: Diagnostics&, state: Order&, deadline_ns: i64) -> bool {
-    if state.done { return true; }
-    let n = d.entries.len;
-    if state.width == 0 {
-        while state.checked < n {
-            let i = state.checked;
-            if precedes(d.entries[i], d.entries[i - 1], d.data, d.data) { break; }
-            state.checked++;
-            if deadline_ns >= 0 && (i & 511) == 0 && clock_ns() >= deadline_ns { return false; }
-        }
-        if state.checked >= n { state.done = true; return true; }
-        state.width = 1;
-    }
-    while state.indices.len < n {
-        let end = min(n, state.indices.len + 4096);
-        for i in state.indices.len..end { state.indices.push(i as u32); }
-        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
-    }
-    while state.width < n {
-        let mid = min(n, state.start + state.width);
-        let last = min(n, mid + state.width);
-        while state.merged.len < last {
-            if state.left < mid && (state.right >= last ||
-                !precedes(d.entries[state.indices[state.right]], d.entries[state.indices[state.left]], d.data, d.data)) {
-                state.merged.push(state.indices[state.left]);
-                state.left++;
-            } else {
-                state.merged.push(state.indices[state.right]);
-                state.right++;
-            }
-            if deadline_ns >= 0 && (state.merged.len & 511) == 0 && clock_ns() >= deadline_ns { return false; }
-        }
-        state.start = last;
-        if last == n {
-            state.indices[..].copy_from(state.merged);
-            state.merged.clear();
-            state.width *= 2;
-            state.start = 0;
-        }
-        state.left = state.start;
-        state.right = state.start + state.width;
-    }
-    while state.start < n {
-        for _ in 512 {
-            let p = state.cursor;
-            let q = state.indices[p] as i64;
-            state.indices[p] = p as u32;
-            if q != state.start {
-                swap_at(d.entries, p, q);
-                state.cursor = q;
-            } else {
-                state.start++;
-                if state.start == n { break; }
-                state.cursor = state.start;
-            }
-        }
-        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
-    }
-    state.done = true;
-    true
+fn order_until(d: Diagnostics&, state: ordering::Order&, deadline_ns: i64) -> bool {
+    let labels = d.data[..];
+    return ordering::stable_until(d.entries, state, deadline_ns) { a, b => precedes(a, b, labels, labels) };
 }
 
 fn order(d: Diagnostics&) {
-    var state = Order {};
+    var state = ordering::Order {};
     let _ = order_until(d, state, -1);
 }
 

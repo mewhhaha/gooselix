@@ -8,6 +8,7 @@ import lsp.requests;
 import lsp.commands;
 import std;
 import stdx.pool;
+import stdx.order;
 import core.transaction;
 import lsp.reports;
 import lsp.filter;
@@ -982,7 +983,7 @@ fn test_diagnostic_order() {
             });
         }
     }
-    var order = diagnostic::Order {};
+    var order = ordering::Order {};
     var turns = 0;
     while !diagnostic::order_until(d, order, 0) { turns++; assert(turns < 500); }
     assert(turns > 100);
@@ -992,7 +993,7 @@ fn test_diagnostic_order() {
             assert(item.start == i && item.line == kind);
         }
     }
-    diagnostic::reset(order);
+    ordering::reset(order);
     assert(diagnostic::order_until(d, order, -1) && order.width == 0);
 }
 
@@ -1152,12 +1153,21 @@ fn test_large_provider_lists() {
         assert(find(bytes, "ab\\u00e9") > 0 && find(bytes, "retained \\\\ opaque payload") > 0);
         assert(find(bytes, if item.provider == 2001 { "\"data\": [1," } else { "\"data\": [0," }) > 0);
     }
+    svc::clear_result();
+    svc::update_buffer("/work/item.rs", "abé7\n", "rust", "/work", false);
+    svc::render_completions(5,true);
+    assert(svc::menu.items.len > 0 && svc::menu.items.len < count * 2);
+    svc::clear_result();
+    svc::update_buffer("/work/item.rs", "ab\n", "rust", "/work", false);
+    svc::render_completions(2,false);
+    assert(svc::menu.items.len == count * 2);
     svc::dismiss();
     svc::clear_result();
     svc::clear_completion_cache();
     answer(1, lsp_request::Completion, 2);
     svc::discard_group(lsp_request::Completion);
     assert_reusable(svc::completion_items);
+    assert_reusable(svc::completion_rows);
     assert_reusable(svc::completion_data);
     assert_reusable(svc::completion_shifts);
 
@@ -1229,6 +1239,44 @@ fn test_large_provider_lists() {
     svc::clear_result();
     svc::set_enabled(true);
     svc::set_completion(true);
+}
+
+fn test_completion_order() {
+    svc::clear_completion_cache();
+    for _ in 3 { svc::completion_queues.push(svc::CompletionQueue {}); }
+    // Both the dense score histogram and sparse comparator must match
+    // the editor's complete tuple ordering, including provider ties.
+    var random = rng { 9876543 };
+    for trial in 16 {
+        let dense = trial % 2 == 0;
+        var rows: svc::Ranked[>..] = [];
+        for i in 2048 {
+            let score = rand_int(random, if dense { 32 } else { 4096 });
+            rows.push(svc::Ranked { score, score <= 10, rand_int(random, 5) == 0, rand_int(random, 4) - 2, i });
+        }
+        var reference: svc::Ranked[>..] = [];
+        reference.append(rows);
+        sort(reference) { a, b => svc::better_completion(a, b) };
+        var order: u32[>..] = [];
+        svc::order_matches(rows, order);
+        assert(order.len == (if dense { rows.len } else { 0 }));
+        for expected, i in reference {
+            let actual = rows[if order.len == 0 { i } else { order[i] as i64 }];
+            assert(actual == expected);
+        }
+    }
+    svc::clear_completion_cache();
+    svc::clear_result();
+    svc::update_buffer("", "ab", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let list, err = json::parse("[{\"label\":\"Later\",\"filterText\":\"ab\",\"sortText\":\"z\"},{\"label\":\"Same\",\"filterText\":\"ab\",\"sortText\":\"a\"},{\"label\":\"First\",\"filterText\":\"ab\",\"sortText\":\"a\"}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::complete(list, 2);
+    assert(svc::result.menu == "Same\nFirst\nLater");
+    svc::clear_result();
+    svc::dismiss();
 }
 
 fn test_diagnostic_positions() {
@@ -3290,10 +3338,12 @@ fn test_resolved_completion() {
     assert(tui::completion_columns() == [3,7]);
     svc::clear_result();
     svc::render_completions(2,true);
-    assert(svc::result.menu == "pr1\tcolor\npr2\tcolor" && svc::result.completion_row == -1);
-    assert(svc::menu.items[0].resolved && svc::completion_styles()[0] == 0x1123abc);
+    // The resolved response removed preselect. Tied scores now follow
+    // the initial sort keys ("pr2", "pr_longest"), even after renaming.
+    assert(svc::result.menu == "pr2\tcolor\npr1\tcolor" && svc::result.completion_row == -1);
+    assert(svc::menu.items[1].resolved && svc::completion_styles()[1] == 0x1123abc);
     var docs: u8[>..] = [];
-    assert(svc::completion_documentation(0,docs) && docs == "Color #123abc");
+    assert(svc::completion_documentation(1,docs) && docs == "Color #123abc");
     svc::clear_result();
     svc::dismiss();
 }
@@ -4669,6 +4719,7 @@ fn main() {
     test_diagnostic_order();
     test_persistent_batches();
     test_large_provider_lists();
+    test_completion_order();
     test_dap_locations();
     test_breakpoint_prompts();
     test_dap_restarts();

@@ -60,7 +60,7 @@ fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
 
 struct Ranked {
     score: i64, weak: bool, preselect: bool, priority: i64,
-    order: i64, sort_key: const u8[:],
+    order: i64,
 }
 
 root struct LocalItems {
@@ -211,9 +211,48 @@ fn better_completion(a: Ranked, b: Ranked) -> bool {
     if a.preselect != b.preselect { return a.preselect; }
     if a.priority != b.priority { return a.priority < b.priority; }
     if a.score != b.score { return a.score > b.score; }
-    let order = compare(a.sort_key, b.sort_key);
-    if order != 0 { return order < 0; }
     a.order < b.order
+}
+
+// Within a provider, equal scores already occur in stable sortText order.
+// Most menus contain only a few distinct scores. Reuse that ordering with
+// a stable counting pass, falling back to tuple comparison for sparse keys.
+fn order_matches(candidates: Ranked[>..]&, output: u32[>..]&) {
+    let count = candidates.len;
+    if count < 2 { return; }
+    var ordered = true;
+    var span = 1;
+    for item, i in candidates {
+        span = max(span, item.score + 1);
+        if ordered && i > 0 && better_completion(item, candidates[i - 1]) { ordered = false; }
+    }
+    if ordered { return; }
+    let providers = completion_queues.len + 1;
+    let size = 4 * providers * span;
+    if count < 256 || size > 4 * count {
+        sort(candidates) { a, b => better_completion(a, b) };
+        return;
+    }
+    fn bucket(item: Ranked) -> i64 {
+        let group = (if item.weak { 2 } else { 0 }) + (if item.preselect { 0 } else { 1 });
+        let provider = providers - 2 + item.priority;
+        return (group * providers + provider) * span + span - item.score - 1;
+    }
+    var starts: u32[>..] = [];
+    starts.resize(size, 0);
+    for item in candidates { starts[bucket(item)]++; }
+    var prior: u32 = 0;
+    for &offset in starts {
+        let n = offset;
+        offset = prior;
+        prior += n;
+    }
+    output.resize(count, 0);
+    for item, i in candidates {
+        let at = bucket(item);
+        output[starts[at]] = i as u32;
+        starts[at]++;
+    }
 }
 
 fn completions(sources: const Response[:], cursor: i64, auto: bool) {
@@ -245,14 +284,28 @@ fn render_completions(cursor: i64, incremental: bool) {
     completion::prepare_filter(matcher, prefix);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     var candidates: Ranked[>..] = [];
-    for &queue, priority in completion_queues {
-        for item, i in svc_pool::view(completion_items, queue.items) {
-            let raw = fuzzy::score(matcher, cached_field(queue, item.filter));
-            if raw < 0 { continue; }
-            let score = raw / divisor;
-            candidates.push(Ranked { score, score <= cutoff, item.preselect, -priority, i,
-                                     cached_field(queue, item.sort_key) });
+    // Start in provider priority order. A common prefix produces
+    // many equal scores, so the already-sorted fast path applies.
+    for offset in completion_queues.len {
+        let priority = completion_queues.len - 1 - offset;
+        let queue .= completion_queues[priority];
+        let have_scores = queue.score_version == buffer.version && queue.score_cursor == cursor;
+        let data = svc_pool::view(completion_data, queue.data);
+        let lines = svc_pool::view(completion_rows, queue.rows);
+        for &item, i in svc_pool::view(completion_items, queue.items) {
+            if incremental && item.score == -1 { continue; }
+            if !have_scores || item.score == -2 {
+                let label = if lines.len > 0 && item.display.b > item.display.a && item.label == item.filter {
+                    lines[item.display.a..item.display.a + item.label.b - item.label.a]
+                } else { data[item.filter.a..item.filter.b] };
+                item.score = fuzzy::score(matcher, label);
+            }
+            if item.score < 0 { continue; }
+            let score = item.score / divisor;
+            candidates.push(Ranked { score, score <= cutoff, item.preselect, -priority, i });
         }
+        queue.score_version = buffer.version;
+        queue.score_cursor = cursor;
     }
     var local = LocalItems {};
     if paths_enabled() { path_items(local, cursor); }
@@ -261,10 +314,12 @@ fn render_completions(cursor: i64, incremental: bool) {
         let raw = fuzzy::score(matcher, local.labels[entry.a..entry.b]);
         if raw < 0 { continue; }
         let score = raw / divisor;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, i, "" });
+        candidates.push(Ranked { score, score <= cutoff, false, 1, i });
     }
-    sort(candidates) { a, b => better_completion(a, b) };
-    for ranked in candidates {
+    var matches: u32[>..] = [];
+    order_matches(candidates, matches);
+    for index in candidates.len {
+        let ranked = candidates[if matches.len == 0 { index } else { matches[index] as i64 }];
         if ranked.priority > 0 {
             let entry = local.items[ranked.order];
             let label = local.labels[entry.a..entry.b];
@@ -274,16 +329,22 @@ fn render_completions(cursor: i64, incremental: bool) {
         } else {
             let queue .= completion_queues[-ranked.priority];
             let item = svc_pool::view(completion_items, queue.items)[ranked.order];
-            let kind = lsp::completion_kind(item.kind);
-            // Keep the entire match list navigable without copying every
-            // label's documentation and edits again on each filter change.
-            add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
-                index: cursor, provider: queue.provider, completion_queue: -ranked.priority,
-                completion_option: ranked.order, resolved: item.resolved, .. });
+            let choice = Item { kind: ItemKind.Completion, index: cursor, provider: queue.provider,
+                               completion_queue: -ranked.priority, completion_option: ranked.order,
+                               resolved: item.resolved, .. };
+            if queue.rows.len > 0 && item.display.b > item.display.a {
+                if menu.items.len > 0 { result.menu.push('\n'); }
+                result.menu.append(svc_pool::view(completion_rows, queue.rows)[item.display.a..item.display.b]);
+                menu.items.push(choice);
+            } else {
+                add_item(cached_field(queue, item.label), choice);
+                let kind = lsp::completion_kind(item.kind);
+                if kind.len > 0 { format(result.menu, "\t", kind); }
+            }
             menu.styles.push(item.style);
-            if kind.len > 0 { format(result.menu, "\t", kind); }
         }
     }
+    if menu.items.len > 0 { event::request_redraw(redraw); }
 }
 
 fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {

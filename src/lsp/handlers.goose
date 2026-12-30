@@ -262,7 +262,7 @@ fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     let id = rpc::integer(root, "id");
     for r in rpc::pending(c.wire) {
         if r.id != id || r.save || stale_request(r) { continue; }
-        if r.method == req::Completion { return prepare_options(c, list, payload, deadline_ns); }
+        if r.method == req::Completion { return prepare_options(c, list, payload, r.cursor, deadline_ns); }
         if result_index == list { return project_rows(c, r, list, deadline_ns); }
         break;
     }

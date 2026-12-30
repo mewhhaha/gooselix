@@ -6,6 +6,7 @@ namespace svc;
 
 import lsp.connections;
 import lsp.incoming;
+import stdx.order;
 import lsp.persistent;
 
 struct DiagnosticWork {
@@ -21,7 +22,7 @@ struct DiagnosticWork {
 
 var work = DiagnosticWork {};
 var staged_merge = diagnostic::Merge {};
-var staged_order = diagnostic::Order {};
+var staged_order = ordering::Order {};
 var staged_cursor = lsp::DiagnosticCursor {};
 var staged_starts: i64[>..] = [];
 
@@ -70,7 +71,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
        work.index != index || work.maximum != maximum {
         diagnostic::clear(staged_diagnostics);
         comparison.ticket = 0;
-        diagnostic::reset(staged_order);
+        ordering::reset(staged_order);
         staged_starts.clear();
         staged_cursor.marks.clear();
         staged_cursor.line = -1;
