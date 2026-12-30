@@ -183,16 +183,39 @@ fn apply_text(text: u8[>..]&, t: const Transaction&) {
         text[op.start..op.end+t.offset].move_from(t.data[op.a..op.b]);
         return;
     }
-    var next: u8[>..] = [];
-    var at = 0;
+    // The gaps between edits are the only original bytes we need.
+    // Move gaps whose destination is to the left in ascending order,
+    // and those moving to the right in descending order. Destinations
+    // are disjoint and ordered. A gap moving left cannot cover the
+    // source of an earlier gap moving right, or vice versa.
+    let length = text.len;
+    if t.offset > 0 { text.resize(length+t.offset,0); }
+    var shift = 0;
+    var start = 0;
     for op in t.edits {
-        next.append(text[at..op.start]);
-        next.append(t.data[op.a..op.b]);
-        at = op.end;
+        if shift < 0 && start < op.start {
+            text[start+shift..op.start+shift].move_from(text[start..op.start]);
+        }
+        shift += op.b-op.a-(op.end-op.start);
+        start = op.end;
     }
-    next.append(text[at..]);
-    text.clear();
-    text.append(next);
+    if shift < 0 && start < length {
+        text[start+shift..length+shift].move_from(text[start..length]);
+    }
+    var end = length;
+    for i in t.edits.len {
+        let op = t.edits[t.edits.len-1-i];
+        if shift > 0 && op.end < end {
+            text[op.end+shift..end+shift].move_from(text[op.end..end]);
+        }
+        // Every untouched gap to our left either already moved, or
+        // ends before this replacement in both coordinate systems.
+        let past = op.end+shift;
+        shift -= op.b-op.a-(op.end-op.start);
+        if op.b > op.a { text[op.start+shift..past].move_from(t.data[op.a..op.b]); }
+        end = op.start;
+    }
+    if t.offset < 0 { text.pop_n(-t.offset); }
 }
 
 fn apply_changes(text: u8[>..]&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {

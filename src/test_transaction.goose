@@ -60,6 +60,72 @@ fn arena_edits() {
     assert(!hx::prepare(t,text.len));
 }
 
+// Independently assemble the result out of place. Check both directions
+// because history applies the inverse in source order without preparing it.
+fn check_spans(original: const u8[:], t: Transaction&) {
+    assert(hx::prepare(t,original.len));
+    var expected: u8[>..] = [];
+    var start = 0;
+    for op in t.edits {
+        expected.append(original[start..op.start]);
+        expected.append(t.data[op.a..op.b]);
+        start = op.end;
+    }
+    expected.append(original[start..]);
+    assert(expected.len == original.len+t.offset);
+    var inverse = hx::Transaction {};
+    hx::invert(original,t,inverse);
+    assert(inverse.offset == -t.offset);
+    var text: u8[>..] = [];
+    text.append(original);
+    hx::apply_text(text,t);
+    assert(text == expected);
+    hx::apply_text(text,inverse);
+    assert(text == original);
+}
+
+// Mix shrinking and growing spans so the cumulative byte shift crosses
+// zero multiple times. Reverse entry order exercises sorting when the
+// inserted bytes are stored in the opposite order to the source ranges.
+fn in_place_edits() {
+    var random = rng { s: 70813 };
+    var t = hx::Transaction {};
+    hx::change(t,0,0,"é");
+    hx::change(t,0,0,"ab");
+    hx::change(t,0,5,"");
+    hx::change(t,9,10,"🇫🇷");
+    hx::change(t,17,22,"x");
+    check_spans("abcde----f-------ghijk",t);
+    hx::reset(t);
+    hx::change(t,4,4,"abc");
+    hx::change(t,4,4,"xyz");
+    hx::change(t,4,6,"");
+    hx::change(t,6,6,"!");
+    check_spans("012345",t);
+
+    var text: u8[>..] = [];
+    var insert: u8[>..] = [];
+    for trial in 32768 {
+        hx::reset(t);
+        text.clear();
+        let size = rand_int(random,300);
+        for _ in size { text.push(('a'+rand_int(random,26)) as u8); }
+        var pos = 0;
+        for _ in rand_int(random,28)+1 {
+            pos = min(size,pos+rand_int(random,12));
+            let end = min(size,pos+rand_int(random,16));
+            insert.clear();
+            for _ in rand_int(random,16) { insert.push(('A'+rand_int(random,26)) as u8); }
+            if trial%2 == 0 { hx::change(t,pos,end,insert); }
+            else { hx::change(t,size-end,size-pos,insert); }
+            pos = end;
+            if end == size { break; }
+            if trial%2 != 0 { pos += 1; }
+        }
+        check_spans(text,t);
+    }
+}
+
 fn branching() {
     var text: u8[>..] = "x";
     var ranges: hx::Range[>..] = [hx::range(1,0)];
@@ -99,6 +165,7 @@ fn branching() {
 fn main() {
     editing();
     arena_edits();
+    in_place_edits();
     branching();
     print("transaction and history tests passed");
 }

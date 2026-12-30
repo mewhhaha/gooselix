@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_format": "1922c0273d866c72467cd135b0ea0f31d456d638b3e623e8081a2baa99586d87",
     "multi_transform": "7d0ae524586d9c6f571747d877a2206a1348b08b0e1bfebebe585484c424105e",
     "multi_objects": "56d58c9e35eb4cd024605bbed779f896efc3246a188b0fdf11daafa415f6dc58",
     "multi_delete": "1c602aad527bd302bfed0b569d3859b2f5b2d9af9e6997e7910dc7e7d426fdd2",
@@ -298,6 +299,24 @@ def multi_motion():
 
 
 # fmt: off
+def multi_format():
+    rng = random.Random(17763)
+    parts = [
+        "abc", "alpha", "AΣ", "Bς", " ÁΣ", "Ο'Σ", "OΣ:", "ΟΣ", "İı", "ß", "ẞ", "ﬀ",
+        "ẖ", "Ɣ", "𐐀𐐨", "한글", "字", "छ", "😎", "👩‍👩‍👧‍👧", "x", "\n", "\r\n",
+        "//", "#", "    ", "   ", "  ", " ", " ", "\t", "    - ", "  * ", "\u2003",
+    ]
+    for i in range(2048):
+        text = "".join(rng.choices(parts, k=rng.randrange(2, 64)))
+        pairs = multi_ranges(rng, text, i, rng.randint(2, 12))
+        width = rng.choice(["1", "2", "7", "40", "80", "100", "3", "20"])
+        wrap = ":reflow<space>" + width + "<ret>"
+        cmd = rng.choice(["~", "`", "<A-`>", wrap, wrap, ":reflow<ret>"])
+        keys = rng.choice(["", "", "v"]) + cmd + rng.choice(["", "", "", cmd, "u", "uU", "~"])
+        yield {"input": text, "ranges": pairs, "primary": rng.randrange(len(pairs)),
+               "keys": keys, "commands": True}
+
+
 def multi_transform():
     # Sorting uses str::to_lowercase, including contextual final sigma.
     # Preserve the input order for ties even when the sort is reversed.
@@ -826,6 +845,7 @@ def main():
             multi_motion,
             multi_objects,
             multi_transform,
+            multi_format,
             multi_delete,
             viewport,
             wrapped_search,

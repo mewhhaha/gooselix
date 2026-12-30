@@ -149,11 +149,10 @@ fn reflow(e: Editor&, arg: const u8[:], specified: bool) {
         width = n;
     }
     var t = hx::Transaction {};
-    var out: u8[>..] = [];
     for r in e.ranges {
-        out.clear();
-        hx::reflow_hard_wrap(hx::fragment(e.text,r),width,out);
-        hx::change(t,hx::lo(r),hx::hi(r),out);
+        let a = t.data.len;
+        hx::reflow_hard_wrap(hx::fragment(e.text,r),width,t.data);
+        hx::change_from(t,hx::lo(r),hx::hi(r),a);
     }
     let _ = apply(e,t);
 }

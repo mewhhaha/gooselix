@@ -154,14 +154,13 @@ fn replace_char(e: Editor&, ch: i64) {
 
 fn transform_case(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
-    var data: u8[>..] = [];
     for r in e.ranges {
-        data.clear();
+        let a = t.data.len;
         let s = hx::fragment(e.text,r);
-        if cmd == "switch_case" { hx::switch_case(s,data); }
-        if cmd == "switch_to_uppercase" { hx::to_upper_case(s,data); }
-        if cmd == "switch_to_lowercase" { hx::to_lower_case(s,data); }
-        hx::change(t,hx::lo(r),hx::hi(r),data);
+        if cmd == "switch_case" { hx::switch_case(s,t.data); }
+        if cmd == "switch_to_uppercase" { hx::to_upper_case(s,t.data); }
+        if cmd == "switch_to_lowercase" { hx::to_lower_case(s,t.data); }
+        hx::change_from(t,hx::lo(r),hx::hi(r),a);
     }
     let _ = apply(e,t);
     exit_select(e);
