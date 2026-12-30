@@ -26,22 +26,22 @@ from transforms import (
 )
 
 EXPECTED = {
-    "typed_options": "d384858b5c420a2219fcc92b4f4c2fba8832ca2f927bd8c08220af3dbf56f799",
-    "group_options": "131ef2fbffaecde8d92904b032a918c82dbc810fbb035e5b08d0ecf8c24fcd8b",
-    "option_edges": "f8cb0bd74a7383b65dbbf970b9fe1c98503b006f0adb53cb1cf38d72590019f7",
-    "option_syntax": "a9b5a344e49d1a50f115f4874d80502777ee781b5101bdd5eb0431daea92f9e6",
-    "option_numbers": "fba785a630a2aa6713a0ab2dade46261966ea4e33cf96bd31dcc17c4b851a6e6",
-    "adjacent_pairs": "75fd93c351e815391308495f88562df33f82a3fa0b3b3ab0ede7f32a68816584",
-    "keymaps": "3b5da5ebb81b01278af42470630771f16e6f2d660308f2d864fbe1821b2b0fa3",
-    "insert_edges": "d239e6e7ecfa2c958b561535e7438b1ee57caa3c83e59414901aa905eedb0da0",
-    "encoding_commands": "548c78ffcda419281b5f10cf752b60fed7a845cdd1b8d20ba52f6028fb9be7de",
-    "transforms": "a156c611ba0370a5f75d6a4e636d07bc2462d1be3d0ef929d07e0e11688a76ef",
-    "command_previews": "1208709cf561e0a17640c7832d681fd404910110e77424c85dfb9477f36c6f3b",
-    "shell_filters": "fe6d92fbb43afcf85e55b1b2b8df68d4099cdd473a664098cf5d80f7aee8cca0",
-    "registers": "564528a060fa7f0af98c209eea0530113369bf8119bdf96e765d32ba3b8fa88b",
-    "options": "52f987744c1e56b863d8e26b13d453d923cb5f63d31a7f55ea9d7c9f1027d66d",
-    "viewport": "b45eeaf7741e99c233090b55d6f4437bce7bb0edfceb66f89be3403b52681b80",
-    "windows": "8a08640ad75a36f153d78dbdc79b5181bf1e20db5163bc146417a47588e4fe5b",
+    "typed_options": "21aea99a96642948d55b906eac2c84c2a404fdf3f554f2de45f7fd5620c1ea08",
+    "group_options": "b71997388dab8ac69b1488be3dade9b173e0a9da27f47bfb7f1b955594e71f6a",
+    "option_edges": "8b2fb748423ddcac1f6439bef6cb9ee5711beee18ed343d652cfa90c9442d381",
+    "option_syntax": "7184edc8e028ebacc15755512563307f3df92b631233f33f56fbd1d3fb2bd8e5",
+    "option_numbers": "9f5626ed3a0a7b2db3373ce4a3de265c8155744e8d16db6b24409708ff595280",
+    "adjacent_pairs": "6ecabcce7739cf6d07bb4623791916aac5df978615358f0168e342b32e42e0ab",
+    "keymaps": "864c2fa1590da2f2bfdd9bfc5e6895af795903aecb4785d1879248de2a34ad89",
+    "insert_edges": "d784e76f4ff21b3a7689b64e11c9a6553531d79a5652719d2f56d121c62cca48",
+    "encoding_commands": "e48153a2d59c09549183c5d3383f77d6dda8bac96e156415eb626f9369a6dfc3",
+    "transforms": "e094da199136fa1d23c08744e911ca92f4ce326b73920d9c1f32aa6a0b73529d",
+    "command_previews": "4b8837a9621c76137d3b856041d203e92b1ddb21b9a009042e8971158f64d928",
+    "shell_filters": "36eb79452841cac307b0dae8d9c261d6b4e1414db22b5bdd517fcb1f58137e55",
+    "registers": "9de855f69163dd762d6ae63ccd23dc450bd7eb4b497e6a20cab316b8b2598906",
+    "options": "153b584547a358aedcbd96352785c772803a66f24817d4fbe78e36f30d93da24",
+    "viewport": "7f65623265fe04cc0542a8e9a33fd1f295d847adbd11cd3ab756285cf61a16b1",
+    "windows": "2cf4884bde4ed4557d331e81f878e4831887c071d898d4aee06973675ecb2042",
 }
 
 
@@ -68,7 +68,7 @@ def viewport_cases():
         yield case(pos, "".join(rng.choices(actions, k=rng.randint(2, 7))))
 
 
-def check(work, name, cases, oracle, fields):
+def check(work, name, cases, oracle):
     binary = ROOT / "build/test_cases"
     output = subprocess.check_output(
         [binary, "--allow-files", "/", "--allow-env", "*", "--"],
@@ -76,7 +76,7 @@ def check(work, name, cases, oracle, fields):
     )
 
     def project(state):
-        return [state[field] for field in fields]
+        return [state[field] for field in d.EDITOR_FIELDS]
 
     rows = [project(json.loads(line)) for line in output.splitlines()]
     assert len(rows) == len(cases)
@@ -99,9 +99,8 @@ def check(work, name, cases, oracle, fields):
 
 
 def check_boundaries(work):
-    # The reference editor hits the grapheme boundary assertion on these
-    # inputs. Keep them separate from the Helix result digests and check
-    # only editor invariants and basic undo behavior.
+    # The reference editor panics on these inputs. Keep them separate
+    # from the Helix result digests and verify editor invariants and undo.
     text = "one\r\ntwo\r\nthree\r\n"
     cases = []
     for ranges, keys in [
@@ -119,10 +118,15 @@ def check_boundaries(work):
         ([[17, 0]], "2o,<C-w><down>]<A-backspace><S-backspace><esc>u"),
         ([[17, 17]], "2o<down><S-backspace><right><left><C-s><tab><esc>"),
         ([[0, 1], [5, 3]], "<C-a>2w<C-c>gj<A-;>xi<backspace><esc>f<space>"),
+        ([[2, 0], [3, 6]], "aY<esc>eyXw3e<C-a>i<backspace><esc>i<tab><esc>]<space>l"),
         ([[17, 17]], "2o@<S-tab><down><backspace>{<esc>"),
         ([[17, 17]], "2o<down><S-backspace>*<C-u>'u<C-d>*<C-h><esc>"),
     ]:
         cases.append(dict(input=text, ranges=ranges, primary=len(ranges) - 1, keys=keys))
+    # Repeating this insertion underflows Helix's auto-pair adjustment.
+    # Check that the pair and the cursor inside it survive undo/redo.
+    repeated_pair = "2i<backspace><C-k><A-del><A-d><left>[<backspace><up>(<esc>uU"
+    cases.append(dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[0, 2], [8, 6]], primary=1, keys=repeated_pair))
     cases.append(dict(input="one\n👩‍💻", ranges=[[4, 15], [15, 15]], primary=0, keys="i<backspace><esc>"))
     output = subprocess.check_output(
         [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
@@ -137,9 +141,11 @@ def check_boundaries(work):
             for offset in pair:
                 assert 0 <= offset <= len(data), (case, result)
                 data[:offset].decode()
+        if case["keys"] == repeated_pair:
+            assert result["text"] == "()\n" and result["selections"] == [[1, 2]], (case, result)
         if case["keys"].endswith("<esc>u"):
             assert result["text"] == case["input"] and result["selections"] == case["ranges"]
-    print(f"{len(cases)} grapheme boundary recovery checks passed", flush=True)
+    print(f"{len(cases)} editor recovery checks passed", flush=True)
 
 
 def main():
@@ -159,26 +165,25 @@ def main():
         os.environ.clear()
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
         commands = list(d.commands())
-        options = check(work, "options", commands, oracle, (*d.FIELDS, "status"))
-        fields = (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index")
+        options = check(work, "options", commands, oracle)
         names, groups = d.setting_names()
         defaults = {}
         for i, key in enumerate(names + groups):
             assert commands[i]["keys"] == f":get {key}<ret>"
-            defaults[key] = json.loads(options[i][-1])
+            defaults[key] = json.loads(options[i][d.EDITOR_FIELDS.index("status")])
         for group, cases in setting_groups(defaults):
-            check(work, group, cases, oracle, fields)
+            check(work, group, cases, oracle)
         if args.settings_only:
             return
         check_boundaries(work)
-        check(work, "windows", list(d.window_sequences()), oracle, fields)
-        check(work, "viewport", list(viewport_cases()), oracle, fields)
-        check(work, "registers", list(register_cases()), oracle, fields)
-        check(work, "keymaps", list(keymaps()), oracle, fields)
+        check(work, "windows", list(d.window_sequences()), oracle)
+        check(work, "viewport", list(viewport_cases()), oracle)
+        check(work, "registers", list(register_cases()), oracle)
+        check(work, "keymaps", list(keymaps()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges, adjacent_pairs]:
-            check(work, group.__name__, list(group()), oracle, fields)
+            check(work, group.__name__, list(group()), oracle)
 
 
 if __name__ == "__main__":

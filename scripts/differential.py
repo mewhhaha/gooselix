@@ -18,6 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("text", "selections", "index", "mode")
+EDITOR_FIELDS = (*FIELDS, "status", "modified", "views", "buffers", "buffer_index",
+                 "register", "error", "language")
 
 # Reuse the fork's Application and integration backend. Expose one private
 # event handler in the temporary copy so no terminal painting or idle timer
@@ -82,6 +84,9 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
         "modified":doc.is_modified(), "views":app.editor.tree.views().count(),
         "buffers":app.editor.documents.len(),
         "buffer_index":app.editor.documents.keys().position(|id| *id == doc.id()).unwrap(),
+        "error":app.editor.is_err(),
+        "register":app.editor.selected_register.map(|ch| ch as i64).unwrap_or(-1),
+        "language":doc.language_name().unwrap_or(helix_view::document::DEFAULT_LANGUAGE_NAME),
         "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default()
     }))
 }
@@ -368,10 +373,7 @@ def compare(args, work, oracle):
         expected = [entry for group in groups for entry in group]
 
     def project(state):
-        fields = (*FIELDS, "status") if case.get("commands") else FIELDS
-        if case.get("windows"):
-            fields = (*FIELDS, "status", "modified", "views", "buffers", "buffer_index")
-        return {key: state[key] for key in fields}
+        return {key: state[key] for key in EDITOR_FIELDS}
 
     errors = 0
     variants = 0
@@ -405,9 +407,9 @@ def compare(args, work, oracle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Checkout of mewhhaha/helix")
-    parser.add_argument("--commands", action="store_true", help="Also compare prompt status messages")
+    parser.add_argument("--commands", action="store_true", help="Include the command-line cases")
     parser.add_argument("--commands-only", action="store_true", help="Compare prompt cases only")
-    parser.add_argument("--windows", action="store_true", help="Also compare buffer and window changes")
+    parser.add_argument("--windows", action="store_true", help="Include the buffer and window cases")
     parser.add_argument("--windows-only", action="store_true", help="Compare buffer and window cases only")
     parser.add_argument("--random", type=int, default=4500, help="Extra mixed command sequences")
     parser.add_argument("--seed", type=int, default=1337)
