@@ -279,6 +279,46 @@ fn show_completions(cursor: i64, auto: bool) {
 // 0x1000000 deprecation flag. Keep the row order after fuzzy ranking.
 fn completion_styles() -> const i64[:] { menu.styles[..] }
 
+// A longer filter only visits previous matches. Keep sparse indices in
+// provider order, before ranking, so ties retain the original sortText
+// order. Dense scans avoid an extra indirection for each option.
+fn score_provider(queue: CompletionQueue&, matcher: fuzzy::Matcher&, cursor: i64, priority: i64,
+                  divisor: i64, cutoff: i64, incremental: bool, candidates: Ranked[>..]&) {
+    let have_scores = queue.score_version == buffer.version && queue.score_cursor == cursor;
+    let data = svc_pool::view(completion_data, queue.data);
+    let lines = svc_pool::view(completion_rows, queue.rows);
+    let options = svc_pool::view(completion_items, queue.items);
+    let first = candidates.len;
+    fn score(i: i64) {
+        let item .= options[i];
+        if incremental && item.score == -1 { return; }
+        if !have_scores || item.score == -2 {
+            let display = lines.len > 0 && item.display.b > item.display.a && item.label == item.filter;
+            let label = if display { lines[item.display.a..item.display.a + item.label.b - item.label.a] }
+                        else { data[item.filter.a..item.filter.b] };
+            item.score = fuzzy::score(matcher, label, false, display);
+        }
+        if item.score < 0 { return; }
+        let value = item.score / divisor;
+        candidates.push(Ranked { value, value <= cutoff, item.preselect, -priority, i });
+    }
+    if queue.sparse && (incremental || have_scores) {
+        for i in svc_pool::view(completion_matches, queue.matched) { score(i); }
+    } else {
+        for i in options.len { score(i); }
+    }
+    queue.score_version = buffer.version;
+    queue.score_cursor = cursor;
+    let count = candidates.len - first;
+    queue.sparse = options.len >= 1024 && count * 3 <= options.len &&
+                   svc_pool::reserve(completion_matches, queue.matched, count, unix::document_limit() / 4);
+    if queue.sparse {
+        queue.matched.len = count;
+        let hits = svc_pool::view(completion_matches, queue.matched);
+        for item, i in candidates[first..] { hits[i] = item.order as u32; }
+    }
+}
+
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     local_columns = [0;2];
@@ -297,23 +337,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     for offset in completion_queues.len {
         let priority = completion_queues.len - 1 - offset;
         let queue .= completion_queues[priority];
-        let have_scores = queue.score_version == buffer.version && queue.score_cursor == cursor;
-        let data = svc_pool::view(completion_data, queue.data);
-        let lines = svc_pool::view(completion_rows, queue.rows);
-        for &item, i in svc_pool::view(completion_items, queue.items) {
-            if incremental && item.score == -1 { continue; }
-            if !have_scores || item.score == -2 {
-                let label = if lines.len > 0 && item.display.b > item.display.a && item.label == item.filter {
-                    lines[item.display.a..item.display.a + item.label.b - item.label.a]
-                } else { data[item.filter.a..item.filter.b] };
-                item.score = fuzzy::score(matcher, label);
-            }
-            if item.score < 0 { continue; }
-            let score = item.score / divisor;
-            candidates.push(Ranked { score, score <= cutoff, item.preselect, -priority, i });
-        }
-        queue.score_version = buffer.version;
-        queue.score_cursor = cursor;
+        score_provider(queue, matcher, cursor, priority, divisor, cutoff, incremental, candidates);
     }
     var local = LocalItems {};
     if paths_enabled() { path_items(local, cursor); }

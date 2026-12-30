@@ -4486,6 +4486,28 @@ fn test_large_completion_menu() {
     svc::render_completions(2,true);
     assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
+    // A long prefix narrows to a few options in a large response. Compare
+    // retained indices with a fresh scan using the same incremental divisor.
+    for prefix in ["pr119", "pr1194", "pr11941"] {
+        svc::update_buffer("", prefix, "text", "/", false);
+        svc::render_completions(prefix.len, true);
+        let queue .= svc::completion_queues[0];
+        assert(queue.sparse && queue.matched.len == svc::menu.items.len && queue.matched.len > 0);
+        let hits = svc_pool::view(svc::completion_matches, queue.matched);
+        for i in 1..hits.len { assert(hits[i] > hits[i - 1]); }
+        var previous: u8[>..] = [];
+        previous.append(svc::result.menu);
+        queue.sparse = false;
+        for &option in svc_pool::view(svc::completion_items, queue.items) { option.score = -2; }
+        svc::render_completions(prefix.len, true);
+        assert(previous == svc::result.menu && queue.sparse);
+    }
+    assert(svc::menu.items.len == 1 && starts_with(svc::result.menu, "pr11941"));
+    svc::update_buffer("", "pr", "text", "/", false);
+    svc::render_completions(2, false);
+    assert(svc::menu.items.len == 2500 && !svc::completion_queues[0].sparse);
+    svc::clear_completion_cache();
+    assert_reusable(svc::completion_matches);
     svc::clear_result();
     svc::dismiss();
     assert(tui::completion_columns() == [0;2]);

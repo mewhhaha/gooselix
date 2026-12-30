@@ -23,6 +23,7 @@ struct CompletionQueue {
     rows: svc_pool::Span = svc_pool::Span {},
     encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
     score_version: i64 = -1, score_cursor: i64 = -1,
+    matched: svc_pool::Span = svc_pool::Span {}, sparse: bool = false,
 }
 
 var completion_queues: CompletionQueue[>..] = [];
@@ -31,6 +32,7 @@ var completion_queues: CompletionQueue[>..] = [];
 var pending_positions: CompletionQueue[>..] = [];
 var completion_options_revision: i64 = 0;
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
+var completion_matches = slice_pool<u32> {};
 var filter_version: i64 = -1;
 var filter_cursor: i64 = -1;
 var filter_text: u8[>..] = [];
@@ -146,6 +148,8 @@ fn reset_queue(queue: CompletionQueue&) {
     svc_pool::release(completion_rows, queue.rows);
     svc_pool::release(completion_items, queue.items);
     svc_pool::release(completion_shifts, queue.shifts);
+    svc_pool::release(completion_matches, queue.matched);
+    queue.sparse = false;
     queue.incomplete = false;
     queue.score_version = -1;
     queue.score_cursor = -1;
