@@ -14,11 +14,12 @@ root struct Deferred {
 
 var deferred = Deferred {};
 
-// helix-term/src/handlers/signature_help.rs. A trigger starts a 120ms
-// debounce. Further typing retriggers only the active signature session.
+// helix-term/src/handlers/signature_help.rs. Entering insert mode or
+// typing a trigger starts a 120ms debounce. Ordinary edits and movements
+// retrigger only while an earlier request is pending or open.
 struct Signature {
     version: i64 = -1, cursor: i64 = -1, provider: i64 = 0, active: bool = false,
-    timer: event::Debounce = event::Debounce {},
+    pending: bool = false, visible: bool = false, timer: event::Debounce = event::Debounce {},
 }
 var signature = Signature {};
 var signature_docs = true;
@@ -41,27 +42,34 @@ fn cancel_signature() {
             }
         }
     }
+    if signature.active { result.dismiss_signature = true; event::request_redraw(redraw); }
     signature = Signature {};
 }
 
-fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true) {
+fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
     signature_docs = show_docs;
-    if !enabled || cursor <= 0 || cursor > buffer.text.len { cancel_signature(); return; }
+    if !enabled || cursor < 0 || cursor > buffer.text.len { cancel_signature(); return; }
     for c in connections {
-        if !c.client.focused || !c.client.initialized || c.client.signature_triggers.len == 0 ||
-           !lsp::has_feature(c.client, "signature-help") { continue; }
-        if signature.provider != c.client.id { cancel_signature(); }
-        if signature.version != buffer.version || signature.cursor != cursor {
-            if !signature.active && signature.timer.deadline < 0 && signature_trigger(c, cursor).len == 0 { return; }
+        if !lsp::supports(c.client, req::SignatureHelpRequest) { continue; }
+        let now = rpc::now();
+        if signature.provider != c.client.id {
+            cancel_signature();
             signature.provider = c.client.id;
+            event::schedule(signature.timer, now, 120);
+        }
+        // Ctrl-c closes the popup without ending the active request session.
+        // A later edit can reopen it, without restoring a hidden overload.
+        signature.visible = visible;
+        if signature.version != buffer.version || signature.cursor != cursor {
+            if signature.active || signature.pending ||
+               (signature.version != buffer.version && signature_trigger(c, cursor).len > 0) {
+                event::schedule(signature.timer, now, 120);
+            }
             signature.version = buffer.version;
             signature.cursor = cursor;
-            event::schedule(signature.timer, rpc::now(), 120);
         }
-        if event::due(signature.timer, rpc::now()) {
-            if !send_request(c, req::SignatureHelpRequest, "", cursor, cursor, cursor, true) {
-                cancel_signature();
-            }
+        if event::due(signature.timer, now) {
+            signature.pending = send_request(c, req::SignatureHelpRequest, "", cursor, cursor, cursor, true);
         }
         return;
     }
@@ -151,17 +159,6 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
                 json::format_string(p, trigger);
                 p.push('}');
             } else { p.append(",\"context\":{\"triggerKind\":1}"); }
-        }
-        if method == req::SignatureHelpRequest {
-            let trigger = signature_trigger(c, cursor);
-            p.append(",\"context\":{\"triggerKind\":");
-            if auto && trigger.len > 0 {
-                p.append("2,\"triggerCharacter\":");
-                json::format_string(p, trigger);
-            } else { p.push(if auto { '3' } else { '1' }); }
-            p.append(",\"isRetrigger\":");
-            json::format_bool(p, auto && signature.active);
-            p.push('}');
         }
         if method == req::Rename {
             p.append(",\"newName\":");
@@ -612,6 +609,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     if method == req::ExecuteCommand { workspace_commands(arg); }
     else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
     else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
+    else if method == req::SignatureHelpRequest {
+        status("No configured language server supports signature-help", event::Severity.Error);
+    }
     else if method == req::CodeActionRequest {
         status("No configured language server supports code actions", event::Severity.Error);
     }

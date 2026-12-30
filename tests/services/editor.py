@@ -1430,16 +1430,45 @@ enable = {str(enabled).lower()}
         self.assertIn("didOpen main.rs", (self.root / "sub/peer.log").read_text())
         self.assertFalse((self.root / "peer.log").exists())
 
+    def test_signature_at_insert_start(self):
+        # Even a server with no triggerCharacters gets an initial request
+        # at column zero and another while the popup remains open.
+        self.env["INITIAL_SIGNATURE"] = "1"
+        self.begin()
+        self.send(b"i")
+        self.expect(b"INITIAL")
+        self.send(b"x")
+        until = time.monotonic() + 5
+        while "INITIAL" in "".join("".join(row) for row in self.frames.rows.values()):
+            self.read(until - time.monotonic())
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+        self.transcript("POSITION 0", "POSITION 1")
+
     def test_signature_overloads(self):
+        self.env["DELAY_SIGNATURE"] = "1"
         self.begin()
         self.send(b"A(")
         self.expect(b"SIGNATURE")
         self.send(b"\x1b[110;3u")
         self.expect(b"OVERLOAD")
+        self.send(b"x")
+        self.expect(b"WAITING")
+        self.assertIn("OVERLOAD", "".join("".join(row) for row in self.frames.rows.values()))
+        self.file("resume-signature", b"")
+        self.expect(b"OVERLOAD UPDATED")
         self.send(b"\x1b[112;3u")
         self.expect(b"SIGNATURE")
-        self.send(b"\x1b[27u:q!\r")
+        self.send(b"\x03")
+        until = time.monotonic() + 5
+        while "SIGNATURE" in "".join("".join(row) for row in self.frames.rows.values()):
+            self.read(until - time.monotonic())
+        # Ctrl-C hides the popup, but a new edit retriggers the session.
+        self.send(b"y")
+        self.expect(b"SIGNATURE")
+        self.send(b"\x1b[27u:wq\r")
         self.finish()
+        self.assertEqual(self.source.read_text(), "pr(xy)\n")
         self.transcript("signatureHelp")
 
     def test_signature_help(self):

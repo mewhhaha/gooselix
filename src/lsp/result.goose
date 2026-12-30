@@ -14,7 +14,7 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
-    popup: u8[>..] = [],
+    popup: u8[>..] = [], dismiss_signature: bool = false,
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
@@ -44,6 +44,7 @@ fn clear_result() {
     result.status.clear();
     result.clear_status = false;
     result.popup.clear();
+    result.dismiss_signature = false;
     result.prompt.clear();
     result.prompt_kind.clear();
     result.yank.clear();

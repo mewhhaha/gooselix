@@ -134,6 +134,7 @@ fn service_result(e: Editor&) {
         e.prompt.append(svc::result.prompt);
         e.prompt_pos = e.prompt.len;
     }
+    if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
     if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
     if svc::result.menu.len > 0 || svc::result.empty_menu {
         if svc::result.completion {
@@ -183,7 +184,8 @@ fn service_tick(e: Editor&) -> bool {
         svc::focus(cursor(e),hx::lo(r),hx::hi(r));
         let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
                        e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");
-        svc::signature_context(cursor(e),enabled,e.config.display_signature_docs);
+        let visible = e.popup.len > 0 && e.popup_title == "Signature help";
+        svc::signature_context(cursor(e),enabled,e.config.display_signature_docs,visible);
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;

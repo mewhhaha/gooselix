@@ -47,6 +47,7 @@ var signature_version: i64 = -1;
 var signature_start: i64 = -1;
 var signature_end: i64 = -1;
 var signature_selected: i64 = -1;
+var signature_suggested: i64 = -1;
 var signature_count: i64 = 0;
 
 fn signature_parameter() -> i64, i64 { return signature_start, signature_end; }
@@ -61,22 +62,28 @@ fn render_signature(value: json::Node?, out: u8[>..]&) {
     lsp::signature_help(value, out, signature_docs, signature_selected);
 }
 
-fn receive_signature(value: json::Node?, out: u8[>..]&) {
+fn receive_signature(value: json::Node?, out: u8[>..]&, preserve: bool = false) {
     signature_source.clear();
     signature_version = buffer.version;
     signature_count = 0;
     var entry .= rpc::first(json::member(value, "signatures"));
     while entry { signature_count++; entry .= entry.next; }
-    signature_selected = rpc::integer(value, "activeSignature");
-    if signature_selected < 0 || signature_selected >= signature_count {
-        signature_selected = if signature_count > 0 { 0 } else { -1 };
+    let suggested = rpc::integer(value, "activeSignature", -1);
+    // Keep an overload selected with Alt-n/Alt-p when the provider keeps
+    // suggesting the same index, even if the available list has shrunk.
+    if preserve && signature_selected >= 0 && (suggested < 0 || suggested == signature_suggested) {
+        signature_selected = min(signature_selected, signature_count - 1);
+    } else {
+        signature_selected = if suggested >= 0 && suggested < signature_count { suggested }
+                             else if signature_count > 0 { 0 } else { -1 };
     }
+    signature_suggested = suggested;
     if signature_count > 1 { rpc::value(signature_source, value); }
     render_signature(value, out);
 }
 
 fn move_signature(delta: i64) -> bool {
-    if signature_version != buffer.version || signature_count < 2 || busy() { return false; }
+    if (signature_version != buffer.version && !signature.active) || signature_count < 2 || busy() { return false; }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let value, err = json::parse(signature_source, parsed, decoded);
@@ -116,13 +123,11 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
                               signature.version != r.version) { return; }
         var text: u8[>..] = [];
-        receive_signature(value, text);
-        if r.context == 1 {
-            signature.active = text.len > 0;
-            if !signature.active { return; }
-        }
+        receive_signature(value, text, signature.visible);
+        signature.pending = false;
+        if signature.provider == c.client.id { signature.active = text.len > 0; }
         if text.len > 0 { show("Signature help", text); }
-        else { status("No documentation available"); }
+        else { result.dismiss_signature = true; event::request_redraw(redraw); }
     } else if method == req::DocumentSymbolRequest || method == req::WorkspaceSymbolRequest {
         symbol_picker(c, value, method == req::WorkspaceSymbolRequest, r.context);
     } else if method == req::PrepareRenameRequest {
@@ -158,6 +163,10 @@ fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::InlayHintRequest { receive_inlays(c.client, r, null); return; }
     if r.id == 0 || stale_request(r) { return; }
     if hint_request(r) { return; }
+    if r.method == req::SignatureHelpRequest {
+        if r.context == 1 && signature.provider == c.client.id { signature.pending = false; }
+        return;
+    }
     if r.generation > 0 { collect(c, r, null); return; }
     if r.method == req::WorkspaceSymbolRequest && r.context > 0 {
         symbol_picker(c, null, true, r.context);
@@ -209,6 +218,8 @@ fn poll_connection(c: Connection) {
     if expired.id > 0 && !hint_request(expired) {
         if expired.save { cancel_save(); }
         if expired.method == req::Initialize { c.wire.failed = true; }
+        if expired.method == req::SignatureHelpRequest && expired.context == 1 &&
+           signature.provider == c.client.id { signature.pending = false; }
         if expired.method == req::DocumentLinkRequest { receive_links(c.client, expired, null); }
         if expired.method == req::DocumentColor { receive_colors(c.client, expired, null); }
         if expired.method == req::InlayHintRequest { receive_inlays(c.client, expired, null); }

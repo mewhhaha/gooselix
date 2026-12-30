@@ -807,10 +807,12 @@ sys.stdout.buffer.write(data.upper())
         self.start(a.name, b.name)
         self.send(b":set auto-save.focus-lost true\riX\x1b[27u:bn\riY\x1b[27u:new\riZ\x1b[27u\x1b[O")
         self.expect(b"written")
-        self.assertEqual(a.read_bytes(), b"Xa\n")
-        self.assertEqual(b.read_bytes(), b"Yb\n")
+        # The two auto-saves can complete in either order. Closing waits
+        # for both background writers without scheduling another save.
         self.send(b":w scratch.txt\r:qa!\r")
         self.finish()
+        self.assertEqual(a.read_bytes(), b"Xa\n")
+        self.assertEqual(b.read_bytes(), b"Yb\n")
         self.assertEqual((self.root / "scratch.txt").read_bytes(), b"Z\n")
 
     def test_delayed_save_waits_for_normal_mode(self):

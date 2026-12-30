@@ -102,9 +102,11 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if e.popup.len > 0 {
         if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return; }
         if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return; }
-        let close = key == "esc" || key == "C-c";
-        if close || !persistent_popup(e) { e.popup.clear(); }
-        if close && !(key == "esc" && e.mode == Mode.Insert && e.popup_title == "Signature help") { return; }
+        // A signature remains visible while an updated response is pending.
+        // Esc reaches the editor, including a custom insert-mode binding.
+        let signature = e.popup_title == "Signature help";
+        if key == "C-c" || (key == "esc" && !signature) { e.popup.clear(); return; }
+        if !signature && !persistent_popup(e) { e.popup.clear(); }
     }
     if e.prompt_kind.len > 0 {
         prompt_key(e,key);
@@ -114,6 +116,11 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     clear_status(e);
     if e.labels.len > 0 { label_key(e,key); return; }
     let mode = e.mode;
+    defer {
+        if mode == Mode.Insert && e.mode != Mode.Insert && e.popup_title == "Signature help" {
+            e.popup.clear();
+        }
+    }
     if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if e.pending.len > 0 {
         if !character_callback(e,key) { finish_action(e); }

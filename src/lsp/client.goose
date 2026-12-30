@@ -34,7 +34,7 @@ struct Client {
     links: bool = false, resolve_link: bool = false,
     triggers: svc_pool::Span = svc_pool::Span {}, signature_triggers: svc_pool::Span = svc_pool::Span {},
     identifier: svc_pool::Span = svc_pool::Span {},
-    hints: bool = false, colors: bool = false, highlights: bool = false,
+    hints: bool = false, colors: bool = false, highlights: bool = false, signature_provider: bool = false,
     diagnostic: bool = false, inter_file: bool = false,
     next_pull: event::Debounce = event::Debounce {},
     next_details: event::Debounce = event::Debounce {},
@@ -78,6 +78,7 @@ fn reset(client: Client&) {
     client.hints = false;
     client.colors = false;
     client.highlights = false;
+    client.signature_provider = false;
     client.diagnostic = false;
     client.inter_file = false;
     event::dismiss(client.next_pull);
@@ -245,6 +246,7 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
         svc_pool::byte(client.triggers, 0);
         trigger .= trigger.next;
     }
+    client.signature_provider = rpc::enabled(caps, "signatureHelpProvider");
     let help .= json::member(caps, "signatureHelpProvider");
     trigger .= rpc::first(json::member(help, "triggerCharacters"));
     while trigger {
@@ -320,7 +322,7 @@ fn supports_document(client: const Client&, method: const u8[:]) -> bool {
     else if method == req::References { key = "referencesProvider"; }
     else if method == req::DocumentHighlightRequest { return client.highlights; }
     else if method == req::HoverRequest { key = "hoverProvider"; }
-    else if method == req::SignatureHelpRequest { key = "signatureHelpProvider"; }
+    else if method == req::SignatureHelpRequest { return client.signature_provider; }
     else if method == req::Completion { key = "completionProvider"; }
     else if method == req::DocumentSymbolRequest { key = "documentSymbolProvider"; }
     else if method == req::WorkspaceSymbolRequest { key = "workspaceSymbolProvider"; }

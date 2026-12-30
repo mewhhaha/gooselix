@@ -98,7 +98,7 @@ Each visible split requests [inlay hints](../src/lsp/inlay_hints.goose) from the
 
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
-When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. In a signature popup, the same keys cycle overloads. Location pickers show a preview of the target and select the returned range with the cursor at its start.
+When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. Entering insert mode and typing a signature trigger both schedule [signature help](../src/lsp/commands.goose) after 120 milliseconds. The same keys cycle overloads. A selection survives edits while the provider keeps suggesting the same index. A response without signatures closes the popup. Location pickers show a preview of the target and select the returned range with the cursor at its start.
 
 A server can request `window/showDocument` to open a location, including a selection. The editor replies after opening the file. If a popup has focus and the server requests a background open, the selection follows the new buffer. External targets use the desktop opener in interactive sessions.
 

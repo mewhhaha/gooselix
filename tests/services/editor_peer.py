@@ -44,7 +44,8 @@ def run(log):
                                              workspaceSymbolProvider=True, documentSymbolProvider=True,
                                              referencesProvider=True, documentHighlightProvider=True,
                                              codeActionProvider=True,
-                                             signatureHelpProvider=dict(triggerCharacters=["(", ","]),
+                                             signatureHelpProvider=({} if "INITIAL_SIGNATURE" in os.environ else
+                                                                    dict(triggerCharacters=["(", ","])),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider=dict(resolveProvider="RESOLVE_ITEM" in os.environ)))
         elif method == "workspace/willRenameFiles":
@@ -249,11 +250,23 @@ def run(log):
             time.sleep(0.08)
             result = dict(p, target=renamed)
         elif method == "textDocument/signatureHelp":
-            assert p["context"]["triggerKind"] in (2, 3)
-            assert texts[uri].startswith("pr(")
-            result = dict(signatures=[dict(label="pr(argument)", parameters=[
-                dict(label=[3, 11], documentation="SIGNATURE")]),
-                dict(label="pr()", documentation="OVERLOAD")])
+            assert "context" not in p, p
+            if "INITIAL_SIGNATURE" in os.environ:
+                position = p["position"]["character"]
+                if position == 0:
+                    result = dict(signatures=[dict(label="initial()", documentation="INITIAL")])
+                print("POSITION", position, file=log, flush=True)
+            elif texts[file].startswith("pr(") and ")" not in texts[file][:p["position"]["character"]]:
+                extra = " UPDATED" if p["position"]["character"] > 3 else ""
+                if extra and "DELAY_SIGNATURE" in os.environ:
+                    write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="WAITING")))
+                    until = time.monotonic() + 5
+                    while not Path("resume-signature").exists():
+                        assert time.monotonic() < until
+                        time.sleep(0.01)
+                result = dict(signatures=[dict(label="pr(argument)", documentation="SIGNATURE",
+                                               parameters=[dict(label=[3, 11], documentation="PARAMETER")]),
+                                          dict(label="pr()", documentation="OVERLOAD" + extra)])
         elif method == "textDocument/hover":
             if os.environ.get("HOVER_PAGE") == "Secondary":
                 time.sleep(0.08)

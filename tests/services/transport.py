@@ -62,14 +62,14 @@ def main():
     with socket.socket() as listener, tempfile.TemporaryDirectory() as directory:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        listener.settimeout(4)
+        listener.settimeout(10)
         with ThreadPoolExecutor(1) as pool:
             result = pool.submit(subprocess.run, [
                 SERVICES, "--allow-files", "/", "--allow-env", "*", "--",
-                "--transport", str(listener.getsockname()[1])], cwd=directory, timeout=10)
+                "--transport", str(listener.getsockname()[1])], cwd=directory, timeout=35)
             sock, _ = listener.accept()
             with sock, sock.makefile("rwb") as stream:
-                sock.settimeout(5)
+                sock.settimeout(20)
                 receive(stream)
             result.result().check_returncode()
 

@@ -486,7 +486,8 @@ fn test_transport() {
 // helix-lsp/src/transport/tests.rs. The loopback peer in transport.py
 // checks the complete JSON frames and intervening barriers on the wire.
 fn flush_transport(wire: rpc::Transport&) {
-    let deadline = rpc::now() + 4000;
+    // Two escaped 18 MiB frames can take several seconds under QEMU.
+    let deadline = rpc::now() + 20000;
     while rpc::queued(wire) && rpc::now() < deadline {
         assert(rpc::flush(wire));
         if rpc::queued(wire) { sleep_ms(1); }
@@ -2007,11 +2008,11 @@ fn test_pull(root: const u8[:]) {
 fn test_signature_labels() {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, err = json::parse("{\"signatures\":[{\"label\":\"f(💡, name)\",\"parameters\":[{\"label\":[2,4]},{\"label\":[6,10],\"documentation\":\"User\"}],\"activeParameter\":1}]}", parsed, decoded);
+    let root, err = json::parse("{\"signatures\":[{\"label\":\"f(💡, name)\",\"documentation\":\"Call docs\",\"parameters\":[{\"label\":[2,4]},{\"label\":[6,10],\"documentation\":\"User\"}],\"activeParameter\":1}]}", parsed, decoded);
     assert(err.len == 0);
     var out: u8[>..] = [];
     lsp::signature_help(root, out);
-    assert(out == "f(💡, name)\n\nname — User");
+    assert(out == "f(💡, name)\n\nCall docs");
     out.clear();
     lsp::signature_help(root, out, false);
     assert(out == "f(💡, name)");
@@ -2492,7 +2493,7 @@ fn test_language_previews() {
     assert(out == "x(item, item)");
     let a, b = svc::signature_parameter();
     let idx, n = svc::signature_index();
-    assert(idx == 1 && n == 2 && a == 8 && b == 12);
+    assert(idx == 1 && n == 2 && a == 2 && b == 6);
     assert(svc::move_signature(1));
     assert(svc::result.popup == "x(💡)");
     let x, y = svc::signature_parameter();
