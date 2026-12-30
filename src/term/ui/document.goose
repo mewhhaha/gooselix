@@ -27,6 +27,7 @@ struct ViewContext {
     insert: bool,
     paint: Paint,
     preview: bool = false,
+    virtual_offset: i64 = -1,
 }
 
 fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
@@ -180,6 +181,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
     if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,ranges,opts); }
     if !v.preview {
         measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts,expanded);
+        if v.virtual_offset >= 0 { diagnostics.skip = v.virtual_offset; }
     }
     var next_y = v.body.y-diagnostics.skip;
     for row, i in rows {

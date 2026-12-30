@@ -32,7 +32,6 @@ fn goto_line(e: Editor&, row: i64, extend: bool) {
 fn motion(e: Editor&, cmd: const u8[:]) -> bool {
     let n = count(e);
     let ext = starts_with(cmd,"extend_");
-    let width = e.docs[e.doc].tab_width;
     let op = if ext { cmd[7..] } else if starts_with(cmd,"move_") { cmd[5..] } else { cmd };
     if op == "char_left" || op == "char_right" {
         let delta = if op == "char_left" { -n } else { n };
@@ -47,7 +46,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         let vp = node.vp;
         for &r in e.ranges {
             if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
-            else { r = hx::move_vertically(e.text,r,delta,ext,width,e.docs[e.doc].revision); }
+            else { r = tui::move_logical(e.text,r,delta,ext,vp,opts); }
         }
     } else if (starts_with(op,"next_") || starts_with(op,"prev_")) &&
               (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
@@ -124,6 +123,7 @@ fn ensure_cursor(e: Editor&) {
     let vp .= node.vp;
     let at = cursor(e);
     let row = hx::line_number(e.text,at,opts.revision);
+    if tui::follow_annotations(e.text,vp,opts,at,row) { return; }
     if tui::wraps(vp.width,opts) {
         tui::follow_wrapped(e.text,vp,opts,at,row);
     } else {
@@ -168,7 +168,7 @@ fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
             // the scrolloff boundary. Only that range then moves.
             let off = min(opts.scrolloff,(height-1)/2);
             let row = if forward { off } else { height-off-1 };
-            let head = tui::viewport_line(e.text,vp,opts,row,0);
+            let head = tui::scroll_boundary(e.text,vp,opts,row,forward);
             if (forward && head > at) || (!forward && head < at) {
                 let anchor = if extend { e.ranges[e.primary].anchor } else { head };
                 e.ranges[e.primary] = hx::range(anchor,head);
@@ -190,6 +190,7 @@ fn copy_selection(e: Editor&, forward: bool) {
         // Helix constructs a fresh selection by merging the originals
         // with their copies. That discards the saved vertical column.
         e.ranges[i].old_col = -1;
+        e.ranges[i].old_row = 0;
         let r = e.ranges[i];
         let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
         let a = hx::visual_coords_at_pos(e.text,anchor,tab,e.docs[e.doc].revision);

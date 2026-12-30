@@ -11,13 +11,16 @@ struct Range {
     anchor: i64 = 0,
     head: i64 = 0,
     old_col: i64 = -1,
+    old_row: i64 = 0,
 }
 
 fn range(anchor: i64, head: i64) -> Range { Range { anchor: anchor, head: head, .. } }
 fn point(pos: i64) -> Range { range(pos, pos) }
 fn lo(r: Range) -> i64 { min(r.anchor, r.head) }
 fn hi(r: Range) -> i64 { max(r.anchor, r.head) }
-fn flip(r: Range) -> Range { Range { anchor: r.head, head: r.anchor, old_col: r.old_col } }
+fn flip(r: Range) -> Range {
+    Range { anchor: r.head, head: r.anchor, old_col: r.old_col, old_row: r.old_row }
+}
 
 fn with_direction(r: Range, forward: bool) -> Range {
     if (r.head >= r.anchor) == forward { r } else { flip(r) }
@@ -64,7 +67,10 @@ fn grapheme_aligned(text: const u8[:], r: Range) -> Range {
     let start = floor_grapheme(text, lo(r));
     let end = if r.anchor == r.head { start } else { ceil_grapheme(text, hi(r)) };
     var result = with_direction(range(start, end), r.head >= r.anchor);
-    if result.anchor == r.anchor { result.old_col = r.old_col; }
+    if result.anchor == r.anchor {
+        result.old_col = r.old_col;
+        result.old_row = r.old_row;
+    }
     return result;
 }
 
@@ -142,7 +148,7 @@ fn ensure_invariants(text: const u8[:], ranges: Range[>..]&, primary: i64&) {
             b = end;
         }
         let aligned = with_direction(range(a,b),r.anchor <= r.head);
-        if r.anchor != aligned.anchor { r.old_col = -1; }
+        if r.anchor != aligned.anchor { r.old_col = -1; r.old_row = 0; }
         r.anchor = aligned.anchor;
         r.head = aligned.head;
     }

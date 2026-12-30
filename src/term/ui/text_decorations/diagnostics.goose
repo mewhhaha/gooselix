@@ -7,7 +7,7 @@ import std;
 import os;
 import core.graphemes;
 import core.line_ending;
-import term.ui.formatter;
+import term.ui.inline;
 import tui.text;
 
 struct DiagnosticNote {
@@ -93,15 +93,84 @@ fn diagnostic_lines(parts: TextLine[>..]&, message: const u8[:], room: i64,
     lines
 }
 
+// Both scrolling and drawing must reserve exactly the same rows.
+// During movement the caller needs only the resulting height.
+fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:], labels: const u8[:],
+                          hints: const Inlay[:], index: i64&, text: const u8[:], row: VisualLine,
+                          width: i64, left: i64, current: bool, opts: const Options&,
+                          expanded: bool, measure: bool = false) -> DiagnosticLine,bool {
+    var wake = false;
+    let c = opts.diagnostics;
+    let minimum = max(1,c.min_diagnostic_width);
+    let enabled = width >= minimum+c.prefix_len && width > c.prefix_len+1;
+    layout.max_start = max(0,width-max(2,minimum)-c.prefix_len);
+    let filter = if !enabled { 0 } else if !current { c.other_lines }
+                 else if expanded { c.cursor_line } else { min(c.cursor_line,c.other_lines) };
+    var line = DiagnosticLine { first: layout.notes.len, .. };
+    var count = 0;
+    var stack_severity = 4;
+    var p = row.start;
+    var col = row.prefix;
+    var hint = first_inlay(hints,p);
+    while index < entries.len && entries[index].start < row.end {
+        let id = index;
+        index += 1;
+        let d = entries[id];
+        if d.start < row.start || d.message_start == d.message_end { continue; }
+        // Count real and virtual columns separately. An inlay (including
+        // a color swatch) at the same byte precedes the source anchor.
+        while p < d.start && p < row.line_end && col < left+width {
+            col += inlay_width(hints,hint,p);
+            let after = hx::next_grapheme(text,p,true);
+            col += hx::grapheme_width(text,p,col,opts.tab_width,after);
+            p = after;
+        }
+        col += inlay_width(hints,hint,p);
+        let anchor = col-left;
+        if p != d.start || anchor < 0 || anchor >= width { continue; }
+        if current && enabled && !expanded && d.severity > filter && d.severity <= c.cursor_line {
+            // A frame only needs waking if the active line has a
+            // message that changes its placement after the delay.
+            wake = true;
+        }
+        if d.severity > filter {
+            if d.severity <= c.end_of_line && (line.eol < 0 || d.severity <= entries[line.eol].severity) {
+                line.eol = id;
+            }
+            continue;
+        }
+        if count >= c.max_diagnostics { continue; }
+        let message = trim(labels[d.message_start..d.message_end]);
+        if message.len == 0 { continue; }
+        let at = min(anchor,layout.max_start)+c.prefix_len+1;
+        let first = layout.parts.len;
+        let room = diagnostic_width(at,width,layout.max_start,c);
+        let reserved = diagnostic_width(anchor,width,layout.max_start,c);
+        count += 1;
+        if anchor > layout.max_start { line.branch = true; }
+        if measure {
+            line.height += diagnostic_lines(layout.parts,message,reserved,c.max_wrap,true);
+            continue;
+        }
+        let painted = diagnostic_lines(layout.parts,message,room,c.max_wrap);
+        if anchor >= layout.max_start { stack_severity = min(stack_severity,d.severity); }
+        layout.notes.push(DiagnosticNote { index: id, anchor: anchor,
+            first: first, past: layout.parts.len, stack_severity: stack_severity });
+        line.painted += painted;
+        line.height += if reserved == room || painted == 1 { painted }
+                       else { diagnostic_lines(layout.parts,message,reserved,c.max_wrap,true) };
+    }
+    line.past = layout.notes.len;
+    if line.branch { line.height += 1; line.painted += 1; }
+    return line,wake;
+}
+
 fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
                        rows: const VisualLine[:], body: Rect, left: i64, cursor: i64,
                        focused: bool, opts: const Options&, expanded: bool = true) {
     let c = opts.diagnostics;
     if rows.len == 0 || f.diagnostics.len == 0 ||
        (c.end_of_line == 0 && c.cursor_line == 0 && c.other_lines == 0) { return; }
-    let minimum = max(1,c.min_diagnostic_width);
-    let enabled = body.width >= minimum+c.prefix_len && body.width > c.prefix_len+1;
-    layout.max_start = max(0,body.width-max(2,minimum)-c.prefix_len);
     var index = first_diagnostic(f.diagnostics,rows[0].start);
     var y = 0;
     for row,i in rows {
@@ -111,58 +180,9 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
             let below = clamp(opts.scrolloff,0,body.height/2);
             layout.skip = max(0,y+1+below-body.height);
         }
-        let filter = if !enabled { 0 } else if !current { c.other_lines }
-                     else if expanded { c.cursor_line } else { min(c.cursor_line,c.other_lines) };
-        var line = DiagnosticLine { first: layout.notes.len, .. };
-        var stack_severity = 4;
-        var p = row.start;
-        var col = row.prefix;
-        var hint = first_inlay(f.inlays,p);
-        while index < f.diagnostics.len && f.diagnostics[index].start < row.end {
-            let id = index;
-            index += 1;
-            let d = f.diagnostics[id];
-            if d.start < row.start || d.message_start == d.message_end { continue; }
-            // Count real and virtual columns separately. An inlay (including
-            // a color swatch) at the same byte precedes the source anchor.
-            while p < d.start && p < row.line_end && col < left+body.width {
-                col += inlay_width(f.inlays,hint,p);
-                let after = hx::next_grapheme(text,p,true);
-                col += hx::grapheme_width(text,p,col,opts.tab_width,after);
-                p = after;
-            }
-            col += inlay_width(f.inlays,hint,p);
-            let anchor = col-left;
-            if p != d.start || anchor < 0 || anchor >= body.width { continue; }
-            if current && enabled && !expanded && d.severity > filter && d.severity <= c.cursor_line {
-                // A frame only needs waking if the active line has a
-                // message that changes its placement after the delay.
-                f.diagnostic_tick = f.diagnostic_due;
-            }
-            if d.severity > filter {
-                if d.severity <= c.end_of_line && (line.eol < 0 || d.severity <= f.diagnostics[line.eol].severity) {
-                    line.eol = id;
-                }
-                continue;
-            }
-            if layout.notes.len-line.first >= c.max_diagnostics { continue; }
-            let message = diagnostic_text(f,d);
-            if message.len == 0 { continue; }
-            let at = min(anchor,layout.max_start)+c.prefix_len+1;
-            let first = layout.parts.len;
-            let room = diagnostic_width(at,body.width,layout.max_start,c);
-            let reserved = diagnostic_width(anchor,body.width,layout.max_start,c);
-            let painted = diagnostic_lines(layout.parts,message,room,c.max_wrap);
-            if anchor >= layout.max_start { stack_severity = min(stack_severity,d.severity); }
-            layout.notes.push(DiagnosticNote { index: id, anchor: anchor,
-                first: first, past: layout.parts.len, stack_severity: stack_severity });
-            line.painted += painted;
-            line.height += if reserved == room || painted == 1 { painted }
-                           else { diagnostic_lines(layout.parts,message,reserved,c.max_wrap,true) };
-            if anchor > layout.max_start { line.branch = true; }
-        }
-        line.past = layout.notes.len;
-        if line.branch { line.height += 1; line.painted += 1; }
+        let line,wake = measure_diagnostic_row(layout,f.diagnostics,f.labels,f.inlays,index,text,
+                                                row,body.width,left,current,opts,expanded);
+        if wake { f.diagnostic_tick = f.diagnostic_due; }
         layout.lines.push(line);
         y += 1+line.height;
     }

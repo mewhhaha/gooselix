@@ -81,6 +81,7 @@ fn main() {
     test_diagnostic_options();
     test_inline_diagnostics();
     test_diagnostic_delay();
+    test_annotated_motion();
     test_display_options();
     test_wrap_windows();
     test_wrapped_frame_limits();
@@ -446,6 +447,12 @@ fn test_formatter() {
     assert(r.head == 12 && r.old_col == 5);
     let back = tui::move_visual(text,r,-1,false,vp,opts);
     assert(back.head == 5);
+    let short = tui::move_logical(text,r,1,false,vp,opts);
+    assert(short.old_row == 1 && short.old_col == 5 && hx::cursor(text,short) == text.len-1);
+    let previous = tui::move_logical(text,short,-1,false,vp,opts);
+    assert(hx::cursor(text,previous) == 12 && previous.old_row == 1);
+    let visual = tui::move_visual(text,previous,-1,false,vp,opts);
+    assert(visual.old_row == 0 && hx::cursor(text,visual) == 5);
     rows.clear();
     let offset = tui::visible_rows(rows,text,vp,opts,text.len,2,3,hints);
     assert(tui::in_row(rows[offset+2],text.len));
@@ -883,6 +890,47 @@ fn test_diagnostic_delay() {
             assert(find(out,"└─warning") > 0 && tui::diagnostic_timeout(f) == -1);
         }
     }
+}
+
+fn test_annotated_motion() {
+    let text = "a\nb\nc\nd\ne\n";
+    let bytes = [0,1,2,4,5,5,6,7,8,10];
+    let offsets = [0,1,0,0,1,2,0,1,0,0];
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var opts = tui::Options { scrolloff: 1, line_numbers: false, revision: 625, .. };
+    opts.diagnostics.min_diagnostic_width = 8;
+    opts.diagnostics.other_lines = 2;
+    tui::begin_frame(f,50,7,"default");
+    tui::diagnostic(f,0,0,1,1,"first");
+    tui::diagnostic(f,2,4,5,2,"second\ncontinued");
+    tui::diagnostic(f,3,6,7,1,"last");
+    tui::draw_view(f,f.bounds,vp,text,[hx::point(0)],0,"a","normal",false,true,opts);
+    assert(tui::has_annotations(vp,opts));
+    for byte,i in bytes {
+        var top = vp;
+        tui::scroll_rows(text,top,opts,i);
+        assert(top.virtual_offset == offsets[i]);
+        assert(tui::viewport_line(text,top,opts,0,0) == byte);
+        for expected,j in bytes {
+            let target = tui::visual_offset(text,top,opts,j-i);
+            assert(target.byte == expected && target.moved == j-i);
+            assert(target.virtual_offset == offsets[j]);
+        }
+    }
+    assert(tui::scroll_boundary(text,vp,opts,1,true) == 2);
+    assert(tui::scroll_boundary(text,vp,opts,1,false) == 1);
+    // Visual cursor motion ignores all-virtual rows, while positioning
+    // the viewport preserves offsets even within a multiline annotation.
+    let moved = tui::move_visual(text,hx::point(0),3,false,vp,opts);
+    assert(hx::cursor(text,moved) == 6);
+    tui::align_view(text,vp,opts,8,3);
+    assert(vp.top == 2 && vp.virtual_offset == 2);
+    assert(tui::follow_annotations(text,vp,opts,8,4));
+    assert(vp.top == 2 && vp.virtual_offset == 2);
+    opts.revision += 1;
+    assert(!tui::has_annotations(vp,opts));
+    assert(!tui::follow_annotations(text,vp,opts,8,4));
 }
 
 fn test_inline_diagnostics() {

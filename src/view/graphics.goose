@@ -184,6 +184,8 @@ struct Viewport {
     top: i64 = 0,
     left: i64 = 0,
     wrap_offset: i64 = 0,
+    virtual_offset: i64 = 0,
+    annotation_id: i64 = 0,
     preserve_offset: bool = false,
     width: i64 = 0,
     height: i64 = 0,

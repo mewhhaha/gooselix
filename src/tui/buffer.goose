@@ -121,6 +121,7 @@ struct RenderKey {
     top: i64,
     left: i64,
     part: i64,
+    virtual_offset: i64,
     gutter: i64,
     primary: i64,
     size: i64,

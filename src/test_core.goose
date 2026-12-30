@@ -175,6 +175,17 @@ fn selection_tests() {
     let col = hx::visual_col("\té字a", 6, 4);
     assert(col == 7);
     assert(hx::pos_at_visual_col("\té字a", 0, 6, 4) == 3);
+    let visual = hx::Range { anchor:1, head:2, old_col:11, old_row:3 };
+    let adjusted = hx::grapheme_aligned(text,visual);
+    assert(adjusted.head == 3 && adjusted.old_row == 3 && adjusted.old_col == 11);
+    assert(hx::flip(adjusted).old_row == 3 && hx::flip(hx::flip(adjusted)) == adjusted);
+    let shifted = hx::grapheme_aligned(text,hx::flip(visual));
+    assert(shifted.anchor == 3 && shifted.old_row == 0 && shifted.old_col == -1);
+    ranges.clear();
+    ranges.push(visual);
+    ranges.push(hx::Range { anchor:4,head:5,old_col:7,old_row:2 });
+    hx::ensure_invariants(text,ranges,primary);
+    assert(ranges[0] == adjusted && ranges[1].old_row == 2);
 }
 
 fn pair_tests() {

@@ -25,7 +25,7 @@ fn render_key(f: const Frame&, bounds: Rect, vp: const Viewport&, primary: i64,
     options.workspace_diagnostics = [0;4];
     options.status = StatusConfig {};
     if !opts.cursor_smear { options.cursor_identity = 0; }
-    RenderKey { bounds: bounds, top: vp.top, left: vp.left, part: vp.wrap_offset,
+    RenderKey { bounds: bounds, top: vp.top, left: vp.left, part: vp.wrap_offset, virtual_offset: vp.virtual_offset,
                 gutter: vp.gutter, primary: primary, size: size, generation: ts::generation,
                 focused: focused, terminal_focused: f.terminal_focused,
                 expanded: expanded && f.diagnostics.len > 0, options: options }
