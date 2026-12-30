@@ -62,6 +62,32 @@ fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
     }
 }
 
+// The outer <div> keeps tag patterns open across the list. Rejected
+// predicates must release their match slots before the next anchor.
+fn match_slots() {
+    var html: u8[>..] = [];
+    html.append("<div>");
+    for i in 12 {
+        format(html,"<a href=\"/\" a=\"b\" class=\"i\" data-id=\"item\" id=\"a",i,"\">some text</a>\n");
+    }
+    html.append("<a href=\"x\">Link text</a></div>");
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("html",html,0,html.len,93101,0,marks));
+    assert(scope_count(html,marks,"markup.link.label","some text") == 12);
+    assert(scope_count(html,marks,"markup.link.label","Link text") == 1);
+
+    // Rebuild an attribute across the gap in the incremental source.
+    let before = "<a hrXef=\"link\">text</a>";
+    let after = "<a href=\"link\">text</a>";
+    marks.clear();
+    assert(ts::highlights("html",before,0,before.len,93102,0,marks));
+    assert(scope_count(before,marks,"markup.link.url","link") == 0);
+    ts::advance_document(93102,93103,before.len,after.len,5,after.len-5);
+    marks.clear();
+    assert(ts::highlights("html",after,0,after.len,93103,0,marks));
+    assert(scope_count(after,marks,"markup.link.url","link") == 1);
+}
+
 fn incremental() {
     ts::activate("python");
     let samples = [
@@ -380,6 +406,7 @@ fn main() {
     fixture("python",python,"module",python,"test_sum","a");
     rainbow_scopes();
     bracket_overlay();
+    match_slots();
     incremental();
     long_function();
     paged_locals();

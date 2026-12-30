@@ -264,7 +264,47 @@ static void metadata(const TSQuery *query) {
     }
 }
 
-static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, uint32_t slot) {
+/* The capture iterator can keep a match alive after returning its
+ * first operand. A literal already known to fail must release its slot
+ * before the next capture, or a later match can be lost at the cursor
+ * limit. Leave non-literal predicates to Goose. */
+static const char *read_document(void *, uint32_t, TSPoint, uint32_t *);
+
+static bool literal_rejected(const TSQuery *query, const TSQueryMatch *match,
+                             uint32_t selected, void *document) {
+    uint32_t count;
+    const TSQueryPredicateStep *steps =
+        ts_query_predicates_for_pattern(query, match->pattern_index, &count);
+    TSQueryCapture capture = match->captures[selected];
+    if (count < 4 || steps[0].type != TSQueryPredicateStepTypeString ||
+        steps[1].type != TSQueryPredicateStepTypeCapture ||
+        steps[1].value_id != capture.index) return false;
+    uint32_t len;
+    const char *op = ts_query_string_value_for_id(query, steps[0].value_id, &len);
+    if (!(len == 3 && !memcmp(op, "eq?", 3)) &&
+        !(len == 7 && !memcmp(op, "any-of?", 7))) return false;
+    uint32_t start = ts_node_start_byte(capture.node) - origin;
+    uint32_t end = ts_node_end_byte(capture.node) - origin;
+    for (uint32_t i = 2; i < count; ++i) {
+        if (steps[i].type == TSQueryPredicateStepTypeDone) return i > 2;
+        if (steps[i].type != TSQueryPredicateStepTypeString) return false;
+        const char *s = ts_query_string_value_for_id(query, steps[i].value_id, &len);
+        if (len != end - start) continue;
+        uint32_t at = start;
+        while (at < end) {
+            uint32_t n;
+            const char *part = read_document(document, at, (TSPoint){0}, &n);
+            if (!n) return false;
+            if (n > end - at) n = end - at;
+            if (memcmp(part, s + (at - start), n)) break;
+            at += n;
+        }
+        if (at == end) return false;
+    }
+    return false;
+}
+
+static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, uint32_t slot, void *document) {
     metadata(query);
     TSQueryCursor *cursor = ts_query_cursor_new();
     /* tree_house::TREE_SITTER_MATCH_LIMIT bounds simultaneously
@@ -281,6 +321,10 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
     uint32_t nrefs = 0, group = 0, selected = 0;
     while (!full && (slot == 1 ? ts_query_cursor_next_capture(cursor, &match, &selected)
                               : ts_query_cursor_next_match(cursor, &match))) {
+        if (slot == 1 && literal_rejected(query, &match, selected, document)) {
+            ts_query_cursor_remove_match(cursor, match.id);
+            continue;
+        }
         uint32_t offset = 0, count = match.capture_count;
         if (slot == 1 && count > 1) {
             uint32_t steps;
@@ -577,7 +621,7 @@ int main(int argc, char **argv) {
                 branch(ts_tree_root_node(tree), msg[1] + origin, msg[2] & 0x7fffffffu);
             else if (!slot) nodes(ts_tree_root_node(tree), msg[1] + origin, msg[2] + origin);
             else if (!queries[slot]) status = 2;
-            else captures(queries[slot], ts_tree_root_node(tree), msg[1] + origin, msg[2] + origin, slot);
+            else captures(queries[slot], ts_tree_root_node(tree), msg[1] + origin, msg[2] + origin, slot, &document);
         }
         if (full) { status = 3; size = 0; }
         if (fwrite(&status, 4, 1, stdout) != 1 || fwrite(&size, 4, 1, stdout) != 1 ||
