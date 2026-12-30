@@ -29,6 +29,8 @@ use termina::event::{Event, KeyEvent};
 
 #[tokio::test(flavor = "multi_thread",worker_threads = 1)]
 async fn buffers() -> anyhow::Result<()> {
+    helix_loader::initialize_config_file(None);
+    helix_loader::initialize_log_file(None);
     let source = std::fs::File::open(std::env::var("GOOSELIX_INPUT")?)?;
     let mut output = std::fs::File::create(std::env::var("GOOSELIX_OUTPUT")?)?;
     for line in std::io::BufReader::new(source).lines() {
@@ -154,6 +156,10 @@ def prepare(root, files, config=False):
         contents.update(ENCODED_FILES)
     if config:
         contents.update(CONFIG_FILES)
+        # Config::load_default requires a user file for :config-reload.
+        home = root.parent / "home/helix"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.toml").write_text("[editor.lsp]\nenable=false\n")
     for name, data in contents.items():
         path = root / name
         path.write_bytes(data)
@@ -194,8 +200,10 @@ def reference(oracle, cases, root):
     source = root / "in"
     output = root / "out"
     source.write_bytes(differential.wire(requests))
+    home = str(root / "home")
     env = dict(os.environ, GOOSELIX_INPUT=str(source), GOOSELIX_OUTPUT=str(output),
-               HELIX_LOG_LEVEL="off")
+               HOME=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, XDG_DATA_HOME=home,
+               HELIX_RUNTIME=str(ROOT / "runtime"), HELIX_LOG_LEVEL="off")
     subprocess.run([oracle, "--nocapture"], env=env, cwd=root,
                    check=True, timeout=60, stdout=subprocess.DEVNULL)
     rows = [json.loads(row) for row in output.read_bytes().splitlines()]
@@ -271,6 +279,23 @@ def mixed(count, seed, write=False):
                 # Compare the resulting disk and buffer state at the next key.
                 keys += "<esc>"
         yield dict(files=files, split=split, keys=keys)
+
+
+def configuration_edits():
+    """Edit the current project's settings without closing the original document."""
+    paths = ["ec.txt", "be.txt", "bom.txt", "a.txt", "other.txt"]
+    update = (":o .editorconfig<ret>%croot=true<ret>[*]<ret>indent_style=space<ret>indent_size=6<ret>"
+              "trim_trailing_whitespace=false<ret>insert_final_newline=true<ret>max_line_length=7<ret>"
+              "charset=utf-16be<ret>end_of_line=lf<esc>:wbc<ret>")
+    for path, refresh, result in itertools.product(
+        paths,
+        ["", ":rl<ret>", ":lang python<ret>", ":config-reload<ret>",
+         ":config-reload<ret>:rl<ret>", ":config-reload<ret>:lang python<ret>", ":w saved.txt<ret>",
+         ":set editor-config false<ret>:config-reload<ret>:rl<ret>", ":set editor-config false<ret>:w saved.txt<ret>"],
+        [":encoding<ret>", ":indent-style<ret>", ":line-ending<ret>", "o<tab>b    <esc>",
+         "i<tab>β<esc>:w<ret>", "A<ret>X  <esc>:w<ret>", ":w<ret>", "%:reflow<ret>"],
+    ):
+        yield dict(files=[path], split="", keys=update + refresh + result, config=True)
 
 
 def settings_commands():
@@ -471,6 +496,8 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "configuration_edits": "7a99f566dd6995cadc6b7d938e3c1b0458b00716bf873dbe17f2a23123feeda3",
+    "refresh": "4bc6a25c3f44e21c0e3773b477c7b068fac5b328a19d05e0ebb5ca2e963b699a",
     "settings_commands": "58efff60c7306967546ad87897d7ada70b049d7f51f9d6f2369f4cd0f1af1742",
     "layered": "c42682bab25355a8fcf1f20b1782fc52b1346a206154fc04b456af95de690d9b",
     "long_paths": "767b2e015d748c6b6d4907ccf4fffd36a45a8b246fcd438060b6de8254c9f28a",
@@ -555,12 +582,14 @@ def main():
             locations = list(read_commands())[::96] + list(open_commands())[::96]
             verify("locations", locations, oracle, work)
             verify("layered", list(settings_commands())[::41], oracle, work)
+            verify("refresh", list(configuration_edits())[::19], oracle, work)
         else:
             verify("focused", cases, oracle, work)
             verify("mixed", list(mixed(1800, 42121)), oracle, work)
             verify("saving", list(mixed(450, 56351, True)), oracle, work)
             verify("metadata", list(metadata()), oracle, work)
             verify("settings_commands", list(settings_commands()), oracle, work)
+            verify("configuration_edits", list(configuration_edits()), oracle, work)
             verify("encoded", list(encoded()), oracle, work)
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)

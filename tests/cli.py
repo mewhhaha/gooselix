@@ -1276,6 +1276,7 @@ auto-signature-help = false
                 self.assertEqual(json.loads(self.snapshot(f":get {option}<ret>")["status"]), expected)
 
     def test_language_overrides(self):
+        self.file("config/helix/config.toml")
         self.file("config/helix/languages.toml", b'''
 [[language]]
 file-types = ["gx", {glob = "custom.{lx,go}"}, {glob = "templates/*.py"}]
@@ -1414,7 +1415,17 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         local.write_bytes(local.read_bytes() + b"# changed\n")
         self.assertEqual(self.snapshot("", "a.local")["language"], "text")
 
+    def test_missing_config_on_reload(self):
+        state = self.snapshot(":lang python<ret>:config-reload<ret>", "file.rs")
+        self.assertTrue(state["error"])
+        self.assertEqual(state["status"], "Failed to load config: No such file or directory (os error 2)")
+        self.assertEqual(state["language"], "python")
+        (self.root / "config/helix/config.toml").mkdir(parents=True)
+        state = self.snapshot(":config-reload<ret>", "test.txt")
+        self.assertEqual(state["status"], "Failed to load config: Is a directory (os error 21)")
+
     def test_reload_open_languages(self):
+        self.file("config/helix/config.toml")
         self.file("a.rs", b"alpha\n")
         self.file("b.py", b"beta\n")
         before = ":lang go<ret>:bn<ret>:lang rust<ret>:config-reload<ret>"

@@ -32,7 +32,7 @@ fn load_settings(c: Config&, file: const u8[:], src: u8[>..]&, err: u8[>..]&,
     return true;
 }
 
-fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
+fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: bool) {
     syntax::install_profiles(profiles);
     ts::shutdown();
     hx::invalidate_lines();
@@ -43,7 +43,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
         // does not re-detect indentation or the current line ending.
         let text = if i == e.doc { active_text(e)[..] } else { stored_text(doc) };
         let id = if doc.path.len == 0 { -1 } else { syntax::detect(doc.path,text) };
-        if e.config.editor_config && doc.path.len > 0 { doc.editor_config = ec::lookup(doc.path); }
+        if editor_config && doc.path.len > 0 { doc.editor_config = ec::lookup(doc.path); }
         set_language(doc,id);
     }
     if e.doc >= 0 {
@@ -65,7 +65,7 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
         config::paths(c,e.config.config_file,e.config.log_file);
         config::install(e.config,c);
         var empty = syntax::Profiles {};
-        apply_profiles(e,empty);
+        apply_profiles(e,empty,c.editor_config);
         e.server_trust = false;
     }
     fail(e,err);
@@ -85,6 +85,16 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     var settings: u8[>..] = [];
     var config_file: u8[>..] = [];
     config_file.append(c.config_file);
+    if reload {
+        // Startup can use defaults without a config. A refresh reports
+        // the missing file and leaves the working configuration intact.
+        let meta,status = path::metadata_result(config_file);
+        if status < 0 || path::directory(meta) {
+            err.append("Failed to load config: ");
+            path::os_error(err,if status < 0 { status } else { -21 });
+            return invalid_config(e,err,!e.local_trust || state == trust::Status.Trusted);
+        }
+    }
     if !load_settings(c,config_file,settings,err) {
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
@@ -115,9 +125,12 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     if !langconfig::read(languages,e.cwd,"",local,err) || !syntax::load_profiles(profiles,languages,err) {
         return invalid_config(e,err,preserve);
     }
+    // Application::refresh_config re-detects document properties before
+    // publishing the new global enable flag. Pair maps use the new config.
+    let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
     config::install(e.config,c);
     clear_status(e);
-    apply_profiles(e,profiles);
+    apply_profiles(e,profiles,read_editor_config);
     // The terminal chooses the adaptive variant and handles the fallback
     // after probing color support. Only an explicit :theme should fail.
     if e.headless {
