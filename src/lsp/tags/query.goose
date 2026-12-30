@@ -112,7 +112,7 @@ fn collect_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) {
     // scanner. Never parse an inactive file with the focused file's grammar.
     let previous = ts::active;
     ts::activate(language);
-    defer { ts::activate(previous); }
+    defer { ts::active = previous; }
     var symbols: hx::Symbol[>..] = [];
     if text.len > min(1024 * 1024, unix::document_limit() / 512) {
         tag_fallback::symbols(text, symbols);

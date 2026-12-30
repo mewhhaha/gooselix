@@ -3,6 +3,7 @@
 // Expose scope names to the renderer so theme changes need no reparse.
 namespace ts;
 import std;
+import core.syntax;
 import platform.linux;
 import core.syntax.layers;
 import core.syntax.query_result;
@@ -73,7 +74,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         let c .= captures[event.index];
         while scope > 0 && c.start >= scopes[scope].end { scope = scopes[scope].parent; }
         if c.name == "local.scope" {
-            scopes.push(Scope { end: c.end, parent: scope, inherit: c.property != "false" });
+            scopes.push(Scope { end: c.end, parent: scope, inherit: c.inherit });
             scope = scopes.len-1;
         } else if starts_with(c.name,"local.definition.") {
             let bucket = (identifier_bucket(text[c.start..c.end])+scope) & 1023;
@@ -177,7 +178,7 @@ fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
 // to the visible suffix. Requery all open scopes so changed closing braces
 // and scope-inheritance properties always come from the current parse.
 struct Prefix {
-    language: u8[..64] = "",
+    language: i64 = -1,
     revision: i64, size: i64,
     start: i64, edge: i64, stored: i64,
     defs: i64, count: i64,
@@ -252,7 +253,7 @@ fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
     true
 }
 
-fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i64,
+fn save_prefix(language: i64, text: const u8[:], edge: i64, revision: i64,
                definitions: const Capture[:], scopes: const i64[:], remember_text: bool = true) {
     let metadata = bytes_of(definitions).len+bytes_of(scopes).len;
     let limit = min(PREFIX_BYTES,unix::document_limit());
@@ -263,11 +264,10 @@ fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i6
     let n = stored+metadata;
     while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > limit { evict_prefix(); }
     prefix_clock += 1;
-    var entry = Prefix { revision: revision, size: text.len, start: prefix_source.len,
+    let entry = Prefix { language: language, revision: revision, size: text.len, start: prefix_source.len,
                          edge: edge, stored: stored,
                          defs: prefix_definitions.len, count: definitions.len,
                          scopes: prefix_scopes.len, depth: scopes.len, used: prefix_clock, .. };
-    entry.language.append(language);
     prefixes.push(entry);
     prefix_source.append(text[..stored]);
     prefix_definitions.append(definitions);
@@ -283,7 +283,7 @@ fn scopes_match(caps: const Capture[:], edge: i64, expected: const i64[:]) -> bo
     starts == expected
 }
 
-fn matching_prefix(language: const u8[:], text: const u8[:], first: i64, revision: i64,
+fn matching_prefix(language: i64, text: const u8[:], first: i64, revision: i64,
                    distance: i64 = 16384) -> i64 {
     var best = -1;
     for &entry,i in prefixes {
@@ -573,6 +573,11 @@ fn merge_marks(out: Mark[>..]&, first: i64) {
 }
 
 fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
+              revision: i64, colors: i64, out: Mark[>..]&) -> bool {
+    highlights(syntax::language_id(language),text,first,past,revision,colors,out)
+}
+
+fn highlights(language: i64, text: const u8[:], first: i64, past: i64,
               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];

@@ -1635,22 +1635,22 @@ fn test_highlight_cache() {
         marks.clear();
         // Include valid empty entries and differently sized overlapping moves.
         for j in i%7 { marks.push(tui::Highlight { start: j, end: i+j, style: f.base, .. }); }
-        tui::cache_highlights(f.native_cache,i,"rust",100,200,false,marks);
+        tui::cache_highlights(f.native_cache,i,syntax::language_id("rust"),100,200,false,marks);
         for older in max(0,i-3)..i+1 {
             out.clear();
-            assert(tui::cached_highlights(f.native_cache,older,"rust",100,200,false,out));
+            assert(tui::cached_highlights(f.native_cache,older,syntax::language_id("rust"),100,200,false,out));
             assert(out.len == older%7);
             for span,j in out { assert(span.start == j && span.end == older+j); }
         }
-        assert(!tui::cached_highlights(f.native_cache,i,"rust",100,200,true,out));
-        assert(!tui::cached_highlights(f.native_cache,i,"go",100,200,false,out));
-        assert(!tui::cached_highlights(f.native_cache,i,"rust",100,201,false,out));
-        assert(!tui::cached_highlights(f.native_cache,i-4,"rust",100,200,false,out));
+        assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("rust"),100,200,true,out));
+        assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("go"),100,200,false,out));
+        assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("rust"),100,201,false,out));
+        assert(!tui::cached_highlights(f.native_cache,i-4,syntax::language_id("rust"),100,200,false,out));
     }
-    assert(tui::cached_highlights(f.native_cache,196,"rust",100,200,false,out));
-    tui::cache_highlights(f.native_cache,200,"rust",100,200,false,marks);
-    assert(!tui::cached_highlights(f.native_cache,197,"rust",100,200,false,out));
-    assert(tui::cached_highlights(f.native_cache,196,"rust",100,200,false,out));
+    assert(tui::cached_highlights(f.native_cache,196,syntax::language_id("rust"),100,200,false,out));
+    tui::cache_highlights(f.native_cache,200,syntax::language_id("rust"),100,200,false,marks);
+    assert(!tui::cached_highlights(f.native_cache,197,syntax::language_id("rust"),100,200,false,out));
+    assert(tui::cached_highlights(f.native_cache,196,syntax::language_id("rust"),100,200,false,out));
     tui::begin_frame(f,90,25,"base16_default");
     assert(f.native_cache.spans.len == 0 && f.native_cache.clock == 0);
 }

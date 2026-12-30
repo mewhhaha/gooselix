@@ -3,6 +3,7 @@
 // compiled only once per query, independent of how many nodes it matches.
 namespace ts;
 import std;
+import core.syntax;
 import platform.linux;
 import core.syntax.transport;
 import core.search.matcher;
@@ -20,7 +21,8 @@ struct Group {
 }
 struct Pattern {
     first: i64, past: i64, tail: i64 = -1,
-    property: const u8[:] = "", range: const u8[:] = "",
+    injection: i64 = -1, header: bool = false, inherit: bool = true,
+    range: const u8[:] = "",
     combined: bool = false, include_children: bool = false, include_unnamed: bool = false,
     negative_local: bool = false,
 }
@@ -126,9 +128,11 @@ fn apply_predicates(text: const u8[:], raw: RawCapture[:], groups: Group[:],
                     pattern.include_children = true;
                 }
                 if key == "injection.include-unnamed-children" { pattern.include_unnamed = true; }
-                if args.len > 1 && (key == "injection.language" || key == "scope" ||
-                    key == "local.scope-inherits" || key == "injection.file-extension") {
-                    pattern.property = args[1].text;
+                if args.len > 1 {
+                    let value = args[1].text;
+                    if key == "injection.language" { pattern.injection = syntax::language_id(value); }
+                    if key == "scope" { pattern.header = value == "header"; }
+                    if key == "local.scope-inherits" { pattern.inherit = value != "false"; }
                 }
                 continue;
             }

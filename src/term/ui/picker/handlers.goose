@@ -12,6 +12,7 @@ import loader.grammar;
 import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.languages;
+import core.syntax.query;
 import core.syntax.transport;
 import core.line_ending;
 import core.chars;
@@ -116,9 +117,13 @@ fn preview_packet(request: const PreviewRequest&, out: u8[>..]&) {
     // Supply trusted language associations from the editor, without
     // opening a project configuration file in a background process.
     let id = request.language;
-    if id >= 0 { out.append(syntax::language_name(id)); }
+    let lang = syntax::language(id);
+    let include = id >= 0 && ts::query_directory(lang.name) &&
+                  (lang.grammar.len == 0 || grammar::identifier(lang.grammar));
+    if id >= 0 && !include { out[16] = 0; }
+    if include { out.append(lang.name); }
     out.push(0);
-    if id >= 0 { out.append(syntax::language(id).grammar); }
+    if include { out.append(lang.grammar); }
     out.push(0);
     out.append(request.file);
 }
@@ -140,9 +145,9 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
     let lang,rest,a = split_once(buf[18..n],0);
     let alias,file,b = split_once(rest,0);
     if !a || !b || file.len == 0 || file.len > request.file.cap || contains(file,0) { return false; }
-    if lang.len > 0 && !grammar::identifier(lang) { return false; }
+    if lang.len > 0 && !ts::query_directory(lang) { return false; }
     if alias.len > 0 && !grammar::identifier(alias) { return false; }
-    if lang.len > 0 && alias.len > 0 {
+    if lang.len > 0 && (alias.len > 0 || syntax::language_id(lang) < 0) {
         var overrides = syntax::Profiles {};
         let idx = syntax::profile_index(overrides,lang);
         overrides.rows[idx].grammar = syntax::store_field(overrides.bytes,alias);

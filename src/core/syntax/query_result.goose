@@ -2,6 +2,7 @@
 // of the editor. Returned slices are valid until the next parser operation.
 namespace ts;
 import std;
+import core.syntax;
 import platform.linux;
 import core.syntax.transport;
 import core.syntax.predicates;
@@ -23,7 +24,9 @@ struct Capture {
     name: u8[..96] = "",
     group: i64,
     pattern: i64 = 0,
-    property: u8[..96] = "",
+    injection: i64 = -1,
+    header: bool = false,
+    inherit: bool = true,
     combined: bool = false,
     include_children: bool = false,
     negative_local: bool = false,
@@ -46,16 +49,16 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
                   parent_start: i64 = 0, parent_subtree: i64 = -1) {
     if name.len == 0 || name.len > 96 { return; }
     var value = Capture { start: start, end: end, group: group, pattern: id,
+        injection: pattern.injection, header: pattern.header, inherit: pattern.inherit,
         combined: pattern.combined, include_children: pattern.include_children,
         negative_local: pattern.negative_local, include_unnamed: pattern.include_unnamed,
         child_first: child_first, child_end: child_end, subtree: subtree,
         parent_start: parent_start, parent_subtree: parent_subtree, .. };
     value.name.append(name);
-    if pattern.property.len <= value.property.cap { value.property.append(pattern.property); }
     out.push(value);
 }
 
-fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
+fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64, past: i64,
          out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1,
          layer_id: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
     if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id,-1,injected,origin) { return false; }
@@ -96,5 +99,5 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
 
 fn query(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
          out: Capture[>..]&, revision: i64 = -1) -> bool {
-    return query_ranges(language,text,kind,first,past,out,revision,no_ranges,0);
+    return query_ranges(syntax::language_id(language),text,kind,first,past,out,revision,no_ranges,0);
 }

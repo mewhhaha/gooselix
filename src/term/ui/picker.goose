@@ -132,7 +132,7 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
     }
     ensure_syntax_generation(f);
     let revision = ts::PREVIEW_REVISION_BASE+entry.serial;
-    if cached_highlights(f.native_cache,revision,"picker:",first,past,info.rainbow,f.syntax_spans) {
+    if cached_highlights(f.native_cache,revision,PICKER_LANGUAGE,first,past,info.rainbow,f.syntax_spans) {
         return true;
     }
     let packet = pick::preview_bytes.items[entry.end..entry.mark_end];
@@ -157,7 +157,7 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
         } else { token_style(f,a,b,name); }
     }
     sort(f.syntax_spans) { a,b => a.start < b.start };
-    cache_highlights(f.native_cache,revision,"picker:",first,past,info.rainbow,f.syntax_spans);
+    cache_highlights(f.native_cache,revision,PICKER_LANGUAGE,first,past,info.rainbow,f.syntax_spans);
     true
 }
 
@@ -189,13 +189,12 @@ fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
     if first >= past { return; }
     ensure_syntax_generation(f);
     if past-first <= 131072 && opts.language >= 0 {
-        let language = syntax::language_name(opts.language);
-        if cached_highlights(f.native_cache,opts.revision,language,first,past,
+        if cached_highlights(f.native_cache,opts.revision,opts.language,first,past,
                              opts.rainbow_brackets,f.syntax_spans) { return; }
         for &parser in ts::parsers {
-            if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == language &&
+            if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == opts.language &&
                parser.revision == opts.revision {
-                if native_highlights(f,language,text,first,past,opts,true) { return; }
+                if native_highlights(f,opts.language,text,first,past,opts,true) { return; }
                 break;
             }
         }

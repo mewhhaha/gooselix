@@ -51,7 +51,7 @@ struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
 // Matching both viewport boundaries also handles resizes and soft wrapping.
 struct HighlightSlot {
     revision: i64 = -1,
-    language: u8[..64] = "",
+    language: i64 = -1,
     first: i64 = 0,
     past: i64 = 0,
     rainbow: bool = false,
@@ -76,7 +76,7 @@ fn clear_cache(cache: HighlightCache&) {
     cache.clock = 0;
 }
 
-fn cached_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
+fn cached_highlights(cache: HighlightCache&, revision: i64, language: i64,
                      first: i64, past: i64, rainbow: bool, out: Highlight[>..]&,
                      left: i64 = -1, width: i64 = -1) -> bool {
     if revision < 0 { return false; }
@@ -92,10 +92,10 @@ fn cached_highlights(cache: HighlightCache&, revision: i64, language: const u8[:
     false
 }
 
-fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:],
+fn cache_highlights(cache: HighlightCache&, revision: i64, language: i64,
                     first: i64, past: i64, rainbow: bool, values: const Highlight[:],
                     left: i64 = -1, width: i64 = -1) {
-    if revision < 0 || language.len > 64 || (left < 0 && past-first > 4194304) || values.len > 58254 { return; }
+    if revision < 0 || (left < 0 && past-first > 4194304) || values.len > 58254 { return; }
     var slot = 0;
     for &entry,i in cache.entries {
         if entry.used < cache.entries[slot].used { slot = i; }
@@ -110,10 +110,9 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:]
         }
     }
     cache.clock += 1;
-    var current = HighlightSlot { revision: revision, first: first, past: past, rainbow: rainbow,
+    let current = HighlightSlot { language: language, revision: revision, first: first, past: past, rainbow: rainbow,
                                   left: left, width: width, start: cache.spans.len, end: cache.spans.len+values.len,
                                   used: cache.clock, .. };
-    current.language.append(language);
     cache.entries[slot] = current;
     cache.spans.append(values);
 }
@@ -198,7 +197,7 @@ struct SignatureKey {
     maximum: i64 = 0, index_width: i64 = 0,
     active_start: i64 = -1, active_end: i64 = -1,
     swatches: bool = false, values: bool = false,
-    language: u8[..64] = "",
+    language_len: i64 = 0,
 }
 struct PreparedSignature {
     key: SignatureKey = SignatureKey {},

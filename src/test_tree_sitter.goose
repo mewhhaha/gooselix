@@ -89,7 +89,7 @@ fn incremental() {
         ts::Span { start: 18, end: mixed.len, .. },
     ];
     var filtered: ts::Capture[>..] = [];
-    assert(ts::query_ranges("javascript",mixed,"highlights",0,mixed.len,filtered,-1,ranges,0));
+    assert(ts::query_ranges(syntax::language_id("javascript"),mixed,"highlights",0,mixed.len,filtered,-1,ranges,0));
     var identifiers = 0;
     for c in filtered {
         assert(c.end <= 10 || c.start >= 18);
@@ -102,7 +102,7 @@ fn incremental() {
     for pass in 4 {
         let selected = if pass == 1 { ranges[1..] } else if pass == 2 { ranges[..] } else { ranges[..1] };
         filtered.clear();
-        assert(ts::query_ranges("javascript",mixed,"highlights",0,mixed.len,filtered,-1,selected,0));
+        assert(ts::query_ranges(syntax::language_id("javascript"),mixed,"highlights",0,mixed.len,filtered,-1,selected,0));
         identifiers = 0;
         for &c in filtered {
             if c.name != "variable" { continue; }
@@ -206,7 +206,7 @@ fn additional_languages() {
     assert(ts::layers("markdown",markdown,0,markdown.len,-1,fenced,pieces));
     var python = false;
     for layer in fenced {
-        if layer.language != "python" { continue; }
+        if layer.language != syntax::language_id("python") { continue; }
         assert(layer.past == layer.first+1);
         let source = pieces[layer.first];
         assert(trim(markdown[source.start..source.end]) == "def f(a):\n    return a");
@@ -227,7 +227,7 @@ fn injection_coordinates() {
     assert(ts::layers("html",text,0,text.len,53010,layers,spans));
     assert(layers.len == 3);
     let layer = layers[2];
-    assert(layer.language == "javascript" && layer.start == at-9);
+    assert(layer.language == syntax::language_id("javascript") && layer.start == at-9);
     if ts::document_coordinates {
         assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
         assert(layer.origin.row == 420 && layer.origin.column == 31);
@@ -260,7 +260,7 @@ fn large_source() {
     text.append(code);
     let spans = [ts::Span { start: offset, end: text.len, .. }];
     var captures: ts::Capture[>..] = [];
-    assert(ts::query_ranges("javascript",text,"highlights",offset,text.len,captures,-1,spans,0));
+    assert(ts::query_ranges(syntax::language_id("javascript"),text,"highlights",offset,text.len,captures,-1,spans,0));
     var found = 0;
     for &c in captures {
         assert(c.start >= offset && c.end <= text.len);
@@ -269,7 +269,7 @@ fn large_source() {
     assert(found == 1);
     var injected: ts::Capture[>..] = [];
     let origin = ts::Origin { row: 0, column: offset };
-    assert(ts::query_ranges("javascript",code,"highlights",0,code.len,injected,-1,spans,
+    assert(ts::query_ranges(syntax::language_id("javascript"),code,"highlights",0,code.len,injected,-1,spans,
                             offset,-1,-1,true,origin));
     assert(captures == injected);
     ts::shutdown();
@@ -316,7 +316,15 @@ fn main() {
     var source: u8[>..] = [];
     assert(ts::read_query("javascript","highlights",source));
     assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
-    assert(!ts::read_query("../rust","highlights",source));
+    for name in ["","../rust","./rust","usr/rust","rust/..",".","..","ru\0st"] {
+        assert(!ts::query_directory(name) && !ts::read_query(name,"highlights",source));
+    }
+    assert(ts::query_directory("Rust 🦀"));
+    var name: u8[>..] = [];
+    name.resize(255,'x');
+    assert(ts::query_directory(name));
+    name.push('x');
+    assert(!ts::query_directory(name));
     ts::activate("unknown");
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
@@ -441,7 +449,7 @@ fn paged_locals() {
             let at = text.len;
             text.append(" ");
             ts::advance_document(2670,2671,at,text.len,at,0);
-            let earlier = ts::matching_prefix("python",text,edge,2671,4);
+            let earlier = ts::matching_prefix(syntax::language_id("python"),text,edge,2671,4);
             // The earlier page did not save its source. Its declarations
             // are still valid across a tracked edit to the end of the file.
             assert(earlier >= 0 && ts::prefixes[earlier].stored == 0);
@@ -449,13 +457,13 @@ fn paged_locals() {
         if i == 2 {
             text[7] = 'P';
             ts::advance_document(2671,2672,text.len,text.len,7,text.len-8);
-            assert(ts::matching_prefix("python",text,edge,2672,4) == -1);
+            assert(ts::matching_prefix(syntax::language_id("python"),text,edge,2672,4) == -1);
         }
         assert(ts::highlights("python",text,first,text.len,2670+i,0,marks));
         assert(scope_count(text,marks,"variable.parameter","outer") == 1);
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
-        let slot = ts::matching_prefix("python",text,first,2670+i);
+        let slot = ts::matching_prefix(syntax::language_id("python"),text,first,2670+i);
         assert(slot >= 0 && ts::prefixes[slot].count == 2);
         assert(ts::prefixes[slot].size == text.len);
         // Moving back and forward by more than the cache's local window
@@ -465,7 +473,7 @@ fn paged_locals() {
         assert(scope_count(text,marks,"variable.parameter","outer") == 1);
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
-        let earlier = ts::matching_prefix("python",text,previous,2670+i);
+        let earlier = ts::matching_prefix(syntax::language_id("python"),text,previous,2670+i);
         assert(earlier >= 0 && ts::prefixes[earlier].count == 2);
         assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
     }
@@ -481,7 +489,7 @@ fn paged_locals() {
         if i == 1 { text[text.len-4] = '2'; }
         assert(ts::highlights("rust",text,start,text.len,2680+i,0,marks));
         assert(scope_count(text,marks,"variable.parameter","x") == 2);
-        assert(ts::matching_prefix("rust",text,start,2680+i) < 0);
+        assert(ts::matching_prefix(syntax::language_id("rust"),text,start,2680+i) < 0);
     }
 }
 
@@ -499,7 +507,7 @@ fn long_function() {
         assert(ts::highlights("python",text,first,text.len,111+i,0,marks));
         let expected = if i == 2 || i == 4 { 0 } else { 1 };
         assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
-        assert(ts::matching_prefix("python",text,first,111+i) >= 0 && ts::prefix_source.len > 0);
+        assert(ts::matching_prefix(syntax::language_id("python"),text,first,111+i) >= 0 && ts::prefix_source.len > 0);
     }
 }
 
@@ -520,7 +528,7 @@ fn alternating_documents() {
         var marks: ts::Mark[>..] = [];
         assert(ts::highlights("python",source,first,source.len,revision,0,marks));
         assert(scope_count(source,marks,"variable.parameter",name) == 1);
-        let prefix = ts::matching_prefix("python",source,first,revision);
+        let prefix = ts::matching_prefix(syntax::language_id("python"),source,first,revision);
         assert(prefix >= 0 && ts::prefixes[prefix].revision == revision);
         assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
         let parser = ts::parser_for("python",ts::DOCUMENT,revision);
@@ -638,7 +646,7 @@ fn combined_layers() {
     assert(ts::layers("markdown",source,left,source.len,320,layers,ranges));
     var html = false;
     for layer in layers {
-        if layer.language != "html" { continue; }
+        if layer.language != syntax::language_id("html") { continue; }
         assert(layer.start == 0 && layer.end >= left+6 && layer.past-layer.first >= 2);
         assert(ranges[layer.first].end <= find(source,"some text"));
         var caps: ts::Capture[>..] = [];
@@ -667,7 +675,7 @@ fn indexed_combined() {
         if i == 5 { ts::invalidate(); }
         assert(ts::layers("rust",text,query,query+3,rev,layers,spans));
         if query == gap { assert(layers.len == 1); continue; }
-        assert(layers.len > 1 && layers[1].language == "markdown-rustdoc");
+        assert(layers.len > 1 && layers[1].language == syntax::language_id("markdown-rustdoc"));
         let layer = layers[1];
         assert(layer.past-layer.first == 2);
         assert(spans[layer.first].start <= a && spans[layer.past-1].end > b);
@@ -731,32 +739,32 @@ fn interpreter_markers() {
         let expected = ["bash","python","javascript","ruby","","ruby","ruby"];
         let group = [
             ts::Capture { start: 0, end: source.len, name: "injection.shebang", group: 0, .. },
-            ts::Capture { start: 0, end: source.len, name: "injection.content", group: 0, property: "ruby", .. },
+            ts::Capture { start: 0, end: source.len, name: "injection.content", group: 0, injection: syntax::language_id("ruby"), .. },
         ];
         var queue: ts::Candidate[>..] = [];
         ts::candidates(source,group,0,queue,true);
         if expected[i].len == 0 { assert(queue.len == 0); }
-        else { assert(queue.len == 1 && queue[0].language == expected[i]); }
+        else { assert(queue.len == 1 && queue[0].language == syntax::language_id(expected[i])); }
     }
 }
 
 fn injection_precedence() {
-    var layers: ts::Layer[>..] = [ts::Layer { language: "rust", start: 0, end: 30, .. }];
+    var layers: ts::Layer[>..] = [ts::Layer { language: syntax::language_id("rust"), start: 0, end: 30, .. }];
     var spans: ts::Span[>..] = [];
     let content = [
         ts::Capture { start: 1, end: 14, name: "injection.content", group: 0, pattern: 2,
-                      property: "rust", include_children: true, .. },
+                      injection: syntax::language_id("rust"), include_children: true, .. },
         ts::Capture { start: 3, end: 13, name: "injection.content", group: 1, pattern: 6,
-                      property: "json", include_children: true, .. },
+                      injection: syntax::language_id("json"), include_children: true, .. },
         ts::Capture { start: 15, end: 17, name: "injection.content", group: 2, pattern: 8,
-                      property: "html", .. },
+                      injection: syntax::language_id("html"), .. },
         ts::Capture { start: 19, end: 22, name: "injection.content", group: 2, pattern: 8,
-                      property: "html", .. },
+                      injection: syntax::language_id("html"), .. },
         ts::Capture { start: 25, end: 29, name: "injection.content", group: 3, pattern: 8,
-                      property: "html", .. },
+                      injection: syntax::language_id("html"), .. },
     ];
     ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true);
-    assert(layers.len == 4 && layers[1].language == "json");
+    assert(layers.len == 4 && layers[1].language == syntax::language_id("json"));
     assert(layers[2].start == 15 && layers[2].end == 22 && layers[2].past-layers[2].first == 2);
     assert(layers[3].start == 25 && layers[3].end == 29);
     var adjacent: ts::Span[>..] = [
@@ -778,9 +786,9 @@ fn format_injection() {
     var json = false;
     var format_args = false;
     for layer in layers {
-        if layer.language == "json" { json = source[layer.start..layer.end] == "{ applied: true }"; }
-        if layer.language == "rust-format-args" {
-            format_args = layer.depth == 2 && layers[layer.parent].language == "rust-format-args-macro";
+        if layer.language == syntax::language_id("json") { json = source[layer.start..layer.end] == "{ applied: true }"; }
+        if layer.language == syntax::language_id("rust-format-args") {
+            format_args = layer.depth == 2 && layers[layer.parent].language == syntax::language_id("rust-format-args-macro");
         }
     }
     assert(json && format_args);
@@ -968,7 +976,7 @@ fn interrupted_parser() {
     assert(ts::parser_failures.len == 0 && scope_count(first,marks,"function","sample") == 1);
     // A failed suggestion should not be retried on each Ctrl-N. The
     // original document, another preview and a later edit remain usable.
-    ts::remember_failure("rust",ts::TRANSIENT,preview);
+    ts::remember_failure(syntax::language_id("rust"),ts::TRANSIENT,preview);
     ts::bind_completion(preview+1,103);
     assert(ts::parser_for("rust",ts::TRANSIENT,preview+1) < 0);
     assert(ts::parser_for("rust",ts::DOCUMENT,103) >= 0);
@@ -978,7 +986,7 @@ fn interrupted_parser() {
     ts::bind_document(12,104);
     ts::bind_completion(preview+4,104);
     assert(ts::parser_for("rust",ts::TRANSIENT,preview+4) >= 0);
-    ts::remember_failure("rust",ts::DOCUMENT,103);
+    ts::remember_failure(syntax::language_id("rust"),ts::DOCUMENT,103);
     ts::invalidate();
     assert(ts::parser_failures.len == 0);
     ts::shutdown();
@@ -1000,7 +1008,7 @@ fn retained_document() {
     var stack: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
     assert(ts::layers("rust",source,0,source.len,revision,stack,spans));
-    assert(stack.len == 2 && stack[1].language == "rust");
+    assert(stack.len == 2 && stack[1].language == syntax::language_id("rust"));
     var branch: ts::Node[>..] = [];
     assert(ts::layer_branch(stack[1],spans,source,branch,find(source,"None"),revision));
     assert(ts::parsers[macros].layer_id == stack[1].id);
@@ -1025,7 +1033,7 @@ fn many_languages() {
     for &parser in ts::parsers {
         if parser.handle <= 0 { continue; }
         live += 1;
-        if parser.language == "markdown" && parser.revision == 6110 { document = true; }
+        if parser.language == syntax::language_id("markdown") && parser.revision == 6110 { document = true; }
     }
     assert(live == ts::MAX_PARSERS && document);
 }

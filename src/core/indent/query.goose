@@ -4,6 +4,7 @@
 namespace hx;
 
 import std;
+import core.syntax;
 import core.syntax.node_range;
 import core.syntax.layer_range;
 import core.chars;
@@ -88,7 +89,7 @@ fn attach_capture(tree: IndentTree&, capture: const ts::Capture&, anchor: i64) {
     let i = capture_node(tree.nodes,capture.start,capture.end);
     if i < 0 { return; }
     if tree.info[i].flags == 0 && tree.info[i].anchor < 0 { tree.changed.push(i); }
-    if capture.property == "header" && (flag == INCREASE || flag == INDENT_ALWAYS) {
+    if capture.header && (flag == INCREASE || flag == INDENT_ALWAYS) {
         flag |= HEADER_SCOPE;
     }
     tree.info[i].flags |= flag;
@@ -150,7 +151,7 @@ fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
     if selected > 0 {
         let language = tree.layers[selected].language;
         var source: u8[>..] = [];
-        if ts::parser_for(language) < 0 || !ts::read_query(language,"indents",source) {
+        if ts::parser_for(language) < 0 || !ts::read_query(syntax::language_name(language),"indents",source) {
             selected = 0;
         }
     }
@@ -175,7 +176,7 @@ fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
 }
 
 fn prepare_indent_layers(tree: IndentTree&, text: const u8[:], pos: i64, whole: bool = false) -> bool {
-    if ts::active.len == 0 || text.len == 0 { return false; }
+    if ts::active < 0 || text.len == 0 { return false; }
     // The start of the four-line lookbehind never retreats as the
     // requested position increases. Reuse it for later positions in
     // this window, including repeated splits on a very long line.

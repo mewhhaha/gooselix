@@ -78,7 +78,7 @@ fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
     let close: const u8[:] = if goose { "*/" } else if html { "-->" }
         else if id >= 0 { syntax::language(id).block_end } else { "" };
     Lexer {
-        id: if goose { GOOSE_LANGUAGE } else { id }, name: name, query: query, comment: comment, open: open, close: close,
+        id: if goose && id < 0 { GOOSE_LANGUAGE } else { id }, name: name, query: query, comment: comment, open: open, close: close,
         html: html, data: name == "json" || name == "jsonc" || name == "toml" ||
             name == "yaml" || name == "css" || name == "scss" || name == "ini",
         markdown: name == "markdown" || name == "markdown-rustdoc" || name == "quarto",
@@ -384,9 +384,9 @@ fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
     f.preview_revision
 }
 
-fn native_highlights(f: Frame&, language: const u8[:], text: const u8[:],
+fn native_highlights(f: Frame&, language: i64, text: const u8[:],
                      first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
-    if !ts::installed() || language.len == 0 || language.len > 64 { return false; }
+    if language < 0 || !ts::installed() { return false; }
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
     if !ts::highlights(language,text,first,past,opts.revision,colors,marks) { return false; }
@@ -473,9 +473,9 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     ensure_syntax_generation(f);
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
     let show_from = max(first,display_start);
-    if remember && cached_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
+    if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
-    if native && native_highlights(f,lex.name,text,show_from,past,opts,remember) { return; }
+    if native && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
     if lex.name == "text" { return; }
     if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
@@ -503,7 +503,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         p = hx::next_grapheme(text,end);
     }
     if remember {
-        cache_highlights(f.native_cache,opts.revision,lex.name,show_from,past,
+        cache_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
 }
@@ -528,7 +528,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
     let save = f.inlays.len == 0 && !wraps(vp.width,opts) && opts.revision >= 0;
     let left = vp.left/1024*1024;
-    if save && cached_highlights(f.native_cache,opts.revision,lex.name,first,past,
+    if save && cached_highlights(f.native_cache,opts.revision,lex.id,first,past,
                                 opts.rainbow_brackets,f.syntax_spans,left,vp.width) { return; }
     var merged: Highlight[>..] = [];
     var from = 0;
@@ -552,7 +552,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
     }
     f.syntax_spans.append(merged);
     if save {
-        cache_highlights(f.native_cache,opts.revision,lex.name,first,past,
+        cache_highlights(f.native_cache,opts.revision,lex.id,first,past,
                          opts.rainbow_brackets,merged,left,vp.width);
     }
 }

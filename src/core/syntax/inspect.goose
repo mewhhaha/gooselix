@@ -3,6 +3,7 @@
 // Anonymous symbols are quoted beside the previous token on the same line.
 namespace hx;
 import std;
+import core.syntax;
 import core.syntax.node_range;
 import json;
 import core.syntax.layers;
@@ -45,8 +46,7 @@ fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
 
 fn get_scopes(language: const u8[:], text: const u8[:], pos: i64, revision: i64,
               out: u8[>..]&) {
-    var root = ts::Layer { start:0,end:text.len, .. };
-    if language.len <= root.language.cap { root.language.append(language); }
+    let root = ts::Layer { language: syntax::language_id(language), start:0,end:text.len, .. };
     var nodes: ts::Node[>..] = [];
     out.push('[');
     // Indentation scopes come from the host syntax, including the raw
@@ -73,7 +73,7 @@ fn syntax_languages(language: const u8[:], text: const u8[:], pos: i64, revision
     while i >= 0 { path.push(i); i = layers[i].parent; }
     for j in path.len {
         if j > 0 { out.append(", "); }
-        out.append(layers[path[path.len-1-j]].language);
+        out.append(syntax::language_name(layers[path[path.len-1-j]].language));
     }
     true
 }

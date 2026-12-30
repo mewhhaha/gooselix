@@ -32,6 +32,7 @@ fn embedded_query(sources: const captures::Source[:], key: const u8[:]) -> const
 var checkout_queries: u8[>..] = [];
 
 fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
+    if !query_directory(language) || slot(kind) <= 0 { return; }
     var path: u8[>..] = [];
     if checkout_queries.len > 0 {
         format(path,checkout_queries,"/",language,"/",kind,".scm");
@@ -51,10 +52,17 @@ fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
     }
 }
 
-struct QueryStep { language: u8[..64] = "", pos: i64 = -1, end: i64 = -1 }
+// A language can name a single query directory even when it is not
+// a valid shared library name. Never interpret it as a relative path.
+fn query_directory(name: const u8[:]) -> bool {
+    name.len > 0 && name.len <= 255 && name != "." && name != ".." &&
+    !contains(name,'/') && !contains(name,0)
+}
+
+struct QueryStep { language: u8[..255] = "", pos: i64 = -1, end: i64 = -1 }
 
 fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
-    if slot(kind) <= 0 || !grammar::identifier(language) { return false; }
+    if slot(kind) <= 0 || !query_directory(language) { return false; }
     var tasks: QueryStep[>..] = [];
     var source: u8[>..] = [];
     var initial = QueryStep {};
@@ -90,7 +98,7 @@ fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
                         let j = directive.len - off;
                         if j > 0 && directive[j-1] != ',' { continue; }
                         let name = trim(directive[j..last]);
-                        if grammar::identifier(name) {
+                        if query_directory(name) {
                             var parent = QueryStep {};
                             parent.language.append(name);
                             tasks.push(parent);

@@ -36,7 +36,7 @@ var object_size = 0;
 var object_clock = 0;
 var object_serial = 0;
 var object_generation = -1;
-var object_language: u8[..64] = [];
+var object_language: i64 = -1;
 var object_layers: ts::Layer[>..] = [];
 var object_spans: ts::Span[>..] = [];
 var object_entries: ObjectEntry[>..] = [];
@@ -108,7 +108,7 @@ fn prepare_object_cache(text: const u8[:], revision: i64) {
     object_epoch = line_epoch;
     object_size = text.len;
     object_language = ts::active;
-    if ts::active.len > 0 {
+    if ts::active >= 0 {
         let _ = ts::layers(ts::active,text,0,text.len,revision,object_layers,object_spans,true);
     }
 }

@@ -217,5 +217,5 @@ fn pair_language(text: const u8[:], primary: Range, document: i64, revision: i64
     }
     let selected = layer_for_range(layers,spans,first,hi(primary));
     if selected <= 0 { return document; }
-    return syntax::language_id(layers[selected].language);
+    return layers[selected].language;
 }

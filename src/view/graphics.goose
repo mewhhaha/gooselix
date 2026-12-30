@@ -274,6 +274,7 @@ struct AdaptiveTheme {
 // explicitly plain text. Only unconfigured previews need detection.
 const AUTO_LANGUAGE = -2;
 const GOOSE_LANGUAGE = -3;
+const PICKER_LANGUAGE = -4; // Highlight spans from a preview worker.
 
 struct Options {
     layout: Layout = Layout {},

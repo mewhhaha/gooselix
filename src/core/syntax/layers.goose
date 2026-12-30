@@ -12,7 +12,7 @@ import core.syntax.injection_labels;
 var layer_serial: i64 = 0;
 
 struct Layer {
-    language: u8[..64] = "",
+    language: i64 = -1,
     start: i64,
     end: i64,
     parent: i64 = -1,
@@ -24,7 +24,7 @@ struct Layer {
 }
 
 struct Candidate {
-    language: u8[..64] = "",
+    language: i64 = -1,
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
     same_match: bool = false,
 }
@@ -82,13 +82,10 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     let begin = out.len;
     for &capture,i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
-        let name = if id >= 0 { syntax::language_name(id) } else { capture.property[..] };
-        if name.len == 0 || name.len > 64 { continue; }
-        if !available(name) && (!unavailable || syntax::language_id(name) < 0) { continue; }
-        var c = Candidate { start: capture.start, end: capture.end,
-                            index: first + i, pattern: capture.pattern, .. };
-        c.language.append(name);
-        out.push(c);
+        let language = if id >= 0 { id } else { capture.injection };
+        if language < 0 || (!unavailable && !available(language)) { continue; }
+        out.push(Candidate { language: language, start: capture.start, end: capture.end,
+                             index: first + i, pattern: capture.pattern, .. });
     }
     // Multiple content captures from a single query match describe one
     // disjoint syntax layer, even without the injection.combined setting.
@@ -313,11 +310,16 @@ fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revisi
 
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
           out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
+    layers(syntax::language_id(language),text,first,past,revision,out,spans,unavailable)
+}
+
+fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64,
+          out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
     if unavailable { return indexed_layers(metadata_index,language,text,first,past,revision,out,spans,true); }
     indexed_layers(display_index,language,text,first,past,revision,out,spans,false)
 }
 
-fn indexed_layers(index: InjectionIndex&, language: const u8[:], text: const u8[:],
+fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
                   first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
                   unavailable: bool) -> bool {
     if !installed() || text.len > source_limit { return false; }
@@ -325,9 +327,7 @@ fn indexed_layers(index: InjectionIndex&, language: const u8[:], text: const u8[
     // Stable for this immutable layer stack only. Even callers without a
     // persistent revision reuse the tree across related syntax queries.
     layer_serial += 1;
-    var root = Layer { start: 0, end: text.len, id: layer_serial, .. };
-    root.language.append(language);
-    out.push(root);
+    out.push(Layer { language: language, start: 0, end: text.len, id: layer_serial, .. });
     var i = if indexed_children(index,revision,first,past,out,spans,unavailable) { 1 } else { 0 };
     var results: Capture[>..] = [];
     while i < out.len {

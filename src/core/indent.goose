@@ -166,7 +166,7 @@ fn query_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
     // Markdown code fences, for example, use the simple fallback.
     if tree.active > 0 {
         var root: u8[>..] = [];
-        if !ts::read_query(ts::active,"indents",root) { return false; }
+        if !ts::read_query(syntax::language_name(ts::active),"indents",root) { return false; }
     }
     let unit = indent_width(style,tab_width);
     let _ = seek_line(text,tree.line,pos,tree.revision);
@@ -337,7 +337,7 @@ fn indent_lines(text: const u8[:], ranges: const Range[:], delta: i64,
 fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
                         tokens: const u8[:], injections: bool) -> const u8[:], bool {
     let outer,found = comment_match(text,start,tokens);
-    if !injections || ts::active.len == 0 { return outer,found; }
+    if !injections || ts::active < 0 { return outer,found; }
     let end = line_end(text,start);
     let first = skip_space(text,start,end);
     if first >= end || !prepare_indent_layers(tree,text,first) { return outer,found; }
@@ -345,7 +345,7 @@ fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
     var len = outer.len;
     for layer in tree.layers {
         if layer.depth <= depth || !layer_contains(layer,tree.spans,first) { continue; }
-        let id = syntax::language_id(layer.language);
+        let id = layer.language;
         if id < 0 { continue; }
         let token,matched = comment_match(text,start,syntax::language(id).comment_tokens);
         if matched { depth = layer.depth; len = token.len; }

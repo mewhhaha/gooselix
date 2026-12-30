@@ -22,8 +22,8 @@ end-of-line-diagnostics="disable"
 lsp.enable=false
 """
 DIGESTS = {
-    False: "38ec6b03485831c44a15b01dfe7e11d8996ec70867ec967460703621c2bbd690",
-    True: "13a0b6861d7b8c8375ccb1ff9f54b459ad7d982ee58c3fcd28cc71bc47ef6fd1",
+    False: "838b905afbc601b41919478b38999ad3d0c0f5d7b1814f4489be4fe1989151a8",
+    True: "0aba20bff7e7bbddbc4a177beb9c1438d4ec59b30be104049a3f887b0770b9c0",
 }
 
 
@@ -160,6 +160,52 @@ def reloads():
 def cases():
     yield from dict.fromkeys(itertools.chain(pairs(), comments(), indentation_and_width()))
     yield from reloads()
+    yield from aliases()
+
+
+ALIASES = (
+    "example", "Rüst", "code review", "_Rust+", "れんしゅう", "🐝",
+    "x" * 64, "x" * 65, "a" * 96 + "α", "β" * 127 + "x", "β" * 128,
+)
+
+
+def aliases():
+    # Parser selection is independent of the language's query folder.
+    # Linux limits a single folder entry to 255 bytes. A longer name can
+    # still select the parser, along with language-specific auto-pairs.
+    for name in ALIASES:
+        profile = f"""[[language]]
+name='{name}'
+scope='source.example'
+file-types=['custom']
+grammar='rust'
+auto-pairs={{'?'='!'}}
+indent={{tab-width=2,unit='  '}}
+"""
+        for text, keys in (
+            ("\n", "i?<esc>"),
+            ("\n", ":config-reload<ret>i?<esc>"),
+            ("fn hello() { 1 }\n", "mifcX<esc>"),
+            ("fn hello() { 1 }\n", "mafcX<esc>"),
+            ("fn main() {\n}\n", "A<ret>X<esc>"),
+            ("fn foo() {}\nfn bar() {}\n", "]fcX<esc>"),
+            ("fn foo() { let x = 1; }\n", "5lmmcX<esc>"),
+        ):
+            yield "code.custom", text, keys, "", profile
+
+
+def query_runtime(runtime):
+    queries = runtime / "queries"
+    queries.mkdir()
+    for path in (ROOT / "runtime/queries").iterdir():
+        (queries / path.name).symlink_to(path, target_is_directory=True)
+    for name in ALIASES:
+        if len(name.encode()) > 255:
+            continue
+        folder = queries / name
+        folder.mkdir()
+        for kind in ("highlights", "textobjects", "indents", "injections", "locals"):
+            (folder / f"{kind}.scm").write_text("; inherits: rust\n")
 
 
 def key_bytes(keys):
@@ -195,7 +241,7 @@ def main():
         config.mkdir(parents=True)
         runtime = root / "runtime"
         runtime.mkdir()
-        (runtime / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
+        query_runtime(runtime)
         if args.runtime:
             grammars = args.runtime.resolve() / "grammars"
             for name in ("rust", "go"):

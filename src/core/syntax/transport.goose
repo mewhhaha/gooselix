@@ -48,22 +48,21 @@ fn failure_revision(role: i64, revision: i64) -> i64 {
 // closed parser pipe can be specific to one input. Avoid immediately
 // retrying it for each query slot, without disabling other documents.
 struct ParserFailure {
-    language: u8[..64] = "",
+    language: i64 = -1,
     role: i64, document: i64, revision: i64, until: i64,
 }
 var parser_failures: ParserFailure[>..] = [];
 
-fn remember_failure(language: const u8[:], role: i64, revision: i64) {
-    var entry = ParserFailure { role: role, document: if role == DOCUMENT { document_for(revision) } else { -1 },
+fn remember_failure(language: i64, role: i64, revision: i64) {
+    let entry = ParserFailure { language: language, role: role, document: if role == DOCUMENT { document_for(revision) } else { -1 },
                                 revision: failure_revision(role,revision), until: clock_ns()+5000000000, .. };
-    entry.language.append(language);
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
     var oldest = 0;
     for &item,i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
     parser_failures[oldest] = entry;
 }
 
-fn parser_delayed(language: const u8[:], role: i64, document: i64, revision: i64) -> bool {
+fn parser_delayed(language: i64, role: i64, document: i64, revision: i64) -> bool {
     if parser_failures.len == 0 { return false; }
     let now = clock_ns();
     var i = 0;
@@ -122,7 +121,7 @@ struct SourceChange {
 struct Parser {
     source_size: i64 = -1,
     change: SourceChange = SourceChange {},
-    language: u8[..64] = "",
+    language: i64 = -1,
     role: i64 = DOCUMENT,
     document: i64 = -1,
     handle: i64 = 0,
@@ -218,10 +217,9 @@ fn installed() -> bool {
     helper.len > 0
 }
 
-fn resolve_grammar(language: const u8[:]) -> const u8[:] {
-    let id = syntax::language_id(language);
-    if id >= 0 && syntax::language(id).grammar.len > 0 { return syntax::language(id).grammar; }
-    language
+fn resolve_grammar(id: i64) -> const u8[:] {
+    let profile = syntax::language(id);
+    return if profile.grammar.len > 0 { profile.grammar } else { profile.name };
 }
 
 fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
@@ -236,8 +234,10 @@ fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
 
 // Finding injection candidates should not evict the host parser before
 // any of the winning candidates have actually been queried.
-fn available(language: const u8[:]) -> bool {
-    if !grammar::identifier(language) { return false; }
+fn available(language: const u8[:]) -> bool { available(syntax::language_id(language)) }
+
+fn available(language: i64) -> bool {
+    if language < 0 { return false; }
     var failed = false;
     for &parser in parsers {
         if parser.language != language { continue; }
@@ -248,14 +248,12 @@ fn available(language: const u8[:]) -> bool {
     var path: u8[>..] = [];
     if library_path(resolve_grammar(language),path) { return true; }
     if parsers.len < 512 {
-        var missing = Parser { handle: -1, .. };
-        missing.language.append(language);
-        parsers.push(missing);
+        parsers.push(Parser { language: language, handle: -1, .. });
     }
     false
 }
 
-fn start(language: const u8[:]) -> i64 {
+fn start(language: i64) -> i64 {
     let name = resolve_grammar(language);
     var args: u8[>..] = [];
     if !library_path(name,args) { return -1; }
@@ -265,7 +263,11 @@ fn start(language: const u8[:]) -> i64 {
 }
 
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
-    if !grammar::identifier(language) || !installed() { return -1; }
+    parser_for(syntax::language_id(language),role,revision)
+}
+
+fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
+    if language < 0 || !installed() { return -1; }
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
     let source = failure_revision(role,revision);
     if parser_delayed(language,role,document,source) { return -1; }
@@ -331,8 +333,7 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -
         proc::close(parsers[oldest].handle);
         parsers[oldest].handle = 0;
     }
-    parsers[id] = Parser { role: role, document: document, handle: h, used: clock_ns(), .. };
-    parsers[id].language.append(language);
+    parsers[id] = Parser { language: language, role: role, document: document, handle: h, used: clock_ns(), .. };
     return if h > 0 { id } else { -1 };
 }
 
@@ -432,7 +433,7 @@ fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first:
     }
 }
 
-fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
+fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
            branch_limit: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
     last_error.clear();
@@ -447,7 +448,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     if (p.unavailable & flag) != 0 { return false; }
     var query: u8[>..] = [];
     if id != 0 && (p.loaded & flag) == 0 {
-        if !read_query(language,kind,query) {
+        if !read_query(syntax::language_name(language),kind,query) {
             p.unavailable |= flag;
             return false;
         }
@@ -512,7 +513,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
         p.handle = 0;
         p.revision = -1;
         p.layer_id = -1;
-        format(last_error,"Unable to parse ",language," with Tree-sitter");
+        format(last_error,"Unable to parse ",syntax::language_name(language)," with Tree-sitter");
         return false;
     }
     let status = path::number(reply,0,4);
@@ -523,13 +524,13 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
             proc::close(handle);
             remember_failure(language,p.role,revision);
             p.handle = 0;
-            format(last_error,"Tree-sitter timed out parsing ",language);
+            format(last_error,"Tree-sitter timed out parsing ",syntax::language_name(language));
         } else if status == 2 {
             p.unavailable |= flag;
             var r = Read {};
             let code = number(r);
             let offset = number(r);
-            format(last_error,language,"/",kind,".scm error ",code," at byte ",offset);
+            format(last_error,syntax::language_name(language),"/",kind,".scm error ",code," at byte ",offset);
         } else { format(last_error,"Tree-sitter status ",status); }
         p.revision = -1;
         p.layer_id = -1;
@@ -547,5 +548,5 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
 
 fn request(language: const u8[:], text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64 = -1) -> bool {
-    return request_ranges(language,text,kind,first,past,revision,no_ranges,0);
+    return request_ranges(syntax::language_id(language),text,kind,first,past,revision,no_ranges,0);
 }

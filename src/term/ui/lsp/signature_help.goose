@@ -5,15 +5,16 @@ namespace tui;
 import std;
 import term.ui.popup;
 
-fn signature_layout(f: Frame&, body: const u8[:], key: SignatureKey,
+fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: SignatureKey,
                     sig: Markdown&, doc: Markdown&, label_rows: TextLine[>..]&,
                     doc_rows: TextLine[>..]&) -> i64 {
     ensure_syntax_generation(f);
     {
         let cached .= f.signature;
         if cached.key == key && cached.source_len == body.len &&
-           cached.bytes.len >= body.len && cached.bytes[..body.len] == body {
-            sig.text.append(cached.bytes[body.len..cached.label_end]);
+           cached.bytes.len >= body.len+language.len && cached.bytes[..body.len] == body &&
+           cached.bytes[body.len..body.len+language.len] == language {
+            sig.text.append(cached.bytes[body.len+language.len..cached.label_end]);
             doc.text.append(cached.bytes[cached.label_end..]);
             sig.spans.append(f.signature_spans[..cached.label_spans]);
             doc.spans.append(f.signature_spans[cached.label_spans..]);
@@ -24,7 +25,7 @@ fn signature_layout(f: Frame&, body: const u8[:], key: SignatureKey,
     }
     let separator = find(body,"\n\n");
     let label = if separator < 0 { body } else { body[..separator] };
-    markdown_code(sig,f.theme,label,key.language);
+    markdown_code(sig,f.theme,label,language);
     highlight_markdown(f,sig);
     if key.active_start >= 0 && key.active_end > key.active_start && key.active_end <= label.len {
         sig.spans.push(Highlight { start: code_offset(sig.tabs,key.active_start,3),
@@ -42,18 +43,19 @@ fn signature_layout(f: Frame&, body: const u8[:], key: SignatureKey,
         let _ = wrap_text(sig.text,width,false,label_rows);
         let _ = markdown_rows(doc.text,width,doc_rows);
     }
-    let size = body.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
+    let size = body.len + language.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
                bytes_of(doc.spans).len + bytes_of(label_rows).len + bytes_of(doc_rows).len;
     if size <= MAX_PAGE_BYTES {
         let saved .= f.signature;
         saved.key = key;
         saved.width = width;
         saved.source_len = body.len;
-        saved.label_end = body.len+sig.text.len;
+        saved.label_end = body.len+language.len+sig.text.len;
         saved.label_spans = sig.spans.len;
         saved.label_rows = label_rows.len;
         saved.bytes.clear();
         saved.bytes.append(body);
+        saved.bytes.append(language);
         saved.bytes.append(sig.text);
         saved.bytes.append(doc.text);
         f.signature_spans.clear();
@@ -80,11 +82,10 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     var counter: u8[..64] = "";
     if count > 1 { format(counter,"(",index+1,"/",count,")"); }
     let extra = if count > 1 { counter.len+1 } else { 0 };
-    var key = SignatureKey { maximum: maximum, index_width: extra,
+    let key = SignatureKey { language_len: language.len, maximum: maximum, index_width: extra,
                              active_start: active_start, active_end: active_end,
                              swatches: f.color_swatches, values: f.color_values, .. };
-    if language.len <= key.language.cap { key.language.append(language); }
-    let width = if maximum == 0 { 0 } else { signature_layout(f,body,key,sig,doc,label_rows,doc_rows) };
+    let width = if maximum == 0 { 0 } else { signature_layout(f,body,language,key,sig,doc,label_rows,doc_rows) };
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len + 2;
     let style = popup_style(f);

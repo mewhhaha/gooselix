@@ -15,7 +15,7 @@ import term.commands.edit;
 import term.commands.insert;
 
 fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
-    let syntax = e.docs[e.doc].language >= 0;
+    let syntax = has_syntax(e.docs[e.doc]);
     if ch == 'w' || ch == 'W' {
         hx::textobject_words(active_text(e),e.ranges,around,ch == 'W');
     } else if ch == 'p' {
@@ -39,7 +39,7 @@ fn prepare_surround(e: Editor&, ch: i64, preview: bool) -> bool {
     e.surround_positions.clear();
     let code = if ch == 'm' { -1 } else { ch };
     let doc = e.docs[e.doc];
-    let err = hx::surround_positions(active_text(e),e.ranges,code,count(e),e.surround_positions,doc.language>=0,doc.revision);
+    let err = hx::surround_positions(active_text(e),e.ranges,code,count(e),e.surround_positions,has_syntax(doc),doc.revision);
     if err.len > 0 { fail(e,err); return false; }
     if preview {
         e.surround_saved.clear();
@@ -111,7 +111,7 @@ fn object_key(name: const u8[:]) -> i64 {
 }
 
 fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
-    let syntax = e.docs[e.doc].language >= 0;
+    let syntax = has_syntax(e.docs[e.doc]);
     let extend = e.mode == Mode.Select;
     if cmd == "match_brackets" {
         if syntax {

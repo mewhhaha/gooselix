@@ -17,7 +17,7 @@ import core.syntax.tree_sitter;
 import core.transaction;
 
 fn comment_language(text: const u8[:], pos: i64, document: i64, revision: i64 = -1) -> i64 {
-    if ts::active.len == 0 || text.len == 0 { return document; }
+    if ts::active < 0 || text.len == 0 { return document; }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
     if !ts::layers(ts::active,text,pos,min(pos+1,text.len),revision,layers,spans,true) { return document; }
@@ -27,7 +27,7 @@ fn comment_language(text: const u8[:], pos: i64, document: i64, revision: i64 = 
     var blocks = -1;
     for layer in layers {
         if !layer_contains(layer,spans,pos) { continue; }
-        let id = syntax::language_id(layer.language);
+        let id = layer.language;
         if id < 0 { continue; }
         let lang = syntax::language(id);
         if lang.has_comments { line = id; }
@@ -56,7 +56,7 @@ fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd:
 fn join_language(tree: IndentTree&, text: const u8[:], start: i64, fallback: i64) -> i64 {
     if !prepare_indent_layers(tree,text,start) { return fallback; }
     let selected = layer_for_range(tree.layers,tree.spans,start,start);
-    return syntax::language_id(tree.layers[selected].language);
+    return tree.layers[selected].language;
 }
 
 fn join_skip(text: const u8[:], start: i64, end: i64) -> i64 {

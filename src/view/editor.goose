@@ -356,7 +356,7 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     // False and an absent language setting both fall back to the editor.
     // True selects Helix's built-in map, even with custom editor pairs.
     let pairs = if id < 0 { "inherit" } else { syntax::language(id).pairs };
-    if pairs != "inherit" && ts::available(syntax::language_name(doc.language)) {
+    if pairs != "inherit" && ts::available(doc.language) {
         load_pairs(pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }
 }

@@ -2,18 +2,18 @@
 // target. Rendering other documents always passes an explicit language.
 namespace ts;
 import std;
+import core.syntax;
 import platform.linux;
 import core.syntax.query_result;
 import core.syntax.transport;
 import core.syntax.layers;
 
-var active: u8[..64] = [];
+var active: i64 = -1;
 var tree_nodes: Node[>..] = [];
 var query_captures: Capture[>..] = [];
 
 fn activate(language: const u8[:]) {
-    active.clear();
-    if language.len <= active.cap { active.append(language); }
+    active = syntax::language_id(language);
 }
 
 // Position queries for indentation only need a small part of a large
@@ -124,7 +124,7 @@ fn nodes(text: const u8[:]) -> const Node[:] {
 
 fn captures(text: const u8[:], kind: const u8[:]) -> const Capture[:] {
     query_captures.clear();
-    let _ = query(active,text,kind,0,text.len,query_captures);
+    let _ = query_ranges(active,text,kind,0,text.len,query_captures,-1,no_ranges,0);
     query_captures[..]
 }
 

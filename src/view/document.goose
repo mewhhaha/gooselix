@@ -11,6 +11,7 @@ import core.indent;
 import core.selection;
 import core.syntax;
 import core.syntax.config;
+import core.syntax.transport;
 import core.line_ending;
 import core.chars;
 import stdx.path;
@@ -62,6 +63,18 @@ struct ViewState {
     primary: i64 = 0,
     start: i64 = 0,
     end: i64 = 0,
+}
+
+// The built-in profiles can use our structural scanner while a grammar
+// is missing. A user-defined language only has its configured parser.
+// In particular an arbitrary file extension must not imply C-like syntax.
+fn has_syntax(doc: const Document&) -> bool {
+    let id = doc.language;
+    if id < 0 { return false; }
+    if id < syntax::LANGUAGES.len && syntax::language(id).grammar == syntax::LANGUAGES[id].grammar {
+        return true;
+    }
+    return ts::available(id);
 }
 
 // helix-core/src/indent.rs::IndentStyle::from_str. The first

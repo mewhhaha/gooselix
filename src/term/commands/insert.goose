@@ -12,7 +12,6 @@ import core.movement;
 import core.position;
 import core.selection;
 import core.transaction;
-import core.syntax;
 import core.syntax.transport;
 import core.unicode_tables;
 import view.document;
@@ -69,7 +68,7 @@ fn stable_target(text: const u8[:], pos: i64, attrs: i64, target: i64) -> bool {
 fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
     let may_pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
     let lang = e.docs[e.doc].language;
-    let dynamic = lang >= 0 && may_pair && ts::available(syntax::language_name(lang));
+    let dynamic = lang >= 0 && may_pair && ts::available(lang);
     let pair,found = hx::auto_pair_for(ch,e.pairs);
     if found && pair.close == ch && e.ranges.len == 1 {
         // A wide forward selection ending at EOF cannot move beyond
@@ -265,7 +264,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
         let end = line.end;
         if start == end {
             indent.clear();
-            hx::indent_for_empty_line(active_text(e),start,doc.indent,doc.tab_width,doc.language>=0,indent,
+            hx::indent_for_empty_line(active_text(e),start,doc.indent,doc.tab_width,has_syntax(doc),indent,
                                       e.config.indent_heuristic,doc.revision);
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t,start,start,indent);
@@ -286,7 +285,7 @@ fn open_lines(e: Editor&, below: bool, comments: bool) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,true);
     hx::open_lines(active_text(e),e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
-                   doc.language >= 0,tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments,doc.revision);
+                   has_syntax(doc),tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments,doc.revision);
     if apply(e,t) { e.mode = Mode.Insert; }
 }
 
@@ -521,7 +520,7 @@ fn insert_command(e: Editor&, cmd: const u8[:], tabs: i64 = 1) -> bool {
         if cmd == "insert_newline" {
             let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
             hx::insert_newline(active_text(e),e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
+                            has_syntax(doc),tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
             // Selection::new merges overlaps in the computed coordinates
             // before ensure_invariants clips the endpoints to EOF.
             t.primary = e.primary;
