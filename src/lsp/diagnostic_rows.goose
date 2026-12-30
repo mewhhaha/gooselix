@@ -126,7 +126,7 @@ fn label_until(t: DiagnosticTable&, value: const u8[:], deadline_ns: i64) -> boo
 
 // DiagnosticSeverity is an open signed 32-bit type. A zero from a
 // server is distinct from an absent severity in the Rust picker.
-const MISSING_LEVEL: i64 = 2147483648;
+const MISSING_LEVEL: i64 = -2147483649;
 
 fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?, deadline_ns: i64 = -1) -> svc_pool::Copy {
     let r = lsp::read_range(json::member(node, "range"));

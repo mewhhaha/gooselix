@@ -122,6 +122,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/lsp_types.py
 	$(PYTHON) -B tests/services/words.py
 	$(PYTHON) -B tests/services/hunks.py
+	$(PYTHON) -B tests/services/diagnostic_sources.py
 	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py

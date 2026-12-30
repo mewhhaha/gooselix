@@ -1473,6 +1473,53 @@ fn test_large_persistent_value() {
     svc::set_enabled(true);
 }
 
+// Feed the small-report comparator and the incremental comparator exactly
+// the same arrays. The Rust adapter compares each source after its stable
+// severity and position sort.
+fn diagnostic_source_case(line: const u8[:]) {
+    let a, b, ok = split_once(line, '\t');
+    assert(ok);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let left, err = json::parse(a, nodes, strings);
+    assert(err.len == 0);
+    var payload: u8[>..] = [];
+    payload.append("{\"params\":{\"diagnostics\":");
+    payload.append(b);
+    payload.append("}}");
+    let ticket = incoming::claim(payload.len);
+    assert(ticket > 0);
+    var state = incoming::Result.Pending;
+    while state == incoming::Result.Pending { state = incoming::step(payload, 0); }
+    assert(state == incoming::Result.Ready && incoming::packet.state.report >= 0);
+    let at = pooled::replace_bytes(svc::report_bytes, 0, 0, [a], unix::document_limit());
+    assert(at >= 0);
+    let d = svc::Report { 1, lsp::OffsetEncoding.Utf16, at, at, at, at + a.len,
+                          [0; 4], ticket, svc::ReportRows {} };
+    var turns = 0;
+    while !svc::compare_reports(d, b, "rustc\x00clippy\x00lint", 0) {
+        turns++;
+        assert(turns <= a.len + b.len + 2);
+    }
+    let right .= incoming::node(incoming::packet.state.report);
+    var out: u8[..6] = [];
+    for source in ["rustc", "clippy", "lint"] {
+        out.push(if svc::same_source(left, right, source) { '1' } else { '0' });
+    }
+    for source in svc::compared_sources {
+        out.push(if !source.changed && source.missing == 0 { '1' } else { '0' });
+    }
+    print(out);
+    free_slice(svc::report_bytes, svc::report_bytes.items[at..at + a.len]);
+    incoming::release(ticket);
+}
+
+fn diagnostic_source_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input, '\n') { if line.len > 0 { diagnostic_source_case(line); } }
+}
+
 fn test_persistent_batches() {
     svc::stop();
     svc::clear_result();
@@ -5732,6 +5779,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--diagnostic-sources" { diagnostic_source_cases(); return; }
         if av[1] == "--snippets" { snippet_cases(); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }

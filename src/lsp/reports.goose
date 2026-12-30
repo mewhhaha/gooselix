@@ -7,6 +7,7 @@ import lsp.documents;
 import lsp.diagnostic_rows;
 import lsp_types.document_diagnostic;
 import slice_pool;
+import dictionary;
 import stdx.pool;
 import lsp.incoming;
 
@@ -112,7 +113,7 @@ fn source_items(items: json::Node?, source: const u8[:], out: ReportItem[>..]&) 
     while item {
         if rpc::string(item, "source") == source {
             let r = lsp::read_range(json::member(item, "range"));
-            out.push(ReportItem { rpc::integer(item, "severity"), r.start.line, r.start.character, out.len, item });
+            out.push(ReportItem { rpc::integer(item, "severity", MISSING_LEVEL), r.start.line, r.start.character, out.len, item });
         }
         item .= item.next;
     }
@@ -124,28 +125,78 @@ fn source_items(items: json::Node?, source: const u8[:], out: ReportItem[>..]&) 
     };
 }
 
+// Diagnostic.data is a serde_json::Value. Array order matters, object
+// key order does not, and the final occurrence of a repeated key wins.
+// Compare the two trees directly without serializing them or recursing.
+struct ValuePair { left: json::Node?, right: json::Node? }
+
+fn same_value(old: json::Node?, current: json::Node?) -> bool {
+    if !rpc::nonnull(old) || !rpc::nonnull(current) { return rpc::nonnull(old) == rpc::nonnull(current); }
+    var pending: ValuePair[>..<] = [];
+    pending.push(ValuePair { old, current });
+    while pending.len > 0 {
+        let pair = pending.pop();
+        let a .= pair.left;
+        let b .= pair.right;
+        guard a else { return false; }
+        guard b else { return false; }
+        var x .= a.first;
+        var y .= b.first;
+        if rpc::object(a) {
+            if !rpc::object(b) { return false; }
+            var keys = dictionary<const u8[:], i64> {};
+            while x {
+                let i = keys.get_or_insert(x.key, pending.len);
+                if i == pending.len { pending.push(ValuePair { x, null }); }
+                else { pending[i].left .= x; }
+                x .= x.next;
+            }
+            while y {
+                let i .= keys.get(y.key);
+                guard i else { return false; }
+                pending[i].right .= y;
+                y .= y.next;
+            }
+        } else {
+            if a.val != b.val { return false; }
+            while x && y {
+                pending.push(ValuePair { x, y });
+                x .= x.next;
+                y .= y.next;
+            }
+        }
+    }
+    true
+}
+
+fn same_related(old: json::Node?, current: json::Node?) -> bool {
+    if rpc::nonnull(old) != rpc::nonnull(current) { return false; }
+    var a .= rpc::first(old);
+    var b .= rpc::first(current);
+    while a && b {
+        let x .= json::member(a, "location");
+        let y .= json::member(b, "location");
+        if rpc::string(a, "message") != rpc::string(b, "message") ||
+           rpc::string(x, "uri") != rpc::string(y, "uri") ||
+           lsp::read_range(json::member(x, "range")) != lsp::read_range(json::member(y, "range")) { return false; }
+        a .= a.next;
+        b .= b.next;
+    }
+    a == null && b == null
+}
+
 fn same_diagnostic(old: json::Node?, current: json::Node?) -> bool {
-    if rpc::integer(old, "severity") != rpc::integer(current, "severity") ||
-       lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) {
+    if rpc::integer(old, "severity", MISSING_LEVEL) != rpc::integer(current, "severity", MISSING_LEVEL) ||
+       lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) ||
+       rpc::string(old, "message") != rpc::string(current, "message") { return false; }
+    let before .= json::member(old, "codeDescription");
+    let after .= json::member(current, "codeDescription");
+    if rpc::string(before, "href") != rpc::string(after, "href") { return false; }
+    if !same_related(json::member(old, "relatedInformation"), json::member(current, "relatedInformation")) {
         return false;
     }
-    var a: u8[>..] = [];
-    var b: u8[>..] = [];
-    for key in ["code", "codeDescription", "message", "tags", "relatedInformation", "data"] {
-        let before .= json::member(old, key);
-        let after .= json::member(current, key);
-        if !rpc::nonnull(before) && !rpc::nonnull(after) { continue; }
-        let left, left_string = json::as_string(before);
-        let right, right_string = json::as_string(after);
-        if left_string || right_string {
-            if !left_string || !right_string || left != right { return false; }
-            continue;
-        }
-        a.clear();
-        b.clear();
-        rpc::value(a, before);
-        rpc::value(b, after);
-        if a != b { return false; }
+    for key in ["code", "tags", "data"] {
+        if !same_value(json::member(old, key), json::member(current, key)) { return false; }
     }
     true
 }

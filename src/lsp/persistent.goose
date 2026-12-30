@@ -43,7 +43,7 @@ fn source_key(item: json::Node?, persistent: const u8[:]) -> SourceKey {
     let source = track_source(item, persistent);
     if source < 0 { return SourceKey { -1, 0, lsp::Position {} }; }
     let range = lsp::read_range(json::member(item, "range"));
-    SourceKey { source, rpc::integer(item, "severity"), range.start }
+    SourceKey { source, rpc::integer(item, "severity", MISSING_LEVEL), range.start }
 }
 
 fn add_source_item(index: i64, persistent: const u8[:]) {
@@ -145,7 +145,7 @@ fn compare_previous(old: const u8[:], body: const u8[:], persistent: const u8[:]
 fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadline_ns: i64) -> bool {
     if comparison.ticket != incoming::packet.state.ticket || comparison.generation != d.generation {
         comparison = Comparison { ticket: incoming::packet.state.ticket, generation: d.generation,
-                                  next: incoming::packet.state.report + 1, .. };
+                                  next: incoming::first(incoming::packet.state.report), .. };
         source_links.clear();
         if compared_items.count != 0 { compared_items.clear(); }
         compared_sources.clear();
