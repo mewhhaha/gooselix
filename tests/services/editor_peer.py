@@ -318,6 +318,7 @@ def run(log):
                 result = dict(changes={uri: [edit], other: [edit]})
         elif method == "textDocument/completion":
             held = os.environ.get("HOLD_COMPLETION")
+            repeated = held == "restart" and Path("release").is_file()
             if held and held != "first":
                 if held != "second":
                     write({"jsonrpc": "2.0", "method": "window/showMessage",
@@ -353,9 +354,12 @@ def run(log):
             else:
                 assert p["position"] == span()["end"], p
                 snippet = os.environ.get("TEST_SNIPPET", "print(${1:input})$0")
+                if repeated:
+                    snippet = "fresh"
                 if held in ("first", "second"):
                     snippet = "print" + held.title()
-                result = [dict(label="print", kind=3, insertTextFormat=2,
+                label = snippet if held in ("first", "second") else "print"
+                result = [dict(label=label, kind=3, insertTextFormat=2,
                                textEdit=dict(range=span(), newText=snippet))]
         elif method == "completionItem/resolve":
             assert p["label"] == "print"
@@ -371,9 +375,11 @@ def run(log):
             continue
         write(dict(jsonrpc="2.0", id=message["id"], result=result))
         if method == "textDocument/completion" and "HOLD_COMPLETION" in os.environ:
-            marker = "FIRSTREADY" if held == "first" else "DONE"
-            write({"jsonrpc": "2.0", "method": "window/showMessage",
-                   "params": {"type": 3, "message": marker}})
+            if held == "first":
+                Path("first-replied").touch()
+            else:
+                write({"jsonrpc": "2.0", "method": "window/showMessage",
+                       "params": {"type": 3, "message": "DONE"}})
         if method == "textDocument/hover" and "SHOW_DOCUMENT" in os.environ:
             mode = os.environ["SHOW_DOCUMENT"]
             params = dict(uri=other, takeFocus=mode == "focus",

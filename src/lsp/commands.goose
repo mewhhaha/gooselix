@@ -115,6 +115,10 @@ fn continue_completion() {
     completion_batch = CompletionBatch {};
     completion_request.version = buffer.version;
     completion_request.cursor = cursor;
+    if completion_window.meta.generation > 0 {
+        completion_window.meta.version = buffer.version;
+        completion_window.meta.cursor = cursor;
+    }
 }
 
 fn completion_context(enabled: bool) {
@@ -312,7 +316,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 // remain local. Only servers returning isIncomplete receive a new request.
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     if !change_filter(cursor,waiting) { return false; }
-    completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
+    if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
     let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     render_completions(cursor, fresh.len > filter_text.len);
     if menu.items.len == 0 && !awaiting_words() { return false; }
@@ -701,13 +705,18 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
                 return true;
             }
             discard_group(method);
+            let auto = name == "auto_completion";
+            let local = method == req::Completion && background_words &&
+                        ((words_enabled() && enough_words(buffer.text, cursor, if auto { word_threshold() } else { 1 })) ||
+                         (paths_enabled() && find(completion::path_prefix(buffer.text, cursor), "/") >= 0));
             var group = 0;
-            if providers.len > 1 { group = next_group; next_group++; }
+            if providers.len > 1 || local { group = next_group; next_group++; }
             var sent = 0;
             for c in providers {
                 if send_request(c, method, arg, cursor, start, end, name == "auto_completion", group) { sent++; }
             }
             if sent == 0 { status("Language server unavailable"); }
+            else if method == req::Completion && group > 0 { start_completion_group(group, cursor, auto, local); }
             return true;
         }
     }

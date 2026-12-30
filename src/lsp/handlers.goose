@@ -218,7 +218,7 @@ fn transport_timeout(timeout: i64) -> i64 {
     let available = !busy();
     if available && incoming::reader.ticket != 0 { return 0; }
     let now = rpc::now();
-    var next = timeout;
+    var next = if available { completion_timeout(timeout, now) } else { timeout };
     for c in connections {
         if rpc::queued(c.wire) {
             if c.wire.more_output { return 0; }

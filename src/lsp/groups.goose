@@ -24,6 +24,29 @@ var waiting_hover: u8[>..] = [];
 var waiting_actions = Actions {};
 var next_group = 1;
 
+// helix-term/src/handlers/completion/request.rs batches the first replies
+// for 100 ms. Later providers join the visible menu as they finish.
+struct CompletionWindow {
+    meta: rpc::Request = rpc::Request {}, deadline: i64 = -1,
+    local_due: i64 = -1, published: bool = false,
+}
+var completion_window = CompletionWindow {};
+
+fn start_completion_group(group: i64, cursor: i64, auto: bool, local: bool) {
+    completion_window = CompletionWindow {
+        meta: rpc::Request { method: req::Completion, generation: group, cursor: cursor,
+                             version: buffer.version, context: if auto { 1 } else { 0 }, .. },
+        local_due: if local { rpc::now() + 100 } else { -1 }, ..
+    };
+}
+
+fn completion_timeout(limit: i64, now: i64) -> i64 {
+    var delay = limit;
+    if completion_window.deadline >= 0 { delay = min(delay, max(0, completion_window.deadline - now)); }
+    if completion_window.local_due >= 0 { delay = min(delay, max(0, completion_window.local_due - now)); }
+    delay
+}
+
 fn multiple(method: const u8[:]) -> bool {
     method == req::GotoDefinition || method == req::GotoDeclaration ||
     method == req::GotoImplementation || method == req::GotoTypeDefinition ||
@@ -33,6 +56,7 @@ fn multiple(method: const u8[:]) -> bool {
 }
 
 fn clear_groups(keep_completion: bool = false) {
+    if !keep_completion { completion_window = CompletionWindow {}; }
     var count = 0;
     for i in answers.len {
         var entry = answers[i];
@@ -47,7 +71,8 @@ fn clear_groups(keep_completion: bool = false) {
     waiting_actions.bytes.clear();
 }
 
-fn discard_group(method: const u8[:]) {
+fn discard_group(method: const u8[:], keep_window: bool = false) {
+    if method == req::Completion && !keep_window { completion_window = CompletionWindow {}; }
     var count = 0;
     if method == req::HoverRequest { waiting_hover.clear(); }
     if method == req::CodeActionRequest {
@@ -69,6 +94,10 @@ fn collect(c: Connection, meta: rpc::Request, value: json::Node?) {
         if rpc::nonnull(value) && !cache_response(item.queue, Response { c.client.id, value }, meta.cursor) {
             reset_queue(item.queue);
             item.queue.provider = 0;
+        }
+        if meta.generation == completion_window.meta.generation && completion_window.deadline < 0 &&
+           (item.queue.items.len > 0 || item.queue.incomplete) {
+            completion_window.deadline = rpc::now() + 100;
         }
     } else if meta.method == req::HoverRequest {
         var body: u8[>..] = [];
@@ -130,18 +159,29 @@ fn display_group(r: rpc::Request) {
     if completion {
         // Options are already decoded in their provider's encoding and
         // sorted at display time in configured order, independent of arrival.
-        clear_completion_cache();
-        filter_auto = r.context == 1;
+        let append = completion_window.published && r.generation == completion_window.meta.generation;
+        var queues: CompletionQueue[>..] = [];
         for c in connections {
             if !c.client.initialized { continue; }
+            if append {
+                for &queue in completion_queues {
+                    if queue.provider == c.client.id { queues.push(queue); queue = CompletionQueue {}; }
+                }
+            }
             for &answer in answers {
                 if answer.meta.generation != r.generation || c.client.id != answer.provider ||
                    answer.queue.provider == 0 { continue; }
-                completion_queues.push(answer.queue);
+                queues.push(answer.queue);
                 answer.queue = CompletionQueue {};
             }
         }
-        show_completions(r.cursor, filter_auto);
+        clear_completion_cache();
+        completion_queues.append(queues);
+        filter_auto = r.context == 1;
+        if append {
+            render_completions(r.cursor, false);
+            result.refresh_menu = true;
+        } else { show_completions(r.cursor, filter_auto); }
         return;
     }
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }
@@ -157,11 +197,31 @@ fn display_group(r: rpc::Request) {
     else { finish_locations(r.method); }
 }
 
+fn resume_completions() -> bool {
+    let r = completion_window.meta;
+    if r.generation == 0 { return false; }
+    let more = pending(r.generation);
+    let received = completion_window.deadline >= 0;
+    if more && !((completion_window.published && received) || completion_timeout(1, rpc::now()) == 0) {
+        return false;
+    }
+    // A provider can fail or return an empty array after an earlier menu
+    // was displayed. Keep the existing menu and its selection in that case.
+    if !completion_window.published || received {
+        display_group(r);
+        completion_window.published = completion_queues.len > 0 || menu.items.len > 0 || awaiting_words();
+    }
+    completion_window.local_due = -1;
+    completion_window.deadline = -1;
+    discard_group(req::Completion, more);
+    true
+}
+
 fn resume_group() {
-    if busy() { return; }
+    if busy() || resume_completions() { return; }
     for i in answers.len {
         let r = answers[i].meta;
-        if pending(r.generation) { continue; }
+        if r.generation == completion_window.meta.generation || pending(r.generation) { continue; }
         display_group(r);
         discard_group(r.method);
         return;

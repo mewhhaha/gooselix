@@ -159,8 +159,7 @@ fn app_key(e: Editor&, key: const u8[:]) {
         status.append(e.status);
         if configure(e,!e.headless) && e.status.len == 0 { message(e,status); }
     }
-    if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 &&
-       !waiting && !e.completion {
+    if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
         svc::stage_completion(cursor(e),e.ranges,e.primary,e.tree.focus);
     }
     if e.request.len > 0 { handle_request(e); }

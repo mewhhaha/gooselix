@@ -2144,9 +2144,8 @@ enable = {str(enabled).lower()}
     def test_completion_before_response_utf16(self):
         self.held_completion("🙂".encode(), "print()\n", False)
 
-    def held_completion_group(self, select, expected):
+    def start_completion_group(self):
         self.env.pop("GOOSELIX_LSP", None)
-        self.source.write_text("pr\npr\n")
         peer = Path(__file__).with_name("editor_peer.py").resolve()
         definitions = "".join(f"""
 [language-server.{provider}]
@@ -2163,8 +2162,16 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         while log.read_text().count("textDocument/didOpen main.rs") < 2:
             self.assertLess(time.monotonic(), deadline, log.read_text())
             time.sleep(0.005)
+
+    def held_completion_group(self, select, expected):
+        self.source.write_text("pr\npr\n")
+        self.start_completion_group()
+        log = self.root / "peer.log"
         self.send(b"%spr\ra\x18")
-        self.expect(b"FIRSTREADY")
+        deadline = time.monotonic() + 5
+        while not (self.root / "first-replied").is_file():
+            self.assertLess(time.monotonic(), deadline, log.read_text())
+            time.sleep(0.005)
         # A UTF-8 response has arrived. Keep it while editing both
         # cursors and waiting for the UTF-16 response in the same group.
         self.send("🙂".encode())
@@ -2182,6 +2189,97 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
 
     def test_completion_between_providers_second(self):
         self.held_completion_group(b"\x0e", "printSecond")
+
+    def wait_completion_label(self, label):
+        deadline = time.monotonic() + 5
+        while not any(label in "".join(row) for row in self.frames.rows.values()):
+            self.read(deadline - time.monotonic())
+        self.data = b""
+
+    def late_completion_provider(self, before, after, expected, refresh=True):
+        self.start_completion_group()
+        self.send(b"A\x18")
+        # No response from the second provider until explicitly released.
+        # The editor must publish and accept the first one's results.
+        self.wait_completion_label("printFirst")
+        if before:
+            self.send(before)
+            self.expect(b"\x1b[?2026l")
+        self.file("release")
+        self.expect(b"DONE")
+        if refresh:
+            self.wait_completion_label("printSecond")
+        self.send(after + b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), expected)
+        self.transcript("textDocument/completion")
+        self.assertEqual((self.root / "peer.log").read_text().count("textDocument/completion"), 2)
+
+    def test_completion_first_provider_accepted(self):
+        self.late_completion_provider(b"\x0e\r", b"", "printFirst\n", False)
+
+    def test_completion_provider_during_selection(self):
+        self.late_completion_provider(b"\x0e", b"\r", "printSecond\n")
+
+    def test_completion_provider_after_filter(self):
+        self.late_completion_provider(b"i", b"\x0e\r", "printSecond\n")
+
+    def test_completion_provider_after_motion(self):
+        self.late_completion_provider(b"\x1b[D", b"\x0e\r", "pn\nr\n", False)
+
+    def test_completion_provider_after_dismiss(self):
+        self.late_completion_provider(b"\x03", b"\x0e\r", "prn\n\n", False)
+
+    def test_completion_local_before_provider(self):
+        self.env["HOLD_COMPLETION"] = "1"
+        self.source.write_text("pr\nprintLocal\n")
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"WAITING")
+        self.wait_completion_label("word")
+        self.send(b"\x0e\r")
+        self.wait_row("printLocal")
+        self.file("release")
+        self.expect(b"DONE")
+        self.send(b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "printLocal\nprintLocal\n")
+        self.transcript("textDocument/completion")
+
+    def test_completion_new_request(self):
+        self.env["HOLD_COMPLETION"] = "restart"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"WAITING")
+        self.send(b"\x18")
+        self.expect(b"\x1b[?2026l")
+        self.file("release")
+        self.wait_completion_label("function")
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "fresh\n")
+        self.transcript("textDocument/completion", "$/cancelRequest")
+        self.assertEqual((self.root / "peer.log").read_text().count("textDocument/completion"), 2)
+
+    def test_completion_after_document_switch(self):
+        self.env["HOLD_COMPLETION"] = "1"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"WAITING")
+        self.send(b"\x1b[27u:open 'more text.rs'\rA")
+        self.wait_row("more text.rs", "INS", row=22)
+        self.file("release")
+        # Messages from a background document are not displayed.
+        log = self.root / "peer.log"
+        deadline = time.monotonic() + 5
+        while "$/cancelRequest" not in log.read_text():
+            self.assertLess(time.monotonic(), deadline, log.read_text())
+            time.sleep(0.005)
+        self.send(b"\x0e\r\x1b[27u:wqa!\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.assertEqual(self.other.read_text(), "pr();n\n\n")
+        self.transcript("textDocument/completion", "$/cancelRequest")
 
     def test_completion_insert(self):
         self.insert_replace(False, True)

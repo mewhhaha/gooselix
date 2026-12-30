@@ -148,12 +148,15 @@ fn service_result(e: Editor&) {
                 line::replace(e.completion_items,pos,at,end,svc::result.menu);
                 return;
             }
+            let refresh = e.completion && svc::result.refresh_menu;
             if !e.completion { completion_point(e); }
             e.completion_due = -1;
             e.completion = true;
             e.completion_items.clear();
             e.completion_items.append(svc::result.menu);
-            e.completion_selected = -1;
+            e.completion_selected = if refresh {
+                min(e.completion_selected, svc::menu.items.len - 1)
+            } else { -1 };
         } else {
             if svc::result.refresh_menu {
                 // A workspace-symbol reply replaces its rows while preserving
@@ -255,6 +258,7 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
         svc::accept(e.completion_selected);
+        svc::cancel_completion();
         remember_completion(e);
         e.completion = false;
         e.completion_items.clear();
