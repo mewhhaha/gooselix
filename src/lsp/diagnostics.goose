@@ -4,6 +4,7 @@ namespace svc;
 import lsp.edits;
 import lsp.bulk_diagnostics;
 import core.transaction;
+import view.register;
 import lsp.inlay_hints;
 
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
@@ -168,23 +169,26 @@ fn diagnostic_picker(workspace: bool) {
     event::request_redraw(redraw);
 }
 
-fn yank_diagnostic(reg: const u8[:], start: i64, end: i64) {
+fn yank_diagnostic(name: const u8[:], start: i64, end: i64) {
+    if name.len > 0 && hx::next_char(name, 0) != name.len {
+        var problem: u8[>..] = [];
+        format(problem, "'yank-diagnostic': Invalid register ", name);
+        status(problem, event::Severity.Error);
+        return;
+    }
     let diagnostics .= diagnostic_records();
-    if reg.len > 0 && hx::next_char(reg, 0) != reg.len { status("Invalid register"); return; }
     let primary = hx::range(start, end);
-    var count = 0;
     for d in diagnostics.entries {
         if diagnostic::field(diagnostics, d.path) != buffer.path ||
            !hx::overlaps(primary, hx::range(d.start, d.end)) { continue; }
-        if count > 0 { result.yank.push('\n'); }
-        result.yank.append(diagnostic::field(diagnostics, d.message));
-        count++;
+        reg::add(diagnostic_yank, diagnostic::field(diagnostics, d.message));
     }
-    if count == 0 { status("No diagnostics under primary selection"); return; }
-    var message: u8[>..] = [];
-    format(message, "Yanked ", count, if count == 1 { " diagnostic" } else { " diagnostics" },
-           " to register ", if reg.len > 0 { reg } else { "+" });
-    status(message);
+    if diagnostic_yank.items.len == 0 {
+        status("'yank-diagnostic': No diagnostics under primary selection", event::Severity.Error);
+        return;
+    }
+    result.yank_register = if name.len > 0 { hx::char_at(name, 0) } else { '+' };
+    event::request_redraw(redraw);
 }
 
 fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {

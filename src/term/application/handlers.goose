@@ -119,10 +119,18 @@ fn service_result(e: Editor&) {
         let row = hx::line_number(active_text(e),at,e.docs[e.doc].revision);
         tui::show_diagnostic_now(e.tree.nodes[view].vp,(view << 32) | e.doc,row,at);
     }
-    if svc::result.yank.len > 0 {
-        var name = if e.request_reg >= 0 { e.request_reg } else { e.config.yank_register };
-        if e.request_arg.len > 0 { name = hx::char_at(e.request_arg,0); }
-        if !reg::set(e.registers,name,svc::result.yank) { fail(e,"Cannot write diagnostic to register"); }
+    if svc::diagnostic_yank.items.len > 0 {
+        let name = svc::result.yank_register;
+        var msg: u8[>..] = [];
+        if reg::write(e.registers,name,svc::diagnostic_yank) {
+            let count = svc::diagnostic_yank.items.len;
+            format(msg,"Yanked ",count,if count == 1 { " diagnostic" } else { " diagnostics" }," to register ");
+            push_utf8(msg,name);
+            message(e,msg);
+        } else {
+            register_write_error(e,name,msg);
+            command_error(e,"yank-diagnostic",msg);
+        }
     }
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };

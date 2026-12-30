@@ -1588,6 +1588,15 @@ language = [{name='custom', formatter=['cat'], block-comment-tokens=[['(*','*)']
         self.assertEqual(run('"aQix<esc>Q2"aq')["text"], "xxone two\n")
         self.assertEqual(run('"aQix<esc>Q"a2q')["text"], "xxxone two\n")
 
+    def test_yank_diagnostic_errors(self):
+        none = "No diagnostics under primary selection"
+        for args, reason in (("", none), (" a", none), (" λ", none), (" .", none),
+                             (" ''", "Invalid register "), (" ab", "Invalid register ab"),
+                             (" 'é'", "Invalid register é")):
+            state = self.snapshot(f":yank-diagnostic{args}<ret>", data=b"no diagnostics")
+            self.assertTrue(state["error"], args)
+            self.assertEqual(state["status"], "'yank-diagnostic': " + reason, args)
+
     def test_custom_clipboard_settings(self):
         path = self.file("config/helix/config.toml", b'''
 [editor.clipboard-provider.custom]

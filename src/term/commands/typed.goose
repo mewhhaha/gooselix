@@ -245,6 +245,7 @@ fn typed(e: Editor&, line: const u8[:]) {
     else if cmd == "line-ending" { line_ending(e,arg,n > 0); }
     else if cmd == "set-language" { set_buffer_language(e,arg,n > 0); }
     else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value,n); }
+    else if cmd == "yank-diagnostic" && n > 0 && arg.len == 0 { command_error(e,cmd,"Invalid register "); }
     else if cmd == "theme" { set_theme(e,arg,n > 0,false); }
     else if cmd == "sort" { sort_selections(e,has_flag(flags,"insensitive"),has_flag(flags,"reverse")); }
     else if cmd == "reflow" { reflow(e,arg,n > 0); }

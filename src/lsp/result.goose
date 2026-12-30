@@ -5,6 +5,7 @@ namespace svc;
 import std;
 import stdx.path;
 import core.selection;
+import view.register;
 import event.lib;
 import lsp.lib;
 
@@ -31,7 +32,8 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
     popup: u8[>..] = [], dismiss_signature: bool = false,
-    prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
+    prompt: u8[>..] = [], prompt_kind: u8[>..] = [],
+    yank_register: i64 = '+',
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
     completion_row: i64 = -1, paged_completion: bool = false,
@@ -58,6 +60,9 @@ root struct Result {
 }
 
 var result = Result {};
+// Keep each diagnostic as a register fragment. A message can itself
+// contain newlines or be empty. Only clipboard providers need a separator.
+var diagnostic_yank = reg::Values {};
 var redraw = event::Redraw {};
 var messages = event::Status {};
 
@@ -68,7 +73,9 @@ fn clear_result() {
     result.dismiss_signature = false;
     result.prompt.clear();
     result.prompt_kind.clear();
-    result.yank.clear();
+    result.yank_register = '+';
+    diagnostic_yank.items.clear();
+    diagnostic_yank.data.clear();
     result.title.clear();
     result.menu.clear();
     result.completion_row = -1;
@@ -119,7 +126,7 @@ fn menu_ready() -> bool { result.menu.len > 0 || result.paged_completion }
 
 fn busy() -> bool {
     result.path.len > 0 || result.url.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
-    menu_ready() || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
+    menu_ready() || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || diagnostic_yank.items.len > 0
 }
 
 fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
