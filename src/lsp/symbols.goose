@@ -186,7 +186,7 @@ fn syntax_picker(workspace: bool) {
         symbol_pending = false;
         symbol_query.clear();
         event::dismiss(symbol_due);
-    } else { scan_tags(buffer.path, buffer.text, buffer.language, false); }
+    } else { let _ = scan_tags(buffer.path, buffer.text, buffer.language, false); }
     tag_menu(workspace, false);
     stop_tags();
 }

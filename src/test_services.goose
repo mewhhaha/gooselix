@@ -2800,6 +2800,86 @@ fn test_thread_cache() {
     svc::clear_result();
 }
 
+fn test_tag_queries() {
+    // Candidate files and rope ranges use two independent regex builders.
+    svc::syntax_smart_case = true;
+    assert(svc::compile_tags("ALPHA"));
+    assert(svc::tag_match("fn alpha() {}", 3, 8));
+    assert(!svc::cached_file_matches("fn alpha() {}\n"));
+    assert(svc::cached_file_matches("// ALPHA\nfn alpha() {}\n"));
+    assert(svc::compile_tags("^alpha"));
+    assert(!svc::tag_match("fn alpha() {}", 3, 8));
+    assert(svc::tag_match("alpha() {}", 0, 5));
+    assert(svc::compile_tags("alpha$"));
+    assert(!svc::tag_match("fn alpha() {}", 3, 8));
+    assert(svc::compile_tags("\\balpha\\b"));
+    assert(svc::tag_match("fn alpha() {}", 3, 8));
+    assert(!svc::tag_match("fn xalpha() {}", 4, 9));
+    svc::syntax_smart_case = false;
+    assert(svc::compile_tags("ALPHA") && !svc::tag_match("alpha", 0, 5));
+    svc::syntax_smart_case = true;
+    assert(!svc::compile_tags("foo("));
+
+    let text = "// fn ignored() {}\npub fn outer() { let mut sample = \"fn hidden()\"; fn inner() {} }\nstruct Data {}\n";
+    var symbols: hx::Symbol[>..] = [];
+    tag_fallback::symbols(text, symbols);
+    assert(symbols.len == 4);
+    for expected, i in ["outer", "sample", "inner", "Data"] {
+        let s = symbols[i];
+        assert(text[s.name_start..s.name_end] == expected);
+    }
+    assert(text[symbols[0].start..symbols[0].end] == "pub fn outer() { let mut sample = \"fn hidden()\"; fn inner() {} }");
+    assert(text[symbols[1].start..symbols[1].end] == "let mut sample = \"fn hidden()\";");
+    symbols.clear();
+    let python = "def example():\n    return 'example'\nclass Record:\n    pass\n";
+    tag_fallback::symbols(python, symbols);
+    assert(symbols.len == 2 && python[symbols[0].start..symbols[0].end] == "def example():\n    return 'example'");
+
+    svc::clear_tag_cache();
+    var meta = path::Metadata { exists: true, device: 1, inode: 2, size: text.len, mtime: 3, .. };
+    var indexed: svc::IndexedTag[>..] = [];
+    svc::index_tags(text, "missing-grammar", indexed);
+    assert(indexed.len > 0);
+    svc::cache_tags("/example.rs", meta, text, indexed);
+    assert(svc::cached_tag_file("/example.rs", meta) == 0);
+    assert(svc::cached_tag_file("/other.rs", meta) == -1);
+    meta.mtime++;
+    assert(svc::cached_tag_file("/example.rs", meta) == -1);
+    svc::clear_tag_cache();
+}
+
+fn test_tag_worker() {
+    svc::stop_tags();
+    svc::clear_result();
+    var text: u8[>..] = [];
+    text.append("fn Alpha");
+    for i in 70000 { text.push('x'); }
+    text.append("() {}\nfn Beta() {}\n");
+    let file = "/work/standalone.rs";
+    svc::update_buffer(file, text, "missing-grammar", "/work", true);
+    svc::scan.workspace.append(file);
+    let deadline = rpc::now() + 10000;
+    assert(svc::launch_tag_worker("alpha"));
+    let pid = svc::tag_channel.pid;
+    while !svc::poll_tag_worker() && rpc::now() < deadline { sleep_ms(1); }
+    assert(svc::scan.rows.len == 1 && svc::tag_channel.partial.len == 0);
+    let label = svc::scan.rows[0].name;
+    assert(svc::scan.data[label.a..label.b] == text[3..70008]);
+    svc::reset_tag_scan();
+    // Discard the first query even if its packets overtake cancellation.
+    assert(svc::launch_tag_worker("alpha"));
+    assert(svc::launch_tag_worker("beta"));
+    assert(svc::tag_channel.pid == pid);
+    while !svc::poll_tag_worker() && rpc::now() < deadline { sleep_ms(1); }
+    assert(svc::scan.rows.len == 1 && svc::scan.rows[0].row == 1);
+    let beta = svc::scan.rows[0].name;
+    assert(svc::scan.data[beta.a..beta.b] == "Beta");
+    svc::stop_tags();
+    svc::reap_tags(true);
+    assert(svc::retiring_scans.len == 0 && unix::hx_wait(pid, 0) == -10);
+    svc::clear_result();
+}
+
 fn test_dynamic_symbols() {
     svc::clear_result();
     svc::update_buffer("/work/main.rs", "one\ntwo\n", "rust", "/work", true);
@@ -3821,6 +3901,8 @@ fn main() {
     test_refilter_completion();
     test_thread_cache();
     test_dynamic_symbols();
+    test_tag_queries();
+    test_tag_worker();
     test_persistent_diagnostics();
     test_dap_locations();
     test_breakpoint_prompts();

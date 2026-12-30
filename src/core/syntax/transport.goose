@@ -113,7 +113,7 @@ var legacy_node_seek: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
-// In a preview worker, EOF on the editor socket cancels a stale query.
+// In a preview or tag worker, EOF or a replacement cancels a stale query.
 // The ordinary editor and library entry points have no cancellation fd.
 var cancel_fd: i64 = -1;
 
@@ -371,8 +371,8 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
         last = span.end;
     }
     let handle = p.handle;
-    if !proc::send(handle,header) || (!reuse && !proc::send(handle,text)) ||
-       !proc::send(handle,encoded) || !proc::send(handle,query) || !receive(handle) {
+    if !proc::send(handle,header,cancel_fd) || (!reuse && !proc::send(handle,text,cancel_fd)) ||
+       !proc::send(handle,encoded,cancel_fd) || !proc::send(handle,query,cancel_fd) || !receive(handle) {
         proc::close(handle);
         remember_failure(language,p.role,revision);
         p.handle = 0;

@@ -731,6 +731,134 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.finish()
         self.assertEqual(target.read_text(), "")
 
+    def wait_tag_rows(self, count, *labels):
+        # The count, labels and preview may arrive in the same frame.
+        deadline = time.monotonic() + 8
+        while True:
+            frame = "\n".join("".join(row) for row in self.frames.rows.values())
+            if count in frame and all(label in frame for label in labels):
+                self.data = b""
+                return
+            self.read(deadline - time.monotonic())
+
+    def large_workspace(self, native):
+        self.env["GOOSELIX_LSP"] = ""
+        if native:
+            runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
+            if not (runtime / "grammars/rust.so").exists():
+                self.skipTest("make test-grammars installs the native Rust grammar")
+            self.env["GOOSELIX_RUNTIME"] = str(runtime)
+        else:
+            self.env["GOOSELIX_RUNTIME"] = str(self.root / "no-grammar")
+        (self.root / ".git").mkdir()
+        # A match past 1 MiB must navigate to its definition, even when
+        # there is no installed grammar for the file.
+        padding = b"// " + b"..." * 390000 + b"\n"
+        target = self.file("src/big.rs", padding + b"pub fn BigWorkspaceHit() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"\x1b[200~bigworkspace\x1b[201~")
+        self.wait_tag_rows("1/1", "BigWorkspaceHit")
+        self.send(b"\rcfn selected() {}\x1b[27u:wqa\r")
+        self.finish()
+        self.assertEqual(target.read_bytes(), padding + b"fn selected() {}\n")
+
+    def test_large_workspace_fallback(self):
+        self.large_workspace(False)
+
+    def test_large_workspace_native(self):
+        self.large_workspace(True)
+
+    def test_workspace_tag_smart_case(self):
+        self.env["GOOSELIX_LSP"] = ""
+        (self.root / ".git").mkdir()
+        self.source.write_text("fn alphaOpen() {}\n")
+        self.file("src/lower.rs", b"fn alphaLower() {}\n")
+        changed = self.file("src/upper.rs", b"// ALPHA\nfn alphaUpper() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        # Case-smart disk prefilter, case-insensitive definition filter.
+        self.send(b"\x1b[200~ALPHA\x1b[201~")
+        self.wait_tag_rows("2/2", "alphaOpen", "alphaUpper")
+        self.send(b"\x7f" * 5 + b"\x1b[200~alpha\x1b[201~")
+        self.wait_tag_rows("3/3", "alphaLower")
+        # A cached parse must not survive a change on disk.
+        changed.write_text("fn changedAfterScan() {}\n")
+        self.send(b"\x7f" * 5 + b"\x1b[200~AfterScan\x1b[201~")
+        self.wait_tag_rows("1/1", "changedAfterScan")
+        self.send(b"\rccached\x1b[27u:wqa\r")
+        self.finish()
+        self.assertEqual(changed.read_text(), "cached\n")
+
+    def test_workspace_tag_file_picker_settings(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.file("config/helix/config.toml", b"[editor.file-picker]\nhidden=false\n"
+                  b"deduplicate-links=true\nfollow-symlinks=true\nmax-depth=1\n")
+        (self.root / ".git").mkdir()
+        target = self.file(".hidden.rs", b"fn configuredResult() {}\n")
+        (self.root / "linked.rs").symlink_to(target)
+        self.file("deeper/nested.rs", b"fn configuredNested() {}\n")
+        self.file("ignored.rs", b"fn configuredIgnored() {}\n")
+        self.file(".helix/ignore", b"ignored.rs\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"\x1b[200~configured\x1b[201~")
+        self.wait_tag_rows("1/1", "configuredResult", ".hidden.rs")
+        self.send(b"\rccorrect\x1b[27u:wqa\r")
+        self.finish()
+        self.assertEqual(target.read_text(), "correct\n")
+
+    def test_workspace_tag_cancellation(self):
+        # A parser which stops reading must not stall later queries, even
+        # when the source has filled its pipe before parsing could start.
+        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(self.root / "runtime"))
+        (self.root / ".git").mkdir()
+        self.file(".ignore", b"runtime/\n")
+        active = self.file("active.txt", b"open\n")
+        self.file("blocked.rs", b"fn delayedTag() {}\n// " + b"x" * (2 * 1024 * 1024))
+        self.file("replacement.py", b"def readyReplacement():\n    pass\n")
+        self.file("runtime/grammars/rust.so", b"fixture")
+        self.file("runtime/grammars/gooselix-tree-sitter-4", b"""#!/usr/bin/env python3
+from pathlib import Path
+import os, time
+Path("parser.pid").write_text(f"{os.getpid()} {os.getppid()}")
+time.sleep(10)
+""").chmod(0o755)
+        self.start(active.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"\x1b[200~delayedTag\x1b[201~")
+        deadline = time.monotonic() + 4
+        marker = self.root / "parser.pid"
+        while (not marker.exists() or not marker.stat().st_size) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        parser, worker = map(int, marker.read_text().split())
+        start = time.monotonic()
+        self.send(b"\x7f" * 10 + b"\x1b[200~readyReplacement\x1b[201~")
+        self.wait_tag_rows("1/1", "readyReplacement")
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertFalse(Path(f"/proc/{parser}").exists())
+        self.send(b"\x1b[27uAediting\x1b[27u:wq\r")
+        self.finish()
+        self.assertFalse(Path(f"/proc/{worker}").exists())
+        self.assertEqual(active.read_text(), "openediting\n")
+
+    def test_workspace_tag_case_sensitive(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.file("config/helix/config.toml", b"[editor.search]\nsmart-case=false\n")
+        self.source.write_text("fn caseHit() {}\nfn CaseHit() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"\x1b[200~caseHit\x1b[201~")
+        self.expect(b"1/1")
+        self.send(b"\rcexact\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "exact\nfn CaseHit() {}\n")
+
     def test_native_syntax_workspace(self):
         runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
         if not (runtime / "grammars/rust.so").exists():

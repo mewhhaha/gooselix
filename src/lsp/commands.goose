@@ -224,7 +224,7 @@ fn workspace_query(pattern: const u8[:], paste: bool = false) {
 }
 
 fn cancel_symbol_query() {
-    if scan.running { stop_tags(); }
+    if scan.running { cancel_tag_query(); }
     event::dismiss(symbol_due);
     if !symbol_pending { return; }
     symbol_pending = false;
@@ -239,8 +239,18 @@ fn cancel_symbol_query() {
     }
 }
 
+fn suspend_tags() {
+    let restart = scan.running;
+    stop_tags();
+    reap_tags(true);
+    if restart { event::schedule(symbol_due, rpc::now(), 0); }
+}
+
 fn poll_symbols() {
-    if !current_symbols(symbol_generation) { cancel_symbol_query(); return; }
+    if retiring_scans.len > 0 { reap_tags(false); }
+    let current = current_symbols(symbol_generation);
+    if (!current || !menu.syntax_search) && (scan.workspace.len > 0 || tag_channel.pid > 0) { stop_tags(); }
+    if !current { cancel_symbol_query(); return; }
     if busy() { return; }
     if menu.syntax_search {
         if event::due(symbol_due, rpc::now()) { start_tags(symbol_query); }

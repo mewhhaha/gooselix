@@ -206,6 +206,8 @@ fn stop() {
     stop_git();
     let _ = action_hint(false);
     cancel_symbol_query();
+    stop_tags();
+    reap_tags(true);
     begin_hover();
     clear_completion_cache();
     cancel_signature();

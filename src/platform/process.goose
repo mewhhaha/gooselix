@@ -90,7 +90,8 @@ fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
     return drain(c.io,out,limit);
 }
 
-fn send(handle: i64, data: const u8[:]) -> bool {
+// A worker can watch its requester while a child stalls on a full pipe.
+fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
     if !alive(handle) { return false; }
     let c = children[handle-1];
     var pos = 0;
@@ -102,7 +103,8 @@ fn send(handle: i64, data: const u8[:]) -> bool {
         if n != -11 || clock_ns() >= until { return false; }
         errors.clear();
         if c.err >= 0 { let _ = drain(c.err,errors); }
-        let _ = unix::hx_poll(c.io,-1,4,50);
+        let ready = unix::hx_poll(c.io,cancel_fd,4,50);
+        if cancel_fd >= 0 && ready > 0 && (ready & 2) != 0 { return false; }
     }
     return true;
 }
