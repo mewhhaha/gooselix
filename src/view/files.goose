@@ -24,6 +24,7 @@ import view.encoding;
 import view.transcode;
 import view.sync;
 import lsp.save;
+import lsp.services;
 import lsp.result;
 import lsp.edits;
 import lsp.file_requests;
@@ -115,6 +116,7 @@ fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
     updated.bom = bom;
     detect(updated,e.text);
     if e.config.editor_config { ec::apply(updated); }
+    if e.service_active { svc::reload_git(updated.path,updated.encoding); }
     refresh_pairs(e);
     return true;
 }
@@ -135,6 +137,7 @@ fn set_encoding(e: Editor&, label: const u8[:], specified: bool) -> bool {
     let doc .= e.docs[e.doc];
     doc.encoding.clear();
     doc.encoding.append(canonical);
+    e.synced_revision = -1;
     return true;
 }
 

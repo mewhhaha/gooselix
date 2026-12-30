@@ -49,7 +49,8 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
 
 // Called when an editor buffer is opened or edited without changing focus,
 // including unsaved edits returned by workspace/applyEdit.
-fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
+fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
+               encoding_name: const u8[:] = "") {
     if file.len == 0 { return; }
     var index = document_index(file);
     if index >= 0 && index == foreground { return; }
@@ -62,12 +63,15 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         lsp::language_config(cwd, file, trusted, user);
         index = new_document(file, cwd, language, user, revision());
         documents[index].text = retain_bytes(text);
+        ensure_git(index, encoding_name, false);
         restore_diagnostics(index, text);
         bind_document(index, user, "", true);
         return;
     }
+    ensure_git(index, encoding_name, documents[index].git.trusted);
     let doc = documents[index];
     if stored(doc.text) == text { return; }
+    vcs::update_document(documents[index].git.diff, rpc::now(), false);
     if doc.indexed { word_index::update(stored(doc.text), text); }
     map_document_diagnostics(file, stored(doc.text), text);
     let version = revision();
@@ -81,11 +85,14 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     documents[index].version = version;
 }
 
-fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
+fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
+        encoding_name: const u8[:] = "") {
     let changed = trust_changed;
     trust_changed = false;
     let switched = changed || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      cwd != buffer.cwd || (foreground < 0 && file.len > 0);
+    if changed && !trusted { invalidate_trusted_git(); }
+    if !switched { ensure_git(foreground, encoding_name, trusted); }
     if !switched && buffer.text == text { return; }
     if switched {
         cancel_signature();
@@ -107,7 +114,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     colors.clear();
     deferred.version = -1;
     if switched {
-        refresh_git();
         if file.len > 0 {
             var user: u8[>..] = [];
             lsp::language_config(cwd, file, trusted, user);
@@ -123,14 +129,16 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                     map_document_diagnostics(file, stored(doc.text), text);
                 }
             }
+            ensure_git(foreground, encoding_name, trusted);
             let previous = next_server;
             bind_document(foreground, user, "", true);
             if previous != next_server && documents.len > 1 { bind_hidden(""); }
             release_bytes(documents[foreground].text);
             documents[foreground].text = SavedSpan {};
         }
-    } else { vcs::update_document(git_diff, rpc::now(), false); }
+    }
     let edited = foreground >= 0 && documents[foreground].version != buffer.version;
+    if edited { vcs::update_document(active_diff(), rpc::now(), false); }
     if foreground >= 0 { documents[foreground].version = buffer.version; }
     for c in connections {
         if !c.client.initialized { continue; }
@@ -140,8 +148,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
 }
 
-fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:]) {
-    sync_hidden(file, text, language, cwd);
+fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
+                encoding_name: const u8[:] = "") {
+    sync_hidden(file, text, language, cwd, encoding_name);
     let index = document_index(file);
     if index < 0 { return; }
     if index == foreground { saved(); return; }
@@ -161,7 +170,16 @@ fn saved() {
         let _ = lsp::did_save(c.client, c.wire, buffer.text);
     }
     file_event(buffer.path, 2);
-    refresh_git();
+}
+
+// :reload can change the Git commit or the document encoding even when
+// the decoded text itself is unchanged. Notify registered LSP watchers too.
+fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
+    if file.len == 0 { return; }
+    file_event(file, 2);
+    let index = document_index(file);
+    if index < 0 { return; }
+    ensure_git(index, encoding_name, if index == foreground { trusted } else { documents[index].git.trusted }, true);
 }
 
 fn stop() {

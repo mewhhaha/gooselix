@@ -48,7 +48,7 @@ fn sync_services(e: Editor&) {
         }
         var language: u8[>..] = [];
         language.append(syntax::language_name(doc.language));
-        svc::sync(doc.path,e.text,language,e.cwd);
+        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];
@@ -59,7 +59,7 @@ fn sync_services(e: Editor&) {
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
-                svc::sync_hidden(d.path,snapshot,language,e.cwd);
+                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding);
             }
             e.hidden_changed = false;
         }
@@ -71,7 +71,7 @@ fn sync_services(e: Editor&) {
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
-                svc::saved_hidden(d.path,snapshot,language,e.cwd);
+                svc::saved_hidden(d.path,snapshot,language,e.cwd,d.encoding);
             }
         }
         e.saved_docs.clear();

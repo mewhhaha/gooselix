@@ -51,6 +51,36 @@ class Motions(Sandbox):
         result = self.snapshot("<space>gother<ret>", original.name)
         self.assertEqual(result["text"], other.read_text(), result)
 
+    def test_git_columns(self):
+        self.git("init", "--initial-branch=main")
+        original = self.file("original.txt", b"first\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "Original")
+        self.git("mv", "original.txt", "moved.txt")
+        moved = self.root / "moved.txt"
+        moved.write_text("modified text\n")
+        added = self.file("added.txt", b"staged\n")
+        self.git("add", added.name)
+        fresh = self.file("fresh.txt", b"untracked\n")
+        for query, file in (("%staged added", added), ("%unstaged mod", moved),
+                            ("original %staged renamed", moved), ("%unstaged untracked", fresh)):
+            result = self.snapshot(f"<space>g{query}<ret>", moved.name)
+            self.assertEqual(result["text"], file.read_text(), (query, result))
+
+    def test_git_preferred_encoding(self):
+        self.git("init", "--initial-branch=main")
+        self.file(".editorconfig", b"root = true\n[*.txt]\ncharset = latin1\n")
+        # The baseline also happens to be valid UTF-8. Decode it with the
+        # document's explicit encoding before expanding the diff hunk.
+        baseline = b"head\n\xc3\xa9\n"
+        path = self.file("latin.txt", baseline)
+        self.git("add", ".")
+        self.git("commit", "-m", "Original")
+        path.write_bytes(b"head\nNEW\n")
+        result = self.snapshot("]g:diffg<ret>:w<ret>", path.name)
+        self.assertEqual(result["text"], baseline.decode("cp1252"))
+        self.assertEqual(path.read_bytes(), baseline)
+
     def test_encoded_change(self):
         self.git("init", "--initial-branch=main")
         path = self.file("changes.txt", "a\nb\nc\n".encode("utf-16"))
@@ -123,6 +153,66 @@ class Session(terminal.Terminal):
         for method in methods:
             self.assertIn(method, log)
         self.assertIn("shutdown", log)
+
+    def test_git_split_reload(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.file("config/helix/config.toml", b'[editor.statusline]\n'
+                  b'left=["file-name","version-control"]\nright=[]\n')
+        other = self.file("two.rs", b"second baseline\n")
+        Motions.git(self, "init", "--initial-branch=before")
+        Motions.git(self, "add", self.source.name, other.name)
+        Motions.git(self, "commit", "-m", "Original")
+        self.source.write_text("first modified\n")
+        other.write_text("second modified\n")
+        self.start("--vsplit", self.source.name, other.name)
+
+        def wait_screen(branch, markers):
+            until = time.monotonic() + 5
+            while True:
+                top = "".join(self.frames.rows.get(0, []))
+                status = "".join(self.frames.rows.get(22, []))
+                if (f"main.rs {branch}" in status and f"two.rs {branch}" in status
+                        and top.count("▍") == markers):
+                    return top
+                self.read(until - time.monotonic())
+
+        wait_screen("before", 2)
+        # Both texts are identical to the open buffers after this commit.
+        # A reload must still refresh each file's baseline and branch.
+        Motions.git(self, "switch", "--quiet", "-c", "after")
+        Motions.git(self, "commit", "-am", "New baseline")
+        self.send(b":reload-all\r")
+        wait_screen("after", 0)
+        # Edit a pane and switch focus before the asynchronous diff runs.
+        self.send(b"Aediting\x1b[27u\x17w")
+        line = wait_screen("after", 1)
+        self.assertIn("▍second modifiedediting", line)
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(other.read_text(), "second modified\n")
+
+    def test_git_external_write(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=external")
+        Motions.git(self, "add", self.source.name)
+        Motions.git(self, "commit", "-m", "Initial")
+        self.start(self.source.name)
+        self.send(b"Aunsaved\x1b[27u")
+        self.expect("▍".encode())
+        self.source.write_text("changed outside\n")
+        self.send(b":diffget\r")
+        self.expect(b"Reset 1 change")
+        # Reset uses the committed file. It never writes over the externally
+        # modified worktree. Explicit reload fetches the new file contents.
+        self.assertEqual(self.source.read_text(), "changed outside\n")
+        self.send(b":reload\r")
+        self.expect(b"changed outside")
+        self.expect("▍".encode())
+        self.send(b":diffget\r")
+        self.expect(b"Reset 1 change")
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "changed outside\n")
 
     def test_background_git(self):
         Motions.git(self, "init", "--initial-branch=background")

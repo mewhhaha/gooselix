@@ -8,6 +8,7 @@ import platform.linux;
 enum Step { Idle, Head, Tree, Blob, Attributes, AutoCRLF, Root, Drivers, Status, Complete }
 root struct GitJob {
     step: Step = Step.Idle,
+    document: i64 = -1, ticket: i64 = 0,
     handle: i64 = 0, deadline: i64 = 0,
     cwd: u8[>..] = [], name: u8[>..] = [],
     output: u8[>..] = [], data: u8[>..] = [], branch: u8[>..] = [],
@@ -42,6 +43,8 @@ fn release_job(job: GitJob&) {
 fn cancel_job(job: GitJob&) {
     release_job(job);
     job.step = Step.Idle;
+    job.document = -1;
+    job.ticket = 0;
     job.cwd.clear();
     job.name.clear();
     job.output.clear();

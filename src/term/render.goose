@@ -72,7 +72,8 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     if !focused || e.ask_trust || e.picker.len > 0 || e.popup.len > 0 || e.prompt_kind.len > 0 {
         opts.cursor_smear = false;
     }
-    if id == e.doc && svc::head().len <= opts.branch.cap { opts.branch.append(svc::head()); }
+    let branch = svc::head(doc.path);
+    if branch.len <= opts.branch.cap { opts.branch.append(branch); }
     opts.register = if e.register >= 0 { e.register } else { 0 };
     if doc.language >= 0 {
         let name = syntax::language_name(doc.language);

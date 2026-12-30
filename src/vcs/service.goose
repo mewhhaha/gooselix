@@ -6,62 +6,168 @@ import vcs.jobs;
 import lsp.state;
 import view.encoding;
 
-var git_diff = vcs::DiffWorker {};
-var git_head: u8[>..] = [];
-var git_async = true;
+import lsp.documents;
+
+// Two independently pumped lookups let a slow filter or large object make
+// progress in a hidden split while the foreground buffer starts immediately.
+// Replies are tied to the open document's ticket, never to the current view.
+struct Lookup { job: vcs::GitJob& }
 var base_job = vcs::GitJob {};
+var background_job = vcs::GitJob {};
+var lookups = [ Lookup { base_job }, Lookup { background_job } ];
+var next_ticket: i64 = 1;
+var git_diff = vcs::DiffWorker {};
+var git_async = true;
 var status_job = vcs::GitJob {};
 var status_version: i64 = -1;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
 fn git_pending() -> bool {
-    base_job.handle > 0 || status_job.handle > 0
+    if status_job.handle > 0 { return true; }
+    for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
+    for &doc in documents { if doc.git.queued >= 0 { return true; } }
+    false
 }
 
-fn head() -> const u8[:] { git_head[..] }
+fn head() -> const u8[:] {
+    if foreground < 0 { return ""; }
+    vcs::bytes(documents[foreground].git.branch)
+}
+
+fn head(file: const u8[:]) -> const u8[:] {
+    let i = document_index(file);
+    if i < 0 { return ""; }
+    vcs::bytes(documents[i].git.branch)
+}
+
+fn active_diff() -> vcs::DiffWorker& {
+    if foreground < 0 { return git_diff; }
+    return documents[foreground].git.diff;
+}
+
+fn git_hunks(file: const u8[:]) -> const vcs::Hunk[:] {
+    let index = document_index(file);
+    if index < 0 { return vcs::hunks(git_diff); }
+    vcs::hunks(documents[index].git.diff)
+}
 
 fn stop_git() {
-    vcs::cancel_job(base_job);
+    for lookup in lookups { vcs::cancel_job(lookup.job); }
     vcs::cancel_job(status_job);
     vcs::reap_jobs(true);
     vcs::reset(git_diff);
-    git_head.clear();
+    for &doc in documents { vcs::release_cache(doc.git); }
 }
 
-fn refresh_git() {
-    git_head.clear();
-    vcs::reset(git_diff);
-    vcs::start_base(base_job, buffer.path, trusted);
+fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool = false) {
+    if index < 0 || documents[index].version < 0 { return; }
+    let old = documents[index].git;
+    if !force && old.ticket > 0 && old.trusted == allow && vcs::bytes(old.encoding) == encoding_name { return; }
+    for lookup in lookups {
+        if lookup.job.document == index { vcs::cancel_job(lookup.job); }
+    }
+    vcs::queue_cache(documents[index].git, encoding_name, allow, next_ticket, rpc::now());
+    next_ticket++;
     event::request_redraw(redraw);
 }
 
-fn load_base(bytes: const u8[:]) {
+fn invalidate_trusted_git() {
+    // A revoked workspace must not retain a running worktree filter.
+    vcs::cancel_job(status_job);
+    for &doc, i in documents {
+        if doc.git.trusted { ensure_git(i, vcs::bytes(doc.git.encoding), false, true); }
+    }
+}
+
+fn matches_lookup(job: const vcs::GitJob&) -> bool {
+    let i = job.document;
+    return i >= 0 && i < documents.len && job.ticket != 0 && job.ticket == documents[i].git.ticket;
+}
+
+fn start_lookup(job: vcs::GitJob&, index: i64) {
+    let doc .= documents[index];
+    vcs::start_base(job, stored(doc.file), doc.git.trusted);
+    job.document = index;
+    job.ticket = doc.git.ticket;
+    doc.git.queued = -1;
+}
+
+fn dispatch_lookups(now: i64, flush: bool) {
+    for lookup in lookups {
+        if lookup.job.ticket != 0 && !matches_lookup(lookup.job) { vcs::cancel_job(lookup.job); }
+    }
+    if foreground >= 0 {
+        let due = documents[foreground].git.queued;
+        if due >= 0 && (flush || due <= now) {
+            for lookup in lookups {
+                if lookup.job.ticket == 0 { start_lookup(lookup.job, foreground); break; }
+            }
+            // Both slots can be busy after rapid switching. An explicit
+            // motion waits only for its own file, requeueing displaced work.
+            if flush && documents[foreground].git.queued >= 0 {
+                documents[background_job.document].git.queued = now;
+                start_lookup(background_job, foreground);
+            }
+        }
+    }
+    if flush || !git_async { return; }
+    for lookup in lookups {
+        if lookup.job.ticket != 0 { continue; }
+        for &doc, i in documents {
+            if doc.git.queued >= 0 && doc.git.queued <= now {
+                start_lookup(lookup.job, i);
+                break;
+            }
+        }
+    }
+}
+
+fn load_base(cache: vcs::Cache&, bytes: const u8[:]) {
     var utf8: u8[>..] = [];
     var name: u8[>..] = [];
     var bom = false;
-    if encoding::decode(bytes, "", utf8, name, bom) {
-        vcs::update_diff_base(git_diff, utf8, rpc::now());
+    if encoding::decode(bytes, vcs::bytes(cache.encoding), utf8, name, bom) {
+        vcs::update_diff_base(cache.diff, utf8, rpc::now());
     }
+}
+
+fn finish_lookup(job: vcs::GitJob&) {
+    if !matches_lookup(job) { vcs::cancel_job(job); return; }
+    let cache .= documents[job.document].git;
+    vcs::set_branch(cache, job.branch);
+    if job.success {
+        if job.crlf {
+            var converted: u8[>..] = [];
+            vcs::convert_lines(job.data, true, converted);
+            load_base(cache, converted);
+        } else { load_base(cache, job.data); }
+    }
+    vcs::cancel_job(job);
+    event::request_redraw(redraw);
 }
 
 fn poll_git(flush: bool) {
     vcs::reap_jobs();
-    if vcs::pump_job(base_job, flush) {
-        git_head.clear();
-        git_head.append(base_job.branch);
-        if base_job.success {
-            if base_job.crlf {
-                var converted: u8[>..] = [];
-                vcs::convert_lines(base_job.data, true, converted);
-                load_base(converted);
-            } else { load_base(base_job.data); }
+    dispatch_lookups(rpc::now(), flush);
+    for lookup in lookups {
+        let job .= lookup.job;
+        if job.ticket == 0 { continue; }
+        if job.step == vcs::Step.Idle || vcs::pump_job(job, flush && job.document == foreground) {
+            finish_lookup(job);
         }
-        vcs::cancel_job(base_job);
-        event::request_redraw(redraw);
     }
-    if vcs::poll(git_diff, buffer.text, rpc::now(), flush) {
-        event::request_redraw(redraw);
+    let now = rpc::now();
+    if vcs::poll(active_diff(), buffer.text, now, flush) { event::request_redraw(redraw); }
+    // Diff at most one hidden document per turn. Its snapshot includes
+    // unsaved edits from any source, including workspace/applyEdit.
+    if !flush {
+        for &doc, i in documents {
+            if i != foreground && vcs::poll(doc.git.diff, stored(doc.text), now) {
+                event::request_redraw(redraw);
+                break;
+            }
+        }
     }
     if status_job.step == vcs::Step.Idle { return; }
     if status_version != buffer.version { vcs::cancel_job(status_job); }
@@ -80,11 +186,11 @@ fn hunk_selection(h: vcs::Hunk) -> hx::Range {
 
 fn move_change(range: hx::Range, forward: bool) -> hx::Range {
     let line = hx::line_number(buffer.text, hx::cursor(buffer.text, range));
-    let i = if forward { vcs::next_hunk(git_diff.hunks, line) } else { vcs::prev_hunk(git_diff.hunks, line) };
+    let i = if forward { vcs::next_hunk(vcs::hunks(active_diff()), line) } else { vcs::prev_hunk(vcs::hunks(active_diff()), line) };
     if i < 0 { return range; }
-    let count = min(buffer.count - 1, git_diff.hunks.len);
-    let index = if forward { min(i + count, git_diff.hunks.len - 1) } else { max(i - count, 0) };
-    let h = hunk_selection(git_diff.hunks[index]);
+    let count = min(buffer.count - 1, vcs::hunks(active_diff()).len);
+    let index = if forward { min(i + count, vcs::hunks(active_diff()).len - 1) } else { max(i - count, 0) };
+    let h = hunk_selection(vcs::hunks(active_diff())[index]);
     if buffer.selecting {
         return hx::range(range.anchor, if h.head < range.anchor { h.anchor } else { h.head });
     }
@@ -93,9 +199,9 @@ fn move_change(range: hx::Range, forward: bool) -> hx::Range {
 
 fn select_change(r: hx::Range) -> hx::Range {
     let line = hx::line_number(buffer.text, hx::cursor(buffer.text, r));
-    let idx = vcs::hunk_at(git_diff.hunks, line, false);
+    let idx = vcs::hunk_at(vcs::hunks(active_diff()), line, false);
     if idx < 0 { return r; }
-    hx::with_direction(hunk_selection(git_diff.hunks[idx]), r.anchor <= r.head)
+    hx::with_direction(hunk_selection(vcs::hunks(active_diff())[idx]), r.anchor <= r.head)
 }
 
 fn reset_change(start: i64, end: i64) {
@@ -109,13 +215,13 @@ fn reset_change(start: i64, end: i64) {
         lines.push(vcs::LineRange { a, b });
     }
     var hits: i64[>..] = [];
-    vcs::hunks_intersecting_line_ranges(git_diff.hunks, lines, hits);
+    vcs::hunks_intersecting_line_ranges(vcs::hunks(active_diff()), lines, hits);
     for idx in hits {
-        let h = git_diff.hunks[idx];
-        let a = git_diff.offsets[h.before_start];
-        let b = git_diff.offsets[h.before_end];
+        let h = vcs::hunks(active_diff())[idx];
+        let a = vcs::offsets(active_diff())[h.before_start];
+        let b = vcs::offsets(active_diff())[h.before_end];
         edit(hx::line_pos(buffer.text, h.after_start), hx::line_pos(buffer.text, h.after_end),
-             git_diff.base[a..b]);
+             vcs::bytes(active_diff().base)[a..b]);
     }
     if hits.len == 0 { status("There are no changes under any selection", event::Severity.Error); }
     else {
@@ -162,7 +268,7 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if !reset && name != "select_change" && name != "goto_next_change" && name != "goto_prev_change" &&
        name != "goto_first_change" && name != "goto_last_change" { return false; }
     poll_git(true);
-    if !git_diff.valid {
+    if !active_diff().valid {
         if reset { status("Diff is not available in the current buffer", event::Severity.Error); }
         else { status("Diff is not available in current buffer"); }
         return true;
@@ -174,11 +280,11 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
         result.primary = buffer.primary;
         return true;
     }
-    if git_diff.hunks.len == 0 { return true; }
+    if vcs::hunks(active_diff()).len == 0 { return true; }
     result.push_jump = true;
     if name == "goto_first_change" || name == "goto_last_change" {
-        let idx = if name == "goto_first_change" { 0 } else { git_diff.hunks.len - 1 };
-        select(hunk_selection(git_diff.hunks[idx]));
+        let idx = if name == "goto_first_change" { 0 } else { vcs::hunks(active_diff()).len - 1 };
+        select(hunk_selection(vcs::hunks(active_diff())[idx]));
     } else {
         let forward = name == "goto_next_change";
         if buffer.ranges.len == 0 { select(move_change(hx::point(cursor), forward)); }

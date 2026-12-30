@@ -8,6 +8,7 @@ import lsp.client;
 import lsp.state;
 import lsp.word_index;
 import core.diagnostic;
+import vcs.diff.worker;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
 struct PullState {
@@ -23,6 +24,7 @@ struct OpenDocument {
     pulls: PullState[5] = [PullState {}; 5],
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
+    git: vcs::Cache = vcs::Cache {},
 }
 
 var document_bytes = slice_pool<u8> {};
@@ -120,6 +122,7 @@ fn release_document(index: i64) {
     release_bytes(doc.blocked);
     release_bytes(doc.persistent);
     for state in doc.pulls { release_bytes(state.previous); }
+    vcs::release_cache(documents[index].git);
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }
 }

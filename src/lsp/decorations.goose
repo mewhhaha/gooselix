@@ -19,15 +19,15 @@ fn decorate(frame: tui::Frame&, file: const u8[:]) {
         if point.line == current { has_breakpoint = true; }
     }
     if current >= 0 && !has_breakpoint { tui::breakpoint(frame, current, true, true); }
+    for h in git_hunks(file) {
+        tui::hunk(frame, h.after_start, h.after_end, vcs::kind(h));
+    }
     if file != buffer.path { return; }
     for r in document_highlights { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     if snippet::running(active) {
         for stop in active.stops {
             if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }
         }
-    }
-    for h in git_diff.hunks {
-        tui::hunk(frame, h.after_start, h.after_end, vcs::kind(h));
     }
     for color in colors {
         tui::document_color(frame, color.start, color.end, color.r, color.g, color.b, color.a);
