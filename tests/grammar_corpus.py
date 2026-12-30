@@ -40,6 +40,24 @@ def injection_cases():
         yield "markdown", "~~~" + label + "\nfn main(x) { return 1; }\n~~~\n"
 
 
+def combined_cases():
+    """Check capture order where a code block spans disjoint comment ranges."""
+    for prefix, fence in itertools.product(("/// ", "//! "), ("```", "~~~")):
+        for body in [
+            "let colors = vec![\n    // nested comment\n    2,\n];",
+            "let first = [\n    /* first */ 3,\n    /* second */ 6,\n];",
+            "fn main() {\n    println!(\"{}\", 4);\n}",
+            "let v = vec![\n    a,\n    // TODO finish this\n    b,\n];",
+            "let s = format!(\n    \"{} {}\",\n    23,\n    45,\n);",
+            "let state = json!({\n    \"id\": 99,\n    \"owner\": \"☃\"\n});",
+            "some_method(vec![\n    // read a row\n])",
+            "let n = 1;\n// NOTE one\nlet m = n;",
+            "let values = vec![vec![\n    // nested\n    1,\n]];",
+        ]:
+            lines = [fence + "rust", *body.splitlines(), fence]
+            yield "rust", "".join(prefix + line + "\n" for line in lines)
+
+
 def fixtures():
     for path in sorted((ROOT / "tests/indent").iterdir()):
         if path.is_file():
@@ -127,20 +145,23 @@ def compare(goose, reference, env):
             raise SystemExit(f"Unexpected {language} capture order {result[:300]!r}")
     print("RON and Dart capture precedence matched Helix")
 
-    digest = hashlib.sha256()
-    count = 0
-    files = 0
-    path = Path(env["HOME"]) / "injection"
-    for language, text in injection_cases():
-        path.write_bytes(text.encode())
-        result = checked("highlight-check", "--dump", language, path)
-        digest.update((language + "\0" + text + "\0").encode() + result + b"\0")
-        count += result.count(b"\n")
-        files += 1
-    expected = "925e8b71a83b54361f48aa380d86dddb3a1e19dd7cb1c95848716a73aea4c401"
-    if digest.hexdigest() != expected:
-        raise SystemExit(f"Unexpected injection output {digest.hexdigest()}. Compare with --reference.")
-    print(f"{count} highlight spans in {files} injection examples matched Helix")
+    for name, cases, expected in [
+        ("injection", injection_cases, "925e8b71a83b54361f48aa380d86dddb3a1e19dd7cb1c95848716a73aea4c401"),
+        ("Rust documentation", combined_cases, "c7a97e45d013ff594aa1349c3a25ad1cc7d0fedfb960bd696d021314ad61fdf8"),
+    ]:
+        digest = hashlib.sha256()
+        count = 0
+        files = 0
+        path = Path(env["HOME"]) / "injection"
+        for language, text in cases():
+            path.write_bytes(text.encode())
+            result = checked("highlight-check", "--dump", language, path)
+            digest.update((language + "\0" + text + "\0").encode() + result + b"\0")
+            count += result.count(b"\n")
+            files += 1
+        if digest.hexdigest() != expected:
+            raise SystemExit(f"Unexpected {name} output {digest.hexdigest()}. Compare with --reference.")
+        print(f"{count} highlight spans in {files} {name} examples matched Helix")
 
 
 def main():

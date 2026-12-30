@@ -6,7 +6,8 @@ import core.chars;
 import core.comment;
 import core.syntax;
 import core.syntax.highlighter;
-import core.syntax.layers;
+import core.syntax.highlight_events;
+import platform.linux;
 import core.syntax.transport;
 import stdx.debug;
 import stdx.path;
@@ -16,65 +17,36 @@ import xtask.helpers;
 struct Winning { start: i64, end: i64, mark: i64 }
 struct HighlightReport { errors: i64 = 0, checks: i64 = 0 }
 
-// The renderer paints outer marks first, then locals and embedded
-// languages. Sweep their start and end events with the last painted mark
-// on top, without a cell per source byte. Keep boundaries for --dump.
-fn winning_spans(marks: const ts::Mark[:], edges: const i64[:], result: Winning[>..]&) {
-    var events: ts::Ordered[>..] = [];
-    for &m,i in marks {
-        events.push(ts::Ordered { start: m.start, end: m.end, pattern: 0, index: i });
+// xtask uses every public capture name as its own style. A winning
+// span ends at the next event, even when the same scope stays on top.
+fn winning_spans(query: ts::HighlightQuery&, result: Winning[>..]&) -> bool {
+    for &m,i in query.marks {
+        let hidden = starts_with(m.name,"_") || starts_with(m.name,"local.") || m.name == "local";
+        query.scopes.push(if hidden { -1 } else { i });
     }
-    sort(events) { a,b => ts::ordered(a,b) };
-    var active: i64[>..] = [];
-    var pos = 0;
-    var event = 0;
-    var edge = 0;
-    while event < events.len || active.len > 0 {
-        while active.len > 0 && marks[active[0]].end <= pos {
-            let item = active.pop();
-            if active.len == 0 { break; }
-            var hole = 0;
-            while 2*hole+1 < active.len {
-                var child = 2*hole+1;
-                if child+1 < active.len && active[child+1] > active[child] { child += 1; }
-                if item >= active[child] { break; }
-                active[hole] = active[child];
-                hole = child;
-            }
-            active[hole] = item;
+    let item = [Winning { .. }];
+    let capacity = unix::document_limit()/bytes_of(item).len;
+    var event = ts::next_highlight(query);
+    var start = 0;
+    while query.active.len > 0 || event.kind != ts::HighlightKind.Done {
+        let off = ts::highlight_offset(query,event);
+        if start < off && query.active.len > 0 {
+            if result.len >= capacity { return false; }
+            result.push(Winning { start: start, end: off, mark: query.active[query.active.len-1] });
         }
-        if event >= events.len && active.len == 0 { break; }
-        if active.len == 0 { pos = events[event].start; }
-        while event < events.len && events[event].start == pos {
-            let item = events[event].index;
-            var hole = active.len;
-            active.push(item);
-            while hole > 0 && item > active[(hole-1)/2] {
-                active[hole] = active[(hole-1)/2];
-                hole = (hole-1)/2;
-            }
-            active[hole] = item;
-            event += 1;
-        }
-        let top = active[0];
-        var end = marks[top].end;
-        if event < events.len { end = min(end,events[event].start); }
-        while edge < edges.len && edges[edge] <= pos { edge += 1; }
-        if edge < edges.len { end = min(end,edges[edge]); }
-        if end > pos { result.push(Winning { start: pos, end: end, mark: top }); }
-        pos = end;
+        event = ts::advance_highlights(query,event);
+        start = off;
     }
+    true
 }
 
 fn winning_at(spans: const Winning[:], byte: i64) -> i64 {
-    var lo = 0;
-    var hi = spans.len;
-    while lo < hi {
-        let mid = (hi+lo)/2;
-        if spans[mid].end <= byte { lo = mid+1; } else { hi = mid; }
+    // When a combined injection resumes, a saved capture can end
+    // inside an earlier range. The first matching span takes priority.
+    for span in spans {
+        if span.start <= byte && byte < span.end { return span.mark; }
     }
-    if lo < spans.len && spans[lo].start <= byte { return spans[lo].mark; }
-    return -1;
+    -1
 }
 
 fn check_assertions(report: HighlightReport&, file: const u8[:], text: const u8[:],
@@ -137,23 +109,21 @@ fn highlight_file(file: const u8[:], language: const u8[:], dump: bool,
     }
     var text: u8[>..] = [];
     if !read_source(path,text) { return false; }
-    var marks: ts::Mark[>..] = [];
     if !ts::available(language) {
         if dump { print("could not highlight (grammar for '",language,"' not built?)"); return false; }
         print(path,": skipped ('",language,"' grammar not built)");
         return true;
     }
-    var stack: ts::Layer[>..] = [];
-    var ranges: ts::Span[>..] = [];
+    var query = ts::HighlightQuery {};
     var spans: Winning[>..] = [];
-    var edges: i64[>..] = [];
-    if !ts::layers(language,text,0,text.len,revision,stack,ranges,true) ||
-       (!ts::highlight_stack(stack,ranges,text,0,text.len,revision,0,marks,dump,edges) && ts::last_error.len > 0) {
+    if !ts::highlight_query(query,language,text,0,text.len,revision,true) {
         print(file,": could not highlight ",ts::last_error);
         return false;
     }
-    sort(edges) { a,b => a < b };
-    winning_spans(marks,edges,spans);
+    if !winning_spans(query,spans) {
+        print(file,": highlight spans exceed available memory");
+        return false;
+    }
     if dump {
         var escaped: u8[>..] = [];
         for span in spans {
@@ -161,10 +131,10 @@ fn highlight_file(file: const u8[:], language: const u8[:], dump: bool,
             if hx::skip_space(content,0,content.len) == content.len { continue; }
             escaped.clear();
             debug::quoted(escaped,content);
-            print(marks[span.mark].name,"\t",escaped);
+            print(query.marks[span.mark].name,"\t",escaped);
         }
     } else {
-        check_assertions(report,file,text,spans,marks);
+        check_assertions(report,file,text,spans,query.marks);
     }
     true
 }

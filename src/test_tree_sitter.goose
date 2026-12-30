@@ -283,8 +283,7 @@ fn injection_coordinates() {
     }
     assert(name);
     var marks: ts::Mark[>..] = [];
-    var edges: i64[>..] = [];
-    assert(ts::highlight_stack(layers,spans,text,at,at+5,53010,0,marks,false,edges));
+    assert(ts::highlight_stack(layers,spans,text,at,at+5,53010,0,marks));
     assert(scope_count(text,marks,"function","adder") == 1);
 }
 
@@ -667,7 +666,7 @@ fn scope_precedence() {
 fn bounded_ranges() {
     var content: ts::Span[>..] = [];
     let index = ts::children.len;
-    ts::children.push(ts::Span { start: 74, end: 74, named: true });
+    ts::children.push(ts::Span { start: 74, end: 74, named: true, .. });
     let cap = ts::Capture { start: 65, end: 83, group: 0,
                         child_first: index, child_end: index+1, .. };
     ts::include_content(cap,content);

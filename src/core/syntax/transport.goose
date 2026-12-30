@@ -109,7 +109,7 @@ fn parser_role(revision: i64, injected: bool = false) -> i64 {
     DOCUMENT
 }
 
-struct Span { start: i64, end: i64, named: bool = false }
+struct Span { start: i64, end: i64, named: bool = false, sequence: i64 = -1 }
 var no_ranges: Span[>..] = [];
 var children: Span[>..] = [];
 struct SourceChange {

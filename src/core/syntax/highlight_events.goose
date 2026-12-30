@@ -11,6 +11,7 @@ import core.syntax.transport;
 import platform.linux;
 
 struct InjectionPart {
+    sequence: i64,
     start: i64,
     end: i64,
     layer: i64,
@@ -56,12 +57,12 @@ fn event_before(a: const Mark&, b: const Mark&) -> bool {
 }
 
 fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
-                   first: i64, past: i64, revision: i64) -> bool {
+                   first: i64, past: i64, revision: i64, dump: bool = false) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
     if !layers(language,text,first,past,revision,stack,spans,true) { return false; }
     var next = 1;
-    var unused: i64[>..] = [];
+    var parsed = false;
     var marks: Mark[>..] = [];
     let item = [InjectionPart { .. }];
     let capacity = unix::document_limit()/bytes_of(item).len;
@@ -74,14 +75,17 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
             for s in spans[child.first..child.past] {
                 if s.end < first { continue; }
                 if q.parts.len >= capacity { return false; }
-                q.parts.push(InjectionPart { start: s.start, end: s.end, layer: next });
+                q.parts.push(InjectionPart { start: s.start, end: s.end, layer: next, sequence: s.sequence });
             }
             next += 1;
         }
-        sort(q.parts[start..]) { a,b => a.start < b.start };
+        sort(q.parts[start..]) { a,b =>
+            a.sequence < b.sequence || (a.sequence == b.sequence && a.start < b.start)
+        };
         let begin = q.marks.len;
         marks.clear();
-        if raw_marks(layer,spans,text,first,past,revision,marks,false,unused) {
+        if raw_marks(layer,spans,text,first,past,revision,marks,dump) {
+            parsed = true;
             if marks.len > mark_limit()-begin { return false; }
             sort(marks) { a,b => event_before(a,b) };
             q.marks.append(marks);
@@ -92,7 +96,7 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
         });
     }
     q.next.resize(q.marks.len,-1);
-    q.layers.len > 0
+    q.layers.len > 0 && (parsed || last_error.len == 0)
 }
 
 // Resume the same query iterator when a combined injection reappears.
@@ -191,30 +195,43 @@ fn start_highlight(q: HighlightQuery&, index: i64, previous: i64) {
     if q.scopes[index] >= 0 { q.active.push(index); }
 }
 
-// The caller binds one scope index to each mark, using -1 for a capture
-// with no style in this theme. q.active contains indices into both arrays.
-fn highlights_at(q: HighlightQuery&, pos: i64) {
-    var event = next_highlight(q);
-    while true {
-        var at = event.at;
-        if q.active.len > 0 { at = min(at,q.marks[q.active[q.active.len-1]].end); }
-        if at > pos { return; }
-        end_highlights(q,at);
-        let previous = q.active.len;
-        var local = -1;
-        var first = true;
-        while event.at == at {
-            let id = event.index;
-            if event.kind == HighlightKind.Enter { enter_highlights(q,id); }
-            else if event.kind == HighlightKind.Exit { exit_highlights(q,event); }
-            else if q.marks[id].pattern == LOCAL_REFERENCE { local = id; }
-            else if !first { start_highlight(q,id,previous); }
+// An event may end a highlight, start one or both. Process every capture
+// at the same offset before reporting the next visible range.
+fn highlight_offset(q: const HighlightQuery&, event: HighlightEvent) -> i64 {
+    if q.active.len == 0 { return event.at; }
+    min(event.at,q.marks[q.active[q.active.len-1]].end)
+}
+
+fn advance_highlights(q: HighlightQuery&, peeked: HighlightEvent) -> HighlightEvent {
+    var event = peeked;
+    let at = highlight_offset(q,event);
+    end_highlights(q,at);
+    let previous = q.active.len;
+    var local = -1;
+    var first = true;
+    while event.at == at && event.kind != HighlightKind.Done {
+        let id = event.index;
+        if event.kind == HighlightKind.Enter { enter_highlights(q,id); }
+        else if event.kind == HighlightKind.Exit { exit_highlights(q,event); }
+        else if q.marks[id].pattern == LOCAL_REFERENCE { local = id; }
+        else if q.marks[id].pattern != LOCAL_BOUNDARY {
+            if !first { start_highlight(q,id,previous); }
             else if q.scopes[id] >= 0 {
                 q.active.push(id);
                 first = false;
             }
-            event = next_highlight(q);
         }
-        if local >= 0 && q.scopes[local] >= 0 { start_highlight(q,local,previous); }
+        event = next_highlight(q);
+    }
+    if local >= 0 && q.scopes[local] >= 0 { start_highlight(q,local,previous); }
+    event
+}
+
+// The caller binds one scope index to each mark, using -1 for a capture
+// with no style in this theme. q.active contains indices into both arrays.
+fn highlights_at(q: HighlightQuery&, pos: i64) {
+    var event = next_highlight(q);
+    while highlight_offset(q,event) <= pos {
+        event = advance_highlights(q,event);
     }
 }

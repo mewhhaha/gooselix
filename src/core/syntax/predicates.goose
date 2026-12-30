@@ -239,7 +239,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
                 let length = number(r);
                 if length > 1000000 || length > child_limit-children.len { return false; }
                 for _ in length {
-                    let child = Span { start: number(r) + base, end: number(r) + base, named: number(r) != 0 };
+                    let child = Span { start: number(r) + base, end: number(r) + base, named: number(r) != 0, .. };
                     if r.failed || child.start > child.end || child.end > base + text.len { return false; }
                     children.push(child);
                 }

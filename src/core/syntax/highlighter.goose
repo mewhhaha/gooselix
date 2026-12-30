@@ -9,6 +9,7 @@ import core.syntax.layers;
 import core.syntax.query_result;
 
 const LOCAL_REFERENCE = 1000000;
+const LOCAL_BOUNDARY = 1000001;
 
 struct Mark {
     start: i64, end: i64,
@@ -341,7 +342,7 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
 
 fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
                past: i64, revision: i64, marks: Mark[>..]&, locals: Span[>..]&,
-               dump: bool, edges: i64[>..]&) {
+               dump: bool) {
     if prefix_generation != generation {
         prefixes.clear();
         prefix_source.clear();
@@ -370,16 +371,18 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     if !large {
         let until = if layer.end-layer.start <= 65536 { layer.end } else { past };
         if layer_query(layer,spans,text,"locals",layer.start,until,revision,caps) {
-            // The highlighter sees references and discard captures even
-            // when they supply no style. Each still starts a dump span.
+            let _ = references(text,caps,first,past,marks,locals);
+            // An unresolved local reference or a discard still starts
+            // a new dump span. Keep its position in the owning layer.
             if dump {
+                let limit = mark_limit();
                 for &c in caps {
-                    if c.start < c.end && c.name != "local.scope" && !starts_with(c.name,"local.definition.") {
-                        edges.push(c.start);
+                    if marks.len >= limit { return; }
+                    if c.name != "local.scope" && !starts_with(c.name,"local.definition.") {
+                        mark(marks,c.start,c.end,"_local",LOCAL_BOUNDARY);
                     }
                 }
             }
-            let _ = references(text,caps,first,past,marks,locals);
         }
         return;
     }
@@ -482,25 +485,25 @@ fn mark_before(a: const Mark&, b: const Mark&) -> bool {
 }
 
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
-               revision: i64, out: Mark[>..]&, dump: bool, edges: i64[>..]&, child_spans: const Span[:]) -> bool {
+               revision: i64, out: Mark[>..]&, child_spans: const Span[:]) -> bool {
     var marks: Mark[>..] = [];
-    if !raw_marks(layer,spans,text,first,past,revision,marks,dump,edges) { return false; }
+    if !raw_marks(layer,spans,text,first,past,revision,marks,false) { return false; }
     resolve_marks(marks,layer_ranges(layer,spans),out,child_spans)
 }
 
 fn raw_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
-             revision: i64, marks: Mark[>..]&, dump: bool, edges: i64[>..]&) -> bool {
+             revision: i64, marks: Mark[>..]&, dump: bool) -> bool {
     var highlights: Capture[>..] = [];
     if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
-    local_marks(layer,spans,text,first,past,revision,marks,locals,dump,edges);
+    local_marks(layer,spans,text,first,past,revision,marks,locals,dump);
     let limit = mark_limit();
+    if marks.len >= limit { return false; }
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
-        if dump && starts_with(c.name,"_") { edges.push(c.start); }
         if marks.len >= limit { return false; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
@@ -590,16 +593,11 @@ fn highlights(language: i64, text: const u8[:], first: i64, past: i64,
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
     if !layers(language,text,first,past,revision,stack,spans) { return false; }
-    var unused: i64[>..] = [];
-    return highlight_stack(stack,spans,text,first,past,revision,colors,out,false,unused);
+    return highlight_stack(stack,spans,text,first,past,revision,colors,out);
 }
 
-// A full-file capture dump uses the metadata stack, which includes
-// injection boundaries even for a missing child parser. A viewport
-// only needs its visible layers and never collects event positions.
 fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:], first: i64,
-                   past: i64, revision: i64, colors: i64, out: Mark[>..]&,
-                   dump: bool, edges: i64[>..]&) -> bool {
+                   past: i64, revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var parsed = false;
     let begin = out.len;
     let budget = unix::document_limit();
@@ -619,16 +617,7 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
             next += 1;
         }
         sort(children) { a,b => a.start < b.start };
-        if dump {
-            if (layer.past-layer.first)*2 > budget/8-edges.len { return false; }
-            for span in spans[layer.first..layer.past] {
-                edges.push(span.start);
-                edges.push(span.end);
-            }
-        }
-        // A dump may add one event per local or highlight capture.
-        if dump && 2*capture_limit() > budget/8-edges.len { return false; }
-        if layer_marks(layer,spans,text,first,past,revision,out,dump,edges,children) { parsed = true; }
+        if layer_marks(layer,spans,text,first,past,revision,out,children) { parsed = true; }
         if colors <= 0 { continue; }
         captures.clear();
         if layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {

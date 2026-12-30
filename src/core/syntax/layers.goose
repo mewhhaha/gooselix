@@ -26,7 +26,7 @@ struct Layer {
 struct Candidate {
     language: i64 = -1,
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
-    same_match: bool = false,
+    same_match: bool = false, sequence: i64 = -1,
 }
 fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
     if layer.past == layer.first { return spans[..0]; }
@@ -92,28 +92,33 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     if out.len > begin+1 { for j in begin..out.len { out[j].same_match = true; } }
 }
 
-fn include_content(c: const Capture&, spans: Span[>..]&) {
+fn include_content(c: const Capture&, spans: Span[>..]&, sequence: i64 = -1) {
     var start = c.start;
     if !c.include_children {
         for child in children[c.child_first..c.child_end] {
             // Zero-width nodes such as Markdown block_continuation
             // exclude no bytes. Splitting at one breaks child selection.
             if child.start >= child.end || (!child.named && c.include_unnamed) { continue; }
-            if child.start > start { spans.push(Span { start: start, end: child.start, .. }); }
+            if child.start > start { spans.push(Span { start: start, end: child.start, sequence: sequence, .. }); }
             start = max(start,child.end);
         }
     }
-    if c.end > start { spans.push(Span { start: start, end: c.end, .. }); }
+    if c.end > start { spans.push(Span { start: start, end: c.end, sequence: sequence, .. }); }
 }
 
 // A nested injection must not reintroduce a portion of text deliberately
 // omitted by its host, such as a template interpolation between two spans.
 fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
-    if host.first == host.past ||
+    if first == spans.len || host.first == host.past ||
        (host.first+1 == host.past && spans[host.first].start == host.start &&
         spans[host.first].end == host.end) { return; }
     var clipped: Span[>..] = [];
     var j = host.first;
+    var high = host.past;
+    while high-j > 8 {
+        let mid = j+(high-j)/2;
+        if spans[mid].end <= spans[first].start { j = mid+1; } else { high = mid; }
+    }
     for s in spans[first..] {
         while j < host.past && spans[j].end <= s.start { j += 1; }
         var k = j;
@@ -124,7 +129,7 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64) {
             if from < to {
                 if clipped.len > capture && clipped[clipped.len-1].end == from {
                     clipped[clipped.len-1].end = to;
-                } else { clipped.push(Span { start: from, end: to, .. }); }
+                } else { clipped.push(Span { start: from, end: to, sequence: s.sequence, .. }); }
             }
             k += 1;
         }
@@ -145,44 +150,70 @@ fn source_order(a: Candidate, b: Candidate) -> bool {
     a.index > b.index
 }
 
-// tree-house's InjectionQuery::execute. For nested content which includes
-// children, later patterns take precedence, even if the more specific
-// match starts inside the outer one (e.g. the object inside Rust json!).
-// A host omitting children leaves room for independent nested injections.
-fn prioritize(queue: Candidate[>..]&, results: const Capture[:]) {
+// tree-house/src/injections_query.rs. A match excluding its children
+// only competes with identical matches. Including children also puts
+// nested content in competition, with later query patterns tried first.
+fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
+              spans: Span[>..]&) {
     sort(queue) { a,b => source_order(a,b) };
-    var occupied: Span[>..] = [];
+    let scratch = spans.len;
     var first = 0;
     while first < queue.len {
-        var past = first + 1;
-        while past < queue.len && queue[past].end <= queue[first].end { past += 1; }
-        if past == first+1 { first = past; continue; }
-        let outer .= results[queue[first].index];
-        if outer.include_children || outer.include_unnamed {
-            sort(queue[first..past]) { a,b =>
-                a.pattern > b.pattern || (a.pattern == b.pattern && source_order(a,b))
-            };
+        let outer = queue[first];
+        var past = first;
+        var nested = false;
+        while past < queue.len && queue[past].start == outer.start && queue[past].end == outer.end {
+            let item .= results[queue[past].index];
+            if item.include_children || item.include_unnamed { nested = true; }
+            past += 1;
         }
-        occupied.clear();
+        if nested {
+            while past < queue.len && queue[past].end <= outer.end { past += 1; }
+        }
+        if !nested || past == first+1 {
+            queue[first].sequence = first;
+            for i in first+1..past { queue[i].used = true; }
+            first = past;
+            continue;
+        }
+        sort(queue[first..past]) { a,b =>
+            a.pattern > b.pattern || (a.pattern == b.pattern && source_order(a,b))
+        };
+        // Compare with the last *included range*, not the full bounding
+        // box. A combined host can split a macro across several lines,
+        // with another injection in between. Preserve the order in which
+        // the cursor will encounter the accepted ranges.
         for i in first..past {
             let item .= queue[i];
-            var left = 0;
-            var right = occupied.len;
-            while left < right {
-                let mid = (left+right)/2;
-                if occupied[mid].end <= item.start { left = mid+1; } else { right = mid; }
+            let n = spans.len;
+            var at = n;
+            if n > scratch && spans[n-1].end > item.start && spans[n-1].start < item.end {
+                if spans[n-1].start <= item.start { item.used = true; continue; }
+                at = scratch;
+                var end = n;
+                while at < end {
+                    let mid = at+(end-at)/2;
+                    if spans[mid].end <= item.start { at = mid+1; } else { end = mid; }
+                }
+                if at < n && spans[at].start < item.end { item.used = true; continue; }
             }
-            if left < occupied.len && occupied[left].start < item.end {
-                item.used = true;
-                continue;
-            }
-            let n = occupied.len;
-            include_content(results[item.index],occupied);
-            if n == occupied.len { item.used = true; }
-            else if n != left {
-                sort(occupied) { a,b => a.start < b.start };
+            include_content(results[item.index],spans,i);
+            restrict_spans(host,spans,n);
+            if n == spans.len { item.used = true; continue; }
+            if at < n {
+                reverse(spans[at..n]);
+                reverse(spans[n..]);
+                reverse(spans[at..]);
             }
         }
+        var sequence = first;
+        for span in spans[scratch..] {
+            let entry .= queue[span.sequence];
+            if entry.sequence < 0 { entry.sequence = sequence; sequence += 1; }
+        }
+        spans.pop_n(spans.len-scratch);
+        // Keep layer creation in source order for byte lookups and
+        // original row/column coordinates.
         sort(queue[first..past]) { a,b => source_order(a,b) };
         first = past;
     }
@@ -199,9 +230,9 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         candidates(text,results[first..past],first,queue,unavailable);
         first = past;
     }
-    prioritize(queue,results);
-    let limit = if capacity > 0 { capacity } else if unavailable { 2048 } else { 128 };
     let host = layers[parent];
+    prioritize(queue,results,host,spans);
+    let limit = if capacity > 0 { capacity } else if unavailable { 2048 } else { 128 };
     var origin = host.origin;
     var previous = host.start;
     for c,i in queue {
@@ -209,13 +240,13 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         let item .= results[c.index];
         var layer = Layer { language: c.language, start: c.start, end: c.end, parent: parent,
                             depth: host.depth + 1, first: spans.len, .. };
-        include_content(item,spans);
+        include_content(item,spans,c.sequence);
         if item.combined || c.same_match {
             for j in i+1..queue.len {
                 let other .= queue[j];
                 if other.used || other.language != c.language || other.pattern != c.pattern { continue; }
                 if !item.combined && results[other.index].group != item.group { continue; }
-                include_content(results[other.index],spans);
+                include_content(results[other.index],spans,other.sequence);
                 other.used = true;
                 layer.end = other.end;
             }
