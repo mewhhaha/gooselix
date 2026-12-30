@@ -61,7 +61,7 @@ make xtask ARGS="highlight-check rust python"
 make xtask ARGS="highlight-check --dump rust tests/query/highlights/rust/calls.rs"
 ```
 
-The optional `make test-grammars-all` target uses a separate `build/ts_all/runtime` directory. It fetches and builds every grammar in the default selection. At the pinned revision this means 301 grammars. The checker compiles 1,119 inherited and direct queries, runs both original corpora and compares the 10,734 nonblank winning spans across all 183 files to the Rust results. The eight skipped language configurations comprise six without a pinned grammar and the two excluded by `languages.toml`, Wren and Gemini. To compare each file directly with a local Rust build of the fork, run
+The optional `make test-grammars-all` target uses a separate `build/ts_all/runtime` directory. It fetches and builds every grammar in the default selection. At the pinned revision this means 301 grammars. The checker compiles 1,119 inherited and direct queries, runs both original corpora and compares the 10,734 nonblank winning spans across all 183 files to the Rust results. An additional 434 examples compare 4,175 spans in Markdown, Nix, Typst, mise and Just. They cover fenced language labels and interpreter markers within the first two lines of an injected region. The eight skipped language configurations comprise six without a pinned grammar and the two excluded by `languages.toml`, Wren and Gemini. To compare each file directly with a local Rust build of the fork, run
 
 ```sh
 python3 -B tests/grammar_corpus.py --reference ../helix/target/debug/xtask

@@ -311,6 +311,7 @@ fn main() {
     bounded_ranges();
     scope_precedence();
     injection_precedence();
+    interpreter_markers();
     var source: u8[>..] = [];
     assert(ts::read_query("javascript","highlights",source));
     assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
@@ -718,6 +719,23 @@ fn partial_nodes() {
         nodes.clear();
         assert(ts::layer_nodes(layers[0],spans,text,nodes,edge,edge));
         assert(nodes.len >= 2 && nodes.len < 50);
+    }
+}
+
+fn interpreter_markers() {
+    // A quoted shebang selects a language on the first or second line.
+    // An unknown interpreter takes precedence over the fixed property.
+    for source,i in ["'#!/bin/bash\n'", "  #!/usr/bin/env python3", " \r\n#!/bin/env -S node",
+                     "line\nline\n#!/bin/bash", "  #!/bin/unknown", "  #!", "plain"] {
+        let expected = ["bash","python","javascript","ruby","","ruby","ruby"];
+        let group = [
+            ts::Capture { start: 0, end: source.len, name: "injection.shebang", group: 0, .. },
+            ts::Capture { start: 0, end: source.len, name: "injection.content", group: 0, property: "ruby", .. },
+        ];
+        var queue: ts::Candidate[>..] = [];
+        ts::candidates(source,group,0,queue,true);
+        if expected[i].len == 0 { assert(queue.len == 0); }
+        else { assert(queue.len == 1 && queue[0].language == expected[i]); }
     }
 }
 

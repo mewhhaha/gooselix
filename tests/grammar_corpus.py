@@ -3,6 +3,7 @@
 import argparse
 import difflib
 import hashlib
+import itertools
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,31 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 # mewhhaha/helix a4148d28, using all grammars selected by languages.toml.
 EXPECTED = "5402b993fe8779113d7c373c36b8fcdb1310379c6394c257efaf63e046e699c2"
+
+
+def injection_cases():
+    """Exercise captures in quoted and indented nodes and the two-line limit."""
+    interpreters = [
+        "/usr/bin/env python3", "/usr/bin/env  -S python3.10", "/bin/bash",
+        "/usr/bin/env -S node", "unknown", "/usr/local/bin/ruby", "env python",
+        "/bin/env\u2007python９", "/usr/bin/env /bin/node",
+    ]
+    prefixes = ["", " ", "\n", "    \n  ", "\r\n", "msg ", "x\n", "\n\n", "no script\nno script\n"]
+    for prefix, name in itertools.product(prefixes, interpreters):
+        script = prefix + "#!" + name + "\ndef f(x):\n    return 'hello'\n"
+        yield "markdown", "~~~\n" + script + "~~~\n"
+        yield "markdown", "~~~python\n" + script + "~~~\n"
+        yield "nix", "''" + script + "''\n"
+        yield "typst", "```\n" + script + "```\n"
+        yield "miseconfig", "[tasks.run]\nrun = '''" + script + "'''\n"
+        if not prefix:
+            yield "just", "hello:\n    " + script.replace("\n", "\n    ") + "\n"
+    for label in [
+        "source.rust", "text.html.basic", "source.js", "source.json", "source.ts",
+        "source.bash", "rust ", " python", "python test", "python.3", "js", "ts",
+        "java", "C++", "sh", ".rs", "!json", "source.lua", "source.go", "markdown",
+    ]:
+        yield "markdown", "~~~" + label + "\nfn main(x) { return 1; }\n~~~\n"
 
 
 def fixtures():
@@ -100,6 +126,21 @@ def compare(goose, reference, env):
         if f'{expected}\t"{member}"\n'.encode() not in result:
             raise SystemExit(f"Unexpected {language} capture order {result[:300]!r}")
     print("RON and Dart capture precedence matched Helix")
+
+    digest = hashlib.sha256()
+    count = 0
+    files = 0
+    path = Path(env["HOME"]) / "injection"
+    for language, text in injection_cases():
+        path.write_bytes(text.encode())
+        result = checked("highlight-check", "--dump", language, path)
+        digest.update((language + "\0" + text + "\0").encode() + result + b"\0")
+        count += result.count(b"\n")
+        files += 1
+    expected = "925e8b71a83b54361f48aa380d86dddb3a1e19dd7cb1c95848716a73aea4c401"
+    if digest.hexdigest() != expected:
+        raise SystemExit(f"Unexpected injection output {digest.hexdigest()}. Compare with --reference.")
+    print(f"{count} highlight spans in {files} injection examples matched Helix")
 
 
 def main():

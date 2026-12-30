@@ -128,20 +128,23 @@ fn language_for_scope(scope: const u8[:]) -> i64 {
 
 var shebang_regex = hxre::Program {};
 
-fn shebang(text: const u8[:]) -> i64 {
-    if !starts_with(text,"#!") { return -1; }
+// An explicit but unregistered interpreter suppresses a fallback
+// injection.language property. Keep that case distinct from no match.
+fn shebang_marker(text: const u8[:]) -> i64,bool {
+    if !starts_with(text,"#!") { return -1,false; }
     if shebang_regex.ops.len == 0 {
         // helix_core::syntax::Loader::language_for_shebang. The env
         // option list only applies after a directory separator.
         let pattern = "\\A#!\\s*(?:\\S*[/\\\\](?:env\\s+(?:\\-\\S+\\s+)*)?)?([^\\s\\.\\d]+)";
         var err: u8[>..] = [];
-        if !hxre::compile(shebang_regex,pattern,false,false,err) { return -1; }
+        if !hxre::compile(shebang_regex,pattern,false,false,err) { return -1,false; }
     }
     var machine = hxre::Machine {};
     let hit = hxre::find_match(shebang_regex,machine,text,0,text.len,true);
-    if hit.start < 0 { return -1; }
+    if hit.start < 0 { return -1,false; }
     hxre::capture_slots(machine,hit.trail,shebang_regex.groups.len);
-    return lookup(by_shebang,text[machine.slots[2]..machine.slots[3]]);
+    index_languages();
+    return lookup(by_shebang,text[machine.slots[2]..machine.slots[3]]),true;
 }
 
 // Path::extension skips trailing separators and current-directory
@@ -173,5 +176,6 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
     }
     let id = lookup(by_extension,filename_extension(name));
     if id >= 0 { return id; }
-    return shebang(text);
+    let interpreter,_ = shebang_marker(text);
+    return interpreter;
 }

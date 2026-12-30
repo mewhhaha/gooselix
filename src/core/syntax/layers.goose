@@ -136,18 +136,40 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
                         layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0,layer.origin);
 }
 
+// tree-house's injection query searches the first two lines of the
+// captured node. Quoted and indented strings can precede the marker.
+fn injection_shebang(text: const u8[:]) -> i64,bool {
+    let end = hx::next_line(text,hx::next_line(text,0));
+    var at = 0;
+    while at < end {
+        let marker = find(text[at..end],"#!");
+        if marker < 0 { break; }
+        at += marker;
+        let id,found = syntax::shebang_marker(text[at..end]);
+        if found { return id,true; }
+        at += 2;
+    }
+    return -1,false;
+}
+
 fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&,
               unavailable: bool) {
     var id = -1;
+    var explicit = false;
     for &capture in group {
         if capture.name == "injection.filename" {
             id = syntax::detect(text[capture.start..capture.end],"");
+            explicit = true;
         } else if capture.name == "injection.shebang" {
-            id = syntax::detect("",text[capture.start..capture.end]);
+            let language,found = injection_shebang(text[capture.start..capture.end]);
+            id = language;
+            explicit = found;
         } else if capture.name == "injection.language" {
-            id = injection_language(trim(text[capture.start..capture.end]));
+            id = injection_language(text[capture.start..capture.end]);
+            explicit = true;
         }
     }
+    if explicit && id < 0 { return; }
     let begin = out.len;
     for &capture,i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
