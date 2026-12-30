@@ -46,7 +46,7 @@ struct Choice {
 // path and a disk rename has both. Notify servers between input events.
 struct FileEvent {
     first: i64, middle: i64, end: i64,
-    deleted: bool, overwritten: bool,
+    deleted: bool, overwritten: bool, directory: bool,
 }
 
 struct Directory { name: u8[..4096] = "" }
@@ -353,13 +353,13 @@ fn checkpoint(e: Editor&) {
 }
 
 fn queue_file_event(e: Editor&, old: const u8[:], new: const u8[:],
-                    deleted: bool = false, overwritten: bool = false) {
+                    deleted: bool = false, overwritten: bool = false, directory: bool = false) {
     if !e.service_active || (old.len == 0 && new.len == 0) { return; }
     let at = e.event_paths.len;
     e.event_paths.append(old);
     e.event_paths.append(new);
     e.file_events.push(FileEvent { first:at,middle:at+old.len,end:e.event_paths.len,
-                                   deleted:deleted,overwritten:overwritten });
+                                   deleted:deleted,overwritten:overwritten,directory:directory });
 }
 
 fn unregister_file(e: Editor&, id: i64, destination: const u8[:] = "") {

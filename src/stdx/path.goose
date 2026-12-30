@@ -119,6 +119,14 @@ fn canonicalize(name: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
+// Both inputs are normalized paths. A prefix ending inside a path
+// component (such as /old in /old-sibling) never names a descendant.
+fn in_tree(name: const u8[:], root: const u8[:], directory: bool = true) -> bool {
+    if name == root { return true; }
+    return directory && root.len > 0 && name.len > root.len && starts_with(name,root) &&
+           (root == "/" || name[root.len] == '/');
+}
+
 fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
     if cwd == "/" && starts_with(name,"/") && name.len > 1 { return name[1..]; }
     if cwd.len > 0 && name.len > cwd.len && starts_with(name,cwd) && name[cwd.len] == '/' {

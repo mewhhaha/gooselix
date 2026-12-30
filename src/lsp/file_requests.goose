@@ -83,7 +83,7 @@ fn will_resources() {
     }
     for r in result.renames {
         before_operation("willRename", req::WillRenameFiles, result.paths[r.new_a..r.new_b],
-                         result.paths[r.old_a..r.old_b], false, deadline);
+                         result.paths[r.old_a..r.old_b], r.directory, deadline);
     }
     for r in result.deletes {
         before_operation("willDelete", req::WillDeleteFiles, result.paths[r.path_a..r.path_b], "", false, deadline);

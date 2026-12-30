@@ -3,13 +3,17 @@
 namespace svc;
 
 import std;
+import stdx.path;
 import core.selection;
 import event.lib;
 import lsp.lib;
 
 struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
 struct ResourceFile { path_a: i64, path_b: i64, overwrite: bool }
-struct RenameFile { old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool }
+struct RenameFile {
+    old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool,
+    directory: bool, source: path::Metadata, target: path::Metadata,
+}
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {

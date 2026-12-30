@@ -1152,6 +1152,109 @@ required-root-patterns = ["no-such-root"]
     def test_save_without_code_actions(self):
         self.save_case(b"--no-code-actions", "VALUE\n", False, True)
 
+    def resource_action(self, changes, *names, before=None, accepted=True):
+        self.env["TREE_EDIT"] = "1"
+        self.file("resources.json", json.dumps(dict(changes=changes, before=before)).encode())
+        self.start(*names)
+        self.expect(b"Peer ready")
+        self.send(b" a")
+        self.expect(b"Organize folder")
+        self.send(b"\r")
+        try:
+            self.expect(b"ACCEPTED" if accepted else b"DENIED")
+        except AssertionError as error:
+            self.fail(f"{error}\n{(self.root / 'peer.log').read_text()}")
+
+    def test_move_directory(self):
+        # helix-term/tests/test/commands/workspace_edit.rs, including
+        # pre-rename edits and a subsequent edit addressed to the new URI.
+        old = self.root / "old"
+        new = self.root / "new folder"
+        direct = self.file("old/direct.rs", b"direct\n")
+        nested = self.file("old/nested/file.rs", b"nested\n")
+        sibling = self.file("old-sibling/file.rs", b"sibling\n")
+        child = new / "nested/file.rs"
+        untouched = self.file("old/unopened.rs", b"unchanged\n")
+        span = dict(start=dict(line=0, character=0), end=dict(line=0, character=0))
+        addition = dict(range=span, newText="saved ")
+        changes = [dict(kind="rename", oldUri=old.as_uri() + "/", newUri=new.as_uri() + "/"),
+                   dict(textDocument=dict(uri=child.as_uri(), version=None), edits=[addition])]
+        self.resource_action(changes, direct, nested, sibling,
+                             before=dict(changes={direct.as_uri(): [addition]}))
+        self.assertFalse(old.exists())
+        self.assertEqual((new / direct.name).read_bytes(), b"direct\n")
+        self.assertEqual(child.read_bytes(), b"nested\n")
+        self.send(b":wa --no-code-actions --no-format\r:qa\r")
+        self.finish()
+        self.assertFalse(old.exists())
+        self.assertEqual((new / direct.name).read_bytes(), b"saved direct\n")
+        self.assertEqual(child.read_bytes(), b"saved nested\n")
+        self.assertEqual((new / untouched.name).read_bytes(), b"unchanged\n")
+        self.assertEqual(sibling.read_bytes(), b"sibling\n")
+        pair = json.dumps([dict(oldUri=old.as_uri() + "/", newUri=new.as_uri() + "/")])
+        self.transcript("workspace/willRenameFiles " + pair, "workspace/didRenameFiles " + pair,
+                        "textDocument/didClose " + direct.as_uri(),
+                        "textDocument/didClose " + nested.as_uri(),
+                        "textDocument/didOpen " + (new / direct.name).as_uri(),
+                        "textDocument/didOpen " + child.as_uri())
+        self.assertNotIn("new%20folder-sibling", (self.root / "peer.log").read_text())
+
+    def test_move_directory_overwrite_empty(self):
+        old = self.root / "old"
+        new = self.root / "new"
+        item = self.file("old/inner/item.rs", b"source\n")
+        new.mkdir()
+        move = dict(kind="rename", oldUri=old.as_uri(), newUri=new.as_uri(),
+                    options=dict(overwrite=True, ignoreIfExists=True))
+        self.resource_action([move], self.source, item)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertFalse(old.exists())
+        self.assertEqual((new / "inner/item.rs").read_bytes(), b"source\n")
+        self.transcript("workspace/didRenameFiles")
+
+    def test_move_directory_rejects_old_uri_after_move(self):
+        old = self.root / "old"
+        new = self.root / "new"
+        item = self.file("old/inner/item.rs", b"source\n")
+        move = dict(kind="rename", oldUri=old.as_uri(), newUri=new.as_uri())
+        edit = dict(textDocument=dict(uri=item.as_uri(), version=None), edits=[])
+        self.resource_action([move, edit], self.source, item, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertFalse(new.exists())
+        self.assertEqual(item.read_bytes(), b"source\n")
+        self.assertNotIn("workspace/didRenameFiles", (self.root / "peer.log").read_text())
+
+    def test_move_directory_symlink(self):
+        item = self.file("actual/item.rs", b"source\n")
+        link = self.root / "old"
+        link.symlink_to(item.parent, target_is_directory=True)
+        new = self.root / "new"
+        move = dict(kind="rename", oldUri=link.as_uri(), newUri=new.as_uri())
+        self.resource_action([move], self.source, link / item.name)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(new.is_symlink())
+        self.assertTrue((new / item.name).samefile(item))
+        self.transcript("workspace/didRenameFiles", "textDocument/didOpen " + (new / item.name).as_uri())
+
+    def test_move_directory_rejects_open_destination(self):
+        old = self.root / "old"
+        new = self.root / "new"
+        item = self.file("old/item.rs", b"source\n")
+        new.mkdir()
+        target = new / "item.rs"
+        move = dict(kind="rename", oldUri=old.as_uri(), newUri=new.as_uri(),
+                    options=dict(overwrite=True))
+        self.resource_action([move], self.source, item, target, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(item.read_bytes(), b"source\n")
+        self.assertFalse(target.exists())
+        self.assertNotIn("workspace/didRenameFiles", (self.root / "peer.log").read_text())
+
     def rename_action(self, via_request=False, open_other=True, reject=False):
         self.env["RENAME_HELPER"] = "1"
         if via_request:

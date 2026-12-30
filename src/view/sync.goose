@@ -40,8 +40,8 @@ fn sync_services(e: Editor&) {
         if event.deleted { svc::did_delete(old); }
         else if old.len == 0 { svc::did_create(new,false,event.overwritten); }
         else {
-            if new.len > 0 { svc::did_move(old,new); }
-            svc::closed(old);
+            if new.len > 0 { svc::did_move(old,new,event.directory); }
+            if !event.directory { svc::closed(old); }
         }
     }
     e.file_events.clear();

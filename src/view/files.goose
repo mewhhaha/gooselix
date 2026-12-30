@@ -199,7 +199,8 @@ fn normalize_write(e: Editor&) {
 
 // Resource edits and :move share path bookkeeping. A document can have
 // unsaved edits or have been opened before its file existed on disk.
-fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool) -> bool {
+fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool,
+               directory: bool = false) -> bool {
     if source == target { return true; }
     let id = document_id(e,source);
     if target.len >= 4096 || document_id(e,target) >= 0 {
@@ -214,9 +215,20 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
         fail(e,"Cannot move a missing file onto another file");
         return false;
     }
-    queue_file_event(e,source,target);
+    queue_file_event(e,source,target,false,false,directory);
     hxlog::record(hxlog::INFO,"helix_view::editor","Moved file to ",target);
-    if id >= 0 { assign_path(e,id,target); }
+    if directory {
+        // Preserve the document IDs, text, history and selections. Servers
+        // receive one directory operation, then close and reopen each URI.
+        for i in e.docs.len {
+            if !e.docs[i].active || !path::in_tree(e.docs[i].path,source) { continue; }
+            var name: u8[>..] = [];
+            name.append(target);
+            name.append(e.docs[i].path[source.len..]);
+            unregister_file(e,i);
+            assign_path(e,i,name);
+        }
+    } else if id >= 0 { assign_path(e,id,target); }
     return true;
 }
 
@@ -254,9 +266,24 @@ fn service_edits(e: Editor&) -> bool {
     }
     for r in svc::result.renames {
         let target = svc::result.paths[r.new_a..r.new_b];
-        if document_id(e,target) >= 0 || (!r.overwrite && path::metadata(target,false).exists) {
-            fail(e,"Workspace edit cancelled: destination already exists");
+        let source = svc::result.paths[r.old_a..r.old_b];
+        let from = path::metadata(source,false);
+        let to = path::metadata(target,false);
+        if r.source.exists != from.exists || (from.exists && !path::same_file(from,r.source)) ||
+           to.exists != r.target.exists || (to.exists && (!r.overwrite || !path::same_file(to,r.target))) {
+            fail(e,"Workspace edit cancelled: a rename path changed");
             return false;
+        }
+        for &doc in e.docs {
+            if !doc.active { continue; }
+            if path::in_tree(doc.path,target,r.directory) {
+                fail(e,"Workspace edit cancelled: destination already open");
+                return false;
+            }
+            if path::in_tree(doc.path,source,r.directory) && target.len+doc.path.len-source.len >= 4096 {
+                fail(e,"Workspace edit cancelled: destination path too long");
+                return false;
+            }
         }
     }
     var t = hx::Transaction {};
@@ -333,7 +360,7 @@ fn service_edits(e: Editor&) -> bool {
     }
     if e.doc != original { switch(e,original,0,false); e.mode = mode; e.hidden_changed = true; }
     for r in svc::result.renames {
-        if !rename_path(e,svc::result.paths[r.old_a..r.old_b],svc::result.paths[r.new_a..r.new_b],r.overwrite) {
+        if !rename_path(e,svc::result.paths[r.old_a..r.old_b],svc::result.paths[r.new_a..r.new_b],r.overwrite,r.directory) {
             return false;
         }
     }

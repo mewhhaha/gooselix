@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A local language server fixture for editor.py."""
+import json
 import os
 import sys
 import time
@@ -20,6 +21,7 @@ def run(log):
     created = (Path.cwd() / "modules" / "new file.rs").as_uri()
     choices = [dict(title="Dismiss"), dict(title="Proceed", data=dict(target=42))]
     dialog = os.environ.get("REQUEST_DIALOG")
+    tree = json.loads(Path('resources.json').read_text()) if 'TREE_EDIT' in os.environ else None
     versions = {}
     texts = {}
     while message := read():
@@ -28,12 +30,18 @@ def run(log):
         doc = (p or {}).get("textDocument", {})
         file = doc.get("uri", "")
         print(method or ("reply:" + str(message["id"])), Path(file).name, file=log, flush=True)
+        if tree and file:
+            print("path", method, file, file=log, flush=True)
         result = None
         if method == "initialize":
             snippets = p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
             assert snippets == ("EXPECT_OPTIONS" not in os.environ)
             options = dict(filters=[dict(pattern=dict(glob="**/*.rs", matches="file"))])
             workspace = dict(fileOperations=dict(didCreate=options, didRename=options, didDelete=options))
+            if tree:
+                folder = dict(filters=[dict(pattern=dict(glob="**", matches="folder"))])
+                workspace["fileOperations"] = dict(willRename=folder, didRename=folder,
+                                                   willDelete=folder, didDelete=folder)
             if "WILL_OPERATIONS" in os.environ:
                 operations = p["capabilities"]["workspace"]["fileOperations"]
                 assert all(operations["will" + name] for name in ("Create", "Rename", "Delete"))
@@ -48,6 +56,12 @@ def run(log):
                                                                     dict(triggerCharacters=["(", ","])),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider=dict(resolveProvider="RESOLVE_ITEM" in os.environ)))
+        elif tree and method in ("workspace/willRenameFiles", "workspace/didRenameFiles",
+                                 "workspace/willDeleteFiles", "workspace/didDeleteFiles"):
+            print(method, json.dumps(p["files"]), file=log, flush=True)
+            if method.startswith("workspace/did"):
+                continue
+            result = tree.get("before")
         elif method == "workspace/willRenameFiles":
             assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
             assert (Path.cwd() / "main.rs").exists() and not (Path.cwd() / "moved.rs").exists()
@@ -100,6 +114,9 @@ def run(log):
             else:
                 print("MANUAL" + str(start), file=log, flush=True)
                 result = [dict(title="Manual action", command="manual")]
+        elif tree and method == "textDocument/codeAction":
+            changes = tree["changes"]
+            result = [dict(title="Organize folder", command="fixture.request")]
         elif method == "textDocument/codeAction":
             def edit(file, name):
                 return dict(textDocument=dict(uri=file, version=versions.get(file)),
@@ -164,6 +181,11 @@ def run(log):
         elif not method and message["id"] == "select":
             assert message["result"] == (choices[1] if dialog == "accept" else None), message
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="DIALOGREPLIED")))
+            continue
+        elif tree and not method and message["id"] == "rename/helper":
+            print(message["result"], file=log, flush=True)
+            status = "ACCEPTED" if message["result"]["applied"] else "DENIED"
+            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message=status)))
             continue
         elif not method and message["id"] == "rename/helper":
             assert message["result"]["applied"] == (
