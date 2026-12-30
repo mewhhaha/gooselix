@@ -1211,7 +1211,7 @@ fn test_staged_completion() {
     format(body, "{\"id\":", id, ",\"result\":[");
     for i in 2048 {
         if i > 0 { body.push(','); }
-        format(body, "{\"label\":\"", if i % 2 == 0 { "abx" } else { "aby" }, i,
+        format(body, "{\"label\":\"", if i % 2 == 0 { "abx" } else { "aby" }, "文件🪿", i,
                "\",\"data\":[1,2,3,4],\"detail\":\"this payload spans several copy turns\"}");
     }
     body.append("]}");
@@ -1240,6 +1240,11 @@ fn test_staged_completion() {
     rpc::pending(c.wire)[0].cursor = 3;
     finish_large(c);
     assert(svc::staged_queue.ticket == 0 && svc::menu.items.len == 1024);
+    assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"),0]);
+    let queue = svc::completion_queues[0];
+    for option in svc_pool::view(svc::completion_items, queue.items) {
+        assert(option.cells == tui::text_width(svc::cached_field(queue, option.label)));
+    }
     for entry in svc::menu.items { assert(find(svc::completion_payload(entry), "abx") > 0); }
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
@@ -3803,7 +3808,46 @@ fn test_completion_rank() {
     svc::dismiss();
 }
 
+fn test_completion_widths() {
+    var last = svc::LabelWidth {};
+    var data: u8[>..] = [];
+    for label in ["x", "界新1", "界新1000", "é", "é", "éa1", "éa42", "👨‍👨‍👧‍👧_hi", "👨‍👨‍👧‍👧_x",
+                  "\xd8\x80a", "\xd8\x80ab", "界\t界\n\ra", "界  abc", "👩‍🔬", "שלום", "🇯🇵abc", "🇯🇵ab8"] {
+        let start = data.len;
+        data.append(label);
+        let width, plain = svc::option_width(data, svc::CompletionSpan { start, data.len }, last);
+        svc::result.menu.clear();
+        svc::append_label(label);
+        assert(width == tui::text_width(svc::result.menu));
+        assert(plain == (label == svc::result.menu));
+    }
+
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    svc::set_completion(true, false);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::cache_completions([svc::Response { 1,root }], 2, false);
+    svc::have_word_options = true;
+    svc::partial_words = false;
+    svc::word_options.clear();
+    svc::word_options.append("pr候選列表\x00");
+    svc::render_completions(2, false);
+    assert(svc::menu.items.len == 2 && tui::completion_columns() == [10,7]);
+    svc::word_options.clear();
+    svc::render_completions(2, false);
+    assert(svc::menu.items.len == 1 && tui::completion_columns() == [3,7]);
+    svc::have_word_options = false;
+    svc::set_completion(false, false);
+    svc::clear_result();
+    svc::dismiss();
+}
+
 fn test_large_completion_menu() {
+    test_completion_widths();
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);

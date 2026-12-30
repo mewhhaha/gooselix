@@ -9,7 +9,8 @@ struct CompletionSpan { a: i64, b: i64 }
 struct CachedCompletion {
     label: CompletionSpan, filter: CompletionSpan, sort_key: CompletionSpan,
     kind: i64, preselect: bool, style: i64, encoded: CompletionSpan,
-    resolved: bool = false, display: CompletionSpan = CompletionSpan { 0, 0 }, score: i64 = -2,
+    resolved: bool = false, display: CompletionSpan = CompletionSpan { 0, 0 },
+    score: i64 = -2, cells: i64 = -1,
 }
 
 var completion_data = slice_pool<u8> {};

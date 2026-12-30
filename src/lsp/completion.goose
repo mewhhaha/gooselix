@@ -280,6 +280,7 @@ fn completion_styles() -> const i64[:] { menu.styles[..] }
 
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
+    local_columns = [0;2];
     let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     filter_text.clear();
     filter_text.append(prefix);
@@ -331,7 +332,9 @@ fn render_completions(cursor: i64, incremental: bool) {
             let label = local.labels[entry.a..entry.b];
             add_item(label, entry, label);
             menu.styles.push(-1);
-            format(result.menu, "\t", if entry.row == 1 { "word" } else { path_kind(entry.col) });
+            let kind = if entry.row == 1 { "word" } else { path_kind(entry.col) };
+            measure_local(result.menu[result.menu.len - label.len..], kind);
+            format(result.menu, "\t", kind);
         } else {
             let queue .= completion_queues[-ranked.priority];
             let item = svc_pool::view(completion_items, queue.items)[ranked.order];

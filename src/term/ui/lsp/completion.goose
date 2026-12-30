@@ -3,25 +3,23 @@
 // documentation pane stationary when the list narrows.
 namespace tui;
 import lsp.filter;
-import tui.text;
 
 var measured_options: i64 = -1;
 var option_widths: i64[2] = [0;2];
 
 fn completion_columns() -> i64[2] {
-    if svc::completion_queues.len == 0 || !svc::filter_active() { return [0;2]; }
+    if !svc::filter_active() { return [0;2]; }
+    if svc::completion_queues.len == 0 { return svc::local_columns; }
     if measured_options != svc::completion_options_revision {
         measured_options = svc::completion_options_revision;
         var columns: i64[2] = [0;2];
-        svc::each_completion_option() { label,kind,style =>
-            // Only a label longer in bytes than the widest displayed
-            // label can extend the first column. Kinds are ASCII.
-            if label.len > columns[0] && columns[0] < 120 {
-                columns[0] = max(columns[0],text_width(label));
-            }
+        svc::each_completion_option() { cells,kind,style =>
+            columns[0] = max(columns[0],cells);
             columns[1] = max(columns[1],if style >= 0 { 7 } else { kind.len });
         };
         option_widths = columns;
     }
-    option_widths
+    // Local file and word matches can change while the provider lists
+    // are unchanged. Only the matching local options affect the width.
+    [max(option_widths[0],svc::local_columns[0]),max(option_widths[1],svc::local_columns[1])]
 }

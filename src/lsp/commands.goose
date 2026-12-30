@@ -111,8 +111,6 @@ fn continue_completion() {
             r.cursor = cursor;
         }
     }
-    // A partially scored response belongs to the preceding prefix.
-    completion_batch = CompletionBatch {};
     completion_request.version = buffer.version;
     completion_request.cursor = cursor;
     if completion_window.meta.generation > 0 {

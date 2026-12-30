@@ -12,14 +12,18 @@ fn menu_style(f: const Frame&) -> Style {
 
 // All rows contribute to column widths, even outside the viewport.
 // Reuse that measurement while moving through an unchanged candidate set.
-fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1) {
+fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1, measured: bool = false) {
     if revision >= 0 && revision == f.menu_revision { return; }
     if revision < 0 && items.len > 0 && f.menu_source == items { return; }
     let previous = f.menu_items.len;
     f.menu_revision = revision;
     item_lines(items,f.menu_items);
     if previous != f.menu_items.len { f.menu_scroll = 0; }
-    table_columns(items,f.menu_items,f.menu_columns);
+    // Completion columns already account for hidden provider options
+    // and all current local matches. Keep the revision's row offsets
+    // independently, since resolving a swatch can change just the width.
+    if measured { f.menu_columns.clear(); f.menu_columns.resize(2,0); }
+    else { table_columns(items,f.menu_items,f.menu_columns); }
     f.menu_source.clear();
     if revision < 0 && items.len <= 524288 && f.menu_items.len <= 16384 && f.menu_columns.len <= 256 {
         f.menu_source.append(items);
@@ -28,7 +32,7 @@ fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1) {
 
 fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = false,
         styles: const i64[:] = [], columns: i64[2] = [0;2], revision: i64 = -1) -> Rect {
-    menu_metrics(f,items,revision);
+    menu_metrics(f,items,revision,completion_items && revision >= 0 && columns[0] > 0);
     if f.menu_items.len == 0 { return Rect {}; }
     var widths: i64[>..] = [];
     widths.append(f.menu_columns);

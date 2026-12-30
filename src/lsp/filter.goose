@@ -12,6 +12,7 @@ import stdx.order;
 import lsp.position_cache;
 import core.completion;
 import lsp_types.completion;
+import tui.text;
 
 struct Response { provider: i64, value: json::Node? }
 struct CompletionQueue {
@@ -60,18 +61,57 @@ fn cached_field(queue: const CompletionQueue&, span: CompletionSpan) -> const u8
     svc_pool::view(completion_data, queue.data)[span.a..span.b]
 }
 
-// Enumerate the unfiltered set just once per provider update. The
-// frontend measures labels even if the current filter hides them.
+// Labels that differ only by a printable ASCII suffix can reuse the
+// preceding Unicode measurement. Include the first ASCII byte in the
+// measured prefix, so the boundary is always between two ASCII bytes.
+struct LabelWidth { start: i64 = 0, end: i64 = 0, cells: i64 = 0 }
+
+fn option_width(data: const u8[:], span: CompletionSpan, last: LabelWidth&) -> i64, bool {
+    let label = data[span.a..span.b];
+    var prefix = 0;
+    for ch, i in label {
+        if ch < 32 || ch == 127 {
+            // Match append_label's sanitization, including tabs.
+            var clean: u8[>..] = [];
+            for c in label { clean.push(if c < 32 || c == 127 { ' ' } else { c }); }
+            return tui::text_width(clean, 0, 4, 120), false;
+        }
+        if ch >= 128 { prefix = i + 1; }
+    }
+    if prefix == 0 { return label.len, true; }
+    prefix = min(label.len, prefix + 1);
+    if label[..prefix] != data[last.start..last.end] {
+        last.start = span.a;
+        last.end = span.a + prefix;
+        last.cells = tui::text_width(label[..prefix], 0, 4, 120);
+    }
+    return last.cells + label.len - prefix, true;
+}
+
+// Enumerate the unfiltered set just once per provider update. Long lists
+// have already been measured in slices. Short replies and individual
+// resolved items are measured on demand.
 fn each_completion_option<F>() {
     for &queue in completion_queues {
-        let lines = svc_pool::view(completion_rows, queue.rows);
-        for item in svc_pool::view(completion_items, queue.items) {
-            let label = if lines.len > 0 && item.display.b > item.display.a {
-                lines[item.display.a..item.display.a + item.label.b - item.label.a]
-            } else { cached_field(queue, item.label) };
-            F(label, lsp::completion_kind(item.kind), item.style);
+        let data = svc_pool::view(completion_data, queue.data);
+        var last = LabelWidth {};
+        for &item in svc_pool::view(completion_items, queue.items) {
+            if item.cells < 0 {
+                let cells, _ = option_width(data, item.label, last);
+                item.cells = cells;
+            }
+            F(item.cells, lsp::completion_kind(item.kind), item.style);
         }
     }
+}
+
+var local_columns: i64[2] = [0;2];
+
+fn measure_local(label: const u8[:], kind: const u8[:]) {
+    if label.len > local_columns[0] && local_columns[0] < 120 {
+        local_columns[0] = max(local_columns[0], tui::text_width(label, 0, 4, 120));
+    }
+    local_columns[1] = max(local_columns[1], kind.len);
 }
 
 fn completion_payload(item: Item) -> const u8[:] {
@@ -150,7 +190,7 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
 struct CompletionBatch {
     ticket: i64 = 0, provider: i64 = 0, next: i64 = -1, ordinal: i64 = 0,
     ready: bool = false, overflow: bool = false, scored: i64 = 0,
-    version: i64 = -1, cursor: i64 = -1,
+    version: i64 = -1, cursor: i64 = -1, last: LabelWidth = LabelWidth {},
 }
 var completion_batch = CompletionBatch {};
 var option_order = ordering::Order {};
@@ -221,11 +261,10 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         let at = staged_labels.len;
         // Keeping rows next to each other in sorted order avoids chasing
         // the full JSON payload for every match on every keystroke.
-        if item.display.b == 0 && at + label.len + 1 + kind.len <= limit {
-            // A control character must still be sanitized for display
-            // while the matcher uses the original string.
-            let plain = all(label) { ch => ch >= 32 && ch != 127 };
-            if plain {
+        if item.cells < 0 {
+            let cells, plain = option_width(staged_data, item.label, completion_batch.last);
+            item.cells = cells;
+            if plain && at + label.len + 1 + kind.len <= limit {
                 staged_labels.append(label);
                 if kind.len > 0 { staged_labels.push('\t'); staged_labels.append(kind); }
                 item.display = CompletionSpan { at, staged_labels.len };

@@ -5,10 +5,11 @@ import std;
 import core.graphemes;
 import tui.buffer;
 
-fn text_width(text: const u8[:], column: i64 = 0, tab_width: i64 = 4) -> i64 {
+fn text_width(text: const u8[:], column: i64 = 0, tab_width: i64 = 4,
+              limit: i64 = 0x7fffffffffffffff) -> i64 {
     var p = 0;
     var width = 0;
-    while p < text.len {
+    while p < text.len && width < limit {
         if text[p] == '\n' || text[p] == '\r' { break; }
         let after = hx::next_grapheme(text,p,true);
         width += hx::grapheme_width(text, p, column+width, tab_width,after);
