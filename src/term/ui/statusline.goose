@@ -157,7 +157,7 @@ fn statusline(f: Frame&, a: Rect, path: const u8[:], mode: const u8[:],
         path: path, mode: mode, modified: modified, focused: focused, row: row, column: column,
         count: count, primary: primary, lines: lines, selection: selection, base: base, ..
     };
-    for d in f.diagnostics { context.diagnostics[d.severity-1] += 1; }
+    for d in f.diagnostics { context.diagnostics[if d.level_present { d.severity-1 } else { 3 }] += 1; }
     var lhs = StatusParts {};
     var rhs = StatusParts {};
     var middle = StatusParts {};

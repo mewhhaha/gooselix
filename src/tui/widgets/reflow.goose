@@ -24,9 +24,9 @@ fn breakable(text: const u8[:], p: i64) -> bool {
 }
 
 fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>..]&,
-             max_wrap: i64 = -1) -> i64 {
+             max_wrap: i64 = -1, max_rows: i64 = 0x7fffffffffffffff, raw_tabs: bool = false) -> i64 {
     rows.clear();
-    if width <= 0 { return 0; }
+    if width <= 0 || max_rows <= 0 { return 0; }
     var widest = 0;
     var p = 0;
     var trim_next = trim_leading;
@@ -43,7 +43,7 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
             var space = false;
             while p < end {
                 let next = hx::next_grapheme(text,p,true);
-                let w = hx::grapheme_width(text,p,col,4,next);
+                let w = if raw_tabs && text[p] == '\t' { 0 } else { hx::grapheme_width(text,p,col,4,next) };
                 let is_space = breakable(text, p);
                 if is_space && !space { break_at = p; break_width = col; }
                 if col + w > width {
@@ -65,6 +65,7 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
             if stop > start || start == end {
                 rows.push(TextLine { start: start, end: stop, width: col });
                 widest = max(widest, col);
+                if rows.len == max_rows { return widest; }
             }
             if p == end { break; }
             trim_next = true;

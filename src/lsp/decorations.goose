@@ -3,13 +3,18 @@ namespace svc;
 import lsp.services;
 import tui.buffer;
 
-fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24) {
+fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:]) {
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) == file {
             tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
-                            diagnostic::field(diagnostics, entry.message));
+                            diagnostic::field(diagnostics, entry.message), entry.unnecessary,
+                            entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code));
         }
     }
+}
+
+fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24) {
+    decorate_diagnostics(frame, file);
     let current = dap::current_line(file);
     let source = dap::find_source(file);
     var has_breakpoint = false;

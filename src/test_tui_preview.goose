@@ -374,6 +374,14 @@ fn filter_tables() {
     assert(find(out,"severity source code path") >= 0);
     assert(find(out," > ERROR") >= 0 && find(out,"Missing item") >= 0);
     assert(tui::cell_at(f,5,5).style.fg == tui::themed(f,"warning").fg);
+    let messages = "ERROR\trc\tE112\tMissing item\rTry a longer name\nWARN\tra\tW012\tUnused item";
+    pick::filter_columns("Diagnostics",messages,"longer",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
+    out.clear();
+    tui::begin_frame(f,96,16,"default");
+    tui::picker(f,"Diagnostics","longer",filtered,0);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Missing item") >= 0 && find(out,"Try a longer name") < 0);
     out.clear();
     tui::begin_frame(f,96,16,"default");
     tui::picker(f,"Buffers","%flags +",buffers,1);

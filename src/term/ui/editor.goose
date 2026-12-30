@@ -75,6 +75,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 ..
             };
             draw_document(f, text, ranges, rows[first..], ctx, opts, expanded);
+            diagnostic_panel(f,body,cursor,opts.diagnostics);
             if focused && f.cursor_target.rgb >= 0 {
                 f.cursor_target.source = cursor;
                 f.cursor_target.offset = CursorOffset {

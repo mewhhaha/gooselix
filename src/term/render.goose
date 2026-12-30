@@ -185,7 +185,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
         render_info(e,f);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
-        else { tui::message(f,svc::diagnostic_at(cursor(e)),false,pending,e.restricted,e.recording); }
+        else { tui::message(f,"",false,pending,e.restricted,e.recording); }
     }
     if e.service_dialog {
         tui::select_dialog(f,e.title,e.choices,e.choice);
@@ -196,6 +196,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         var history = reg::Values {};
         if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
         let options = picker_preview_options(e);
+        let id = picker_preview_doc(e);
+        if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,

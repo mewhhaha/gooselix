@@ -9,6 +9,8 @@ import core.graphemes;
 import core.line_ending;
 import term.ui.inline;
 import tui.text;
+import tui.widgets.reflow;
+import view.gutter;
 
 struct DiagnosticNote {
     index: i64,
@@ -47,6 +49,50 @@ fn first_diagnostic(entries: const Diagnostic[:], byte: i64) -> i64 {
 
 fn diagnostic_text(f: const Frame&, d: Diagnostic) -> const u8[:] {
     trim(f.labels[d.message_start..d.message_end])
+}
+
+// Paragraph renders unexpanded tabs with width zero. Keep them during
+// reflow as word boundaries, then skip the empty glyph in the output.
+fn diagnostic_paragraph(f: Frame&, body: Rect, y: i64, limit: i64, text: const u8[:],
+                        style: Style, lines: TextLine[>..]&) -> i64 {
+    let width = min(body.width,100);
+    let _ = wrap_text(text,width,true,lines,-1,limit-y,true);
+    for row,i in lines {
+        var x = right(body)-row.width;
+        var p = row.start;
+        while p < row.end {
+            let tab = find(text[p..row.end],"\t");
+            let end = if tab < 0 { row.end } else { p+tab };
+            x += set_string(f,x,y+i,text[p..end],right(body)-x,style);
+            p = end+1;
+        }
+    }
+    y+lines.len
+}
+
+// EditorView::render_diagnostics is the original right-aligned panel.
+// It is only active when both inline diagnostics and end-of-line summaries
+// have been disabled. Its unoccupied cells retain the document underneath.
+fn diagnostic_panel(f: Frame&, body: Rect, cursor: i64, c: InlineDiagnostics) {
+    if c.cursor_line > 0 || c.other_lines > 0 || c.end_of_line > 0 || f.diagnostics.len == 0 { return; }
+    let limit = min(bottom(body),body.y+16);
+    let base = patch(base_style(),get_style(f.theme,"ui.background"));
+    var lines: TextLine[>..] = [];
+    var code: u8[>..] = [];
+    var y = body.y+1;
+    for d in f.diagnostics {
+        if y >= limit || d.start > cursor { break; }
+        if d.end < cursor { continue; }
+        let level = if d.level_present { d.severity } else { 2 };
+        let style = patch(base,get_style(f.theme,severity_scope(level)));
+        let message = f.labels[d.message_start..d.message_end];
+        y = diagnostic_paragraph(f,body,y,limit,message,style,lines);
+        if d.code_end > d.code_start && y < limit {
+            code.clear();
+            format(code,"(",f.labels[d.code_start..d.code_end],")");
+            y = diagnostic_paragraph(f,body,y,limit,code,style,lines);
+        }
+    }
 }
 
 // helix-view/src/handlers/diagnostics.rs waits 350 ms after moving to

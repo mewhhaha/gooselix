@@ -33,6 +33,11 @@ struct Diagnostic {
     severity: i64,
     message_start: i64 = 0,
     message_end: i64 = 0,
+    unnecessary: bool = false,
+    deprecated: bool = false,
+    level_present: bool = true,
+    code_start: i64 = 0,
+    code_end: i64 = 0,
 }
 
 struct Hunk { first: i64, past: i64, added: bool, removed: bool }
@@ -253,12 +258,17 @@ root struct Frame {
 }
 
 fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
-              message: const u8[:] = "") {
+              message: const u8[:] = "", unnecessary: bool = false, deprecated: bool = false,
+              level_present: bool = true, code: const u8[:] = "") {
     let at = f.labels.len;
     f.labels.append(message);
+    let split = f.labels.len;
+    f.labels.append(code);
     f.diagnostics.push(Diagnostic {
-        line: line, start: start, end: max(end, start + 1), severity: clamp(severity, 1, 4),
-        message_start: at, message_end: f.labels.len
+        line: line, start: start, end: max(end,start), severity: clamp(severity, 1, 4),
+        message_start: at, message_end: split,
+        unnecessary: unnecessary, deprecated: deprecated, level_present: level_present,
+        code_start: split, code_end: f.labels.len
     });
 }
 

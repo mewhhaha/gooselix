@@ -46,7 +46,7 @@ fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style) {
             return;
         }
     }
-    var severity = 5;
+    var severity = 6;
     var low = 0;
     var high = f.diagnostics.len;
     while low < high {
@@ -54,9 +54,11 @@ fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style) {
         if f.diagnostics[mid].line < line { low = mid+1; } else { high = mid; }
     }
     while low < f.diagnostics.len && f.diagnostics[low].line == line {
-        severity = min(severity,f.diagnostics[low].severity);
+        let d = f.diagnostics[low];
+        severity = min(severity,if d.level_present { d.severity } else { 5 });
         low += 1;
     }
+    if severity == 5 { severity = 2; }
     if severity <= 4 {
         put(f, x, y, "●", 1, patch(base, get_style(f.theme, severity_scope(severity))));
     }

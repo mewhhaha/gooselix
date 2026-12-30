@@ -65,6 +65,15 @@ move by logical line and retain the desired wrap row and column through
 shorter lines. The focused view keeps the latest diagnostic and inlay
 positions for motions between redraws.
 
+Open documents and their picker previews show theme styles for
+`diagnostic.unnecessary` and `diagnostic.deprecated`. Tagged warnings and
+errors keep their severity style. A zero-length diagnostic has a marker
+and message without underlining the next character. If both inline
+filters and end-of-line diagnostics are disabled, messages at the
+cursor and their codes appear at the right edge of the pane. The panel
+uses up to 100 columns and 15 rows. The diagnostics picker displays
+the first line of each message and searches all lines.
+
 Inlay hints use type, parameter and fallback styles from the active
 theme. Wrapped hints share the formatter's word and grapheme boundaries.
 Clicking a hint selects the preceding source grapheme on the same row,
@@ -74,8 +83,8 @@ swatches at the same byte. Swatches retain provider order and the first
 non-overlapping value controls each background.
 
 Inline messages use the document formatter's word boundaries. Helix
-measures the space from the source
-anchor and draws text after its connector. On narrow lines, a following
+measures the space from the source anchor and draws text after its
+connector. On narrow lines, a following
 source row can cover the tail of a wrapped message.
 
 The terminal accepts UTF-8, traditional control and Alt keys, SS3 and CSI
@@ -228,8 +237,9 @@ message for missing, binary, and oversized files. Open documents use their
 unsaved text directly, including their language, indentation and wrapping
 overrides. Jumping between matches reuses the active line index or the
 last preview position in an inactive document. A large open file reuses
-its existing syntax tree when available. Previews respect the detected language's tab width, text width,
-and soft-wrap settings. A buffer or jump can target the empty line after a
+its existing syntax tree when available. Previews respect the detected
+language's tab width, text width, and soft-wrap settings. A buffer or
+jump can target the empty line after a
 final newline. An uncached disk preview waits for 75 ms of stable selection,
 then runs in a separate instance of the same Goose executable. The editor
 keeps processing keys while that worker reads the file or directory, decodes

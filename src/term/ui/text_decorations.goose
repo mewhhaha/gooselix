@@ -57,6 +57,46 @@ fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, en
     lo < ranges.len && hx::cursor(text, ranges[lo]) <= end
 }
 
+// Document::build_diagnostic_snapshot and EditorView's overlay order.
+// Tags replace the ordinary style on hints and information. Warnings and
+// errors retain their own severity style over any matching tags.
+fn diagnostic_kind(d: Diagnostic, kind: i64) -> bool {
+    if kind == -1 { return d.unnecessary; }
+    if kind == -2 { return d.deprecated; }
+    if (d.unnecessary || d.deprecated) && (!d.level_present || d.severity > 2) { return false; }
+    if kind == 0 { return !d.level_present; }
+    d.level_present && d.severity == kind
+}
+
+fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: Highlight[>..]&,
+                       first: i64 = 0, past: i64 = 0x7fffffffffffffff) {
+    if entries.len == 0 || first >= past { return; }
+    var fallback = scope_exact(theme,"diagnostic");
+    if fallback < 0 { fallback = scope_exact(theme,"ui.cursor"); }
+    if fallback < 0 { fallback = scope_exact(theme,"ui.selection"); }
+    for kind in [0,-1,-2,3,4,2,1] {
+        var index = if kind == -1 { scope_exact(theme,"diagnostic.unnecessary") }
+                    else if kind == -2 { scope_exact(theme,"diagnostic.deprecated") }
+                    else if kind == 0 { fallback } else { scope_exact(theme,diagnostic_scope(kind)) };
+        if index < 0 && kind >= 0 { index = fallback; }
+        if index < 0 { continue; }
+        let style = theme.entries[index].style;
+        var previous = -1;
+        for &d in entries {
+            if d.start >= past { break; }
+            if d.end <= first || d.start >= d.end || !diagnostic_kind(d,kind) { continue; }
+            let a = max(first,d.start);
+            let b = min(past,d.end);
+            if previous >= 0 && a <= out[previous].end {
+                out[previous].end = max(out[previous].end,b);
+            } else {
+                previous = out.len;
+                out.push(Highlight { start: a, end: b, style: style, order: previous });
+            }
+        }
+    }
+}
+
 fn prepare_decorations(f: Frame&, wrapped: bool = false) {
     if f.inlays.len > 0 {
         // Label offsets preserve the order of the annotation layers at
@@ -65,14 +105,7 @@ fn prepare_decorations(f: Frame&, wrapped: bool = false) {
         prepare_inlays(f,wrapped);
     }
     if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
-    // More severe diagnostics override lesser ones on overlapping ranges.
-    for j in 4 {
-        let severity = 4 - j;
-        let style = get_style(f.theme, diagnostic_scope(severity));
-        for d in f.diagnostics {
-            if d.severity == severity { highlight_style(f, d.start, d.end, style); }
-        }
-    }
+    diagnostic_overlays(f.theme,f.diagnostics,f.highlights);
     if f.highlights.len > 1 {
         for &h, i in f.highlights { h.order = i; }
         sort(f.highlights) { a, b => a.start < b.start };

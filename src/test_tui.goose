@@ -81,6 +81,8 @@ fn main() {
     test_diagnostic_options();
     test_inline_hints();
     test_inline_diagnostics();
+    test_diagnostic_tags();
+    test_diagnostic_panel();
     test_diagnostic_delay();
     test_annotated_motion();
     test_display_options();
@@ -1073,6 +1075,71 @@ fn test_inline_hints() {
     assert(leading.byte == 1 && leading.virtual_offset == 2);
     let actual = tui::visual_offset(lines,view,opts,4);
     assert(actual.byte == 2 && actual.virtual_offset == 0);
+}
+
+fn test_diagnostic_tags() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,64,12,"default");
+    tui::set_style(f.theme,"diagnostic",tui::Style { fg: 0x010101, .. });
+    tui::set_style(f.theme,"diagnostic.info",tui::Style { fg: 0x323232, .. });
+    tui::set_style(f.theme,"diagnostic.hint",tui::Style { fg: 0x343434, .. });
+    tui::set_style(f.theme,"diagnostic.warning",tui::Style { fg: 0x646464, .. });
+    tui::set_style(f.theme,"diagnostic.error",tui::Style { fg: 0x999999, .. });
+    tui::set_style(f.theme,"diagnostic.unnecessary",tui::Style { add: tui::ITALIC, .. });
+    tui::set_style(f.theme,"diagnostic.deprecated",tui::Style { add: tui::CROSSED_OUT, .. });
+    tui::diagnostic(f,0,0,5,3,"unused",true);
+    tui::diagnostic(f,0,5,10,4,"old",false,true);
+    tui::diagnostic(f,0,8,14,2,"old",false,true);
+    tui::diagnostic(f,0,11,15,1,"bad",true);
+    tui::diagnostic(f,0,15,18,2,"unknown",false,false,false);
+    tui::diagnostic(f,0,19,24,3,"info");
+    tui::diagnostic(f,0,21,25,4,"hint");
+    // A point diagnostic still produces a message and a gutter marker,
+    // but does not underline the following character.
+    tui::diagnostic(f,0,25,25,1,"point");
+    tui::prepare_decorations(f);
+    // The overlapping deprecated ranges become one highlight span.
+    assert(f.highlights.len == 8);
+    var at = tui::OverlayCursor {};
+    let unused = tui::overlay_at(at,f.highlights,1);
+    assert(unused.fg == tui::INHERIT && unused.add == tui::ITALIC);
+    let old = tui::overlay_at(at,f.highlights,6);
+    assert(old.fg == tui::INHERIT && old.add == tui::CROSSED_OUT);
+    let warning = tui::overlay_at(at,f.highlights,9);
+    assert(warning.fg == 0x646464 && warning.add == tui::CROSSED_OUT);
+    let error = tui::overlay_at(at,f.highlights,12);
+    assert(error.fg == 0x999999 && error.add == (tui::CROSSED_OUT | tui::ITALIC));
+    assert(tui::overlay_at(at,f.highlights,16).fg == 0x010101);
+    assert(tui::overlay_at(at,f.highlights,20).fg == 0x323232);
+    assert(tui::overlay_at(at,f.highlights,22).fg == 0x343434);
+    assert(tui::overlay_at(at,f.highlights,25).fg == tui::INHERIT);
+    let opts = tui::Options { revision: 9749, .. };
+    tui::render_preview(f,f.bounds,"a.txt","abcdefghijklmnopqrstuvwxyz",0,opts);
+    assert(tui::cell_at(f,14,1).style.fg == 0x999999);
+    assert((tui::cell_at(f,14,1).style.add & tui::CROSSED_OUT) != 0);
+    assert(tui::cell_at(f,24,1).style.fg == 0x343434);
+}
+
+fn test_diagnostic_panel() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,40,22,"default");
+    let body = tui::rect(0,0,34,21);
+    let disabled = tui::InlineDiagnostics { cursor_line: 0, other_lines: 0, end_of_line: 0, .. };
+    tui::diagnostic(f,0,1,3,2," first\nsec\tond  ",false,false,true,"E543");
+    tui::diagnostic(f,0,3,3,1,"point");
+    for _ in 16 { tui::diagnostic(f,0,3,8,2,"more"); }
+    // The usual inline messages suppress this panel. The separate panel
+    // starts one row down, includes end positions and respects pane edges.
+    tui::diagnostic_panel(f,body,3,tui::InlineDiagnostics {});
+    assert(tui::cell_at(f,33,1).glyph == ' ');
+    tui::put(f,28,1,"!",1,f.base);
+    tui::diagnostic_panel(f,body,3,disabled);
+    var out: u8[>..] = [];
+    tui::snapshot(f,tui::rect(28,1,6,5),out);
+    assert(out == "!first\nsecond\n(E543)\n point\n  more");
+    assert(tui::cell_at(f,33,15).glyph == 'e');
+    assert(tui::cell_at(f,33,16).glyph == ' ');
+    assert(tui::cell_at(f,34,2).glyph == ' ');
 }
 
 fn test_inline_diagnostics() {

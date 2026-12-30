@@ -13,6 +13,7 @@ import term.ui.preview;
 import term.ui.picker_query;
 import term.ui.picker.row_cache;
 import term.ui.document;
+import term.ui.text_decorations;
 import term.ui.syntax;
 import view.document;
 import core.syntax;
@@ -276,6 +277,11 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     } else if opts.revision >= 0 {
         highlight_document(f,path,text,rows[first].line_start,past,cache,opts);
     }
+    if open && f.diagnostics.len > 0 {
+        if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
+        diagnostic_overlays(f.theme,f.diagnostics,f.syntax_spans,rows[first].start,past);
+        sort(f.syntax_spans) { a,b => a.start < b.start };
+    }
     var highlight = get_style(f.theme,"ui.highlight");
     if highlight == (Style {}) { highlight = get_style(f.theme,"ui.selection"); }
     for visual,i in rows[first..last] {
@@ -408,7 +414,9 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
             let style = if field == pick::SEVERITY { diagnostic_column_style(f,value) }
                         else if field == pick::STAGED || field == pick::UNSTAGED { change_column_style(f,value) }
                         else if active { focus } else { f.base };
-            let newline = if field == pick::DOC { find(value,"\r") } else { -1 };
+            // Both command documentation and diagnostic messages can have
+            // more searchable lines than the single visible table row.
+            let newline = if field == pick::DOC || field == pick::MESSAGE { find(value,"\r") } else { -1 };
             let display = value[..if newline < 0 { value.len } else { newline }];
             table_row(f,cell,display,widths[j..j+1],style,positions,truncate,
                       !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} },measured);
