@@ -13,32 +13,32 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         configure_breakpoints();
     } else if name == msg::Stopped {
         if !msg::stopped_body(body) { return; }
-        let thread,present = json::as_i64(msg::field(body,"threadId",2));
-        let all,_ = json::as_bool(msg::field(body,"allThreadsStopped",5));
-        let reason = rpc::text(msg::field(body,"reason",0));
+        let thread,present = json::as_i64(rpc::field(body,"threadId",2));
+        let all,_ = json::as_bool(rpc::field(body,"allThreadsStopped",5));
+        let reason = rpc::text(rpc::field(body,"reason",0));
         var message: u8[>..] = [];
         if present { format(message, "Thread ", thread); }
         else { message.append("Target"); }
         format(message, " stopped because of ", reason);
-        let description,has_description = json::as_string(msg::field(body,"description",1));
-        let text,has_text = json::as_string(msg::field(body,"text",4));
+        let description,has_description = json::as_string(rpc::field(body,"description",1));
+        let text,has_text = json::as_string(rpc::field(body,"text",4));
         if has_description { format(message," ",description); }
         if has_text { format(message," ",text); }
         if all { message.append(" (all threads stopped)"); }
         svc::status(message);
         begin_stop(thread,all,reason,present);
     } else if name == msg::Continued {
-        let thread,present = json::as_i64(msg::field(body,"threadId",0));
-        let flag .= msg::field(body,"allThreadsContinued",1);
-        if !msg::layout(body,2) || !present || !msg::bool_field(flag) { return; }
+        let thread,present = json::as_i64(rpc::field(body,"threadId",0));
+        let flag .= rpc::field(body,"allThreadsContinued",1);
+        if !rpc::layout(body,2) || !present || !rpc::bool_field(flag) { return; }
         let all,specified = json::as_bool(flag);
         remember_thread(thread,RUNNING);
         forget_stack(thread);
         if !specified || all || selected_thread(thread) { resume(); }
     } else if name == msg::Thread {
-        let thread,present = json::as_i64(msg::field(body,"threadId",1));
-        let reason,valid = json::as_string(msg::field(body,"reason",0));
-        if !msg::layout(body,2) || !present || !valid { return; }
+        let thread,present = json::as_i64(rpc::field(body,"threadId",1));
+        let reason,valid = json::as_string(rpc::field(body,"reason",0));
+        if !rpc::layout(body,2) || !present || !valid { return; }
         var message: u8[>..] = [];
         format(message, "Thread ", thread, ": ", reason);
         svc::status(message);
@@ -48,12 +48,12 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         }
     } else if name == msg::Output {
         if !msg::output_body(body) { return; }
-        let category,present = json::as_string(msg::field(body,"category",1));
+        let category,present = json::as_string(rpc::field(body,"category",1));
         if category != "telemetry" {
             var line: u8[>..] = [];
             if present { format(line, "Debug (", category, "): "); }
             else { line.append("Debug: "); }
-            line.append(rpc::text(msg::field(body,"output",0)));
+            line.append(rpc::text(rpc::field(body,"output",0)));
             svc::status(line);
         }
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {

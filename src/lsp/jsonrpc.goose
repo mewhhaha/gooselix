@@ -57,6 +57,33 @@ fn nth(n: json::WireNode?, i: i64) -> json::WireNode? {
     return null;
 }
 
+// Serde record inputs can be objects or exact-length arrays in
+// declaration order. Lookups borrow fields from the incoming message.
+fn layout(body: json::WireNode?, count: i64) -> bool {
+    if object(body) { return true; }
+    array(body) && nth(body,count-1) != null && nth(body,count) == null
+}
+
+fn field(body: json::WireNode?, name: const u8[:], pos: i64) -> json::WireNode? {
+    if array(body) { return nth(body,pos); }
+    json::member(body,name)
+}
+
+fn string_field(n: json::WireNode?, required: bool = false) -> bool {
+    let _,ok = json::as_string(n);
+    ok || (!required && !nonnull(n))
+}
+
+fn unsigned_field(n: json::WireNode?) -> bool {
+    let _,ok = json::as_u64(n);
+    ok || !nonnull(n)
+}
+
+fn bool_field(n: json::WireNode?) -> bool {
+    let _,ok = json::as_bool(n);
+    ok || !nonnull(n)
+}
+
 fn nonnull(n: json::WireNode?) -> bool {
     guard n else { return false; }
     n.val != json::WireValue.Null

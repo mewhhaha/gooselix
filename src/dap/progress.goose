@@ -42,25 +42,25 @@ struct ProgressEvent {
 
 fn parse_progress(body: json::WireNode?, start: bool, end: bool, e: ProgressEvent&) -> bool {
     let count = if start { 6 } else if end { 2 } else { 3 };
-    if !msg::layout(body,count) { return false; }
-    let id,ok = json::as_string(msg::field(body,"progressId",0));
+    if !rpc::layout(body,count) { return false; }
+    let id,ok = json::as_string(rpc::field(body,"progressId",0));
     if !ok { return false; }
     e.id = id;
     if start {
-        let title,valid = json::as_string(msg::field(body,"title",1));
+        let title,valid = json::as_string(rpc::field(body,"title",1));
         if !valid { return false; }
         e.title = title;
-        if !msg::unsigned_field(msg::field(body,"requestId",2)) ||
-           !msg::bool_field(msg::field(body,"cancellable",3)) { return false; }
+        if !rpc::unsigned_field(rpc::field(body,"requestId",2)) ||
+           !rpc::bool_field(rpc::field(body,"cancellable",3)) { return false; }
     }
     let pos = if start { 4 } else { 1 };
-    let message .= msg::field(body,"message",pos);
+    let message .= rpc::field(body,"message",pos);
     let text,present = json::as_string(message);
     if !present && rpc::nonnull(message) { return false; }
     e.message = text;
     e.present = present;
     if !end {
-        let value .= msg::field(body,"percentage",pos+1);
+        let value .= rpc::field(body,"percentage",pos+1);
         if rpc::nonnull(value) {
             let percent,numeric = json::as_i64(value);
             if !numeric || percent < 0 || percent > 255 { return false; }

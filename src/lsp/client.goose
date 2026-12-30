@@ -651,12 +651,12 @@ fn configuration(client: const Client&, params: json::WireNode?, out: u8[>..]&) 
     var decoded: u8[>..] = [];
     let settings, _ = json::parse(svc_pool::bytes(client.settings), parsed, decoded);
     out.push('[');
-    var item .= rpc::first(json::member(params, "items"));
+    var item .= rpc::first(rpc::field(params,"items",0));
     var first = true;
     while item {
         if !first { out.push(','); }
         first = false;
-        rpc::value(out, config_value(settings, rpc::string(item, "section")));
+        rpc::value(out, config_value(settings,rpc::text(rpc::field(item,"section",1))));
         item .= item.next;
     }
     out.push(']');

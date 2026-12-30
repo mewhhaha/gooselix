@@ -6561,6 +6561,68 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn client_request_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var peer = svc::Process {};
+    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    c.client.id = 1;
+    c.client.diagnostic = true;
+    svc_pool::set(c.client.settings,"{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
+    svc::show_messages = true;
+    c.wire.handle = 1;
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        if rpc::boolean(root,"reset") { lsp::reset(c.files); }
+        let count = c.wire.packets.len;
+        let method = rpc::string(root,"method");
+        let params .= json::member(root,"params");
+        if method == "window/showMessage" { svc::language_notification(c,method,params); }
+        else { svc::language_request(c,json::member(root,"id"),method,params); }
+        var row: u8[>..] = [];
+        row.push('[');
+        if c.wire.packets.len > count {
+            let packet = rpc::packet_data(rpc::packets(c.wire)[count]);
+            let split_at = find(packet,"\r\n\r\n");
+            assert(split_at >= 0);
+            row.append(packet[split_at+4..]);
+        } else if svc::result.dialog {
+            row.push('[');
+            json::format_string(row,svc::result.title);
+            for item in svc::menu.items {
+                row.push(',');
+                row.append(svc::menu.data[item.a..item.b]);
+            }
+            row.push(']');
+            svc::prompt_provider = 0;
+            svc::prompt_id.clear();
+            svc::dismiss();
+        } else if svc::result.show_document {
+            json::format_string(row,svc::result.url);
+        } else { row.append("null"); }
+        var text: u8[>..] = [];
+        let severity,present = event::receive(svc::messages,text);
+        if present {
+            format(row,",[",if severity == event::Severity.Error { 3 } else if severity == event::Severity.Warning { 2 } else { 1 },",");
+            json::format_string(row,text);
+            row.push(']');
+        } else { row.append(",null"); }
+        let refresh = event::due(c.client.all_pulls,rpc::now());
+        format(row,",",c.files.watchers.len,",",refresh,"]");
+        print(row);
+        svc::clear_result();
+    }
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    lsp::reset(c.files);
+    svc_pool::clear(c.client.settings);
+    assert_reusable(lsp::watcher_pool);
+}
+
 fn lsp_progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6733,6 +6795,7 @@ fn workspace_argument_cases() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--client-requests" { client_request_cases(); return; }
         if av[1] == "--lsp-progress" { lsp_progress_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }

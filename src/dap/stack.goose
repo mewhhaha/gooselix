@@ -8,7 +8,7 @@ import lsp.symbols;
 namespace msg = dap_types;
 
 fn receive_threads(body: json::WireNode?, context: i64) {
-    let items .= msg::field(body,"threads",0);
+    let items .= rpc::field(body,"threads",0);
     var thread .= rpc::first(items);
     guard thread else {
         if context != 3 { svc::status("No debug threads"); }
@@ -19,15 +19,15 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     if !rpc::array(items) { return; }
     var row .= rpc::first(items);
     while row {
-        let _,valid = json::as_i64(msg::field(row,"id",0));
-        if !valid || !msg::layout(row,2) || !msg::string_field(msg::field(row,"name",1),true) { return; }
+        let _,valid = json::as_i64(rpc::field(row,"id",0));
+        if !valid || !rpc::layout(row,2) || !rpc::string_field(rpc::field(row,"name",1),true) { return; }
         row .= row.next;
     }
-    let first = rpc::number(msg::field(thread,"id",0));
+    let first = rpc::number(rpc::field(thread,"id",0));
     if context == 3 {
         let reason = session().stop_reason;
         while thread {
-            remember_thread(rpc::number(msg::field(thread,"id",0)), reason);
+            remember_thread(rpc::number(rpc::field(thread,"id",0)), reason);
             thread .= thread.next;
         }
         if active() && !session().has_thread { select_thread(first); }
@@ -42,7 +42,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     svc::begin_menu("Threads");
     svc::result.preview = true;
     while thread {
-        let id = rpc::number(msg::field(thread,"id",0));
+        let id = rpc::number(rpc::field(thread,"id",0));
 
         var source: u8[>..] = [];
         var row = 0;
@@ -57,7 +57,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
         }
         let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
                                index: id, provider: session().stop_generation, .. };
-        let name = rpc::text(msg::field(thread,"name",1));
+        let name = rpc::text(rpc::field(thread,"name",1));
         let state = thread_state(id);
         if name.len + state.len + 2 > unix::document_limit() - svc::result.menu.len { break; }
         svc::add_row([name,state],item,source);

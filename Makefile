@@ -143,6 +143,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services
 	$(PYTHON) -B tests/lsp_files.py --binary $(BUILD)/test_services
 	$(PYTHON) -B tests/lsp_progress.py --binary $(BUILD)/test_services
+	$(PYTHON) -B tests/lsp_client_requests.py --binary $(BUILD)/test_services
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_commands.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_templates.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_progress.py

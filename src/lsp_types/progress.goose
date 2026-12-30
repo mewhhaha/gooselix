@@ -11,12 +11,8 @@ struct ProgressToken {
 }
 
 fn progress_token(params: json::WireNode?, create: bool) -> ProgressToken,bool {
-    var token .= json::member(params,"token");
-    if rpc::array(params) {
-        let n = if create { 1 } else { 2 };
-        if rpc::nth(params,n-1) == null || rpc::nth(params,n) != null { return ProgressToken {},false; }
-        token .= rpc::first(params);
-    }
+    if !rpc::layout(params,if create { 1 } else { 2 }) { return ProgressToken {},false; }
+    let token .= rpc::field(params,"token",0);
     let name,string = json::as_string(token);
     if string { return ProgressToken { name:name, .. },true; }
     let id,numeric = json::as_i64(token);
@@ -39,8 +35,7 @@ fn progress_kind(value: json::WireNode?) -> const u8[:] {
 // Validate the whole tagged variant before mutating the progress map.
 // An end notification only consumes the optional message. Extra fields are ignored.
 fn progress_value(params: json::WireNode?) -> json::WireNode?,const u8[:] {
-    var value .= json::member(params,"value");
-    if rpc::array(params) { value .= rpc::nth(params,1); }
+    let value .= rpc::field(params,"value",1);
     let kind = progress_kind(value);
     let message .= json::member(value,"message");
     let _,text = json::as_string(message);

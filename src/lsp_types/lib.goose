@@ -19,11 +19,11 @@ fn offset_encoding(name: const u8[:]) -> OffsetEncoding {
 }
 
 fn read_position(n: json::WireNode?) -> Position {
-    Position { rpc::integer(n, "line", -1), rpc::integer(n, "character", -1) }
+    Position { rpc::number(rpc::field(n,"line",0),-1), rpc::number(rpc::field(n,"character",1),-1) }
 }
 
 fn read_range(n: json::WireNode?) -> Range {
-    Range { read_position(json::member(n, "start")), read_position(json::member(n, "end")) }
+    Range { read_position(rpc::field(n,"start",0)), read_position(rpc::field(n,"end",1)) }
 }
 
 fn read_location(n: json::WireNode?) -> Location {

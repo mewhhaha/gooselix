@@ -2,6 +2,7 @@
 namespace svc;
 
 import lsp.commands;
+import lsp_types.window;
 import stdx.uri;
 
 namespace req = lsp_request;
@@ -27,8 +28,8 @@ fn answer_prompt(choice: const u8[:]) {
 
 fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
     var title: u8[>..] = [];
-    title.append(rpc::string(params, "message"));
-    var action .= rpc::first(json::member(params, "actions"));
+    title.append(rpc::text(rpc::field(params,"message",1)));
+    var action .= rpc::first(rpc::field(params,"actions",2));
     if id != null && action != null && prompt_provider == 0 {
         prompt_provider = c.client.id;
         rpc::value(prompt_id, id);
@@ -43,25 +44,26 @@ fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> 
         return true;
     }
     if !show_messages { return false; }
-    let level = rpc::integer(params, "type");
+    let level = rpc::number(rpc::field(params,"type",0));
     if level == 1 { status(title, event::Severity.Error); }
     else if level == 2 { status(title, event::Severity.Warning); }
     else { status(title); }
     false
 }
 
-fn register_capabilities(c: Connection, params: json::WireNode?, enable: bool) {
-    var entries .= json::member(params, if enable { "registrations" } else { "unregisterations" });
-    if entries == null && !enable { entries .= json::member(params, "unregistrations"); }
+fn register_capabilities(c: Connection, params: json::WireNode?, enable: bool) -> bool {
+    let entries .= lsp::registration_items(params,enable);
+    guard entries else { return false; }
     var entry .= rpc::first(entries);
     while entry {
-        if rpc::string(entry, "method") == notify::DidChangeWatchedFiles {
-            let key = rpc::string(entry, "id");
-            if enable { lsp::register(c.files, key, json::member(entry, "registerOptions")); }
-            else { lsp::unregister(c.files, key); }
+        if rpc::text(rpc::field(entry,"method",1)) == notify::DidChangeWatchedFiles {
+            let key = rpc::text(rpc::field(entry,"id",0));
+            if enable { lsp::register(c.files,key,rpc::field(entry,"registerOptions",2)); }
+            else { lsp::unregister(c.files,key); }
         }
         entry .= entry.next;
     }
+    true
 }
 
 // A file URI can be valid but unreadable. Acknowledge window/showDocument
@@ -81,16 +83,16 @@ fn document_shown(success: bool) {
 }
 
 fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
-    let target = rpc::string(params, "uri");
+    let target = rpc::text(rpc::field(params,"uri",0));
     if uri::scheme(target).len == 0 || contains(target, 0) { return false; }
-    let external = rpc::boolean(params, "external");
+    let external,_ = json::as_bool(rpc::field(params,"external",1));
     if external {
         result.url.append(target);
         event::request_redraw(redraw);
     } else {
         var file: u8[>..] = [];
         if !lsp::decode_uri(target, file) { return false; }
-        let selection .= json::member(params, "selection");
+        let selection .= rpc::field(params,"selection",3);
         if rpc::nonnull(selection) {
             let loc = lsp::Location { target, lsp::read_range(selection) };
             open_location(location_item(c, loc, file), file);
@@ -98,7 +100,8 @@ fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) ->
         if result.path.len == 0 { jump(file, 0, 0); }
     }
     result.show_document = true;
-    result.take_focus = rpc::boolean(params, "takeFocus");
+    let focus,_ = json::as_bool(rpc::field(params,"takeFocus",2));
+    result.take_focus = focus;
     result.external = external;
     result.show_provider = c.client.id;
     rpc::value(result.show_id, id);
@@ -108,15 +111,16 @@ fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) ->
 fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], params: json::WireNode?) {
     var reply: u8[>..] = [];
     var error: i64 = 0;
-    if method == req::WorkspaceConfiguration { lsp::configuration(c.client, params, reply); }
-    else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client, reply); }
+    var malformed = false;
+    if method == req::WorkspaceConfiguration {
+        malformed = !lsp::configuration_params(params);
+        if !malformed { lsp::configuration(c.client,params,reply); }
+    } else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client,reply); }
     else if method == req::WorkDoneProgressCreate {
-        if !create_progress(c.client.id,params) {
-            error = rpc::PARSE_ERROR;
-            format(reply,"Malformed method call: ",method);
-        }
+        malformed = !create_progress(c.client.id,params);
     } else if method == req::ShowMessageRequest {
-        if show_message(c, id, params) { return; }
+        malformed = !lsp::message_params(params,true);
+        if !malformed && show_message(c,id,params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
         if workspace_edit(c, json::member(params, "edit")) {
             if has_workspace_edits() {
@@ -131,17 +135,23 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
             reply.push('}');
         }
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
-        register_capabilities(c, params, method == req::RegisterCapability);
+        malformed = !register_capabilities(c,params,method == req::RegisterCapability);
     } else if method == req::ShowDocument {
-        if show_document(c, id, params) { return; }
+        malformed = !lsp::show_document_params(params);
+        if !malformed && show_document(c,id,params) { return; }
         reply.append("{\"success\":false}");
     } else if method == req::WorkspaceDiagnosticRefresh {
         if c.client.diagnostic { event::schedule(c.client.all_pulls, rpc::now(), 0); }
     } else if method == req::InlayHintRefreshRequest {
         reset_inlays(c.client.id);
-    } else if method != req::CodeLensRefresh && method != req::SemanticTokensRefresh {
+    } else {
         error = rpc::METHOD_NOT_FOUND;
-        format(reply, "Unsupported client method ", method);
+        format(reply,"Method not found: ",method);
+    }
+    if malformed {
+        reply.clear();
+        error = rpc::PARSE_ERROR;
+        format(reply,"Malformed method call: ",method);
     }
     let _ = rpc::reply(c.wire, id, reply, error);
 }
@@ -155,7 +165,7 @@ fn language_notification(c: Connection, method: const u8[:], params: json::WireN
         if !prepared && !diagnostic_batch::valid_items(items) { return; }
         receive_diagnostics(c, rpc::string(params, "uri"),
                             if version == diagnostic_batch::UNVERSIONED { -1 } else { version }, "", items);
-    } else if method == notify::ShowMessage {
+    } else if method == notify::ShowMessage && lsp::message_params(params,false) {
         let _ = show_message(c, null, params);
     } else if method == notify::Progress {
         work_done(c.client, params);

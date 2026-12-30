@@ -50,11 +50,8 @@ fn unregister(w: Watchers&, id: const u8[:]) {
 
 // Serde accepts a record as a map or as a sequence of its fields.
 fn watch_pair(node: json::WireNode?, left: const u8[:], right: const u8[:]) -> json::WireNode?, json::WireNode? {
-    if rpc::array(node) {
-        if rpc::nth(node,1) == null || rpc::nth(node,2) != null { return null,null; }
-        return rpc::first(node),rpc::nth(node,1);
-    }
-    return json::member(node,left),json::member(node,right);
+    if !rpc::layout(node,2) { return null,null; }
+    return rpc::field(node,left,0),rpc::field(node,right,1);
 }
 
 struct WatchSpec {
