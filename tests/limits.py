@@ -133,6 +133,9 @@ def run(root):
     # Check every byte after moving back and forth and after closing a buffer.
     check(root, ":bn<ret>:bn<ret>:bn<ret>" * 3, a, b, c, expected=one)
     check(root, ":bp<ret>:bp<ret>", a, b, c, expected=two)
+    # Start services too. Hidden snapshots then fragment independently
+    # of the editor text pool while we rotate the same near-limit files.
+    check(root, "]d" + ":bn<ret>" * 5, a, b, c, expected=three)
     text.write_bytes(b"another\n" * 500000)
     check(root, ":open text.txt<ret>", a, b, c, message=b"Open buffers exceed", expected=one)
     check(root, ":bc<ret>:open text.txt<ret>", a, b, c, expected=text.read_bytes())

@@ -1800,7 +1800,22 @@ fn test_saved_documents() {
         svc::closed("/temp.name");
     }
     assert(svc::documents.len == 2);
+    // Keep an unrelated snapshot between two holes. A larger revision
+    // must fit after repacking while the next over-budget edit must fail
+    // without replacing either retained snapshot.
+    let a = svc::new_document("/a", "/", "text", "", 4);
+    let b = svc::new_document("/b", "/", "text", "", 5);
+    let c = svc::new_document("/c", "/", "text", "", 6);
+    assert(svc::store_snapshot(a, "aaa", 9));
+    assert(svc::store_snapshot(b, "bbb", 9));
+    assert(svc::store_snapshot(c, "ccc", 9));
+    assert(svc::store_snapshot(a, "", 9));
+    assert(svc::store_snapshot(c, "cccccc", 9));
+    assert(!svc::store_snapshot(a, "a", 9));
+    assert(svc::stored(svc::documents[b].text) == "bbb");
+    assert(svc::stored(svc::documents[c].text) == "cccccc");
     svc::stop();
+    assert_reusable(svc::document_text);
     assert(svc::documents.len == 0 && svc::foreground == -1);
     svc::set_enabled(true);
 }
@@ -2306,11 +2321,17 @@ fn test_async_save(root: const u8[:]) {
     svc::wrote(saved, true);
     svc::wrote(saved, true);
     wait_save_status("SNAPSHOT");
-    let revoked = svc::writing(file, "new unsaved\n");
+    var large: u8[>..] = [];
+    for _ in rpc::STREAM_THRESHOLD { large.push('x'); }
+    let aborted = svc::writing(file, large);
+    let revoked = svc::writing(file, large);
+    assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 2);
+    svc::wrote(aborted, false);
+    assert(rpc::shared_texts[0].refs == 1);
     assert(svc::save_notices.len == 1);
     svc::closed(file, true);
     svc::wrote(revoked, true);
-    assert(svc::save_notices.len == 0);
+    assert(svc::save_notices.len == 0 && rpc::shared_texts.len == 0);
     svc::stop();
     print("Interleaved pre-save requests passed");
 }
@@ -3191,6 +3212,7 @@ fn test_sessions(root: const u8[:]) {
     assert(rpc::shared_texts.len == 0);
     assert_reusable(svc::association_pool);
     assert_reusable(svc::document_bytes);
+    assert_reusable(svc::document_text);
     assert_reusable(svc::completion_data);
     assert_reusable(svc::completion_items);
     assert_reusable(svc::completion_shifts);

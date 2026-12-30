@@ -8,7 +8,7 @@ import lsp.connections;
 struct SaveNotice {
     token: i64, document: i64,
     providers: svc_pool::Span = svc_pool::Span {},
-    text: SavedSpan = SavedSpan {},
+    text: svc_pool::Span = svc_pool::Span {}, has_text: bool = false,
 }
 
 var save_notices: SaveNotice[>..] = [];
@@ -28,8 +28,9 @@ fn writing(file: const u8[:], text: const u8[:]) -> i64 {
         if c.client.save_text { include_text = true; }
     }
     if !enabled { return 0; }
-    if include_text { notice.text = retain_bytes(text); }
     if index == foreground { for c in connections { send_changes(c); } }
+    // Reuse a queued full change if it has exactly the saved revision.
+    if include_text { notice.has_text = rpc::store_text(notice.text, text); }
     save_notices.push(notice);
     next_notice++;
     notice.token
@@ -43,11 +44,13 @@ fn wrote(token: i64, success: bool) {
         if success && lsp_enabled && doc.servers {
             for c in connections {
                 if !associated(doc, c.client.id) || !contains(svc_pool::ints(job.providers), c.client.id) { continue; }
-                let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), stored(job.text));
+                if c.client.save_text && !job.has_text { continue; }
+                let text = svc_pool::view(rpc::text_pool, job.text);
+                let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), text);
             }
         }
         svc_pool::release(svc_pool::integer_pool, save_notices[i].providers);
-        release_bytes(job.text);
+        rpc::release_text(save_notices[i].text);
         save_notices[i] = save_notices[save_notices.len - 1];
         save_notices.pop_n(1);
         return;
@@ -60,7 +63,7 @@ fn discard_notices(index: i64 = -1) {
     for job, i in save_notices {
         if index < 0 || index == job.document {
             svc_pool::release(svc_pool::integer_pool, save_notices[i].providers);
-            release_bytes(job.text);
+            rpc::release_text(save_notices[i].text);
             continue;
         }
         save_notices[count] = job;

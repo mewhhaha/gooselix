@@ -4,6 +4,8 @@
 namespace svc;
 
 import slice_pool;
+import platform.linux;
+import stdx.pool;
 import lsp.client;
 import lsp.state;
 import lsp.word_index;
@@ -11,6 +13,7 @@ import core.diagnostic;
 import vcs.diff.worker;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
+struct TextSpan { a: i64 = 0, b: i64 = 0 }
 struct PullState {
     previous: SavedSpan = SavedSpan {}, has_previous: bool = false,
     deadline: i64 = -1, pending: i64 = 0,
@@ -34,7 +37,7 @@ struct OpenDocument {
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
     project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true, bound: bool = false,
-    text: SavedSpan = SavedSpan {}, version: i64 = -1,
+    text: TextSpan = TextSpan {}, version: i64 = -1,
     providers: svc_pool::Span = svc_pool::Span {},
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
@@ -42,6 +45,7 @@ struct OpenDocument {
 }
 
 var document_bytes = slice_pool<u8> {};
+var document_text = slice_pool<u8> {};
 var documents: OpenDocument[>..] = [];
 var foreground: i64 = -1;
 
@@ -56,6 +60,52 @@ fn stored(span: SavedSpan) -> const u8[:] { document_bytes.items[span.a..span.b]
 
 fn release_bytes(span: SavedSpan) {
     if span.b > span.a { free_slice(document_bytes, document_bytes.items[span.a..span.b]); }
+}
+
+fn stored(span: TextSpan) -> const u8[:] { document_text.items[span.a..span.b] }
+
+fn release_bytes(span: TextSpan) {
+    if span.b > span.a { free_slice(document_text, document_text.items[span.a..span.b]); }
+}
+
+// File names and server metadata must not consume the editor's open-text
+// budget. Retain the old snapshot intact if the incoming text would exceed
+// that budget. This can happen briefly during a multi-document operation.
+fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_limit()) -> bool {
+    let old = documents[index].text;
+    if text.len > limit { return false; }
+    if text.len > limit - document_text.items.len {
+        var available = limit - text.len;
+        for doc, i in documents {
+            if i != index { available -= doc.text.b - doc.text.a; }
+        }
+        if available < 0 { return false; }
+    }
+    if index != foreground && documents[index].indexed { word_index::update(stored(old), text); }
+    release_bytes(old);
+    documents[index].text = TextSpan {};
+    if text.len == 0 { return true; }
+    if pooled::fits(document_text, text.len, limit) {
+        let span = alloc_copy(document_text, text);
+        let at = document_text.items.range_index(span);
+        documents[index].text = TextSpan { at, at + span.len };
+        return true;
+    }
+
+    // All the documents fit, but no single free run is large enough.
+    // Repack live spans together, keeping document IDs and versions stable.
+    var packed: u8[>..] = [];
+    for &doc, i in documents {
+        let start = packed.len;
+        if i == index { packed.append(text); }
+        else { packed.append(stored(doc.text)); }
+        doc.text = TextSpan { start, packed.len };
+    }
+    recycle_all(document_text);
+    let used = min(document_text.items.len, packed.len);
+    if used > 0 { let _ = alloc_copy(document_text, packed[..used]); }
+    if used < packed.len { let _ = alloc_copy(document_text, packed[used..]); }
+    true
 }
 
 fn document_index(path: const u8[:]) -> i64 {

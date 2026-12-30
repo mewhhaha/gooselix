@@ -85,7 +85,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         var user: u8[>..] = [];
         lsp::language_config(cwd, file, local, user);
         index = new_document(file, cwd, language, user, revision(), local, servers);
-        documents[index].text = retain_bytes(text);
+        if !store_snapshot(index, text) { closed(file); return; }
         ensure_git(index, encoding_name, local);
         restore_diagnostics(index, text);
         bind_document(index, user, "", true);
@@ -95,7 +95,6 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     let doc = documents[index];
     if stored(doc.text) != text {
         vcs::update_document(documents[index].git.diff, rpc::now(), false);
-        if doc.indexed { word_index::update(stored(doc.text), text); }
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
         for c in connections {
@@ -104,8 +103,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
-        release_bytes(doc.text);
-        documents[index].text = retain_bytes(text);
+        if !store_snapshot(index, text) { closed(file); return; }
         documents[index].version = version;
     }
     // A global capability change can stop every session. Rebind this
@@ -130,7 +128,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         cancel_signature();
         // Revoke first, before suspend_current could flush a debounced edit.
         if revoked { closed(file, true); }
-        suspend_current();
+        if !suspend_current() { closed(buffer.path); }
         begin_transaction(text, true);
         if changed { stop_servers(); }
         let index = document_index(file);
@@ -174,7 +172,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             ensure_git(foreground, encoding_name, trusted);
             bind_document(foreground, user, "", true);
             release_bytes(documents[foreground].text);
-            documents[foreground].text = SavedSpan {};
+            documents[foreground].text = TextSpan {};
         }
     }
     let edited = foreground >= 0 && documents[foreground].version != buffer.version;

@@ -290,10 +290,9 @@ fn send_changes(c: Connection) {
     }
 }
 
-fn suspend_current() {
+fn suspend_current() -> bool {
     if foreground >= 0 {
-        release_bytes(documents[foreground].text);
-        documents[foreground].text = retain_bytes(buffer.text);
+        if !store_snapshot(foreground, buffer.text) { return false; }
         documents[foreground].version = buffer.version;
     }
     for c in connections {
@@ -303,6 +302,7 @@ fn suspend_current() {
         c.client.focused = false;
     }
     foreground = -1;
+    true
 }
 
 fn detach_document(index: i64, revoke: bool) {
