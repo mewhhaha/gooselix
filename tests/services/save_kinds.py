@@ -3,16 +3,10 @@
 import argparse
 import json
 from pathlib import Path
-import sys
 import tempfile
 
 from peer import read, write
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from cli import EXE
-from interactive_reference import terminal_exit
-from workspace_sessions import environment
+from provider_reference import editors, fixture, session
 
 
 def serve():
@@ -58,26 +52,10 @@ def serve():
 def check(exe, kinds):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        file = base / "main.probe"
-        file.write_text("word\n")
-        config = base / "config/helix"
-        config.mkdir(parents=True)
-        (config / "languages.toml").write_text(f"""
-[[language]]
-name = "probe"
-scope = "source.probe"
-file-types = ["probe"]
-roots = []
-language-servers = ["fixture"]
-code-actions-on-save = {json.dumps(kinds, ensure_ascii=False)}
-
-[language-server.fixture]
-command = {json.dumps(sys.executable)}
-args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server"])}
-""")
+        options = "code-actions-on-save = " + json.dumps(kinds, ensure_ascii=False)
+        file = fixture(base, __file__, "word\n", language=options)
         steps = [(b"ix\x1b[27u:wq\r", 8, None)]
-        code = terminal_exit(exe, file, environment(tmp), steps, ready=b"KINDREADY")
-        assert code == 0, (exe, kinds, code)
+        session(exe, file, steps, b"KINDREADY")
         requested = base / "requested"
         got = [json.loads(row) for row in requested.read_text().splitlines()] if requested.exists() else []
         assert got == kinds, (exe, kinds, got)
@@ -93,7 +71,7 @@ def main():
         serve()
         return
     cases = [[], ["source.fixAll"], [""], ["a\0b"], ["", "a\nλ", "source.a", "source.a", "\0", ""]]
-    for exe in ([args.reference.resolve(), EXE] if args.reference else [EXE]):
+    for exe in editors(args.reference):
         for kinds in cases:
             check(exe, kinds)
         print(f"{len(cases)} on-save action sessions passed for {exe}", flush=True)

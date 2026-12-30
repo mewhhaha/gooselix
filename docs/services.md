@@ -268,6 +268,7 @@ python3 -B tests/dap_commands.py
 python3 -B tests/services/integration.py
 python3 -B tests/services/hunks.py
 python3 -B tests/services/diagnostic_sources.py
+python3 -B tests/services/diagnostic_positions.py --reference ../helix/target/debug/hx
 python3 -B tests/services/save_kinds.py --reference ../helix/target/debug/hx
 python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
@@ -296,7 +297,7 @@ python3 -B tests/services/debugpy_loopback.py
 
 The [Git status suite](../tests/services/status.py) checks 44 repository states, including staged and unstaged moves, unusual filenames, symlinks, line endings, conflicts and submodules with different ignore settings. It runs with the other service integrations and can also compare each result directly with the Rust provider.
 
-The [persistent diagnostics suite](../tests/services/diagnostic_sources.py) compares 3,382 report pairs against the fork's typed diagnostic equality. Both the immediate and incremental matchers check three sources. Cases cover reordered object keys, stable ties, absent and explicit severity, neighboring unsigned IDs and a change inside a large metadata object.
+The [persistent diagnostics suite](../tests/services/diagnostic_sources.py) compares 3,454 report pairs against the fork's typed diagnostic equality. Both the immediate and incremental matchers check six sources, including empty strings and embedded NULs. The [terminal test](../tests/services/diagnostic_positions.py) checks that a repeated report points to the original text after a new line is inserted. Reports without a source take the new positions, even when an empty source name is configured. Other cases cover reordered object keys, stable ties, absent and explicit severity, neighboring unsigned IDs and a change inside a large metadata object.
 
 The hunk suite checks 12,200 line comparisons, 12,057 single-line character edits and 12,200 multiline transactions against digests measured from the Rust checkout. The [snippet suite](../tests/services/snippets.py) compares rendered text and all tabstop ranges in 18,348 cases. These include mixed indentation, malformed markers, escaped literals and nested defaults. To compare individual cases, pass the matching Cargo dependencies directory and use the Rust toolchain that built it.
 

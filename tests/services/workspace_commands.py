@@ -3,16 +3,10 @@
 import argparse
 import json
 from pathlib import Path
-import sys
 import tempfile
 
 from peer import read, write
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from cli import EXE
-from interactive_reference import terminal_exit
-from workspace_sessions import environment
+from provider_reference import editors, fixture, session
 
 SERVER = "test server"
 COMPLETIONS = {"linebreak": "linebreak\nname", "return": "return\rname", "nultest": "nultest\0name",
@@ -68,23 +62,8 @@ def invocations():
 def check(exe, server=SERVER):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        file = base / "main.probe"
-        file.write_text("test\n")
         log = base / "commands"
-        config = base / "config/helix"
-        config.mkdir(parents=True)
-        (config / "languages.toml").write_text(f"""
-[[language]]
-name = "probe"
-scope = "source.probe"
-file-types = ["probe"]
-roots = []
-language-servers = [{json.dumps(server)}]
-
-[language-server.{json.dumps(server)}]
-command = {json.dumps(sys.executable)}
-args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
-""")
+        file = fixture(base, __file__, "test\n", log, name=server)
         expected = ["open"]
         steps = []
 
@@ -119,9 +98,9 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
         expected.append({"command": "refresh", "arguments": []})
         send("lsp-workspace-command refresh", f"RECEIVED{len(expected)}")
         send("q!", None)
-        code = terminal_exit(exe, file, environment(tmp), steps, ready=b"OPENED1", status_row=True)
+        session(exe, file, steps, b"OPENED1", status_row=True)
         got = [json.loads(row) for row in log.read_text().splitlines()]
-        assert code == 0 and got == expected, (exe, code, got, expected)
+        assert got == expected, (exe, got, expected)
         print(f"{len(steps) - 1} language server command checks passed for {exe}", flush=True)
 
 
@@ -134,9 +113,8 @@ def main():
         serve(args.server)
         return
     for server in [SERVER, "special\nserver\rname", "special\0server", ""]:
-        if args.reference:
-            check(args.reference.resolve(), server)
-        check(EXE, server)
+        for exe in editors(args.reference):
+            check(exe, server)
 
 
 if __name__ == "__main__":

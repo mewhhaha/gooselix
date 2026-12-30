@@ -4,6 +4,7 @@ namespace lsp;
 import lsp.position_cache;
 import lsp.lib;
 import core.diagnostic;
+import stdx.token_list;
 
 struct DiagnosticBatch {
     path: diagnostic::Field,
@@ -31,7 +32,7 @@ fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatc
     let level = rpc::integer(item, "severity");
     if level > batch.maximum && level <= 4 { return diagnostic::Stored.Ready; }
     let source, present = json::as_string(json::member(item, "source"));
-    if diagnostic::includes(unchanged, source) { return diagnostic::Stored.Ready; }
+    if present && token_list::includes(unchanged, source) { return diagnostic::Stored.Ready; }
     let range = read_range(json::member(item, "range"));
     let start = cached_position(doc, range.start, cursor);
     let b = cached_position(doc, range.end, cursor);
@@ -135,7 +136,7 @@ fn diagnostic_to_lsp_diagnostic(out: u8[>..]&, doc: Document,
     if d.level_present { format(out, ",\"severity\":", d.level); }
     out.append(",\"message\":");
     rpc::write_string(out, diagnostic::field(entries, d.message));
-    if d.source_present || d.source.a < d.source.b {
+    if d.source_present {
         out.append(",\"source\":");
         rpc::write_string(out, diagnostic::field(entries, d.source));
     }

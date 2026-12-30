@@ -21,7 +21,7 @@ fn completion_options(user: const toml::Tree&, lang: const u8[:]) -> i64, i64, i
 fn diagnostic_options(user: const toml::Tree&, lang: const u8[:], persistent: u8[>..]&) -> i64 {
     let sources = lsp::language_option(user,lang,"persistent-diagnostic-sources");
     if sources < 0 { persistent.append(lsp::language(lang).persistent_diagnostics); }
-    else { let _ = toml::strings(user,sources,persistent,0); }
+    else { let _ = toml::tokens(user,sources,persistent); }
     let severity = langconfig::severity(user,lsp::language_option(user,lang,"diagnostic-severity"));
     for level in 1..5 { if severity == diagnostic::label(level) { return level; } }
     4

@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
-EXPECTED = "43129bbd4006e6e712ef6a214f9162bf5fcc4afc9c649d1373a89ce273dbc470"
+EXPECTED = "a1eea63da81bf812e7ddaf155a4633055ff5eecc0f34bde628d3d50b34187079"
 REFERENCE = r"""
 use helix_lsp_types::Diagnostic;
 use std::io::{self, BufRead};
@@ -31,7 +31,7 @@ fn main() {
         let a = sorted(a);
         let b = sorted(b);
         let mut out = String::new();
-        for name in ["rustc", "clippy", "lint"] {
+        for name in ["rustc", "clippy", "lint", "", "a\0b", "\0"] {
             let from_source = |d: &&Diagnostic| d.source.as_deref() == Some(name);
             let unchanged = a.iter().filter(from_source).eq(b.iter().filter(from_source));
             out.push(if unchanged { '1' } else { '0' });
@@ -54,7 +54,7 @@ def cases():
         "severity": [None, -(2**31), -1, 0, 1, 4, 2**31 - 1],
         "code": [None, 0, "0", "E500", -2],
         "codeDescription": [None, desc, {**desc, "unused": 7}, {"href": "https://example.org/other"}],
-        "source": [None, "rustc", "", "clippy", "lint", "other"],
+        "source": [None, "rustc", "", "clippy", "lint", "other", "a\0b", "\0", "a", "b"],
         "tags": [None, [], [1], [1, 2], [2, 1], [1, 1, 2], [-3]],
         "relatedInformation": [None, [], [note], [dict(reversed(note.items()))],
                                [{**note, "other": 1}], [note, note]],
@@ -84,7 +84,7 @@ def cases():
     for i in range(2600):
         before = []
         for j in range(rng.randrange(1, 13)):
-            item = {"source": rng.choice(["rustc", "clippy", "lint", "other"]),
+            item = {"source": rng.choice(["rustc", "clippy", "lint", "other", "", None, "a\0b", "\0"]),
                     "message": f"problem {j} 🪿\n", "range": span(rng.randrange(3)),
                     "data": {"j": j, "details": [{"item": i, "extra": None}]}}
             if rng.randrange(3):
@@ -145,7 +145,7 @@ def main():
         assert not errors, f"{len(errors)} of {len(pairs)} source comparisons differ"
     digest = sha256(actual).hexdigest()
     assert digest == EXPECTED, f"Source comparison digest {digest}. Use --reference-dir for details."
-    print(f"{len(pairs)} diagnostic report pairs passed for three sources in both matching paths")
+    print(f"{len(pairs)} diagnostic report pairs passed for six sources in both matching paths")
 
 
 if __name__ == "__main__":

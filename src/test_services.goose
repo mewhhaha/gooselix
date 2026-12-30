@@ -12,6 +12,7 @@ import lsp.requests;
 import lsp.commands;
 import std;
 import stdx.pool;
+import stdx.token_list;
 import stdx.byte_lanes;
 import stdx.order;
 import core.transaction;
@@ -1387,7 +1388,7 @@ fn test_large_diagnostic_merge() {
     let file = diagnostic::store(previous, "/same");
     for i in [0, 2] {
         previous.entries.push(diagnostic::Diagnostic {
-            start: i, end: i + 1, line: 0, server: 41, identifier: header, path: file,
+            start: i, end: i + 1, line: 0, server: 41, identifier: header, source_present: true, path: file,
             message: diagnostic::store(previous, payload),
             source: diagnostic::store(previous, "lint"),
             tags: diagnostic::store(previous, payload), ..
@@ -1775,14 +1776,17 @@ fn diagnostic_source_case(line: const u8[:]) {
     assert(at >= 0);
     let d = svc::Report { 1, lsp::OffsetEncoding.Utf16, at, at, at, at + a.len,
                           [0; 4], ticket, svc::ReportRows {} };
+    let names = ["rustc", "clippy", "lint", "", "a\x00b", "\x00"];
+    var persistent: u8[>..] = [];
+    for name in names { token_list::add(persistent, name); }
     var turns = 0;
-    while !svc::compare_reports(d, b, "rustc\x00clippy\x00lint", 0) {
+    while !svc::compare_reports(d, b, persistent, 0) {
         turns++;
         assert(turns <= a.len + b.len + 2);
     }
     let right .= incoming::node(incoming::packet.state.report);
-    var out: u8[..6] = [];
-    for source in ["rustc", "clippy", "lint"] {
+    var out: u8[..12] = [];
+    for source in names {
         out.push(if svc::same_source(left, right, source) { '1' } else { '0' });
     }
     for source in svc::compared_sources {
@@ -5547,13 +5551,13 @@ fn test_diagnostic_picker_merge() {
 
 fn test_persistent_diagnostics() {
     var config: u8[>..] = [];
-    assert(svc::diagnostic_options(default_services, "rust", config) == 4 && config == "rustc\x00clippy");
+    assert(svc::diagnostic_options(default_services, "rust", config) == 4 && config == "rustc\xffclippy\xff");
     config.clear();
-    assert(svc::diagnostic_options(default_services, "haxe", config) == 4 && config == "haxe");
+    assert(svc::diagnostic_options(default_services, "haxe", config) == 4 && config == "haxe\xff");
     config.clear();
     var user = toml::Tree {};
     service_source(user,"[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
-    assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check");
+    assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check\xff");
     config.clear();
     var no_sources = toml::Tree {};
     service_source(no_sources,"[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");

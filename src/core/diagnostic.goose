@@ -3,6 +3,7 @@ namespace diagnostic;
 
 import std;
 import stdx.order;
+import stdx.token_list;
 import dictionary;
 import platform.linux;
 import core.chars;
@@ -73,15 +74,8 @@ fn store_until(d: Diagnostics&, value: const u8[:], at: i64&, dest: Field&, dead
 
 fn clear(d: Diagnostics&) { d.entries.clear(); d.data.clear(); }
 
-fn includes(sources: const u8[:], source: const u8[:]) -> bool {
-    if sources.len == 0 || source.len == 0 { return false; }
-    var a = 0;
-    for c, i in sources {
-        if c != 0 { continue; }
-        if sources[a..i] == source { return true; }
-        a = i + 1;
-    }
-    sources[a..] == source
+fn preserved(sources: const u8[:], d: const Diagnostics&, entry: Diagnostic) -> bool {
+    entry.source_present && token_list::includes(sources, field(d, entry.source))
 }
 
 // Document::replace_diagnostics sorts by (range, optional Severity,
@@ -183,7 +177,7 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
         if i < d.entries.len {
             let entry = d.entries[i];
             if entry.server == server && field(d, entry.identifier) == identifier &&
-               field(d, entry.path) == path && !includes(unchanged, field(d, entry.source)) {
+               field(d, entry.path) == path && !preserved(unchanged, d, entry) {
                 state.previous++;
                 continue;
             }
@@ -192,7 +186,7 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
         if state.single { return Publication.Fresh; }
         if j < fresh.entries.len {
             let entry = fresh.entries[j];
-            if includes(unchanged, field(fresh, entry.source)) { state.incoming++; continue; }
+            if preserved(unchanged, fresh, entry) { state.incoming++; continue; }
             if i >= d.entries.len || precedes(entry, d.entries[i], fresh.data, d.data) {
                 let copied = copy(fresh, entry, 1);
                 if copied == Stored.Pending { return Publication.Pending; }

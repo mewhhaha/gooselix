@@ -220,7 +220,7 @@ struct Language {
 }
 
 fn language(name: const u8[:]) -> Language {
-    if name == "rust" { return Language { id: name, servers: "rust-analyzer", roots: "Cargo.toml\x00Cargo.lock", persistent_diagnostics: "rustc\x00clippy", .. }; }
+    if name == "rust" { return Language { id: name, servers: "rust-analyzer", roots: "Cargo.toml\x00Cargo.lock", persistent_diagnostics: "rustc\xffclippy\xff", .. }; }
     if name == "sway" { return Language { id: name, servers: "forc", roots: "Forc.toml\x00Forc.lock", .. }; }
     if name == "toml" { return Language { id: name, servers: "taplo\x00tombi", tab_width: 2, .. }; }
     if name == "awk" { return Language { id: name, servers: "awk-language-server", tab_width: 2, .. }; }
@@ -495,7 +495,7 @@ fn language(name: const u8[:]) -> Language {
     if name == "nearley" { return Language { id: name, tab_width: 2, .. }; }
     if name == "kcl" { return Language { id: name, servers: "kcl-lsp", tab_width: 2, .. }; }
     if name == "bovex" { return Language { id: name, tab_width: 2, .. }; }
-    if name == "haxe" { return Language { id: name, servers: "haxe-language-server", roots: "haxelib.json\x00project.xml\x00build.hxml", persistent_diagnostics: "haxe", .. }; }
+    if name == "haxe" { return Language { id: name, servers: "haxe-language-server", roots: "haxelib.json\x00project.xml\x00build.hxml", persistent_diagnostics: "haxe\xff", .. }; }
     if name == "basic" { return Language { id: name, tab_width: 2, .. }; }
     if name == "freebasic" { return Language { id: name, .. }; }
     if name == "sgf" { return Language { id: name, tab_width: 2, .. }; }

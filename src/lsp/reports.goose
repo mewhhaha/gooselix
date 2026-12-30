@@ -9,6 +9,7 @@ import lsp_types.document_diagnostic;
 import slice_pool;
 import dictionary;
 import stdx.pool;
+import stdx.token_list;
 import lsp.incoming;
 
 struct Report {
@@ -108,10 +109,17 @@ struct ReportItem {
     severity: i64, row: i64, col: i64, index: i64, node: json::WireNode?,
 }
 
+fn persistent_source(sources: const u8[:], item: json::WireNode?) -> bool {
+    if sources.len == 0 { return false; }
+    let source, present = json::as_string(json::member(item, "source"));
+    present && token_list::includes(sources, source)
+}
+
 fn source_items(items: json::WireNode?, source: const u8[:], out: ReportItem[>..]&) {
     var item .= rpc::first(items);
     while item {
-        if rpc::string(item, "source") == source {
+        let name, present = json::as_string(json::member(item, "source"));
+        if present && name == source {
             let r = lsp::read_range(json::member(item, "range"));
             out.push(ReportItem { rpc::integer(item, "severity", MISSING_LEVEL), r.start.line, r.start.character, out.len, item });
         }
@@ -274,10 +282,10 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
             var decoded: u8[>..] = [];
             let previous, err = json::parse(report_body(d), nodes, decoded);
             if err.len == 0 {
-                for name in split(persistent, 0) {
-                    if name.len == 0 || !same_source(previous, items, name) { continue; }
-                    if unchanged.len != 0 { unchanged.push(0); }
-                    unchanged.append(name);
+                var at = 0;
+                while at < persistent.len {
+                    let name = token_list::next(persistent, at);
+                    if same_source(previous, items, name) { token_list::add(unchanged, name); }
                 }
             }
         }
@@ -329,7 +337,7 @@ fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encodi
     while node {
         counts[report_level(node)]++;
         if add_diagnostic_row(table, node) != svc_pool::Copy.Ready { return false; }
-        if !compare && persistent.len > 0 && diagnostic::includes(persistent, rpc::string(node, "source")) {
+        if !compare && persistent_source(persistent, node) {
             compare = true;
         }
         node .= node.next;

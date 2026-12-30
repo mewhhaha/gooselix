@@ -6,6 +6,7 @@
 namespace svc;
 
 import dictionary;
+import stdx.token_list;
 import lsp.incoming;
 import lsp.report_values;
 
@@ -31,9 +32,11 @@ var source_links: SourceLink[>..] = [];
 var kept_sources: u8[>..] = [];
 
 fn track_source(item: json::WireNode?, persistent: const u8[:]) -> i64 {
-    let source = rpc::string(item, "source");
-    for &name, i in compared_sources {
-        if source == persistent[name.a..name.b] { name.present = true; return i; }
+    let source, present = json::as_string(json::member(item, "source"));
+    if present {
+        for &name, i in compared_sources {
+            if source == persistent[name.a..name.b] { name.present = true; return i; }
+        }
     }
     comparison.remap = true;
     -1
@@ -164,9 +167,10 @@ fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadli
         compared_sources.clear();
         kept_sources.clear();
         var offset = 0;
-        for name in split(persistent, 0) {
-            if name.len > 0 { compared_sources.push(SourceCount { a: offset, b: offset + name.len, .. }); }
-            offset += name.len + 1;
+        while offset < persistent.len {
+            let start = offset;
+            let name = token_list::next(persistent, offset);
+            compared_sources.push(SourceCount { a: start, b: start + name.len, .. });
         }
     }
     if comparison.done { return true; }
@@ -202,8 +206,7 @@ fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadli
     for source in compared_sources {
         if source.changed || source.missing != 0 { comparison.remap = true; continue; }
         if !source.present { continue; }
-        if kept_sources.len > 0 { kept_sources.push(0); }
-        kept_sources.append(persistent[source.a..source.b]);
+        token_list::add(kept_sources, persistent[source.a..source.b]);
     }
     comparison.done = true;
     true

@@ -144,7 +144,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             if row == svc_pool::Copy.Pending { return false; }
             if row == svc_pool::Copy.NoSpace { work.failed = true; break; }
             work.counts[report_level(item)]++;
-            if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
+            if persistent_source(persistent, item) {
                 work.compare = true;
             } else { work.only_persistent = false; }
         }

@@ -122,7 +122,7 @@ def registry(root):
         if lang.get("code-actions-on-save"):
             fields.append("save_actions: " + tokens(lang["code-actions-on-save"]))
         if lang.get("persistent-diagnostic-sources"):
-            fields.append("persistent_diagnostics: " + goose("\0".join(lang["persistent-diagnostic-sources"])))
+            fields.append("persistent_diagnostics: " + tokens(lang["persistent-diagnostic-sources"]))
         words = lang.get("word-completion", {})
         if words.get("trigger-length"):
             fields.append(f'word_trigger: {words["trigger-length"]}')

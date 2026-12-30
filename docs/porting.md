@@ -302,7 +302,7 @@ The runner clears desktop environment variables and uses an empty search
 path so installed terminal and clipboard programs cannot change defaults.
 
 The language configuration suite checks 342 bundled language profiles,
-202 server definitions, and 2,016 overrides and malformed inputs. It compares
+202 server definitions, and 2,020 overrides and malformed inputs. It compares
 the fields used for file detection, editing, formatting, language servers
 and debug launches. Each fixture identifies a language and optionally a
 server. The reference adapter keeps just those defaults, merges each file

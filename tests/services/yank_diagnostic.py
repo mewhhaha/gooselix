@@ -1,18 +1,11 @@
 """Copy live language-server diagnostics to registers and a custom clipboard."""
 
 import argparse
-import json
 from pathlib import Path
-import sys
 import tempfile
 
 from peer import read, write
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from cli import EXE
-from interactive_reference import terminal_exit
-from workspace_sessions import environment
+from provider_reference import editors, fixture, session
 
 
 def serve():
@@ -66,32 +59,15 @@ def yanks():
 def check(exe, commands, expected, clipboard):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        file = base / "main.probe"
-        file.write_text("pr aa bb cc\n")
-        config = base / "config/helix"
-        config.mkdir(parents=True)
-        (config / "config.toml").write_text("""
+        file = fixture(base, __file__, "pr aa bb cc\n", editor="""
 [editor]
 default-yank-register = "a"
 [editor.clipboard-provider.custom]
 yank = ["cat", ["saved"]]
 paste = ["tee", ["saved"]]
 """)
-        (config / "languages.toml").write_text(f"""
-[[language]]
-name = "probe"
-scope = "source.probe"
-file-types = ["probe"]
-roots = []
-language-servers = ["fixture"]
-
-[language-server.fixture]
-command = {json.dumps(sys.executable)}
-args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server"])}
-""")
         steps = [(cmd.encode() + b"\r", 5, msg.encode() if msg else None) for cmd, msg in commands]
-        code = terminal_exit(exe, file, environment(tmp), steps, ready=b"YANKREADY", status_row=True)
-        assert code == 0, (exe, commands, code)
+        session(exe, file, steps, b"YANKREADY", status_row=True)
         assert file.read_text() == expected, (exe, commands, file.read_text())
         saved = base / "saved"
         if clipboard:
@@ -109,7 +85,7 @@ def main():
         serve()
         return
     cases = list(yanks())
-    for exe in ([args.reference.resolve(), EXE] if args.reference else [EXE]):
+    for exe in editors(args.reference):
         for case in cases:
             check(exe, *case)
         print(f"{len(cases)} diagnostic register sessions passed for {exe}", flush=True)
