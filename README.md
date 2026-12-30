@@ -31,6 +31,10 @@ Give `:open`, `:vsplit` or `:hsplit` a directory to open its file picker. Press 
 
 Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
 
+### Optimized builds
+
+Run `make native` to build `build/native/hx` with wtime's native CPU setting. Use `make pgo` to train the editor on editing, search, completion and picker workloads in three terminal configurations. The [profile-guided build](docs/porting.md#profile-guided-builds) produces `build/pgo/hx`. Run `make test-pgo` to test that binary and `make install-pgo` to install it as `gooselix`.
+
 ### Reference tables
 
 - [Commands you can run with `:` and their aliases](book/src/generated/typable-cmd.md)

@@ -6,13 +6,13 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 | --- | ---: | --- |
 | Same path | 108 | The crate-relative name is preserved in Goose |
 | Split | 23 | The matching module shares behavior with additional files |
-| Adapted | 79 | The implementation moved or uses a different abstraction |
+| Adapted | 80 | The implementation moved or uses a different abstraction |
 | Generated | 16 | A converter reads the original declarations or data |
 | Build | 2 | The Goose CLI and build handle versioning and grammar installation |
 | Extracted | 10 | The exporter captured cases from the original test generator |
 | Test | 30 | Related test coverage or support code, grouped by behavior |
 | Sample | 7 | Upstream input data with a Rust extension |
-| Omitted | 6 | No separate port for the reason shown |
+| Omitted | 5 | No separate port for the reason shown |
 
 The editor stores UTF-8 bytes in contiguous buffers, so rope readers and chunk iterators become byte slices and indexed operations. A Linux event loop, subprocesses and deferred work handle the tasks that use Tokio and thread pools in the Rust application. Protocol fields are decoded at their call sites when a standalone type is unnecessary.
 
@@ -347,7 +347,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/info.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/info.rs) | Adapted | [`term/ui/info.goose`](../src/term/ui/info.goose) |
 | [`src/input.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/input.rs) | Same path | [`view/input.goose`](../src/view/input.goose) |
 | [`src/keyboard.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/keyboard.rs) | Adapted | [`view/input.goose`](../src/view/input.goose), [`term/keymap.goose`](../src/term/keymap.goose), [`term/keymap/codes.goose`](../src/term/keymap/codes.goose) |
-| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/lib.rs) | Omitted | Rust crate exports |
+| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/lib.rs) | Adapted | [`view/editor.goose`](../src/view/editor.goose), [`view/tree.goose`](../src/view/tree.goose), [`term/ui/formatter.goose`](../src/term/ui/formatter.goose), [`term/commands/movement.goose`](../src/term/commands/movement.goose) |
 | [`src/macros.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/macros.rs) | Omitted | Rust borrow and lookup macros |
 | [`src/register.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/register.rs) | Same path | [`view/register.goose`](../src/view/register.goose) |
 | [`src/theme.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/theme.rs) | Same path | [`view/theme.goose`](../src/view/theme.goose) |

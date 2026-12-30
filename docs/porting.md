@@ -4,7 +4,7 @@ The reference is [mewhhaha/helix, commit a4148d28](https://github.com/mewhhaha/h
 
 ## Source layout
 
-The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Some library schemas, macros, alternate platform backends and maintenance tools have no separate port. The index lists them explicitly.
+The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Five files have no separate implementation. Two define Rust-only macros, two re-export modules and one implements the alternative Crossterm backend. The Linux editor uses the Termina input and output conventions.
 
 | Helix source | Gooselix | Porting approach |
 | --- | --- | --- |
@@ -177,3 +177,20 @@ make build/test_transaction build/test_editor
 build/test_transaction --
 build/test_editor --allow-files / --allow-env '*' --
 ```
+
+## Profile-guided builds
+
+The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to wtime. Build and train on the target machine. `make native` selects `--target-cpu native` and `make install-native` installs this variant. The normal executable, native build and profile-guided build use separate directories.
+
+| Command | Result |
+| --- | --- |
+| `make pgo-build` | Compile the instrumented `build/pgo/instrumented/hx` with `--pgo-gen` |
+| `make pgo-train` | Run the standard training sessions and merge their profiles when the instrumented build changes |
+| `make pgo-merge` | Merge current standard and manual profiles without running the workload |
+| `make pgo` | Build, train and compile `build/pgo/hx` using `--pgo-use` |
+| `make test-pgo` | Run the optimized binary through CLI, terminal and integrated service tests |
+| `make install-pgo` | Install the optimized launcher and ELF under `$(DESTDIR)$(PREFIX)/bin` |
+
+Training uses an isolated temporary home and generated source files. It drives a 120-column, 40-row pseudo-terminal with xterm, Kitty and Ghostty settings. Each session edits a buffer, opens a completion menu, undoes the change, scrolls, searches, filters file and buffer pickers, switches buffers and opens and closes split views. The two large Rust fixtures each have 24,000 assignments. Language servers stay disabled during training.
+
+To include a manual session, run `make pgo-build`, use `build/pgo/instrumented/hx` and exit normally. It writes `build/pgo/session.wtpgo` on exit. Each manual run replaces that file. Move it to a unique name under `build/pgo/raw/` before another run to keep more than one profile. Run `make pgo-merge` and `make pgo` to use the result. The merger ignores files older than the instrumented ELF, checks the wtime module identifier and edge layout, and sums counters with saturation. wtime validates the merged profile against the WebAssembly module before compiling it.

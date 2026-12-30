@@ -87,6 +87,7 @@ MOVED = {
     "view/annotations": "term/ui/formatter term/ui/inline",
     "view/annotations/diagnostics": "term/ui/text_decorations/diagnostics",
     "view/events": "view/sync term/application",
+    "view/lib": "view/editor view/tree term/ui/formatter term/commands/movement",
     "view/handlers": "view/sync term/application/handlers",
     "view/handlers/completion": "lsp/completion term/application/handlers",
     "view/handlers/dap": "dap/handlers",
@@ -105,7 +106,7 @@ OMITTED = {
     "tui/backend/crossterm": "The Linux build uses the Termina backend",
     "view/macros": "Rust borrow and lookup macros",
 }
-for crate in ("stdx", "tui", "view"):
+for crate in ("stdx", "tui"):
     OMITTED[crate + "/lib"] = "Rust crate exports"
 
 # Tests are grouped by behavior. A link means related coverage. Only the

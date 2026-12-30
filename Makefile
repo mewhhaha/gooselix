@@ -29,6 +29,8 @@ UNITS := platform encoding transaction history languages core core_lines core_co
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services words writer lsp_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
+PGO := $(BUILD)/pgo
+VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 
 .PHONY: FORCE all xtask docgen bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
@@ -92,6 +94,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(BUILD)/xtask $(RUN_FLAGS) theme-check
 	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" $(PYTHON) -B tests/xtask.py
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
+	$(PYTHON) -B tests/pgo.py
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_prompt.py
@@ -160,6 +163,50 @@ test-grammars-all: all $(BUILD)/xtask
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 $(BUILD)/gooselix $(BUILD)/gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
+
+# Native and profile-guided builds keep the portable launcher intact.
+# The WTPGO2 header binds the collected counters to this exact Wasm module.
+.PHONY: native pgo-build pgo-train pgo-merge pgo test-pgo install-native install-pgo
+native: $(BUILD)/native/hx
+pgo-build: $(PGO)/instrumented/hx
+pgo-train: $(PGO)/merged.wtpgo
+pgo-merge: pgo-build
+	$(PYTHON) -B contrib/pgo.py merge "$(PGO)"
+pgo: $(PGO)/hx
+
+$(BUILD)/native/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+	mkdir -p "$(@D)"
+	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native -o "$@.tmp"
+	mv "$@.tmp" "$@"
+
+$(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+	mkdir -p "$(@D)"
+	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
+	mv "$@.tmp" "$@"
+
+$(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
+	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
+
+$(PGO)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
+	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
+	mv "$@.tmp" "$@"
+
+$(addsuffix /gooselix,$(VARIANTS)): %/gooselix: scripts/gooselix %/gooselix.elf
+	install -m 755 $< "$@"
+
+$(addsuffix /hx,$(VARIANTS)): %/hx: %/gooselix
+	ln -sf gooselix "$@"
+
+test-pgo: pgo
+	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/cli.py
+	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/terminal.py
+	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/services/editor.py
+
+install-native: native
+install-pgo: pgo
+install-native install-pgo:
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 $(BUILD)/$</gooselix $(BUILD)/$</gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
 
 clean:
 	$(RM) -r build
