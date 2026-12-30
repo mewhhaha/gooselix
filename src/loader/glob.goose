@@ -68,7 +68,7 @@ fn byte_range(g: Set&, low: const u8[:], high: const u8[:]) -> bool {
     return true;
 }
 
-fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mode: Mode) -> bool {
+fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mode: Mode, fold_ascii: bool) -> bool {
     let start = g.intervals.len;
     var at = pos;
     let inverted = at < pattern.len && (pattern[at] == '!' || pattern[at] == '^');
@@ -81,6 +81,17 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
         if c == ']' && lower >= 0 {
             if !byte_range(g,pattern[lower..hx::next_char(pattern,lower)],pattern[upper..hx::next_char(pattern,upper)]) { return false; }
             if range_end { g.intervals.push(Interval { low:'-',high:'-' }); }
+            // Validate ranges before folding. [A-z] includes the
+            // punctuation between Z and a, while [a-Z] is invalid.
+            if fold_ascii {
+                let end = g.intervals.len;
+                for i in start..end {
+                    let span = g.intervals[i];
+                    let a = max(span.low,'A');
+                    let b = min(span.high,'Z');
+                    if a <= b { g.intervals.push(Interval { low:a+32,high:b+32 }); }
+                }
+            }
             pos = at+1;
             g.code.push(Instruction { op:Op.Class,a:start,b:g.intervals.len,negated:inverted });
             return true;
@@ -106,7 +117,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
     return true;
 }
 
-fn compile_code(g: Set&, pattern: const u8[:], mode: Mode) -> bool {
+fn compile_code(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool) -> bool {
     let empty_alternates = mode == Mode.EditorConfig;
     var unclosed = false;
     var braces: Group[>..] = [];
@@ -130,7 +141,7 @@ fn compile_code(g: Set&, pattern: const u8[:], mode: Mode) -> bool {
             } else { g.code.push(Instruction { op:Op.Star, .. }); }
         } else if c == '?' { g.code.push(Instruction { op:Op.Any, .. }); }
         else if c == '[' {
-            if !read_set_class(g,pattern,p,unclosed,mode) { return false; }
+            if !read_set_class(g,pattern,p,unclosed,mode,fold_ascii) { return false; }
         } else if c == '{' {
             braces.push(Group { branch:g.code.len, .. });
             g.code.push(Instruction { op:Op.Split, .. });
@@ -156,8 +167,9 @@ fn compile_code(g: Set&, pattern: const u8[:], mode: Mode) -> bool {
             }
         } else {
             if c == '\\' && p == pattern.len { return false; }
-            let b = if c == '\\' { pattern[p] } else { c };
+            var b = if c == '\\' { pattern[p] } else { c };
             if c == '\\' { p += 1; }
+            if fold_ascii && b >= 'A' && b <= 'Z' { b += 32; }
             g.code.push(Instruction { op:Op.Literal,a:b, .. });
         }
     }
@@ -235,9 +247,9 @@ fn literal_check(g: Set&, m: Mark) -> Check {
     return check;
 }
 
-fn compile_set(g: Set&, pattern: const u8[:], mode: Mode) -> Pattern, bool {
+fn compile_set(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool = false) -> Pattern, bool {
     let m = mark(g);
-    if !compile_code(g,pattern,mode) {
+    if !compile_code(g,pattern,mode,fold_ascii) {
         restore(g,m);
         return Pattern {},false;
     }

@@ -6505,6 +6505,40 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn file_interest_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::WireNode[>..] = [];
+        var strings: u8[>..] = [];
+        let root,error = json::parse(line,nodes,strings);
+        assert(error.len == 0);
+        var watchers = lsp::Watchers {};
+        var entry .= rpc::first(json::member(root,"events"));
+        while entry {
+            let id = rpc::string(entry,"id");
+            if json::member(entry,"watchers") { lsp::register(watchers,id,entry); }
+            else { lsp::unregister(watchers,id); }
+            entry .= entry.next;
+        }
+        var outputs: u8[>..] = [];
+        var path .= rpc::first(json::member(root,"paths"));
+        while path {
+            let name = rpc::text(path);
+            for directory in [false,true] {
+                outputs.push(if lsp::has_interest(root,name,directory) { '1' } else { '0' });
+            }
+            for typ in 1..4 {
+                outputs.push(if lsp::watched(watchers,name,typ) { '1' } else { '0' });
+            }
+            path .= path.next;
+        }
+        print(outputs);
+        lsp::reset(watchers);
+    }
+}
+
 fn workspace_argument_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6527,6 +6561,7 @@ fn workspace_argument_cases() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--file-interest" { file_interest_cases(); return; }
         if av[1] == "--workspace-arguments" { workspace_argument_cases(); return; }
         if av[1] == "--debug-templates" { debug_template_cases(); return; }
         if av[1] == "--debug-addresses" { debug_address_cases(); return; }

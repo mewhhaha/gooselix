@@ -141,6 +141,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/tui_protocol.py
 	$(PYTHON) -B tests/lsp_types.py
 	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services
+	$(PYTHON) -B tests/lsp_files.py --binary $(BUILD)/test_services
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_commands.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_templates.py
 	$(PYTHON) -B tests/services/words.py
