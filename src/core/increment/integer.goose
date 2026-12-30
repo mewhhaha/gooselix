@@ -70,8 +70,12 @@ fn write_digits(digits: const u8[:], prefix: const u8[:], total: i64,
 // right. Equivalently, shift each run by the change in digit count. Walk
 // the input left-to-right so a million underscores still take one append.
 fn format_integer(text: const u8[:], digits: const u8[:], prefix: const u8[:],
-                  original: i64, width: i64, first: i64, out: u8[>..]&) {
+                  original: i64, width: i64, first: i64, out: u8[>..]&, limit: i64) -> bool {
     let total = prefix.len+max(width,digits.len);
+    // Reserve all digits first, then account for each copied separator
+    // run. A carry may repeat a long run several times.
+    var remaining = limit-out.len-total;
+    if remaining < 0 { return false; }
     var written = 0;
     var at = first+total-original;
     var p = first;
@@ -87,6 +91,8 @@ fn format_integer(text: const u8[:], digits: const u8[:], prefix: const u8[:],
             var next = at;
             while next > prefix.len+spacing { next -= spacing; }
             while next < at {
+                remaining -= end-start;
+                if remaining < 0 { return false; }
                 write_digits(digits,prefix,total,written,next,out);
                 out.append(text[start..end]);
                 written = next;
@@ -94,6 +100,8 @@ fn format_integer(text: const u8[:], digits: const u8[:], prefix: const u8[:],
             }
         }
         if at > 0 {
+            remaining -= end-start;
+            if remaining < 0 { return false; }
             write_digits(digits,prefix,total,written,at,out);
             out.append(text[start..end]);
             written = at;
@@ -101,10 +109,11 @@ fn format_integer(text: const u8[:], digits: const u8[:], prefix: const u8[:],
         at += spacing;
     }
     write_digits(digits,prefix,total,written,total,out);
+    return true;
 }
 
-fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
-    if text.len == 0 || text[0] == '_' || text[text.len - 1] == '_' { return false; }
+fn integer(text: const u8[:], amount: i64, out: u8[>..]&, limit: i64) -> bool, bool {
+    if text.len == 0 || text[0] == '_' || text[text.len - 1] == '_' { return false,true; }
     var base = 10;
     if starts_with(text,"0x") { base = 16; }
     else if starts_with(text,"0o") { base = 8; }
@@ -125,16 +134,16 @@ fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
             continue;
         }
         let digit = ascii::hex_value(ch);
-        if digit < 0 || digit >= base || !add_digit(value,digit,base) { return false; }
+        if digit < 0 || digit >= base || !add_digit(value,digit,base) { return false,true; }
         if width == 0 || (width == 1 && sign) { zero_fill = zero_fill || ch == '0'; }
         if ch >= 'A' && ch <= 'F' { upper += 1; }
         else if ch >= 'a' && ch <= 'f' { upper -= 1; }
         width += 1;
     }
-    if width == 0 || text[text.len - 1] == '+' || text[text.len - 1] == '-' { return false; }
+    if width == 0 || text[text.len - 1] == '+' || text[text.len - 1] == '-' { return false,true; }
     let original = start+width;
     if base == 10 {
-        if negative(value) && (!sign || value.words != [0,0,0,SIGN]) { return false; }
+        if negative(value) && (!sign || value.words != [0,0,0,SIGN]) { return false,true; }
         if sign { negate(value); }
         if negative(value) { width -= 1; }
     }
@@ -149,6 +158,6 @@ fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
         if zero(value) { break; }
     }
     let prefix = if minus { "-" } else { text[..start] };
-    format_integer(text,digits,prefix,original,if zero_fill { width } else { 0 },first,out);
-    return true;
+    let fits = format_integer(text,digits,prefix,original,if zero_fill { width } else { 0 },first,out,limit);
+    return true,fits;
 }

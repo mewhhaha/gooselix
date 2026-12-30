@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_align": "8d0212def6a7e6ac8d11da7b961b27c723ab395d533a6e310f4655c4c0b9e31b",
     "selection_history": "80248382eb007a8a4619da84c8c59a92e250ba408d540d4a4533ec62029a7207",
     "copy_short_lines": "f77e72f901d39c51490853252992a14676f1a8934ec8f54d42a268171bf03afa",
     "multi_copy": "2472c04222a75286f43f54fca80ff8e764617df612fed4435b8b240524fbe67c",
@@ -303,6 +304,47 @@ def multi_format():
         keys = rng.choice(["", "", "v"]) + cmd + rng.choice(["", "", "", cmd, "u", "uU", "~"])
         yield {"input": text, "ranges": pairs, "primary": rng.randrange(len(pairs)),
                "keys": keys, "commands": True}
+
+
+def multi_align():
+    rng = random.Random(349723)
+    atoms = [
+        "a", "ALPHA", "é", "中", "🫠", "🫂", "👩‍👩‍👧‍👧", "🇬🇧", "🇨🇦", "\t",
+        "\t\t", "x", "ß", "\u2003", "\u200b", " ", "   ", "¼", "☀️", "0", "ΑΒ",
+    ]
+    for i in range(3072):
+        text = ""
+        pairs = []
+        p = 0
+        for line in range(rng.randint(2, 8)):
+            for _ in range(rng.randint(1, 6)):
+                prefix = rng.choice(atoms)
+                atom = rng.choice(atoms)
+                a = p + len(prefix.encode())
+                p = a + len(atom.encode())
+                text += prefix + atom
+                if rng.randrange(3):
+                    pairs.append([a,p] if rng.randrange(2) else [p,a])
+            eol = rng.choice(["\n", "\r\n"])
+            text += eol
+            p += len(eol)
+        if not pairs or i % 8 == 3:
+            pairs = multi_ranges(rng, text, i, rng.randint(2, 8))
+        if i % 3 == 0:
+            action = rng.choice(["&", "&&", "&u", "v&", "&uU", "&d", "&x"])
+        elif i % 3 == 1:
+            action = "r" + rng.choice(["🙂", "X", "é", "<ret>", "<tab>", "Σ", "🇨"])
+            action += rng.choice(["", "", "u", "uU", "x"])
+        else:
+            action = ":line-ending<space>" + rng.choice(["crlf", "lf", "c", "L", "CRLF", "cr"]) + "<ret>"
+            action += rng.choice(["", "", "u", "uU", "r<ret>", ":line-ending<ret>"])
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": action,
+            "commands": True,
+        }
 
 
 def multi_transform():
@@ -1010,6 +1052,7 @@ def main():
             multi_motion,
             multi_objects,
             multi_transform,
+            multi_align,
             multi_format,
             multi_delete,
             viewport,

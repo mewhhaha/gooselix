@@ -11,6 +11,7 @@ import core.line_ending;
 import core.selection;
 import core.transaction;
 import view.document;
+import platform.linux;
 import view.editor;
 import view.encoding;
 import view.transcode;
@@ -18,17 +19,23 @@ import term.commands.options;
 
 fn increment(e: Editor&, sign: i64) {
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
     var amount = count(e)*sign;
     for r in e.ranges {
         let start = hx::lo(r)+t.offset;
         let a = t.data.len;
-        if hx::increment(hx::fragment(e.text,r),amount,t.data) {
+        let changed,fits = hx::increment_bounded(hx::fragment(e.text,r),amount,t.data,t.budget.bytes);
+        if !fits { t.failure = hx::EditFailure.Document; break; }
+        if changed {
             hx::change_from(t,hx::lo(r),hx::hi(r),a);
+            if t.failure != hx::EditFailure.None { break; }
         }
         t.selection.push(hx::range(start,hx::hi(r)+t.offset));
         if e.register == '#' { amount += sign; }
     }
-    if t.edits.len > 0 && apply(e,t) && e.mode == Mode.Select { e.mode = Mode.Normal; }
+    if (t.failure != hx::EditFailure.None || t.edits.len > 0) && apply(e,t) && e.mode == Mode.Select {
+        e.mode = Mode.Normal;
+    }
 }
 
 fn sort_indices(text: const u8[:], keys: const hx::Range[:], order: i64[:], reverse: bool) {
@@ -47,9 +54,13 @@ fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
     if insensitive {
         var lowered: u8[>..] = [];
         var keys: hx::Range[>..] = [];
+        let limit = unix::document_limit();
         for r in e.ranges {
             let start = lowered.len;
-            hx::to_lower_case(hx::fragment(e.text,r),lowered);
+            if !hx::case_bounded(hx::fragment(e.text,r),hx::LetterCase.Lower,lowered,limit) {
+                fail(e,"Sort keys exceed the size limit for this build");
+                return;
+            }
             keys.push(hx::range(start,lowered.len));
         }
         sort_indices(lowered,keys,order,reverse);
@@ -73,21 +84,43 @@ fn indent_style(e: Editor&, arg: const u8[:], specified: bool) {
     else { command_error(e,"indent-style","invalid indent style"); }
 }
 
+// Empty lines can be adjacent. Emit a single replacement for each
+// contiguous run, just as a prepared change set would.
+fn convert_endings(t: hx::Transaction&, start: i64, end: i64, count: i64, newline: const u8[:]) {
+    if count == 0 || !hx::edit_fits(t,count*newline.len) { return; }
+    let a = t.data.len;
+    hx::repeat_bytes(t.data,newline,count);
+    hx::change_from(t,start,end,a);
+}
+
 fn line_ending(e: Editor&, arg: const u8[:], specified: bool) {
     if !specified { message(e,if e.docs[e.doc].crlf { "crlf" } else { "line feed" }); return; }
     var label: u8[>..] = [];
     label.append(arg);
     to_lower(label);
     if !starts_with(label,"lf") && !starts_with(label,"crlf") { command_error(e,"line-ending","invalid line ending"); return; }
-    e.docs[e.doc].crlf = label[0] == 'c';
-    let newline = eol(e.docs[e.doc]);
+    let crlf = starts_with(label,"crlf");
+    let newline = if crlf { "\r\n" } else { "\n" };
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
+    var first = -1;
+    var past = -1;
+    var count = 0;
     for b,i in e.text {
         if b != '\n' { continue; }
         let start = if i > 0 && e.text[i-1] == '\r' { i-1 } else { i };
-        if e.text[start..i+1] != newline { hx::change(t,start,i+1,newline); }
+        if e.text[start..i+1] == newline { continue; }
+        if start != past {
+            convert_endings(t,first,past,count,newline);
+            if t.failure != hx::EditFailure.None { break; }
+            first = start;
+            count = 0;
+        }
+        past = i+1;
+        count += 1;
     }
-    let _ = apply(e,t);
+    convert_endings(t,first,past,count,newline);
+    if apply(e,t) { e.docs[e.doc].crlf = crlf; }
 }
 
 fn character_info(e: Editor&) {
@@ -101,8 +134,17 @@ fn character_info(e: Editor&) {
     let enc = e.docs[e.doc].encoding;
     // encoding_rs uses UTF-8 for UTF-16 and replacement in the generic
     // character inspector. The document writer has its own UTF-16 path.
-    let output_utf8 = abs(encoding::unicode_units(enc)) == 2 || enc == "replacement";
-    let ascii_compatible = !output_utf8 && enc != "ISO-2022-JP";
+    let utf8 = encoding::utf8(enc);
+    let fallback_utf8 = abs(encoding::unicode_units(enc)) == 2 || enc == "replacement";
+    let ascii_compatible = !fallback_utf8 && enc != "ISO-2022-JP";
+    let limit = unix::document_limit();
+    // One grapheme can contain millions of combining marks. For UTF-8
+    // the description and hexadecimal bytes alone use four bytes per
+    // source byte, before code points and separators are included.
+    if utf8 && 4*(end-start) > limit {
+        command_error(e,"character-info","description exceeds the size limit for this build");
+        return;
+    }
     description.push('"');
     var p = start;
     while p < end {
@@ -112,11 +154,14 @@ fn character_info(e: Editor&) {
         else if ch == '\n' { description.append("\\n"); }
         else if ch == '\r' { description.append("\\r"); }
         else { push_utf8(description,ch); }
-        if p > start { unicode.push(' '); hex.append(" +"); }
-        unicode.append("U+");
-        format_int(unicode,ch,16,4,'0');
+        if utf8 {
+            if p > start { unicode.push(' '); }
+            unicode.append("U+");
+            format_int(unicode,ch,16,4,'0');
+        }
+        if p > start { hex.append(" +"); }
         encoded.clear();
-        if output_utf8 { encoded.append(e.text[p..q]); }
+        if utf8 || fallback_utf8 { encoded.append(e.text[p..q]); }
         else if !encoding::encode(e.text[p..q],enc,false,encoded) {
             var err: u8[>..] = [];
             err.push('\'');
@@ -131,10 +176,15 @@ fn character_info(e: Editor&) {
             return;
         }
         for b in encoded { hex.push(' '); format_int(hex,b,16,2,'0'); }
+        let overhead = if utf8 { 8 } else { 5 };
+        if description.len+unicode.len+hex.len+overhead > limit {
+            command_error(e,"character-info","description exceeds the size limit for this build");
+            return;
+        }
         p = q;
     }
     description.push('"');
-    if encoding::utf8(enc) { format(description," (",unicode,")"); }
+    if utf8 { format(description," (",unicode,")"); }
     if ascii_compatible && end == start+1 { format(description," Dec ",e.text[start] as i64); }
     format(description," Hex",hex);
     message(e,description);

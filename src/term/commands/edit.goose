@@ -169,16 +169,19 @@ fn paste_register(e: Editor&, name: i64, action: Paste) {
 
 fn replace_char(e: Editor&, ch: i64) {
     var t = hx::Transaction {};
-    var data: u8[>..] = [];
+    t.budget = edit_budget(e,false);
+    var unit: u8[>..] = [];
+    if ch == '\n' { unit.append(eol(e.docs[e.doc])); }
+    else { push_utf8(unit,ch); }
     for r in e.ranges {
-        data.clear();
-        var pos = hx::lo(r);
-        while pos < hx::hi(r) {
-            if ch == '\n' { data.append(eol(e.docs[e.doc])); }
-            else { push_utf8(data,ch); }
-            pos = hx::next_grapheme(e.text,pos);
-        }
-        hx::change(t,hx::lo(r),pos,data);
+        let text = hx::fragment(e.text,r);
+        var pos = 0;
+        var count = 0;
+        while pos < text.len { pos = hx::next_grapheme(text,pos,true); count += 1; }
+        if !hx::edit_fits(t,count*unit.len) { break; }
+        let a = t.data.len;
+        hx::repeat_bytes(t.data,unit,count);
+        hx::change_from(t,hx::lo(r),hx::hi(r),a);
     }
     let _ = apply(e,t);
     exit_select(e);
@@ -186,13 +189,18 @@ fn replace_char(e: Editor&, ch: i64) {
 
 fn transform_case(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
+    let action = if cmd == "switch_case" { hx::LetterCase.Switch }
+                 else if cmd == "switch_to_uppercase" { hx::LetterCase.Upper }
+                 else { hx::LetterCase.Lower };
     for r in e.ranges {
         let a = t.data.len;
-        let s = hx::fragment(e.text,r);
-        if cmd == "switch_case" { hx::switch_case(s,t.data); }
-        if cmd == "switch_to_uppercase" { hx::to_upper_case(s,t.data); }
-        if cmd == "switch_to_lowercase" { hx::to_lower_case(s,t.data); }
+        if !hx::case_bounded(hx::fragment(e.text,r),action,t.data,t.budget.bytes) {
+            t.failure = hx::EditFailure.Document;
+            break;
+        }
         hx::change_from(t,hx::lo(r),hx::hi(r),a);
+        if t.failure != hx::EditFailure.None { break; }
     }
     let _ = apply(e,t);
     exit_select(e);
@@ -229,37 +237,44 @@ fn join_selections(e: Editor&, select_space: bool) {
     let _ = apply(e,t);
 }
 
+struct Alignment { first: bool, column: i64 }
+
 fn align_selections(e: Editor&) {
     let tab = e.docs[e.doc].tab_width;
+    let revision = e.docs[e.doc].revision;
     var widths: i64[>..] = [];
-    var coords: hx::Position[>..] = [];
-    var prev = -1;
+    var coords: Alignment[>..] = [];
+    var line = hx::LineCursor {};
     var index = 0;
     var offset = 0;
     for r in e.ranges {
-        let p = hx::visual_coords_at_pos(e.text,r.head,tab,e.docs[e.doc].revision);
-        if p.row != hx::line_number(e.text,r.anchor,e.docs[e.doc].revision) { fail(e,"align cannot work with multi line selections"); return; }
-        if p.row != prev { index = 0; offset = 0; prev = p.row; }
+        let first = hx::seek_line(e.text,line,hx::lo(r),revision);
+        if hx::hi(r) > line.lf { fail(e,"align cannot work with multi line selections"); return; }
+        if first { index = 0; offset = 0; }
+        let column = hx::column_at_byte(e.text,line.start,r.head,tab,revision).visual;
         if widths.len == index { widths.push(0); }
-        widths[index] = max(widths[index],p.col-offset);
-        coords.push(p);
-        offset = p.col;
+        widths[index] = max(widths[index],column-offset);
+        coords.push(Alignment { first:first, column:column });
+        offset = column;
         index += 1;
     }
     for i in 1..widths.len { widths[i] += widths[i-1]; }
     var t = hx::Transaction {};
-    var spaces: u8[>..] = [];
-    prev = -1;
+    t.budget = edit_budget(e,true);
     for p,i in coords {
-        if p.row != prev { index = 0; offset = 0; prev = p.row; }
-        let n = max(0,widths[index]-p.col-offset);
-        spaces.resize(n,' ');
-        let pos = hx::lo(e.ranges[i]);
-        hx::change(t,pos,pos,spaces);
+        if p.first { index = 0; offset = 0; }
+        let n = max(0,widths[index]-p.column-offset);
+        if n > 0 {
+            if !hx::edit_fits(t,n) { break; }
+            let pos = hx::lo(e.ranges[i]);
+            let a = t.data.len;
+            t.data.resize(a+n,' ');
+            hx::change_from(t,pos,pos,a);
+        }
         offset += n;
         index += 1;
     }
-    let _ = apply(e,t);
+    if apply(e,t) { exit_select(e); }
 }
 
 fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {

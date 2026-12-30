@@ -1336,7 +1336,31 @@ fn check_increment(text: const u8[:], amount: i64, expected: const u8[:]) {
     }
 }
 
+fn bounded_transform_tests() {
+    var out: u8[>..] = [];
+    out.append("prefix");
+    assert(!hx::case_bounded("İ",hx::LetterCase.Lower,out,8));
+    assert(!hx::case_bounded("ΐ",hx::LetterCase.Upper,out,11));
+    assert(out == "prefix");
+    assert(!hx::case_bounded("İİİ",hx::LetterCase.Switch,out,14));
+    assert(out == "prefix");
+    assert(hx::case_bounded("ΣΣΣ",hx::LetterCase.Lower,out,12));
+    assert(out == "prefixσσς");
+    out.pop_n(6);
+    assert(hx::case_bounded("İ",hx::LetterCase.Switch,out,9));
+    assert(out == "prefixi̇");
+    let found,fits = hx::increment_bounded("9____9",10000,out,29);
+    assert(found && !fits && out == "prefixi̇");
+    let ok,room = hx::increment_bounded("9____9",10000,out,30);
+    assert(ok && room && out == "prefixi̇1____0____0____9____9");
+    let date,enough = hx::increment_bounded("23:59",1,out,34);
+    assert(date && !enough && out.len == 30);
+    let valid,space = hx::increment_bounded("23:59",1,out,35);
+    assert(valid && space && out[30..] == "00:00");
+}
+
 fn increment_tests() {
+    bounded_transform_tests();
     // The formatting arena can already hold earlier edits. A carry
     // repeats full separator runs even when a group is very wide.
     var digits: u8[>..] = "9";

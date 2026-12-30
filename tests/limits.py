@@ -106,6 +106,26 @@ def register_limits(root):
     print("Escaped selections, register capacities, history and fragmentation passed")
 
 
+def transform_limits(root):
+    # Replacing a grapheme (including a regional indicator pair) emits
+    # one replacement. Check growth before allocating the new bytes.
+    caption = "🇨🇦".encode() * 10000
+    check(root, "%ra", data=caption, expected=b"a"*10000)
+    for data, keys in [
+        (b"a" * (5 * MIB), "%r🙂"),
+        ("ΐ".encode() * (3 * MIB), "%~"),
+        (b"9" + b"_" * (2 * MIB) + b"9", "%1000000000<C-a>"),
+        (b"a\n"*5000 + b" "*4000 + b"a\n", "%sa<ret>&"),
+        (b"a\n" + b"\t"*4300000 + b"a\n", "%sa<ret>&"),
+    ]:
+        check(root, keys, data=data, message=b"document size limit", expected=data)
+    rows = b"a\n" * 530000
+    check(root, ":line-ending<space>crlf<ret>", data=rows, message=b"Too many changes", expected=rows)
+    blanks = b"\n" * 2100000
+    check(root, ":line-ending<space>crlf<ret>", data=blanks, expected=b"\r\n"*len(blanks))
+    print("Grapheme replacements, alignment, case, increments and line endings passed")
+
+
 def process_limits(root):
     original = b"a b c d\n"
     doc = root / "filter.txt"
@@ -289,6 +309,7 @@ if __name__ == "__main__":
         counted_edits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
+        transform_limits(Path(work))
         process_limits(Path(work))
         workspace_limits()
         git_limits(Path(work) / "repo")

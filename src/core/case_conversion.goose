@@ -4,6 +4,7 @@ namespace hx;
 
 import std;
 import core.chars;
+import core.transaction;
 
 fn to_pascal_case(text: const u8[:], out: u8[>..]&) {
     var at_start = true;
@@ -39,15 +40,6 @@ fn to_camel_case(text: const u8[:], out: u8[>..]&) {
     }
 }
 
-fn to_upper_case(text: const u8[:], out: u8[>..]&) {
-    var p = 0;
-    while p < text.len {
-        let ch, next = decode_char(text, p);
-        append_uppercase(out, ch);
-        p = next;
-    }
-}
-
 // Snippet transforms use char::to_lowercase on the capture iterator.
 // In particular, a final uppercase sigma stays an ordinary sigma.
 fn to_lower_case_with(text: const u8[:], out: u8[>..]&) {
@@ -73,26 +65,64 @@ fn cased_neighbor(text: const u8[:], pos: i64, before: bool) -> bool {
     return false;
 }
 
-fn to_lower_case(text: const u8[:], out: u8[>..]&) {
+enum LetterCase { Lower, Upper, Switch }
+
+fn map_letter(text: const u8[:], p: i64, next: i64, ch: i64, action: LetterCase, out: u8[>..]&) {
+    if action == LetterCase.Switch {
+        if char_is_lowercase(ch) { append_uppercase(out,ch); }
+        else if char_is_uppercase(ch) { append_lowercase(out,ch); }
+        else { out.append(text[p..next]); }
+    } else if action == LetterCase.Upper { append_uppercase(out,ch); }
     // Sigma itself is cased, so scanning adjacent case-ignorable runs
     // visits each run at most twice. Other letters need no context.
+    else if ch == 0x3A3 && cased_neighbor(text,p,true) && !cased_neighbor(text,next,false) {
+        push_utf8(out,0x3C2);
+    } else { append_lowercase(out,ch); }
+}
+
+fn case_bounded(text: const u8[:], action: LetterCase, out: u8[>..]&, limit: i64) -> bool {
+    let base = out.len;
     var p = 0;
+    var tail: u8[>..] = [];
     while p < text.len {
         let ch,next = decode_char(text,p);
-        if ch == 0x3A3 && cased_neighbor(text,p,true) && !cased_neighbor(text,next,false) {
-            push_utf8(out,0x3C2);
-        } else { append_lowercase(out,ch); }
+        // Non-ASCII runs share their table lookup, except for contextual
+        // lowercasing of Greek sigma. Check expansion before repeating.
+        let width = next-p;
+        if ch >= 128 && (ch != 0x3A3 || action != LetterCase.Lower) &&
+           next+width <= text.len && text[next..next+width] == text[p..next] {
+            var end = next+width;
+            while end+width <= text.len && text[end..end+width] == text[p..next] { end += width; }
+            tail.clear();
+            map_letter(text,p,next,ch,action,tail);
+            let count = (end-p)/width;
+            if count*tail.len > limit-out.len { out.pop_n(out.len-base); return false; }
+            repeat_bytes(out,tail,count);
+            p = end;
+            continue;
+        }
+        // Unicode's full case mappings produce at most three scalars.
+        // Check the exact UTF-8 length only in the last twelve bytes.
+        if limit-out.len >= 12 { map_letter(text,p,next,ch,action,out); }
+        else {
+            tail.clear();
+            map_letter(text,p,next,ch,action,tail);
+            if tail.len > limit-out.len { out.pop_n(out.len-base); return false; }
+            out.append(tail);
+        }
         p = next;
     }
+    return true;
+}
+
+fn to_lower_case(text: const u8[:], out: u8[>..]&) {
+    let _ = case_bounded(text,LetterCase.Lower,out,0x7fffffffffffffff);
+}
+
+fn to_upper_case(text: const u8[:], out: u8[>..]&) {
+    let _ = case_bounded(text,LetterCase.Upper,out,0x7fffffffffffffff);
 }
 
 fn switch_case(text: const u8[:], out: u8[>..]&) {
-    var p = 0;
-    while p < text.len {
-        let ch, next = decode_char(text, p);
-        if char_is_lowercase(ch) { append_uppercase(out, ch); }
-        else if char_is_uppercase(ch) { append_lowercase(out, ch); }
-        else { out.append(text[p..next]); }
-        p = next;
-    }
+    let _ = case_bounded(text,LetterCase.Switch,out,0x7fffffffffffffff);
 }
