@@ -46,6 +46,12 @@ async fn buffers() -> anyhow::Result<()> {
         };
         let mut app = Application::new(args, helpers::test_config(),Default::default(),
                                         WorkspaceTrust::fully_trusted())?;
+        // Fixture paths start as plain text. Reuse the fork's built-in
+        // language profiles for :lang, :open and path changes after startup.
+        use std::sync::{Arc, OnceLock};
+        static LOADER: OnceLock<Arc<helix_core::syntax::Loader>> = OnceLock::new();
+        let loader = LOADER.get_or_init(|| Arc::new(helix_core::config::default_lang_loader()));
+        app.editor.syn_loader.store(loader.clone());
         for key in parse_macro(spec["keys"].as_str().unwrap())? {
             app.handle_terminal_event(Ok(Event::Key(KeyEvent::from(key))));
             while let Ok(event) = app.editor.config_events.1.try_recv() {
@@ -85,25 +91,47 @@ async fn buffers() -> anyhow::Result<()> {
 FIELDS = (*differential.EDITOR_FIELDS, "file")
 FILES = {"a.txt": "alpha β\nbaz\nlast\n", "b.txt": "line one\r\n🐻\r\n", "c.txt": "third",
          "nest/d.txt": "four\n"}
+ENCODED_FILES = {
+    "u8.txt": b"\xef\xbb\xbf" + "αβ😀אב\nÉ ç日\n".encode(),
+    "ul.txt": b"\xff\xfe" + "AB漢字😃\n".encode("utf-16le"),
+    "ub.txt": b"\xfe\xff" + "AB漢字😃\n".encode("utf-16be"),
+    "latin.txt": b"caf\xe9 et Fran\xe7ais\n",
+    "un.txt": "日😃日ඞ¥😃¥\\😃\x1b高\x0e🎅\x0f€\ue5e5\nα〜\n".encode(),
+    "jis.txt": "東京日本語\n".encode("iso2022_jp"),
+}
 
 
-def prepare(root):
+def prepare(root, files):
     root.mkdir()
     (root / "nest").mkdir()
-    for name, text in FILES.items():
+    contents = {name: text.encode() for name, text in FILES.items()}
+    if any(name in ENCODED_FILES for name in files):
+        contents.update(ENCODED_FILES)
+    for name, data in contents.items():
         path = root / name
-        path.write_bytes(text.encode())
+        path.write_bytes(data)
         os.utime(path, (1600000000, 1600000000))
     newer = root / "newer.txt"
     newer.write_bytes(b"external\n")
     os.utime(newer, (1600000200, 1600000200))
 
 
+def disk_contents(path):
+    if path.is_dir():
+        return None
+    data = path.read_bytes()
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        # Keep the digest and failure output unambiguous for binary files.
+        return {"hex": data.hex()}
+
+
 def snapshot(root, state):
     view = {k: state[k] for k in FIELDS}
     for key in ("file", "status"):
         view[key] = view[key].replace(str(root), "<work>")
-    view["disk"] = {p.relative_to(root).as_posix(): None if p.is_dir() else p.read_bytes().decode()
+    view["disk"] = {p.relative_to(root).as_posix(): disk_contents(p)
                     for p in root.rglob("*")}
     return view
 
@@ -112,7 +140,7 @@ def reference(oracle, cases, root):
     requests = []
     for i, case in enumerate(cases):
         work = root / str(i)
-        prepare(work)
+        prepare(work, case["files"])
         requests.append(dict(case, root=str(work)))
     # Each session writes real files. A Rust panic must fail the run without
     # retrying earlier sessions in their already modified directories.
@@ -129,7 +157,7 @@ def reference(oracle, cases, root):
 
 
 def goose(case, root):
-    prepare(root)
+    prepare(root, case["files"])
     flags = ["--" + case["split"]] if case["split"] else []
     home = str(root.parent / "home")
     proc = subprocess.run(
@@ -198,6 +226,44 @@ def mixed(count, seed, write=False):
         yield dict(files=files, split=split, keys=keys)
 
 
+def metadata():
+    """Language detection and the active encoding follow the document."""
+    files = list(FILES)[:3]
+    changes = ["lang rust", "lang python", "lang text", "lang bad", "encoding windows-1252",
+               "encoding utf-16le", "encoding shift_jis", "encoding big5", "encoding utf8",
+               "encoding garbage", "encoding replacement"]
+    moves = ["gn", "gngp", "ga", "<C-w>w", "<C-w>w<C-w>w<C-w>w", "w", "ge", "u",
+             '"a', '"β', '"#', '"%']
+    commands = [
+        "lang", "encoding", "char", "rl", "rla", "n", "vs", "w", "w saved.rs", "w saved.txt",
+        "w! ./nest/saved.py", "mv ./temp.rs", "o file.go", "o b.txt", "o a.txt", "bc", "bc!",
+        "bca", "bco",
+    ]
+    suffixes = [
+        "", *map(command, commands), *moves, ":rl<ret>u", ":rl<ret>:encoding<ret>",
+        ":rl<ret>:char<ret>", "gn:rl<ret>gp", "gn:rla<ret>gp", "gn:lang python<ret>gp",
+        ":vs<ret>:lang rust<ret><C-w>w", ":w<ret>:rl<ret>", ":w<ret>:rl<ret>:encoding<ret>",
+        ":w saved.rs<ret>:lang<ret>",
+    ]
+    for split, start in [("", ""), ("vsplit", "iX<esc>"), ("hsplit", "wgnge")]:
+        for op, other in itertools.product(changes, suffixes):
+            yield dict(files=files, split=split, keys=start + command(op) + other)
+
+
+def encoded():
+    """Compare reloads, writes, reopening and undo on non-UTF-8 files."""
+    encodings = ["", "utf-8", "utf-16le", "utf-16be", "ISO-2022-JP", "windows-1252", "Big5",
+                 "shift_jis", "GBK", "gb18030", "EUC-KR", "replacement"]
+    commands = [
+        ":encoding<ret>", ":char<ret>", ":rl<ret>", ":rl<ret>:encoding<ret>", ":rl<ret>u",
+        ":rl<ret>:w<ret>", ":rl<ret>:encoding utf-8<ret>:w<ret>", ":w<ret>", ":w<ret>:rl<ret>",
+        ":w<ret>:rl<ret>u", ":w z.py<ret>", ":w test.txt<ret>:bc<ret>:o test.txt<ret>:encoding<ret>",
+    ]
+    for name, encoding, keys in itertools.product(ENCODED_FILES, encodings, commands):
+        start = command("encoding " + encoding) if encoding else ""
+        yield dict(files=[name], split="", keys=start + keys)
+
+
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
@@ -205,6 +271,9 @@ EXPECTED = {
     "focused": "e8a2172e843af9dc4f650beec70d196f0074cd687b211b25c4c5a55a7df6e8f7",
     "mixed": "b4af3017e94ae799366734cb74a8a9ebfe199ebe58044e2f332203d448c87e7d",
     "saving": "0032b17d6623e0eea90841d1d626db84217802adb1c7a698632990e1613c72cf",
+    "metadata": "f940e4abcc72e1332745cf80166a2cba235c4f127f521ce6c47459740c5ea804",
+    "encoded": "29676f0e611a7eee0028bcda3747bf96fa05b6801aa1bcc27a23ec0c3c2454c6",
+    "formats": "4eeceb7700c238e99ca4a080006cf11db1368e8b00d2932bb50edf008ee58a0d",
 }
 
 
@@ -258,10 +327,13 @@ def main():
         cases = list(scenarios())
         if args.quick:
             verify("quick", cases[::7], oracle, work)
+            verify("formats", list(metadata())[::128] + list(encoded())[::128], oracle, work)
         else:
             verify("focused", cases, oracle, work)
             verify("mixed", list(mixed(1800, 42121)), oracle, work)
             verify("saving", list(mixed(450, 56351, True)), oracle, work)
+            verify("metadata", list(metadata()), oracle, work)
+            verify("encoded", list(encoded()), oracle, work)
 
 
 if __name__ == "__main__":

@@ -126,6 +126,7 @@ python3 scripts/differential.py ../helix --commands --windows --random 54000 --s
 python3 scripts/differential.py ../helix --commands --windows --random 43000 --seed 920661 --insert 55000 --insert-seed 191830 --jobs 2
 python3 scripts/differential.py ../helix --commands --windows --random 40000 --seed 470923 --insert 42000 --insert-seed 32189 --jobs 1
 python3 scripts/differential.py ../helix --commands --windows --random 12000 --seed 50004 --insert 6800 --insert-seed 83411
+python3 scripts/differential.py ../helix --commands --windows --random 31000 --seed 114407 --insert 31000 --insert-seed 118745 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares the final text, directed ranges, primary selection, mode, status message, error flag, language, selected register, modified flag, pane count, buffer count and active buffer index. The inputs include 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -153,6 +154,8 @@ The eighth and ninth commands produced 106,988 and 116,987 matching comparisons.
 The tenth command produced 100,987 matching comparisons. Three more inputs hit the Rust grapheme assertion on the same CRLF text, including a directed two-selection edit.
 
 The eleventh command compared all twelve fields. Of 37,790 sessions, 37,788 matched. The Rust debug build stopped on the grapheme assertion once and on a subtraction overflow during repeated auto-pair insertion once.
+
+The twelfth command matched all twelve fields for all 80,990 sessions. The run recorded no variable outcomes or Rust panics.
 
 The offline suite also checks all nineteen inputs where the source editor panicked. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
@@ -243,7 +246,9 @@ select the matching libraries.
 
 ## File-backed comparisons
 
-`make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases.
+`make test-buffers` exercises 5,121 sessions, including 621 focused operations, 1,800 mixed sessions, 450 additional save sessions, 1,386 language and encoding changes and 864 encoded file sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases and 18 language and encoding cases.
+
+The encoded files cover UTF-8 and both UTF-16 byte orders with byte order marks, Latin text, ISO-2022-JP escape sequences and mixed scripts. Each session compares the on-disk bytes as well as the decoded buffer after writes, reloads, undo and reopening a saved file. Non-UTF-8 files use hex in the comparison output.
 
 Run `python3 -B tests/buffers.py --reference ../helix` to compare directly with the Rust editor. It builds an integration adapter in a temporary copy and waits for pending pre-save jobs and disk writes before the next key. Mixed save-all cases check state after Escape since concurrent writes may finish in either order. The focused cases also check the status message after a single save.
 
