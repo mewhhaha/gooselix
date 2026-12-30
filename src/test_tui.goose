@@ -84,6 +84,7 @@ fn main() {
     test_command_suggestions();
     test_bufferline();
     test_modal_select();
+    test_completion_pages();
     test_menu_metrics();
     test_completion_preview();
     test_preview_revisions();
@@ -2900,6 +2901,40 @@ fn test_modal_select() {
     assert(f.list_count == 2 && f.list_area == tui::rect(15,3,18,2));
     assert(tui::item_at(f,16,4) == 1 && tui::cell_at(f,16,4).glyph == 'E');
     assert(tui::cell_at(f,16,4).style.bg == selected.style.bg);
+}
+
+fn test_completion_pages() {
+    var full = tui::Frame {};
+    var page = tui::Frame {};
+    var items: u8[>..] = [];
+    var offsets: i64[>..] = [];
+    var styles: i64[>..] = [];
+    for i in 127 {
+        offsets.push(items.len);
+        format(items,"entry🪿",i,"\tmethod\n");
+        styles.push(if i%3 == 0 { 0xff5566 } else if i%5 == 0 { -2 } else { -1 });
+    }
+    offsets.push(items.len);
+    var rev = 0;
+    for total in [127, 51, 9, 127] {
+        rev++;
+        for height in [24, 9, 14, 5, 24] {
+            for selected in [-1,0,1,total-1,total-2,3,7,8,2,1,0] {
+                tui::begin_frame(full,93,height,"default");
+                tui::begin_frame(page,93,height,"default");
+                tui::set_cursor(full,5,1,tui::BLOCK);
+                tui::set_cursor(page,5,1,tui::BLOCK);
+                let first,end = tui::menu_page(page,total,selected);
+                let visible = items[offsets[first]..offsets[end]-1];
+                tui::completion(full,items[..offsets[total]-1],selected,"help",styles[..total],[25,10],rev);
+                tui::completion(page,visible,selected,"help",styles[first..end],[25,10],rev,first,total);
+                assert(page.menu_items.len <= 10 && page.menu_total == total);
+                assert(page.cells == full.cells && page.glyphs == full.glyphs);
+                assert(page.list_count == full.list_count && page.list_area == full.list_area);
+                assert(page.list_offset == full.list_offset && page.menu_scroll == full.menu_scroll);
+            }
+        }
+    }
 }
 
 fn test_menu_metrics() {

@@ -3,14 +3,17 @@ namespace tui;
 import std;
 import tui.buffer;
 
+fn menu_offset(scroll: i64, current: i64, height: i64) -> i64 {
+    clamp(scroll, max(0,current+1-max(1,height)), current)
+}
+
 fn list_bounds(f: Frame&, a: Rect, total: i64, selected: i64, pages: bool) -> i64 {
     let current = clamp(selected, 0, max(0,total - 1));
     // Pickers move by pages. Menus retain their current top row until
     // the selection would leave the visible window in either direction.
     var offset = current - current % max(1,a.height);
     if !pages {
-        let first = max(0,current+1-max(1,a.height));
-        offset = clamp(f.menu_scroll,first,current);
+        offset = menu_offset(f.menu_scroll,current,a.height);
         f.menu_scroll = offset;
         f.menu_visible = true;
     }

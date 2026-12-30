@@ -250,6 +250,7 @@ root struct Frame {
     menu_visible: bool = false,
     menu_source: u8[>..] = [],
     menu_revision: i64 = -1,
+    menu_first: i64 = 0, menu_total: i64 = 0,
     menu_items: TextLine[>..] = [],
     menu_columns: i64[>..] = [],
     picker_table: u8[..64] = "",
