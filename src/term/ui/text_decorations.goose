@@ -7,6 +7,7 @@ import core.selection;
 import view.gutter;
 import tui.buffer;
 import tui.text;
+import term.ui.color;
 
 struct Paint {
     text: Style,
@@ -101,6 +102,11 @@ fn diagnostic_kind(d: Diagnostic, kind: i64) -> bool {
 fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: Highlight[>..]&,
                        first: i64 = 0, past: i64 = 0x7fffffffffffffff) {
     if entries.len == 0 || first >= past { return; }
+    // Starts are sorted, ends can overlap arbitrarily. Find the first
+    // crossing range once for all severity layers.
+    var low = 0;
+    while low < entries.len && entries[low].end <= first { low += 1; }
+    if low == entries.len || entries[low].start >= past { return; }
     var fallback = scope_exact(theme,"diagnostic");
     if fallback < 0 { fallback = scope_exact(theme,"ui.cursor"); }
     if fallback < 0 { fallback = scope_exact(theme,"ui.selection"); }
@@ -112,7 +118,7 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
         if index < 0 { continue; }
         let style = theme.entries[index].style;
         var previous = -1;
-        for &d in entries {
+        for &d in entries[low..] {
             if d.start >= past { break; }
             if d.end <= first || d.start >= d.end || !diagnostic_kind(d,kind) { continue; }
             let a = max(first,d.start);
@@ -127,24 +133,43 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
     }
 }
 
-fn prepare_decorations(f: Frame&, wrapped: bool = false, focused: bool = true) {
+fn prepare_annotations(f: Frame&, wrapped: bool = false) {
     if f.inlays.len > 0 {
         // Label offsets preserve the order of the annotation layers at
         // each source byte, including padding before and after the hints.
-        sort(f.inlays) { a, b => a.pos < b.pos || (a.pos == b.pos && a.start < b.start) };
-        prepare_inlays(f,wrapped);
-    }
-    if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
-    diagnostic_overlays(f.theme,f.diagnostics,f.highlights);
-    if !focused {
-        var keep = 0;
-        for i in f.highlights.len {
-            if f.highlights[i].order >= DOCUMENT_HIGHLIGHT_ORDER { continue; }
-            if keep < i { f.highlights[keep] = f.highlights[i]; }
-            keep += 1;
+        var glyphs = true;
+        var ordered = true;
+        for &hint,i in f.inlays {
+            if hint.columns == 0 { glyphs = false; }
+            if i > 0 && f.inlays[i-1].pos > hint.pos { ordered = false; }
         }
-        f.highlights.pop_n(f.highlights.len-keep);
+        if !ordered { sort(f.inlays) { a, b => a.pos < b.pos || (a.pos == b.pos && a.start < b.start) }; }
+        if !glyphs { prepare_inlays(f,wrapped); }
     }
+    for i in 1..f.diagnostics.len {
+        if f.diagnostics[i-1].start > f.diagnostics[i].start {
+            sort(f.diagnostics) { a,b => a.start < b.start };
+            break;
+        }
+    }
+}
+
+// Document references, links, colors and diagnostics do not affect
+// line wrapping. Restrict their painting to the final formatted rows.
+fn visible_overlays(f: Frame&, focused: bool, size: i64, first: i64, past: i64) {
+    var keep = 0;
+    for i in f.highlights.len {
+        let h = f.highlights[i];
+        if h.start >= past || h.end <= first || (!focused && h.order >= DOCUMENT_HIGHLIGHT_ORDER) { continue; }
+        if keep < i {
+            f.highlights[keep] = h;
+            f.highlights[keep].order = h.order-(h.order%DOCUMENT_HIGHLIGHT_ORDER)+keep;
+        }
+        keep += 1;
+    }
+    f.highlights.pop_n(f.highlights.len-keep);
+    color_overlays(f,size,first,past);
+    diagnostic_overlays(f.theme,f.diagnostics,f.highlights,first,past);
     if f.highlights.len > 1 { sort(f.highlights) { a, b => a.start < b.start }; }
 }
 
@@ -154,6 +179,7 @@ fn prepare_decorations(f: Frame&, wrapped: bool = false, focused: bool = true) {
 fn prepare_inlays(f: Frame&, wrapped: bool) {
     var glyphs: Inlay[>..] = [];
     for hint in f.inlays {
+        if hint.columns > 0 { glyphs.push(hint); continue; }
         let label = f.labels[hint.start..hint.end];
         var glyph = hint;
         if !wrapped && !contains(label,'\t') && !contains(label,'\n') {

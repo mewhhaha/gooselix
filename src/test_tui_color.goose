@@ -23,7 +23,32 @@ fn main() {
     test_display();
     test_swatch_background();
     test_provider_order();
+    test_visible_values();
     print("CSS color tests passed");
+}
+
+// A value crossing the viewport boundary can mask a later overlapping
+// report. Keep source order without painting offscreen overlays.
+fn test_visible_values() {
+    var f = tui::Frame {};
+    let opts = tui::Options { color_swatches: false, color_values: true, .. };
+    tui::begin_frame(f,50,5,"default");
+    for i in 10000 {
+        tui::document_color(f,i*2,i*2+1,1.0,0.0,0.0,1.0);
+    }
+    tui::decorate_colors(f,20002,opts);
+    tui::visible_overlays(f,true,20002,19990,19994);
+    assert(f.highlights.len == 2 && f.inlays.len == 0);
+    assert(f.highlights[0].start == 19990 && f.highlights[1].end == 19993);
+    tui::begin_frame(f,50,5,"default");
+    tui::document_color(f,7,10,0.0,0.0,1.0,1.0);
+    tui::document_color(f,0,6,1.0,0.0,0.0,1.0);
+    tui::document_color(f,4,8,0.0,1.0,0.0,1.0);
+    tui::decorate_colors(f,10,opts);
+    tui::visible_overlays(f,true,10,5,9);
+    assert(f.highlights.len == 2);
+    assert(f.highlights[0].start == 5 && f.highlights[0].end == 6 && f.highlights[0].style.bg == 0xff0000);
+    assert(f.highlights[1].start == 7 && f.highlights[1].end == 9 && f.highlights[1].style.bg == 0x0000ff);
 }
 
 fn test_provider_order() {

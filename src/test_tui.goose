@@ -85,6 +85,7 @@ fn main() {
     test_inline_diagnostics();
     test_diagnostic_tags();
     test_overlay_order();
+    test_visible_overlays();
     test_diagnostic_panel();
     test_diagnostic_delay();
     test_annotated_motion();
@@ -709,7 +710,7 @@ fn test_cursor_column_walk() {
                 tui::inlay(f,start,"\tlong multiline inlay\n  second line");
                 for j in 35 { tui::inlay(f,start+word.len*j*11,": tuple<usize, usize> "); }
                 tui::inlay(f,text.len,"hint");
-                tui::prepare_decorations(f,wrapped);
+                tui::prepare_annotations(f,wrapped);
             }
             var walk = tui::CursorColumns {};
             var rows: tui::VisualLine[>..] = [];
@@ -1218,7 +1219,8 @@ fn test_diagnostic_tags() {
     // A point diagnostic still produces a message and a gutter marker,
     // but does not underline the following character.
     tui::diagnostic(f,0,25,25,1,"point");
-    tui::prepare_decorations(f);
+    tui::prepare_annotations(f);
+    tui::visible_overlays(f,true,26,0,26);
     // The overlapping deprecated ranges become one highlight span.
     assert(f.highlights.len == 8);
     var at = tui::OverlayCursor {};
@@ -1241,6 +1243,30 @@ fn test_diagnostic_tags() {
     assert(tui::cell_at(f,24,1).style.fg == 0x343434);
 }
 
+fn test_visible_overlays() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,64,12,"default");
+    tui::set_style(f.theme,"markup.link.url",tui::Style { fg: 1, add: tui::ITALIC, .. });
+    tui::set_style(f.theme,"diagnostic.error",tui::Style { fg: 2, add: tui::BOLD, .. });
+    tui::set_style(f.theme,"diagnostic.warning",tui::Style { fg: 3, .. });
+    tui::set_style(f.theme,"ui.highlight",tui::Style { fg: 4, .. });
+    tui::diagnostic(f,1,2,20001,1,"crossing");
+    for i in 10000 {
+        tui::diagnostic(f,i,2*i,2*i+1,2,"line");
+        tui::highlight(f,2*i,2*i+1,"markup.link.url");
+    }
+    tui::highlight(f,19992,19993,"ui.highlight");
+    tui::prepare_annotations(f);
+    tui::visible_overlays(f,true,20002,19990,19994);
+    assert(f.highlights.len == 6);
+    var at = tui::OverlayCursor {};
+    let first = tui::overlay_at(at,f.highlights,19990);
+    assert(first.fg == 2 && first.add == (tui::ITALIC | tui::BOLD));
+    assert(tui::overlay_at(at,f.highlights,19991).fg == 2);
+    assert(tui::overlay_at(at,f.highlights,19992).fg == 4);
+    assert(tui::overlay_at(at,f.highlights,19994) == tui::Style {});
+}
+
 fn test_overlay_order() {
     var f = tui::Frame {};
     for focused in [false,true] {
@@ -1254,7 +1280,8 @@ fn test_overlay_order() {
         tui::highlight(f,5,7,"tabstop");
         tui::highlight_style(f,1,6,tui::Style { fg: 6, bg: 7, .. });
         tui::diagnostic(f,0,2,7,1);
-        tui::prepare_decorations(f,false,focused);
+        tui::prepare_annotations(f);
+        tui::visible_overlays(f,focused,8,0,8);
         var overlay = tui::OverlayCursor {};
         assert(tui::overlay_at(overlay,f.highlights,0).fg == 1);
         assert(tui::overlay_at(overlay,f.highlights,1).fg == 6);
@@ -1505,7 +1532,7 @@ fn test_annotated_wrap_windows() {
         for j in 1280 { label.append(piece); }
         tui::begin_frame(frame,40,9,"default");
         tui::inlay(frame,byte,label);
-        tui::prepare_decorations(frame,true);
+        tui::prepare_annotations(frame,true);
         tui::bind_annotations(frame,vp,opts,text.len,true);
         assert((generation == tui::annotations.hint_layout) == (i == 1));
         generation = tui::annotations.hint_layout;

@@ -96,6 +96,40 @@ fn selection_frames(count: i64, moving: bool, columns: bool, wrapped: bool = fal
           (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
 }
 
+// Exercise viewport clipping with complete service replies. Include the
+// cost of ingesting the reports, as the real editor does on each frame.
+fn decoration_frames(kind: i64) {
+    let rows = 15000;
+    let sample = "word #FFAABB word\n";
+    var text: u8[>..] = [];
+    for i in rows { text.append(sample); }
+    let opts = tui::Options { diagnostic_view: 36, color_swatches: kind == 2, color_values: true,
+                              syntax: false, revision: 837026, .. };
+    hx::index_lines(text,opts.revision);
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    var emitted = 0;
+    var start = clock_ns();
+    let frames = 8;
+    for i in frames+1 {
+        tui::begin_frame(f,114,34,"default");
+        for j in rows {
+            let at = j*sample.len;
+            if kind == 0 { tui::diagnostic(f,j,at,at+4,j%4+1,"Yet another unresolved reference"); }
+            else { tui::document_color(f,at+5,at+12,1.0,0.2,0.3,1.0); }
+        }
+        let primary = (rows-4-i%5)*sample.len;
+        tui::draw_view(f,f.bounds,vp,text,[hx::point(primary)],0,"a.txt","normal",false,true,opts);
+        out.clear();
+        tui::end_frame(f,out);
+        if i == 0 { start = clock_ns(); }
+        else { emitted += out.len; }
+    }
+    print(rows," ",if kind == 0 { "diagnostics" } else if kind == 1 { "colors" } else { "colors and swatches" },
+          " ",(clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+}
+
 fn main() {
     var lines = 10000;
     if arg_count() > 1 {
@@ -133,6 +167,7 @@ fn main() {
     selection_frames(120000,true,false);
     selection_frames(120000,true,true);
     selection_frames(600,true,true,true);
+    for kind in 3 { decoration_frames(kind); }
     preview_frames();
     var source: u8[>..] = [];
     if arg_count() > 2 { arg(2,source); }

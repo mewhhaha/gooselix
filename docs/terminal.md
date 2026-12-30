@@ -43,6 +43,10 @@ including the cursor at EOF. The cache keeps the primary selection even
 when it is offscreen. With cursor columns enabled, every cursor contributes
 to the visible columns. The renderer walks them in source order and shares
 the current line's wrap points, tab stops and inlay positions.
+The renderer clips diagnostic, link and color highlights to the rows it
+will paint. Swatches remain in the document layout because they change
+line wrapping and cursor motion. Overlapping color values keep the first
+provider's priority even when that range starts above the viewport.
 It always redraws status lines and skips pane caching when breakpoints
 are present. Cursor positions and mouse coordinates travel with the cells.
 The terminal diff skips identical rows when both glyph arenas match.
@@ -482,7 +486,9 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   single 65,000-byte wrapped line with 64 hints. Both runs also measure
   120,000 selections with a stationary primary cursor, a moving primary
   cursor and cursor columns enabled. A fourth case puts 600 selections
-  on a single wrapped line with 64 hints. The native run measures
+  on a single wrapped line with 64 hints. Three more cases ingest 15,000
+  diagnostics, color values or color values with swatches per frame.
+  The native run measures
   scrolling and editing with Rust macro arguments
   and with two Rust documents of up to 12,000 lines each side by side.
   When Markdown is installed it also exercises Rustdoc injections.

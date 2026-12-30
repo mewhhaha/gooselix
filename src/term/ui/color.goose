@@ -54,24 +54,50 @@ fn decorate_colors(f: Frame&, size: i64, opts: const Options&) {
     f.color_swatches = opts.color_swatches;
     f.color_values = opts.color_values;
     if f.colors.len == 0 || (!opts.color_swatches && !opts.color_values) { return; }
-    // The service supplies equal starts in configured provider order.
-    // All reports produce swatches, but value overlays must be disjoint.
-    sort(f.colors) { a,b => a.start < b.start || (a.start == b.start && a.order < b.order) };
-    var end = -1;
-    for c in f.colors {
-        if c.end > size { continue; }
-        let color = composite_rgba(c.r,c.g,c.b,c.a,f.base.bg);
-        if opts.color_swatches { inlay(f,c.start,"■",color); }
-        if opts.color_values && c.start >= end {
-            highlight_style(f,c.start,c.end,color_preview(color));
-            end = c.end;
+    // The service normally supplies sorted starts in provider order.
+    // Sorting is still needed for a mapped preview or an unsorted caller.
+    for i in 1..f.colors.len {
+        if f.colors[i-1].start > f.colors[i].start {
+            sort(f.colors) { a,b => a.start < b.start || (a.start == b.start && a.order < b.order) };
+            break;
         }
     }
-    // A separate padding layer follows all swatches at the same byte.
-    if opts.color_swatches {
-        for c in f.colors {
-            if c.end <= size { inlay(f,c.start," ",f.base.fg); }
+    if !opts.color_swatches { return; }
+    // Swatches affect layout and motion, even on a line outside the
+    // viewport. Emit measured single-cell glyphs in source order. The
+    // padding layer follows all reports at the same byte.
+    var i = 0;
+    while i < f.colors.len {
+        let at = f.colors[i].start;
+        let before = f.inlays.len;
+        while i < f.colors.len && f.colors[i].start == at {
+            let c = f.colors[i];
+            i += 1;
+            if c.end > size { continue; }
+            let color = composite_rgba(c.r,c.g,c.b,c.a,f.base.bg);
+            inlay(f,at,"■",color);
+            f.inlays[f.inlays.len-1].columns = 1;
         }
+        let count = f.inlays.len-before;
+        for j in count {
+            inlay(f,at," ",f.base.fg);
+            f.inlays[f.inlays.len-1].columns = 1;
+        }
+    }
+}
+
+// Value overlays never affect layout. Preserve provider precedence
+// across the left edge, but only composite the visible colors.
+fn color_overlays(f: Frame&, size: i64, first: i64, past: i64) {
+    if !f.color_values { return; }
+    var end = -1;
+    for &c in f.colors {
+        if c.start >= past { break; }
+        if c.start < end || c.end > size { continue; }
+        end = c.end;
+        if c.end <= first { continue; }
+        let color = composite_rgba(c.r,c.g,c.b,c.a,f.base.bg);
+        highlight_style(f,max(first,c.start),min(past,c.end),color_preview(color));
     }
 }
 

@@ -53,20 +53,26 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             if focused && !has_annotations(vp,opts) {
                 if f.diagnostics.len > 0 || f.inlays.len > 0 || f.colors.len > 0 {
                     decorate_colors(f,text.len,opts);
-                    prepare_decorations(f,wraps(vp.width,opts));
+                    prepare_annotations(f,wraps(vp.width,opts));
                 }
                 bind_annotations(f,vp,opts,cursor,expanded);
             }
         } else {
             let origin = f.glyphs.len;
             decorate_colors(f,text.len,opts);
-            prepare_decorations(f,wraps(vp.width,opts),focused);
+            prepare_annotations(f,wraps(vp.width,opts));
             if focused { bind_annotations(f,vp,opts,cursor,expanded); }
             var rows: VisualLine[>..] = [];
             let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);
             draw_rulers(f,body,vp.left,opts);
             if first < rows.len {
-                let past = min(rows.len,first + body.height + vp.virtual_offset);
+                let past = min(rows.len,first + body.height + max(0,vp.virtual_offset));
+                let last = rows[past-1];
+                // A wrap inside a swatch can push the source grapheme
+                // onto the next row. Retain its inherited style.
+                let trailing = last.hint_end > 0 && f.inlays[last.hint_end-1].pos == last.end;
+                let end = last.end + (if trailing { 1 } else { 0 });
+                visible_overlays(f,focused,text.len,rows[first].start,end);
                 highlight_rows(f,path,text,rows[first..past],vp,opts);
             }
             let ctx = ViewContext {
