@@ -25,7 +25,7 @@ fn write_list_item(s: const Store&, out: u8[>..]&, entry: Thread, found: Locatio
     out.append(",\"relocated\":");
     let located = found.outcome == Outcome.Found;
     let original = entry.original_anchor;
-    json::format_bool(out, located && (found.start != original.start || found.end != original.end));
+    json::format_bool(out, located && ((found.start as u64) != original.start || (found.end as u64) != original.end));
     out.append(",\"location\":");
     if located {
         format(out, "{\"range\":{\"start\":", found.start, ",\"end\":", found.end,

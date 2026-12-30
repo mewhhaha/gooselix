@@ -19,10 +19,10 @@ fn read_string(s: Store&, node: json::Node?, key: const u8[:], err: u8[>..]&, op
     put(s, raw)
 }
 
-fn read_number(node: json::Node?, key: const u8[:], err: u8[>..]&) -> i64 {
+fn read_number(node: json::Node?, key: const u8[:], err: u8[>..]&) -> u64 {
     let n, ok = json::as_i64(json::member(node, key));
-    if !ok || n < 0 { invalid(err, key); return 0; }
-    n
+    if !ok { invalid(err, key); return 0; }
+    n as! u64
 }
 
 fn read_bool(node: json::Node?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> bool {
@@ -114,7 +114,7 @@ fn read_legacy(s: Store&, root: json::Node?, err: u8[>..]&) {
     var comment .= elements(root, "comments", err);
     while comment {
         let id = read_number(comment, "id", err);
-        if id >= 9223372036854775807 { err.append("Review IDs exhausted"); return; }
+        if id == MAX_ID { err.append("Review IDs exhausted"); return; }
         let anchor = read_anchor(s, json::member(comment, "anchor"), err);
         let target = if anchor.reference.a < 0 { head } else { anchor.reference };
         var entry = new_session(s, target, Field {}, Field {}, snapshot);
@@ -134,11 +134,11 @@ fn read_legacy(s: Store&, root: json::Node?, err: u8[>..]&) {
 }
 
 fn from_bytes(s: Store&, bytes: const u8[:], err: u8[>..]&) -> bool {
-    if !encoding::valid_utf8(bytes) { return fail(err, "Invalid review sidecar: invalid UTF-8"); }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
     if error.len != 0 { review_schema::syntax_error(bytes, error, err); return false; }
+    review_schema::retain_unsigned(bytes, parsed);
     if !review_schema::valid(bytes, root, "Version", err) { return false; }
     let version = read_number(root, "version", err);
     if version == 1 && !review_schema::valid(bytes, root, "Legacy", err) { return false; }
@@ -260,7 +260,12 @@ fn indent(out: u8[>..]&, depth: i64) {
 // sort CLI object keys like serde_json::Value. No changes inside quoted text.
 recursive fn pretty_value(node: json::Node?, out: u8[>..]&, depth: i64, sorted: bool) {
     let object = rpc::object(node);
-    if !object && !rpc::array(node) { rpc::value(out, node); return; }
+    if !object && !rpc::array(node) {
+        let n, ok = json::as_i64(node);
+        if ok { format_uint(out, n as! u64); }
+        else { rpc::value(out, node); }
+        return;
+    }
     out.push(if object { '{' } else { '[' });
     var item .= rpc::first(node);
     if item {
@@ -306,6 +311,7 @@ fn pretty(bytes: const u8[:], out: u8[>..]&, sorted: bool) -> bool {
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
     if error.len != 0 { return false; }
+    review_schema::retain_unsigned(bytes, parsed);
     pretty_value(root, out, 0, sorted);
     out.push('\n');
     true

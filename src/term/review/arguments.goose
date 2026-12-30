@@ -100,11 +100,11 @@ fn parse(argv: u8[:][:], args: Arguments&, err: u8[>..]&) -> bool {
     true
 }
 
-fn number(args: const Arguments&, key: const u8[:], err: u8[>..]&, fallback: i64 = -1) -> i64 {
+fn identifier(args: const Arguments&, key: const u8[:], err: u8[>..]&, fallback: i64 = -1) -> u64 {
     if !has(args, key) {
-        if fallback >= 0 { return fallback; }
+        if fallback >= 0 { return fallback as u64; }
         format(err, "Missing --", key);
-        return -1;
+        return 0;
     }
     let text = option(args, key);
     let digits = if starts_with(text, "+") { text[1..] } else { text };
@@ -124,8 +124,15 @@ fn number(args: const Arguments&, key: const u8[:], err: u8[>..]&, fallback: i64
         if text.len == 0 { err.append("cannot parse integer from empty string"); }
         else if too_large { err.append("number too large to fit in target type"); }
         else { err.append("invalid digit found in string"); }
-        return -1;
+        return 0;
     }
+    value
+}
+
+// File positions beyond our address space are rejected by line_range.
+fn number(args: const Arguments&, key: const u8[:], err: u8[>..]&, fallback: i64 = -1) -> i64 {
+    let value = identifier(args, key, err, fallback);
+    if err.len > 0 { return -1; }
     if value > 9223372036854775807 { return 9223372036854775807; }
     value as i64
 }

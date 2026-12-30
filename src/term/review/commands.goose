@@ -133,8 +133,8 @@ fn edit_thread(args: const Arguments&, s: Store&, message: const u8[:],
     var index = -1;
     out.push('{');
     if command == "edit" || command == "remove" {
-        let id = number(args, "message", err);
-        if id < 0 { return false; }
+        let id = identifier(args, "message", err);
+        if err.len > 0 { return false; }
         let which, item = message_thread(s, id);
         if command == "remove" {
             if which < 0 { return fail(err, "Review comment no longer exists"); }
@@ -146,15 +146,15 @@ fn edit_thread(args: const Arguments&, s: Store&, message: const u8[:],
         set_text(s, item, message);
         index = which;
     } else {
-        let id = number(args, "thread", err);
-        if id < 0 { return false; }
+        let id = identifier(args, "thread", err);
+        if err.len > 0 { return false; }
         index = thread(s, id);
         if command == "reply" {
             if index < 0 { format(err, "Unknown review thread ", id); return false; }
             var reviewer: u8[>..] = [];
             author(args, reviewer);
             let fresh = reply(s, index, reviewer, message, err);
-            if fresh < 0 { return false; }
+            if err.len > 0 { return false; }
             format(out, "\"message_id\":", fresh, ",");
         } else {
             if index < 0 { return fail(err, "Unknown review thread"); }

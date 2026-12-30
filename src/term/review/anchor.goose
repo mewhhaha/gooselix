@@ -122,7 +122,7 @@ fn new_anchor(s: Store&, input: const u8[:], index: const Index&, start: i64, en
     let before = byte_at(input, index, max(0, start - 40));
     let after = byte_at(input, index, min(index.chars, end + 40));
     Anchor {
-        base: reference.a >= 0, reference: reference, start: start, end: end,
+        base: reference.a >= 0, reference: reference, start: start as u64, end: end as u64,
         quote: put(s, input[a..quote_end]), prefix: put(s, input[before..a]), suffix: put(s, input[b..after]),
         selection_hash: digest(s, input[a..b]),
     }
@@ -135,9 +135,9 @@ fn hash_matches(input: const u8[:], expected: const u8[:]) -> bool {
 }
 
 fn selection_matches(s: const Store&, anchor: Anchor, input: const u8[:], index: const Index&,
-                     start: i64, end: i64) -> bool {
-    if start < 0 || start > end || end > index.chars || end - start != anchor.end - anchor.start { return false; }
-    let bytes = input[byte_at(input, index, start)..byte_at(input, index, end)];
+                     start: u64, end: u64) -> bool {
+    if start > end || end > index.chars as u64 || end - start != anchor.end - anchor.start { return false; }
+    let bytes = input[byte_at(input, index, start as i64)..byte_at(input, index, end as i64)];
     if !starts_with(bytes, text(s, anchor.quote)) { return false; }
     return anchor.selection_hash.a < 0 || hash_matches(bytes, text(s, anchor.selection_hash));
 }
@@ -167,12 +167,12 @@ fn location(input: const u8[:], index: const Index&, start: i64, end: i64) -> Lo
     }
 }
 
-// Aho-Corasick search over the final bytes of all unresolved quotes. Check
-// the full quote before counting a match. Bounding the indexed fragment keeps
-// the automaton small even if many anchors store a 1024-character quotation.
+// Match every unresolved quote in one Aho-Corasick scan. The sidecar is
+// bounded to 8 MiB, so all trie and pattern indices fit in a signed word.
+// Indexing the entire quote avoids rescanning long common suffixes.
 struct Node {
-    byte: i64 = -1, first: i64 = -1, sibling: i64 = -1,
-    failure: i64 = 0, output: i64 = -1, pattern: i64 = -1,
+    byte: u8 = 0, first: i32 = -1, sibling: i32 = -1,
+    failure: i32 = 0, output: i32 = -1, pattern: i32 = -1, empty: i32 = 0,
 }
 
 struct Search {
@@ -192,6 +192,7 @@ fn edge(trie: const Searcher&, from: i64, byte: u8) -> i64 {
     var i = trie.nodes[from].first;
     while i >= 0 {
         if trie.nodes[i].byte == byte { return i; }
+        if trie.nodes[i].byte > byte { break; }
         i = trie.nodes[i].sibling;
     }
     -1
@@ -200,20 +201,28 @@ fn edge(trie: const Searcher&, from: i64, byte: u8) -> i64 {
 fn insert_quote(trie: Searcher&, quote: const u8[:], thread: i64, budget: i64) {
     if trie.nodes.len == 0 { trie.nodes.push(Node {}); }
     var at = 0;
-    for byte in quote[max(0, quote.len - 24)..] {
+    for byte in quote {
         var next = edge(trie, at, byte);
         if next < 0 {
             next = trie.nodes.len;
             if at == 0 { trie.roots[byte] = next; }
-            let sibling = trie.nodes[at].first;
+            // Keep each transition list in byte order so failure links
+            // and overlapping empty-pattern reports follow the same BFS.
+            var sibling = trie.nodes[at].first;
+            var previous: i32 = -1;
+            while sibling >= 0 && trie.nodes[sibling].byte < byte {
+                previous = sibling;
+                sibling = trie.nodes[sibling].sibling;
+            }
             trie.nodes.push(Node { byte: byte, sibling: sibling, .. });
-            trie.nodes[at].first = next;
+            if previous < 0 { trie.nodes[at].first = next as i32; }
+            else { trie.nodes[previous].sibling = next as i32; }
         }
         at = next;
     }
     let n = trie.patterns.len;
     trie.patterns.push(Search { thread: thread, next: trie.nodes[at].pattern, budget: budget, .. });
-    trie.nodes[at].pattern = n;
+    trie.nodes[at].pattern = n as i32;
     trie.remaining++;
 }
 
@@ -228,19 +237,26 @@ fn advance(trie: const Searcher&, node: i64, byte: u8) -> i64 {
 }
 
 fn build(trie: Searcher&) {
-    var pending: i64[>..] = [0];
+    var pending: i32[>..] = [0];
+    let empty = trie.nodes[0].pattern >= 0;
+    if empty { trie.nodes[0].empty = 1; }
     var p = 0;
     while p < pending.len {
         let node = pending[p];
         var child = trie.nodes[node].first;
         while child >= 0 {
             let item = trie.nodes[child];
-            let failed = if node == 0 { 0 } else { advance(trie, trie.nodes[node].failure, item.byte as u8) };
+            let failed: i32 = if node == 0 { 0 } else { advance(trie, trie.nodes[node].failure, item.byte) as i32 };
             trie.nodes[child].failure = failed;
+            if empty && node != 0 { trie.nodes[child].empty = trie.nodes[failed].empty; }
             trie.nodes[child].output = if trie.nodes[failed].pattern >= 0 { failed } else { trie.nodes[failed].output };
             pending.push(child);
             child = item.sibling;
         }
+        // In the reference automaton, an empty pattern is inherited
+        // through failure transitions and also emitted by every state.
+        // Two empty hits at one position make a zero-width note ambiguous.
+        if empty && node != 0 { trie.nodes[node].empty++; }
         p++;
     }
 }
@@ -250,8 +266,8 @@ fn check_candidate(s: const Store&, input: const u8[:], index: const Index&, sta
     if at < input.len && (input[at] & 192) == 128 { return Outcome.NotFound; }
     let start = scalar_at(input, index, at);
     let count = anchor.end - anchor.start;
-    if count > index.chars - start { return Outcome.NotFound; }
-    let end = start + count;
+    if count > (index.chars - start) as u64 { return Outcome.NotFound; }
+    let end = start + count as i64;
     let last = byte_at(input, index, end);
     if !context_matches(s, anchor, input[..at], input[last..]) { return Outcome.NotFound; }
     let cost = if anchor.selection_hash.a >= 0 { last - at } else { 0 };
@@ -276,26 +292,26 @@ fn relocate(trie: Searcher&, s: const Store&, input: const u8[:], index: const I
     while pos <= input.len && trie.remaining > 0 && trie.hits <= 1048576 {
         if pos > 0 { node = advance(trie, node, input[pos - 1]); }
         var matched = node;
+        var empty = trie.nodes[node].empty;
         while matched >= 0 && trie.remaining > 0 && trie.hits <= 1048576 {
-            var id = trie.nodes[matched].pattern;
+            var id: i64 = trie.nodes[matched].pattern;
             while id >= 0 && trie.remaining > 0 && trie.hits <= 1048576 {
                 let state .= trie.patterns[id];
-                let idx = state.thread;
-                let anchor = s.threads[idx].original_anchor;
-                let quote = text(s, anchor.quote);
-                if ends_with(input[..pos], quote) {
-                    trie.hits++;
-                    if !state.done && trie.hits <= 1048576 {
-                        let outcome = check_candidate(s, input, index, state, anchor, pos - quote.len);
-                        if outcome == Outcome.SearchExhausted || outcome == Outcome.Ambiguous {
-                            state.done = true;
-                            trie.remaining--;
-                            results[idx].outcome = outcome;
-                        }
+                trie.hits++;
+                if !state.done && trie.hits <= 1048576 {
+                    let idx = state.thread;
+                    let anchor = s.threads[idx].original_anchor;
+                    let at = pos - (anchor.quote.b - anchor.quote.a);
+                    let outcome = check_candidate(s, input, index, state, anchor, at);
+                    if outcome == Outcome.SearchExhausted || outcome == Outcome.Ambiguous {
+                        state.done = true;
+                        trie.remaining--;
+                        results[idx].outcome = outcome;
                     }
                 }
                 id = state.next;
             }
+            if matched == 0 && empty > 1 { empty--; continue; }
             matched = trie.nodes[matched].output;
         }
         pos++;
@@ -315,15 +331,17 @@ fn locate_threads(s: const Store&, input: const u8[:], index: const Index&, sele
     var hash: u8[>..] = [];
     wrt::sha256_hex(input, hash);
     var trie = Searcher {};
-    for id in selected {
+    // Pattern chains prepend, so insert backwards for stable hit order.
+    for n in selected.len {
+        let id = selected[selected.len - n - 1];
         let entry = s.threads[id];
         let anchor = entry.original_anchor;
         let old = if entry.anchor.base { entry.snapshot.base_content_hash } else { entry.snapshot.content_hash };
         if text(s, old) == hash && selection_matches(s, anchor, input, index, anchor.start, anchor.end) {
-            results[id] = location(input, index, anchor.start, anchor.end);
+            results[id] = location(input, index, anchor.start as i64, anchor.end as i64);
         } else if text(s, entry.anchor_content_hash) == hash {
             if selection_matches(s, anchor, input, index, entry.anchor.start, entry.anchor.end) {
-                results[id] = location(input, index, entry.anchor.start, entry.anchor.end);
+                results[id] = location(input, index, entry.anchor.start as i64, entry.anchor.end as i64);
             }
         } else {
             insert_quote(trie, text(s, anchor.quote), id, max(input.len * 2, 65536));

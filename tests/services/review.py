@@ -206,6 +206,169 @@ def ambiguity(r):
     assert items[1]["location"]["start_column"] == 2
 
 
+def relocation_map(r):
+    # Old editor builds persisted mapped current-side positions separately
+    # from the immutable selection and original review snapshot.
+    source = "alpha 💡\r\n\nleft café right\n"
+    r.init({"anchors": source})
+    r.review("start", "anchors")
+    add = ("add", "anchors", "--line", "3", "--start-column", "6",
+           "--end-column", "10", "--quote", "café", "--body", "note")
+    original = r.review(*add)["thread"]["original_anchor"]
+    assert original["range"]["start"] == source.index("café")
+    data = json.loads((r.root / "anchors.review.json").read_bytes())
+    thread = data["threads"][0]
+    start = original["range"]["start"]
+    shifted = "λ" * 512 + "🙂\n" + source + source
+    mapped = shifted.index("café")
+    r.write("anchors", shifted)
+    # Both original contexts are present. Without a persisted mapping this
+    # is intentionally ambiguous, even if a candidate has the correct hash.
+    assert r.review("list", "anchors")["threads"][0]["status"] == "outdated"
+    thread["anchor"]["range"] = {"start": mapped, "end": mapped + 4}
+    thread["anchor_content_hash"] = hashlib.sha256(shifted.encode()).hexdigest()
+    r.write("anchors.review.json", json.dumps(data))
+    anchored = r.review("list", "anchors")["threads"][0]
+    assert anchored["thread"]["original_anchor"] == original and anchored["relocated"]
+    assert anchored["location"] == dict(range={"start": mapped, "end": mapped + 4},
+                                        start_line=4, end_line=4, start_column=6)
+    # A bad saved mapping for the exact current content must never fall back
+    # to a different match. Returning to the original file restores priority.
+    unique = "moved\n" + source
+    r.write("anchors", unique)
+    thread["anchor_content_hash"] = hashlib.sha256(unique.encode()).hexdigest()
+    r.write("anchors.review.json", json.dumps(data))
+    assert r.review("list", "anchors")["threads"][0]["location"] is None
+    r.write("anchors", source)
+    restored = r.review("list", "anchors")["threads"][0]
+    assert not restored["relocated"] and restored["location"]["range"]["start"] == start
+    # A truncated excerpt can match while a distant character has changed.
+    long = "💡" * 1100 + "tail\n"
+    r.write("long", long)
+    r.review("start", "long")
+    r.review("add", "long", "--line", "1", "--body", "complete selection")
+    r.write("long", "prefix\n" + long)
+    assert r.review("list", "long")["threads"][0]["location"]["start_line"] == 2
+    r.write("long", "prefix\n" + long.replace("tail", "tall"))
+    assert r.review("list", "long")["threads"][0]["status"] == "outdated"
+
+    # Empty-pattern reports inherited by an overlapping quote can coincide
+    # at the same offset. Helix treats these as ambiguous.
+    r.write("empty", "abcde\n")
+    comments = []
+    for n, (a, b) in enumerate([(i, i) for i in range(6)] + [(0, 5)]):
+        anchor = dict(side="current", range={"start": a, "end": b},
+                      quote="abcde"[a:b], prefix="abcde"[:a], suffix="abcde"[b:])
+        comments.append(dict(id=n + 1, anchor=anchor, text="empty"))
+    r.write("empty.review.json", json.dumps(dict(version=1, comments=comments)))
+    assert [t["status"] for t in r.review("list", "empty")["threads"]] == [
+        "open", "open", "outdated", "outdated", "outdated", "outdated", "open"]
+
+
+def storage(r):
+    r.init({"source": "a\n"})
+    r.review("start", "source")
+    r.review("add", "source", "--line", "1", "--body", "first")
+    path = r.root / "source.review.json"
+    baseline = json.loads(path.read_bytes())
+    rid = baseline["active_review"]
+    for change, expected in [
+        (lambda s, t, d: d["reviews"].append(s), "duplicate reviews"),
+        (lambda s, t, d: s.update(id=""), "duplicate reviews"),
+        (lambda s, t, d: s.update(aliases=[rid]), "ambiguous review alias"),
+        (lambda s, t, d: s.update(aliases=["old", "old"]), "ambiguous review alias"),
+        (lambda s, t, d: s.update(aliases=[""]), "ambiguous review alias"),
+        (lambda s, t, d: d.update(active_review="missing"), "Unknown active"),
+        (lambda s, t, d: d["threads"].append(t), "duplicate review threads"),
+        (lambda s, t, d: t.update(id=0), "duplicate review threads"),
+        (lambda s, t, d: t.update(review_id="absent"), "duplicate review threads"),
+        (lambda s, t, d: t.update(messages=[]), "thread anchor"),
+        (lambda s, t, d: t["original_anchor"]["range"].update(start=99), "thread anchor"),
+        (lambda s, t, d: t["anchor"]["range"].update(start=99), "thread anchor"),
+        (lambda s, t, d: t["messages"].append(t["messages"][0]), "message IDs"),
+        (lambda s, t, d: t["messages"][0].update(id=0), "message IDs"),
+        (lambda s, t, d: d.update(next_id=1), "message IDs"),
+    ]:
+        data = json.loads(json.dumps(baseline))
+        change(data["reviews"][0], data["threads"][0], data)
+        raw = json.dumps(data).encode()
+        path.write_bytes(raw)
+        r.review("reply", "source", "--thread", "1", "--body", "no", error=expected)
+        assert path.read_bytes() == raw
+
+    # Legacy and branch sessions could coexist in early v2 stores. Reunite
+    # their threads and aliases exactly once, preserving creation dates.
+    baseline["reviews"][0].update(aliases=["earlier"], created_at=100)
+    session = dict(baseline["reviews"][0], id="legacy", aliases=["old"], created_at=50,
+                   snapshot=dict(content_hash=""), branch=None, editor_only=True)
+    baseline["reviews"].insert(0, session)
+    baseline["threads"][0]["review_id"] = "legacy"
+    baseline.update(active_review="legacy")
+    path.write_text(json.dumps(baseline))
+    adopted = r.review("start", "source")["review"]
+    assert adopted["id"] == rid and adopted["created_at"] == 50
+    assert adopted["aliases"] == ["old", "legacy", "earlier"]
+    unchanged = path.read_bytes()
+    assert r.review("start", "source")["review"] == adopted
+    assert r.review("list", "source", "--review", "old")["threads"][0]["thread"]["review_id"] == rid
+    r.review("edit", "source", "--message", "1", "--body", "first")
+    assert path.read_bytes() == unchanged
+
+
+def json_compatibility(r):
+    r.write("source", "a\n")
+    max_id = (1 << 64) - 1
+    # Struct sequences and externally tagged unit variants are also valid
+    # Serde representations. A write migrates them to the normal map form.
+    n = max_id - 2
+    old = dict(version=1, comments=[[n, [{"current": None}, None, [0, 1], "a", "", "\n"], "💡"]])
+    path = r.write("source.review.json", json.dumps(old))
+    assert r.review("list", "source")["threads"][0]["thread"]["id"] == n
+    assert r.review("reply", "source", "--thread", str(n), "--body", "last")["message_id"] == n + 1
+    saved = path.read_bytes()
+    assert json.loads(saved)["next_id"] == max_id
+    r.review("reply", "source", "--thread", str(n), "--body", "extra", error="IDs exhausted")
+    assert path.read_bytes() == saved
+    r.review("edit", "source", "--message", str(n + 1), "--body", "changed")
+    assert r.review("remove", "source", "--message", str(n + 1))["removed_message"] == n + 1
+    old["comments"][0][0] = max_id
+    path.write_text(json.dumps(old))
+    r.review("list", "source", error="IDs exhausted")
+    old["comments"][0][0] = 2 ** 63
+    old["comments"][0][1][2] = [max_id - 1, max_id]
+    path.write_text(json.dumps(old))
+    relocated = r.review("list", "source")["threads"][0]
+    assert relocated["relocated"] and relocated["location"]["range"] == dict(start=0, end=1)
+
+    # Unknown extension fields are ignored. Invalid text in a known value
+    # must fail before any mutation can store replacement characters.
+    for raw, reason in [
+        (b'{"version":2,"threads":[{"anchor":{"side":{"current":false}}}]}', "expected unit"),
+        (b'{"version":2,"threads":[{"anchor":{"range":[1]}}]}', "invalid length"),
+        (b'{"version":2,"threads":[{"anchor":{"range":{"other":1}}}]}', "unknown field"),
+        (b'{"version":2,"reviews":[{"id":"\xff"}]}', "invalid unicode code point"),
+        (b'{"version":2,"reviews":[{"id":"\\udc00"}]}', "lone leading surrogate"),
+        (b'{"version":2,"reviews":[{"id":"\\ud800"}]}', "unexpected end"),
+        (b'{"version":2,"reviews":[{"id":"\\ud800\\u0001"}]}', "lone leading surrogate"),
+        (b'{"version":2,"reviews":[{"id":"\\x"}]}', "invalid escape"),
+        (b'{"version":2,"reviews":[{"id":"\\u123G"}]}', "invalid escape"),
+        (b'{"version":2,"reviews":[{"id":"\n"}]}', "control character"),
+        (b'{"version":2,"reviews":[{"id":"', "EOF while parsing a string"),
+        (b'{"version":2,"threads":[{"anchor":{"side":false}}]}', "expected value"),
+        (b'{"version":-0}', "floating point"),
+        (b'{"version":18446744073709551615}', "integer"),
+        (b'{"version":18446744073709551616}', "floating point"),
+        (b'{"version":"\\u2600\\ufe0f"}', "invalid type"),
+        (b'[2]', "invalid length"),
+        (b'[1,2]', "trailing characters"),
+    ]:
+        path.write_bytes(raw)
+        r.review("edit", "source", "--message", "1", "--body", "new", error=reason)
+        assert path.read_bytes() == raw
+    path.write_bytes(b'{"version":2,"next_id":1,"threads":[],"reviews":[],"ext":"\\udc00"}')
+    assert r.review("list", "source")["reviews"] == []
+
+
 def migration(r):
     r.init({"legacy": "x"})
     old = {"version": 1, "comments": [{"id": 1, "anchor": {
@@ -394,7 +557,8 @@ def main():
     parser.add_argument("--editor", type=Path)
     args = parser.parse_args()
     checks = 0
-    for test in (sessions, ambiguity, migration, deleted, directory, errors, malformed, revisions, concurrent):
+    for test in (sessions, ambiguity, relocation_map, storage, json_compatibility, migration,
+                 deleted, directory, errors, malformed, revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

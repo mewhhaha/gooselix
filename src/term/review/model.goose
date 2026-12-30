@@ -14,19 +14,19 @@ struct Snapshot {
 struct Session {
     id: Field, target: Field, branch: Field = Field {}, pr: Field = Field {},
     aliases_start: i64 = 0, aliases_end: i64 = 0, editor_only: bool = false,
-    snapshot: Snapshot, created_at: i64, updated_at: i64,
+    snapshot: Snapshot, created_at: u64, updated_at: u64,
 }
 
 struct Anchor {
     base: bool, reference: Field = Field {},
-    start: i64, end: i64, quote: Field, prefix: Field, suffix: Field,
+    start: u64, end: u64, quote: Field, prefix: Field, suffix: Field,
     selection_hash: Field = Field {},
 }
 
-struct Message { id: i64, author: Field, created_at: i64, updated_at: i64, text: Field }
+struct Message { id: u64, author: Field, created_at: u64, updated_at: u64, text: Field }
 
 struct Thread {
-    id: i64, review_id: Field,
+    id: u64, review_id: Field,
     anchor: Anchor, original_anchor: Anchor, anchor_content_hash: Field = Field {},
     snapshot: Snapshot, resolved: bool = false,
     first: i64, past: i64,
@@ -39,10 +39,12 @@ root struct Store {
     active: Field = Field {},
     threads: Thread[>..] = [],
     messages: Message[>..] = [],
-    next_id: i64 = 1, dirty: bool = false,
+    next_id: u64 = 1, dirty: bool = false,
 }
 
-fn timestamp() -> i64 { max(0, time_ns() / 1000000000) }
+let MAX_ID: u64 = 18446744073709551615;
+
+fn timestamp() -> u64 { max(0, time_ns() / 1000000000) as u64 }
 
 fn text(s: const Store&, v: Field) -> const u8[:] { field(s.data, v) }
 
@@ -98,8 +100,8 @@ fn validate(s: const Store&, err: u8[>..]&) -> bool {
             }
         }
     }
-    var threads = dictionary<i64, bool> {};
-    var messages = dictionary<i64, bool> {};
+    var threads = dictionary<u64, bool> {};
+    var messages = dictionary<u64, bool> {};
     for thread in s.threads {
         if thread.id <= 0 || !threads.insert(thread.id, true) || reviews.get(text(s, thread.review_id)) == null {
             return fail(err, "Invalid or duplicate review threads");
@@ -138,12 +140,12 @@ fn selected_review(s: const Store&, args: const Arguments&, err: u8[>..]&) -> i6
     index
 }
 
-fn thread(s: const Store&, id: i64) -> i64 {
+fn thread(s: const Store&, id: u64) -> i64 {
     for entry, i in s.threads { if entry.id == id { return i; } }
     -1
 }
 
-fn message_thread(s: const Store&, id: i64) -> i64, i64 {
+fn message_thread(s: const Store&, id: u64) -> i64, i64 {
     for entry, i in s.threads {
         for n in entry.first..entry.past { if s.messages[n].id == id { return i, n; } }
     }
@@ -226,15 +228,15 @@ fn select(s: Store&, candidate: Session) -> i64 {
     index
 }
 
-fn allocate_id(s: Store&, err: u8[>..]&) -> i64 {
-    if s.next_id <= 0 || s.next_id >= 9223372036854775807 { err.append("Review IDs exhausted"); return -1; }
+fn allocate_id(s: Store&, err: u8[>..]&) -> u64 {
+    if s.next_id == MAX_ID { err.append("Review IDs exhausted"); return 0; }
     let id = s.next_id;
     s.next_id++;
     s.dirty = true;
     id
 }
 
-fn append_message(s: Store&, id: i64, author: const u8[:], body: const u8[:]) {
+fn append_message(s: Store&, id: u64, author: const u8[:], body: const u8[:]) {
     let name = put(s, author);
     let content = put(s, body);
     let now = timestamp();
@@ -243,7 +245,7 @@ fn append_message(s: Store&, id: i64, author: const u8[:], body: const u8[:]) {
 
 fn add(s: Store&, index: i64, anchor: Anchor, name: const u8[:], body: const u8[:], err: u8[>..]&) -> i64 {
     let id = allocate_id(s, err);
-    if id < 0 { return -1; }
+    if err.len > 0 { return -1; }
     let review = s.reviews[index];
     let start = s.messages.len;
     append_message(s, id, name, body);
@@ -254,9 +256,9 @@ fn add(s: Store&, index: i64, anchor: Anchor, name: const u8[:], body: const u8[
     s.threads.len - 1
 }
 
-fn reply(s: Store&, index: i64, name: const u8[:], body: const u8[:], err: u8[>..]&) -> i64 {
+fn reply(s: Store&, index: i64, name: const u8[:], body: const u8[:], err: u8[>..]&) -> u64 {
     let id = allocate_id(s, err);
-    if id < 0 { return -1; }
+    if err.len > 0 { return 0; }
     let entry = s.threads[index];
     if entry.past != s.messages.len {
         s.threads[index].first = s.messages.len;
