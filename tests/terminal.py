@@ -325,7 +325,7 @@ class Terminal(Sandbox):
         path = self.file("sample.txt", b"fn name_9() {}\n")
         self.start(path.name)
         self.send(b"iti\x18")
-        self.expect(b"INS")
+        self.expect(b"tifn")
         self.no_word_menu()
         self.send(b"\x18")
         self.expect(b"tifn word")
@@ -337,7 +337,9 @@ class Terminal(Sandbox):
         self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
         path = self.file("large.txt", b"simple test data\n" * 32768)
         self.start(path.name)
-        self.send(b":new\riuniqueScratchName\x1b[27u:new\riuniqueSc\x18")
+        self.send(b":new\riuniqueScratchName\x1b[27u")
+        self.expect(b"uniqueScratchName")
+        self.send(b":new\riuniqueSc\x18")
         self.expect(b"uniqueSc")
         self.no_word_menu()
         self.send(b"\x18")
@@ -360,7 +362,9 @@ class Terminal(Sandbox):
         self.expect(b"NOR")
         # A new identifier must become available without reopening the file.
         self.send(b"jinewIdentifier\x1b[27uonewIde\x18")
-        self.expect(b"newIdentifier")
+        # Publication follows the last edit, including the prefix on line 3.
+        # An emulated terminal can still be processing that input here.
+        self.expect(b"3:7")
         self.no_word_menu()
         self.send(b"\x18")
         self.expect(b"word", timeout=10)
