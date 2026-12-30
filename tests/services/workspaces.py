@@ -44,10 +44,17 @@ def server(root, log):
                 workspaceFolders=dict(supported=support, changeNotifications="folder-id" if notify else False)))
             send(id=message["id"], result=dict(capabilities=capabilities))
         elif method == "workspace/didChangeWorkspaceFolders":
-            assert notify and not p["event"]["removed"]
-            added, = p["event"]["added"]
-            assert added == folder(added["uri"]) and added["uri"] not in folders
-            folders[added["uri"]] = added
+            assert notify
+            added = p["event"]["added"]
+            removed = p["event"]["removed"]
+            assert len(added) + len(removed) == 1
+            if added:
+                entry, = added
+                assert entry == folder(entry["uri"]) and entry["uri"] not in folders
+                folders[entry["uri"]] = entry
+            else:
+                entry, = removed
+                assert entry == folders.pop(entry["uri"])
         elif method == "textDocument/didOpen":
             assert uri not in documents
             parent = uri.rsplit("/", 1)[0]
@@ -60,12 +67,16 @@ def server(root, log):
             documents.add(uri)
         elif method == "textDocument/didClose":
             documents.remove(uri)
+            if not notify:
+                folders.pop(uri.rsplit("/", 1)[0], None)
         elif method == "textDocument/hover":
             assert uri in documents and hover is None
             hover = message["id"]
             send(id="query", method="workspace/workspaceFolders")
         elif method is None:
-            assert message["id"] == "query" and message["result"] == list(folders.values()), message
+            sort_key = lambda entry: entry["uri"]
+            assert message["id"] == "query" and sorted(message["result"], key=sort_key) == sorted(
+                folders.values(), key=sort_key), (message, folders)
             names = ",".join(sorted(Path(key).name for key in documents))
             send(id=hover, result=dict(contents=names))
             hover = None

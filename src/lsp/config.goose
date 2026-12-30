@@ -35,15 +35,23 @@ fn user_languages(out: u8[>..]&) {
     }
 }
 
-fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, out: u8[>..]&) {
-    user_languages(out);
-    if !trusted || cwd.len == 0 { return; }
+// The trust decision belongs to this file's workspace, which can differ
+// from the editor's working directory in a split or a picker preview.
+fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
+    if cwd.len == 0 { return; }
     var workspace: u8[>..] = [];
-    path::workspace(cwd, workspace);
-    if file.len > 0 && path::relative(file, workspace).len == file.len { return; }
+    path::workspace(if file.len > 0 && file[0] == '/' { path::parent(file) } else { cwd }, workspace);
     var config: u8[>..] = [];
     path::join(workspace, ".helix/languages.toml", config);
-    if path::regular(path::metadata(config)) && read_file(config, out) { out.push('\n'); }
+    if path::regular(path::metadata(config)) { out.append(config); }
+}
+
+fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, out: u8[>..]&) {
+    user_languages(out);
+    if !trusted { return; }
+    var config: u8[>..] = [];
+    project_config(cwd, file, config);
+    if config.len > 0 && read_file(config, out) { out.push('\n'); }
 }
 
 // Track each [[language]] table separately so name can appear after the
@@ -316,10 +324,17 @@ fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                        out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
     let dir = path::parent(file);
     var workspace: u8[>..] = [];
-    path::workspace(cwd, workspace);
-    if dir != workspace && path::relative(dir, workspace).len == dir.len {
-        out.append(workspace);
-        return false;
+    path::workspace(dir, workspace);
+    // A nested project has its own markers and permissions. When no such
+    // marker exists keep the working directory as the search boundary for
+    // its descendants, including markerless monorepos with explicit roots.
+    if workspace == dir && dir != cwd && !matches_roots(dir, ".git\x00.jj\x00.svn\x00.hg\x00.helix") {
+        var current: u8[>..] = [];
+        path::workspace(cwd, current);
+        if path::relative(dir, current).len < dir.len {
+            workspace.clear();
+            workspace.append(current);
+        }
     }
     // A configured subworkspace stops the marker search before it reaches
     // the root of a monorepo. Prefer the outermost marker below that limit.
@@ -345,5 +360,5 @@ fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
     }
     if found { out.append(top); return true; }
     out.append(workspace);
-    limit.len > 0 || workspace != cwd || matches_roots(workspace, ".git\x00.jj\x00.svn\x00.helix")
+    limit.len > 0 || matches_roots(workspace, ".git\x00.jj\x00.svn\x00.hg\x00.helix")
 }

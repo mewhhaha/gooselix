@@ -25,6 +25,7 @@ struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
+    project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true, bound: bool = false,
     text: SavedSpan = SavedSpan {}, version: i64 = -1,
     providers: i64[5] = [0; 5], priority: i64[5] = [0; 5],
     pulls: PullState[5] = [PullState {}; 5],
@@ -92,7 +93,8 @@ fn diagnostic_options(user: const u8[:], lang: const u8[:], persistent: u8[>..]&
     4
 }
 
-fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64) -> i64 {
+fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64,
+                local: bool = false, servers: bool = true) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
     var language_id: u8[>..] = [];
@@ -102,9 +104,12 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
     let words, paths, trigger = completion_options(user, lang);
     var persistent: u8[>..] = [];
     let severity = diagnostic_options(user, lang, persistent);
+    var project: u8[>..] = [];
+    if local { lsp::project_config(cwd, path, project); }
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),
+        project: retain_bytes(project), local: local, servers: servers,
         version: version, words: words, paths: paths, trigger: trigger,
         severity: severity, persistent: retain_bytes(persistent), ..
     };
@@ -133,6 +138,7 @@ fn release_document(index: i64) {
     release_bytes(doc.language);
     release_bytes(doc.language_id);
     release_bytes(doc.root);
+    release_bytes(doc.project);
     release_bytes(doc.text);
     release_bytes(doc.persistent);
     for state in doc.pulls { release_bytes(state.previous); }
@@ -144,6 +150,11 @@ fn release_document(index: i64) {
 fn close_documents() {
     for i in documents.len { release_document(i); }
     documents.clear();
+}
+
+fn file_permitted(file: const u8[:]) -> bool {
+    let index = document_index(file);
+    return index < 0 || documents[index].servers;
 }
 
 fn associated(doc: OpenDocument, provider: i64) -> bool {

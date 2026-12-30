@@ -4,7 +4,7 @@ Run `build/hx` in a terminal to use language servers and debug adapters. Gooseli
 
 ## Configuration
 
-The compiled defaults come from [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406). The registry includes 202 language-server definitions and debugger defaults for nine languages. User settings come from `$XDG_CONFIG_HOME/helix/languages.toml` and `$XDG_CONFIG_HOME/gooselix/languages.toml`, falling back to `~/.config` for the config directory. Project-local `.helix/languages.toml` requires workspace trust.
+The compiled defaults come from [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406). The registry includes 202 language-server definitions and debugger defaults for nine languages. User settings come from `$XDG_CONFIG_HOME/helix/languages.toml` and `$XDG_CONFIG_HOME/gooselix/languages.toml`, falling back to `~/.config` for the config directory. Project-local `.helix/languages.toml` requires workspace trust. Each open file uses its own containing workspace, including files in another split. The `servers` level permits user-defined servers and debugger commands while leaving untrusted project configuration disabled. With `level = "none"`, explicitly trusted projects can still run their servers. Excluded workspaces stay disabled.
 
 For example, this configuration sends Python diagnostics to one server while retaining navigation and completion from another.
 
@@ -73,6 +73,8 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
 
 Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. Servers that support multiple workspace folders share a process across roots and receive folder change notifications when requested. A file without a project root uses the working directory for startup and an empty initial folder list.
+
+Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents.
 
@@ -161,7 +163,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and trust revocation with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py

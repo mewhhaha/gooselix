@@ -13,6 +13,7 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
     var identifier: u8[>..] = [];
     identifier.append(namespace_id);
     let index = document_index(file);
+    if index >= 0 && !documents[index].servers { return; }
     let active = file == buffer.path;
     if version >= 0 {
         if active && version != buffer.version { return; }

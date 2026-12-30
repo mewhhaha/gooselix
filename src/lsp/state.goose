@@ -50,12 +50,15 @@ fn focus(cursor: i64, start: i64, end: i64) {
         rename_target = RenameTarget {};
     }
 }
+// These two values describe the next foreground snapshot only. Hidden
+// documents retain their own workspace decisions when focus changes.
 var trusted = false;
-var trust_changed = false;
+var servers_allowed = true;
+var server_config_changed = false;
 
-fn trust(allow: bool) {
-    trust_changed = trust_changed || trusted != allow;
+fn trust(allow: bool, servers: bool = true) {
     trusted = allow;
+    servers_allowed = servers;
 }
 var active = snippet::Active {};
 var inserted_version: i64 = -1;

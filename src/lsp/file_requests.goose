@@ -41,6 +41,7 @@ fn request_operation(c: Connection, method: const u8[:], params: const u8[:], de
 
 fn before_operation(key: const u8[:], method: const u8[:], destination: const u8[:], source: const u8[:],
                     directory: bool, deadline: i64) {
+    if !file_permitted(destination) || !file_permitted(source) { return; }
     // The response can append new replacements to result.data.
     var name: u8[>..] = [];
     var option: u8[>..] = [];

@@ -40,6 +40,16 @@ fn remove_reports(server: i64) {
     reports.pop_n(reports.len - count);
 }
 
+fn remove_file_reports(file: const u8[:]) {
+    var count = 0;
+    for d in reports {
+        if report_file(d) == file { release_report(d); continue; }
+        reports[count] = d;
+        count++;
+    }
+    reports.pop_n(reports.len - count);
+}
+
 fn remove_document_diagnostics(file: const u8[:]) {
     var count = 0;
     for entry in diagnostics.entries {
@@ -150,7 +160,7 @@ fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encodi
 }
 
 fn restore_diagnostics(index: i64, text: const u8[:]) {
-    if reports.len == 0 { return; }
+    if reports.len == 0 || !documents[index].servers { return; }
     let document = documents[index];
     let path = stored(document.file);
     var starts: i64[>..] = [];

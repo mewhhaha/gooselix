@@ -16,7 +16,7 @@ root struct Client {
     program: u8[>..] = [], arguments: u8[>..] = [], environment: u8[>..] = [],
     name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
     additional_folders: u8[>..] = [], multiple_folders: bool = false, notify_folders: bool = false,
-    settings: u8[>..] = [],
+    settings: u8[>..] = [], project: u8[>..] = [],
     only: u8[>..] = [], excluded: u8[>..] = [],
     capabilities: u8[>..] = [],
     initialized: bool = false,
@@ -39,6 +39,7 @@ root struct Client {
 
 fn reset(client: Client&) {
     client.focused = true;
+    client.project.clear();
     client.program.clear();
     client.arguments.clear();
     client.environment.clear();
@@ -106,7 +107,8 @@ fn workspace_folders(client: const Client&, out: u8[>..]&) {
 }
 
 fn add_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:], named: bool) -> bool {
-    if directory == client.cwd { return true; }
+    let primary = directory == client.cwd;
+    if primary && (!client.multiple_folders || client.folder.len > 0) { return true; }
     if !client.multiple_folders { return false; }
     if !named { return true; }
     var folder: u8[>..] = [];
@@ -120,9 +122,36 @@ fn add_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:],
         params.append("],\"removed\":[]}}");
         if !rpc::notification(wire, notify::DidChangeWorkspaceFolders, params) { return false; }
     }
-    client.additional_folders.append(folder);
-    client.additional_folders.push(0);
+    if primary { client.folder.append(folder); }
+    else { client.additional_folders.append(folder); client.additional_folders.push(0); }
     true
+}
+
+// On trust revocation a multi-root process may still serve another open
+// workspace. Remove only the affected root, including the initial folder.
+fn remove_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:]) {
+    if !client.multiple_folders || directory.len == 0 { return; }
+    var folder: u8[>..] = [];
+    encode_uri(directory, folder);
+    if client.folder == folder { client.folder.clear(); }
+    else {
+        var retained: u8[>..] = [];
+        for uri in split(client.additional_folders, '\x00') {
+            if uri.len == 0 || uri == folder { continue; }
+            retained.append(uri);
+            retained.push(0);
+        }
+        if retained.len == client.additional_folders.len { return; }
+        client.additional_folders.clear();
+        client.additional_folders.append(retained);
+    }
+    if client.notify_folders {
+        var params: u8[>..] = [];
+        params.append("{\"event\":{\"added\":[],\"removed\":[");
+        workspace_entry(folder, params);
+        params.append("]}}");
+        let _ = rpc::notification(wire, notify::DidChangeWorkspaceFolders, params);
+    }
 }
 
 fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {

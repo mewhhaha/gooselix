@@ -539,6 +539,10 @@ fn initializing() -> bool {
 fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if name == "lsp-restart" || name == "lsp-stop" {
         let restart = name == "lsp-restart";
+        if restart && foreground >= 0 && !documents[foreground].servers {
+            status("'lsp-restart': Workspace is not trusted. Run \x60:workspace-trust\x60 to enable language servers.", event::Severity.Error);
+            return true;
+        }
         var selected: u8[>..] = [];
         if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
         deferred.version = -1;

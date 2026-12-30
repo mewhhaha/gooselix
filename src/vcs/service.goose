@@ -72,14 +72,6 @@ fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool =
     event::request_redraw(redraw);
 }
 
-fn invalidate_trusted_git() {
-    // A revoked workspace must not retain a running worktree filter.
-    vcs::cancel_job(status_job);
-    for &doc, i in documents {
-        if doc.git.trusted { ensure_git(i, vcs::bytes(doc.git.encoding), false, true); }
-    }
-}
-
 fn matches_lookup(job: const vcs::GitJob&) -> bool {
     let i = job.document;
     return i >= 0 && i < documents.len && job.ticket != 0 && job.ticket == documents[i].git.ticket;

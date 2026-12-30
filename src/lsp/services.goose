@@ -13,7 +13,7 @@ fn lsp_options(snippets: bool = true, include_declaration: bool = true, highligh
     // options. Reconnect on the next sync if that capability changed.
     if snippets != lsp::snippets_enabled {
         lsp::snippets_enabled = snippets;
-        trust_changed = true;
+        server_config_changed = true;
     }
     include_declarations = include_declaration;
     auto_highlight = highlight;
@@ -38,7 +38,7 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
     let changed = enable != lsp_enabled;
     lsp_enabled = enable;
     if changed {
-        if enable { start_servers(); }
+        if enable { server_config_changed = true; }
         else { stop_servers(); colors.clear(); clear_links(); }
     }
     if inlay_hints != display_hints || changed {
@@ -48,61 +48,91 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
     }
 }
 
+fn closed(file: const u8[:], revoke: bool = false) {
+    let index = document_index(file);
+    if index < 0 { return; }
+    var count = 0;
+    for win in inlay_windows {
+        if win.document == index { discard_inlay(win); continue; }
+        inlay_windows[count] = win;
+        count++;
+    }
+    inlay_windows.pop_n(inlay_windows.len - count);
+    if revoke && documents[index].git.trusted { ensure_git(index, "", false, true); }
+    detach_document(index, revoke);
+}
+
+fn policy_changed(index: i64, local: bool, servers: bool) -> bool {
+    index >= 0 && (documents[index].local != local || documents[index].servers != servers)
+}
+
 // Called when an editor buffer is opened or edited without changing focus,
 // including unsaved edits returned by workspace/applyEdit.
 fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-               encoding_name: const u8[:] = "") {
+               encoding_name: const u8[:] = "", local: bool = false, servers: bool = true) {
     if file.len == 0 { return; }
     var index = document_index(file);
     if index >= 0 && index == foreground { return; }
-    if index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd) {
-        closed(file);
+    let policy = policy_changed(index, local, servers);
+    if policy || (index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd)) {
+        closed(file, policy);
         index = -1;
     }
     if index < 0 {
         var user: u8[>..] = [];
-        lsp::language_config(cwd, file, trusted, user);
-        index = new_document(file, cwd, language, user, revision());
+        lsp::language_config(cwd, file, local, user);
+        index = new_document(file, cwd, language, user, revision(), local, servers);
         documents[index].text = retain_bytes(text);
-        ensure_git(index, encoding_name, false);
+        ensure_git(index, encoding_name, local);
         restore_diagnostics(index, text);
         bind_document(index, user, "", true);
         return;
     }
-    ensure_git(index, encoding_name, documents[index].git.trusted);
+    ensure_git(index, encoding_name, local);
     let doc = documents[index];
-    if stored(doc.text) == text { return; }
-    vcs::update_document(documents[index].git.diff, rpc::now(), false);
-    if doc.indexed { word_index::update(stored(doc.text), text); }
-    map_document_diagnostics(file, stored(doc.text), text);
-    let version = revision();
-    for c in connections {
-        if !associated(doc, c.client.id) || !c.client.initialized { continue; }
-        let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
-        schedule_pull(c.client, c.wire, index, 250, true);
-        schedule_details(c.client, c.wire, index, 250);
+    if stored(doc.text) != text {
+        vcs::update_document(documents[index].git.diff, rpc::now(), false);
+        if doc.indexed { word_index::update(stored(doc.text), text); }
+        map_document_diagnostics(file, stored(doc.text), text);
+        let version = revision();
+        for c in connections {
+            if !associated(doc, c.client.id) || !c.client.initialized { continue; }
+            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
+            schedule_pull(c.client, c.wire, index, 250, true);
+            schedule_details(c.client, c.wire, index, 250);
+        }
+        release_bytes(doc.text);
+        documents[index].text = retain_bytes(text);
+        documents[index].version = version;
     }
-    release_bytes(doc.text);
-    documents[index].text = retain_bytes(text);
-    documents[index].version = version;
+    // A global capability change can stop every session. Rebind this
+    // hidden document only after its current policy and text are known.
+    if lsp_enabled && servers && !doc.bound {
+        var user: u8[>..] = [];
+        lsp::language_config(cwd, file, local, user);
+        bind_document(index, user, "", true);
+    }
 }
 
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
         encoding_name: const u8[:] = "") {
-    let changed = trust_changed;
-    trust_changed = false;
-    let switched = changed || buffer.version == 0 || file != buffer.path || language != buffer.language ||
+    let changed = server_config_changed;
+    server_config_changed = false;
+    let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
+    let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      cwd != buffer.cwd || (foreground < 0 && file.len > 0);
-    if changed && !trusted { invalidate_trusted_git(); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
     if !switched && buffer.text == text { return; }
     if switched {
         cancel_signature();
+        // Revoke first, before suspend_current could flush a debounced edit.
+        if revoked { closed(file, true); }
         suspend_current();
         if changed { stop_servers(); }
         let index = document_index(file);
-        if index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd) {
-            closed(file);
+        let policy = policy_changed(index, trusted, servers_allowed);
+        if policy || (index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd)) {
+            closed(file, policy);
         }
     } else {
         if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text); }
@@ -118,7 +148,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             lsp::language_config(cwd, file, trusted, user);
             foreground = document_index(file);
             if foreground < 0 {
-                foreground = new_document(file, cwd, language, user, buffer.version);
+                foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed);
                 restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
@@ -129,9 +159,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                 }
             }
             ensure_git(foreground, encoding_name, trusted);
-            let previous = next_server;
             bind_document(foreground, user, "", true);
-            if previous != next_server && documents.len > 1 { bind_hidden(""); }
             release_bytes(documents[foreground].text);
             documents[foreground].text = SavedSpan {};
         }
@@ -151,8 +179,8 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
 }
 
 fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-                encoding_name: const u8[:] = "") {
-    sync_hidden(file, text, language, cwd, encoding_name);
+                encoding_name: const u8[:] = "", local: bool = false, servers: bool = true) {
+    sync_hidden(file, text, language, cwd, encoding_name, local, servers);
     let index = document_index(file);
     if index < 0 { return; }
     if index == foreground { saved(); return; }

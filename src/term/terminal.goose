@@ -205,7 +205,7 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
     let pos = source_at(e,f,view,x,y);
     if gutter {
         e.drag_anchor = -1;
-        if e.docs[e.doc].path.len == 0 || !e.server_trust { return; }
+        if e.docs[e.doc].path.len == 0 { return; }
         if left {
             sync_services(e);
             dap::edit_breakpoint("dap_toggle_breakpoint","",pos);

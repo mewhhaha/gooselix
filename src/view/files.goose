@@ -25,6 +25,7 @@ import view.transcode;
 import view.sync;
 import lsp.save;
 import lsp.services;
+import lsp.state;
 import lsp.result;
 import lsp.edits;
 import lsp.file_requests;
@@ -334,13 +335,14 @@ fn service_edits(e: Editor&) -> bool {
 // Preserve Helix's ordering. Each requested action sees the version
 // produced by the previous action. External formatters take precedence.
 fn save_services(e: Editor&, format_on_save: bool, code_actions: bool) -> bool {
-    if !e.service_active || !e.config.lsp || !e.server_trust { return true; }
+    if !e.service_active || !e.config.lsp { return true; }
     let doc = e.docs[e.doc];
     if doc.language < 0 || doc.path.len == 0 { return true; }
     let lang = syntax::language(doc.language);
     let formatting = format_on_save && e.config.auto_format && lang.auto_format && lang.formatter.len == 0;
     if !code_actions && !formatting { return true; }
     sync_services(e);
+    if !svc::servers_allowed { return true; }
     svc::begin_save(formatting,code_actions,doc.tab_width,doc.indent > 0);
     while svc::save_step() {
         if !svc::has_workspace_edits() { continue; }

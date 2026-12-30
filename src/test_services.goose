@@ -2471,6 +2471,22 @@ fn test_workspaces(root: const u8[:]) {
     svc::sync(a, "one\n", "roots", root);
     issue("hover", "", 0);
     assert(svc::result.popup == (if solo { "a.ws" } else { "a.ws,b.ws,c.ws" }));
+    if !solo {
+        // Revoke the initial workspace while an edit is still debounced.
+        // This provider must see neither that edit nor a save notification.
+        svc::sync(a, "private\n", "roots", root);
+        svc::trust(false, false);
+        svc::sync(a, "private\n", "roots", root);
+        svc::saved();
+        assert(!svc::file_permitted(a));
+        svc::trust(false, true);
+        svc::sync(b, "one\n", "roots", root);
+        issue("hover", "", 0);
+        assert(svc::result.popup == "b.ws,c.ws");
+        svc::sync_hidden(a, "one\n", "roots", root, "", false, true);
+        issue("hover", "", 0);
+        assert(svc::result.popup == "a.ws,b.ws,c.ws");
+    }
     svc::clear_result();
     assert(svc::command("lsp-stop", "session", 0, 0, 0));
     for connection in svc::connections { assert(connection.wire.handle <= 0); }
@@ -2488,6 +2504,15 @@ fn test_workspaces(root: const u8[:]) {
     svc::sync(c, "one\n", "roots", root);
     issue("hover", "", 0);
     assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
+    if !solo {
+        svc::sync_hidden(b, "private\n", "roots", root, "", false, false);
+        svc::saved_hidden(b, "private\n", "roots", root, "", false, false);
+        issue("hover", "", 0);
+        assert(svc::result.popup == "a.ws,c.ws,d.ws");
+        svc::sync_hidden(b, "one\n", "roots", root, "", false, true);
+        issue("hover", "", 0);
+        assert(svc::result.popup == "a.ws,b.ws,c.ws,d.ws");
+    }
     svc::stop();
     print("Workspace folder integration passed (", mode, ")");
 }

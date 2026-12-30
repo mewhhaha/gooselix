@@ -1114,6 +1114,96 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.finish()
         self.transcript("documentHighlight", "references")
 
+    def trust_workspace(self, level="none", enabled=True):
+        self.env.pop("GOOSELIX_LSP", None)
+        other = self.file("allowed/independent.rs", b"allowed\n")
+        server = Path(__file__).with_name("trust.py").resolve()
+        for directory, label in ((".helix", "PROJECT"), ("allowed/.helix", "OTHER"), ("config/helix", "USER")):
+            self.file(directory + "/languages.toml", f"""
+[[language]]
+name = "rust"
+language-servers = ["fixture"]
+
+[language-server.fixture]
+command = "{sys.executable}"
+args = ["-B", "{server}", "{label}"]
+""".encode())
+        self.file("config/helix/config.toml", f"""[editor.workspace-trust]
+level = "{level}"
+prompt = false
+trusted = ["{other.parent}"]
+[editor.lsp]
+enable = {str(enabled).lower()}
+""".encode())
+        return other
+
+    def test_workspace_trust_split(self):
+        other = self.trust_workspace()
+        self.start("--vsplit", str(other), self.source.name)
+        self.expect(b"OPEN_OTHER")
+        self.send(b":lsp-restart fixture\r")
+        self.expect(b"Workspace is not trusted")
+        self.send(b"Aprivate\x1b[27u:w\r")
+        self.expect(b"written")
+        self.assertFalse((self.root / "trust.log").exists())
+        self.send(b"\x17w k")
+        self.expect(b"HOVER_OTHER")
+        self.send(b"\x1b[27u\x17w:workspace-trust\r")
+        self.expect(b"OPEN_PROJECT")
+        self.send(b" k")
+        self.expect(b"HOVER_PROJECT")
+        self.send(b"\x1b[27u:workspace-untrust\r")
+        self.expect(b"Workspace trust revoked")
+        self.send(b"Ahidden\x1b[27u:w\r")
+        self.expect(b"written")
+        self.send(b"\x17w k")
+        self.expect(b"HOVER_OTHER")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+        denied = (self.root / "trust.log").read_text()
+        allowed = (other.parent / "trust.log").read_text()
+        for log in (denied, allowed):
+            self.assertNotIn("Traceback", log)
+            self.assertNotIn("USER", log)
+            self.assertEqual(log.count("textDocument/didOpen"), 1, log)
+            self.assertEqual(log.count("textDocument/didClose"), 1, log)
+            self.assertEqual(log.count("shutdown"), 1, log)
+        self.assertNotIn("didChange", denied)
+        self.assertNotIn("didSave", denied)
+        self.assertNotIn("main.rs", allowed)
+        self.assertNotIn(other.name, denied)
+        self.assertEqual(allowed.count("textDocument/hover"), 2, allowed)
+
+    def test_workspace_trust_enable(self):
+        other = self.trust_workspace(enabled=False)
+        self.start("--vsplit", str(other), self.source.name)
+        self.send(b":set-option lsp.enable true\r")
+        self.expect(b"OPEN_OTHER")
+        self.send(b"\x17w k")
+        self.expect(b"HOVER_OTHER")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+        self.assertFalse((self.root / "trust.log").exists())
+        log = (other.parent / "trust.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertNotIn("USER", log)
+        self.assertNotIn("main.rs", log)
+        self.assertEqual(log.count("textDocument/didOpen"), 1)
+
+    def test_workspace_trust_servers_only(self):
+        other = self.trust_workspace(level="servers")
+        self.start("--vsplit", str(other), self.source.name)
+        self.send(b" k")
+        self.expect(b"HOVER_USER")
+        self.send(b"\x1b[27u\x17w k")
+        self.expect(b"HOVER_OTHER")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+        log = (self.root / "trust.log").read_text()
+        self.assertNotIn("PROJECT", log)
+        self.assertIn("USER textDocument/hover main.rs", log)
+        self.assertIn("OTHER textDocument/hover", (other.parent / "trust.log").read_text())
+
     def test_workspace_lsp_root(self):
         self.file("config/helix/config.toml", b"[editor]\nworkspace-lsp-roots=['sub']\n")
         self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\nroots=['Cargo.toml']\n")

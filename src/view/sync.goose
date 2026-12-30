@@ -19,7 +19,9 @@ import stdx.path;
 // helix-loader/src/workspace_trust.rs demote_for_query. A stale
 // grant can keep language servers running, but it does not permit a
 // debugger unless the implicit servers policy or a trusted glob allows it.
-fn document_trust(e: const Editor&, root: const u8[:]) -> bool, bool, bool {
+fn document_trust(e: const Editor&, file: const u8[:]) -> bool, bool, bool {
+    var root: u8[>..] = [];
+    if file.len > 0 { path::workspace(path::parent(file),root); }
     var local = e.local_trust;
     var servers = e.server_trust;
     if root.len > 0 && root != e.root {
@@ -48,16 +50,14 @@ fn sync_services(e: Editor&) {
     let hidden = e.hidden_changed || e.config_changed;
     if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
         if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
-            var root: u8[>..] = [];
-            if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
+            let local,servers,debug = document_trust(e,doc.path);
             svc::set_git_async(!e.headless);
-            let _,_,debug = document_trust(e,root);
             dap::allow_launch(debug);
-            svc::trust(e.local_trust && root == e.root);
+            svc::trust(local,servers);
             svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
                              e.config.display_messages,e.config.display_progress,e.config.hint_limit);
             svc::color_options(e.config.view.color_swatches || e.config.view.color_values);
-            svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
+            svc::set_enabled(e.config.lsp,e.config.display_hints);
             svc::completion_options(e.config.completion_replace,e.config.preview_completion);
             svc::workspace_roots(e.config.workspace_roots);
             svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger);
@@ -78,7 +78,8 @@ fn sync_services(e: Editor&) {
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
-                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding);
+                let local,servers,_ = document_trust(e,d.path);
+                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers);
             }
             e.hidden_changed = false;
         }
@@ -90,7 +91,8 @@ fn sync_services(e: Editor&) {
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
-                svc::saved_hidden(d.path,snapshot,language,e.cwd,d.encoding);
+                let local,servers,_ = document_trust(e,d.path);
+                svc::saved_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers);
             }
         }
         e.saved_docs.clear();

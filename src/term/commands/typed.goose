@@ -227,7 +227,9 @@ fn typed(e: Editor&, line: const u8[:]) {
     var err: u8[>..] = [];
     if index < 0 { format(err,"no such command: '",command,"'"); fail(e,err); return; }
     let spec = keys::TYPABLE[index];
-    let cmd = spec.name;
+    // Keep an owned name across service callbacks during file commands.
+    var cmd: u8[>..] = [];
+    cmd.append(spec.name);
     hxlog::record(hxlog::TRACE,"helix_term::commands::typed",cmd);
     var args = reg::Values {};
     var flags = 0;

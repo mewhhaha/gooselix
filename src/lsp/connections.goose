@@ -47,7 +47,7 @@ fn workspace_roots(paths: const u8[:]) {
     if paths == root_directories { return; }
     root_directories.clear();
     root_directories.append(paths);
-    trust_changed = true;
+    server_config_changed = true;
 }
 
 var next_server = 1;
@@ -200,6 +200,7 @@ fn close_connection(c: Connection) {
 
 fn stop_servers() {
     for c in connections { close_connection(c); }
+    for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);
     remove_reports(-1);
     progress.clear();
@@ -249,7 +250,7 @@ fn open_associated(c: Connection) {
     for i in separate {
         user.clear();
         let doc = documents[i];
-        lsp::language_config(stored(doc.cwd), stored(doc.file), trusted, user);
+        lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         bind_document(i, user, name, true);
     }
 }
@@ -278,9 +279,7 @@ fn suspend_current() {
     foreground = -1;
 }
 
-fn closed(file: const u8[:]) {
-    let index = document_index(file);
-    if index < 0 { return; }
+fn detach_document(index: i64, revoke: bool) {
     let doc = documents[index];
     for c in connections {
         if !associated(doc, c.client.id) { continue; }
@@ -291,8 +290,29 @@ fn closed(file: const u8[:]) {
     }
     clear_links(-1, index);
     lsp::clear_colors(colors, -1, index);
-    remove_document_diagnostics(file);
+    remove_document_diagnostics(stored(doc.file));
+    var previous: u8[>..] = [];
+    if revoke {
+        previous.append(stored(doc.root));
+        remove_file_reports(stored(doc.file));
+    }
     release_document(index);
+    if revoke {
+        // Close only processes which no longer serve any permitted open
+        // document. Other roots may still use the same multi-root client.
+        for c in connections {
+            if !associated(doc, c.client.id) { continue; }
+            var shared = false;
+            var same_root = false;
+            for other in documents {
+                if !associated(other, c.client.id) { continue; }
+                shared = true;
+                if stored(other.root) == previous { same_root = true; break; }
+            }
+            if !shared { close_connection(c); }
+            else if !same_root && doc.named_root { lsp::remove_workspace(c.client, c.wire, previous); }
+        }
+    }
 }
 
 fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
@@ -310,8 +330,14 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     var free = -1;
     var oldest = -1;
     for c, i in connections {
-        if matches_plan(c, plan) {
-            if c.client.cwd == dir { slot = i; break; }
+        if matches_plan(c, plan) && c.client.project == stored(documents[index].project) {
+            if c.client.cwd == dir {
+                if c.client.initialized && !lsp::add_workspace(c.client, c.wire, dir, documents[index].named_root) {
+                    continue;
+                }
+                slot = i;
+                break;
+            }
             if (!c.client.initialized || c.client.multiple_folders) &&
                (shared < 0 || c.client.id < connections[shared].client.id) { shared = i; }
         }
@@ -340,6 +366,7 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
             close_connection(connections[slot]);
         }
         if !start_connection(connections[slot], plan, dir, documents[index].named_root) { return; }
+        connections[slot].client.project.append(stored(documents[index].project));
         connections[slot].client.focused = index == foreground;
     }
     let c = connections[slot];
@@ -361,7 +388,8 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
 }
 
 fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) {
-    if !lsp_enabled || index < 0 { return; }
+    if !lsp_enabled || index < 0 || !documents[index].servers { return; }
+    if spawn { documents[index].bound = true; }
     let doc = documents[index];
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
@@ -420,7 +448,7 @@ fn prioritize_providers() {
 }
 
 fn start_servers(only: const u8[:] = "", restart: bool = false) {
-    if foreground < 0 || !lsp_enabled { return; }
+    if foreground < 0 || !lsp_enabled || !documents[foreground].servers { return; }
     var user: u8[>..] = [];
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     bind_document(foreground, user, only, true);
@@ -432,9 +460,9 @@ fn bind_hidden(only: const u8[:], restart: bool = false) {
     // A restart refreshes open documents in all workspaces. During normal
     // focus changes reuse existing connections without extra launches.
     for doc, i in documents {
-        if i == foreground || doc.version < 0 { continue; }
+        if i == foreground || doc.version < 0 || !doc.servers { continue; }
         user.clear();
-        lsp::language_config(stored(doc.cwd), stored(doc.file), trusted, user);
+        lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         bind_document(i, user, only, restart);
     }
 }
@@ -454,6 +482,7 @@ fn cancel_stale(c: Connection) {
 }
 
 fn file_event(file: const u8[:], kind: i64) {
+    if !file_permitted(file) { return; }
     var path: u8[>..] = [];
     path.append(file);
     for c in connections {
@@ -462,6 +491,7 @@ fn file_event(file: const u8[:], kind: i64) {
 }
 
 fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
+    if !file_permitted(origin) || !file_permitted(target) { return; }
     var old: u8[>..] = [];
     var file: u8[>..] = [];
     old.append(origin);
@@ -476,6 +506,7 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
 }
 
 fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = false) {
+    if !file_permitted(path) { return; }
     var file: u8[>..] = [];
     file.append(path);
     for c in connections {
@@ -487,6 +518,7 @@ fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = fals
 }
 
 fn did_delete(path: const u8[:], directory: bool = false) {
+    if !file_permitted(path) { return; }
     var file: u8[>..] = [];
     file.append(path);
     for c in connections {
