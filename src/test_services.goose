@@ -724,7 +724,7 @@ fn compare_incoming(data: const u8[:]) {
         rpc::value(original, root);
         rpc::value(fragment, incoming::node(0));
         assert(original == fragment);
-        assert(incoming::index(incoming::node(0)) == 0);
+        assert(incoming::node(0) != null);
     }
     incoming::release(id);
 }
@@ -814,7 +814,7 @@ fn test_incoming_transport() {
     let revision = svc::report_revision;
     assert(!svc::next_frame(c, 0));
     let ticket = c.wire.decode_ticket;
-    assert(ticket != 0 && svc::incoming_timeout(40) == 0 && c.wire.consumed == 0);
+    assert(ticket != 0 && svc::transport_timeout(40) == 0 && c.wire.consumed == 0);
     // A second large frame waits for the arena, but an independent small
     // request still receives a reply while the first frame is unfinished.
     rpc::frame(frames, tail);
@@ -903,7 +903,7 @@ fn test_incoming_transport() {
     assert(!svc::next_frame(c, 0) && incoming::reader.ticket != 0);
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
-    assert(incoming::reader.ticket == 0 && svc::incoming_timeout(40) == 40);
+    assert(incoming::reader.ticket == 0 && svc::transport_timeout(40) == 40);
     svc::stop();
     svc::clear_result();
     svc::set_enabled(true);

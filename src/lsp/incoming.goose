@@ -59,16 +59,18 @@ fn node(at: i64) -> json::Node? {
 
 // A consumer can resume by index without retaining a reference across
 // polls. The reader arena is reused only after every consumer has finished.
-fn index(item: json::Node?) -> i64 {
+fn member(parent: i64, name: const u8[:]) -> i64 {
+    if parent < 0 || parent >= nodes.len { return -1; }
+    let item .= json::member(nodes[parent], name);
     guard item else { return -1; }
     nodes.index_of(item)
 }
 
-fn member(parent: i64, name: const u8[:]) -> i64 {
-    index(json::member(node(parent), name))
+fn following(at: i64) -> i64 {
+    let next .= nodes[at].next;
+    guard next else { return -1; }
+    nodes.index_of(next)
 }
-
-fn following(at: i64) -> i64 { index(nodes[at].next) }
 
 fn append_value(value: json::Value) {
     let index = nodes.len;

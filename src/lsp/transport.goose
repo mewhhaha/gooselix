@@ -46,7 +46,10 @@ var output_pool = slice_pool<u8> {};
 var text_pool = slice_pool<u8> {};
 let STREAM_THRESHOLD = 65536;
 
-struct SharedText { span: svc_pool::Span, refs: i64 }
+struct SharedText {
+    span: svc_pool::Span, refs: i64,
+    measured: i64 = 0, encoded: i64 = 0,
+}
 var shared_texts: SharedText[>..] = [];
 var request_pool = slice_pool<Request> {};
 var packet_pool = slice_pool<Packet> {};
@@ -61,6 +64,8 @@ struct Transport {
     consumed: i64 = 0,
     decode_ticket: i64 = 0,
     last_read: i64 = -1,
+    last_write: i64 = -1,
+    more_output: bool = false,
     output_size: i64 = 0,
     packets: svc_pool::Span = svc_pool::Span {},
     pending: svc_pool::Span = svc_pool::Span {},
@@ -107,7 +112,7 @@ fn store_text(dest: svc_pool::Span&, text: const u8[:]) -> bool {
     }
     if !pooled::fits(text_pool, text.len, unix::document_limit(), dest.at, dest.capacity) { return false; }
     svc_pool::replace(text_pool, dest, text);
-    if text.len >= STREAM_THRESHOLD { shared_texts.push(SharedText { dest, 1 }); }
+    if text.len >= STREAM_THRESHOLD { shared_texts.push(SharedText { span: dest, refs: 1, .. }); }
     true
 }
 
@@ -133,6 +138,8 @@ fn rewind_decode(t: Transport&) {
 fn disconnect(t: Transport&) {
     rewind_decode(t);
     t.last_read = -1;
+    t.last_write = -1;
+    t.more_output = false;
     if t.handle > 0 { proc::close(t.handle); }
     t.handle = 0;
     svc_pool::release(request_pool, t.pending);
@@ -175,7 +182,7 @@ fn close_many(batch: Closing[:], grace: i64 = 100) {
                 if queued(t) {
                     pending = true;
                     let current = packets(t)[t.next];
-                    if current.pos != previous.pos || current.offset != previous.offset { progress = true; }
+                    if t.more_output || current.pos != previous.pos || current.offset != previous.offset { progress = true; }
                 } else { progress = true; }
             }
             // Drain stdout and stderr together. A server may send enough
@@ -287,12 +294,34 @@ fn escaped_len(text: const u8[:]) -> i64 {
     size
 }
 
-fn fill_snapshot(t: Transport&, p: Packet&) -> bool {
+// Content-Length cannot be emitted until every escape has been counted.
+// The shared revision is immutable, so the second server or a subsequent
+// didSave can reuse the measured length without rescanning the file.
+fn snapshot_size(span: svc_pool::Span, deadline_ns: i64) -> i64 {
+    let text = svc_pool::view(text_pool, span);
+    if text.len < STREAM_THRESHOLD { return escaped_len(text); }
+    for &entry in shared_texts {
+        if entry.span.at != span.at { continue; }
+        while entry.measured < text.len {
+            let end = min(text.len, entry.measured + STREAM_THRESHOLD);
+            entry.encoded += escaped_len(text[entry.measured..end]);
+            entry.measured = end;
+            if entry.encoded > MAX_MESSAGE_BYTES { return entry.encoded; }
+            if deadline_ns >= 0 && end < text.len && clock_ns() >= deadline_ns { return -1; }
+        }
+        return entry.encoded;
+    }
+    escaped_len(text)
+}
+
+fn fill_snapshot(t: Transport&, p: Packet&, deadline_ns: i64 = -1) -> bool {
     let text = svc_pool::view(text_pool, p.text);
     let suffix = if p.kind == Snapshot.Open { "\"}}}" }
                  else if p.kind == Snapshot.Save { "\"}}" } else { "\"}]}}" };
     var result: u8[>..] = [];
     if p.offset == 0 {
+        let encoded = snapshot_size(p.text, deadline_ns);
+        if encoded < 0 { t.more_output = true; return true; }
         var prefix: u8[>..] = [];
         if p.prefix.len > 0 { prefix.append(svc_pool::view(output_pool, p.prefix)); }
         else {
@@ -301,7 +330,7 @@ fn fill_snapshot(t: Transport&, p: Packet&) -> bool {
             if p.version >= 0 { format(prefix, ",\"version\":", p.version); }
             prefix.append("},\"contentChanges\":[{\"text\":\"");
         }
-        let length = prefix.len + escaped_len(text) + suffix.len;
+        let length = prefix.len + encoded + suffix.len;
         if length > MAX_MESSAGE_BYTES { t.failed = true; return false; }
         format(result, "Content-Length: ", length, "\r\n\r\n");
         result.append(prefix);
@@ -415,26 +444,37 @@ fn compact(t: Transport&) {
     t.next = 0;
 }
 
-fn flush(t: Transport&) -> bool {
+fn flush(t: Transport&, deadline_ns: i64 = -1) -> bool {
     if t.handle <= 0 || t.failed { return false; }
+    t.more_output = false;
+    if !queued(t) { return true; }
+    let deadline = if deadline_ns >= 0 { deadline_ns } else { clock_ns() + 2500000 };
     var budget = 256 * 1024;
+    var wrote = false;
     while queued(t) && budget > 0 {
         let p .= rpc::packets(t)[t.next];
         if p.canceled { t.next++; continue; }
         if streaming(p) && p.pos == p.data.len {
-            if !fill_snapshot(t, p) { return false; }
+            if !fill_snapshot(t, p, deadline) { return false; }
+            if t.more_output { break; }
         }
         let until = min(p.data.len, p.pos + budget);
         let sent = proc::try_send(t.handle, packet_data(p)[p.pos..until]);
         if sent < 0 { t.failed = true; return false; }
         if sent == 0 { break; }
+        wrote = true;
         p.pos += sent;
         budget -= sent;
         if p.pos == p.data.len && !streaming(p) {
             discard_packet(t, p);
             t.next++;
         }
+        if budget == 0 || clock_ns() >= deadline {
+            t.more_output = queued(t);
+            break;
+        }
     }
+    if wrote || t.more_output { t.last_write = now(); }
     compact(t);
     true
 }

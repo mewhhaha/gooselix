@@ -212,18 +212,24 @@ fn dispatch_parsed(c: Connection, root: json::Node?) {
     }
 }
 
-// Yield to the terminal frequently, but do not add one interactive poll
-// interval to every CPU slice of an already buffered response. A peer that
-// stalls mid-frame falls back to the normal wait after the initial burst.
-fn incoming_timeout(timeout: i64) -> i64 {
-    if timeout <= 0 || busy() { return timeout; }
-    if incoming::reader.ticket != 0 { return 0; }
+// Yield to the terminal frequently without sleeping between CPU slices or
+// short writes. A peer stalled partway through a frame falls back to the
+// normal wait once the initial burst has passed.
+fn transport_timeout(timeout: i64) -> i64 {
+    if timeout <= 0 { return timeout; }
+    let available = !busy();
+    if available && incoming::reader.ticket != 0 { return 0; }
     let now = rpc::now();
+    var next = timeout;
     for c in connections {
-        if c.wire.input.len > c.wire.consumed && c.wire.last_read >= 0 &&
-           now - c.wire.last_read < 80 { return min(timeout, 1); }
+        if rpc::queued(c.wire) {
+            if c.wire.more_output { return 0; }
+            if c.wire.last_write >= 0 && now - c.wire.last_write < 80 { next = min(next, 1); }
+        }
+        if available && c.wire.input.len > c.wire.consumed && c.wire.last_read >= 0 &&
+           now - c.wire.last_read < 80 { next = min(next, 1); }
     }
-    timeout
+    next
 }
 
 fn next_frame(c: Connection, deadline_ns: i64) -> bool {
@@ -278,8 +284,8 @@ fn poll_connection(c: Connection) {
         format(message, svc_pool::bytes(c.client.name), ": request timed out: ", expired.method);
         status(message, event::Severity.Warning);
     }
-    let _ = rpc::flush(c.wire);
     let deadline_ns = clock_ns() + 2500000;
+    let _ = rpc::flush(c.wire, deadline_ns);
     for _ in 32 {
         if busy() || !next_frame(c, deadline_ns) || clock_ns() >= deadline_ns { break; }
     }
@@ -288,7 +294,7 @@ fn poll_connection(c: Connection) {
         format(message, svc_pool::bytes(c.client.name), ": language server exited");
         status(message, event::Severity.Warning);
         close_connection(c);
-    } else if rpc::queued(c.wire) { let _ = rpc::flush(c.wire); }
+    } else if rpc::queued(c.wire) && clock_ns() < deadline_ns { let _ = rpc::flush(c.wire, deadline_ns); }
 }
 
 fn language_item(item: Item, bytes: const u8[:]) -> bool {
