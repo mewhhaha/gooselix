@@ -1,5 +1,5 @@
 // Rust Debug formatting for the scalar and string values shown by
-// character-info, configuration errors and xtask highlight dumps.
+// character-info, command errors and xtask highlight dumps.
 namespace debug;
 import std;
 import core.chars;

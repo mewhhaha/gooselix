@@ -3,7 +3,7 @@
 namespace editor;
 import term.logging;
 import os;
-import json;
+import stdx.debug;
 import view.graphics;
 import view.tree;
 import core.chars;
@@ -178,7 +178,7 @@ fn reload(e: Editor&, all: bool = false) -> bool {
         var msg: u8[>..] = [];
         if !all { msg.append("'reload': "); }
         msg.append("can't find file to reload from ");
-        json::format_string(msg,path::display(doc.path,e.cwd,short));
+        debug::quoted(msg,path::display(doc.path,e.cwd,short));
         fail(e,msg);
         return false;
     }

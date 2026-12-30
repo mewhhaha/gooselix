@@ -1,7 +1,7 @@
 // helix-term/src/commands/typed.rs -- file, window and directory commands.
 namespace editor;
 import os;
-import json;
+import stdx.debug;
 import core.chars;
 import core.history;
 import core.position;
@@ -143,7 +143,7 @@ fn read_into_selection(e: Editor&, file: const u8[:]) {
         path::expand_tilde(file,path_arg);
         var err: u8[>..] = [];
         err.append("path is not a file: ");
-        json::format_string(err,path_arg);
+        debug::quoted(err,path_arg);
         command_error(e,"read",err);
         return;
     }

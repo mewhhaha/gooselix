@@ -1,7 +1,7 @@
 // helix-term/src/commands.rs and commands/typed.rs -- views and buffers.
 namespace editor;
 import os;
-import json;
+import stdx.debug;
 import core.history;
 import core.selection;
 import core.position;
@@ -25,7 +25,7 @@ fn report_unsaved(e: Editor&, ids: const i64[:], cmd: const u8[:]) {
         if i > 0 { msg.append(", "); }
         let name = e.docs[id].path;
         var short: u8[>..] = [];
-        json::format_string(msg,if name.len > 0 { path::display(name,e.cwd,short) } else { "[scratch]" });
+        debug::quoted(msg,if name.len > 0 { path::display(name,e.cwd,short) } else { "[scratch]" });
     }
     msg.push(']');
     fail(e,msg);

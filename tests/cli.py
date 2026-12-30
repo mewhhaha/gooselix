@@ -600,6 +600,18 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             self.assertFalse((self.root / "other").exists())
             self.assertEqual(path.read_bytes(), b"before\n")
 
+    def test_debug_quoted_paths(self):
+        name = "e\u0301👩‍💻.txt"
+        escaped = r'"e\u{301}👩\u{200d}💻.txt"'
+        self.assertEqual(self.snapshot(f":r '{name}'<ret>")["status"],
+                         "'read': path is not a file: " + escaped)
+        self.assertEqual(self.snapshot(":rl<ret>", name)["status"],
+                         "'reload': can't find file to reload from " + escaped)
+        self.assertEqual(self.snapshot("ix<esc>:q<ret>", name)["status"],
+                         "'quit': 1 unsaved buffer remaining: [" + escaped + "]")
+        # A normal buffer-name expansion still returns the exact name.
+        self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", name)["status"], name)
+
     def test_empty_command_arguments(self):
         for cmd in ("open", "vsplit", "hsplit"):
             result = self.snapshot(f":{cmd} ''<ret>")

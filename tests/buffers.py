@@ -299,9 +299,32 @@ def write_arguments():
         yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=start + command(cmd + arg))
 
 
+def quoted_paths():
+    """Commands echo some file names literally and debug-quote others."""
+    parts = [
+        "x", "é", "e\u0301", "語 🙂", "☃️", "👩‍💻", "‧", "a\u00a0b", "A\u200bB", "نصّ",
+        "आँख", "Σﬂ", "hi'", "a'b", 'x"y', r"a\b", "a%#b", "#abc", "$NAME", "$", "ΔΩ",
+        "␀", "🙈", "t\u2009t", "𐐒æλ", "x:1", "x:2:2", " x ", "-x",
+    ]
+    files = ["a.txt", "b.txt"]
+    for part in parts:
+        arg = "'" + part.replace("'", "''") + ".txt'"
+        for cmd in ("o", "vs", "read", "write", "write-buffer-close", "move", "move!", "bc", "cd", "pushd"):
+            yield dict(files=files, split="", keys="iX<esc>" + command(cmd + " " + arg))
+        for keys in (
+            ":o @<ret>:rl<ret>", ":o @<ret>iX<esc>:q<ret>", ":o @<ret>iX<esc>:bc<ret>",
+            ":o @<ret>iX<esc>:bca<ret>", ":o @<ret>iX<esc>:qa<ret>",
+            ":o @<ret>:echo %{buffer_name}<ret>", ":o @<ret>:echo %{file_path_absolute}<ret>",
+            ":w @<ret>:w<ret>", ":w @<ret>:bc<ret>:o @<ret>", ":o @<ret>iZ<esc>:bc!<ret>",
+            ":o @<ret>:lang<ret>",
+        ):
+            yield dict(files=files, split="", keys=keys.replace("@", arg))
+
+
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "quoted_paths": "f52fce64c98ea0a0ac0e819cf84c59d70204575ad5538ce6ed9bcc1ffc249375",
     "file_arguments": "fc832fa33bedab7447f26622b3347d41a3491ddd5b17f9db47d9811ffa345ad9",
     "write_arguments": "d70973b9f0fc53527ce0c84a5ed061dbf15c6aa77ed10bd19ccb1b572b546ca4",
     "destinations": "2a37ccb12ad2754a6196c9e866090d953a6e9de4ab9dd06fe4f6efa17c527094",
@@ -376,6 +399,7 @@ def main():
             verify("encoded", list(encoded()), oracle, work)
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)
+            verify("quoted_paths", list(quoted_paths()), oracle, work)
 
 
 if __name__ == "__main__":
