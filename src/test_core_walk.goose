@@ -21,6 +21,22 @@ fn main() {
         format(out,doc.indent,"|",doc.tab_width,"|",doc.text_width,"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
+        var stream: u8[>..] = [];
+        assert(walk::begin_files(root,cfg,err,false,true));
+        assert(walk::next_files(stream,1) && stream.len == 0);
+        walk::cancel_files();
+        assert(!walk::next_files(stream,-1) && stream.len == 0);
+        assert(walk::begin_files(root,cfg,err,false,true));
+        cfg.explorer_flatten_dirs = !cfg.explorer_flatten_dirs;
+        cfg.explorer_hidden = !cfg.explorer_hidden;
+        var attempts = 0;
+        while walk::next_files(stream,clock_ns()+2500) {
+            attempts += 1;
+            assert(attempts < 100000);
+            assert(stream.len == 0 || stream[stream.len-1] != '\n');
+        }
+        assert(stream == out);
+        assert(!walk::next_files(stream,-1) && stream == out);
     } else if mode == "search" {
         assert(walk::begin_files(root,cfg,err,true));
         assert(!walk::next_files(out,-1));

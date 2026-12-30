@@ -35,6 +35,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.service_dialog = false;
     e.service_preview = false;
     e.dynamic_symbols = false;
+    e.picker_preview = true;
     e.picker_busy = false;
     e.picker_due = -1;
     e.picker_accept = -1;
@@ -95,7 +96,7 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
     let query = if e.picker == "global_search" || files { e.picker_path[..] } else { e.query[..] };
     let has_query = query.len > 0;
     let from = e.picker_published;
-    if has_query && (e.picker == "file_picker" || e.picker == "global_search") {
+    if has_query && (files || e.picker == "global_search") {
         let start = !update && (reset || (from == 0 && !pick::filter_pending()));
         let deadline = if e.headless || e.replaying.len > 0 { 0 }
                        else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
@@ -114,7 +115,7 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         } else if e.picker == "command_palette" || e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
                   (e.picker == "service" && pick::service_columns(e.title)) {
             pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
-        } else { pick::filter(e.choices,query,e.candidates,e.filtered,true,e.picker == "file_explorer"); }
+        } else { pick::filter(e.choices,query,e.candidates,e.filtered); }
     }
     e.picker_published = e.choices.len;
     e.choice = clamp(e.choice,0,max(0,e.candidates.len-1));
@@ -180,7 +181,7 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
         e.picker_refresh = now+50000000;
         if !drain { return true; }
     }
-    if e.picker == "file_picker" {
+    if e.picker == "file_picker" || e.picker == "file_explorer" {
         e.picker_busy = walk::next_files(e.choices,if drain { -1 } else { now+4000000 });
     } else if e.picker == "global_search" {
         if e.picker_due >= 0 && !start_scan(e) { e.picker_busy = false; return true; }
@@ -256,20 +257,13 @@ fn picker_preview(e: Editor&) {
 fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
     var root: u8[>..] = [];
     if !path::canonicalize(directory,root) { fail(e,"Invalid directory"); return; }
-    var names: u8[>..] = [];
     var err: u8[>..] = [];
-    if explorer && !walk::entries(root,e.config,names,err) { fail(e,err); return; }
     picker_begin(e,if explorer { "file_explorer" } else { "file_picker" },if explorer { "Explorer" } else { "Files" });
     format(e.title,"  ",root);
     e.picker_root.append(root);
-    if explorer {
-        e.choices.append(names);
-        refilter(e);
-    } else {
-        if !walk::begin_files(root,e.config,err) { e.picker.clear(); fail(e,err); return; }
-        e.picker_busy = true;
-        let _ = advance_picker(e,e.headless);
-    }
+    if !walk::begin_files(root,e.config,err,false,explorer) { e.picker.clear(); fail(e,err); return; }
+    e.picker_busy = true;
+    let _ = advance_picker(e,e.headless);
 }
 
 fn next_directory(e: Editor&) {
@@ -366,12 +360,26 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
         refilter(e);
     } else if starts_with(cmd,"file_picker") || starts_with(cmd,"file_explorer") {
         var root: u8[>..] = [];
+        let explorer = starts_with(cmd,"file_explorer");
         if ends_with(cmd,"_buffer_directory") {
             if e.docs[e.doc].path.len > 0 { root.append(path::parent(e.docs[e.doc].path)); }
-            else { root.append(e.cwd); }
-        } else if ends_with(cmd,"current_directory") { root.append(e.cwd); }
-        else { root.append(e.root); }
-        file_picker(e,root,starts_with(cmd,"file_explorer"));
+            else {
+                if !path::directory(e.cwd) {
+                    fail(e,"Current buffer has no parent and current working directory does not exist");
+                    return true;
+                }
+                fail(e,if explorer { "Current buffer has no parent, opening file explorer in current working directory" }
+                       else { "Current buffer has no parent, opening file picker in current working directory" });
+                root.append(e.cwd);
+            }
+        } else if ends_with(cmd,"current_directory") {
+            if !path::directory(e.cwd) { fail(e,"Current working directory does not exist"); return true; }
+            root.append(e.cwd);
+        } else {
+            if !path::directory(e.root) { fail(e,"Workspace directory does not exist"); return true; }
+            root.append(e.root);
+        }
+        file_picker(e,root,explorer);
     } else if cmd == "global_search" {
         picker_begin(e,cmd,"Search");
         e.picker_reg = selected_register(e,'/');
@@ -380,7 +388,7 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else if cmd == "buffer_picker" { picker_buffers(e); }
     else if cmd == "jumplist_picker" { picker_jumps(e); }
     else if cmd == "last_picker" {
-        if e.last_picker.len == 0 { message(e,"No previous picker"); return true; }
+        if e.last_picker.len == 0 { fail(e,"no last picker"); return true; }
         e.picker.clear();
         e.picker.append(e.last_picker);
         e.title.clear();
@@ -522,8 +530,11 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
             return;
         }
         accept_choice(e,layout,action);
-    } else if key == "C-t" { e.picker_preview = !e.picker_preview; e.preview_index = -1; }
-    else if key == "down" || key == "C-n" || key == "tab" {
+    } else if key == "C-t" {
+        e.picker_preview = !e.picker_preview;
+        if !e.picker_preview { pick::cancel_preview(); }
+        e.preview_index = -1;
+    } else if key == "down" || key == "C-n" || key == "tab" {
         if count > 0 { e.choice = (e.choice+1)%count; }
     } else if key == "up" || key == "C-p" || key == "S-tab" {
         if count > 0 { e.choice = (e.choice+count-1)%count; }

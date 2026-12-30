@@ -53,24 +53,6 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, path: const u8[:
     return true;
 }
 
-fn flatten_dir(full: u8[>..]&) {
-    var listing: u8[>..] = [];
-    var seen: i64[>..] = [];
-    while true {
-        let meta = path::metadata(full);
-        if !meta.exists || contains(seen,meta.inode) { break; }
-        seen.push(meta.inode);
-        listing.clear();
-        if !list_dir(full,listing) || listing.len == 0 { break; }
-        let entry,rest,_ = split_once(listing,'\n');
-        if rest.len > 0 || entry.len == 0 { break; }
-        let len = full.len;
-        full.push('/');
-        full.append(entry);
-        if !path::directory(full) { full.pop_n(full.len - len); break; }
-    }
-}
-
 fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
     var absolute: u8[>..] = [];
     if !physical(pathname,absolute) { return true; }
@@ -89,8 +71,30 @@ root struct Walker {
     names: u8[>..] = [],
     stack: Directory[>..] = [],
     files_only: u8[>..] = [],
+    listing: u8[>..] = [],
+    seen: i64[>..] = [],
+    flattening: bool = false,
+    parent_pending: bool = false,
     offset: i64 = 0,
     opts: Options = Options {},
+}
+
+// An explorer row can span a deep chain of single-directory children.
+// Check the deadline between children and publish only completed rows.
+fn flatten_step(w: Walker&) -> bool {
+    let meta = path::metadata(w.full);
+    if !meta.exists || contains(w.seen,meta.inode) { return false; }
+    w.seen.push(meta.inode);
+    w.listing.clear();
+    if !list_dir(w.full,w.listing) || w.listing.len == 0 { return false; }
+    let entry,rest,_ = split_once(w.listing,'\n');
+    if rest.len > 0 || entry.len == 0 { return false; }
+    let len = w.full.len;
+    w.full.push('/');
+    w.full.append(entry);
+    if path::directory(w.full) { return true; }
+    w.full.pop_n(w.full.len - len);
+    return false;
 }
 
 fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
@@ -111,6 +115,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
         format(err,"Cannot read directory: ",root);
         return false;
     }
+    w.parent_pending = rules.options.explorer && w.original.len > 1;
     return true;
 }
 
@@ -121,6 +126,13 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
     let opts = rules.options;
     while w.stack.len > 0 {
         if deadline_ns >= 0 && clock_ns() >= deadline_ns { return true; }
+        if w.parent_pending { add(out,"..",true); w.parent_pending = false; }
+        if w.flattening {
+            if flatten_step(w) { continue; }
+            add(out,w.full[w.offset..],true);
+            w.flattening = false;
+            continue;
+        }
         let top = w.stack.len - 1;
         let frame = w.stack[top];
         if frame.pos >= frame.end {
@@ -159,8 +171,8 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         if ignored(rules,w.full,name,entry_dir,frame.git,w.logical) { continue; }
         if dir {
             if opts.explorer {
-                if opts.flatten { flatten_dir(w.full); }
-                add(out,w.full[w.offset..],true);
+                if opts.flatten { w.seen.clear(); w.flattening = true; }
+                else { add(out,w.full[w.offset..],true); }
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
                 let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git,symlink);
             }
@@ -173,7 +185,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
     return false;
 }
 
-// The picker and global search share one foreground walk. Blocking calls
+// The picker, explorer and search share one foreground walk. Blocking calls
 // use their own state so an explorer refresh cannot consume pending files.
 var pending_walk = Walker {};
 var pending_patterns = glob::Set {};
@@ -186,13 +198,19 @@ fn cancel_files() {
     pending_walk.base.clear();
     pending_walk.original.clear();
     pending_walk.logical.clear();
+    pending_walk.files_only.clear();
+    pending_walk.listing.clear();
+    pending_walk.seen.clear();
+    pending_walk.flattening = false;
+    pending_walk.parent_pending = false;
     pending_rules.clear();
     glob::restore(pending_patterns,glob::Mark { code:0,intervals:0,bytes:0 });
 }
 
-fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&, all_files: bool = false) -> bool {
+fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
+               all_files: bool = false, explorer: bool = false) -> bool {
     cancel_files();
-    pending_walk.opts = options(cfg,false);
+    pending_walk.opts = options(cfg,explorer);
     pending_walk.opts.all_files = all_files;
     var rules = Rules { patterns:pending_patterns,list:pending_rules,options:pending_walk.opts };
     return begin(pending_walk,rules,root,err);
@@ -211,7 +229,6 @@ fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> 
     var list: Rule[>..] = [];
     var rules = Rules { patterns:patterns,list:list,options:opts };
     if !begin(w,rules,root,err) { return false; }
-    if opts.explorer && w.base.len > 1 { add(out,"..",true); }
     let _ = advance(w,rules,out,-1);
     return true;
 }

@@ -66,6 +66,10 @@ fn start_scan(e: Editor&) -> bool {
         fail(e,"Failed to compile regex");
         return false;
     }
+    if !path::directory(e.picker_root) {
+        fail(e,"Current working directory does not exist");
+        return false;
+    }
     clear_status(e);
     scan.multiline = hgrep::multiline(workspace_regex);
     scan.decoder = hgrep::Decoder {};
