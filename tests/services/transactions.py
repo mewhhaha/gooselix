@@ -156,6 +156,25 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{encoding}
         self.assertEqual(reload["text"], self.original)
         self.assertEqual(joined["text"], final)
 
+    def test_large_insertion(self):
+        self.begin("utf-16-le")
+        value = 'λ"\\🪿' * 32768
+        self.send(b"li\x1b[200~" + value.encode() + b"\x1b[201~\x1b[27u")
+        self.expect(b"TX1")
+        self.send(b"u")
+        self.expect(b"TX2")
+        self.send(b"U")
+        self.expect(b"TX3")
+        expected = "💡" + value + self.original[1:]
+        first, undo, redo = self.end(expected)
+        start = dict(line=0, character=2)
+        insert = dict(text=value, range=dict(start=start, end=start))
+        self.assertEqual(first["changes"], [insert])
+        self.assertEqual(redo["changes"], [insert])
+        end = dict(line=0, character=2 + len(value.encode("utf-16-le")) // 2)
+        self.assertEqual(undo["changes"], [dict(text="", range=dict(start=start, end=end))])
+        self.assertEqual(undo["text"], self.original)
+
     def test_history(self):
         self.begin("utf-16-le")
         self.send(b"%sfoo\riX")

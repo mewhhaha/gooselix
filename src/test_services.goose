@@ -4156,6 +4156,87 @@ fn test_save_capabilities() {
         assert(queued_contains(wire, "didSave") == save[i]);
         wire.handle = 0;
         rpc::disconnect(wire);
+        lsp::reset(client);
+    }
+}
+
+fn test_incremental_snapshots() {
+    var client = lsp::Client { sync_kind: 2, .. };
+    var second = lsp::Client { sync_kind: 2, .. };
+    var original: u8[>..] = [];
+    original.resize(1024, 'x');
+    lsp::remember_snapshot(client, original);
+    lsp::remember_snapshot(second, "unchanged");
+    // Interleaved insertions, replacements and deletions can move an
+    // unchanged span and later bring the total byte offset back to zero.
+    for step in 160 {
+        var next: u8[>..] = [];
+        var changes: diff::Change[>..] = [];
+        var p = 0;
+        for i in 7 {
+            let at = (i + 1) * original.len / 8;
+            let end = at + ((i + step * 3) % 7);
+            next.append(original[p..at]);
+            let a = next.len;
+            for k in (3 * i + step + 1) % 7 { next.push(('A' + (i + k + step) % 26) as u8); }
+            changes.push(diff::Change { at, end, a, next.len });
+            p = end;
+        }
+        next.append(original[p..]);
+        if step % 2 == 0 {
+            changes.push(diff::Change { original.len, original.len, next.len, next.len + 1 });
+            next.push('!');
+        }
+        assert(lsp::patch_previous(client, next, changes));
+        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == next);
+        assert(svc_pool::view(lsp::snapshot_pool, second.previous) == "unchanged");
+        original.clear();
+        original.append(next);
+    }
+    lsp::reset(client);
+    lsp::reset(second);
+    assert_reusable(lsp::snapshot_pool);
+}
+
+fn test_incremental_stream() {
+    let before = "head\r\n💡old tail";
+    let prefix = "head\r\n💡";
+    var text: u8[>..] = [];
+    text.append(prefix);
+    for _ in 10000 { text.append("λ\"\\🪿"); }
+    let body = text.len;
+    text.append(" tail");
+    let edit = diff::Change { prefix.len, prefix.len + 3, prefix.len, body };
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    for explicit in [false, true] {
+        var wire = rpc::Transport { handle: 1, .. };
+        var client = lsp::Client { initialized: true, sync_kind: 2, encoding: lsp::OffsetEncoding.Utf16, .. };
+        lsp::attach(client, "file:///test", before, 1);
+        let changes = [edit];
+        let edits = if explicit { changes[..] } else { changes[..0] };
+        assert(lsp::did_change(client, wire, text, 2, edits, starts, true));
+        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == text);
+        let packet .= rpc::packets(wire)[0];
+        assert(packet.text.len == body - prefix.len && rpc::streaming(packet));
+        var payload: u8[>..] = [];
+        while rpc::streaming(packet) {
+            assert(rpc::fill_snapshot(wire, packet));
+            payload.append(rpc::packet_data(packet));
+        }
+        let offset, n = rpc::read_frame(payload, true);
+        assert(offset > 0 && n == payload.len - offset);
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let root, err = json::parse(payload[offset..], nodes, decoded);
+        assert(err.len == 0);
+        let item .= rpc::first(json::member(json::member(root, "params"), "contentChanges"));
+        let span = lsp::read_range(json::member(item, "range"));
+        assert(span.start == lsp::Position { 1, 2 } && span.end == lsp::Position { 1, 5 });
+        assert(rpc::string(item, "text") == text[prefix.len..body]);
+        wire.handle = 0;
+        rpc::disconnect(wire);
+        lsp::reset(client);
     }
 }
 
@@ -4328,5 +4409,7 @@ fn main() {
     test_format_settings();
     test_save_capabilities();
     test_transactions();
+    test_incremental_snapshots();
+    test_incremental_stream();
     print("Service tests passed");
 }

@@ -367,15 +367,50 @@ fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], l
     return rpc::notification(wire, notify::DidOpenTextDocument, p);
 }
 
+// A tracked transaction comes from the same before/after pair used to
+// encode this notification. Preserve equal spans of the previous revision
+// instead of copying a large file again for every incremental provider.
+fn patch_previous(client: Client&, text: const u8[:], edits: const diff::Change[:]) -> bool {
+    if client.previous_missing || edits.len == 0 || client.previous.capacity == 0 ||
+       (client.previous.capacity > 4096 && text.len < client.previous.capacity / 2) { return false; }
+    let old_len = client.previous.len;
+    if text.len > client.previous.capacity {
+        // Leave a little room for typing. A large paste is cheaper to copy
+        // once into a new run than to resize and then overwrite the growth.
+        if text.len - old_len > 65536 { return false; }
+        let limit = unix::document_limit();
+        var capacity = text.len + min(4096, max(32, text.len / 8));
+        if !pooled::fits(snapshot_pool, capacity, limit, client.previous.at, client.previous.capacity) {
+            capacity = text.len;
+            if !pooled::fits(snapshot_pool, capacity, limit, client.previous.at, client.previous.capacity) {
+                return false;
+            }
+        }
+        svc_pool::grow(snapshot_pool, client.previous, capacity);
+    }
+    client.previous.len = text.len;
+    let dst = svc_pool::view(snapshot_pool, client.previous);
+    var tail = 0;
+    for h in edits {
+        let start = if h.start == h.a { h.a } else { tail };
+        if h.b > start { dst[start..h.b].copy_from(text[start..h.b]); }
+        tail = h.b;
+    }
+    if old_len != text.len && tail < text.len { dst[tail..].copy_from(text[tail..]); }
+    true
+}
+
 // The last valid LSP position is sufficient to replace a full revision
 // when several providers cannot all retain incremental snapshots.
-fn remember_snapshot(client: Client&, text: const u8[:]) {
+fn remember_snapshot(client: Client&, text: const u8[:], starts: const i64[:] = []) {
     svc_pool::release(snapshot_pool, client.previous);
     client.previous_missing = false;
     if client.sync_kind != 2 { return; }
     if !pooled::fits(snapshot_pool, text.len, unix::document_limit()) {
         client.previous_missing = true;
-        client.previous_end = advance_position(Position {}, text, client.encoding);
+        client.previous_end = if starts.len > 0 {
+            pos_to_lsp_pos(Document { text, starts, client.encoding }, text.len)
+        } else { advance_position(Position {}, text, client.encoding) };
         return;
     }
     svc_pool::replace(snapshot_pool, client.previous, text);
@@ -420,32 +455,33 @@ fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], enco
     true
 }
 
-fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) -> bool {
+fn single_change(old: const u8[:], text: const u8[:]) -> diff::Change {
     let prefix, suffix = diff::equal_edges(old, text);
     // Expand a shared edge if it splits a CRLF. LSP has no position between
     // the two bytes of a single line ending.
     let a = prefix - (if between_crlf(old, prefix) || between_crlf(text, prefix) { 1 } else { 0 });
     let b = suffix - (if between_crlf(old, old.len - suffix) || between_crlf(text, text.len - suffix) { 1 } else { 0 });
-    let limit = min(unix::document_limit(), rpc::MAX_MESSAGE_BYTES) - 512;
-    if 6 * (text.len - a - b) > limit - out.len { return false; }
-    let start = advance_position(Position {}, old[..a], encoding);
-    let end = advance_position(start, old[a..old.len - b], encoding);
-    out.append("\"range\":");
-    write_range(out, Range { start, end });
-    out.append(",\"text\":");
-    json::format_string(out, text[a..text.len - b]);
-    true
+    diff::Change { a, old.len - b, a, text.len - b }
+}
+
+fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) -> bool {
+    changeset_to_changes(out, old, text, encoding, [single_change(old, text)], [])
+}
+
+fn range_change(wire: rpc::Transport&, uri: const u8[:], span: Range, replacement: const u8[:],
+                version: i64, whole_revision: bool) -> bool {
+    var p: u8[>..] = [];
+    text_document(p, uri, version);
+    p.append("},\"contentChanges\":[{\"range\":");
+    write_range(p, span);
+    p.append(",\"text\":");
+    rpc::text_notification(wire, rpc::Snapshot.Replacement, notify::DidChangeTextDocument, p, replacement,
+                           if whole_revision { version } else { 0 })
 }
 
 fn replacement_change(wire: rpc::Transport&, uri: const u8[:], end: Position, text: const u8[:],
                       version: i64, tracked: bool = false) -> bool {
-    var p: u8[>..] = [];
-    text_document(p, uri, version);
-    p.append("},\"contentChanges\":[{\"range\":");
-    write_range(p, Range { Position {}, end });
-    p.append(",\"text\":");
-    rpc::text_notification(wire, rpc::Snapshot.Replacement, notify::DidChangeTextDocument, p, text,
-                           if tracked { version } else { 0 })
+    range_change(wire, uri, Range { Position {}, end }, text, version, tracked)
 }
 
 fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
@@ -453,11 +489,19 @@ fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
                  edits: const diff::Change[:] = [], starts: const i64[:] = [], tracked: bool = false) -> bool {
     if client.sync_kind == 0 { return true; }
     if client.sync_kind == 1 { return rpc::full_change(wire, uri, version, text, if tracked { version } else { 0 }); }
+    let first = if edits.len > 0 { edits[0] } else { single_change(previous, text) };
+    if edits.len <= 1 && first.b - first.a >= rpc::STREAM_THRESHOLD {
+        let start = if starts.len > 0 { pos_to_lsp_pos(Document { text, starts, client.encoding }, first.a) }
+                    else { advance_position(Position {}, text[..first.a], client.encoding) };
+        let end = advance_position(start, previous[first.start..first.end], client.encoding);
+        let whole = tracked && first.a == 0 && first.b == text.len;
+        return range_change(wire, uri, Range { start, end }, text[first.a..first.b], version, whole);
+    }
     var p: u8[>..] = [];
     text_document(p, uri, version);
     p.append("},\"contentChanges\":[{");
     let fits = if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts) }
-               else { incremental_change(p, previous, text, client.encoding) };
+               else { changeset_to_changes(p, previous, text, client.encoding, [first], starts) };
     if !fits {
         let end = advance_position(Position {}, previous, client.encoding);
         return replacement_change(wire, uri, end, text, version, tracked);
@@ -478,7 +522,9 @@ fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version
         if !notify_change(client, wire, uri, old, text, version, edits, starts, tracked) { return false; }
     }
     client.version = version;
-    remember_snapshot(client, text);
+    if !tracked || client.sync_kind != 2 || !patch_previous(client, text, edits) {
+        remember_snapshot(client, text, starts);
+    }
     true
 }
 
