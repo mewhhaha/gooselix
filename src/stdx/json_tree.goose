@@ -34,6 +34,48 @@ fn wire_number(token: const u8[:], number: Number) -> WireValue {
     WireValue.Num { v: number.value }
 }
 
+// Helix uses serde_json's default decimal conversion. Scale the largest
+// leading integer that fits u64 by the rounded power of ten. This can
+// differ from rounding the entire token once, even for short input such
+// as 1.2e31. A toggle echoes that result, including in type errors.
+fn stream_decimal(token: const u8[:], nearest: f64) -> f64 {
+    let limit: u64 = 18446744073709551615;
+    var mantissa: u64 = 0;
+    var scale = 0;
+    var fractional = false;
+    var full = false;
+    let negative = token[0] == '-';
+    var p = if negative { 1 } else { 0 };
+    while p < token.len {
+        let c = token[p];
+        p += 1;
+        if c == '.' { fractional = true; continue; }
+        if c == 'e' || c == 'E' {
+            let exponent,_ = scan_exponent(token,p);
+            scale += exponent;
+            break;
+        }
+        let digit: u64 = c-'0';
+        if full || mantissa > (limit-digit)/10 {
+            full = true;
+            if !fractional { scale += 1; }
+        } else {
+            mantissa = mantissa*10+digit;
+            if fractional { scale -= 1; }
+        }
+    }
+    if mantissa == 0 || scale > 308 || scale < -350 { return nearest; }
+    var value: f64 = mantissa;
+    if scale < -308 { value /= 1e308; scale += 308; }
+    if scale != 0 {
+        var power: u8[..8] = "1e";
+        format(power,abs(scale));
+        let factor = scan_number(power,0).value;
+        if scale > 0 { value *= factor; } else { value /= factor; }
+    }
+    return if negative { -value } else { value };
+}
+
 // A container the parser is inside of: its node, its last child so far and
 // how many it has, and whether it is an object.
 struct WireOpen { node: WireNode?, last: WireNode?, count: i64, is_obj: bool }
@@ -149,7 +191,20 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
         }
         let token = text[pos..n.end];
         pos = n.end;
-        return wire_number(token, n);
+        let parsed = wire_number(token,n);
+        if stream {
+            match parsed {
+                Num f => {
+                    let scaled = stream_decimal(token,f.v);
+                    if scaled - scaled != 0.0 {
+                        return wire_error("number out of range", n.end-1) from parse_wire;
+                    }
+                    return WireValue.Num { v:scaled };
+                },
+                _ => {},
+            }
+        }
+        return parsed;
     }
 
     loop {

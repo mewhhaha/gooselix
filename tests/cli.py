@@ -945,6 +945,8 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         for command, reason in [
             ("scrolloff -1", "invalid value: integer `-1`, expected usize"),
             ("word-completion.trigger-length 0", "invalid value: integer `0`, expected a nonzero u8"),
+            ("scrolloff 1.2e100", "invalid type: floating point `1.1999999999999999e+100`, expected usize"),
+            ("scroll-lines -1e-500", "invalid type: floating point `-0.0`, expected isize"),
             ("completion-trigger-len 1e2", "invalid type: floating point `100.0`, expected u8"),
             ('search {"wrap-around":true,"other":0}',
              "unknown field `other`, expected `smart-case` or `wrap-around`"),
