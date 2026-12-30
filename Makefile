@@ -152,6 +152,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_breakpoints.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_positions.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_variables.py
+	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_packets.py
 	$(PYTHON) -B tests/services/words.py
 	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/diagnostic_sources.py

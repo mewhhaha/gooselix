@@ -61,9 +61,7 @@ fn supported(condition: bool, log: bool) -> bool {
 }
 
 fn breakpoint_params(source: i64, params: u8[>..]&) {
-    params.append("{\"source\":{\"name\":");
-    json::format_string(params, path::basename(source_path(source)));
-    params.append(",\"path\":");
+    params.append("{\"source\":{\"path\":");
     json::format_string(params, source_path(source));
     params.append("},\"sourceModified\":false,\"breakpoints\":[");
     var first = true;

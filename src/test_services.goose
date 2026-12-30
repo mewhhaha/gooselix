@@ -6740,6 +6740,92 @@ fn request_reference(packet: rpc::Packet, key: const u8[:], out: u8[>..]&) {
     rpc::value(out,json::member(json::member(root,"arguments"),key));
 }
 
+// Exercise the outgoing editor commands, then compare the bodies of the
+// framed requests in wire order. Initialization used sequence number one.
+fn packet_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var counter = 1;
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        let wire .= dap::wire();
+        wire.handle = 1;
+        wire.seq = counter;
+        let s .= dap::session();
+        var params: u8[>..] = [];
+        rpc::value(params,json::member(root,"params"));
+        svc_pool::set(s.params,params);
+        svc_pool::set(s.request,if rpc::boolean(root,"launch") { "launch" } else { "attach" });
+        s.can_configure = true;
+        s.can_restart = true;
+        s.can_terminate = true;
+        s.can_log = true;
+        s.can_condition = true;
+        dap::initialized(null);
+        dap::configure_breakpoints();
+        let source = dap::ensure_source(rpc::string(root,"file"));
+        var item .= rpc::first(json::member(root,"points"));
+        while item {
+            let row,_ = json::as_u64(json::member(item,"line"));
+            let col,present = json::as_u64(json::member(item,"column"));
+            let condition = dap::store(dap::points.data,rpc::string(item,"condition"));
+            let log = dap::store(dap::points.data,rpc::string(item,"logMessage"));
+            dap::points.entries.push(dap::Breakpoint {
+                source:source, line:row-1, column:col, has_column:present, condition:condition, log:log, ..
+            });
+            item .= item.next;
+        }
+        dap::set_breakpoints(source);
+        params.clear();
+        rpc::value(params,json::member(root,"filters"));
+        svc_pool::set(s.exceptions,params[1..params.len-1]);
+        s.can_exceptions = true;
+        dap::set_exceptions(true);
+        s.thread = rpc::integer(root,"thread");
+        s.has_thread = true;
+        dap::threads(true);
+        dap::stack_trace(s.thread);
+        s.stage = dap::Stage.Paused;
+        s.selected = 0;
+        let frame,_ = json::as_u64(json::member(root,"frame"));
+        svc_pool::push(dap::frame_pool,s.frames,dap::Frame {
+            id:frame,name:dap::Field {},path:dap::Field {},line:0,col:0,..
+        });
+        dap::request_variables();
+        let reference,_ = json::as_u64(json::member(root,"reference"));
+        assert(dap::fetch_variables(reference,0));
+        dap::evaluate(rpc::string(root,"expr"));
+        dap::pause_thread(s.thread);
+        for command in ["continue","next","stepIn","stepOut"] {
+            s.stage = dap::Stage.Paused;
+            dap::step(command);
+        }
+        // The configuration round has completed by the time we restart.
+        while wire.pending.len > 0 { let _ = rpc::take_request(wire,rpc::pending(wire)[0].id); }
+        dap::restart();
+        dap::terminate();
+        s.stage = dap::Stage.Running;
+        dap::dispatch_event("terminated",root);
+        assert(wire.packets.len == 17);
+        for packet in rpc::packets(wire) {
+            let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+            assert(ok);
+            print(body);
+        }
+        counter = wire.seq;
+        wire.handle = 0;
+        dap::reset();
+        dap::points.entries.clear();
+        dap::points.sources.clear();
+        dap::points.data.clear();
+        while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
+    }
+}
+
 fn variable_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -7011,6 +7097,7 @@ fn main() {
         if av[1] == "--dap-breakpoints" { breakpoint_cases(); return; }
         if av[1] == "--dap-positions" { position_cases(); return; }
         if av[1] == "--dap-variables" { variable_cases(); return; }
+        if av[1] == "--dap-packets" { packet_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }

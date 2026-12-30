@@ -481,7 +481,7 @@ fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
 }
 
 fn threads(picker: bool) {
-    let _ = guarded(msg::Threads, "", if picker { 1 } else { 0 });
+    let _ = guarded(msg::Threads, "{}", if picker { 1 } else { 0 });
 }
 
 fn stack_trace(thread: i64) {
@@ -490,7 +490,7 @@ fn stack_trace(thread: i64) {
            pending.generation == session().stop_generation { return; }
     }
     var params: u8[>..] = [];
-    format(params, "{\"threadId\":", thread, ",\"startFrame\":0}");
+    format(params, "{\"threadId\":", thread, "}");
     let _ = guarded(msg::StackTrace, params, thread);
 }
 
@@ -506,7 +506,7 @@ fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unk
     session().stop_reason = stop_reason(reason);
     if present { remember_thread(thread,session().stop_reason); }
     if session().has_thread { stack_trace(session().thread); }
-    if all_stopped { let _ = guarded(msg::Threads, "", 3); }
+    if all_stopped { let _ = guarded(msg::Threads, "{}", 3); }
 }
 
 fn pause_thread(thread: i64) {
@@ -521,7 +521,7 @@ fn step(command: const u8[:]) {
         return;
     }
     if command == msg::Pause {
-        let _ = guarded(msg::Threads, "", 2);
+        let _ = guarded(msg::Threads, "{}", 2);
         return;
     }
     var params: u8[>..] = [];
@@ -573,7 +573,7 @@ fn evaluate(expression: const u8[:]) {
         return;
     }
     var params: u8[>..] = [];
-    params.append("{\"context\":\"repl\",\"expression\":");
+    params.append("{\"expression\":");
     json::format_string(params, expression);
     format(params, ",\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id);
     params.push('}');
