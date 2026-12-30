@@ -41,8 +41,8 @@ fn mark(out: Mark[>..]&, start: i64, end: i64, name: const u8[:], pattern: i64, 
     out.push(token);
 }
 
-struct Scope { end: i64, barrier: i64 }
-struct Definition { first: i64, past: i64, scope_end: i64, kind: i64, next: i64 }
+struct Scope { end: i64, parent: i64, inherit: bool }
+struct Definition { scope: i64, kind: i64, next: i64 }
 
 fn identifier_bucket(text: const u8[:]) -> i64 {
     var hash = 0;
@@ -56,55 +56,72 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
               out: Mark[>..]&, locals: Span[>..]&, edge: i64 = 0) -> bool {
     var order: Ordered[>..] = [];
     source_order(captures,order);
-    var scopes: Scope[>..] = [Scope { end: text.len, barrier: 0 }];
+    var scopes: Scope[>..] = [Scope { end: text.len, parent: -1, inherit: true }];
     var defs: Definition[>..] = [];
     var buckets: i64[1024] = [-1;1024];
+    // Tree-house builds the whole scope map before it resolves uses.
+    // The last definition for a name wins even at earlier positions,
+    // where it blocks fallback to a definition from an outer scope.
+    var scope = 0;
+    for event in order {
+        let c .= captures[event.index];
+        while scope > 0 && c.start >= scopes[scope].end { scope = scopes[scope].parent; }
+        if c.name == "local.scope" {
+            scopes.push(Scope { end: c.end, parent: scope, inherit: c.property != "false" });
+            scope = scopes.len-1;
+        } else if starts_with(c.name,"local.definition.") {
+            let bucket = (identifier_bucket(text[c.start..c.end])+scope) & 1023;
+            defs.push(Definition { scope: scope, kind: event.index, next: buckets[bucket] });
+            buckets[bucket] = defs.len-1;
+        }
+    }
+
     var i = 0;
+    var entered = 0;
+    scope = 0;
     var complete = true;
     while i < order.len {
         let start = order[i].start;
         let end = order[i].end;
-        while scopes.len > 1 && start >= scopes[scopes.len-1].end { scopes.pop_n(1); }
+        if start >= past { break; }
+        while scope > 0 && start >= scopes[scope].end { scope = scopes[scope].parent; }
         var reference = false;
-        var definition = -1;
+        var definition = false;
         while i < order.len && order[i].start == start && order[i].end == end {
-            let at = order[i].index;
-            let cap .= captures[at];
+            let cap .= captures[order[i].index];
             if cap.name == "local.scope" {
-                let barrier = if cap.property == "false" { start } else { scopes[scopes.len-1].barrier };
-                scopes.push(Scope { end: end, barrier: barrier });
+                entered += 1;
+                scope = entered;
             } else if cap.name == "local.reference" { reference = true; }
-            else if starts_with(cap.name,"local.definition.") { definition = at; }
-            else if cap.name == "_" { reference = false; }
+            else if starts_with(cap.name,"local.definition.") { definition = true; }
+            else { reference = false; }
             i += 1;
         }
-        // A scope capture may span the whole file. Only identifiers
-        // that are defined or referenced on screen need a string hash.
-        if definition < 0 && (!reference || end <= first || start >= past) { continue; }
+        if end <= first || (!definition && !reference) { continue; }
         let word = text[start..end];
-        let scope = scopes[scopes.len-1];
-        let bucket = identifier_bucket(word);
-        if definition >= 0 {
-            if end > first && start < past { locals.push(Span { start: start, end: end, .. }); }
-            defs.push(Definition { first: start, past: end, scope_end: scope.end,
-                                   kind: definition, next: buckets[bucket] });
-            buckets[bucket] = defs.len-1;
-        } else {
-            var n = buckets[bucket];
-            var covered = scope.barrier >= edge;
+        let hash = identifier_bucket(word);
+        var parent = scope;
+        var found = -1;
+        while parent >= 0 {
+            var n = buckets[(hash+parent)&1023];
             while n >= 0 {
                 let def = defs[n];
-                if def.first < scope.barrier { break; }
-                if def.scope_end >= end && def.past <= start && text[def.first..def.past] == word {
-                    locals.push(Span { start: start, end: end, .. });
-                    mark(out,start,end,captures[def.kind].name[17..],1000000);
-                    covered = covered || def.first >= edge;
-                    break;
+                if def.scope == parent {
+                    let c .= captures[def.kind];
+                    if text[c.start..c.end] == word { found = def.kind; break; }
                 }
                 n = def.next;
             }
-            if !covered { complete = false; }
+            if found >= 0 || !scopes[parent].inherit { break; }
+            parent = scopes[parent].parent;
         }
+        if found < 0 {
+            if parent < 0 && edge > 0 { complete = false; }
+            continue;
+        }
+        let c .= captures[found];
+        if start >= c.start { locals.push(Span { start: start, end: end, .. }); }
+        if reference && start >= c.end { mark(out,start,end,c.name[17..],1000000); }
     }
     complete
 }
@@ -329,7 +346,8 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         caps.clear();
     }
     if !large {
-        if layer_query(layer,spans,text,"locals",layer.start,past,revision,caps) {
+        let until = if layer.end-layer.start <= 65536 { layer.end } else { past };
+        if layer_query(layer,spans,text,"locals",layer.start,until,revision,caps) {
             let _ = references(text,caps,first,past,marks,locals);
         }
         return;
@@ -413,8 +431,8 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
 
 // A parent and its only child can cover identical source bytes (for
 // example TypeScript predefined_type and its anonymous "void" token).
-// Visit the parent first, then the child. Multiple captures of a single
-// node use query order. Local names have size zero.
+// Group each node by subtree size before applying pattern precedence.
+// A resolved local name has size zero.
 fn mark_before(a: const Mark&, b: const Mark&) -> bool {
     if a.start != b.start { return a.start < b.start; }
     if a.end != b.end { return a.end > b.end; }
@@ -437,13 +455,33 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
-    sort(marks) { a,b => mark_before(a,b) };
-    let ranges = layer_ranges(layer,spans);
-    for &m,i in marks {
-        if i+1 < marks.len && marks[i+1].start == m.start && marks[i+1].end == m.end { continue; }
-        if !starts_with(m.name,"_") { include_mark(out,ranges,m); }
-    }
+    resolve_marks(marks,layer_ranges(layer,spans),out);
     true
+}
+
+fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&) {
+    sort(marks) { a,b => mark_before(a,b) };
+    var i = 0;
+    while i < marks.len {
+        // A wrapper that matches immediately precedes its child. A
+        // wrapper depending on a later sibling is still pending when
+        // the child matches, so its pattern index breaks the tie.
+        var best = i;
+        let start = marks[i].start;
+        let end = marks[i].end;
+        while i < marks.len && marks[i].start == start && marks[i].end == end {
+            let subtree = marks[i].subtree;
+            var latest = marks[i].index;
+            while i+1 < marks.len && marks[i+1].start == start && marks[i+1].end == end &&
+                  marks[i+1].subtree == subtree {
+                i += 1;
+                latest = max(latest,marks[i].index);
+            }
+            if latest >= marks[best].index || marks[i].pattern > marks[best].pattern { best = i; }
+            i += 1;
+        }
+        if !starts_with(marks[best].name,"_") { include_mark(out,ranges,marks[best]); }
+    }
 }
 
 // A language injection can capture exactly the same bytes as its

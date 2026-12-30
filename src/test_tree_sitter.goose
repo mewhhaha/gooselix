@@ -211,6 +211,7 @@ fn additional_languages() {
 
 fn main() {
     bounded_ranges();
+    scope_precedence();
     injection_precedence();
     var source: u8[>..] = [];
     assert(ts::read_query("javascript","highlights",source));
@@ -430,6 +431,41 @@ fn javascript_predicates() {
     assert(ts::highlights("javascript",text,0,text.len,220,0,marks));
     assert(scope_count(text,marks,"variable.parameter","console") == 2);
     assert(scope_count(text,marks,"variable.builtin","console") == 1);
+}
+
+fn scope_precedence() {
+    var candidates: ts::Mark[>..] = [];
+    // The Rust highlighter sees a wrapper immediately, or only after
+    // the child when the query depends on a later sibling.
+    ts::mark(candidates,0,1,"type.builtin",91,2);
+    ts::mark(candidates,0,1,"keyword.operator",6,1);
+    ts::mark(candidates,2,3,"variable.other.member",1,1);
+    ts::mark(candidates,2,3,"variable",0,1);
+    ts::mark(candidates,2,3,"namespace",3,2);
+    ts::mark(candidates,4,5,"function",21,1);
+    ts::mark(candidates,4,5,"variable.other.member",17,2);
+    var out: ts::Mark[>..] = [];
+    ts::resolve_marks(candidates,ts::no_ranges,out);
+    assert(out.len == 3 && out[0].name == "keyword.operator");
+    assert(out[1].name == "namespace" && out[2].name == "function");
+
+    let text = "x x x x x x x";
+    let caps = [
+        ts::Capture { start: 0, end: 1, name: "local.definition.function", group: 0, .. },
+        ts::Capture { start: 2, end: 3, name: "local.reference", group: 1, .. },
+        ts::Capture { start: 4, end: 9, name: "local.scope", group: 2, .. },
+        ts::Capture { start: 4, end: 5, name: "local.definition.variable", group: 3, .. },
+        ts::Capture { start: 6, end: 7, name: "local.reference", group: 4, .. },
+        ts::Capture { start: 8, end: 9, name: "local.reference", group: 5, .. },
+        ts::Capture { start: 8, end: 9, name: "_", group: 6, pattern: 1, .. },
+        ts::Capture { start: 10, end: 11, name: "local.definition.type", group: 7, .. },
+        ts::Capture { start: 12, end: 13, name: "local.reference", group: 8, .. },
+    ];
+    out.clear();
+    var locals: ts::Span[>..] = [];
+    assert(ts::references(text,caps,0,text.len,out,locals));
+    assert(out.len == 2 && out[0].start == 6 && out[0].name == "variable");
+    assert(out[1].start == 12 && out[1].name == "type");
 }
 
 fn bounded_ranges() {

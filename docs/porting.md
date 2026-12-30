@@ -53,6 +53,14 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
 
+`highlight-check` reads the 107 original fixtures in [tests/query/highlights](../tests/query/highlights). A caret checks the winning highlight at that byte column in the preceding source line. A leading `!` negates an assertion. Missing grammars are reported and skipped. To inspect the exact spans or check a subset after `make test-grammars`, run
+
+```sh
+export GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"
+make xtask ARGS="highlight-check rust python"
+make xtask ARGS="highlight-check --dump rust tests/query/highlights/rust/calls.rs"
+```
+
 ## Regenerating data
 
 From this checkout, with a matching read-only Helix source at `../helix`, run

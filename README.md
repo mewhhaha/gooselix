@@ -82,6 +82,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make xtask ARGS="theme-check"` | Check bundled themes and their inherited palettes |
 | `make xtask ARGS="query-check rust python"` | Compile checkout queries using installed grammars |
 | `make xtask ARGS="indent-check rust python"` | Check reindentation and typing against the original fixtures |
+| `make xtask ARGS="highlight-check rust python"` | Verify exact syntax highlight names in the original fixtures |
 | `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
 | `make test-large` | Edit and verify a 96 MiB file on x86-64 or 32 MiB on AArch64, then exercise file, encoding and history limits on a reduced build |

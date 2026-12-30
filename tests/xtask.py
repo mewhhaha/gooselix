@@ -83,6 +83,37 @@ ink="#001122"
         self.assertIn("rust.rs:2: reindent expected 8 columns, computed 4", output)
         self.assertIn("Indent check failed: 2", output)
 
+    def test_highlight_filter_and_missing_grammar(self):
+        corpus = self.root / "tests/query/highlights"
+        for name in ("rust", "not-a-language"):
+            (corpus / name).mkdir(parents=True)
+            (corpus / name / "example.rs").write_text("fn example() {}\n")
+        self.assertIn("no configured language", self.invoke("highlight-check", rc=1))
+        self.assertIn("skipped", self.invoke("highlight-check", "rust"))
+        self.assertIn("usage", self.invoke("highlight-check", "--dump", rc=1))
+        self.assertIn("not built", self.invoke("highlight-check", "--dump", "rust",
+                                               corpus / "rust/example.rs", rc=1))
+
+    @unittest.skipUnless(RUNTIME, "needs the Rust grammar")
+    def test_highlight_dump_and_assertions(self):
+        corpus = self.root / "tests/query/highlights/rust"
+        corpus.mkdir(parents=True)
+        src = corpus / "example.rs"
+        (self.queries / "highlights.scm").write_text(
+            '(identifier) @variable\n(function_item name: (identifier) @function)\n'
+            '(string_literal) @string\n')
+        src.write_text('fn café() { let x = "hello"; }\n'
+                       '// ^^^^^ @function\n// ^ !@variable */\n'
+                       '   a ^ b;\n// ^ @variable\n')
+        dump = self.invoke("highlight-check", "--dump", "rust", src, native=True)
+        self.assertIn('function\t"café"\n', dump)
+        self.assertIn('string\t"\\"hello\\""\n', dump)
+        self.assertIn("(7 assertions)", self.invoke("highlight-check", "rust", native=True))
+        src.write_text("fn test() {}\n// ^^ ! @function\n//   ^ @variable\n")
+        output = self.invoke("highlight-check", native=True, rc=1)
+        self.assertIn("rust/example.rs:1:4: expected not function but got function", output)
+        self.assertIn("3 of 3 assertion(s) wrong", output)
+
     def test_query_skip(self):
         self.assertIn("Skipped 1", self.invoke("query-check", "rust"))
 

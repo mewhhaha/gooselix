@@ -17,7 +17,7 @@ REVISION = "a4148d280a6f63b36356db23088f70e09a43a406"
 # Targets under src/ use an implicit .goose extension. A leading @ selects
 # another file relative to the repository root.
 MOVED = {
-    "xtask/main": "xtask xtask/queries xtask/themes xtask/indent @Makefile",
+    "xtask/main": "xtask xtask/queries xtask/themes xtask/indent xtask/highlight @Makefile",
     "core/config": "core/syntax/languages term/configuration",
     "core/doc_formatter": "term/ui/formatter core/wrap",
     "core/increment/mod": "core/increment",

@@ -7,6 +7,7 @@ import xtask.docgen;
 import xtask.queries;
 import xtask.themes;
 import xtask.indent;
+import xtask.highlight;
 
 fn run() -> bool {
     if arg_count() < 2 {
@@ -14,7 +15,9 @@ fn run() -> bool {
               "  docgen [--check]         Generate or check command and language tables\n",
               "  theme-check [themes]     Validate theme definitions and inheritance\n",
               "  query-check [languages]  Compile queries for installed grammars\n",
-              "  indent-check [languages] Check reindent and newline behavior");
+              "  indent-check [languages] Check reindent and newline behavior\n",
+              "  highlight-check [languages] Check caret assertions for winning captures\n",
+              "  highlight-check --dump <language> <file>  Print captures and source text");
         return true;
     }
     var task: u8[>..] = [];
@@ -28,6 +31,7 @@ fn run() -> bool {
     ts::checkout_queries.append(xtask::QUERIES);
     if task == "query-check" { return xtask::query_check(); }
     if task == "indent-check" { return xtask::indent_check(); }
+    if task == "highlight-check" { return xtask::highlight_check(option == "--dump"); }
     print("Invalid task name: ",task);
     false
 }
