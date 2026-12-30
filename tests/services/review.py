@@ -449,6 +449,41 @@ def directory(r):
     assert r.review("status")["totals"]["file_count"] == 1
 
 
+def directory_names(r):
+    r.init({"z": "file\n"})
+    r.review("start", "z")
+    original = (r.root / "z.review.json").read_bytes()
+    names = ("a-b", "a.txt", "a/child", "a/é", "a/one/two", "line\nbreak", "line", "break",
+             "sub\ndir/yes", "tab\tfile", "tab file", "z\n")
+    for pos, name in enumerate(names):
+        r.write(name + ".review.json", original)
+        if pos % 2:
+            r.write(name + ".review.json.lock", b"")
+    orphan = r.write("line\nlock.review.json.lock", b"")
+    skipped = r.write("ignored\nfile.review.json.txt", original)
+    (r.root / "symlink.review.json").symlink_to("z.review.json")
+    status = r.review("status", "--all")
+    expected = sorted(r.root / (name + ".review.json") for name in (*names, "z"))
+    assert [Path(file["sidecar"]) for file in status["files"]] == expected
+    assert status["totals"]["file_count"] == len(expected)
+    linked = r.root / "alias"
+    linked.symlink_to("a", target_is_directory=True)
+    by_alias = r.review("status", "alias")
+    assert [Path(f["source"]) for f in by_alias["files"]] == [linked / name for name in ("child", "one/two", "é")]
+    r.review("clean", "alias", "--dry-run")
+    preview = r.review("clean", "--dry-run")["would_remove"]
+    assert str(orphan) in preview and orphan.exists()
+    assert preview == r.review("clean")["removed"]
+    assert r.review("status")["totals"]["file_count"] == 0
+    assert skipped.read_bytes() == original
+    assert (r.root / "symlink.review.json").is_symlink()
+    assert not list(r.root.rglob("*.review.json.lock"))
+    bad = r.write(os.fsdecode(b"bad-\xff.review.json"), original)
+    r.review("status", error="Review path cannot be represented in JSON")
+    r.review("clean", "--dry-run", error="Review path cannot be represented in JSON")
+    assert bad.read_bytes() == original
+
+
 def errors(r):
     r.init({"f": "x\n", "unicode": b"\xff\xfe" + "é💡\n".encode("utf-16le")})
     r.review("list", ".", error="existing parent")
@@ -592,7 +627,7 @@ def main():
     args = parser.parse_args()
     checks = 0
     for test in (sessions, ambiguity, relocation_map, storage, json_compatibility, migration,
-                 deleted, directory, errors, malformed, attributes, revisions, concurrent):
+                 deleted, directory, directory_names, errors, malformed, attributes, revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

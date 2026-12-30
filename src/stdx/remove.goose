@@ -38,6 +38,7 @@ fn next_entry(data: const u8[:], offset: i64&) -> const u8[:] {
 // can return DT_UNKNOWN. Removal always checks the actual descriptor.
 const DT_UNKNOWN: u8 = 0;
 const DT_DIR: u8 = 4;
+const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
 
 fn every_entry_with_type<F>(name: const u8[:], expected: path::Metadata) -> bool {

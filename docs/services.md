@@ -282,7 +282,7 @@ The [persistent diagnostics suite](../tests/services/diagnostic_sources.py) comp
 
 The hunk suite checks 12,200 line comparisons, 12,057 single-line character edits and 12,200 multiline transactions against digests measured from the Rust checkout. The [snippet suite](../tests/services/snippets.py) compares rendered text and all tabstop ranges in 18,348 cases. These include mixed indentation, malformed markers, escaped literals and nested defaults. To compare individual cases, pass the matching Cargo dependencies directory and use the Rust toolchain that built it.
 
-For differential review tests, build `hx` from the matching Rust checkout. The harness compares JSON, sidecars and concurrent writes by Rust and Goose processes. Regeneration requires Python 3.11 or newer.
+For differential review tests, build `hx` from the matching Rust checkout. The harness compares JSON, sidecars and concurrent writes by Rust and Goose processes. The directory cases cover tabs and embedded newlines, component ordering, symlinked roots and agreement between cleanup previews and actual removals in a temporary project. Regeneration requires Python 3.11 or newer.
 
 ```sh
 python3 -B tests/services/status.py --reference-dir ../helix/target/debug/deps

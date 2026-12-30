@@ -3,6 +3,7 @@
 namespace review;
 
 import term.review.store;
+import stdx.remove;
 
 root struct Paths {
     data: u8[>..] = [],
@@ -21,24 +22,42 @@ fn review_paths(root: const u8[:], include_locks: bool, files: Paths&, err: u8[>
     collect(dirs, root);
     var i = 0;
     while i < dirs.items.len {
-        var names: u8[>..] = [];
-        if !list_dir(path_at(dirs, i), names) { format(err, "Cannot scan ", path_at(dirs, i)); return false; }
-        for name in split(names, '\n') {
-            if name.len == 0 || name == "." || name == ".." { continue; }
-            var path: u8[>..] = [];
-            path::join(path_at(dirs, i), name, path);
-            let meta = path::metadata(path, false);
-            if (meta.mode & 0xf000) == 0x4000 {
-                if name != ".git" && name != "target" { collect(dirs, path); }
-            } else if path::regular(meta) && ((ends_with(name, SUFFIX) && name.len > SUFFIX.len) ||
-                                              (include_locks && ends_with(name, LOCK_SUFFIX))) {
-                if !encoding::valid_utf8(path) { return fail(err, "Review path cannot be represented in JSON"); }
-                collect(files, path);
+        var dir: u8[>..] = [];
+        dir.append(path_at(dirs,i));
+        var target: u8[>..] = [];
+        if i == 0 && !path::resolve_target(dir,target) {
+            format(err,"Cannot scan ",dir);
+            return false;
+        }
+        let source = if i == 0 { target[..] } else { dir[..] };
+        let ok = disk::every_entry_with_type(source,path::metadata(source)) { name,kind =>
+            let sidecar = (ends_with(name,SUFFIX) && name.len > SUFFIX.len) ||
+                          (include_locks && ends_with(name,LOCK_SUFFIX));
+            if kind == disk::DT_DIR || kind == disk::DT_UNKNOWN || (sidecar && kind == disk::DT_REG) {
+                var file: u8[>..] = [];
+                path::join(dir,name,file);
+                let mode = if kind == disk::DT_UNKNOWN { (path::metadata(file,false).mode >> 12) & 15 }
+                           else { kind as i64 };
+                if mode == disk::DT_DIR {
+                    if name != ".git" && name != "target" { collect(dirs,file); }
+                } else if mode == disk::DT_REG && sidecar {
+                    if !encoding::valid_utf8(file) {
+                        err.append("Review path cannot be represented in JSON: ");
+                        encoding::append_lossy(file,err);
+                        return false;
+                    }
+                    collect(files,file);
+                }
             }
+            true
+        };
+        if !ok {
+            if err.len == 0 { format(err,"Cannot scan ",dir); }
+            return false;
         }
         i++;
     }
-    sort(files.items) { a, b => compare(field(files.data, a), field(files.data, b)) < 0 };
+    sort(files.items) { a, b => path::component_order(field(files.data, a), field(files.data, b)) < 0 };
     true
 }
 
@@ -97,7 +116,7 @@ fn includes(paths: const Paths&, file: const u8[:]) -> bool {
     var hi = paths.items.len;
     while lo < hi {
         let mid = (lo + hi) / 2;
-        let cmp = compare(path_at(paths, mid), file);
+        let cmp = path::component_order(path_at(paths, mid), file);
         if cmp < 0 { lo = mid + 1; }
         else if cmp == 0 { return true; }
         else { hi = mid; }
