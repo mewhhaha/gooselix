@@ -268,7 +268,9 @@ select the matching libraries.
 
 ## File-backed comparisons
 
-`make test-buffers` exercises 6,295 sessions, including 621 focused operations, 1,800 mixed sessions, 450 additional save sessions, 1,386 language and encoding changes, 864 encoded file sessions, 565 file argument and write cases and 609 quoted paths. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases, 18 language and encoding cases and 16 file argument cases.
+`make test-buffers` exercises 9,374 sessions, including 621 focused operations, 1,800 mixed sessions, 450 additional save sessions, 1,386 language and encoding changes, 864 encoded file sessions, 565 file argument and write cases, 609 quoted paths, 1,315 file insertions, 1,629 open commands and 135 navigation requests. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases, 18 language and encoding cases, 16 file argument cases and 31 read and open cases.
+
+The `:read` sessions insert files at directed and multiple selections, then check undo, redo and saving. The `:open`, `:hsplit` and `:vsplit` sessions include multiple paths and line and column suffixes. The navigation cases send `gd`, `gD`, `gy`, `gi` and `gr` without a language server. Each runs in a separate Rust process because the job queue is global. The adapter processes callbacks until the editor reports the failed lookup.
 
 The encoded files cover UTF-8 and both UTF-16 byte orders with byte order marks, Latin text, ISO-2022-JP escape sequences and mixed scripts. Each session compares the on-disk bytes as well as the decoded buffer after writes, reloads, undo and reopening a saved file. Non-UTF-8 files use hex in the comparison output.
 

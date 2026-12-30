@@ -65,6 +65,18 @@ async fn buffers() -> anyhow::Result<()> {
                 app.handle_document_write(event);
             }
         }
+        if spec["wait"] == true {
+            // No language server is running. The navigation job reports
+            // an error asynchronously. Startup callbacks can arrive first.
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !app.editor.is_err() {
+                    let callback = app.jobs.callbacks.recv().await.expect("callback channel closed");
+                    app.jobs.handle_callback_batch(
+                        &mut app.editor, &mut app.compositor, Ok(Some(callback)),
+                    );
+                }
+            }).await?;
+        }
         let (view, doc) = current_ref!(app.editor);
         let sel = doc.selection(view.id);
         let byte = |i| doc.text().char_to_byte(i);
@@ -299,6 +311,61 @@ def write_arguments():
         yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=start + command(cmd + arg))
 
 
+def read_commands():
+    """Insert complete files at directed selections and exercise undo and save."""
+    files = ["a.txt", "u8.txt", "b.txt"]
+    positions = [
+        "", "w", "ge", "evl", "wwvbh", "%", "%s[a-z]+<ret>", "%sa<ret>", "C", "CC", "V",
+        "iZ<esc>", "a🌊<esc>", ":vs<ret>j", "gnge", "gngn", "gngn%C",
+    ]
+    paths = [
+        "a.txt", "b.txt", "c.txt", "nest/d.txt", "u8.txt", "ul.txt", "ub.txt", "un.txt",
+        "jis.txt", "latin.txt", "newer.txt", "a.txt:1", "missing.txt",
+    ]
+    for prefix, filename, suffix in itertools.product(positions, paths, ["", "u", "uU", ":w<ret>", ":r c.txt<ret>u"]):
+        yield dict(files=files, split="", keys=prefix + command("r " + filename) + suffix)
+    codecs = ["utf-16le", "utf-16be", "utf8", "windows-1252", "shift_jis", "iso-2022-jp", "gb18030"]
+    for codec, filename, suffix in itertools.product(codecs, paths[:10], ["", "u", ":w<ret>"]):
+        keys = command("encoding " + codec) + "%sa<ret>" + command("read " + filename) + suffix
+        yield dict(files=files, split="hsplit", keys=keys)
+
+
+def open_multiple(actions, wait=False):
+    for cmd, args, suffix in itertools.product(
+        ["o", "vs", "hs"],
+        [
+            "b.txt:2 a.txt:2:3", "b.txt:1:4 b.txt:2:2", "a.txt:2 a.txt:3 a.txt:1", "c.txt nest/d.txt:3",
+            "b.txt:1:2 c.txt:1:2 b.txt:1:3", "a.txt:2 b.txt:2 c.txt:1:2", "c.txt a.txt/x:2",
+            "a.txt/x c.txt", "file.tmp b.txt",
+        ],
+        actions,
+    ):
+        keys = "gniX<esc>" + command(cmd + " " + args) + suffix
+        yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=keys, wait=wait)
+
+
+def open_commands():
+    """Resolve colon suffixes in existing, modified, split and new buffers."""
+    positions = [
+        "", ":", "::", ":1", ":1:", ":1:1", ":1:6:", ":1:7", ":1:8", ":2:0", ":2:1",
+        ":2:2", ":2:4", ":3", ":4:10", ":0", ":-2", ":+4", ":+1:+5", ":0002:03",
+        ":1:1:2", ":1::", ":2:", "::2", ":1:2::", ":1:2:3:", ":2:x", ":x:3",
+        ":x:0001:02", ": 2 : 3", ":2:18446744073709551616", ":18446744073709551616",
+    ]
+    for cmd, path, location, prefix in itertools.product(
+        ["o", "vs", "hs"], ["a.txt", "b.txt", "nest/d.txt", "sample.rs", "missing.txt"],
+        positions, ["ggw", "gnge", "iΩ<esc>"],
+    ):
+        keys = prefix + command(cmd + " '" + path + location + "'")
+        yield dict(files=["a.txt", "b.txt"], split="", keys=keys)
+    yield from open_multiple(["", "gn", "gp", "<C-w>w", "<C-o>", "<C-i>", "ga"])
+
+
+def navigation():
+    """These unserved requests deliver their status via an editor callback."""
+    yield from open_multiple(["gd", "gD", "gy", "gi", "gr"], wait=True)
+
+
 def quoted_paths():
     """Commands echo some file names literally and debug-quote others."""
     parts = [
@@ -324,6 +391,10 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "read_commands": "9d4d50cdcd58f47abe45bce7015ccdf4b13cd9e63cb2aac1713858190b242f87",
+    "open_commands": "18f4358dec94d385e88ecec96757595f48c1f6b793ee2de162b242ea9785645a",
+    "locations": "fab276ba0b3b2ad37ea4d40f44f17d389d064be9ee068871aa19c41087c16d8a",
+    "navigation": "df51fb8b475f30d2cb7ee961555ec4554de6357797249dba4a1db1b28b208224",
     "quoted_paths": "f52fce64c98ea0a0ac0e819cf84c59d70204575ad5538ce6ed9bcc1ffc249375",
     "file_arguments": "fc832fa33bedab7447f26622b3347d41a3491ddd5b17f9db47d9811ffa345ad9",
     "write_arguments": "d70973b9f0fc53527ce0c84a5ed061dbf15c6aa77ed10bd19ccb1b572b546ca4",
@@ -350,8 +421,11 @@ def variable_reload(oracle, case, actual, work):
 
 def verify(group, cases, oracle, work):
     digest = hashlib.sha256()
-    for start in range(0, len(cases), 48):
-        part = cases[start:start + 48]
+    # The Rust callback channel is process-global. A fresh process
+    # gives every navigation session its own callback receiver.
+    size = 1 if cases and cases[0].get("wait") else 48
+    for start in range(0, len(cases), size):
+        part = cases[start:start + size]
         with tempfile.TemporaryDirectory(dir=work) as directory:
             folder = Path(directory)
             if oracle:
@@ -384,13 +458,18 @@ def main():
         work = Path(directory)
         oracle = args.oracle.resolve() if args.oracle else None
         if args.reference:
-            oracle = differential.build(args.reference.resolve(), work, REFERENCE, expose=("jobs: Jobs,",))
+            oracle = differential.build(
+                args.reference.resolve(), work, REFERENCE,
+                expose=("jobs: Jobs,", "compositor: Compositor,"),
+            )
         cases = list(scenarios())
         if args.quick:
             verify("quick", cases[::7], oracle, work)
             verify("formats", list(metadata())[::128] + list(encoded())[::128], oracle, work)
             focus = list(file_arguments())[::36] + list(write_arguments())[::36]
             verify("destinations", focus, oracle, work)
+            locations = list(read_commands())[::96] + list(open_commands())[::96]
+            verify("locations", locations, oracle, work)
         else:
             verify("focused", cases, oracle, work)
             verify("mixed", list(mixed(1800, 42121)), oracle, work)
@@ -400,6 +479,9 @@ def main():
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)
             verify("quoted_paths", list(quoted_paths()), oracle, work)
+            verify("read_commands", list(read_commands()), oracle, work)
+            verify("open_commands", list(open_commands()), oracle, work)
+            verify("navigation", list(navigation()), oracle, work)
 
 
 if __name__ == "__main__":
