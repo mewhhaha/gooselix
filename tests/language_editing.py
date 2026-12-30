@@ -22,8 +22,8 @@ end-of-line-diagnostics="disable"
 lsp.enable=false
 """
 DIGESTS = {
-    False: "ba793758ae5437d46f52fa39683b3dbf8402e2fb08803bf9c427330b9cd81108",
-    True: "9e16f543ef2ff210858e26686a353a33da953a8de60b77166c22061e2393314e",
+    False: "9ab4c31641105cf056a22c964355ef1b03a8ab5b662de7fcdf4d96d2b8a85333",
+    True: "481c48fc28213f2ac636081f861b3f818e2964c521a8c1a03577d56787342f35",
 }
 
 
@@ -63,12 +63,80 @@ def pairs():
             yield path, text, action, editor, fields + "auto-pairs=" + value
 
 
+def comments():
+    # Keep the no-grammar customization separate from the built-in Rust
+    # profile. Rust provides block tokens even on a line-only override.
+    def settings():
+        for value in ("['##','###']", "'#'", "[]", "['']", "[';','']"):
+            for action, text in (
+                ("<C-c>", "foo\n"),
+                ("j<C-c>", "x\n### hi\n"),
+                ("J", "## hi\n## xy\n"),
+                ("A<ret><esc>", "## hi\n"),
+                ("o<esc>", "### hi\n"),
+                ("%<C-c>", "## test\n## two\n"),
+                ("J", "foo\nbar\n"),
+            ):
+                yield text, action, "comment-tokens=" + value
+        for value in ("['(*','*)']", "[['(*','*)'],['<<','>>']]", "[]"):
+            for text in ("foo\n", "(* hi *)\n", "<< hi >>\n", "(* hi *)\n(* hi *)\n"):
+                yield text, "%<space>C", "block-comment-tokens=" + value
+        for value in ("[]", "['']", "[';','']", "['','!!']", "['!!',';']"):
+            for action, text in (
+                ("<C-c>", "abc\n"),
+                ("%<C-c>", "/* ab */\n"),
+                ("%<space>C", "hi\n"),
+                ("J", "a\nb\n"),
+                ("o<esc>", "a\n"),
+                ("%<C-c>", "!! a\n!! b\n"),
+                ("A<ret><esc>", "a\n"),
+                ("%<C-c>", "\nabc\n"),
+                ("A<ret><esc>", "!! ok\n"),
+            ):
+                yield text, action, "comment-tokens=" + value
+        for value in ("[]", "['','']", "['+', '']", "['', '-']", "[['',''],['(*','*)']]", "['%%','%%']"):
+            for action, text in (
+                ("%<space>C", "abc\n"),
+                ("%<space>C", "/* hi */\n"),
+                ("%<space>C", "+ a\n"),
+                ("%<space>C", "a -\n"),
+                ("%<C-c>", "/* hi */\n"),
+                ("%<C-c>", "+ abc\n"),
+                ("%<C-c>", "abc -\n"),
+                ("%<C-c>", "abc\n"),
+                ("%<space>C", "(* hi *)\n"),
+            ):
+                yield text, action, "block-comment-tokens=" + value
+
+    for path, lang in (("code.rs", "rust"), ("code.dummy", "example")):
+        fields = profile(lang)
+        for text, action, setting in settings():
+            yield path, text, action, "", fields + setting
+
+
+def indentation_and_width():
+    for path, lang in (("code.rs", "rust"), ("code.dummy", "example")):
+        fields = profile(lang)
+        for unit in ("\t", "  ", "x", "  x"):
+            for action in ("i<tab><esc>", "<gt><gt>", "A<ret><tab><esc>"):
+                yield path, "abcd\n", action, "", fields + "indent=[8," + json.dumps(unit) + "]"
+        for width in (0, 1, 7, 18, 80, 65536):
+            yield (
+                path,
+                "alpha bravo charlie delta\n",
+                "%:reflow<ret>",
+                "",
+                fields + f"text-width={width}",
+            )
+
+
 def cases():
-    yield from dict.fromkeys(pairs())
+    yield from dict.fromkeys(itertools.chain(pairs(), comments(), indentation_and_width()))
 
 
 def key_bytes(keys):
     for name, value in (
+        ("gt", ">"),
         ("ret", "\r"),
         ("tab", "\t"),
         ("esc", "\x1b[27u"),
