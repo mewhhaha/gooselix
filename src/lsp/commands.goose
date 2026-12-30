@@ -531,14 +531,6 @@ fn select_references(c: Connection, items: json::Node?, cursor: i64) {
     }
 }
 
-fn refresh(c: Connection) {
-    if c.client.uri.len == 0 || c.client.uri != buffer.uri { return; }
-    if c.client.hints && inlay_hints {
-        let _ = send_request(c, req::InlayHintRequest, "", 0, 0, buffer.text.len);
-    }
-    if c.client.colors { let _ = send_request(c, req::DocumentColor, "", 0, 0, 0); }
-}
-
 fn initializing() -> bool {
     for c in connections { if c.client.focused && c.wire.handle > 0 && !c.client.initialized { return true; } }
     false
@@ -557,7 +549,6 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         }
         for c in connections {
             if c.wire.handle <= 0 || !matches_server(selected, c.client.name) { continue; }
-            lsp::clear_colors(colors, c.client.id);
             lsp::remove_hints(hints, c.client.id);
             close_connection(c);
         }

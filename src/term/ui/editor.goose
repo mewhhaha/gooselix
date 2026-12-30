@@ -49,14 +49,14 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             if focused && !has_annotations(vp,opts) {
                 if f.diagnostics.len > 0 || f.inlays.len > 0 || f.colors.len > 0 {
                     decorate_colors(f,text.len,opts);
-                    prepare_decorations(f);
+                    prepare_decorations(f,wraps(vp.width,opts));
                 }
                 bind_annotations(f,vp,opts,cursor,expanded);
             }
         } else {
             let origin = f.glyphs.len;
             decorate_colors(f,text.len,opts);
-            prepare_decorations(f);
+            prepare_decorations(f,wraps(vp.width,opts));
             if focused { bind_annotations(f,vp,opts,cursor,expanded); }
             var rows: VisualLine[>..] = [];
             let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);

@@ -3,11 +3,7 @@ namespace svc;
 
 import lsp.edits;
 import core.transaction;
-import lsp_types.inlay_hint;
-import lsp_types.color;
-var colors: lsp::DocumentColor[>..] = [];
-
-var hints = lsp::Inlays {};
+import lsp.inlay_hints;
 
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
                        items: json::Node?) {
@@ -190,13 +186,18 @@ fn map_diagnostics(text: const u8[:]) {
 }
 
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:]) {
-    let index = if links.len > 0 { document_index(file) } else { -1 };
-    if diagnostics.entries.len == 0 && (index < 0 || ordered_links(index).len == 0) { return; }
+    let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 { document_index(file) } else { -1 };
+    let linked = index >= 0 && ordered_links(index).len > 0;
+    let colored = has_colors(index);
+    let annotated = has_inlays(index);
+    if diagnostics.entries.len == 0 && !linked && !colored && !annotated { return; }
     var changes: diff::Change[>..] = [];
     diff::compare_ropes(old, text, changes);
     var t = hx::Transaction {};
     for h in changes { hx::change(t, h.start, h.end, text[h.a..h.b]); }
-    if index >= 0 { map_links(index, old, t); }
+    if linked { map_links(index, old, t); }
+    if colored { map_colors(index, old, t); }
+    if annotated { map_inlays(index, old, t); }
     if diagnostics.entries.len == 0 { return; }
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);

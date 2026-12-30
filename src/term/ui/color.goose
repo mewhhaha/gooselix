@@ -54,18 +54,24 @@ fn decorate_colors(f: Frame&, size: i64, opts: const Options&) {
     f.color_swatches = opts.color_swatches;
     f.color_values = opts.color_values;
     if f.colors.len == 0 || (!opts.color_swatches && !opts.color_values) { return; }
-    sort(f.colors) { a,b => a.start < b.start || (a.start == b.start && a.end < b.end) };
-    var previous = -1;
+    // The service supplies equal starts in configured provider order.
+    // All reports produce swatches, but value overlays must be disjoint.
+    sort(f.colors) { a,b => a.start < b.start || (a.start == b.start && a.order < b.order) };
     var end = -1;
     for c in f.colors {
-        if c.end > size || c.start == previous { continue; }
+        if c.end > size { continue; }
         let color = composite_rgba(c.r,c.g,c.b,c.a,f.base.bg);
-        if opts.color_swatches { inlay(f,c.start,"■ ",color); }
+        if opts.color_swatches { inlay(f,c.start,"■",color); }
         if opts.color_values && c.start >= end {
             highlight_style(f,c.start,c.end,color_preview(color));
             end = c.end;
         }
-        previous = c.start;
+    }
+    // A separate padding layer follows all swatches at the same byte.
+    if opts.color_swatches {
+        for c in f.colors {
+            if c.end <= size { inlay(f,c.start," ",f.base.fg); }
+        }
     }
 }
 

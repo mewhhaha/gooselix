@@ -378,6 +378,98 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertIn("launch", log)
         self.assertNotIn("Traceback", log)
 
+    def annotation_server(self, two=False, enabled=True):
+        self.env.pop("GOOSELIX_LSP", None)
+        self.source.write_text("a #112233\n")
+        self.other.write_text("b #445566\n")
+        servers = ["primary", "secondary"] if two else ["primary"]
+        program = Path(__file__).with_name("annotations.py").resolve()
+        definitions = "".join(f"""
+[language-server.{provider}]
+command = "{sys.executable}"
+args = ["-B", "{program}", "{provider}"]
+""" for provider in servers)
+        config = f'[[language]]\nname = "rust"\nlanguage-servers = {servers}\n{definitions}'
+        self.file("config/helix/languages.toml", config.encode())
+        value = "true" if enabled else "false"
+        self.file("config/helix/config.toml", f"""[editor.lsp]
+display-inlay-hints = {value}
+display-color-swatches = {value}
+display-color-values = {value}
+""".encode())
+
+    def wait_row(self, *tokens, row=0):
+        deadline = time.monotonic() + 4
+        while True:
+            text = "".join(self.frames.rows.get(row, []))
+            if all(token in text for token in tokens):
+                return text
+            self.read(deadline - time.monotonic())
+
+    def test_split_annotations(self):
+        self.annotation_server(two=True)
+        self.start("--vsplit", self.source.name, self.other.name)
+        self.wait_row("T:MAIN a ■■  #112233", "T:OTHER b ■■  #445566")
+        # A refresh requested by the selected provider must reach both
+        # visible documents, even while focus is changing.
+        self.send(b" k")
+        self.wait_row("T:MAIN2 a", "T:OTHER2 b")
+        self.send(b"\x17w")
+        self.wait_row("T:MAIN2 a ■■  #112233", "T:OTHER2 b ■■  #445566")
+        self.send(b":qa!\r")
+        self.finish()
+        for provider in ("primary", "secondary"):
+            log = (self.root / (provider + ".log")).read_text()
+            self.assertNotIn("Traceback", log)
+            for name in (self.source.name, self.other.name):
+                self.assertEqual(log.count("color " + name), 1, log)
+                if provider == "primary":
+                    self.assertGreaterEqual(log.count("hint " + name), 2, log)
+
+    def test_inlay_scroll(self):
+        self.annotation_server()
+        self.source.write_text("".join(f"row-{i} #112233\n" for i in range(120)))
+        self.start(self.source.name)
+        self.wait_row("T:MAIN row-0 ■ #112233")
+        self.send(b"ge")
+        self.expect(b"WAITINGVIEW")
+        # Returning to the original cached region cancels the distant
+        # request without querying the first page again.
+        self.send(b"gg")
+        self.expect(b"CANCELEDVIEW")
+        self.wait_row("T:MAIN row-0 ■ #112233")
+        self.file("respond")
+        self.send(b"ge")
+        self.expect(b"T:MAIN row-119")
+        self.send(b":qa!\r")
+        self.finish()
+        log = (self.root / "primary.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(log.count("hint main.rs 0 "), 1, log)
+        self.assertIn("cancel", log)
+        self.assertEqual(log.count("hint main.rs"), 3, log)
+        self.assertEqual(log.count("color"), 1, log)
+
+    def test_annotation_options(self):
+        self.annotation_server(enabled=False)
+        self.start(self.source.name)
+        self.send(b" k")
+        self.expect(b"No")
+        log = self.root / "primary.log"
+        self.assertNotIn("color", log.read_text())
+        self.assertNotIn("hint", log.read_text())
+        self.send(b":set-option lsp.display-color-swatches true\r")
+        self.wait_row("a ■ #112233")
+        self.send(b":set-option lsp.display-inlay-hints true\r")
+        self.wait_row("T:MAIN2 a ■ #112233")
+        self.send(b":set-option lsp.display-color-swatches false\r")
+        self.wait_row("T:MAIN2 a #112233")
+        self.send(b":set-option lsp.display-inlay-hints false\r")
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertNotIn("Traceback", log.read_text())
+        self.assertEqual(log.read_text().count("color"), 1)
+
     def test_debug_lifecycle(self):
         self.env["GOOSELIX_LSP"] = ""
         adapter = Path(__file__).with_name("lifecycle.py").resolve()

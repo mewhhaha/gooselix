@@ -16,16 +16,19 @@ struct PullState {
     deadline: i64 = -1, pending: i64 = 0,
 }
 
-struct LinkState { deadline: i64 = -1, pending: i64 = 0 }
+struct DocumentRequests {
+    deadline: i64 = -1, need_links: bool = false, need_colors: bool = false,
+    links: i64 = 0, colors: i64 = 0,
+}
 
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
     text: SavedSpan = SavedSpan {}, version: i64 = -1,
-    providers: i64[5] = [0; 5],
+    providers: i64[5] = [0; 5], priority: i64[5] = [0; 5],
     pulls: PullState[5] = [PullState {}; 5],
-    links: LinkState[5] = [LinkState {}; 5],
+    details: DocumentRequests[5] = [DocumentRequests {}; 5],
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
     git: vcs::Cache = vcs::Cache {},
@@ -52,6 +55,13 @@ fn document_index(path: const u8[:]) -> i64 {
     if path.len == 0 { return -1; }
     for doc, i in documents { if stored(doc.file) == path { return i; } }
     -1
+}
+
+fn document_snapshot(index: i64, encoding: lsp::OffsetEncoding, starts: i64[>..]&) -> lsp::Document {
+    if index == foreground { return lsp::Document { buffer.text, buffer.starts, encoding }; }
+    let text = stored(documents[index].text);
+    lsp::index_document(text, starts);
+    lsp::Document { text, starts, encoding }
 }
 
 fn toggle(value: const u8[:]) -> i64 {
@@ -142,11 +152,15 @@ fn associated(doc: OpenDocument, provider: i64) -> bool {
     false
 }
 
-fn associate(index: i64, provider: i64) {
-    if associated(documents[index], provider) { return; }
-    for &id in documents[index].providers {
-        if id == 0 { id = provider; return; }
+fn associate(index: i64, provider: i64, priority: i64 = 0) {
+    var slot = -1;
+    for id, i in documents[index].providers {
+        if slot < 0 && id == 0 { slot = i; }
+        if id == provider { slot = i; break; }
     }
+    if slot < 0 { return; }
+    documents[index].providers[slot] = provider;
+    documents[index].priority[slot] = priority;
 }
 
 fn forget_provider(provider: i64, replacement: i64 = 0) {
@@ -157,7 +171,7 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
             id = replacement;
             release_bytes(doc.pulls[i].previous);
             doc.pulls[i] = PullState {};
-            doc.links[i] = LinkState {};
+            doc.details[i] = DocumentRequests {};
         }
     }
 }

@@ -22,10 +22,16 @@ fn lsp_options(snippets: bool = true, include_declaration: bool = true, highligh
     show_progress = display_progress;
     if inlay_limit != hint_limit {
         inlay_limit = clamp(hint_limit, 0, 255);
-        for c in connections {
-            if c.client.focused && c.client.initialized { event::schedule(c.client.refresh, rpc::now(), 0); }
-        }
+        reset_inlays();
     }
+}
+
+fn color_options(enabled: bool) {
+    if show_colors == enabled { return; }
+    show_colors = enabled;
+    if !enabled { colors.clear(); }
+    for c in connections { refresh_colors(c.client, c.wire); }
+    event::request_redraw(redraw);
 }
 
 fn set_enabled(enable: bool, display_hints: bool = false) {
@@ -37,13 +43,8 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
     }
     if inlay_hints != display_hints || changed {
         inlay_hints = display_hints;
-        if !inlay_hints || !enable { lsp::remove_hints(hints, -1); }
-        else {
-            for c in connections {
-                if c.client.focused && c.client.initialized { event::schedule(c.client.refresh, rpc::now(), 0); }
-            }
-        }
-        event::request_redraw(redraw);
+        reset_inlays();
+        if !inlay_hints || !enable { inlay_windows.clear(); }
     }
 }
 
@@ -79,7 +80,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         if !associated(doc, c.client.id) || !c.client.initialized { continue; }
         let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
         schedule_pull(c.client, c.wire, index, 250, true);
-        schedule_links(c.client, c.wire, index, 250);
+        schedule_details(c.client, c.wire, index, 250);
     }
     release_bytes(doc.text);
     documents[index].text = retain_bytes(text);
@@ -110,8 +111,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     clear_groups();
     clear_highlights();
     update_buffer(file, text, language, cwd, switched);
-    lsp::remove_hints(hints, -1);
-    colors.clear();
     deferred.version = -1;
     if switched {
         if file.len > 0 {
@@ -145,7 +144,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         cancel_stale(c);
         if edited && c.client.focused {
             schedule_pull(c.client, c.wire, foreground, 250, true);
-            schedule_links(c.client, c.wire, foreground, 250);
+            schedule_details(c.client, c.wire, foreground, 250);
         }
         if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
     }
@@ -201,6 +200,7 @@ fn stop() {
     stop_servers();
     close_documents();
     stopped_servers.clear();
+    inlay_windows.clear();
     lsp::remove_hints(hints, -1);
     colors.clear();
     deferred.version = -1;
@@ -249,6 +249,7 @@ fn poll() -> bool {
     poll_action_hints();
     poll_symbols();
     for c in connections { poll_connection(c); }
+    poll_inlays();
     poll_links();
     resume_group();
     resume_command();

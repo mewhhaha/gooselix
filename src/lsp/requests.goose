@@ -138,7 +138,7 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
     } else if method == req::WorkspaceDiagnosticRefresh {
         if c.client.diagnostic { event::schedule(c.client.all_pulls, rpc::now(), 0); }
     } else if method == req::InlayHintRefreshRequest {
-        event::schedule(c.client.refresh, rpc::now(), 25);
+        reset_inlays(c.client.id);
     } else if method != req::CodeLensRefresh && method != req::SemanticTokensRefresh {
         error = rpc::METHOD_NOT_FOUND;
         format(reply, "Unsupported client method ", method);

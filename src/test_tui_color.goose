@@ -22,7 +22,27 @@ fn main() {
     test_ranges();
     test_display();
     test_swatch_background();
+    test_provider_order();
     print("CSS color tests passed");
+}
+
+fn test_provider_order() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    tui::begin_frame(f,50,6,"default");
+    let opts = tui::Options { line_numbers: false, color_swatches: true, color_values: true, .. };
+    tui::document_color(f,2,7,1.0,0.0,0.0,1.0);
+    tui::document_color(f,2,5,0.0,1.0,0.0,1.0);
+    tui::document_color(f,4,8,1.0,1.0,0.0,1.0);
+    tui::document_color(f,7,8,0.0,0.0,1.0,1.0);
+    tui::draw_view(f,f.bounds,vp,"abcdefgh\n",[hx::point(0)],0,"","normal",false,true,opts);
+    var row: u8[>..] = [];
+    tui::snapshot(f,tui::rect(0,0,16,1),row);
+    assert(row == "ab■■  cd■ efg■ h");
+    assert(tui::cell_at(f,2,0).style.fg == 0xff0000);
+    assert(tui::cell_at(f,3,0).style.fg == 0x00ff00);
+    for x in 2..13 { assert(tui::cell_at(f,x,0).style.bg == 0xff0000); }
+    assert(tui::cell_at(f,15,0).style.bg == 0x0000ff);
 }
 
 // Port of color_swatches_and_padding_follow_selection_and_cursorline_backgrounds.

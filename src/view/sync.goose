@@ -56,6 +56,7 @@ fn sync_services(e: Editor&) {
             svc::trust(e.local_trust && root == e.root);
             svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
                              e.config.display_messages,e.config.display_progress,e.config.hint_limit);
+            svc::color_options(e.config.view.color_swatches || e.config.view.color_values);
             svc::set_enabled(e.config.lsp && e.server_trust,e.config.display_hints);
             svc::completion_options(e.config.completion_replace,e.config.preview_completion);
             svc::workspace_roots(e.config.workspace_roots);

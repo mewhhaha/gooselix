@@ -32,10 +32,9 @@ root struct Client {
     hints: bool = false, colors: bool = false, highlights: bool = false,
     diagnostic: bool = false, inter_file: bool = false,
     next_pull: event::Debounce = event::Debounce {},
-    next_links: event::Debounce = event::Debounce {},
+    next_details: event::Debounce = event::Debounce {},
     all_pulls: event::Debounce = event::Debounce {},
     changed: event::Debounce = event::Debounce {},
-    refresh: event::Debounce = event::Debounce {},
 }
 
 fn reset(client: Client&) {
@@ -75,10 +74,9 @@ fn reset(client: Client&) {
     client.diagnostic = false;
     client.inter_file = false;
     event::dismiss(client.next_pull);
-    event::dismiss(client.next_links);
+    event::dismiss(client.next_details);
     event::dismiss(client.all_pulls);
     event::dismiss(client.changed);
-    event::dismiss(client.refresh);
 }
 
 // helix-lsp/src/client.rs::add_workspace_folder. A server may request the
@@ -143,6 +141,7 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
     p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
     p.append("\"workspaceEdit\":{\"documentChanges\":true,\"resourceOperations\":[\"create\",\"rename\",\"delete\"]},\"diagnostics\":{\"refreshSupport\":true},");
+    p.append("\"inlayHint\":{\"refreshSupport\":true},");
     p.append("\"fileOperations\":{\"willCreate\":true,\"willRename\":true,\"willDelete\":true,");
     p.append("\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
     p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
@@ -334,7 +333,6 @@ fn attach(client: Client&, uri: const u8[:], text: const u8[:], version: i64) {
     client.uri.append(uri);
     client.version = version;
     if client.sync_kind == 2 { client.previous.append(text); }
-    event::schedule(client.refresh, rpc::now(), 0);
 }
 
 fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
@@ -387,7 +385,6 @@ fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version
         client.previous.clear();
         client.previous.append(text);
     }
-    event::schedule(client.refresh, rpc::now(), 120);
     true
 }
 
@@ -405,7 +402,6 @@ fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], t
 }
 
 fn did_save(client: Client&, wire: rpc::Transport&, text: const u8[:]) -> bool {
-    event::schedule(client.refresh, rpc::now(), 30);
     notify_save(client, wire, client.uri, text)
 }
 
@@ -422,7 +418,6 @@ fn detach(client: Client&) {
     client.previous.clear();
     client.version = -1;
     event::dismiss(client.changed);
-    event::dismiss(client.refresh);
 }
 
 fn did_close(client: Client&, wire: rpc::Transport&) {

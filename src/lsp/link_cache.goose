@@ -3,7 +3,7 @@
 // until its next response and retain them while a different split has focus.
 namespace svc;
 
-import lsp.pull;
+import lsp.document_requests;
 import core.transaction;
 
 struct DocumentLink {
@@ -86,61 +86,14 @@ fn map_links(index: i64, old: const u8[:], transaction: const hx::Transaction&) 
     if changed { link_dirty = true; }
 }
 
-fn cancel_links(client: const lsp::Client&, wire: rpc::Transport&, index: i64) {
-    let slot = pull_slot(index, client.id);
-    if slot < 0 { return; }
-    let id = documents[index].links[slot].pending;
-    if id > 0 { let _ = rpc::cancel(wire, id); }
-    documents[index].links[slot] = LinkState {};
-}
-
-fn wake_links(client: lsp::Client&, at: i64) {
-    if client.next_links.deadline < 0 || client.next_links.deadline > at { client.next_links.deadline = at; }
-}
-
-fn schedule_links(client: lsp::Client&, wire: rpc::Transport&, index: i64, delay: i64 = 0) {
-    if !client.links || !client.initialized { return; }
-    let slot = pull_slot(index, client.id);
-    if slot < 0 { return; }
-    cancel_links(client, wire, index);
-    let at = rpc::now() + delay;
-    documents[index].links[slot].deadline = at;
-    wake_links(client, at);
-}
-
-fn issue_links(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
-    if !client.links || !client.initialized || !event::due(client.next_links, now) { return; }
-    for doc, i in documents {
-        let slot = pull_slot(i, client.id);
-        if slot < 0 { continue; }
-        let at = doc.links[slot].deadline;
-        if at < 0 { continue; }
-        if at > now { wake_links(client, at); continue; }
-        if i == foreground && client.version != doc.version {
-            documents[i].links[slot].deadline = now + 24;
-            wake_links(client, now + 24);
-            continue;
-        }
-        var params: u8[>..] = [];
-        lsp::text_document(params, stored(doc.uri));
-        params.append("}}");
-        let meta = rpc::Request { version: doc.version, context: i + 1, .. };
-        let request = rpc::request(wire, lsp_request::DocumentLinkRequest, params, meta);
-        documents[i].links[slot] = LinkState { pending: request, .. };
-    }
-}
-
 fn receive_links(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
     let index = r.context - 1;
     let slot = pull_slot(index, client.id);
-    if slot < 0 || documents[index].links[slot].pending != r.id || documents[index].version != r.version { return; }
-    documents[index].links[slot].pending = 0;
+    if slot < 0 || documents[index].details[slot].links != r.id || documents[index].version != r.version { return; }
+    documents[index].details[slot].links = 0;
     clear_links(client.id, index);
     var starts: i64[>..] = [];
-    let text = if index == foreground { buffer.text[..] } else { stored(documents[index].text) };
-    if index != foreground { lsp::index_document(text, starts); }
-    let lines = if index == foreground { buffer.starts[..] } else { starts[..] };
-    let doc = lsp::Document { text, lines, client.encoding };
+    let doc = document_snapshot(index, client.encoding, starts);
     var link .= rpc::first(value);
     while link {
         let span = lsp::lsp_range_to_range(doc, lsp::read_range(json::member(link, "range")));

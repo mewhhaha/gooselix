@@ -18,6 +18,8 @@ struct Paint {
     guide: Style,
     whitespace: Style,
     inlay: Style,
+    type_hint: Style,
+    parameter_hint: Style,
 }
 
 fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> Paint {
@@ -38,7 +40,9 @@ fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> P
         match_bracket: get_style(f.theme, "ui.cursor.match"),
         guide: get_style(f.theme, "ui.virtual.indent-guide"),
         whitespace: get_style(f.theme, "ui.virtual.whitespace"),
-        inlay: get_style(f.theme, "ui.virtual.inlay-hint")
+        inlay: get_style(f.theme, "ui.virtual.inlay-hint"),
+        type_hint: get_style(f.theme, "ui.virtual.inlay-hint.type"),
+        parameter_hint: get_style(f.theme, "ui.virtual.inlay-hint.parameter")
     }
 }
 
@@ -53,10 +57,12 @@ fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, en
     lo < ranges.len && hx::cursor(text, ranges[lo]) <= end
 }
 
-fn prepare_decorations(f: Frame&) {
+fn prepare_decorations(f: Frame&, wrapped: bool = false) {
     if f.inlays.len > 0 {
-        sort(f.inlays) { a, b => a.pos < b.pos };
-        for &hint in f.inlays { hint.columns = text_width(f.labels[hint.start..hint.end]); }
+        // Label offsets preserve the order of the annotation layers at
+        // each source byte, including padding before and after the hints.
+        sort(f.inlays) { a, b => a.pos < b.pos || (a.pos == b.pos && a.start < b.start) };
+        prepare_inlays(f,wrapped);
     }
     if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
     // More severe diagnostics override lesser ones on overlapping ranges.
@@ -71,6 +77,45 @@ fn prepare_decorations(f: Frame&) {
         for &h, i in f.highlights { h.order = i; }
         sort(f.highlights) { a, b => a.start < b.start };
     }
+}
+
+// Keep ordinary unwrapped hints compact. In wrapped views a label can
+// span several rows, so expose the same graphemes as DocumentFormatter.
+// The payload remains in the frame's label arena.
+fn prepare_inlays(f: Frame&, wrapped: bool) {
+    var glyphs: Inlay[>..] = [];
+    for hint in f.inlays {
+        let label = f.labels[hint.start..hint.end];
+        var glyph = hint;
+        if !wrapped && !contains(label,'\t') && !contains(label,'\n') {
+            glyph.columns = text_width(label);
+            glyphs.push(glyph);
+            continue;
+        }
+        var p = 0;
+        while p < label.len {
+            let next = hx::next_grapheme(label,p,true);
+            let ch = hx::char_at(label,p);
+            glyph.start = hint.start+p;
+            glyph.end = hint.start+next;
+            glyph.word = hx::char_is_word(ch);
+            glyph.tab = ch == '\t';
+            glyph.newline = ch == '\n' || label[p..next] == "\r\n";
+            glyph.columns = hx::grapheme_width(label,p,0,4,next);
+            if glyphs.len >= 131072 {
+                glyph.end = hint.end;
+                glyph.columns = text_width(label[p..]);
+                glyph.tab = false;
+                glyph.newline = false;
+                glyphs.push(glyph);
+                break;
+            }
+            glyphs.push(glyph);
+            p = next;
+        }
+    }
+    f.inlays.clear();
+    f.inlays.append(glyphs);
 }
 
 // Sorted starts and a small active set avoid scanning all diagnostics and

@@ -23,6 +23,7 @@ import term.ui.lsp.hover;
 import lsp.hover;
 import term.ui.lsp.signature_help;
 import lsp.decorations;
+import lsp.inlay_hints;
 import vcs.service;
 import stdx.path;
 import view.document;
@@ -83,7 +84,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     }
     let file = path::relative(doc.path,e.cwd);
     let modified = hx::modified(doc.branch);
-    svc::decorate(f,doc.path);
+    svc::decorate(f,doc.path,view,node.vp.top,max(1,node.area.height-1));
     if focused {
         if e.completion && e.completion_selected >= 0 && e.config.preview_completion {
             var edits: svc::Edit[>..] = [];
@@ -157,10 +158,12 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     tui::begin_frame(f,cols,rows,if e.prompt_theme.len > 0 { e.prompt_theme[..] } else { e.config.theme[..] });
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
+    svc::begin_views();
     for id in 1..e.tree.nodes.len {
         if tui::is_view(e.tree,id) && id != e.tree.focus { render_pane(e,f,id); }
     }
     render_pane(e,f,e.tree.focus);
+    svc::end_views();
     render_labels(e,f);
     if e.prompt_kind.len > 0 {
         option_labels(e);

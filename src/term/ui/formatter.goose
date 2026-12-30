@@ -244,13 +244,16 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     var stop = -1;
     var first = initial.byte;
     var part = initial.part;
+    var hint = first_inlay(hints,first);
     loop {
         if index >= 0 { record_wrap(index,first,part); }
-        let prefix = if part == 0 { 0 } else { marker + retained };
-        let p = wrap_break(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints);
+        let hard = hint > 0 && hints[hint-1].pos == first && hints[hint-1].newline;
+        let prefix = if part == 0 || hard { 0 } else { marker + retained };
+        let p,past = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints,hint);
         let row = VisualLine {
             line: line, part: part, start: first, end: p,
-            line_start: start, line_end: end, prefix: prefix, ..
+            line_start: start, line_end: end, prefix: prefix,
+            hint_start: hint, hint_end: past, ..
         };
         if seeking && (p > end || (target_part < 0 && p > target) ||
                        (target_part >= 0 && part >= target_part)) {
@@ -265,22 +268,23 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         } else { rows.push(row); }
         if p > end || part == stop { break; }
         first = p;
+        hint = past;
         part += 1;
     }
 }
 
 fn column_in_row(text: const u8[:], row: VisualLine, pos: i64,
                  tab_width: i64, hints: const Inlay[:]) -> i64 {
-    var i = first_inlay(hints, row.start);
+    var i = row_hints(hints,row);
     var p = row.start;
     var col = row.prefix;
     while p < pos && p < row.line_end {
-        col += inlay_width(hints, i, p);
+        col += inlay_width(hints,i,p,col,tab_width);
         let after = hx::next_grapheme(text,p,true);
         col += hx::grapheme_width(text, p, col, tab_width,after);
         p = after;
     }
-    col + inlay_width(hints, i, p)
+    col + inlay_width(hints,i,p,col,tab_width)
 }
 
 fn byte_in_row(text: const u8[:], row: VisualLine, column: i64, tab_width: i64) -> i64 {
@@ -738,12 +742,12 @@ fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
 fn row_position(text: const u8[:], row: VisualLine, col: i64, tab_width: i64,
                 hints: const Inlay[:]) -> i64 {
     if hints.len == 0 { return byte_in_row(text,row,col,tab_width); }
-    var index = first_inlay(hints,row.start);
+    var index = row_hints(hints,row);
     var at = row.start;
     var previous = at;
     var x = row.prefix;
     while at <= row.line_end && x <= col {
-        x += inlay_width(hints,index,at);
+        x += inlay_width(hints,index,at,x,tab_width);
         if x > col { return previous; }
         if at == row.line_end { return at; }
         let next = hx::next_grapheme(text,at,true);

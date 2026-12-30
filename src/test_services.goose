@@ -847,6 +847,9 @@ fn test_language_server(root: const u8[:]) {
     svc::set_enabled(true, true);
     svc::clear_result();
     svc::sync(file, "💡 pr\npr\n", "rust", root);
+    svc::begin_views();
+    svc::track_view(0, svc::foreground, 0, 24);
+    svc::end_views();
     // This first command arrives while the server is initializing.
     issue("hover");
     assert(svc::result.popup == "💡 help");

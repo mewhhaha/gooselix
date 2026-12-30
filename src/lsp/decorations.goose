@@ -3,7 +3,7 @@ namespace svc;
 import lsp.services;
 import tui.buffer;
 
-fn decorate(frame: tui::Frame&, file: const u8[:]) {
+fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24) {
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) == file {
             tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
@@ -22,10 +22,35 @@ fn decorate(frame: tui::Frame&, file: const u8[:]) {
     for h in git_hunks(file) {
         tui::hunk(frame, h.after_start, h.after_end, vcs::kind(h));
     }
-    if links.len > 0 {
+    let index = document_index(file);
+    if index >= 0 && colors.len > 0 {
+        for i in first_color(index)..colors.len {
+            let color = colors[i];
+            if color.document != index { break; }
+            tui::document_color(frame, color.start, color.end, color.r, color.g, color.b, color.a);
+        }
+    }
+    if index >= 0 && links.len > 0 {
         var ranges: hx::Range[>..] = [];
-        document_link_ranges(document_index(file), ranges);
+        document_link_ranges(index, ranges);
         for r in ranges { tui::highlight(frame, r.anchor, r.head, "markup.link.url"); }
+    }
+    if inlay_hints && index >= 0 {
+        track_view(view, index, top, height);
+        // Keep padding outside the three label layers, even where several
+        // hints attach to exactly the same grapheme.
+        for layer in [-1, 1, 2, 0, -2] {
+            for h in hints.items {
+                if h.view != view { continue; }
+                if layer == h.kind {
+                    let a = if h.left { h.a + 1 } else { h.a };
+                    let b = if h.right { h.b - 1 } else { h.b };
+                    tui::inlay(frame, h.pos, hints.labels[a..b], tui::INHERIT, h.kind);
+                } else if (layer == -1 && h.left) || (layer == -2 && h.right) {
+                    tui::inlay(frame, h.pos, " ", tui::INHERIT, -1);
+                }
+            }
+        }
     }
     if file != buffer.path { return; }
     for r in document_highlights { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
@@ -33,11 +58,5 @@ fn decorate(frame: tui::Frame&, file: const u8[:]) {
         for stop in active.stops {
             if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }
         }
-    }
-    for color in colors {
-        tui::document_color(frame, color.start, color.end, color.r, color.g, color.b, color.a);
-    }
-    if inlay_hints {
-        for h in hints.items { tui::inlay(frame, h.pos, hints.labels[h.a..h.b]); }
     }
 }

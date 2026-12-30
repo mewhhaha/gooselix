@@ -97,18 +97,19 @@ fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
 // Virtual text patches each underlying cell. A cursor column may cross
 // the wrap arrow without also crossing its padding.
 fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source: i64,
-                style: Style, whitespace: Style, color: i64 = INHERIT) {
+                style: Style, whitespace: Style, color: i64 = INHERIT,
+                offset: i64 = 0, tab_width: i64 = 4) {
     var p = 0;
     var at = x;
     while p < text.len && at < right(line) {
         let end = hx::next_grapheme(text,p,true);
-        let width = hx::grapheme_width(text,p,at-x,4,end);
+        let width = hx::grapheme_width(text,p,at-x+offset,tab_width,end);
         if at >= line.x && at + width <= right(line) {
             let base = patch(cell_at(f,at,y).style,style);
-            let paint = if color >= 0 { color_swatch(base,color) }
+            let paint = if color != INHERIT { color_swatch(base,color) }
                         else if hx::char_is_whitespace(hx::char_at(text,p)) { patch(base,whitespace) }
                         else { base };
-            if text[p] == '\t' {
+            if text[p] == '\t' || text[p] == '\n' || text[p..end] == "\r\n" {
                 for j in width { put(f,at+j,y," ",1,paint,source); }
             } else { put(f,at,y,text[p..end],width,paint,source); }
         }
@@ -219,9 +220,10 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 j = after;
             }
         }
-        var hint = if v.preview { f.inlays.len } else { first_inlay(f.inlays, p) };
-        while p < row.end && col < v.left + v.body.width {
-            while hint < f.inlays.len && f.inlays[hint].pos <= p {
+        var hint = if v.preview { f.inlays.len } else { row_hints(f.inlays,row) };
+        let hint_end = if row.hint_end >= 0 { row.hint_end } else { f.inlays.len };
+        while (p < row.end || hint < row.hint_end) && col < v.left + v.body.width {
+            while hint < hint_end && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
                 if h.pos == p {
                     if leading && trim(f.labels[h.start..h.end]).len > 0 {
@@ -229,8 +231,11 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                         leading = false;
                     }
                     let hint_x = v.body.x + col - v.left;
-                    var hint_style = v.paint.inlay;
-                    if h.color >= 0 {
+                    var hint_style = if h.kind < 0 { Style {} }
+                                     else if h.kind == 1 { v.paint.type_hint }
+                                     else if h.kind == 2 { v.paint.parameter_hint }
+                                     else { v.paint.inlay };
+                    if h.color != INHERIT {
                         // Swatches and padding inherit the style at their
                         // reference byte, including selections and overlays.
                         hint_style = overlay_at(syntax_cursor,f.syntax_spans,p);
@@ -242,11 +247,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                         }
                     }
                     draw_virtual(f,f.labels[h.start..h.end],hint_x,y,v.body,h.pos,
-                                 hint_style,v.paint.whitespace,h.color);
-                    col += h.columns;
+                                 hint_style,v.paint.whitespace,h.color,col,opts.tab_width);
+                    col += hint_width(h,col,opts.tab_width);
                 }
                 hint += 1;
             }
+            if p >= row.end { break; }
             let x = v.body.x + col - v.left;
             let newline = p == row.line_end;
             if leading && !newline && !hx::char_is_whitespace(hx::char_at(text,p)) {
@@ -314,6 +320,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             // Mouse targeting on a virtual or wrapped row must never fall
             // back to a logical row inferred from the physical screen.
             let line_start = y*f.bounds.width;
+            if row.start == row.end {
+                for x in v.body.x-v.gutter..right(v.body) {
+                    f.cells[line_start+x].source = virtual_source(row.start);
+                }
+                continue;
+            }
             let trailing = if row.end > row.line_end { row.line_end }
                 else { hx::prev_grapheme(text,row.end) };
             for x in v.body.x-v.gutter..v.body.x { f.cells[line_start+x].source = row.line_start; }

@@ -965,7 +965,10 @@ fn test_inline_diagnostics() {
         tui::diagnostic(f,0,10,11,2,"!");
         tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
         let source_y = if wrapped { 1 } else { 0 };
-        let col = if wrapped { 3 } else { 0 };
+        // The swatch fits at the physical right edge. Its source byte and
+        // diagnostic anchor start on the next row after the wrap prefix.
+        let col = if wrapped { 2 } else { 0 };
+        if wrapped { assert(tui::source_byte(f,10,0) == 10); }
         assert(tui::cell_at(f,col,source_y).glyph == 'x');
         assert(tui::cell_at(f,col+2,source_y+1).glyph == '!');
         assert(tui::source_byte(f,col+2,source_y+1) == 10);

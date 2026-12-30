@@ -16,6 +16,10 @@ struct VisualLine {
     line_end: i64,
     prefix: i64,
     leading: bool = true,
+    // At a split inside virtual text, adjacent rows share a byte gap.
+    // These two indices disambiguate their slices of the inline layers.
+    hint_start: i64 = -1,
+    hint_end: i64 = -1,
 }
 
 fn last_part(row: VisualLine) -> bool { row.end > row.line_end }
@@ -31,10 +35,19 @@ fn first_inlay(hints: const Inlay[:], pos: i64) -> i64 {
     lo
 }
 
-fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64) -> i64 {
+fn row_hints(hints: const Inlay[:], row: VisualLine) -> i64 {
+    if row.hint_start >= 0 { row.hint_start } else { first_inlay(hints,row.start) }
+}
+
+fn hint_width(hint: Inlay, column: i64, tab_width: i64) -> i64 {
+    if hint.tab { max(1,tab_width)-column%max(1,tab_width) } else { hint.columns }
+}
+
+fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64, column: i64 = 0,
+               tab_width: i64 = 4) -> i64 {
     var width = 0;
     while index < hints.len && hints[index].pos <= pos {
-        if hints[index].pos == pos { width += hints[index].columns; }
+        if hints[index].pos == pos { width += hint_width(hints[index],column+width,tab_width); }
         index += 1;
     }
     width
@@ -45,36 +58,51 @@ fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64) -> i64 {
 // final EOF cell. Even a single oversized grapheme makes progress.
 fn wrap_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
               at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:]) -> i64 {
+    let next,_ = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,tab_width,
+                          hints,first_inlay(hints,first));
+    next
+}
+
+fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
+            at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:],
+            initial: i64) -> i64,i64 {
     var p = first;
     var col = prefix;
+    var hint = initial;
     var word = first;
     var word_col = col;
-    var hint = first_inlay(hints, first);
+    var word_hint = hint;
     while p <= end {
-        let at = col + inlay_width(hints, hint, p);
-        let after = if p == end { end+1 } else { hx::next_grapheme(text,p,true) };
-        let width_here = if p == end { 1 } else { hx::grapheme_width(text,p,at,tab_width,after) };
+        while hint < hints.len && hints[hint].pos < p { hint += 1; }
+        let virtual = hint < hints.len && hints[hint].pos == p;
+        let ending = if virtual { hints[hint].newline } else { p == end };
+        let after = if virtual { p } else if ending { end+1 } else { hx::next_grapheme(text,p,true) };
+        let width_here = if virtual { hint_width(hints[hint],col,tab_width) }
+                         else if ending { 1 } else { hx::grapheme_width(text,p,col,tab_width,after) };
+        let boundary = if virtual { !hints[hint].word }
+                       else { ending || !hx::char_is_word(hx::char_at(text,p)) };
         // At a user-specified wrap column, the selectable line ending
-        // can occupy the spare cell beyond that column. At the physical
-        // terminal edge the cursor instead needs a new wrapped row.
-        if p == end && at_text_width && at == available { p += 1; break; }
-        let boundary = p == end || !hx::char_is_word(hx::char_at(text,p));
-        if at + width_here > available && p > first {
-            // In DocumentFormatter a word includes its trailing
-            // separator. A tab beginning inside the viewport can
-            // therefore end beyond the edge. Paint its visible cells
-            // here and start the next row after the tab.
-            if at < available && boundary { p = after; break; }
-            // A wide grapheme crossing the edge contributes to the
-            // max-wrap decision before it is returned to the buffer.
-            let extent = if at < available { at+width_here } else { at };
-            if word > first && word < p && extent-word_col <= max_wrap { p = word; }
+        // can occupy the spare cell beyond that column.
+        if !(ending && at_text_width && col == available) && col+width_here > available &&
+           (p > first || hint > initial) {
+            // A word includes its trailing separator. A tab beginning
+            // inside the viewport can therefore end beyond the edge.
+            if col < available && boundary {
+                if virtual { hint += 1; }
+                return after,hint;
+            }
+            // Count a wide grapheme crossing the edge before deciding
+            // whether the word should start on the next visual row.
+            let extent = if col < available { col+width_here } else { col };
+            if (word > first || word_hint > initial) && (word < p || word_hint < hint) &&
+               extent-word_col <= max_wrap { return word,word_hint; }
             break;
         }
-        col = at + width_here;
-        if p == end { p += 1; break; }
+        col += width_here;
         p = after;
-        if boundary { word = p; word_col = col; }
+        if virtual { hint += 1; }
+        if ending { break; }
+        if boundary { word = p; word_col = col; word_hint = hint; }
     }
-    p
+    return p,hint;
 }
