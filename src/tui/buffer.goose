@@ -184,6 +184,22 @@ struct RowCache {
 
 enum PopupKind { Hover, Signature, Shell, Variables, InvalidRegex }
 
+// Signature help and completion documentation can be visible together.
+// The label and its Markdown document share storage but keep independent
+// row and highlight offsets, as each section is drawn in its own viewport.
+struct SignatureKey {
+    maximum: i64 = 0, index_width: i64 = 0,
+    active_start: i64 = -1, active_end: i64 = -1,
+    swatches: bool = false, values: bool = false,
+    language: u8[..64] = "",
+}
+struct PreparedSignature {
+    key: SignatureKey = SignatureKey {},
+    width: i64 = 0, source_len: i64 = 0, label_end: i64 = 0,
+    label_spans: i64 = 0, label_rows: i64 = 0,
+    bytes: u8[>..] = [],
+}
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
@@ -246,6 +262,9 @@ root struct Frame {
     popup_width: i64 = -1,
     popup_measure: i64 = 0,
     popup_measured_rows: i64 = 0,
+    signature: PreparedSignature = PreparedSignature {},
+    signature_spans: Highlight[>..] = [],
+    signature_rows: TextLine[>..] = [],
     popup_pages: i64 = -1,
     popup_scrollable: bool = false,
     popup_area: Rect = Rect {},
@@ -373,6 +392,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         f.render_bytes.clear();
         f.picker_rows.entries.clear();
         f.popup_source.clear();
+        f.signature.bytes.clear();
         if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
             let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });
         }

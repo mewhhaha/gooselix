@@ -5,6 +5,67 @@ namespace tui;
 import std;
 import term.ui.popup;
 
+fn signature_layout(f: Frame&, body: const u8[:], key: SignatureKey,
+                    sig: Markdown&, doc: Markdown&, label_rows: TextLine[>..]&,
+                    doc_rows: TextLine[>..]&) -> i64 {
+    ensure_syntax_generation(f);
+    {
+        let cached .= f.signature;
+        if cached.key == key && cached.source_len == body.len &&
+           cached.bytes.len >= body.len && cached.bytes[..body.len] == body {
+            sig.text.append(cached.bytes[body.len..cached.label_end]);
+            doc.text.append(cached.bytes[cached.label_end..]);
+            sig.spans.append(f.signature_spans[..cached.label_spans]);
+            doc.spans.append(f.signature_spans[cached.label_spans..]);
+            label_rows.append(f.signature_rows[..cached.label_rows]);
+            doc_rows.append(f.signature_rows[cached.label_rows..]);
+            return cached.width;
+        }
+    }
+    let separator = find(body,"\n\n");
+    let label = if separator < 0 { body } else { body[..separator] };
+    markdown_code(sig,f.theme,label,key.language);
+    highlight_markdown(f,sig);
+    if key.active_start >= 0 && key.active_end > key.active_start && key.active_end <= label.len {
+        sig.spans.push(Highlight { start: code_offset(sig.tabs,key.active_start,3),
+                                  end: code_offset(sig.tabs,key.active_end,3),
+                                  style: get_style(f.theme,"ui.selection"), order: 0x7fffffff });
+        sort(sig.spans) { a,b => a.start < b.start };
+    }
+    if separator >= 0 { render_markdown(f,doc,body[separator+2..]); }
+    // Both sections use Paragraph::required_size. Use their actual wrapped
+    // widths, then reflow once more to fit the chosen popup rectangle.
+    let label_width = wrap_text(sig.text,key.maximum,false,label_rows);
+    let doc_width = markdown_rows(doc.text,key.maximum,doc_rows);
+    let width = clamp(max(label_width,doc_width)+key.index_width,1,key.maximum);
+    if width < key.maximum {
+        let _ = wrap_text(sig.text,width,false,label_rows);
+        let _ = markdown_rows(doc.text,width,doc_rows);
+    }
+    let size = body.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
+               bytes_of(doc.spans).len + bytes_of(label_rows).len + bytes_of(doc_rows).len;
+    if size <= MAX_PAGE_BYTES {
+        let saved .= f.signature;
+        saved.key = key;
+        saved.width = width;
+        saved.source_len = body.len;
+        saved.label_end = body.len+sig.text.len;
+        saved.label_spans = sig.spans.len;
+        saved.label_rows = label_rows.len;
+        saved.bytes.clear();
+        saved.bytes.append(body);
+        saved.bytes.append(sig.text);
+        saved.bytes.append(doc.text);
+        f.signature_spans.clear();
+        f.signature_spans.append(sig.spans);
+        f.signature_spans.append(doc.spans);
+        f.signature_rows.clear();
+        f.signature_rows.append(label_rows);
+        f.signature_rows.append(doc_rows);
+    }
+    width
+}
+
 fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
                   active_start: i64 = -1, active_end: i64 = -1, index: i64 = 0,
                   count: i64 = 1, half_pages: i64 = 0) {
@@ -13,35 +74,18 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if area(limit) == 0 { return; }
     let padding = if limit.width > 2 && limit.height > 2 { 1 } else { 0 };
     let maximum = limit.width - 2*padding;
-    let separator = find(body,"\n\n");
-    let label = if separator < 0 { body } else { body[..separator] };
     var sig = Markdown {};
-    var code = FencedCode { first: 0, past: label.len, .. };
-    if language.len <= code.language.cap { code.language.append(language); }
-    append_markdown(sig,label,code_base(f.theme,code));
-    if code.language.len > 0 {
-        sig.code.push(code);
-        highlight_markdown(f,sig);
-    }
-    if active_start >= 0 && active_end > active_start && active_end <= label.len {
-        sig.spans.push(Highlight { start: active_start, end: active_end,
-                                  style: get_style(f.theme,"ui.selection"), order: 0x7fffffff });
-        sort(sig.spans) { a,b => a.start < b.start };
-    }
     var doc = Markdown {};
     var label_rows: TextLine[>..] = [];
     var doc_rows: TextLine[>..] = [];
-    let label_width = wrap_text(label,maximum,false,label_rows);
-    let doc_width = if separator < 0 { 0 }
-                    else { layout_markdown(f,doc,body[separator+2..],maximum,doc_rows) };
     var counter: u8[..64] = "";
     if count > 1 { format(counter,"(",index+1,"/",count,")"); }
     let extra = if count > 1 { counter.len+1 } else { 0 };
-    let width = clamp(max(label_width,doc_width)+extra,1,maximum);
-    if width < maximum {
-        let _ = wrap_text(label,width,false,label_rows);
-        let _ = wrap_text(doc.text,width,false,doc_rows);
-    }
+    var key = SignatureKey { maximum: maximum, index_width: extra,
+                             active_start: active_start, active_end: active_end,
+                             swatches: f.color_swatches, values: f.color_values, .. };
+    if language.len <= key.language.cap { key.language.append(language); }
+    let width = signature_layout(f,body,key,sig,doc,label_rows,doc_rows);
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len;
     let style = popup_style(f);
@@ -52,7 +96,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if offset == 0 && viewport.width >= extra && count > 1 && viewport.height > 0 {
         let _ = set_string(f,right(viewport)-extra,viewport.y,counter,counter.len,style);
     }
-    paragraph(f,viewport,label,label_rows,offset,style,sig.spans);
+    paragraph(f,viewport,sig.text,label_rows,offset,style,sig.spans);
     if divider > 0 {
         let at = label_rows.len - offset;
         if at >= 0 && at < viewport.height {

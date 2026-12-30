@@ -9,6 +9,8 @@ import core.graphemes;
 import core.line_ending;
 import term.ui.editor;
 import term.ui.picker;
+import term.ui.completion;
+import term.ui.lsp.signature_help;
 
 fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool,
            data: u8[:] , revision: i64&, view: tui::Viewport&, f: tui::Frame&) {
@@ -173,7 +175,43 @@ fn main() {
     if arg_count() > 2 { arg(2,source); }
     split_frames(source);
     picker_frames();
+    popup_frames();
     ts::shutdown();
+}
+
+// The two simultaneously visible cards have different widths and content.
+// Scrolling the signature must not evict the completion document.
+fn popup_frames() {
+    var doc: u8[>..] = [];
+    let label = "fn foo(name: &str, value:i64)\n\n";
+    doc.append(label);
+    for i in 1300 {
+        format(doc,i,". **Example** [docs](link) perform a test on `name` and return *value*.\n");
+    }
+    let frames = 12;
+    var baseline = 0;
+    for cached in [false,true] {
+        var f = tui::Frame {};
+        var out: u8[>..] = [];
+        var start = 0;
+        var emitted = 0;
+        for i in frames+1 {
+            tui::begin_frame(f,144,36,"default");
+            tui::set_cursor(f,14,17,tui::BAR);
+            if !cached { f.popup_source.clear(); f.signature.bytes.clear(); }
+            tui::completion(f,"one\tword\ntwo\tword",0,doc[label.len..]);
+            tui::signature_help(f,doc,"rust",3,6,0,1,i*10);
+            assert(f.popup_attached && f.popup_scrollable);
+            out.clear();
+            tui::end_frame(f,out);
+            if i == 0 { start = clock_ns(); }
+            else { emitted += out.len; }
+        }
+        if cached { assert(emitted == baseline); }
+        else { baseline = emitted; }
+        print("Completion + signature ",doc.len," bytes, cached ",cached," ",
+              (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+    }
 }
 
 // A language server typically keeps one viewport of context on each

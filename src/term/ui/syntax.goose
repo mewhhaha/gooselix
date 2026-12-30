@@ -441,6 +441,7 @@ fn ensure_syntax_generation(f: Frame&) {
     if f.syntax_generation != ts::generation {
         clear_cache(f.native_cache);
         f.popup_source.clear();
+        f.signature.bytes.clear();
         f.lexical_source.clear();
         f.lexical_points.clear();
         f.lexical_language.clear();

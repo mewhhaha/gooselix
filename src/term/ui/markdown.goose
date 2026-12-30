@@ -444,6 +444,18 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
     sort(doc.spans) { a,b => a.start < b.start };
 }
 
+// Match the 8 MiB paragraph layout budget across two simultaneous cards.
+// Include the original source used for exact cache comparisons.
+const MAX_PAGE_BYTES = 4*1024*1024;
+
+fn markdown_rows(text: const u8[:], width: i64, rows: TextLine[>..]&) -> i64 {
+    let widest = wrap_text(text,width,false,rows);
+    // Text joins a vector of lines. A final separator represents an
+    // additional empty row, for example at the end of a loose list.
+    if ends_with(text,"\n") { rows.push(TextLine { start: text.len, end: text.len, .. }); }
+    widest
+}
+
 // Cache styled text and wrapping independently. An edit, a different
 // completion item, a palette reload or new color settings invalidate
 // the styled text. Very large responses are rendered without retention.
@@ -464,15 +476,11 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
             return f.popup_measure;
         }
     } else { render_markdown(f,doc,body); }
-    let _ = wrap_text(doc.text,width,false,rows);
+    let _ = markdown_rows(doc.text,width,rows);
     let measure,estimated = text_required_size(doc.text,max(0,width));
-    // Text joins a vector of lines. A final separator represents an
-    // additional empty row, for example at the end of a loose list.
-    let trailing = ends_with(doc.text,"\n");
-    let height = if trailing { estimated+1 } else { estimated };
-    if trailing { rows.push(TextLine { start: doc.text.len, end: doc.text.len, .. }); }
+    let height = if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
     doc.measured_rows = height;
-    if body.len <= 131072 && doc.spans.len <= 8192 && rows.len <= 8192 {
+    if body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
         if !hit {
             f.popup_source.clear();
             f.popup_text.clear();

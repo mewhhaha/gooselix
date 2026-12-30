@@ -535,8 +535,9 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   When Markdown is installed it also exercises Rustdoc injections.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings
-  compare full redraws with cached redraws, then cold and warm picker
-  rows. Each pair checks the total number of terminal bytes emitted.
+  compare full redraws with cached redraws, cold and warm picker rows,
+  and scrolling a detailed signature while completion documentation
+  remains open. Each pair checks the total number of terminal bytes emitted.
   Timings depend on the machine and the selected runtime.
 
 The lexical fallback recognizes literal query tokens and common language

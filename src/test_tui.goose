@@ -70,6 +70,7 @@ fn main() {
     test_picker();
     test_popup();
     test_lsp_popups();
+    test_signature_layout();
     test_command_suggestions();
     test_bufferline();
     test_modal_select();
@@ -2066,6 +2067,43 @@ fn test_lsp_popups() {
     tui::set_cursor(f,2,1,tui::BAR);
     tui::hover(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",1);
     assert(f.popup_scrollable && tui::inside(f.popup_area,2,2) && f.popup_pages == 1);
+}
+
+fn test_signature_layout() {
+    var f = tui::Frame {};
+    let words = "f(x: i32)\n\nOverlapping counterexample. Reading std values is an important thing to regularly measure; underlying buffers are dynamic.";
+    tui::begin_frame(f,52,22,"default");
+    tui::set_cursor(f,7,11,tui::BAR);
+    tui::signature_help(f,words,"rust");
+    // The fork sizes this card from the widest wrapped row, 46 columns.
+    assert(f.popup_area == tui::rect(2,4,48,7));
+    let tabbed = "fn\tf(x: i32)\n\n\x60\x60\x60rust\nlet\tx = 3;\n\x60\x60\x60";
+    let completion = "**Other** documentation";
+    for pass in 3 {
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,7,12,tui::BAR);
+        tui::completion(f,"one\ntwo",0,completion);
+        tui::signature_help(f,tabbed,"rust",if pass == 2 { -1 } else { 5 },11);
+        assert(f.popup_source == completion);
+        assert(f.signature.source_len == tabbed.len && f.signature.width == 15);
+        assert(f.signature.bytes[..tabbed.len] == tabbed);
+        var out: u8[>..] = [];
+        tui::snapshot(f,f.popup_area,out);
+        assert(find(out,"fn    f(x: i32)") >= 0 && find(out,"let    x = 3;") >= 0);
+        let selected = tui::get_style(f.theme,"ui.selection").bg;
+        let x = f.popup_area.x+1;
+        let y = f.popup_area.y+1;
+        assert(tui::cell_at(f,x+7,y).style.bg != selected);
+        assert((tui::cell_at(f,x+8,y).style.bg == selected) == (pass < 2));
+        assert(tui::cell_at(f,x+14,y).style.bg != selected);
+    }
+    f.syntax_generation -= 1;
+    tui::ensure_syntax_generation(f);
+    assert(f.signature.bytes.len == 0 && f.popup_source.len == 0);
+    tui::signature_help(f,tabbed,"rust");
+    assert(f.signature.bytes.len > 0);
+    tui::begin_frame(f,90,25,"base16_terminal");
+    assert(f.signature.bytes.len == 0);
 }
 
 fn test_command_suggestions() {
