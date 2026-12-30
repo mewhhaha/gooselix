@@ -86,6 +86,19 @@ def compare(goose, reference, env):
             raise SystemExit(f"Unexpected preprocessor capture at {len(prefix.encode())} bytes {result[-90:]!r}")
     print("Embedded C source coordinates matched Helix")
 
+    # Nested nodes may have identical byte ranges. Capture order settles
+    # their precedence even when a sibling delayed the enclosing match.
+    for language, text, member, expected in [
+        ("ron", "Config(start_difficulty: Easy,)\n", "Easy", "variable.other.member"),
+        ("dart", "void f() { var get = 1; var set = 2; }\n", "get", "variable.builtin"),
+    ]:
+        path = Path(env["HOME"]) / f"capture.{language}"
+        path.write_text(text, encoding="utf-8")
+        result = checked("highlight-check", "--dump", language, path)
+        if f'{expected}\t"{member}"\n'.encode() not in result:
+            raise SystemExit(f"Unexpected {language} capture order {result[:300]!r}")
+    print("RON and Dart capture precedence matched Helix")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

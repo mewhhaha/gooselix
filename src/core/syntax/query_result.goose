@@ -56,19 +56,26 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
-    if !matches(text,names,patterns,raw,groups,kind == "injections",base,newline-base,
+    var order: i64[>..] = [];
+    if !matches(text,names,patterns,raw,groups,order,kind == "injections",base,newline-base,
                 kind == "highlights" && subtree_sizes,kind == "rainbows" && rainbow_parents) { return false; }
-    for group,i in groups {
+    let ordered = order.len > 0;
+    let count = if ordered { order.len } else { groups.len };
+    for n in count {
+        let i = if ordered { order[n] >> 16 } else { n };
+        let group = groups[i];
         if !group.keep { continue; }
         let pattern .= patterns[group.pattern];
-        for j in group.first..group.past {
+        let begin = if ordered { group.first + (order[n] & 65535) } else { group.first };
+        let end = if ordered { begin + 1 } else { group.past };
+        for j in begin..end {
             let c = raw[j];
             if c.omit { continue; }
-            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,
+            append_capture(out,names[c.id],base+c.start,base+c.end,n,group.pattern,pattern,
                            c.child_first,c.child_end,c.subtree,c.parent_start,c.parent_subtree);
         }
         if group.range_start >= 0 && group.range_end >= group.range_start {
-            append_capture(out,pattern.range,base+group.range_start,base+group.range_end,i,group.pattern,pattern);
+            append_capture(out,pattern.range,base+group.range_start,base+group.range_end,n,group.pattern,pattern);
         }
     }
     true

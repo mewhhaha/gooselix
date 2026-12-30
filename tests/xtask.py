@@ -117,6 +117,21 @@ ink="#001122"
         self.assertIn("valid UTF-8", self.invoke("indent-check", "rust", rc=1))
 
     @unittest.skipUnless(RUNTIME, "needs the Rust grammar")
+    def test_quantified_highlight_predicate(self):
+        # The captures share a predicate on the last sibling. Expanding
+        # its full operand list once per capture exceeds the reply limit.
+        (self.queries / "highlights.scm").write_text(
+            '((line_comment)+ @comment (function_item name: (identifier) @function)\n'
+            ' (#eq? @function "target"))\n')
+        src = self.root / "example.rs"
+        comments = "// abc\n" * 650
+        src.write_text(comments + "fn target(){}\n")
+        dump = self.invoke("highlight-check", "--dump", "rust", src, native=True)
+        self.assertEqual(dump, 'comment\t"// abc"\n' * 650 + 'function\t"target"\n')
+        src.write_text(comments + "fn other(){}\n")
+        self.assertEqual(self.invoke("highlight-check", "--dump", "rust", src, native=True), "")
+
+    @unittest.skipUnless(RUNTIME, "needs the Rust grammar")
     def test_highlight_dump_and_assertions(self):
         corpus = self.root / "tests/query/highlights/rust"
         corpus.mkdir(parents=True)

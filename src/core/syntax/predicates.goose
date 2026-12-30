@@ -177,7 +177,8 @@ fn metadata(r: Read&, names: const u8[:][>..]&, patterns: Pattern[>..]&, steps: 
 }
 
 fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
-           raw: RawCapture[>..]&, groups: Group[>..]&, injection: bool, base: i64, newline: i64,
+           raw: RawCapture[>..]&, groups: Group[>..]&, order: i64[>..]&,
+           injection: bool, base: i64, newline: i64,
            ranked: bool = false, parents: bool = false) -> bool {
     children.clear();
     var steps: Step[>..] = [];
@@ -185,8 +186,26 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
     if !metadata(r,names,patterns,steps) { return false; }
     while r.at < reply.len {
         let id = number(r);
-        let count = number(r);
-        if id >= patterns.len || count > 65536 || groups.len >= 300000 || raw.len > 300000 { return false; }
+        let descriptor = number(r);
+        var count = descriptor;
+        if ranked && capture_order {
+            // Store cursor order separately so a quantified capture list
+            // and its predicates need to be decoded and evaluated once.
+            count = descriptor & 65535;
+            let selected = descriptor >> 16;
+            if order.len >= 300000 || r.failed { return false; }
+            if (id & 0x80000000) != 0 {
+                let prior = id & 0x7fffffff;
+                if count != 0 || prior >= groups.len || selected >= groups[prior].past-groups[prior].first {
+                    return false;
+                }
+                order.push((prior << 16) | selected);
+                continue;
+            }
+            if selected >= count { return false; }
+            order.push((groups.len << 16) | selected);
+        }
+        if id >= patterns.len || count > 65535 || groups.len >= 300000 || raw.len+count > 300000 { return false; }
         let first = raw.len;
         for _ in count {
             var item = RawCapture { id: number(r), start: number(r), end: number(r),

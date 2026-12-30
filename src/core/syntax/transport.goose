@@ -126,6 +126,7 @@ var parsers: Parser[>..] = [];
 var helper: u8[>..] = [];
 var checked: bool = false;
 struct Origin { row: i64 = 0, column: i64 = 0 }
+var capture_order: bool = false;
 var document_coordinates: bool = false;
 var subtree_sizes: bool = false;
 var rainbow_parents: bool = false;
@@ -168,6 +169,7 @@ fn shutdown() {
 fn installed() -> bool {
     if !checked {
         checked = true;
+        capture_order = false;
         document_coordinates = false;
         rainbow_parents = false;
         subtree_sizes = false;
@@ -175,12 +177,13 @@ fn installed() -> bool {
         if grammar::runtime(helper) {
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
-            for name in [grammar::EXECUTABLE,grammar::PARENT_EXECUTABLE,
+            for name in [grammar::EXECUTABLE,grammar::POSITION_EXECUTABLE,grammar::PARENT_EXECUTABLE,
                          grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
                 helper.pop_n(helper.len-base);
                 format(helper,"/grammars/",name);
                 if unix::hx_access(helper,1) == 0 {
-                    document_coordinates = name == grammar::EXECUTABLE;
+                    capture_order = name == grammar::EXECUTABLE;
+                    document_coordinates = capture_order || name == grammar::POSITION_EXECUTABLE;
                     rainbow_parents = document_coordinates || name == grammar::PARENT_EXECUTABLE;
                     subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
                     legacy_node_seek = !rainbow_parents;

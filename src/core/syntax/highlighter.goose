@@ -467,13 +467,20 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
     sort(marks) { a,b => mark_before(a,b) };
     var i = 0;
     while i < marks.len {
-        // A wrapper that matches immediately precedes its child. A
-        // wrapper depending on a later sibling is still pending when
-        // the child matches, so its pattern index breaks the tie.
+        // The last capture for a span wins unless a resolved local
+        // overrides it. Older helpers only return whole matches, so
+        // approximate that order by subtree size and pattern index.
         var best = i;
         let start = marks[i].start;
         let end = marks[i].end;
         while i < marks.len && marks[i].start == start && marks[i].end == end {
+            if capture_order {
+                if marks[i].subtree == 0 || (marks[best].subtree > 0 && marks[i].index > marks[best].index) {
+                    best = i;
+                }
+                i += 1;
+                continue;
+            }
             let subtree = marks[i].subtree;
             var latest = marks[i].index;
             while i+1 < marks.len && marks[i+1].start == start && marks[i+1].end == end &&

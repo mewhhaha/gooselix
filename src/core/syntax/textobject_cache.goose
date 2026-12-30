@@ -179,7 +179,8 @@ fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Ran
     var patterns: ts::Pattern[>..] = [];
     var raw: ts::RawCapture[>..] = [];
     var groups: ts::Group[>..] = [];
-    if !ts::matches(source,names,patterns,raw,groups,false,layer.start,-1) { return false; }
+    var order: i64[>..] = [];
+    if !ts::matches(source,names,patterns,raw,groups,order,false,layer.start,-1) { return false; }
     var selected = -1;
     var priority = -1;
     for value,i in names {

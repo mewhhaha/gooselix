@@ -11,7 +11,8 @@ import platform.linux;
 
 let DEFAULTS: const u8[:] = embed_file("../../languages.toml");
 let BRIDGE: const u8[:] = embed_file("../core/syntax/bridge.c");
-const EXECUTABLE = "gooselix-tree-sitter-5";
+const EXECUTABLE = "gooselix-tree-sitter-6";
+const POSITION_EXECUTABLE = "gooselix-tree-sitter-5";
 const PARENT_EXECUTABLE = "gooselix-tree-sitter-4";
 const PREVIOUS_EXECUTABLE = "gooselix-tree-sitter-3";
 const LEGACY_EXECUTABLE = "gooselix-tree-sitter-2";

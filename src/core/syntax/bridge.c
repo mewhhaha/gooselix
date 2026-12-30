@@ -18,6 +18,10 @@
  * Version 5 uses bit 31 of the range count for an embedded source
  * slice. Three uint32_t values after the text give the original byte,
  * row and column. The payload and all byte ranges remain slice-relative.
+ * Version 6 walks slot 1 in capture order. The high half of each
+ * count locates the current capture within the predicate operands.
+ * A pattern word with bit 31 set reuses an earlier operand group.
+ * Its remaining bits are the zero-based group number, excluding links.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -218,10 +222,44 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
     ts_query_cursor_set_byte_range(cursor, first, past);
     ts_query_cursor_exec(cursor, query, root);
     TSQueryMatch match;
-    while (!full && ts_query_cursor_next_match(cursor, &match)) {
+    /* next_capture can return the same match at nonadjacent steps.
+     * Keep predicate operands once per match, even for long repetitions.
+     * An unfinished match can grow between steps. Re-emit it if it does. */
+    typedef struct { uint32_t group, count; } MatchRef;
+    MatchRef *refs = NULL;
+    uint32_t nrefs = 0, group = 0, selected = 0;
+    while (!full && (slot == 1 ? ts_query_cursor_next_capture(cursor, &match, &selected)
+                              : ts_query_cursor_next_match(cursor, &match))) {
+        uint32_t offset = 0, count = match.capture_count;
+        if (slot == 1 && count > 1) {
+            uint32_t steps;
+            ts_query_predicates_for_pattern(query, match.pattern_index, &steps);
+            if (!steps) {
+                /* No predicate can inspect siblings. */
+                offset = selected;
+                count = 1;
+            } else {
+                if (match.id >= 300000) { full = true; break; }
+                if (match.id >= nrefs) {
+                    uint32_t next = 2 * (match.id + 1);
+                    refs = realloc(refs, next * sizeof(*refs));
+                    if (!refs) exit(3);
+                    memset(refs + nrefs, 0, (next - nrefs) * sizeof(*refs));
+                    nrefs = next;
+                }
+                MatchRef *ref = &refs[match.id];
+                if (ref->count == count) {
+                    number(0x80000000u | ref->group);
+                    number(selected << 16);
+                    continue;
+                }
+                *ref = (MatchRef){group, count};
+            }
+        }
         number(match.pattern_index);
-        number(match.capture_count);
-        for (uint16_t i = 0; i < match.capture_count; ++i) {
+        number(count | ((selected - offset) << 16));
+        ++group;
+        for (uint32_t i = offset; i < offset + count; ++i) {
             TSNode node = match.captures[i].node;
             number(match.captures[i].index);
             number(ts_node_start_byte(node) - origin);
@@ -252,6 +290,7 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
             }
         }
     }
+    free(refs);
     ts_query_cursor_delete(cursor);
 }
 
