@@ -137,7 +137,7 @@ export fn hx_free_port() -> i64 {
     return ((addr[2] as i64) << 8) | addr[3];
 }
 
-export fn hx_tcp(address: i64, port: i64) -> i64 {
+export fn hx_tcp_begin(address: i64, port: i64) -> i64 {
     if port < 1 || port > 65535 { return -22; }
     var addr: u8[16] = [0;16];
     addr[0] = 2;
@@ -146,18 +146,23 @@ export fn hx_tcp(address: i64, port: i64) -> i64 {
     for i in 4 { addr[4+i] = ((address >> ((3-i)*8)) & 255) as u8; }
     let fd = call(sys::SOCKET,2,0x80801,0);
     if fd < 0 { return fd; }
-    var rc = call(sys::CONNECT,fd,host_address(addr[..]),16);
-    if rc == -115 {
-        let ready = hx_poll(fd,-1,4,1500);
-        if ready > 0 {
-            var error: u8[4] = [0;4];
-            var size: u8[4] = [4,0,0,0];
-            rc = call(sys::GETSOCKOPT,fd,1,4,host_address(error[..]),host_address(size[..]));
-            if rc == 0 { rc = -host_load32(host_address(error[..])); }
-        } else { rc = if ready < 0 { ready } else { -110 }; }
-    }
-    if rc < 0 { let _ = hx_close(fd); return rc; }
+    let rc = call(sys::CONNECT,fd,host_address(addr[..]),16);
+    if rc < 0 && rc != -115 { let _ = hx_close(fd); return rc; }
     return fd;
+}
+
+// A pending connection becomes writable on both success and failure.
+// SO_ERROR reports which one occurred. The caller owns the descriptor
+// until it closes the session, including on failure or cancellation.
+export fn hx_tcp_status(fd: i64, timeout: i64) -> i64 {
+    let ready = hx_poll(fd,-1,4,timeout);
+    if ready == 0 || ready == -4 { return -115; }
+    if ready < 0 { return ready; }
+    var error: u8[4] = [0;4];
+    var size: u8[4] = [4,0,0,0];
+    let rc = call(sys::GETSOCKOPT,fd,1,4,host_address(error[..]),host_address(size[..]));
+    if rc < 0 { return rc; }
+    return -host_load32(host_address(error[..]));
 }
 
 // A disk writer needs a snapshot of the editor's bytes and no shared

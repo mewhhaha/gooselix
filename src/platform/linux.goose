@@ -60,5 +60,6 @@ fn cwd(out: u8[>..]&) -> bool {
     return true;
 }
 
-extern fn hx_tcp(address: i64, port: i64) -> i64;
+extern fn hx_tcp_begin(address: i64, port: i64) -> i64;
+extern fn hx_tcp_status(fd: i64, timeout: i64) -> i64;
 extern fn hx_free_port() -> i64;

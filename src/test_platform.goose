@@ -7,6 +7,26 @@ fn main() {
     assert(port > 0 && port < 65536);
     assert(proc::tcp("127.0.0.256",port) < 0);
     assert(proc::tcp("localhost",port) < 0);
+    assert(proc::tcp_begin("127.0.0.1",0) == -22);
+    assert(proc::tcp_begin("localhost",65536) == -22);
+    assert(proc::tcp_status(0) == -9);
+    let waiting = proc::tcp_begin("127.0.0.1",port);
+    if waiting > 0 {
+        var rc = -115;
+        for _ in 2000 {
+            rc = proc::tcp_status(waiting);
+            if rc != -115 { break; }
+            sleep_ms(1);
+        }
+        assert(rc == -111);
+        proc::close(waiting);
+        assert(proc::tcp_status(waiting) == -9);
+    } else { assert(waiting == -111); }
+    let cancelled = proc::tcp_begin("localhost",port);
+    if cancelled > 0 {
+        proc::close(cancelled);
+        assert(proc::tcp_status(cancelled) == -9);
+    }
     var out: u8[>..] = [];
     var err: u8[>..] = [];
     var path: u8[>..] = [];
@@ -23,6 +43,7 @@ fn main() {
     assert(proc::spawn("no-such-bin-xyz","","") < 0);
     let h = proc::spawn("cat","","");
     assert(h > 0 && proc::send(h,"abc"));
+    assert(proc::tcp_status(h) == -9);
     out.clear();
     for _ in 2000 {
         if proc::receive(h,out) != 0 { break; }

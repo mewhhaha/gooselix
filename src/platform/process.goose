@@ -197,7 +197,7 @@ fn try_send(handle: i64, data: const u8[:]) -> i64 {
 
 fn free_port() -> i64 { unix::hx_free_port() }
 
-fn tcp(host: const u8[:], port: i64) -> i64 {
+fn tcp_begin(host: const u8[:], port: i64) -> i64 {
     var address = 0;
     if host == "localhost" { address = 0x7f000001; }
     else {
@@ -215,7 +215,23 @@ fn tcp(host: const u8[:], port: i64) -> i64 {
         }
         if count != 4 { return -22; }
     }
-    let fd = unix::hx_tcp(address,port);
+    let fd = unix::hx_tcp_begin(address,port);
     if fd < 0 { return fd; }
     return track(Child { pid:-1, io:fd, err:-1 });
+}
+
+// Return zero when connected or -EINPROGRESS while waiting. After any
+// other negative errno the owner must close the handle before retrying.
+fn tcp_status(handle: i64) -> i64 {
+    if !alive(handle) || children[handle-1].pid != -1 { return -9; }
+    return unix::hx_tcp_status(children[handle-1].io,0);
+}
+
+fn tcp(host: const u8[:], port: i64) -> i64 {
+    let handle = tcp_begin(host,port);
+    if handle < 0 { return handle; }
+    let status = unix::hx_tcp_status(children[handle-1].io,1500);
+    if status == 0 { return handle; }
+    close(handle);
+    return if status == -115 { -110 } else { status };
 }
