@@ -121,7 +121,7 @@ fn finish_prompt(e: Editor&, commit: bool) {
     if commit && (name == '#' || name == '.' || e.prompt.len == 0) {
         let _ = regex_preview_tick(e,0);
     }
-    cancel_regex_preview(e);
+    if !commit { cancel_regex_preview(e); }
     var input: u8[>..] = [];
     input.append(e.prompt);
     let regex = is_regex_prompt(kind);
@@ -148,6 +148,7 @@ fn finish_prompt(e: Editor&, commit: bool) {
     if regex {
         if input.len > 0 && input != reg::get(previous,0) { let _ = push_pattern(e,name,input); }
         query_regex(e,kind,input,true);
+        cancel_regex_preview(e);
         e.prompt_ranges.clear();
     } else if kind == "command_mode" {
         if input.len > 0 && input != reg::get(previous,0) { let _ = reg::prepend(e.registers,':',input); }

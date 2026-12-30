@@ -164,9 +164,12 @@ Reverse searches can pause inside a cache lookup, a backwards search
 window or a forward scan for the last match. A new pattern discards the
 unfinished scan. The previous complete selection remains visible until
 the next one is ready.
-Escape restores the opening selection and viewport. Confirming a pattern
-always evaluates it against the original ranges. Reading the current
-selection into the prompt waits for any pending scan. The `--keys` driver
+Escape restores the opening selection and viewport. Enter records the
+original selection in the jump list and uses the completed result or
+finishes the pending scan. A changed document, pattern, search setting
+or replacement of the prepared regex triggers a fresh search on the
+original ranges. Reading the current selection into the prompt waits
+for any pending scan. The `--keys` driver
 can yield on the first scan checkpoint when more keys are already queued.
 It finishes pending previews before returning the final editor state.
 

@@ -152,108 +152,133 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
 const REGEX_SLICE_NS = 2000000;
 
 fn cancel_regex_preview(e: Editor&) {
-    e.scan_doc = -1;
-    e.motion.direction = 0;
+    e.regex.doc = -1;
     e.scan_ranges.clear();
 }
 
-fn regex_preview_tick(e: Editor&, deadline: i64) -> bool {
-    if e.scan_doc < 0 { return false; }
-    if e.doc != e.scan_doc || e.docs[e.doc].revision != e.scan_revision ||
-       e.prompt_kind.len == 0 || e.prompt_ranges.len == 0 {
-        cancel_regex_preview(e);
-        return false;
-    }
-    if e.motion.direction != 0 {
-        let hit = hx::motion_hit(active_text(e),hx::search_program,hx::search_machine,
-                                 hx::search_reverse,e.motion,deadline);
-        if hit.start == -2 { return false; }
-        restore_prompt_ranges(e);
-        cancel_regex_preview(e);
-        e.follow = true;
-        if hit.end > 0 {
-            var displaced: hx::Range[>..] = [];
-            hx::accept_motion(active_text(e),e.ranges,e.primary,hit,e.mode == Mode.Select,displaced,true);
-            hx::finish_search(e.ranges,displaced);
-            if e.ranges.len > selection_limit() {
-                restore_prompt_ranges(e);
-                fail(e,"Too many selections for this build");
-                return true;
-            }
-            let opts = display_options(e.config,e.docs[e.doc]);
-            var line = SearchLine {};
-            center_search_hit(e,opts,line);
+fn pending_regex(e: const Editor&) -> bool {
+    e.regex.doc >= 0 && e.regex.progress == hx::MatchProgress.Pending
+}
+
+// A suspended matcher owns the work queues of the prepared program.
+// Re-preparing even the same expression relinquishes those queues.
+fn current_regex(e: const Editor&) -> bool {
+    e.regex.doc >= 0 && e.regex.doc == e.doc && e.regex.revision == e.docs[e.doc].revision &&
+    e.regex.generation == hx::search_generation && e.prompt_ranges.len > 0
+}
+
+fn publish_motion(e: Editor&) {
+    if e.regex.hit.end > 0 {
+        var displaced: hx::Range[>..] = [];
+        hx::accept_motion(active_text(e),e.ranges,e.primary,e.regex.hit,e.mode == Mode.Select,displaced,true);
+        hx::finish_search(e.ranges,displaced);
+        if e.ranges.len > selection_limit() {
+            restore_prompt_ranges(e);
+            fail(e,"Too many selections for this build");
+            return;
         }
-        ensure_cursor(e);
+        let opts = display_options(e.config,e.docs[e.doc]);
+        var line = SearchLine {};
+        center_search_hit(e,opts,line);
+    }
+    ensure_cursor(e);
+}
+
+// Preview and validation consume the same iterator. Keep the final hit or
+// compact ranges until validation so the jump can record the original
+// selection even if a preview has already been painted.
+fn advance_regex_preview(e: Editor&, deadline: i64, commit: bool) -> bool {
+    let motion = e.regex.motion.direction != 0;
+    if e.regex.progress == hx::MatchProgress.Pending {
+        if motion {
+            let hit = hx::motion_hit(active_text(e),hx::search_program,hx::search_machine,
+                                     hx::search_reverse,e.regex.motion,deadline);
+            if hit.start == -2 { return false; }
+            e.regex.hit = hit;
+            e.regex.progress = hx::MatchProgress.Complete;
+        } else {
+            e.regex.progress = hx::preview_matches(active_text(e),e.prompt_ranges,e.scan_ranges,
+                                e.regex.scan,e.regex.bounds,selection_limit(),deadline);
+            if e.regex.progress == hx::MatchProgress.Pending { return false; }
+        }
+    }
+
+    let overflow = e.regex.progress == hx::MatchProgress.Overflow;
+    if commit || motion || overflow || e.scan_ranges.len == 0 { restore_prompt_ranges(e); }
+    e.follow = true;
+    if commit { push_jump(e); }
+    if motion {
+        if commit { e.registers.last_search = selected_register(e,'/'); }
+        publish_motion(e);
         return true;
     }
-    let progress = hx::preview_matches(active_text(e),e.prompt_ranges,e.scan_ranges,
-                                       e.scan,e.scan_bounds,selection_limit(),deadline);
-    if progress == hx::MatchProgress.Pending { return false; }
-    if progress == hx::MatchProgress.Overflow || e.scan_ranges.len == 0 {
-        restore_prompt_ranges(e);
+    if overflow {
+        if commit { fail(e,"Too many selections for this build"); }
+    } else if e.scan_ranges.len == 0 {
+        if commit {
+            fail(e,if e.regex.scan.action == hx::RegexAction.Select { "nothing selected" }
+                   else { "no selections remaining" });
+        }
     } else {
         e.primary = 0;
         hx::publish_preview(e.prompt_ranges,e.scan_ranges,e.ranges);
     }
-    cancel_regex_preview(e);
-    e.follow = true;
     ensure_cursor(e);
     return true;
+}
+
+fn regex_preview_tick(e: Editor&, deadline: i64) -> bool {
+    if !pending_regex(e) { return false; }
+    if !current_regex(e) || e.prompt_kind.len == 0 {
+        cancel_regex_preview(e);
+        return false;
+    }
+    return advance_regex_preview(e,deadline,false);
+}
+
+fn matches_preview(e: const Editor&, pattern: const u8[:], direction: i64, action: hx::RegexAction) -> bool {
+    if !current_regex(e) || e.regex.motion.direction != direction { return false; }
+    if direction != 0 {
+        if e.regex.motion.wrap != e.config.wrap_search { return false; }
+    } else if e.regex.scan.action != action { return false; }
+    return hx::last_search.valid && hx::last_search.pattern == pattern &&
+           hx::last_search.smart == e.config.smart_case &&
+           hx::last_search.crlf == (eol(e.docs[e.doc]) == "\r\n");
 }
 
 // A prompt update always begins at the saved selection. Validate the
 // expression before recording a jump so invalid input never adds one.
 fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool) {
     if pattern.len == 0 { return; }
-    cancel_regex_preview(e);
-    var err: u8[>..] = [];
-    let doc .= e.docs[e.doc];
-    if !hx::prepare_query(active_text(e),pattern,e.config.smart_case,err,eol(doc),doc.revision) {
-        restore_prompt_ranges(e);
-        restore_prompt_view(e);
-        if commit && !e.headless { show_popup(e,"Invalid regex",err); }
-        return;
-    }
-    let searching = kind == "search" || kind == "rsearch";
-    let direction = if kind == "search" { 1 } else { -1 };
+    let direction = if kind == "search" { 1 } else if kind == "rsearch" { -1 } else { 0 };
     let action = if kind == "select_regex" { hx::RegexAction.Select }
                  else if kind == "split_selection" { hx::RegexAction.Split }
                  else if kind == "remove_selections" { hx::RegexAction.Remove }
                  else { hx::RegexAction.Keep };
-    if !commit && (!e.headless || e.more_keys) {
-        if searching {
-            let origin = e.prompt_ranges[e.prompt_primary];
-            e.motion = hx::begin_motion(active_text(e),origin,direction,e.config.wrap_search);
-        } else {
-            e.scan = hx::SelectionScan { action:action, .. };
-            e.scan_bounds = hx::GraphemeBoundaryCursor {};
+    if !commit || !matches_preview(e,pattern,direction,action) {
+        cancel_regex_preview(e);
+        var err: u8[>..] = [];
+        let doc .= e.docs[e.doc];
+        if !hx::prepare_query(active_text(e),pattern,e.config.smart_case,err,eol(doc),doc.revision) {
+            restore_prompt_ranges(e);
+            restore_prompt_view(e);
+            if commit && !e.headless { show_popup(e,"Invalid regex",err); }
+            return;
         }
-        e.scan_doc = e.doc;
-        e.scan_revision = doc.revision;
-        // Scripted input already has its next key. Keep short previews
-        // synchronous and yield on the first checkpoint for longer ones.
-        let now = clock_ns();
-        let _ = regex_preview_tick(e,if e.more_keys { now } else { now+REGEX_SLICE_NS });
-        return;
+        e.regex = RegexPreview { doc:e.doc, revision:doc.revision, generation:hx::search_generation, .. };
+        if direction != 0 {
+            let origin = e.prompt_ranges[e.prompt_primary];
+            e.regex.motion = hx::begin_motion(active_text(e),origin,direction,e.config.wrap_search);
+        } else { e.regex.scan.action = action; }
     }
-    if searching || commit { restore_prompt_ranges(e); }
-    e.follow = true;
-    if commit { push_jump(e); }
-    if searching {
-        // Count applies to n and N. The interactive prompt moves once.
-        if commit { e.registers.last_search = selected_register(e,'/'); }
-        if !move_search(e,direction,e.mode == Mode.Select,1) { return; }
-        ensure_cursor(e);
-        return;
+    // Scripted input already has its next key. Keep short previews
+    // synchronous and yield on the first checkpoint for longer ones.
+    var deadline = 0;
+    if !commit && (!e.headless || e.more_keys) {
+        deadline = clock_ns();
+        if !e.more_keys { deadline += REGEX_SLICE_NS; }
     }
-    e.primary = e.prompt_primary;
-    let matched,too_many = hx::regex_bounded(active_text(e),e.prompt_ranges,e.ranges,e.primary,action,selection_limit());
-    if too_many && commit { fail(e,"Too many selections for this build"); }
-    else if !matched && commit {
-        fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
-    }
-    ensure_cursor(e);
+    let _ = advance_regex_preview(e,deadline,commit);
 }
 
 fn search_command(e: Editor&, cmd: const u8[:]) -> bool {

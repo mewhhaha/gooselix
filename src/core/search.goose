@@ -400,6 +400,7 @@ var last_search = CachedSearch {};
 var search_program = hxre::Program {};
 var search_machine = hxre::Machine {};
 var search_reverse = ReverseSearchCache {};
+var search_generation = 0;
 var search_wrapped = false;
 var search_exhausted = false;
 
@@ -432,6 +433,7 @@ fn prepare_query(text: const u8[:], pattern: const u8[:], smart_case: bool, err:
                  line_ending: const u8[:] = "", revision: i64 = -1) -> bool {
     search_wrapped = false;
     search_exhausted = false;
+    search_generation++;
     return prepare_search(last_search,text,pattern,smart_case,err,line_ending,revision);
 }
 

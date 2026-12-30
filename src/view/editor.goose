@@ -7,6 +7,7 @@ import os;
 import core.selection;
 import core.search;
 import core.search.preview;
+import core.search.matcher;
 import core.editor_config;
 import core.graphemes;
 import core.position;
@@ -32,6 +33,17 @@ import view.tree;
 import stdx.path;
 import stdx.write_job;
 import platform.linux;
+
+struct RegexPreview {
+    doc: i64 = -1,
+    revision: i64 = -1,
+    generation: i64 = -1,
+    progress: hx::MatchProgress = hx::MatchProgress.Pending,
+    motion: hx::MotionScan = hx::MotionScan {},
+    hit: hxre::Hit = hxre::Hit {},
+    scan: hx::SelectionScan = hx::SelectionScan {},
+    bounds: hx::GraphemeBoundaryCursor = hx::GraphemeBoundaryCursor {},
+}
 
 struct PickerRange {
     bytes: hx::Range,
@@ -204,13 +216,9 @@ root struct Editor {
     prompt_kind: u8[>..] = [],
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
-    motion: hx::MotionScan = hx::MotionScan {},
-    scan: hx::SelectionScan = hx::SelectionScan {},
-    scan_doc: i64 = -1,
-    more_keys: bool = false,
-    scan_revision: i64 = -1,
+    regex: RegexPreview = RegexPreview {},
     scan_ranges: hx::PreviewRun[>..] = [],
-    scan_bounds: hx::GraphemeBoundaryCursor = hx::GraphemeBoundaryCursor {},
+    more_keys: bool = false,
     prompt_primary: i64 = 0,
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,

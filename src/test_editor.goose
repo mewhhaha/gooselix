@@ -164,10 +164,9 @@ fn preview_selection_tests() {
         e.prompt.clear();
         e.prompt.append("a");
         e.prompt_pos = 1;
-        assert(hx::prepare_query(text,"a",false,err));
-        e.scan = hx::SelectionScan {};
-        e.scan_doc = e.doc;
-        e.scan_revision = e.docs[e.doc].revision;
+        assert(hx::prepare_query(text,"a",true,err));
+        e.regex = editor::RegexPreview { doc:e.doc, revision:e.docs[e.doc].revision,
+                                         generation:hx::search_generation, .. };
         assert(!editor::regex_preview_tick(e,1));
         assert(e.ranges == [original] && e.scan_ranges.len > 0 && e.scan_ranges.len < 8192);
         if action == "change" {
@@ -179,25 +178,75 @@ fn preview_selection_tests() {
             editor::dispatch(e,".");
             assert(e.prompt == "aa");
         } else if action == "stale" {
-            e.scan_revision--;
+            e.regex.revision--;
             assert(!editor::regex_preview_tick(e,0));
-            assert(e.ranges == [original] && e.scan_doc < 0);
+            assert(e.ranges == [original] && e.regex.doc < 0);
         } else if action == "empty" {
             editor::dispatch(e,"backspace");
             assert(e.prompt.len == 0 && editor::regex_preview_tick(e,0));
             assert(e.ranges.len == 8193);
         } else if action == "complete" {
-            while e.scan_doc >= 0 { let _ = editor::regex_preview_tick(e,1); }
+            while editor::pending_regex(e) { let _ = editor::regex_preview_tick(e,1); }
             assert(e.ranges.len == 8193 && e.ranges[8192] == hx::range(8194,8195));
         } else if action == "commit" {
+            let generation = hx::search_generation;
             editor::dispatch(e,"ret");
-            assert(e.ranges.len == 8193 && e.scan_doc < 0);
+            assert(hx::search_generation == generation);
+            assert(e.ranges.len == 8193 && e.regex.doc < 0);
             editor::dispatch(e,"%");
         }
         if e.prompt_kind.len > 0 { editor::dispatch(e,"esc"); }
-        assert(e.scan_doc < 0 && e.scan_ranges.len == 0 && e.ranges == [original]);
+        assert(e.regex.doc < 0 && e.scan_ranges.len == 0 && e.ranges == [original]);
     }
     editor::release(e);
+}
+
+fn preview_validation_tests() {
+    for action in ["accept","revision","smart","changed","forward","reverse","nowrap","empty","invalid"] {
+        var config = editor::Config {};
+        var history = hx::History {};
+        var registers = reg::Registers {};
+        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        editor::init(e);
+        editor::switch(e,editor::new_buffer(e,"","AaaA\n"));
+        let motion = action == "forward" || action == "reverse" || action == "nowrap";
+        if !motion { editor::dispatch(e,"%"); }
+        let original = e.ranges[0];
+        let keys = if action == "forward" { "/a" } else if motion { "?a" }
+                   else if action == "empty" { "sz" } else if action == "invalid" { "s[" } else { "sa" };
+        assert(editor::run_keys(e,keys));
+        let _ = editor::regex_preview_tick(e,0);
+        assert(!editor::pending_regex(e));
+        let view = e.tree.focus;
+        let entries = e.jumps[view].entries.len;
+        assert((action != "invalid") == editor::current_regex(e));
+        if action == "revision" { e.regex.revision--; }
+        else if action == "smart" { config.smart_case = false; }
+        else if action == "nowrap" { config.wrap_search = false; }
+        else if action == "changed" {
+            var err: u8[>..] = [];
+            assert(hx::prepare_query("AaaA\n","A",true,err));
+        }
+        let generation = hx::search_generation;
+        editor::dispatch(e,"ret");
+        assert(e.regex.doc < 0 && e.scan_ranges.len == 0);
+        let reused = action == "accept" || action == "forward" || action == "reverse" || action == "empty";
+        assert((hx::search_generation == generation) == reused);
+        if action == "invalid" {
+            assert(e.jumps[view].entries.len == entries && e.ranges == [original]);
+        } else if action == "empty" {
+            assert(e.error && e.status == "nothing selected" && e.ranges == [original]);
+        } else if action == "nowrap" { assert(e.ranges == [original]); }
+        else {
+            if action == "smart" { assert(e.ranges == [hx::range(1,2),hx::range(2,3)]); }
+            else if action == "forward" { assert(e.ranges == [hx::range(1,2)]); }
+            else if action == "reverse" { assert(e.ranges == [hx::range(3,4)]); }
+            else { assert(e.ranges.len == 4); }
+            editor::dispatch(e,"C-o");
+            assert(e.ranges == [original]);
+        }
+        editor::release(e);
+    }
 }
 
 fn picker_rescore_tests() {
@@ -803,6 +852,7 @@ fn main() {
     repeat_motion_tests();
     search_cycle_tests();
     preview_selection_tests();
+    preview_validation_tests();
     popup_keys();
     picker_rescore_tests();
     picker_start_tests();
