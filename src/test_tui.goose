@@ -250,6 +250,17 @@ fn test_terminal() {
             out.clear();
         } else { assert(out.len == 0); }
     }
+    // Equal packed cell metadata must not mask a changed UTF-8 glyph
+    // occupying exactly the same number of columns and bytes.
+    for ch in ["a漢é","a界é"] {
+        tui::begin_frame(f,8,3,"default");
+        assert(tui::set_string(f,0,0,ch,8,f.base) == 4);
+        tui::set_cursor(f,1,0,tui::BAR);
+        assert(f.cells == f.previous && f.glyphs != f.prev_glyphs);
+        tui::end_frame(f,out);
+        assert(find(out,ch[1..4]) >= 0);
+        out.clear();
+    }
     tui::put(f,2,0,"|",1,f.base);
     tui::snapshot(f,tui::rect(0,0,4,1),out);
     assert(out == "a |é");

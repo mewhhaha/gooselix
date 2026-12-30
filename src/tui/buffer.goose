@@ -144,6 +144,33 @@ struct RenderEntry {
     wake: bool,
 }
 
+// Fixed per-item payload bounds keep 512 metadata records plus the
+// pattern under 2 MiB. Longer labels and patterns render uncached.
+const MAX_ROW_ENTRIES = 512;
+const ROW_SOURCE_BYTES = 3072;
+struct RowCell {
+    item: i64,
+    column: i64,
+    used: i64,
+    width: i64,
+    generation: i64 = -1,
+    source: u8[..ROW_SOURCE_BYTES] = "",
+    indices: i64[..96] = [],
+}
+
+struct RowCache {
+    enabled: bool = false,
+    title: u8[..128] = "",
+    pattern: u8[..4096] = "",
+    paths: bool = false,
+    generation: i64 = 0,
+    clock: i64 = 0,
+    hits: i64 = 0,
+    columns: i64 = 1,
+    lookup: i64[MAX_ROW_ENTRIES] = [0;MAX_ROW_ENTRIES],
+    entries: RowCell[>..] = [],
+}
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
@@ -165,6 +192,7 @@ root struct Frame {
     picker_table: u8[..64] = "",
     picker_columns: i64[>..] = [],
     picker_visible: bool = false,
+    picker_rows: RowCache = RowCache {},
     theme: Theme = Theme {},
     requested: u8[..256] = "",
     protocol_epoch: i64 = -1,
@@ -292,6 +320,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         f.render_entries.clear();
         f.render_cells.clear();
         f.render_bytes.clear();
+        f.picker_rows.entries.clear();
         f.popup_source.clear();
         if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
             let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });
@@ -307,7 +336,11 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.cursor_target = CursorTarget {};
     if !f.menu_visible { f.menu_scroll = 0; f.menu_source.clear(); }
     f.menu_visible = false;
-    if !f.picker_visible { f.picker_table.clear(); f.picker_columns.clear(); }
+    if !f.picker_visible {
+        f.picker_table.clear();
+        f.picker_columns.clear();
+        f.picker_rows.entries.clear();
+    }
     f.picker_visible = false;
     f.list_area = Rect {};
     f.list_count = 0;
@@ -394,8 +427,8 @@ fn append_glyph(out: u8[>..]&, cell: Cell, data: const u8[:]) {
 }
 
 fn same_cell(f: const Frame&, index: i64) -> bool {
-    let a = f.cells[index];
-    let b = f.previous[index];
+    let a .= f.cells[index];
+    let b .= f.previous[index];
     if a.style != b.style || a.size != b.size || a.width != b.width { return false; }
     if a.size == 1 { return a.glyph == b.glyph; }
     f.glyphs[a.glyph..a.glyph + a.size] == f.prev_glyphs[b.glyph..b.glyph + b.size]

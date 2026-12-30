@@ -10,6 +10,11 @@ import tui.buffer;
 let MAX_RENDER_BYTES: i64 = 8*1024*1024;
 let MAX_RENDER_ENTRIES: i64 = 8;
 
+fn render_cell_bytes(bounds: Rect) -> i64 {
+    let exemplar = [Cell {}];
+    area(bounds)*bytes_of(exemplar).len
+}
+
 fn render_key(f: const Frame&, bounds: Rect, vp: const Viewport&, primary: i64,
               size: i64, focused: bool, expanded: bool, opts: const Options&) -> RenderKey {
     var options = opts;
@@ -39,7 +44,7 @@ fn render_inputs(f: const Frame&, key: const RenderKey&, ranges: const hx::Range
     let bytes = bytes_of(counts).len+bytes_of(ranges).len+path.len+mode.len+
                 bytes_of(f.diagnostics).len+bytes_of(f.highlights).len+bytes_of(f.inlays).len+
                 bytes_of(f.colors).len+bytes_of(f.hunks).len+f.labels.len;
-    if bytes + 80*area(key.bounds) > MAX_RENDER_BYTES { return false; }
+    if bytes + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES { return false; }
     state.append(bytes_of(counts));
     state.append(bytes_of(ranges));
     state.append(path);
@@ -112,7 +117,7 @@ fn save_pane(f: Frame&, key: const RenderKey&, state: const u8[:], origin: i64) 
     let a = key.bounds;
     let size = state.len+f.glyphs.len-origin;
     let count = area(a);
-    let bytes = size+80*count;
+    let bytes = size+render_cell_bytes(a);
     if bytes > MAX_RENDER_BYTES { return; }
     // Same geometry, equally long payload: overwrite in place. In
     // particular, a moving active pane never shifts its static neighbors.

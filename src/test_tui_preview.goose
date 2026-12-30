@@ -3,6 +3,8 @@ import stdx.path;
 import view.theme;
 import term.ui.preview;
 import term.ui.picker;
+import term.ui.picker.row_cache;
+import core.fuzzy;
 import term.ui.picker_query;
 
 fn main() {
@@ -23,6 +25,8 @@ fn main() {
     preview_files();
     search_fields();
     filter_tables();
+    cached_rows();
+    command_palette();
     large_previews();
     multi_line_preview();
     theme_tables();
@@ -343,4 +347,123 @@ fn large_previews() {
     assert(tui::source_byte(f,2,6) == start && tui::cell_at(f,2,6).style.fg != f.base.fg);
     assert(tui::cell_at(f,40,6).style.bg != f.base.bg);
     assert(tui::cell_at(f,40,7).style.bg == f.base.bg);
+}
+
+// picker/row_cache.rs::changed_patterns_keep_formatting_but_refresh_highlights
+fn cached_rows() {
+    var cache = tui::RowCache {};
+    var matcher = fuzzy::Matcher {};
+    var hits: i64[>..] = [];
+    let item = "src/界/file.rs";
+    tui::prepare_rows(cache,"Files","src",true,1);
+    let slot,width = tui::measure_item(cache,0,0,item);
+    assert(width == 14 && slot == 0);
+    fuzzy::parse(matcher,"src",true);
+    tui::row_matches(cache,slot,matcher,item,hits);
+    assert(hits == [0,1,2] && cache.hits == 0);
+    tui::row_matches(cache,slot,matcher,item,hits);
+    assert(hits == [0,1,2] && cache.hits == 1);
+    let last = cache.generation;
+    tui::prepare_rows(cache,"Files","file",true,1);
+    assert(cache.entries.len == 1 && cache.entries[0].width == width && last != cache.generation);
+    fuzzy::parse(matcher,"file",true);
+    tui::row_matches(cache,slot,matcher,item,hits);
+    assert(hits == [8,9,10,11] && cache.hits == 1);
+    let updated,w = tui::measure_item(cache,0,0,"file.rs");
+    assert(updated == slot && w == 7);
+    tui::row_matches(cache,slot,matcher,"file.rs",hits);
+    assert(hits == [0,1,2,3] && cache.hits == 1);
+    tui::prepare_rows(cache,"Files","file",false,1);
+    assert(cache.entries.len == 0);
+    // Entries 0 and 512 collide in the fast lookup. Refresh 0 just
+    // before inserting 512. The next access to 0 must recover its hit.
+    for k in 512 { let _,_ = tui::measure_item(cache,k,0,item); }
+    let old,_ = tui::measure_item(cache,0,0,item);
+    tui::row_matches(cache,old,matcher,item,hits);
+    let alternate,_ = tui::measure_item(cache,512,0,"file.rs");
+    assert(alternate != old && cache.entries.len == 512);
+    let again,_ = tui::measure_item(cache,0,0,item);
+    tui::row_matches(cache,again,matcher,item,hits);
+    assert(again == old && hits == [8,9,10,11] && cache.hits == 2);
+    for &entry in cache.entries { assert(entry.item != 1); }
+    var large: u8[>..] = [];
+    large.resize(4200,'x');
+    let missing,long = tui::measure_item(cache,0,0,large);
+    assert(missing == -1 && long == large.len);
+    tui::prepare_rows(cache,"Files",large,true,1);
+    assert(!cache.enabled);
+    tui::prepare_rows(cache,"Buffers","file",true,200,3);
+    assert(!cache.enabled);
+    tui::prepare_rows(cache,"Buffers","file",true,40,3);
+    assert(cache.enabled && cache.entries.len == 0);
+
+    // Updating the source, pattern, selection or theme while paging
+    // through results must give exactly the same cells as a fresh draw.
+    var cached = tui::Frame {};
+    var fresh = tui::Frame {};
+    var items: u8[>..] = [];
+    for step in 22 {
+        items.clear();
+        let title = if step < 12 { "Files" } else { "Buffers" };
+        let query = if step%6 < 3 { "file" } else { "src" };
+        let theme = if step >= 10 { "gruvbox" } else { "default" };
+        let cursor = (step/2)%3*20+step%2;
+        for i in 80 {
+            if title == "Buffers" { format(items,i,"\t+\t"); }
+            if i%2 == 0 { format(items,"src/🙂/é/file",i,".rs\n"); }
+            else { format(items,"test/file/long/src/name",i+step%3,".rs\n"); }
+        }
+        tui::begin_frame(cached,49,20,theme);
+        tui::begin_frame(fresh,49,20,theme);
+        fresh.picker_rows.entries.clear();
+        tui::picker(cached,title,query,items,cursor);
+        tui::picker(fresh,title,query,items,cursor);
+        assert(cached.cells == fresh.cells && cached.glyphs == fresh.glyphs);
+        assert(cached.list_area == fresh.list_area && cached.cursor == fresh.cursor);
+    }
+    assert(cached.picker_rows.hits > 0 && fresh.picker_rows.hits == 0);
+    tui::begin_frame(cached,80,30,"default");
+    assert(cached.picker_rows.entries.len == 0);
+}
+
+fn command_palette() {
+    var config = editor::Config {};
+    var choices: u8[>..] = [];
+    var candidates: i64[>..] = [];
+    var filtered: u8[>..] = [];
+    pick::command_rows("normal",config,choices);
+    pick::filter_columns("Commands",choices,"",candidates,filtered);
+    assert(candidates.len == keys::COMMANDS.len+keys::TYPABLE.len && choices == filtered);
+    assert(find(choices,"move_char_left\th <left>\tMove left\n") >= 0);
+    assert(find(choices,"command_palette\t<space>?\tOpen command palette\n") >= 0);
+    assert(find(choices,"align_view_center\tzz zc Zz Zc\t") >= 0);
+    assert(find(choices,":hsplit\t<C-w><C-s> <C-w>s <space>w<C-s> <space>ws\t") >= 0);
+    assert(find(choices,"indent\t<gt>\t") >= 0);
+    pick::filter_columns("Commands",choices,"%b <space>? %d palette",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == keys::static_id("command_palette"));
+    pick::command_rows("select",config,choices);
+    assert(find(choices,"move_char_left\t\tMove left\n") >= 0);
+    assert(find(choices,"extend_char_left\th <left>\tExtend left\n") >= 0);
+    assert(keys::bind(config,"normal","","h","no_op"));
+    assert(keys::bind(config,"normal","","left","move_line_down\0move_char_left"));
+    assert(keys::bind(config,"normal","","C-w",":w"));
+    assert(keys::bind(config,"normal","","F5","@abc"));
+    assert(keys::bind(config,"normal","","F6",":w /tmp/example"));
+    pick::command_rows("normal",config,choices);
+    assert(find(choices,"move_char_left\t\tMove left\n") >= 0);
+    assert(find(choices,"<F5>") < 0 && find(choices,"<C-w>s") < 0);
+    assert(find(choices,":write\t<C-w> <F6>\tWrite changes") >= 0);
+    pick::filter_columns("Commands",choices,"^:write$ %bindings F6",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == keys::COMMANDS.len+keys::typed("write"));
+    let changes = "modified\t\tsrc/main.rs\n\tuntracked\tlib.rs\nrenamed\tmodified\told -> new";
+    pick::filter_columns("Changed files",changes,"new %st ren %un mod",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 2);
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,90,16,"default");
+    tui::picker(f,"Changed files","",changes,2);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"staged   unstaged  path") >= 0 && find(out,"old -> new") >= 0);
+    assert(tui::cell_at(f,4,4).style == tui::themed(f,"diff.delta"));
+    assert(tui::cell_at(f,13,5).style == tui::themed(f,"diff.plus"));
 }

@@ -4,6 +4,7 @@ import os;
 import core.syntax.tree_sitter;
 import core.syntax.transport;
 import core.selection;
+import core.graphemes;
 import core.line_ending;
 import term.ui.editor;
 import term.ui.picker;
@@ -54,8 +55,11 @@ fn main() {
     giant_line(true);
     wrapped_cursor();
     preview_frames();
-    split_frames();
+    var source: u8[>..] = [];
+    if arg_count() > 2 { arg(2,source); }
+    split_frames(source);
     picker_frames();
+    ts::shutdown();
 }
 
 fn wrapped_cursor() {
@@ -125,46 +129,69 @@ fn preview_frames() {
 }
 
 // Repaint unchanged views while a popup, selection or cursor moves in
-// front of them. Time through the terminal diff, including the first miss.
-fn split_frames() {
+// front of them. Time through the terminal diff after one warm-up frame.
+const REPLAY_FRAMES = 120;
+
+fn split_frames(path: const u8[:]) {
     var text: u8[>..] = [];
     let line = "    sample(\"checking columns 界\", values[index + 1], true);\n";
-    for _ in 120 { text.append(line); }
-    let frames = 120;
-    var out: u8[>..] = [];
+    var first = line.len*30+6;
+    if path.len > 0 {
+        if !read_file(path,text) { print("Cannot read split benchmark source ",path); return; }
+        first = hx::line_pos(text,hx::line_count(text)/2);
+        print("Split source ",path," (",text.len," bytes)");
+    } else {
+        for _ in 120 { text.append(line); }
+    }
+    let file = if path.len > 0 { path } else { "sample.goose" };
+    var points = [0;12];
+    points[0] = first;
+    for i in 1..12 { points[i] = hx::next_grapheme(text,points[i-1],true); }
+    hx::index_lines(text,2020);
     for count in [1,2,4] {
-        var views = [tui::Viewport {};4];
-        var f = tui::Frame {};
         for moving in [false,true] {
-            let start = clock_ns();
-            var emitted = 0;
-            for step in frames {
-                tui::begin_frame(f,160,50,"default");
-                for i in count {
-                    let opts = tui::Options { diagnostic_view: i, soft_wrap: true,
-                        indent_guides: true, language: "goose", revision: 2020+i, .. };
-                    let at = line.len*30+6+(if moving && i == count-1 { step%12 } else { 0 });
-                    let selection = [hx::point(at)];
-                    let pane = tui::rect(i*(160/count),0,160/count-1,49);
-                    tui::draw_view(f,pane,views[i],text,selection,0,"sample.goose","normal",
-                                   false,i == count-1,opts);
-                }
-                out.clear();
-                tui::end_frame(f,out);
-                emitted += out.len;
-            }
+            let uncached,total = replay_frames(text,file,points,count,moving,false);
+            let cached,after = replay_frames(text,file,points,count,moving,true);
+            assert(total == after);
             print("split ",count,if moving { " moving " } else { " static " },
-                  (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+                  uncached," -> ",cached," us/frame  ",total/REPLAY_FRAMES," bytes/frame");
         }
     }
 }
 
+fn replay_frames(text: const u8[:], file: const u8[:], points: const i64[:],
+                 count: i64, moving: bool, cached: bool) -> i64,i64 {
+    let frames = REPLAY_FRAMES;
+    var out: u8[>..] = [];
+    var views = [tui::Viewport {};4];
+    var f = tui::Frame {};
+    // Warm up syntax, viewport layout, terminfo and theme resolution
+    // identically. Only body replay differs between the two runs.
+    var start = 0;
+    var emitted = 0;
+    for step in frames+1 {
+        if step == 1 { start = clock_ns(); }
+        tui::begin_frame(f,160,50,"default");
+        for i in count {
+            let opts = tui::Options { diagnostic_view: if cached { i } else { -1 },
+                                      soft_wrap: true, indent_guides: true, revision: 2020, .. };
+            let at = points[if moving && i == count-1 { step%points.len } else { 0 }];
+            let selection = [hx::point(at)];
+            let pane = tui::rect(i*(160/count),0,160/count-1,49);
+            tui::draw_view(f,pane,views[i],text,selection,0,file,"normal",false,i == count-1,opts);
+        }
+        out.clear();
+        tui::end_frame(f,out);
+        if step != 0 { emitted += out.len; }
+    }
+    return (clock_ns()-start)/1000/frames,emitted;
+}
+
 fn picker_frames() {
     let count = 4096;
-    let frames = 120;
+    let frames = REPLAY_FRAMES;
     var items: u8[>..] = [];
     var out: u8[>..] = [];
-    var f = tui::Frame {};
     for title in ["Files","Buffers","Diagnostics"] {
         items.clear();
         for row in count {
@@ -175,15 +202,25 @@ fn picker_frames() {
                 format(items,"vendor/source/examples/helix-term/src/commands/interactive/表/sample_document_",row,".rs\n");
             }
         }
-        let start = clock_ns();
-        var emitted = 0;
-        for step in frames {
-            tui::begin_frame(f,160,50,"default");
-            tui::picker(f,title,"smdoc",items,step,count,-1,"","",-1,tui::Options {},count);
-            out.clear();
-            tui::end_frame(f,out);
-            emitted += out.len;
+        var before = 0;
+        var total = 0;
+        for reuse in [false,true] {
+            var f = tui::Frame {};
+            let start = clock_ns();
+            var emitted = 0;
+            for step in frames {
+                if !reuse { f.picker_rows.entries.clear(); }
+                tui::begin_frame(f,160,50,"default");
+                tui::picker(f,title,"smdoc",items,step,count,-1,"","",-1,tui::Options {},count);
+                out.clear();
+                tui::end_frame(f,out);
+                emitted += out.len;
+            }
+            let us = (clock_ns()-start)/1000/frames;
+            if reuse {
+                assert(total == emitted);
+                print("picker ",title," ",before," -> ",us," us/frame  ",emitted/frames," bytes/frame");
+            } else { before = us; total = emitted; }
         }
-        print("picker ",title," ",(clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
     }
 }

@@ -2,6 +2,10 @@
 namespace editor;
 import std;
 import core.search;
+import core.line_ending;
+import core.position;
+import term.commands.movement;
+import term.ui.formatter;
 import core.selection;
 import view.document;
 import view.editor;
@@ -47,6 +51,42 @@ fn restore_prompt_view(e: Editor&) {
     e.follow = false;
 }
 
+// View::ensure_cursor_in_view_center uses the full viewport for each
+// individual hit. Normal scrolloff is applied after the command. Keep
+// the offset current even when the next key arrives before a redraw.
+fn center_search_hit(e: Editor&) {
+    if e.tree.focus == 0 { return; }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    let node .= e.tree.nodes[e.tree.focus];
+    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    let at = cursor(e);
+    let row = hx::line_number(e.text,at,opts.revision);
+    let vp = node.vp;
+    let height = max(1,vp.height);
+    let wrapped = tui::wraps(vp.width,opts);
+    var outside = row < vp.top || row >= vp.top+height;
+    if wrapped && !outside {
+        let start = tui::visual_offset(e.text,vp,opts,0);
+        let past = tui::visual_offset(e.text,vp,opts,height);
+        outside = at < start.byte || (past.moved == height && at >= past.byte);
+    }
+    if outside { tui::align_view(e.text,node.vp,opts,at,(height-1)/2); }
+    else if !wrapped {
+        let column = hx::visual_col(e.text,at,opts.tab_width,opts.revision);
+        node.vp.left = tui::scroll_to(vp.left,column,max(1,vp.width),0);
+    }
+}
+
+fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
+    for _ in times {
+        let before = e.ranges[e.primary];
+        let length = e.ranges.len;
+        if !hx::search_prepared(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search) { break; }
+        center_search_hit(e);
+        if e.ranges.len == length && e.ranges[e.primary] == before { break; }
+    }
+}
+
 // A prompt update always begins at the saved selection. Validate the
 // expression before recording a jump so invalid input never adds one.
 fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool) {
@@ -66,8 +106,8 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if searching {
         // Count applies to n and N. The interactive prompt moves once.
         if commit { e.registers.last_search = selected_register(e,'/'); }
-        let _ = hx::search_prepared(e.text,e.ranges,e.primary,if kind == "search" { 1 } else { -1 },
-                                    e.mode == Mode.Select,e.config.wrap_search);
+        move_search(e,if kind == "search" { 1 } else { -1 },e.mode == Mode.Select,1);
+        ensure_cursor(e);
         return;
     }
     let action = if kind == "select_regex" { hx::RegexAction.Select }
@@ -78,6 +118,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if !hx::regex_prepared(e.text,e.prompt_ranges,e.ranges,e.primary,action) && commit {
         fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
     }
+    ensure_cursor(e);
 }
 
 fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
@@ -102,9 +143,10 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
         if pattern != query { set_pattern(e,name,pattern); }
     } else {
         var err: u8[>..] = [];
-        let delta = if ends_with(cmd,"next") { count(e) } else { -count(e) };
-        let _ = hx::search(e.text,e.ranges,e.primary,query,delta,starts_with(cmd,"extend"),
-                       e.config.wrap_search,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision);
+        let direction = if ends_with(cmd,"next") { 1 } else { -1 };
+        if hx::prepare_query(e.text,query,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision) {
+            move_search(e,direction,starts_with(cmd,"extend"),count(e));
+        }
         if err.len > 0 {
             var msg: u8[>..] = [];
             format(msg,"Invalid regex: ",query);

@@ -5,6 +5,7 @@ import std;
 import core.fuzzy;
 import core.graphemes;
 import term.ui.picker_match;
+import term.ui.command_palette;
 
 const ID = 0;
 const FLAGS = 1;
@@ -22,15 +23,22 @@ const FRAME = 12;
 const TEMPLATE = 13;
 const COMMAND = 14;
 const LOCATION = 15;
-const FIELD_COUNT = 16;
+const BINDINGS = 16;
+const DOC = 17;
+const STAGED = 18;
+const UNSTAGED = 19;
+const FIELD_COUNT = 20;
 const MAX_COLUMNS = 5;
 let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","kind","name","container",
                                             "severity","source","code","message","state","frame",
-                                            "template","command","location"];
+                                            "template","command","location","bindings","doc",
+                                            "staged","unstaged"];
 let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
 let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
 let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
 let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
+let PALETTE_COLUMNS: i64[3] = [NAME,BINDINGS,DOC];
+let CHANGE_COLUMNS: i64[3] = [STAGED,UNSTAGED,PATH];
 let THREAD_COLUMNS: i64[2] = [NAME,STATE];
 let FRAME_COLUMNS: i64[1] = [FRAME];
 let TEMPLATE_COLUMNS: i64[1] = [TEMPLATE];
@@ -57,6 +65,8 @@ fn columns(title: const u8[:]) -> const i64[:] {
     if title == "Syntax workspace symbols" { return SYNTAX_COLUMNS[..]; }
     if title == "Diagnostics" { return DIAGNOSTIC_COLUMNS[..]; }
     if title == "Workspace diagnostics" { return WORKSPACE_DIAGNOSTIC_COLUMNS[..]; }
+    if title == "Commands" { return PALETTE_COLUMNS[..]; }
+    if title == "Changed files" { return CHANGE_COLUMNS[..]; }
     if title == "Threads" { return THREAD_COLUMNS[..]; }
     if title == "Stack frames" { return FRAME_COLUMNS[..]; }
     if title == "Debug configuration" { return TEMPLATE_COLUMNS[..]; }
@@ -71,11 +81,11 @@ fn service_columns(title: const u8[:]) -> bool {
 }
 
 fn column_paths(title: const u8[:]) -> bool {
-    title != "Debug configuration" && title != "Workspace commands"
+    title != "Debug configuration" && title != "Workspace commands" && title != "Commands"
 }
 
 fn primary_column(fields: const i64[:]) -> i64 {
-    match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, PATH => CONTENTS, _ => fields[0] }
+    match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, STAGED => PATH, PATH => CONTENTS, _ => fields[0] }
 }
 
 fn column_pattern(c: const Columns&, field: i64) -> const u8[:] {

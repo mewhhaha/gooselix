@@ -4,6 +4,7 @@ namespace tui;
 import std;
 import core.chars;
 import core.fuzzy;
+import term.ui.picker.row_cache;
 import core.graphemes;
 import tui.widgets.list;
 import tui.widgets.reflow;
@@ -32,13 +33,16 @@ fn table_width(widths: const i64[:]) -> i64 {
 
 fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style: Style,
              positions: const i64[:], truncate_start: bool, path: bool = false,
-             location: bool = false, focus_style: Style = Style {}) {
+             location: bool = false, focus_style: Style = Style {}, measured: i64 = -1) {
     var col = 0;
     var p = 0;
     var q = 0;
     var x = a.x;
     var start = x;
-    let matched = patch(patch(style,get_style(f.theme,"special")),Style { add: BOLD, .. });
+    let base = patch(style,focus_style);
+    let matched = if positions.len > 0 {
+        patch(patch(patch(style,get_style(f.theme,"special")),Style { add: BOLD, .. }),focus_style)
+    } else { base };
     // PathStyleConfig from helix-term/src/commands.rs. Keep the final
     // filename as plain text, even when the row is clipped on the left.
     var directory_end = 0;
@@ -51,11 +55,17 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             if j < item.len && j > directory_end && item[j-1] == ':' { colon = j-1; }
         }
     }
-    let directory = patch(style,get_style(f.theme,"ui.text.directory"));
-    let number = patch(style,get_style(f.theme,"constant.numeric.integer"));
-    let punctuation = patch(style,get_style(f.theme,"punctuation"));
+    let directory = if directory_end > 0 {
+        patch(patch(style,get_style(f.theme,"ui.text.directory")),focus_style)
+    } else { base };
+    let number = if colon < item.len {
+        patch(patch(style,get_style(f.theme,"constant.numeric.integer")),focus_style)
+    } else { base };
+    let punctuation = if colon < item.len {
+        patch(patch(style,get_style(f.theme,"punctuation")),focus_style)
+    } else { base };
     if truncate_start && widths.len == 1 && a.width > 1 {
-        var width = text_width(item);
+        var width = if measured >= 0 { measured } else { text_width(item) };
         if width > a.width {
             while p < item.len && width > a.width-1 {
                 let after = hx::next_grapheme(item,p,true);
@@ -79,14 +89,23 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             p += 1;
             continue;
         }
-        let end = hx::next_grapheme(item,p,true);
-        let width = hx::grapheme_width(item,p,x-start,4,end);
-        if x + width > right(a) { break; }
         while q < positions.len && positions[q] < p { q += 1; }
         let emphasis = q < positions.len && positions[q] == p;
         let paint = if emphasis { matched } else if p < directory_end { directory }
-                    else if p > colon { number } else if p == colon { punctuation } else { style };
-        put(f,x,a.y,item[p..end],width,patch(paint,focus_style));
+                    else if p > colon { number } else if p == colon { punctuation } else { base };
+        // Most labels contain long printable ASCII runs. A following
+        // UTF-8 byte could start a combining sequence, so use the full
+        // grapheme path for the last character before non-ASCII text.
+        if item[p] >= 32 && item[p] < 127 && (p+1 == item.len || item[p+1] < 128) {
+            put(f,x,a.y,item[p..p+1],1,paint);
+            p += 1;
+            x += 1;
+            continue;
+        }
+        let end = hx::next_grapheme(item,p,true);
+        let width = hx::grapheme_width(item,p,x-start,4,end);
+        if x + width > right(a) { break; }
+        put(f,x,a.y,item[p..end],width,paint);
         x += width;
         p = end;
     }
@@ -94,9 +113,13 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
 
 fn table_page(f: Frame&, a: Rect, items: const u8[:], visible: const TextLine[:],
               selected: i64, query: const u8[:], picker: bool, paths: bool,
-              location: bool = false) {
+              location: bool = false, cached: bool = false) {
     var widths: i64[>..] = [];
-    table_columns(items,visible,widths);
+    // Only multi-column rows share a width. Ordinary file names can use
+    // the measured width stored beside their matched grapheme offsets.
+    if visible.len > 0 && find(items[visible[0].start..visible[visible.len-1].end],"\t") >= 0 {
+        table_columns(items,visible,widths);
+    } else { widths.push(0); }
     let base = if picker { f.base } else { themed(f,"ui.menu") };
     let focus = patch(base,get_style(f.theme,if picker { "ui.text.focus" } else { "ui.menu.selected" }));
     let reserve = if !picker && f.list_count > a.height { 1 } else { 0 };
@@ -111,11 +134,15 @@ fn table_page(f: Frame&, a: Rect, items: const u8[:], visible: const TextLine[:]
         let line = rect(a.x,a.y+i,a.width-reserve,1);
         fill(f,line,style);
         if picker && current { let _ = set_string(f,line.x,line.y," > ",line.width,focus); }
-        positions.clear();
-        if query.len > 0 { let _ = fuzzy::indices(matcher,item,positions); }
+        var slot = -1;
+        var width = -1;
+        if cached && (paths || query.len > 0) {
+            slot,width = measure_item(f.picker_rows,f.list_offset+i,0,item);
+        }
+        row_matches(f.picker_rows,slot,matcher,item,positions);
         let overlay = if current && picker { get_style(f.theme,"ui.text.focus") } else { Style {} };
         table_row(f,clip_left(line,if picker { 3 } else { 1 }),item,widths,style,positions,
-                  paths,paths,location,overlay);
+                  paths,paths,location,overlay,width);
     }
     if reserve > 0 { scrollbar(f,a,f.list_count,f.list_offset,base); }
 }

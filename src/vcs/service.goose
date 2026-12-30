@@ -143,15 +143,17 @@ fn show_changed_files() {
         var label: u8[>..] = [];
         let staged = vcs::label(change.staged);
         let unstaged = vcs::label(change.unstaged);
-        format(label, if staged.len > 0 { staged } else { "-" }, "  ",
-               if unstaged.len > 0 { unstaged } else { "-" }, "  ");
-        if change.from.len > 0 { format(label, change.from, " → "); }
-        label.append(change.path);
-        add_item(label, Item {}, name);
+        if change.from.len > 0 {
+            var original: u8[>..] = [];
+            path::join(status_job.cwd, change.from, original);
+            format(label, path::relative(original, buffer.cwd), " -> ");
+        }
+        label.append(path::relative(name, buffer.cwd));
+        add_row([staged, unstaged, label[..]], Item {}, name);
         true
     };
     if !ok { status("Unable to read Git status"); }
-    else if menu.items.len == 0 { status("No changed files"); }
+    else if menu.items.len == 0 { result.empty_menu = true; result.preview = true; }
 }
 
 fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {

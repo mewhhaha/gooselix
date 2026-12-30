@@ -17,6 +17,9 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "find": "a72aab14434776fc3ac850c78a5bcde412eadde445504ec84a22d9fcc99b2d5a",
+    "viewport": "abe245151b6c9ba4617aa309270a732a87852ddff6c41f1e68d602d8d517da3e",
+    "wrapped_search": "297ffe6f2ca4e3f4de0da5daf8016da81e55eb1eb4ae9faf4073d4f50384136a",
     "search": "a1357c672fb2ddef11d5323cb07ad62395f547dea70eb1cb2282e66ab341b922",
     "history": "a60d246f0f10ea86524f987fca39e5a5b49b5058aee912537cc3fa040db10161",
     "editing": "b0afc3641fb31cbc724b270eee9d47e8e8fb06a155915355710f981306f886fe",
@@ -59,32 +62,148 @@ REPEAT = [
 # fmt: on
 
 
+def selection(rng, text, i):
+    points = positions(text)
+    if len(points) == 1:
+        pairs = [[0, 0]]
+    elif i % 11 == 0:
+        pairs = [[points[-1], points[-1]]]
+    elif i % 7 == 0:
+        pairs = [[0, points[-1]]]
+    elif i % 5 == 0:
+        targets = sorted(rng.sample(range(len(points) - 1), min(4, len(points) - 1)))
+        pairs = [[points[j], points[j + 1]] for j in targets]
+        for pair in pairs:
+            if rng.choice([True, False]):
+                pair.reverse()
+    elif i % 4 == 0:
+        pairs = [rng.sample(points, 2)]
+    else:
+        at = rng.randrange(0, len(points) - 1)
+        pairs = [[points[at], points[at + 1]]]
+        if i % 2:
+            pairs[0].reverse()
+    return pairs
+
+
+def find():
+    rng = random.Random(12647)
+    sources = DOCUMENTS + [
+        "A\n\n\n\nβ\n\nC\n",
+        "q\r\n\r\n\r\n\r\nZ",
+        "πa\t👩‍👩‍👦q\nα\t👩‍👩‍👦β\n",
+        "áábáác\nÁ áé\n",
+        "🇦🇺🇨🇦🇨🇫🇩🇪🇨🇦",
+        "αa\u200da\tz\n",
+        "\t\t\t\n\n\n\t\t\t\n",
+        "a\r\nb\nc\r\nd\ne,\n",
+        "a\ra\ra\r",
+        "a\u2003x\u2003Ω α",
+    ]
+    targets = [
+        "<ret>",
+        "<ret>",
+        "<ret>",
+        "<tab>",
+        "<space>",
+        "a",
+        "x",
+        "A",
+        "\u0301",
+        "👩",
+        "\u200d",
+        "🇨",
+        "α",
+        "\u2003",
+    ]
+    for i in range(5600):
+        text = rng.choice(sources)
+        pairs = selection(rng, text, i)
+        ch = rng.choice(targets + [keyseq(c) for c in text if c not in "\r\n\t"])
+        keys = (
+            rng.choice(["", "v"])
+            + rng.choice(["", "", "", "2", "3"])
+            + rng.choice(["f", "t", "F", "T"])
+            + ch
+            + rng.choice(["", "", "", "", "", "<A-.>", "<A-.><A-.>", "<A-.>v<A-.>"])
+        )
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
+def view_moves(text, pattern, prefixes):
+    # The final command exposes the viewport reached before a redraw.
+    # This distinguishes centering an offscreen match from merely moving
+    # the cursor within the scrolloff margin.
+    for prefix in prefixes:
+        for search in [
+            "/{}<ret>",
+            "?{}<ret>",
+            "/{}<ret>n",
+            "/{}<ret>2n",
+            "/{}<ret>3n",
+            "?{}<ret>N",
+            "/{}<esc>",
+            "/{}[<esc>",
+            "/{}q<ret>",
+        ]:
+            for cmd in ["gt", "gc", "gb", "<C-f>", "<C-b>"]:
+                yield {
+                    "input": text,
+                    "ranges": [[0, len(text[0].encode())]],
+                    "primary": 0,
+                    "keys": prefix + search.format(pattern) + cmd,
+                }
+
+
+def viewport():
+    for pattern, locations in [
+        ("quick", [3, 274, 421]),
+        ("lazy", [177, 205, 252, 304]),
+        ("x", [4, 147, 148, 149, 150, 151, 226, 395]),
+    ]:
+        text = "".join((pattern if n in locations else "α") + "\n" for n in range(500))
+        yield from view_moves(text, pattern, ["", "ge", "220gg", "220ggzz"])
+
+
+def wrapped_search():
+    for text in [
+        "".join(
+            ("find" if n in [2, 80, 89] else "x") + "y" * 119 + "\n" for n in range(220)
+        ),
+        "a" * 115
+        + "find"
+        + "b" * 257
+        + "\n"
+        + "c" * 125
+        + "\n"
+        + "b" * 20000
+        + "find"
+        + "q" * 2500
+        + "\n",
+        "".join(
+            ("find" if n in [11, 74, 108, 151, 226] else "x") + "y" * 222 + "\n"
+            for n in range(230)
+        ),
+        "".join(
+            ("find" if n in [2, 80, 89] else "x") + "z " * (n % 95) + "\n"
+            for n in range(240)
+        ),
+    ]:
+        yield from view_moves(
+            text, "find", ["", ":set<space>soft-wrap.enable<space>true<ret>"]
+        )
+
+
 def search():
     rng = random.Random(13714)
     for i in range(5200):
         text = rng.choice(DOCUMENTS)
-        points = positions(text)
-        if len(points) == 1:
-            pairs = [[0, 0]]
-        elif i % 11 == 0:
-            pairs = [[points[-1], points[-1]]]
-        elif i % 7 == 0:
-            pairs = [[0, points[-1]]]
-        elif i % 5 == 0:
-            targets = sorted(
-                rng.sample(range(len(points) - 1), min(4, len(points) - 1))
-            )
-            pairs = [[points[j], points[j + 1]] for j in targets]
-            for pair in pairs:
-                if rng.choice([True, False]):
-                    pair.reverse()
-        elif i % 4 == 0:
-            pairs = [rng.sample(points, 2)]
-        else:
-            at = rng.randrange(0, len(points) - 1)
-            pairs = [[points[at], points[at + 1]]]
-            if i % 2:
-                pairs[0].reverse()
+        pairs = selection(rng, text, i)
         keys = (
             rng.choice(OPERATIONS)
             + keyseq(rng.choice(PATTERNS))
@@ -279,12 +398,31 @@ def main():
             oracle = options.oracle.resolve()
         elif options.reference:
             oracle = differential.build(options.reference.resolve(), work)
-        for group in (search, history, editing, registers, special, empty_history):
+        for group in (
+            search,
+            find,
+            viewport,
+            wrapped_search,
+            history,
+            editing,
+            registers,
+            special,
+            empty_history,
+        ):
             name = group.__name__
             check(name, list(group()), differential, oracle, work, EXPECTED[name])
         # Prevent provider discovery from accessing the host clipboard.
-        with patch.dict(os.environ, PATH=str(work), DISPLAY="", WAYLAND_DISPLAY="", TMUX=""):
-            check("clipboard", list(clipboard()), differential, oracle, work, EXPECTED["clipboard"])
+        with patch.dict(
+            os.environ, PATH=str(work), DISPLAY="", WAYLAND_DISPLAY="", TMUX=""
+        ):
+            check(
+                "clipboard",
+                list(clipboard()),
+                differential,
+                oracle,
+                work,
+                EXPECTED["clipboard"],
+            )
 
 
 if __name__ == "__main__":

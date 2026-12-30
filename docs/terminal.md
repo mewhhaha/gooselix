@@ -30,6 +30,14 @@ long wrapped lines, it retains up to 4,096 complete-row checkpoints across
 Resizing a split reflows each pane and keeps its cursor visible, including
 panes that do not have keyboard focus.
 
+The renderer can replay up to eight unchanged pane bodies using an 8 MiB
+budget for cells, glyphs and annotations. It checks the document revision,
+viewport, selections, focus, display settings and annotation contents.
+It always redraws status lines and skips pane caching when breakpoints
+are present. Cursor positions and mouse coordinates travel with the cells.
+The terminal diff skips identical rows when both glyph arenas match.
+Otherwise it compares the actual UTF-8 bytes behind each changed glyph.
+
 The `gt`, `gc`, and `gb` commands locate the top, center, and bottom of the
 current view. They use the same wrap points, inlay widths, tab stops, and
 horizontal scroll offset as the renderer. The `zt`, `zc`, and `zb` commands
@@ -78,6 +86,11 @@ action, Enter to confirm, or Escape to dismiss the prompt.
 action selected. `Ctrl-n` and `Ctrl-p` move between actions, and
 `Ctrl-d` and `Ctrl-u` move by half a menu.
 
+With a paused debug session, `Space G v` displays variables grouped by
+scope. Debugger values appear literally, including Markdown punctuation.
+Use `Space G s t` for threads or `Space G s f` for stack frames. These
+pickers fill the terminal and can preview the selected source location.
+
 The command prompt shows matching names in columns above the input row.
 Type `:w` to see the write command's description, aliases and available
 flags. The completion grid pages when the selection crosses a screenful.
@@ -124,6 +137,10 @@ While new rows arrive, `(running)` appears next to the match count.
 
 Symbol and diagnostic pickers use the same column syntax. The table keeps
 the widest cells seen so far, so filtering preserves header positions.
+A 2 MiB cache stores up to 512 cells of measured text and matching
+grapheme offsets. Scrolling reuses these positions. A query change
+refreshes matches, and the renderer checks the actual label each time
+because background searches can reorder the results.
 
 | Open | Default search | Additional filters |
 | --- | --- | --- |
@@ -131,6 +148,7 @@ the widest cells seen so far, so filtering preserves header positions.
 | `Space S` | Workspace symbol name | `%kind`, `%container`, `%path` |
 | `Space d` | Diagnostic message | `%severity`, `%source`, `%code` |
 | `Space D` | Workspace diagnostic message | `%severity`, `%source`, `%code`, `%path` |
+| `Space G s t` | Thread name | `%state` |
 
 For example, `unused %sev warn %p src` narrows workspace warnings to
 matching messages in paths containing `src`. Workspace symbol names go
@@ -320,6 +338,10 @@ continue to work. Run `-g build` to enable the additional metadata.
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
+  An optional second argument such as `src/term/ui/document.goose`
+  supplies a real source file for the split tests. The paired timings
+  compare full redraws with cached redraws, then cold and warm picker
+  rows. Each pair checks the total number of terminal bytes emitted.
   Timings depend on the machine and the selected runtime.
 
 The lexical fallback recognizes literal query tokens and common language

@@ -298,6 +298,19 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot(r"<space>/abc\n?<ret>")["selections"], [[0, 8]])
         self.assertEqual(self.snapshot("<space>/abc<end><ret>")["selections"], [[9, 12]])
 
+    def test_command_palette(self):
+        text = b"hello world\nfoo bar\n"
+
+        def run(query, count=""):
+            return self.snapshot(count + "<space>?" + query + "<ret>", data=text)
+
+        self.assertEqual(run("move_char_right", "3")["selections"], [[3, 4]])
+        self.assertEqual(run("%doc Delete selection")["text"], "ello world\nfoo bar\n")
+        self.assertEqual(run("%name ^:encoding$")["status"], "UTF-8")
+        self.assertEqual(run("move_char_right %bindings ^l")["selections"], [[1, 2]])
+        self.file("config/helix/config.toml", b'[keys.normal]\nF6 = "goto_last_line"\n')
+        self.assertEqual(run("%bindings F6 %name ^goto_last_line$")["selections"], [[12, 13]])
+
     def test_buffer_picker(self):
         p = self.file("first.txt", b"one\n")
         q = self.file("second.txt", b"two\n")

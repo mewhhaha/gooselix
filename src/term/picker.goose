@@ -97,7 +97,7 @@ fn publish_rows(e: Editor&, reset: bool) {
     } else {
         if e.picker == "file_picker" || e.picker == "global_search" {
             pick::filter_changes(e.choices,query,e.candidates,e.filtered,reset || from == 0);
-        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
+        } else if e.picker == "command_palette" || e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
                   (e.picker == "service" && pick::service_columns(e.title)) {
             pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
         } else { pick::filter(e.choices,query,e.candidates,e.filtered,true,e.picker == "file_explorer"); }
@@ -183,28 +183,8 @@ fn picker_preview(e: Editor&) {
     e.preview_line = -1;
     e.preview_last_line = -1;
     e.preview_index = -1;
-    if index < 0 || !e.picker_preview { return; }
+    if index < 0 || e.picker == "command_palette" || !e.picker_preview { return; }
     e.preview_index = index;
-    if e.picker == "command_palette" {
-        if index < keys::COMMANDS.len {
-            let item = keys::COMMANDS[index];
-            e.preview_name.append(item.name);
-            e.preview.append(item.doc);
-            e.preview.append("\n\nKey bindings");
-            for binding in keys::BINDINGS {
-                if binding.command != item.name { continue; }
-                format(e.preview,"\n",binding.mode,"  ");
-                if binding.prefix.len > 0 { format(e.preview,binding.prefix," "); }
-                e.preview.append(binding.key);
-            }
-        } else {
-            let item = keys::TYPABLE[index-keys::COMMANDS.len];
-            format(e.preview_name,":",item.name);
-            e.preview.append(item.doc);
-            if item.aliases.len > 0 { format(e.preview,"\n\nAliases\n",item.aliases); }
-        }
-        return;
-    }
     var file: u8[>..] = [];
     picker_file(e,index,file);
     var id = -1;
@@ -342,8 +322,7 @@ fn picker_jumps(e: Editor&) {
 fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "command_palette" {
         picker_begin(e,cmd,"Commands");
-        for item in keys::COMMANDS { line::add(e.choices,item.name); }
-        for item in keys::TYPABLE { format(e.choices,"\n:",item.name); }
+        pick::command_rows(mode_name(e.mode),e.config,e.choices);
         refilter(e);
     } else if starts_with(cmd,"file_picker") || starts_with(cmd,"file_explorer") {
         var root: u8[>..] = [];
@@ -414,7 +393,8 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     if e.picker == "command_palette" {
         e.count = e.picker_count;
         e.register = e.picker_reg;
-        action.append(line::nth(e.choices,index));
+        if index < keys::COMMANDS.len { action.append(keys::COMMANDS[index].name); }
+        else { format(action,":",keys::TYPABLE[index-keys::COMMANDS.len].name); }
     } else if e.picker == "service" {
         var value: u8[>..] = [];
         format(value,index);
@@ -520,9 +500,5 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
     } else if key == "pagedown" || key == "C-d" {
         if count > 0 { e.choice = (e.choice+e.picker_page)%count; }
     }
-    else if key == "backspace" && e.picker == "file_explorer" && e.query.len == 0 {
-        var parent: u8[>..] = [];
-        parent.append(path::parent(e.picker_root));
-        file_picker(e,parent,true);
-    } else if line::edit(e.query,e.picker_pos,key) { refilter(e); }
+    else if line::edit(e.query,e.picker_pos,key) { refilter(e); }
 }

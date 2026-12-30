@@ -10,6 +10,7 @@ import term.ui.overlay;
 import term.ui.prompt;
 import term.ui.preview;
 import term.ui.picker_query;
+import term.ui.picker.row_cache;
 import term.ui.document;
 import term.ui.syntax;
 import core.syntax;
@@ -70,11 +71,16 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
         rows.push(TextLine { start: p, end: end, .. });
         p = hx::next_grapheme(items,end);
     }
+    f.picker_visible = true;
     if tabular {
+        prepare_rows(f.picker_rows,title,query,pick::column_paths(title),rows.len,pick::columns(title).len);
         column_page(f,body,title,items,rows,selected,query,cursor);
     } else {
+        f.picker_columns.clear();
+        f.picker_table.clear();
         let needle = if global_search { path_query } else { query };
-        table_page(f,body,items,rows,selected,needle,true,paths,global_search);
+        prepare_rows(f.picker_rows,title,needle,paths,rows.len);
+        table_page(f,body,items,rows,selected,needle,true,paths,global_search,true);
     }
 }
 
@@ -180,12 +186,22 @@ fn picker(f: Frame&, title: const u8[:], query: const u8[:], items: const u8[:],
           preview_path: const u8[:] = "", preview_line: i64 = -1, options: Options = Options {},
           matched: i64 = -1, global_search: bool = false, running: bool = false,
           path_query: const u8[:] = "", preview_last_line: i64 = -1, preview_enabled: bool = false) {
-    let a = overlaid(f.bounds);
+    // DAP switch pickers are direct compositor children in commands/dap.rs.
+    // They alone extend through the editor status and message rows.
+    let a = if title == "Threads" || title == "Stack frames" { f.bounds } else { overlaid(f.bounds) };
     if a.width > 72 && (preview_enabled || preview.len > 0 || preview_path.len > 0) {
         let left = rect(a.x,a.y,a.width/2,a.height);
         render_picker(f,left,title,query,items,selected,total,cursor,matched,global_search,running,path_query);
         render_preview(f,clip_left(a,left.width),preview_path,preview,preview_line,options,preview_last_line);
     } else { render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query); }
+}
+
+fn change_column_style(f: const Frame&, value: const u8[:]) -> Style {
+    if value == "added" || value == "untracked" { return themed(f,"diff.plus"); }
+    if value == "conflict" { return themed(f,"diff.delta.conflict"); }
+    if value == "deleted" { return themed(f,"diff.minus"); }
+    if value == "renamed" { return themed(f,"diff.delta.moved"); }
+    themed(f,"diff.delta")
 }
 
 fn diagnostic_column_style(f: const Frame&, value: const u8[:]) -> Style {
@@ -211,6 +227,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
     let service = pick::service_columns(title);
     var widths: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
     var offsets: i64[>..] = [];
+    var slots: i64[>..] = [];
     // Rust keeps its measured widths across query edits and pages. This
     // also keeps the headers aligned when a filter has no remaining hits.
     if f.picker_table != title {
@@ -219,7 +236,6 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         f.picker_columns.clear();
         for field in fields { f.picker_columns.push(pick::COLUMN_NAMES[field].len); }
     }
-    f.picker_visible = true;
     for row,i in rows {
         let active = f.list_offset+i == selected;
         let line = rect(body.x,body.y+i,body.width,1);
@@ -229,7 +245,9 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         offsets.push(p);
         for _,j in fields {
             let end = pick::column_end(items[..row.end],p,j == fields.len-1);
-            f.picker_columns[j] = max(f.picker_columns[j],text_width(items[p..end]));
+            let slot,measured = measure_item(f.picker_rows,f.list_offset+i,j,items[p..end]);
+            slots.push(slot);
+            f.picker_columns[j] = max(f.picker_columns[j],measured);
             p = min(row.end,end+1);
         }
     }
@@ -265,13 +283,17 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
             offsets[i] = min(row.end,end+1);
             let value = items[start..end];
             let active = f.list_offset+i == selected;
-            positions.clear();
-            if matcher.atoms.len > 0 { let _ = fuzzy::indices(matcher,value,positions); }
+            let slot = slots[i*fields.len+j];
+            row_matches(f.picker_rows,slot,matcher,value,positions);
+            let measured = if slot < 0 { -1 } else { f.picker_rows.entries[slot].width };
             let cell = rect(x,body.y+i,width,1);
             let style = if field == pick::SEVERITY { diagnostic_column_style(f,value) }
+                        else if field == pick::STAGED || field == pick::UNSTAGED { change_column_style(f,value) }
                         else if active { focus } else { f.base };
-            table_row(f,cell,value,widths[j..j+1],style,positions,!service,
-                      !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} });
+            let newline = if field == pick::DOC { find(value,"\r") } else { -1 };
+            let display = value[..if newline < 0 { value.len } else { newline }];
+            table_row(f,cell,display,widths[j..j+1],style,positions,!service,
+                      !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} },measured);
         }
         x += width+1;
     }

@@ -154,7 +154,7 @@ exec "$ORIGINAL_GIT" "$@"
         self.file(".git/proceed")
         self.expect("▍".encode())
         self.send(b" g")
-        self.expect(b"Changed files")
+        self.expect(b"unstaged")
         self.send(b"more\r")
         self.expect(b"more text.rs")
         self.send(b":qa!\r")

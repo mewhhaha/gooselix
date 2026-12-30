@@ -49,21 +49,29 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
     var next_x = -1;
     var next_y = -1;
     var last = Style {};
-    for index in f.cells.len {
-        let cell = f.cells[index];
-        if cell.width == 0 || (!full && same_cell(f, index)) { continue; }
-        if !started {
-            start_update(out);
-            if full { out.append("\x1b[0m\x1b[2J"); }
-            started = true;
+    // Equal packed row cells imply equal text only when the glyph arenas
+    // match too. Fall back to the glyph-aware diff for all other rows.
+    let same_glyphs = !full && f.glyphs == f.prev_glyphs;
+    for row in f.bounds.height {
+        let begin = row*f.bounds.width;
+        let past = begin+f.bounds.width;
+        if same_glyphs && bytes_of(f.cells[begin..past]) == bytes_of(f.previous[begin..past]) { continue; }
+        for index in begin..past {
+            let cell .= f.cells[index];
+            if cell.width == 0 || (!full && same_cell(f, index)) { continue; }
+            if !started {
+                start_update(out);
+                if full { out.append("\x1b[0m\x1b[2J"); }
+                started = true;
+            }
+            let x = index % f.bounds.width;
+            let y = index / f.bounds.width;
+            if x != next_x || y != next_y { ansi_position(out, x, y); }
+            if next_x == -1 || cell.style != last { ansi_style(out, cell.style); last = cell.style; }
+            append_glyph(out, cell, f.glyphs);
+            next_x = x + cell.width;
+            next_y = y;
         }
-        let x = index % f.bounds.width;
-        let y = index / f.bounds.width;
-        if x != next_x || y != next_y { ansi_position(out, x, y); }
-        if next_x == -1 || cell.style != last { ansi_style(out, cell.style); last = cell.style; }
-        append_glyph(out, cell, f.glyphs);
-        next_x = x + cell.width;
-        next_y = y;
     }
     if !started && !full && !refresh && f.cursor == f.presented { return; }
     if !started { start_update(out); }
