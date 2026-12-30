@@ -71,6 +71,7 @@ fn main() {
     object_batch_tests();
     pattern_tests();
     literal_tests();
+    branched_search_tests();
     literal_capture_tests();
     repeated_capture_tests();
     character_class_tests();
@@ -540,6 +541,25 @@ fn check_match(input: const u8[:], pat: const u8[:], expected: const u8[:]) {
         if hit.start >= 0 { print("got: ", input[hit.start..hit.end]); }
         assert(false);
     }
+}
+
+fn branched_search_tests() {
+    var p = hxre::Program {};
+    var err: u8[>..] = [];
+    assert(hxre::compile(p,"(?:ab)?foo|[1-3]+",false,true,err));
+    assert(p.filter_start && p.leading['a'] && p.leading['f'] && p.leading['2'] && !p.leading['b']);
+    assert(hxre::compile(p,"(?i)(?:k|s|Σ)+",false,true,err));
+    assert(p.filter_start && p.leading['k'] && p.leading['S'] && p.leading[0xe2] && p.leading[0xc5]);
+    for pattern in ["(?:a|)*","(?:a?)?","abc|$","^|.", "[a-z]|."] {
+        assert(hxre::compile(p,pattern,false,true,err));
+        assert(!p.filter_start);
+    }
+    // A longer, higher priority path may fail after the short one has
+    // succeeded. Do not lose that match while testing a later position.
+    check_match("a私私私a","(?s)(?:a.{0,2})*([ab]+)","a");
+    check_match("abA\na","((?:ab|ac)(A?))*a","a");
+    check_match("x🦆xyz","(?:abc|🦆)+","🦆");
+    check_match("xy\nk","(?:a?|b?)*k","k");
 }
 
 fn literal_tests() {
@@ -1138,7 +1158,8 @@ fn resume_search_tests() {
     for _ in 3000 { text.append("猫λ"); }
     text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
     for pattern in ["kstar","star","kstar|k|ks","\\bfirst\\b|123|789","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
-                    "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}"] {
+                    "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}",
+                    "http|https?://","(?:a?|b?)*k","(ab)?foo|[1-3]+","(?:cat|猫)+\\d"] {
         assert(hxre::compile(p,pattern,true,true,err));
         var iter = hxre::Iter {};
         var reference = hxre::Iter {};

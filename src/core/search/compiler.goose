@@ -359,25 +359,12 @@ fn minimum_bytes(p: const Program&) -> i64 {
     return widths[p.entry];
 }
 
-// Before the first branch, every matching path must pass the same
-// assertions and consume the same literal or character class. Reject
-// impossible starting bytes without entering the NFA at each scalar.
-fn start_plan(p: Program&) {
-    var op = p.ops[p.entry];
-    while op.kind == Kind.Save || op.kind == Kind.Look {
-        if op.kind == Kind.Look && (op.value == BEGIN_LINE || op.value == BEGIN_TEXT) {
-            p.anchored = true;
-            p.multiline = op.value == BEGIN_LINE && (op.flags & MULTILINE) != 0;
-            p.crlf = (op.flags & CRLF) != 0;
-        }
-        op = p.ops[op.next];
-    }
+// An empty path or a dot can start at any position. A literal and a
+// bracketed class each contribute a finite set of possible initial bytes.
+fn initial_bytes(p: Program&, op: Op) -> bool {
     if op.kind == Kind.Literal {
-        p.leading = [false;256];
         add_leading(p,op);
-        p.filter_start = true;
     } else if op.kind == Kind.Class {
-        p.leading = [false;256];
         let set = p.sets[op.value];
         let byte = (op.flags & BYTE_MATCH) != 0;
         for span in p.ranges[set.first..set.past] {
@@ -385,8 +372,48 @@ fn start_plan(p: Program&) {
             let last = if byte { span.high-1 } else { leading_byte(span.high-1) };
             for i in first..last+1 { p.leading[i] = true; }
         }
-        p.filter_start = true;
+    } else { return false; }
+    true
+}
+
+// Walk only transitions that do not consume input. Visiting a state at
+// most once handles cycles through nullable repeats. Every branch must
+// have a known first byte before the matcher can skip over any input.
+fn branched_start(p: Program&, entry: i64) -> bool {
+    var seen: bool[>..] = [];
+    var pending: i32[>..] = [];
+    seen.resize(p.ops.len,false);
+    var pc = entry;
+    loop {
+        if !seen[pc] {
+            seen[pc] = true;
+            let op = p.ops[pc];
+            if op.kind == Kind.Split { pending.push(op.value as i32); }
+            if op.kind == Kind.Split || op.kind == Kind.Look || op.kind == Kind.Save {
+                pc = op.next;
+                continue;
+            }
+            if !initial_bytes(p,op) { return false; }
+        }
+        if pending.len == 0 { return true; }
+        pc = pending.pop() as i64;
     }
+}
+
+fn start_plan(p: Program&) {
+    var pc = p.entry;
+    var op = p.ops[pc];
+    while op.kind == Kind.Save || op.kind == Kind.Look {
+        if op.kind == Kind.Look && (op.value == BEGIN_LINE || op.value == BEGIN_TEXT) {
+            p.anchored = true;
+            p.multiline = op.value == BEGIN_LINE && (op.flags & MULTILINE) != 0;
+            p.crlf = (op.flags & CRLF) != 0;
+        }
+        pc = op.next;
+        op = p.ops[pc];
+    }
+    p.leading = [false;256];
+    p.filter_start = if op.kind == Kind.Split { branched_start(p,pc) } else { initial_bytes(p,op) };
 }
 
 // Build Aho-Corasick failure links in breadth-first order. A state can

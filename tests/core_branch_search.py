@@ -1,0 +1,160 @@
+"""Replay branch, repeat and line-boundary searches against Helix's rope matcher."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+
+from core_reference import compile_adapter
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE = r"""
+use helix_core::{Rope, RopeSlice};
+use helix_stdx::rope::{Config, RegexBuilder, RopeSliceExt};
+use std::io::{self, Read, Write};
+
+fn main() -> io::Result<()> {
+    let contiguous = std::env::args().nth(1).as_deref() == Some("contiguous");
+    let mut cases = String::new();
+    io::stdin().read_to_string(&mut cases)?;
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    for line in cases.split_terminator('\0') {
+        let mut fields = line.splitn(4, '\t');
+        assert_eq!(fields.next(), Some("R"));
+        let crlf = fields.next() == Some("1");
+        let pattern = fields.next().unwrap();
+        let text = fields.next().unwrap();
+        let doc = Rope::from_str(text);
+        let slice = if contiguous { RopeSlice::from(text) } else { doc.slice(..) };
+        let config = Config::new().multi_line(true).crlf(crlf);
+        if let Ok(re) = RegexBuilder::new().syntax(config).build(pattern) {
+            for hit in re.captures_iter(slice.regex_input()) {
+                for i in 0..hit.group_len() {
+                    if i != 0 { write!(out, ":")?; }
+                    if let Some(span) = hit.get_group(i) {
+                        write!(out, "{},{}", span.start, span.end)?;
+                    } else {
+                        write!(out, "-1,-1")?;
+                    }
+                }
+                write!(out, ";")?;
+            }
+        } else {
+            write!(out, "!")?;
+        }
+        write!(out, "\0")?;
+    }
+    out.flush()
+}
+"""
+
+
+def branches():
+    rng = random.Random(380163)
+    atoms = [
+        "", "a", "b", "abc", "A", "B", ".", "ß", "ſ", "Σ", "私", "👋", "[abc]", "[^ab]", "[[:lower:]]",
+        "[a-a]", "[a&&b]", r"\b", r"\b{start-half}", r"\b{end}", r"\B", r"\d", "^", "$", "(a?)", "()",
+        "(a|b)", "([Aa])", "(a)+", "K", "(a*?)", "[a-z]", "(?:|a)", r"\w", "(a*)?", "(a)?", "(a|ab|bb)",
+        "(b+)", "([ab]+?)", r"\A", r"\z", "[0-9]", r"\s", "[A-Fa-f0-9]", "[q@]", "([\\n\\r])",
+    ]
+    repeats = [
+        "", "", "?", "+", "*", "??", "*?", "+?", "{0}", "{0,}", "{0,2}", "{3,5}", "{1,}",
+        "{1,3}?", "{0,3}?", "{2,}", "{2,4}?", "{2}",
+    ]
+    groups = ["", "", "?:", "?i:", "?m:", "?R:", "?U:", "?-m:", "?s:", "?i-u:"]
+
+    def part(depth):
+        if depth and rng.random() < 0.58:
+            body = "".join(part(depth - 1) for _ in range(rng.choice([1, 1, 1, 2, 2, 3])))
+            if rng.random() < 0.3:
+                body += "|" + part(depth - 1)
+            atom = "(" + rng.choice(groups) + body + ")"
+        else:
+            atom = rng.choice(atoms)
+        return atom + rng.choice(repeats)
+
+    samples = [
+        "", "a", "bbbabaa", "AAbbaabAa\r\nbaa", "ababbbaaa", "aabaa", "ABaBaAbbaBB", "aabab aaaaaaaa 11\nαKſ",
+        "aaabaaa\naba", "ABA\r\nΣσ", "aaaabbbb", "bbaabbaabbaa", "ba" * 16, "a" * 17, "私👋私Aba 99 q@",
+    ]
+    for i in range(12000):
+        flags = rng.choice(["", "(?U)", "(?i)", "(?-m)", "(?mR)", "(?s)", ""])
+        pattern = part(3)
+        if i % 3 == 0:
+            pattern += "|" + part(1)
+        yield i % 2, flags + pattern, rng.choice(samples)
+
+
+def long_lines():
+    for pattern in [
+        r"HTTP|https?://", r"(?:\$|@|Q)\w+", r"\d+", r"[A-Z]{2,6}", "^Goose", r"\bΣ+", r"\b(?i)Σα",
+        "(a)?[A-C]+", "Goose|HTTP", r"(test|toast|tester)\w+", r"(?:ab)?foo|1234", r"\b(let|var|fn)\b",
+        r"(?i)\b(kill|stop)\b", r"^(?:let|var|fn)\s+", r"\b[0-9A-Fa-f]{3}\b", r"\bſ+|\bK+", r"(?i)(Σα|🦆)",
+        "(?:ab|ac|🤦)+", "(?:α?)*x", r"^[^ \t]+$", r"^(?:\r?\n|$)", "(*", "(?:(?:)|)*z", r"[[:upper:]]+$",
+    ]:
+        for i in range(48):
+            filler = ["_", "τ", "♣", "🙌"][i % 4]
+            n = (961 + i) // len(filler.encode())
+            text = filler * n + "abc HTTP https://a\nΣα σΑ @id Kſ\nvar fn kill ααx 🦆🤦\r\n"
+            text += filler * n + "1234 test3 testerX ac 10A\rGoose\nfn say() { Q9 } ABC"
+            yield i // 4 % 2, pattern, text
+
+
+SUITES = {
+    "branches": (branches, "5930dc667da72a68caa2ae53bf880055f54a8e1bba239b055863dd9f6bda21b7"),
+    "long lines": (long_lines, "f0a9ee243a4f67d9cfa6d240e6194d1f18fcfb3793fe15707f5817abca381f0d"),
+}
+
+
+def encode(cases):
+    return "".join(f"R\t{crlf}\t{pat}\t{text}\0" for crlf, pat, text in cases).encode()
+
+
+def check(name, cases, digest, command, reference):
+    data = encode(cases)
+    actual = subprocess.check_output(command, input=data, timeout=120)
+    assert actual.count(b"\0") == len(cases)
+    if reference:
+        expected = subprocess.check_output([reference], input=data, timeout=240)
+        records = actual.split(b"\0")
+        mismatches = [
+            (i, a[:80], b[:80]) for i, (a, b) in enumerate(zip(expected.split(b"\0"), records, strict=True))
+            if a != b
+        ]
+        if mismatches:
+            # Ropey can split an HTTP prefix across chunks. Accept the
+            # contiguous result only after comparing every span and group
+            # against the same engine on a single RopeSlice.
+            print(f"{len(mismatches)} chunk-sensitive {name} cases, retrying on a single slice")
+            samples = [cases[i] for i, _, _ in mismatches]
+            want = subprocess.check_output([reference, "contiguous"], input=encode(samples), timeout=30)
+            got = b"".join(records[i] + b"\0" for i, _, _ in mismatches)
+            if got != want:
+                for i, a, b in mismatches[:6]:
+                    print(i, repr(cases[i])[:100], "Helix", a, "Gooselix", b)
+                raise AssertionError(f"Different {name} matches on contiguous text")
+    result = hashlib.sha256(data + actual).hexdigest()
+    assert result == digest, f"{name} digest {result}. Check with --reference-dir."
+    print(f"{len(cases)} rope regex comparisons passed for {name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/test_core_parity")
+    parser.add_argument("--reference-dir", type=Path, help="Cargo deps for helix_core and helix_stdx")
+    args = parser.parse_args()
+    command = [args.binary, "--allow-files", "/", "--allow-env", "*", "--"]
+    with tempfile.TemporaryDirectory() as work:
+        ref = None
+        if args.reference_dir:
+            ref = compile_adapter(args.reference_dir.resolve(), Path(work), "rope_search",
+                                  REFERENCE, ["helix_core", "helix_stdx"])
+        for name, (generate, digest) in SUITES.items():
+            check(name, list(generate()), digest, command, ref)
+
+
+if __name__ == "__main__":
+    main()
