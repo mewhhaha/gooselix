@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare regex searches, selection filters, and prompt input with Helix.
+"""Compare multicursor editing, regex searches and prompt input with Helix.
 
 The default mode checks digests of the fork's results without Cargo or grammars.
 Use --reference for a Helix checkout or --oracle to reuse its compiled adapter.
@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_indent": "f798d04d0e15ffa2dfaac66d8259f7a5e3f03209e275273dce7fd64b48b6a9d0",
     "reverse_windows": "c989c59eb6abd158de93c1adf2ba59ec1c6c185628ba099d50265a50382642be",
     "multi_find": "275bc1a2ff8b1c89e616e2d1525bd41ac7a8d646c2df887f477c6f5402aea06d",
     "find": "a72aab14434776fc3ac850c78a5bcde412eadde445504ec84a22d9fcc99b2d5a",
@@ -134,6 +135,101 @@ def find():
             "ranges": pairs,
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
+        }
+
+
+def multi_indent():
+    rng = random.Random(49091)
+    atoms = [
+        "a",
+        "Z",
+        "漢",
+        "é",
+        "🙂",
+        "α",
+        " ",
+        "    ",
+        "\t",
+        "     ",
+        "  ",
+        "\u2003",
+        "\u00a0",
+        "\n",
+        "\r\n",
+        "[]",
+        "()",
+        "{}",
+        "\n  ",
+        "\u200b",
+        "\ufeff",
+        "\u0085",
+    ]
+    actions = [
+        "i<ret><esc>",
+        "a<ret><esc>",
+        "i<ret><ret><esc>",
+        "a<ret><ret><esc>",
+        "i<ret>",
+        "a<ret>X<esc>",
+        "a<tab><esc>",
+        "i<tab><esc>",
+        "i<backspace><esc>",
+        "a<backspace><esc>",
+        "i<ret>X<esc>",
+        "a<ret>",
+        "2oX<esc>",
+        "3OX<esc>",
+        "o<esc>",
+        "O<esc>",
+        "[<space>",
+        "]<space>",
+        "i<C-t><esc>",
+        "a<C-t><esc>",
+        "i<C-d><esc>",
+        "a<C-d><esc>",
+        "<gt>",
+        "<lt>",
+        "2<gt>",
+        "2<lt>",
+        "I<esc>",
+        "A<esc>",
+    ]
+    for i in range(4096):
+        text = "".join(rng.choices(atoms, k=18 if i % 4 == 0 else 47))
+        points = positions(text)
+        count = rng.choice([1, 2, 5, 15, 23])
+        if i % 5 == 0:
+            s = sorted(rng.sample(points, 2 * min(count, len(points) // 2)))
+            ranges = [rng.sample(s[j : j + 2], 2) for j in range(0, len(s), 2)]
+        else:
+            indices = sorted(
+                rng.sample(range(len(points) - 1), min(count, len(points) - 1))
+            )
+            ranges = [[points[j], points[j + 1]] for j in indices]
+            for pair in ranges:
+                if rng.randrange(2):
+                    pair.reverse()
+        if i % 3 == 0:
+            ranges.append([points[-1], points[-1]])
+        keys = rng.choice(actions)
+        # Leave space for temporary out-of-bounds cursor positions when
+        # several selections remove the same run of indentation. The
+        # reference editor's debug build asserts on those positions at EOF.
+        if "<backspace>" in keys or "<ret>" in keys:
+            text += "\nabcdefghijklmnop\n"
+        if i % 3 == 0:
+            keys = (
+                ":indent-style<space>"
+                + rng.choice(["2", "4", "6", "16", "tabs"])
+                + "<ret>"
+                + keys
+            )
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": "[keys.insert]\ntab='insert_tab'\n" if i % 2 else "",
         }
 
 
@@ -454,6 +550,7 @@ def main():
             reverse_windows,
             find,
             multi_find,
+            multi_indent,
             viewport,
             wrapped_search,
             history,

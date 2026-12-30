@@ -4,6 +4,7 @@ import core.line_index;
 import core.transaction;
 import core.graphemes;
 import core.position;
+import core.selection;
 
 fn naive_row(text: const u8[:], pos: i64) -> i64 {
     var row = 0;
@@ -55,15 +56,51 @@ fn verify(text: const u8[:], revision: i64, seed: rng&) {
         past = item.past;
     }
     assert(past == text.len);
+    var line = hx::LineCursor {};
     for _ in 12 {
         let p = rand_int(seed,text.len+1);
         verify_edges(text,p);
+        let changed = p < line.start || p > line.lf;
+        assert(hx::seek_line(text,line,p,revision) == changed);
+        assert(line.start == hx::line_start(text,p) && line.lf == hx::next_lf(text,p));
+        assert(line.end == hx::line_end(text,p));
+        assert(!hx::seek_line(text,line,line.end,revision));
         let row = naive_row(text,p);
         assert(hx::line_number(text,p,revision) == row);
         assert(hx::line_number(text,p) == row);
         assert(hx::line_pos(text,row,revision) == hx::line_start(text,p));
         assert(hx::line_pos(text,row) == hx::line_start(text,p));
     }
+}
+
+fn cursor_tests() {
+    var text: u8[>..] = [];
+    text.resize(9001,'x');
+    text.append("\r\n\r\n");
+    text.resize(15731,' ');
+    text.append("\n");
+    var line = hx::LineCursor {};
+    for trailing in 2 {
+        if trailing == 1 { text.pop_n(1); }
+        hx::index_lines(text,1+trailing);
+        for revision in [-1,1+trailing] {
+            line = hx::LineCursor {};
+            for gap in [0,127,128,129,4500,8872,8873,8874,9001,9002,9003,9004,9005,11601,
+                        text.len,text.len-1,9002,1] {
+                let changed = gap < line.start || gap > line.lf;
+                assert(hx::seek_line(text,line,gap,revision) == changed);
+                assert(line.start == hx::line_start(text,gap));
+                assert(line.lf == hx::next_lf(text,gap) && line.end == hx::line_end(text,gap));
+                for other in [0,gap,9001,9003,text.len] {
+                    let r = hx::range(gap,other);
+                    let a,b = hx::line_range(text,r);
+                    let x,y = hx::line_range(text,r,revision);
+                    assert(a == x && b == y);
+                }
+            }
+        }
+    }
+    hx::invalidate_lines();
 }
 
 fn walk(text: const u8[:], start: i64, pos: i64, visual: i64, tab: i64) -> hx::Column {
@@ -133,6 +170,7 @@ fn checkpoint_tests(seed: rng&) {
 fn main() {
     var seed = rng { s: 58954 };
     boundary_tests();
+    cursor_tests();
     checkpoint_tests(seed);
     var text: u8[>..] = [];
     var t = hx::Transaction {};

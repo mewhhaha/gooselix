@@ -56,10 +56,12 @@ fn merge(a: Range, b: Range) -> Range {
     with_direction(range(min(lo(a), lo(b)), max(hi(a), hi(b))), a.head >= a.anchor || b.head >= b.anchor)
 }
 
-fn line_range(text: const u8[:], r: Range) -> i64, i64 {
+fn line_range(text: const u8[:], r: Range, revision: i64 = -1) -> i64, i64 {
     let start = lo(r);
     let end = max(start, prev_grapheme(text, hi(r)));
-    let row = line_number(text, start);
+    let row = line_number(text,start,revision);
+    if end == start { return row,row; }
+    if lines_indexed(text.len,revision) { return row,line_number(text,end,revision); }
     return row, row + line_number(text[start..end], end - start);
 }
 

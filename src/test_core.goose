@@ -346,6 +346,63 @@ fn indent_tests() {
     hx::reset(t);
     hx::insert_tab(text, [hx::range(1,2)], 1, 4, t);
     assert(t.data == "   ");
+    hx::reset(t);
+    // At a split, the next cursor can replace the multibyte whitespace
+    // between this cursor and its anchor. Both ranges must stay aligned.
+    text.clear();
+    text.append("a   z");
+    hx::insert_newline(text,[hx::range(4,1),hx::range(7,6)],"\n",4,4,false,"",[],t);
+    assert(t.selection[0] == hx::range(3,2) && t.selection[1] == hx::range(4,3));
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text == "a\n\nz");
+    hx::reset(t);
+    // Every cursor on this blank line inserts at byte zero. The first
+    // anchor is now on the second LF rather than the old nonbreaking space.
+    text.clear();
+    text.append("  x");
+    hx::insert_newline(text,[hx::range(2,0),hx::range(3,2)],"\n",4,4,false,"",[],t);
+    assert(t.selection[0] == hx::range(2,1) && t.selection[1] == hx::range(5,4));
+    hx::reset(t);
+    // Appending LF near EOF can remove more trailing spaces than fit
+    // between an old anchor and the new EOF. Keep this explicit because
+    // the Rust debug build panics during the final grapheme alignment.
+    text.clear();
+    text.append("x          ");
+    var pending: hx::Range[>..] = [];
+    pending.append([hx::range(0,2),hx::range(9,11)]);
+    var primary = 1;
+    hx::insert_newline(text,pending,"\n",4,4,false,"",[],t);
+    hx::normalize(t.selection,primary);
+    assert(hx::prepare(t,text.len));
+    hx::apply_changes(text,pending,primary,t);
+    assert(text == "x\n\n " && pending.len == 2 && primary == 1);
+    assert(pending[0] == hx::range(0,3) && pending[1] == hx::point(4));
+    hx::reset(t);
+    text.clear();
+    text.append("     \t   \n\t  x    \r\n αé🎁zz");
+    var state = hx::DedentCursor {};
+    var points: hx::Range[>..] = [];
+    var at = 0;
+    while at <= text.len {
+        assert(hx::dedent_at(text,at,4,4,state) == hx::dedent(text,at,4,4));
+        points.push(hx::point(at));
+        if at == text.len { break; }
+        at = hx::next_grapheme(text,at);
+    }
+    for style in [0,2,4,16] {
+        hx::reset(t);
+        hx::insert_tab(text,points,2,style,t);
+        assert(t.edits.len == points.len);
+        for op,i in t.edits {
+            let p = points[i].head;
+            var n = hx::line_start(text,p);
+            var col = 0;
+            while n < p { n = hx::next_char(text,n); col += 1; }
+            let unit = max(1,style);
+            assert(op.start == p && op.end == p && op.b-op.a == 2*unit-col%unit);
+        }
+    }
 }
 
 fn check_match(input: const u8[:], pat: const u8[:], expected: const u8[:]) {

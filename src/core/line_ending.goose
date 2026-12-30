@@ -200,6 +200,36 @@ fn line_pos(text: const u8[:], row: i64, revision: i64 = -1) -> i64 {
     return b.past + nth_newline(text[b.past..line_boundaries[low].past],row - b.rows);
 }
 
+// Keep one of these per command over an immutable document. The interval
+// [start, lf] includes both bytes of CRLF, while end excludes the CR.
+// Several cursors on the same line can share indentation and tokens.
+struct LineCursor { start: i64 = 0, end: i64 = 0, lf: i64 = -1 }
+
+fn seek_line(text: const u8[:], line: LineCursor&, pos: i64, revision: i64 = -1) -> bool {
+    let p = clamp(pos,0,text.len);
+    if p >= line.start && p <= line.lf { return false; }
+    // A short scan is cheaper than an index lookup for ordinary lines.
+    // Use the active index when a long line exceeds the scan window.
+    let indexed = text.len > LINE_CHUNK && lines_indexed(text.len,revision);
+    let left = if indexed { max(0,p-128) } else { 0 };
+    let right = if indexed { min(text.len,p+128) } else { text.len };
+    line.start = left+line_start(text[left..],p-left);
+    line.lf = next_lf(text[..right],p);
+    var row = -1;
+    if line.start == left && left > 0 {
+        row = line_number(text,p,revision);
+        line.start = line_pos(text,row,revision);
+    }
+    if line.lf == right && right < text.len {
+        if row < 0 { row = line_number(text,p,revision); }
+        line.lf = if row+1 < line_count(text,revision) { line_pos(text,row+1,revision)-1 }
+                  else { text.len };
+    }
+    line.end = line.lf;
+    if line.lf > 0 && line.lf < text.len && text[line.lf-1] == '\r' { line.end -= 1; }
+    return true;
+}
+
 fn line_without_line_ending(text: const u8[:], row: i64) -> const u8[:] {
     let a = line_pos(text, row);
     return text[a..line_end(text, a)];

@@ -3,6 +3,7 @@
 namespace hx;
 
 import std;
+import binary;
 import core.chars;
 import core.line_ending;
 import core.selection;
@@ -23,7 +24,16 @@ fn trim_space_end(text: const u8[:], start: i64, end: i64) -> i64 {
 fn scalar_count(text: const u8[:]) -> i64 {
     var n = 0;
     var i = 0;
-    while i < text.len { n += 1; i = next_char(text, i); }
+    while i < text.len {
+        if i+8 <= text.len {
+            let ascii = ctz(binary::u64le(text,i) & 0x8080808080808080)/8;
+            n += ascii;
+            i += ascii;
+            if ascii == 8 { continue; }
+        }
+        n += 1;
+        i = next_char(text,i);
+    }
     return n;
 }
 

@@ -25,7 +25,7 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `textobject`, `object` | `textobject`, `object`, `structure`, `syntax/cursor`, `syntax/layer_range` | Word, paragraph and pair objects, syntax selections, query captures and object navigation |
 | `surround`, `match_brackets` | `surround`, `match_brackets`, `object` | Matching, enclosing pairs, quoted text and syntax-aware matching |
 | `auto_pairs`, `comment` | `auto_pairs`, `comment`, `comment/dispatch` | Pair insertion, skipping and deletion, line and block comments, joining lines and language resolution inside injections |
-| `indent` | `indent`, `indent/query` | Detection, indentation commands, opening lines, splitting pairs, comment continuation and syntax indentation |
+| `indent` | `indent`, `indent/query`, `indent/newlines` | Detection, indentation commands, opening lines, splitting pairs, comment continuation and syntax indentation |
 | `case_conversion` | `case_conversion`, `chars` | Case mapping, word boundaries and identifier style conversions |
 | `increment/mod`, `increment/integer`, `increment/date_time` | `increment`, `increment/integer`, `increment/date_time` | Signed 128-bit arithmetic, exponent-free integer formats, separators, calendar and clock increments |
 | `wrap` | `wrap` | Hard reflow with prefix handling, ASCII space separation and optimal-fit line penalties |
@@ -53,6 +53,8 @@ See [the terminal guide](terminal.md) for grammar setup and [the services guide]
 ## Compatibility boundaries
 
 The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. Structural selection and bracket matching keep separate trees for host and embedded languages. The cursor caches complete trees for layers up to 64 KiB. For larger layers it requests ancestors and up to 64 siblings on each side, plus the first and last siblings. Selecting all siblings requests the complete list. The native bridge still limits the number of nodes it can return.
+
+Cursors on one line share its boundaries, leading whitespace and comment leader. Tab insertion counts Unicode scalars between consecutive cursors. When one newline edit changes the bytes under another selection, Goose resolves their character offsets against the sequence of original and inserted spans. It clips positions past EOF to a valid gap. Some of these cases cause out-of-bounds assertions in a Rust debug build.
 
 The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
 
@@ -82,7 +84,7 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
 
-The offline suite includes 17,148 editor scenarios for incremental search, character motions, repeating a match, viewport positioning, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
+The offline suite includes 21,244 editor scenarios for incremental search, character motions, multicursor indentation and newlines, repeating a match, viewport positioning, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
 
 Run `python3 -B tests/core_parity.py` for 161,178 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, overlapping literal alternatives, Unicode folds, nested character classes, bounded repetitions and regex size limits, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. A sequence of 1,024 query changes and source updates checks the same ordered item IDs as the Nucleo worker. Long labels probe Nucleo’s optimal-to-greedy fallback for both ASCII and Unicode. The default run is offline and only builds the Goose tests.
 
