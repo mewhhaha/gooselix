@@ -6,6 +6,8 @@
 namespace svc_pool;
 
 import slice_pool;
+import slice_pool_internal;
+import os;
 import stdx.pool;
 
 var byte_pool = slice_pool<u8> {};
@@ -62,6 +64,39 @@ fn replace<T>(pool: slice_pool<T>&, target: Span&, value: const T[:]) {
         resize(pool, target, value.len);
         if value.len > 0 { view(pool, target).move_from(value); }
     }
+}
+
+enum Copy { Pending, Ready, NoSpace }
+
+// Start with an empty span and an external source that stays unchanged
+// until the copy completes. Reserve the existing part of the free run up
+// front, then append new elements in bounded chunks, without zero-filling.
+// If another writer claims the tail before the next turn, leave its data
+// untouched and return the partial run to the caller for release.
+fn copy_until<T>(pool: slice_pool<T>&, target: Span&, source: const T[:],
+                 quantum: i64, limit: i64, deadline_ns: i64) -> Copy {
+    if quantum <= 0 || target.len > source.len { return Copy.NoSpace; }
+    if target.len == source.len { return Copy.Ready; }
+    if target.capacity == 0 {
+        if !pooled::fits(pool, source.len, limit) { return Copy.NoSpace; }
+        target.at = slice_pool_detail::place(pool.nodes, pool.tree, pool.items.len, source.len);
+        target.capacity = min(source.len, pool.items.len - target.at);
+    }
+    while target.len < source.len {
+        let end = min(target.len + quantum, source.len);
+        let covered = min(end, target.capacity);
+        if covered < end {
+            if target.at + covered != pool.items.len { return Copy.NoSpace; }
+            pool.items.append(source[covered..end]);
+            target.capacity = end;
+        }
+        if covered > target.len {
+            pool.items[target.at + target.len..target.at + covered].copy_from(source[target.len..covered]);
+        }
+        target.len = end;
+        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return Copy.Pending; }
+    }
+    Copy.Ready
 }
 
 fn append<T>(pool: slice_pool<T>&, target: Span&, value: const T[:]) {

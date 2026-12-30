@@ -6,6 +6,7 @@ namespace svc;
 
 import lsp.connections;
 import lsp.incoming;
+import lsp.option_storage;
 import stdx.pool;
 import stdx.order;
 import lsp.position_cache;
@@ -13,13 +14,6 @@ import core.completion;
 import lsp_types.completion;
 
 struct Response { provider: i64, value: json::Node? }
-struct CompletionSpan { a: i64, b: i64 }
-struct CachedCompletion {
-    label: CompletionSpan, filter: CompletionSpan, sort_key: CompletionSpan,
-    kind: i64, preselect: bool, style: i64, encoded: CompletionSpan,
-    resolved: bool = false, display: CompletionSpan = CompletionSpan { 0, 0 }, score: i64 = -2,
-}
-
 struct CompletionQueue {
     provider: i64 = 0, incomplete: bool = false,
     data: svc_pool::Span = svc_pool::Span {},
@@ -35,9 +29,6 @@ var completion_queues: CompletionQueue[>..] = [];
 // before the editor replaces the snapshot. No response payload is copied.
 var pending_positions: CompletionQueue[>..] = [];
 var completion_options_revision: i64 = 0;
-var completion_data = slice_pool<u8> {};
-var completion_rows = slice_pool<u8> {};
-var completion_items = slice_pool<CachedCompletion> {};
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
 var filter_version: i64 = -1;
 var filter_cursor: i64 = -1;
@@ -159,6 +150,7 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
 struct CompletionBatch {
     ticket: i64 = 0, provider: i64 = 0, next: i64 = -1, ordinal: i64 = 0,
     ready: bool = false, overflow: bool = false, scored: i64 = 0,
+    version: i64 = -1, cursor: i64 = -1,
 }
 var completion_batch = CompletionBatch {};
 var option_order = ordering::Order {};
@@ -183,8 +175,6 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         staged_options.clear();
         staged_data.clear();
         staged_labels.clear();
-        let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
-        completion::prepare_filter(staged_matcher, prefix);
         completion_batch = CompletionBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id,
             next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
@@ -210,6 +200,19 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
     if !completion_batch.overflow && !order_options(staged_options, staged_data, option_order, deadline_ns) {
         return false;
     }
+    if completion_batch.version != buffer.version || completion_batch.cursor != cursor {
+        // The user can keep typing while the initial completion response
+        // is being scored. Retain the wire bytes, order and rendered labels
+        // and restart just the scores for the new prefix.
+        let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+        completion::prepare_filter(staged_matcher, prefix);
+        completion_batch.version = buffer.version;
+        completion_batch.cursor = cursor;
+        completion_batch.scored = 0;
+        if staged_queue.ticket == c.wire.decode_ticket {
+            svc_pool::release(completion_items, staged_queue.items);
+        }
+    }
     while !completion_batch.overflow && completion_batch.scored < staged_options.len {
         let item .= staged_options[completion_batch.scored];
         item.score = fuzzy::score(staged_matcher, staged_data[item.filter.a..item.filter.b]);
@@ -218,7 +221,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         let at = staged_labels.len;
         // Keeping rows next to each other in sorted order avoids chasing
         // the full JSON payload for every match on every keystroke.
-        if at + label.len + 1 + kind.len <= limit {
+        if item.display.b == 0 && at + label.len + 1 + kind.len <= limit {
             // A control character must still be sanitized for display
             // while the matcher uses the original string.
             let plain = all(label) { ch => ch >= 32 && ch != 127 };
@@ -231,6 +234,8 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         completion_batch.scored++;
         if (completion_batch.scored & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
+    if !completion_batch.overflow && !stage_options(c.wire.decode_ticket, staged_options, staged_data,
+                                                  staged_labels, deadline_ns) { return false; }
     completion_batch.ready = true;
     true
 }
@@ -266,8 +271,15 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     if completion_batch.ready && completion_batch.provider == source.provider &&
        completion_batch.ticket == incoming::reader.ticket {
         completion_batch.ready = false;
-        queue.score_version = buffer.version;
-        queue.score_cursor = cursor;
+        queue.score_version = completion_batch.version;
+        queue.score_cursor = completion_batch.cursor;
+        if staged_queue.ticket == completion_batch.ticket {
+            queue.data = staged_queue.data;
+            queue.items = staged_queue.items;
+            queue.rows = staged_queue.rows;
+            staged_queue = PendingOptions {};
+            return true;
+        }
         if completion_batch.overflow || !commit_queue(queue, staged_options, staged_data) {
             status("Completion list exceeds memory limit", event::Severity.Error);
             return false;

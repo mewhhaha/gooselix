@@ -764,7 +764,35 @@ fn test_edits() {
     check_edits("abc", edits, "aBc");
 }
 
+fn test_pool_copy() {
+    var pool = slice_pool<u8> {};
+    var active = svc_pool::Span {};
+    var other = svc_pool::Span {};
+    let text = "abcdefghijk";
+    assert(svc_pool::copy_until(pool, active, text, 4, 16, 0) == svc_pool::Copy.Pending);
+    assert(svc_pool::view(pool, active) == "abcd");
+    svc_pool::replace(pool, other, "1234");
+    assert(svc_pool::copy_until(pool, active, text, 4, 16, 0) == svc_pool::Copy.NoSpace);
+    svc_pool::release(pool, active);
+    assert(svc_pool::view(pool, other) == "1234");
+    // Reserve a free run before an interleaved writer claims the tail.
+    assert(svc_pool::copy_until(pool, active, "ABCD", 2, 16, 0) == svc_pool::Copy.Pending);
+    assert(active.at == 0 && active.capacity == 4 && active.len == 2);
+    svc_pool::replace(pool, other, "567890");
+    assert(svc_pool::copy_until(pool, active, "ABCD", 2, 16, -1) == svc_pool::Copy.Ready);
+    assert(svc_pool::view(pool, active) == "ABCD" && svc_pool::view(pool, other) == "567890");
+    svc_pool::release(pool, active);
+    svc_pool::release(pool, other);
+    // Copy across the final free run and into new storage in one turn.
+    assert(svc_pool::copy_until(pool, active, text, 6, 16, 0) == svc_pool::Copy.Pending);
+    assert(svc_pool::copy_until(pool, active, text, 6, 16, -1) == svc_pool::Copy.Ready);
+    assert(active.at == 0 && svc_pool::view(pool, active) == text);
+    svc_pool::release(pool, active);
+    assert_reusable(pool);
+}
+
 fn test_pool_replacement() {
+    test_pool_copy();
     var pool = slice_pool<u8> {};
     let a = pooled::replace_bytes(pool, 0, 0, ["ab", "cdef"], 16);
     let b = pooled::replace_bytes(pool, 0, 0, ["g", "hi", "j"], 16);
@@ -1165,7 +1193,63 @@ fn test_persistent_batches() {
     svc::set_enabled(true);
 }
 
+fn test_staged_completion() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::set_completion(false, false);
+    svc::sync("/work/item.rs", "ab\n", "rust", "/work");
+    if svc::connections.len == 0 { let _ = svc::allocate_connection(); }
+    let c = svc::connections[0];
+    c.wire.handle = 1;
+    c.client.id = 800;
+    c.client.initialized = true;
+    let meta = rpc::Request { version: svc::buffer.version, cursor: 2, .. };
+    let id = rpc::request(c.wire, lsp_request::Completion, "{}", meta);
+    assert(id > 0);
+    var body: u8[>..] = [];
+    format(body, "{\"id\":", id, ",\"result\":[");
+    for i in 2048 {
+        if i > 0 { body.push(','); }
+        format(body, "{\"label\":\"", if i % 2 == 0 { "abx" } else { "aby" }, i,
+               "\",\"data\":[1,2,3,4],\"detail\":\"this payload spans several copy turns\"}");
+    }
+    body.append("]}");
+    var packet: u8[>..] = [];
+    rpc::frame(packet, body);
+    rpc::restore_input(c.wire, packet);
+    for pass in 2 {
+        for _ in 3000 {
+            let _ = svc::next_frame(c, 0);
+            assert(c.wire.decode_ticket > 0 && svc::menu.items.len == 0);
+            if svc::staged_queue.items.len > 0 { break; }
+        }
+        assert(svc::staged_queue.items.len > 0 && svc::staged_queue.items.len < 2048);
+        if pass == 0 {
+            // A synchronous request can rewind this packet before dispatch.
+            rpc::rewind_decode(c.wire);
+            assert(svc::staged_queue.ticket == 0);
+            assert_reusable(svc::completion_items);
+            assert_reusable(svc::completion_data);
+        }
+    }
+    // A longer prefix arriving during the copy must invalidate old scores
+    // even when a portion of the old list is in its final storage already.
+    svc::update_buffer("/work/item.rs", "abx\n", "rust", "/work", false);
+    rpc::pending(c.wire)[0].version = svc::buffer.version;
+    rpc::pending(c.wire)[0].cursor = 3;
+    finish_large(c);
+    assert(svc::staged_queue.ticket == 0 && svc::menu.items.len == 1024);
+    for entry in svc::menu.items { assert(find(svc::completion_payload(entry), "abx") > 0); }
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_large_provider_lists() {
+    test_staged_completion();
     svc::stop();
     svc::clear_result();
     svc::set_enabled(false);
