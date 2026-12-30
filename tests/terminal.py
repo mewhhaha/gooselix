@@ -182,6 +182,57 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), b"line 1\nline 2\n")
 
+    def test_background_shell(self):
+        path = self.file("sample.txt", b"alpha\n")
+        task = self.file("wait-for-edit", b"""#!/bin/sh
+set -eu
+if read -r line; then exit 13; fi
+echo started > waiting
+i=0
+while [ ! -f proceed ] && [ "$i" -lt 500 ]; do
+    i=$((i+1))
+    sleep 0.02
+done
+# Fill the stdout socket before writing the higher-priority stderr.
+head -c 700000 /dev/zero
+printf 'delayed output\\n' >&2
+exit 9
+""")
+        task.chmod(0o755)
+        self.start(path.name)
+        self.send(b":sh ./wait-for-edit\r")
+        deadline = time.monotonic() + 5
+        while not (self.root / "waiting").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue((self.root / "waiting").exists())
+        self.send(b"Ibefore completion \x1b[27u")
+        self.expect(b"before completion")
+        # A second job must complete without waiting for the first.
+        self.send(b":sh printf 'second %%s' job\r")
+        self.expect(b"second job")
+        self.send(b"\x1b[27u")
+        self.file("proceed")
+        self.expect(b"delayed output")
+        self.send(b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before completion alpha\n")
+
+    def test_background_shell_error_and_shutdown(self):
+        self.start()
+        self.send(b":sh exit 16\r")
+        self.expect(b"Shell command failed: status 16")
+        self.send(b":sh echo $$ > pid; exec sleep 45\r")
+        pid = self.root / "pid"
+        deadline = time.monotonic() + 5
+        while not pid.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(pid.exists())
+        child = int(pid.read_text())
+        self.send(b":qa!\r")
+        self.finish()
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
     def test_command_help(self):
         self.start()
         self.send(b":write ")

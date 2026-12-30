@@ -28,6 +28,7 @@ import term.commands.options;
 import term.commands.edit;
 import term.commands.movement;
 import term.commands.shell;
+import term.handlers.shell;
 import term.commands.transform;
 import term.commands.typed_files;
 
@@ -179,13 +180,38 @@ fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom:
     }
 }
 
+fn shell_result(e: Editor&, output: const u8[:], errors: const u8[:]) {
+    if errors.len > 0 { fail(e,errors); return; }
+    var end = output.len;
+    while end > 0 {
+        let p = hx::prev_char(output,end);
+        if !hx::char_is_space(hx::char_at(output,p)) { break; }
+        end = p;
+    }
+    if end > 0 { show_popup(e,"shell",output[..end]); }
+    message(e,"Command run");
+}
+
+fn shell_tick(e: Editor&) -> bool {
+    if !shell::pending() { return false; }
+    var output: u8[>..] = [];
+    var errors: u8[>..] = [];
+    let display = !e.ask_trust && !e.service_dialog && e.picker.len == 0 && e.prompt_kind.len == 0;
+    if !shell::poll(output,errors,display) { return false; }
+    shell_result(e,output,errors);
+    return true;
+}
+
 fn typed_shell(e: Editor&, cmd: const u8[:], line: const u8[:]) {
     if cmd == "run-shell-command" {
-        var output: u8[>..] = [];
         var errors: u8[>..] = [];
-        if !run_shell(e,line,"",output,errors) { fail(e,errors); return; }
-        if trim(output).len > 0 { show_popup(e,"shell",trim_end(output)); }
-        message(e,"Command run");
+        if !e.headless {
+            if !shell::start(e,line,errors) { fail(e,errors); }
+            return;
+        }
+        var output: u8[>..] = [];
+        let _ = run_shell(e,line,"",output,errors);
+        shell_result(e,output,errors);
     } else if cmd == "insert-output" { shell_selections(e,line,"shell_insert_output"); }
     else if cmd == "append-output" { shell_selections(e,line,"shell_append_output"); }
     else if cmd == "pipe-to" { shell_selections(e,line,"shell_pipe_to"); }

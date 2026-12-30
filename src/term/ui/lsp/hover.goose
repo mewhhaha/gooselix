@@ -18,7 +18,7 @@ fn hover(f: Frame&, body: const u8[:], half_pages: i64 = 0, server: const u8[:] 
     if count > 1 { format(heading,"[",clamp(index+1,1,count),"/",count,"] ",server); }
     let extra = if count > 1 { 2 } else { 0 };
     let size = max(width,min(maximum,text_width(heading)))+2*padding;
-    let height = rows.len+2*padding+extra;
+    let height = doc.measured_rows+2*padding+extra;
     let style = themed(f,"ui.popup");
     let a = popup_panel(f,size,height,false,draw,style);
     let viewport = inner(a,Margin { horizontal: padding, vertical: padding });

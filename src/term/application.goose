@@ -11,6 +11,7 @@ import view.sync;
 import view.files;
 import view.encoding;
 import term.application.handlers;
+import term.handlers.shell;
 import term.commands.edit;
 import term.commands.global_search;
 import term.commands.inspect;
@@ -181,6 +182,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
 }
 
 fn stop(e: Editor&) {
+    shell::stop();
     cancel_scan();
     if e.service_active { svc::stop(); }
     ts::shutdown();

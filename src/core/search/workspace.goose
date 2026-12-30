@@ -2,6 +2,7 @@
 // can merge adjacent hits, preserving both the first and last preview row.
 namespace hgrep;
 import std;
+import binary;
 import os;
 import core.chars;
 import core.utf16;
@@ -13,18 +14,34 @@ import core.search.program;
 // grep-searcher sniffs a UTF-16 BOM before testing for NUL bytes.
 // A chunk boundary can split a code unit or a surrogate pair.
 enum Input { Unknown, Utf8, Utf16LE, Utf16BE }
+const BLOCK = 65536;
 struct Decoder {
     encoding: Input = Input.Unknown,
     odd: i64 = -1,
     lead: i64 = -1,
     checked: i64 = 0,
+    // grep-searcher line buffer, with offsets relative to the retained
+    // input. ready is the exclusive end of the last published line.
+    started: bool = false,
+    ready: i64 = 0,
+    last: i64 = 0,
+    searched: i64 = 0,
+    capacity: i64 = BLOCK,
     invalid: bool = false,
     done: bool = false,
 }
 
 fn valid_match(text: const u8[:]) -> bool {
+    const HIGH: u64 = 0x8080808080808080;
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
     var p = 0;
     while p < text.len {
+        // For ASCII lanes 0x7f + byte sets the high bit exactly for
+        // nonzero bytes, with no carry between adjacent lanes.
+        if p+8 <= text.len {
+            let word = binary::u64le(text,p);
+            if (word & HIGH) == 0 && ((word+LOW)&HIGH) == HIGH { p += 8; continue; }
+        }
         if text[p] == 0 { return false; }
         if text[p] < 128 { p += 1; continue; }
         let q = hx::next_char(text,p);
@@ -34,34 +51,52 @@ fn valid_match(text: const u8[:]) -> bool {
     return true;
 }
 
-const BLOCK = 65536;
+// Model the searcher's own read boundaries, independent of the physical
+// chunks supplied to feed. Its UTF-8 BOM peeker returns the first three
+// unmarked bytes in a separate read. Later reads publish complete lines,
+// retaining any partial line and growing only when it fills the buffer.
+fn publish_lines(d: Decoder&, text: const u8[:], limit: i64) {
+    if !d.started {
+        if d.encoding == Input.Utf8 {
+            if limit < 3 { return; }
+            d.ready = if starts_with(text,"\xef\xbb\xbf") { 3 } else { hx::line_start(text,3) };
+            d.last = d.ready;
+            d.searched = 3;
+        }
+        d.started = true;
+    }
+    while d.searched < limit {
+        let boundary = d.ready+d.capacity;
+        let end = min(limit,boundary);
+        let last = hx::line_start(text[d.searched..end],end-d.searched);
+        if last > 0 { d.last = d.searched+last; }
+        d.searched = end;
+        if end == boundary {
+            if d.last > d.ready { d.ready = d.last; }
+            else { d.capacity *= 3; }
+        }
+    }
+}
 
-// The line buffer publishes complete lines after every read. The BOM
-// sniffer returns the first three unmarked bytes in a separate read,
-// even if they already contain a newline. A later NUL keeps those rows.
 fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool {
     let relative = find(text[from..],"\0");
-    if relative < 0 { return true; }
-    let nul = from+relative;
-    let bom = starts_with(text,"\xef\xbb\xbf");
-    var end = if bom { 3 } else { 0 };
     if multiple {
-        if nul < end+BLOCK { return false; }
+        if relative < 0 { return true; }
+        let bom = if starts_with(text,"\xef\xbb\xbf") { 3 } else { 0 };
+        if from+relative < bom+BLOCK { return false; }
         d.invalid = true;
         return true;
     }
-    if d.encoding == Input.Utf8 && !bom && nul >= 3 { end = hx::line_start(text,3); }
-    var capacity = BLOCK;
-    while end+capacity <= nul {
-        let next = hx::line_start(text,end+capacity);
-        if next <= end { capacity *= 3; }
-        else { end = next; }
+    if relative < 0 {
+        if d.started || text.len >= BLOCK { publish_lines(d,text,text.len); }
+        return true;
     }
-    if end == 0 { return false; }
-    text.pop_n(text.len-end);
-    if !d.invalid && d.checked < end {
-        d.invalid = !valid_match(text[d.checked..]);
-    }
+    // A binary block ends the search. Earlier complete blocks still
+    // produce results, including those already drained by the picker.
+    publish_lines(d,text,from+relative);
+    if d.ready == 0 { return false; }
+    text.pop_n(text.len-d.ready);
+    if !d.invalid && d.checked < d.ready { d.invalid = !valid_match(text[d.checked..]); }
     d.done = true;
     return true;
 }
@@ -117,6 +152,8 @@ struct Scan {
     invalid: bool = false,
     validated: i64 = 0,
     stopped: bool = false,
+    rejected: bool = false,
+    strip_bom: bool = true,
     pending: Rows = Rows {},
 }
 
@@ -149,6 +186,22 @@ fn count_to(s: Scan&, text: const u8[:], to: i64, deadline_ns: i64) -> bool {
         s.pos = end;
         if end < to && clock_ns() >= deadline_ns { return false; }
     }
+    return true;
+}
+
+// Consume one batch after next_rows is exhausted. An incomplete final
+// line and split UTF-8 sequence stay in the buffer for the next read.
+fn drain(d: Decoder&, text: u8[>..]&, s: Scan&, deadline_ns: i64) -> bool {
+    let n = d.ready;
+    if !count_to(s,text,n,deadline_ns) { return false; }
+    let rest = text.len-n;
+    if rest > 0 { text[..rest].move_from(text[n..]); }
+    text.pop_n(n);
+    d.checked = max(0,d.checked-n);
+    d.last -= n;
+    d.searched -= n;
+    d.ready = 0;
+    s = Scan { row:s.row,invalid:d.invalid,strip_bom:false, .. };
     return true;
 }
 
@@ -191,7 +244,7 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
     let pending = Rows { first:-2, .. };
     if s.hit.start < 0 {
-        if s.offset == 0 && starts_with(text,"\xef\xbb\xbf") { s.offset = 3; }
+        if s.strip_bom && s.offset == 0 && starts_with(text,"\xef\xbb\xbf") { s.offset = 3; }
         if s.offset >= text.len { return Rows {}; }
         var hit = hxre::resume_match(p,m,text[s.offset..],s.it,deadline_ns);
         if hit.start < 0 { return Rows { first:hit.start, .. }; }
@@ -236,7 +289,7 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         s.it.at = max(s.it.at,s.tail-s.offset);
         s.pos = s.tail;
         if s.tail == text.len { s.it.at += 1; }
-        else { s.row += 1; }
+        if s.tail > 0 && text[s.tail-1] == '\n' { s.row += 1; }
     }
     return Rows { first:s.first,last:s.last_row,extend:extend };
 }
@@ -253,7 +306,8 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         if rows.first == -2 { return rows; }
         if rows.first < 0 {
             s.stopped = true;
-            if rows.first == -3 && rows.extend { return Rows {}; }
+            s.rejected = rows.first == -3;
+            if s.rejected && rows.extend { return Rows {}; }
             return s.pending;
         }
         if rows.extend { s.pending.last = rows.last; }
@@ -264,4 +318,17 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         }
         if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:-2, .. }; }
     }
+}
+
+// true requests another read. A suspended matcher always keeps its
+// input, including a cut in the middle of a decoded physical read.
+fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[>..]&,
+              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows, bool {
+    if !d.done && d.ready == 0 { return Rows {},true; }
+    let end = if d.done { text.len } else { d.ready };
+    s.invalid = d.invalid;
+    let rows = next_rows(p,m,text[..end],s,multiple,deadline_ns);
+    if rows.first != -1 || d.done || s.rejected { return rows,false; }
+    if !drain(d,text,s,deadline_ns) { return Rows { first:-2, .. },false; }
+    return Rows {},true;
 }

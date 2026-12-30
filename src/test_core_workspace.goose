@@ -9,41 +9,65 @@ import loader.ignore;
 import loader.glob;
 import stdx.path;
 
-fn workspace(pattern: const u8[:], text: const u8[:], smart: bool, out: u8[>..]&, invalid: bool = false) {
+fn collect(rows: hgrep::Rows, previous: hgrep::Rows&, out: u8[>..]&) {
+    if rows.extend { previous.last = rows.last; }
+    else {
+        if previous.first >= 0 { format(out,previous.first,",",previous.last,";"); }
+        previous = rows;
+    }
+}
+
+fn workspace(pattern: const u8[:], text: const u8[:], smart: bool, out: u8[>..]&) {
     var p = hxre::Program {};
     var m = hxre::Machine {};
     if !hgrep::compile(p,pattern,smart) { out.push('!'); return; }
     let multiple = hgrep::multiline(p);
-    var scan = hgrep::Scan { invalid:invalid, .. };
+    var scan = hgrep::Scan {};
     var previous = hgrep::Rows {};
     while true {
         let rows = hgrep::next_rows(p,m,text,scan,multiple,0);
+        collect(rows,previous,out);
         if rows.first < 0 { break; }
-        if rows.extend { previous.last = rows.last; }
-        else {
-            if previous.first >= 0 { format(out,previous.first,",",previous.last,";"); }
-            previous = rows;
-        }
     }
-    if previous.first >= 0 { format(out,previous.first,",",previous.last,";"); }
 }
 
-fn encoded(pattern: const u8[:], hex: const u8[:], out: u8[>..]&) {
+fn stream(pattern: const u8[:], input: const u8[:], chunk: i64, out: u8[>..]&) -> i64 {
     var p = hxre::Program {};
+    var m = hxre::Machine {};
     assert(hgrep::compile(p,pattern,false));
     let multiple = hgrep::multiline(p);
     var text: u8[>..] = [];
     var d = hgrep::Decoder {};
-    var byte: u8[1] = [0];
+    var scan = hgrep::Scan {};
+    var previous = hgrep::Rows {};
+    var pos = 0;
+    var peak = 0;
+    while true {
+        while !d.done && d.ready == 0 {
+            let end = min(input.len,pos+chunk);
+            if !hgrep::feed(d,input[pos..end],text,multiple,end == pos) {
+                collect(hgrep::Rows {},previous,out);
+                return peak;
+            }
+            pos = end;
+            peak = max(peak,text.len);
+        }
+        let rows,more = hgrep::scan_block(p,m,d,text,scan,multiple,1);
+        if more || rows.first == -2 { continue; }
+        collect(rows,previous,out);
+        if rows.first < 0 { return peak; }
+    }
+    return peak;
+}
+
+fn encoded(pattern: const u8[:], hex: const u8[:], out: u8[>..]&) {
     // Single-byte chunks intentionally split the BOM, UTF-16 surrogate
     // pairs and ordinary multi-byte UTF-8 characters across reads.
+    var input: u8[>..] = [];
     for i in (hex.len/2) {
-        byte[0] = (16*ascii::hex_value(hex[i*2])+ascii::hex_value(hex[i*2+1])) as u8;
-        if !hgrep::feed(d,byte,text,multiple,false) { return; }
-        if d.done { break; }
+        input.push((16*ascii::hex_value(hex[i*2])+ascii::hex_value(hex[i*2+1])) as u8);
     }
-    if !d.done && !hgrep::feed(d,"",text,multiple,true) { return; }
-    workspace(pattern,text,false,out,d.invalid);
+    let _ = stream(pattern,input,1,out);
 }
 
 fn ignored(pattern: const u8[:], name: const u8[:], directory: bool) -> bool {
@@ -147,9 +171,46 @@ fn check_long_lines() {
     }
 }
 
+fn check_stream() {
+    var text: u8[>..] = [];
+    var expected: u8[>..] = [];
+    var actual: u8[>..] = [];
+    // Every logical block ends at LF. The BOM belongs to the contents
+    // of later rows and cannot be consumed as a second file header.
+    for i in 16 {
+        if i > 0 { text.append("\xef\xbb\xbf"); }
+        text.append("item");
+        text.resize((i+1)*hgrep::BLOCK-1,'x');
+        text.push('\n');
+    }
+    workspace("\xef\xbb\xbfitem",text,false,expected);
+    assert(starts_with(expected,"1,1;2,2;") && ends_with(expected,"15,15;"));
+    for chunk in [4095,hgrep::BLOCK-1,hgrep::BLOCK] {
+        actual.clear();
+        let peak = stream("\xef\xbb\xbfitem",text,chunk,actual);
+        assert(expected == actual && peak <= hgrep::BLOCK+chunk);
+    }
+
+    text.clear();
+    expected.clear();
+    for i in 50000 {
+        if i%127 == 0 { text.append("hit\r\n"); }
+        else { text.append("テスト 🫖\r\n"); }
+    }
+    text.append("last hit");
+    workspace("hit",text,false,expected);
+    for chunk in [8191,hgrep::BLOCK] {
+        actual.clear();
+        let peak = stream("hit",text,chunk,actual);
+        assert(expected == actual && peak <= hgrep::BLOCK+chunk);
+    }
+    assert(ends_with(expected,"50000,50000;"));
+}
+
 fn main() {
     check_resume();
     check_long_lines();
+    check_stream();
     var input: u8[>..] = [];
     var out: u8[>..] = [];
     read_stdin(input);

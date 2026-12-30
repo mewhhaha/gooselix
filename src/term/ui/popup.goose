@@ -9,16 +9,16 @@ import tui.widgets.reflow;
 import tui.widgets.paragraph;
 import term.ui.markdown;
 
-fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool) -> Rect {
+fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool,
+              column: i64 = -1) -> Rect {
     // Popups occupy a compositor layer above both the status and
     // message rows. The last terminal row is available for content.
     let a = f.bounds;
-    let rel_x = max(0,f.cursor.x);
+    let rel_x = if column < 0 { max(0,f.cursor.x) } else { column };
     let rel_y = clamp(f.cursor.y,0,a.height);
     let above = rel_y;
     let below = max(0,a.height - rel_y - 1);
-    var up = if prefer_above { above >= 6 } else { below < 6 };
-    if max(above,below) < 6 { up = above > below; }
+    let up = if prefer_above { above >= 6 } else { below < 6 };
     let w = min(clamp(width,0,120),max(0,a.width - 2));
     let h = min(clamp(height,0,26),if up { above } else { below });
     rect(min(rel_x,max(0,a.width - w - 2)),if up { rel_y - h } else { rel_y + 1 },w,h)
@@ -42,6 +42,7 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
 
 fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
     if title == "Variables" { variables_popup(f,body); return; }
+    if title == "shell" { shell_popup(f,body,half_pages); return; }
     var doc = Markdown {};
     var rows: TextLine[>..] = [];
     let margin = if title.len == 0 { 2 } else { 4 };
@@ -61,13 +62,34 @@ fn popup_limits(f: const Frame&, prefer_above: bool, border: bool) -> Rect,bool 
 }
 
 fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
-               border: bool, style: Style) -> Rect {
+               border: bool, style: Style, column: i64 = -1) -> Rect {
     let extra = if border { 2 } else { 0 };
-    let a = popup_area(f,width+extra,height+extra,prefer_above);
+    let a = popup_area(f,width+extra,height+extra,prefer_above,column);
     f.popup_area = a;
     if border { return bordered(f,a,"",style,style); }
     fill(f,a,style);
     a
+}
+
+// commands/typed.rs::run_shell_command places a Popup<Markdown> at
+// column two on the cursor row. The popup id "shell" is never a title.
+fn shell_popup(f: Frame&, body: const u8[:], half_pages: i64) {
+    let limit,draw = popup_limits(f,false,popup_border());
+    if area(limit) == 0 || body.len == 0 { return; }
+    var markdown: u8[>..] = [];
+    markdown.append("```sh\n");
+    markdown.append(body);
+    markdown.append("\n```");
+    var doc = Markdown {};
+    var rows: TextLine[>..] = [];
+    let width = layout_markdown(f,doc,markdown,max(0,limit.width-2),rows);
+    let style = themed(f,"ui.popup");
+    let height = doc.measured_rows+2;
+    let a = popup_panel(f,width+2,height,false,draw,style,2);
+    let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
+    let offset = popup_scroll(f,height,a.height,half_pages);
+    paragraph(f,viewport,doc.text,rows,offset,style,doc.spans);
+    scrollbar(f,a,height,offset,style,draw,draw);
 }
 
 fn popup_scroll(f: Frame&, rows: i64, height: i64, half_pages: i64) -> i64 {

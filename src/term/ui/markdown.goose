@@ -9,6 +9,7 @@ import term.ui.color;
 import term.ui.markdown_entities;
 import term.ui.markdown_links;
 import term.ui.syntax;
+import term.ui.text;
 import core.syntax.layers;
 import core.syntax;
 
@@ -16,16 +17,19 @@ struct FencedCode {
     first: i64, past: i64, language: u8[..64] = "",
     raw_start: i64 = 0, raw_end: i64 = 0,
     swatch_start: i64 = 0, swatch_end: i64 = 0,
+    tab_start: i64 = 0, tab_end: i64 = 0,
 }
 
 root struct Markdown {
     swatches: bool = false,
     values: bool = false,
+    measured_rows: i64 = 0,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
     code: FencedCode[>..] = [],
     raw: u8[>..] = [],
     offsets: i64[>..] = [],
+    tabs: i64[>..] = [],
     references: MarkdownReference[>..] = [],
     labels: u8[>..] = [],
 }
@@ -311,13 +315,32 @@ fn markdown_fence(doc: Markdown&, theme: const Theme&, body: const u8[:], first:
     }
     var code = FencedCode { first: doc.text.len, past: 0, .. };
     code.swatch_start = doc.offsets.len;
-    color_code(doc,theme,source,tag,get_style(theme,"markup.raw.inline"),true);
+    code.tab_start = doc.tabs.len;
+    // Both Markdown::dimensions and its syntax display replace tabs
+    // by four spaces, independent of indentation and tab stops. Keep
+    // the original source for grammars where a literal tab matters.
+    let style = get_style(theme,"markup.raw.inline");
+    if find(source,"\t") < 0 { color_code(doc,theme,source,tag,style,true); }
+    else {
+        var expanded: u8[>..] = [];
+        var start = 0;
+        for ch,i in source {
+            if ch != '\t' { continue; }
+            if source.len <= 131072 { doc.tabs.push(i); }
+            expanded.append(source[start..i]);
+            expanded.append("    ");
+            start = i+1;
+        }
+        expanded.append(source[start..]);
+        color_code(doc,theme,expanded,tag,style,true);
+    }
     if tag.len > 0 && tag.len <= 64 && code.first < doc.text.len {
         code.past = doc.text.len;
         code.language.append(tag);
         to_lower(code.language);
         code.swatch_end = doc.offsets.len;
-        if code.swatch_end > code.swatch_start {
+        code.tab_end = doc.tabs.len;
+        if code.swatch_end > code.swatch_start || code.tab_end > code.tab_start {
             code.raw_start = doc.raw.len;
             doc.raw.append(source);
             code.raw_end = doc.raw.len;
@@ -334,6 +357,8 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
     doc.code.clear();
     doc.raw.clear();
     doc.offsets.clear();
+    doc.tabs.clear();
+    doc.measured_rows = 0;
     doc.swatches = swatches;
     doc.values = values;
     markdown_references(body,doc.references,doc.labels);
@@ -446,14 +471,14 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
     if in_list && loose_list { doc.text.append("\n\n"); }
 }
 
-fn code_offset(insertions: const i64[:], byte: i64) -> i64 {
+fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
     var first = 0;
     var past = insertions.len;
     while first < past {
         let mid = (first+past)/2;
         if insertions[mid] < byte { first = mid+1; } else { past = mid; }
     }
-    byte+first*4 // "■ " occupies four UTF-8 bytes.
+    byte+first*size // "■ " adds four UTF-8 bytes, expanded tabs add three.
 }
 
 // Reuse document syntax for language-tagged examples in hover messages
@@ -469,7 +494,8 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
     var budget = 131072;
     for &code,i in doc.code {
         let insertions = doc.offsets[code.swatch_start..code.swatch_end];
-        let text = if insertions.len > 0 { doc.raw[code.raw_start..code.raw_end] }
+        let tabs = doc.tabs[code.tab_start..code.tab_end];
+        let text = if insertions.len > 0 || tabs.len > 0 { doc.raw[code.raw_start..code.raw_end] }
                    else { doc.text[code.first..code.past] };
         if i >= 16 || text.len > budget { break; }
         budget -= text.len;
@@ -487,8 +513,10 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         highlight_document(f,"",text,0,text.len,cache,opts,native);
         let order = doc.spans.len;
         for span in f.syntax_spans {
-            doc.spans.push(Highlight { start: code.first+code_offset(insertions,span.start),
-                                      end: code.first+code_offset(insertions,span.end),
+            let a = code_offset(tabs,span.start,3);
+            let b = code_offset(tabs,span.end,3);
+            doc.spans.push(Highlight { start: code.first+code_offset(insertions,a),
+                                      end: code.first+code_offset(insertions,b),
                                       style: span.style, order: order+span.order });
         }
         f.syntax_spans.clear();
@@ -511,16 +539,13 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
         if width == f.popup_width {
             rows.clear();
             rows.append(f.popup_rows);
+            doc.measured_rows = f.popup_measured_rows;
             return f.popup_measure;
         }
     } else { render_markdown(f,doc,body); }
-    var measure = wrap_text(doc.text,width,false,rows);
-    // text::required_size allocates the full available width whenever
-    // any physical line wraps, even if a word moved to the next row.
-    for row,i in rows {
-        if i+1 >= rows.len { break; }
-        if find(doc.text[row.end..rows[i+1].start],"\n") < 0 { measure = width; break; }
-    }
+    let _ = wrap_text(doc.text,width,false,rows);
+    let measure,height = text_required_size(doc.text,max(0,width));
+    doc.measured_rows = height;
     if body.len <= 131072 && doc.spans.len <= 8192 && rows.len <= 8192 {
         if !hit {
             f.popup_source.clear();
@@ -534,6 +559,7 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
         }
         f.popup_width = width;
         f.popup_measure = measure;
+        f.popup_measured_rows = height;
         f.popup_rows.clear();
         f.popup_rows.append(rows);
     }

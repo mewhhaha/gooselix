@@ -101,6 +101,20 @@ q = ":e test.md"
         self.finish()
         self.assertEqual(selected.read_bytes(), b"Xarget preview\n")
 
+    def test_shell_output_popup(self):
+        path = self.file("example.txt", b"0123456789abcdef\n")
+        self.file("result", b"  first\tvalue\n**literal**\n\x1b[31mred\x1b[0m\n\n")
+        self.start(path.name)
+        self.send(b"12l:sh cat result\r")
+        terminal.Terminal.expect(self, b"Command run")
+        # A shell popup is anchored to column two, with one cell of
+        # Markdown padding. Output cannot inject terminal commands.
+        self.assertIn("  first    value", "".join(self.frames.rows[2])[3:])
+        self.assertTrue("".join(self.frames.rows[3])[3:].startswith("**literal**"))
+        self.assertIn("␛[31mred␛[0m", "".join(self.frames.rows[4]))
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
     def test_wrapped_display_and_align(self):
         self.file("config/helix/config.toml", b"""
 [editor]

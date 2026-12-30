@@ -11,6 +11,7 @@ let GETCWD: i64 = 79;
 let CHDIR: i64 = 80;
 let GETPID: i64 = 39;
 let GETUID: i64 = 102;
+let SETPGID: i64 = 109;
 let KILL: i64 = 62;
 let SOCKETPAIR: i64 = 53;
 let DUP3: i64 = 292;

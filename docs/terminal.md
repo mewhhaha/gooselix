@@ -98,6 +98,14 @@ Set `editor.bufferline` to `"multiple"` to show file names above the
 views when more than one document is open. The other modes are `"always"`
 and the default `"never"`. Modified tabs show `[+]`.
 
+The `:sh` command starts a background job in the current directory. Each job
+uses the shell and arguments set in `editor.shell`. Its standard input is
+closed. You can edit or start another job while it runs. The result appears
+in a scrollable popup at the cursor row. Standard error takes precedence
+over standard output. Exiting the editor stops unfinished shell jobs and
+their process groups. In headless mode, `:sh` waits for completion. Filters
+such as `:pipe` always wait so their edits apply to the invoking selections.
+
 In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
 to select a suggestion. The temporary view applies a replacement at each
 matching cursor, shows the first snippet placeholder, and maps mouse hit
@@ -122,6 +130,12 @@ keeps a single styled page and its line breaks in memory between frames.
 Theme and color setting changes invalidate the page. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. Very small viewports omit borders to conserve space.
+
+`:sh` displays nonempty output as a fenced shell code block. It opens
+at column two beside the cursor row, shifts left when needed, and uses
+the same border and scrolling controls as hover. Code blocks expand
+each tab to four spaces. Control bytes such as ESC and backspace appear
+as visible symbols so command output cannot change the terminal state.
 
 ## Pickers
 
@@ -148,12 +162,20 @@ because background searches can reorder the results.
 | `Space S` | Workspace symbol name | `%kind`, `%container`, `%path` |
 | `Space d` | Diagnostic message | `%severity`, `%source`, `%code` |
 | `Space D` | Workspace diagnostic message | `%severity`, `%source`, `%code`, `%path` |
+| `Space ?` | Command name | `%bindings`, `%doc` |
+| `Space g` | Changed file path | `%staged`, `%unstaged` |
 | `Space G s t` | Thread name | `%state` |
 
 For example, `unused %sev warn %p src` narrows workspace warnings to
 matching messages in paths containing `src`. Workspace symbol names go
 to the language server or syntax search. Remaining column filters run
 locally. Syntax-based symbol pickers omit the container column.
+
+The command palette shows the current mode's bindings after applying
+your keymap. Try `%bindings <F8>` to look up a key or `%doc delete` to
+search help text. Commands beginning with a colon open in the prompt.
+The file and explorer pickers accept `%path` and escaped percent signs
+even though they display only one column.
 
 Use `Tab` and `Shift-Tab` to move by row, `Ctrl-d` and `Ctrl-u` to move by
 page, `Home` and `End` to jump to the first and last matches, and `Ctrl-t`
@@ -164,7 +186,9 @@ A pane wider than 72 columns can show the selected file, directory, or a
 message for missing, binary, and oversized files. Open documents use their
 unsaved text. Disk previews reuse up to 32 entries and 32 MiB, rechecking
 file metadata before reuse. Individual disk previews are limited to 10 MiB.
-Directory previews show at most 256 entries. When no line is selected, a
+Directory previews show up to 256 entries, include the parent directory,
+and honor the explorer's hidden-file and flattening settings.
+When no line is selected, a
 large file preview reads a 64 KiB prefix. Jumping to a search result reloads
 the complete file if needed, centers the matching range and highlights
 every line in that range. Prefix previews and targeted previews above 1 MiB

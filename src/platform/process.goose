@@ -36,7 +36,7 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
     return false;
 }
 
-fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:]) -> i64 {
+fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:], group: bool = false) -> i64 {
     var cmd: u8[>..] = [];
     if !which(program,cmd) { return -2; }
     // execve receives the resolved filename separately from argv[0].
@@ -50,7 +50,7 @@ fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:]) -> i64 
         if arguments[arguments.len-1] != 0 { cmd.push(0); }
     }
     var fds: i32[2] = [-1,-1];
-    let pid = unix::hx_spawn(cmd,cwd,fds[..]);
+    let pid = unix::hx_spawn(cmd,cwd,fds[..],if group { 1 } else { 0 });
     if pid <= 0 { return pid; }
     let child = Child { pid:pid, io:fds[0], err:fds[1] };
     return track(child);

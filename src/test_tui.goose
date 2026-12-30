@@ -658,10 +658,27 @@ fn test_popup() {
     assert(find(out,"▌") >= 0 && find(out,"▐") < 0);
     assert(f.popup_rows.len == 24);
     tui::protocol.popup_border = previous;
+    tui::begin_frame(f,70,14,"default");
+    tui::set_cursor(f,52,10,tui::BAR);
+    tui::popup(f,"shell","  a\tb\n**literal**\n$HOME");
+    out.clear();
+    tui::snapshot(f,f.popup_area,out);
+    assert(f.popup_area.x == 2 && tui::bottom(f.popup_area) == 10);
+    assert(f.cursor.x == 52 && f.cursor.y == 10);
+    assert(find(out,"  a    b") >= 0 && find(out,"**literal**") >= 0);
+    assert(find(out,"shell") < 0 && find(out,"$HOME") >= 0);
+    tui::begin_frame(f,30,9,"default");
+    tui::set_cursor(f,15,0,tui::BAR);
+    tui::popup(f,"shell","one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",3);
+    out.clear();
+    tui::snapshot(f,f.popup_area,out);
+    assert(f.popup_scrollable && f.popup_pages == 1 && f.popup_area.y == 1);
+    assert(find(out,"one") < 0 && find(out,"nine") >= 0);
     for width in 0..15 {
         for height in 0..10 {
             tui::begin_frame(f,width,height,"default");
             tui::popup(f,"tiny","A long message\nwith lots of lines\nand words.");
+            tui::popup(f,"shell","raw\tspaces\nand words.");
             tui::picker(f,"Pick","ab","a\nb\nc",0);
             tui::completion(f,"abc\nxyz",1,"docs");
             tui::hover(f,"hi");
@@ -1434,9 +1451,10 @@ fn test_markdown_layout() {
     tui::parse_markdown(doc,f.theme,"&eacute; &#x200D; &#39; &fjlig; &NotEqualTilde; &unknown;");
     assert(doc.text == "é  ' fj ≂̸ &unknown;");
     f.color_values = true;
-    tui::render_markdown(f,doc,"~~~css\n.foo { color: red; background: #00f; }\n~~~");
-    assert(doc.text == ".foo { color: ■ red; background: ■ #00f; }");
+    tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~");
+    assert(doc.text == ".foo {    color: ■ red;    background: ■ #00f; }");
     assert(doc.offsets.len == 2 && doc.code.len == 1);
+    assert(doc.tabs.len == 2 && doc.raw == ".foo {\tcolor: red;\tbackground: #00f; }");
     var overlay = tui::OverlayCursor {};
     for c in ["red","#00f"] {
         let start = find(doc.text,c);

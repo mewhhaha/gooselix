@@ -213,13 +213,8 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
     // intersecting with the terminal. The box may overlap the grid on
     // short screens. Reflow the actual text at the resulting inner width.
     let width = min(90,a.width);
-    item_lines(documentation,rows);
-    var required = rows.len+2;
-    for row in rows {
-        let n = text_width(documentation[row.start..row.end]);
-        if n > 86 { required += n/86; }
-    }
-    let h = min(a.height,required);
+    let _,required = text_required_size(documentation,86);
+    let h = min(a.height,required+2);
     let style = themed(f,"ui.help");
     let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
     let _ = plain_layout(documentation,width-4,rows);

@@ -7,19 +7,19 @@ import view.editor;
 import view.encoding;
 import platform.process;
 
-fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
-             out: u8[>..]&, err: u8[>..]&) -> bool {
+fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>..]&) -> bool {
     if e.config.shell.len == 0 { err.append("No shell set"); return false; }
     if contains(cmd,0) { err.append("nul byte found in provided data"); return false; }
-    var argv: u8[>..] = [];
     if e.config.shell_args.len > 0 {
         argv.append(e.config.shell_args);
         argv.push(0);
     }
     argv.append(cmd);
-    var stdout: u8[>..] = [];
-    var stderr: u8[>..] = [];
-    let status = proc::run(e.config.shell,argv,e.cwd,input,stdout,stderr);
+    return true;
+}
+
+fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
+                out: u8[>..]&, err: u8[>..]&) -> bool {
     if status < 0 {
         if status == -2 { err.append("No such file or directory (os error 2)"); }
         else { format(err,"os error ",-status); }
@@ -30,6 +30,16 @@ fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
     else if status != 0 { format(err,"Shell command failed: status ",status); return false; }
     else { encoding::append_lossy(stdout,out); }
     return true;
+}
+
+fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
+             out: u8[>..]&, err: u8[>..]&) -> bool {
+    var argv: u8[>..] = [];
+    if !shell_arguments(e,cmd,argv,err) { return false; }
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let status = proc::run(e.config.shell,argv,e.cwd,input,stdout,stderr);
+    return shell_output(status,stdout,stderr,out,err);
 }
 
 fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {

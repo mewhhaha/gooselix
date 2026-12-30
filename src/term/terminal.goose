@@ -26,6 +26,8 @@ import tui.widgets.list;
 import term.application;
 import term.configuration;
 import term.handlers.auto_save;
+import term.handlers.shell;
+import term.commands.typed;
 import term.application.handlers;
 import term.input;
 import term.commands.edit;
@@ -310,6 +312,7 @@ fn interactive(e: Editor&) -> bool {
             dirty = true;
         }
         if service_tick(e) { dirty = true; }
+        if shell_tick(e) { dirty = true; }
         if picker_tick(e) { sync_services(e); dirty = true; }
         if auto_save(e,false) { sync_services(e); dirty = true; }
         if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
@@ -332,7 +335,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
-        if svc::git_pending() { timeout = min(timeout,5); }
+        if svc::git_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let diagnostics = tui::diagnostic_timeout(frame);
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }

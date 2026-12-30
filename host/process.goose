@@ -43,7 +43,7 @@ fn environment(buf: u8[:]) -> i64 {
 
 fn child_exit(code: i64) { let _ = call(sys::EXIT,code); }
 
-export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64) -> i64 {
+export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64, group: i64) -> i64 {
     if len <= 1 || len > 262144 || count != 2 { return -7; }
     let descriptors = span(fds,8);
     var cwd: u8[4096] = [0;4096];
@@ -72,6 +72,9 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     let pid = call(sys::CLONE,17);
     if pid < 0 { pair_close(io[..]); pair_close(err[..]); return pid; }
     if pid == 0 {
+        // A background shell has its own process group. Its descendants
+        // can be cancelled together without signalling the terminal.
+        if group != 0 && call(sys::SETPGID,0,0) < 0 { child_exit(126); }
         let _ = signal_mask(false);
         if size != 0 && call(sys::CHDIR,host_address(cwd[..])) < 0 { child_exit(126); }
         if call(sys::DUP3,child,0) < 0 || call(sys::DUP3,child,1) < 0 ||
@@ -80,6 +83,8 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
         child_exit(if status == -2 { 127 } else { 126 });
         return -1;
     }
+    // Also set it in the parent to close the race with immediate shutdown.
+    if group != 0 { let _ = call(sys::SETPGID,pid,pid); }
     let _ = hx_close(child);
     let _ = hx_close(errors);
     host_store32(descriptors,host_load32(host_address(io[..])));
@@ -110,6 +115,11 @@ export fn hx_wait(pid: i64, blocking: i64) -> i64 {
 export fn hx_stop(pid: i64, force: i64) -> i64 {
     if pid <= 0 { return -22; }
     return call(sys::KILL,pid,if force != 0 { 9 } else { 15 });
+}
+
+export fn hx_stop_group(pid: i64, force: i64) -> i64 {
+    if pid <= 1 { return -22; }
+    return call(sys::KILL,-pid,if force != 0 { 9 } else { 15 });
 }
 
 // Debug adapters can use TCP instead of stdio. Bind only the loopback

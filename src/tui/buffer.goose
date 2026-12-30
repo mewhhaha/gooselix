@@ -222,6 +222,7 @@ root struct Frame {
     popup_values: bool = false,
     popup_width: i64 = -1,
     popup_measure: i64 = 0,
+    popup_measured_rows: i64 = 0,
     popup_pages: i64 = -1,
     popup_scrollable: bool = false,
     popup_area: Rect = Rect {},

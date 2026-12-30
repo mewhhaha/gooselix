@@ -81,7 +81,7 @@ fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
     }
     s.decoder.encoding = hgrep::Input.Utf8;
     if !hgrep::check_binary(s.decoder,s.text,0,s.multiline) { end_search_file(s); }
-    s.cursor.invalid = s.decoder.invalid;
+    s.decoder.done = true;
 }
 
 // Decode at most one block between cancellation checks. NUL detection
@@ -96,7 +96,6 @@ fn read_search_chunk(s: WorkspaceScan&) {
     if s.decoder.done {
         let _ = unix::hx_close(s.fd);
         s.fd = -1;
-        s.cursor.invalid = s.decoder.invalid;
     }
 }
 
@@ -128,13 +127,12 @@ fn scan_files(e: Editor&, deadline: i64) -> bool {
                 continue;
             }
             open_search_file(e,scan);
-        } else if scan.fd >= 0 {
-            read_search_chunk(scan);
         } else {
-            let rows = hgrep::next_rows(workspace_regex,workspace_machine,scan.text,
-                                        scan.cursor,scan.multiline,deadline);
-            if rows.first == -2 { return true; }
-            if rows.first < 0 { end_search_file(scan); }
+            let rows,more = hgrep::scan_block(workspace_regex,workspace_machine,scan.decoder,
+                                              scan.text,scan.cursor,scan.multiline,deadline);
+            if more { read_search_chunk(scan); }
+            else if rows.first == -2 { return true; }
+            else if rows.first < 0 { end_search_file(scan); }
             else { record_match(e,scan,rows); }
         }
     }

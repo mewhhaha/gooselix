@@ -491,6 +491,9 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
     def test_shell_output_and_filters(self):
+        self.assertEqual(self.snapshot(":sh printf ok<ret>")["status"], "Command run")
+        self.assertEqual(self.snapshot(":sh exit 16<ret>")["status"], "Shell command failed: status 16")
+        self.assertEqual(self.snapshot(":sh printf err 1<gt>&2; exit 1<ret>")["status"], "Command run")
         self.assertEqual(self.snapshot("!printf $0<ret>")["text"], "sh")
         self.assertEqual(self.snapshot("|tr a-z A-Z<ret>", data=b"one\n")["text"], "One\n")
         self.assertEqual(self.snapshot("|printf '\\377'<ret>", data=b"abc")["text"], "\ufffdbc")

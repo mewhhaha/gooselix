@@ -82,7 +82,7 @@ python3 -B tests/services/review.py --editor build/hx --reference ../helix/targe
 
 ## Building and debugging
 
-`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Clean first when changing compiler flags.
+`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 64 MiB each on AArch64 to fit wtime’s 64 GiB guest address limit there. Physical memory is committed as a stack grows. On x86-64, rebuild with `make clean && make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Clean first when changing compiler flags.
 
 For a focused test, build and run a test executable directly. The permissions before the standalone `--` belong to wtime. Editor arguments come after it.
 

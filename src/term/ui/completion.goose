@@ -24,7 +24,7 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     var box = Rect {};
     if right_space > 30 {
         let width = layout_markdown(f,doc,documentation,min(120,right_space-2),rows);
-        box = rect(right(a),a.y,width+2,min(rows.len+2,bottom(available)-a.y));
+        box = rect(right(a),a.y,width+2,min(doc.measured_rows+2,bottom(available)-a.y));
     } else {
         let above = max(0,min(f.cursor.y,a.y) - 1);
         let below = max(0,bottom(available) - max(f.cursor.y,bottom(a)) - 1);

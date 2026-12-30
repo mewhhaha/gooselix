@@ -16,7 +16,9 @@ $(error Unsupported Linux architecture $(ARCH))
 endif
 BUILD := $(if $(filter $(ARCH),$(NATIVE)),build,build/$(ARCH))
 OPT ?= -O2
-GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks $(OPT)
+# Sparse regions reserve virtual address space. Pages are committed on use.
+STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
+GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
 SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
