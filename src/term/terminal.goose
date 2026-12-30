@@ -219,7 +219,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
     var opts = display_options(e.config,e.docs[e.doc]);
     opts.revision = vp.cache.revision;
     if kind == "scroll-up" || kind == "scroll-down" {
-        let amount = abs(e.config.scroll_lines);
+        let amount = abs(clamp(e.config.scroll_lines,-2147483647,2147483647));
         if amount == 0 { return true; }
         let delta = if kind == "scroll-down" { amount } else { -amount };
         ranges[primary] = scroll_range(text,vp,opts,delta,ranges[primary],false);
@@ -295,7 +295,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     let status = y+1 >= node.area.y+node.area.height;
     if kind == "scroll-up" || kind == "scroll-down" {
         if gutter || status { return; }
-        let amount = e.config.scroll_lines;
+        let amount = clamp(e.config.scroll_lines,-2147483647,2147483647);
         if amount == 0 { return; }
         let down = kind == "scroll-down";
         if view == e.tree.focus {

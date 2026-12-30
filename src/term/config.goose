@@ -31,6 +31,42 @@ fn integer(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&, lo:
     return true;
 }
 
+// Rust stores sizes and millisecond delays in unsigned 64-bit fields.
+// Preserve the exact value for serialization. No document can reach
+// 2^31 cells, and a timer must fit in the signed nanosecond clock even
+// after adding the current time. Clamp only the operational value.
+const MAX_DELAY_MS: i64 = 4611686018427;
+
+fn unsigned_option(large: editor::LargeNumber[>..]&, name: const u8[:], target: i64&,
+                   op: const u8[:], value: const u8[:], out: u8[>..]&, limit: i64 = 2147483647) -> bool {
+    var slot = -1;
+    for &entry, i in large { if entry.key == name { slot = i; break; } }
+    if op == "get" {
+        if slot >= 0 { format_uint(out,large[slot].number); }
+        else if target < 0 { out.append("null"); }
+        else { format(out,target); }
+        return true;
+    }
+    let missing = name == "file-picker.max-depth" && value == "null";
+    let n, ok = parse_uint(value);
+    if !missing && !ok { return false; }
+    if !missing && n > (limit as u64) {
+        if slot < 0 {
+            slot = large.len;
+            large.push(editor::LargeNumber { number:n, .. });
+            large[slot].key.append(name);
+        } else { large[slot].number = n; }
+        target = limit;
+    } else {
+        if slot >= 0 {
+            large[slot] = large[large.len-1];
+            large.pop_n(1);
+        }
+        target = if missing { -1 } else { n as i64 };
+    }
+    true
+}
+
 fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" {
         out.append(if target == tui::BAR { "bar" } else if target == tui::UNDERLINE { "underline" }
@@ -118,6 +154,9 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
         return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
     }
     if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
+    if name == "inline-diagnostics.max-diagnostics" {
+        return unsigned_option(c.large_numbers,name,v.diagnostics.max_diagnostics,op,value,out);
+    }
     if starts_with(name,"inline-diagnostics.") || name == "end-of-line-diagnostics" {
         return tui::diagnostic_option(v,name,op,value,out);
     }
@@ -125,7 +164,7 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "completion-replace" { return boolean(c.completion_replace,op,value,out); }
     if name == "workspace-lsp-roots" { return arguments(c.workspace_roots,op,value,out); }
     if name == "workspace-trust.trusted" { return arguments(c.trusted,op,value,out); }
-    if name == "idle-timeout" { return integer(c.idle_timeout,op,value,out,0,2147483647); }
+    if name == "idle-timeout" { return unsigned_option(c.large_numbers,name,c.idle_timeout,op,value,out,MAX_DELAY_MS); }
     if name == "mouse-yank-register" {
         if op == "get" { push_utf8(out,c.mouse_yank); }
         else if hx::next_char(value,0) == value.len && value.len > 0 { c.mouse_yank = hx::char_at(value,0); }
@@ -140,13 +179,13 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "continue-comments" { return boolean(c.continue_comments,op,value,out); }
     if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
     if name == "path-completion" { return boolean(c.path_completion,op,value,out); }
-    if name == "completion-timeout" { return integer(c.completion_timeout,op,value,out,0,2147483647); }
+    if name == "completion-timeout" { return unsigned_option(c.large_numbers,name,c.completion_timeout,op,value,out,MAX_DELAY_MS); }
     if name == "word-completion.trigger-length" { return integer(c.word_trigger,op,value,out,1,255); }
     if name == "word-completion.enable" { return boolean(c.word_completion,op,value,out); }
     if name == "auto-format" { return boolean(c.auto_format,op,value,out); }
     if name == "auto-save" || name == "auto-save.focus-lost" { return boolean(c.auto_save,op,value,out); }
     if name == "auto-save.after-delay.enable" { return boolean(c.save_after_delay,op,value,out); }
-    if name == "auto-save.after-delay.timeout" { return integer(c.save_timeout,op,value,out,0,2147483647); }
+    if name == "auto-save.after-delay.timeout" { return unsigned_option(c.large_numbers,name,c.save_timeout,op,value,out,MAX_DELAY_MS); }
     if name == "auto-info" { return boolean(c.auto_info,op,value,out); }
     if name == "atomic-save" { return boolean(c.atomic_save,op,value,out); }
     if name == "insert-final-newline" { return boolean(c.insert_final_newline,op,value,out); }
@@ -160,9 +199,7 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "file-picker.git-global" { return boolean(c.git_global,op,value,out); }
     if name == "file-picker.git-exclude" { return boolean(c.git_exclude,op,value,out); }
     if name == "file-picker.max-depth" {
-        if op == "get" && c.max_depth < 0 { out.append("null"); return true; }
-        if op == "set" && value == "null" { c.max_depth = -1; return true; }
-        return integer(c.max_depth,op,value,out,0,2147483647);
+        return unsigned_option(c.large_numbers,name,c.max_depth,op,value,out);
     }
     if name == "buffer-picker.start-position" {
         if op == "get" { out.append(if c.buffer_previous { "previous" } else { "current" }); }
@@ -229,17 +266,17 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "soft-wrap.enable" { return boolean(v.soft_wrap,op,value,out); }
     if name == "indent-guides.render" { return boolean(v.indent_guides,op,value,out); }
     if name == "cursor-smear.enabled" { return boolean(v.cursor_smear,op,value,out); }
-    if name == "cursor-smear.duration" { return integer(v.smear_duration,op,value,out,0,2147483647); }
+    if name == "cursor-smear.duration" { return unsigned_option(c.large_numbers,name,v.smear_duration,op,value,out); }
     if name == "cursor-smear.max-distance" { return integer(v.smear_max_distance,op,value,out,0,65535); }
     if name == "cursor-smear.frame-rate" { return integer(v.smear_frame_rate,op,value,out,0,65535); }
     if name == "cursor-shape.insert" { return shape(v.cursor_insert,op,value,out); }
     if name == "cursor-shape.normal" { return shape(v.cursor_normal,op,value,out); }
     if name == "cursor-shape.select" { return shape(v.cursor_select,op,value,out); }
-    if name == "scrolloff" { return integer(v.scrolloff,op,value,out,0,65535); }
-    if name == "scroll-lines" { return integer(c.scroll_lines,op,value,out,-65535,65535); }
-    if name == "text-width" { return integer(c.text_width,op,value,out,0,2147483647); }
+    if name == "scrolloff" { return unsigned_option(c.large_numbers,name,v.scrolloff,op,value,out); }
+    if name == "scroll-lines" { return integer(c.scroll_lines,op,value,out,-9223372036854775807-1,9223372036854775807); }
+    if name == "text-width" { return unsigned_option(c.large_numbers,name,c.text_width,op,value,out); }
     if name == "completion-trigger-len" { return integer(c.trigger_len,op,value,out,0,255); }
-    if name == "gutters.line-numbers.min-width" { return integer(v.min_line_width,op,value,out,0,65535); }
+    if name == "gutters.line-numbers.min-width" { return unsigned_option(c.large_numbers,name,v.min_line_width,op,value,out); }
     if name == "soft-wrap.max-wrap" { return integer(v.max_wrap,op,value,out,0,65535); }
     if name == "soft-wrap.max-indent-retain" { return integer(v.max_indent_retain,op,value,out,0,65535); }
     if name == "indent-heuristic" {
@@ -618,5 +655,5 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.shell.clear(); c.shell.append(src.shell);
     c.shell_args.clear(); c.shell_args.append(src.shell_args);
     c.labels.clear(); c.labels.append(src.labels);
-    c.settings.clear(); c.settings.append(src.settings);
+    c.large_numbers.clear(); c.large_numbers.append(src.large_numbers);
 }

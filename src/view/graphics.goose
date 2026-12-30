@@ -392,10 +392,10 @@ fn diagnostic_filter(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..
     false
 }
 
-fn diagnostic_number(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+fn diagnostic_number(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&, limit: i64 = 65535) -> bool {
     if op == "get" { format(out,dst); return true; }
     let n,ok = parse_int(value);
-    if op != "set" || !ok || n < 0 || n > 65535 { return false; }
+    if op != "set" || !ok || n < 0 || n > limit { return false; }
     dst = n;
     true
 }
@@ -411,7 +411,7 @@ fn diagnostic_option(v: Options&, name: const u8[:], op: const u8[:],
     if key == "min-diagnostic-width" { return diagnostic_number(d.min_diagnostic_width,op,value,out); }
     if key == "prefix-len" { return diagnostic_number(d.prefix_len,op,value,out); }
     if key == "max-wrap" { return diagnostic_number(d.max_wrap,op,value,out); }
-    if key == "max-diagnostics" { return diagnostic_number(d.max_diagnostics,op,value,out); }
+    if key == "max-diagnostics" { return diagnostic_number(d.max_diagnostics,op,value,out,2147483647); }
     false
 }
 
@@ -556,7 +556,7 @@ fn display_option(v: Options&, name: const u8[:], op: const u8[:],
     if name == "rulers" { return display_rulers(v,op,value,out); }
     if starts_with(name,"whitespace.") { return display_whitespace(v,name,op,value,out); }
     if name == "indent-guides.character" { return display_character(v.indent_character,op,value,out); }
-    if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out); }
+    if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out,255); }
     if name == "soft-wrap.wrap-indicator" { return status_text(v.wrap_indicator,op,value,out); }
     if name == "soft-wrap.wrap-at-text-width" {
         return display_flag(v.wrap_at_text_width,op,value,out);

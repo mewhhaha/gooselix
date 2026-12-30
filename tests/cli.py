@@ -885,6 +885,25 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.file("example.toml", b'[editor]\njump-label-alphabet = "abc"\n[editor.cursor-smear]\nframe-rate = 0')
         self.assertEqual(self.snapshot(":get cursor-smear.frame-rate<ret>", "-c", "example.toml")["status"], "0")
 
+    def test_integer_settings(self):
+        largest = 2**64 - 1
+        for key in ["idle-timeout", "completion-timeout", "auto-save.after-delay.timeout",
+                    "file-picker.max-depth", "gutters.line-numbers.min-width", "scrolloff",
+                    "cursor-smear.duration", "text-width", "inline-diagnostics.max-diagnostics"]:
+            with self.subTest(key=key):
+                commands = f":set {key} {largest}<ret>:set mouse false<ret>:get {key}<ret>"
+                self.assertEqual(self.snapshot(commands)["status"], str(largest))
+                commands = f":set {key} {largest}<ret>:set {key} 3<ret>:get {key}<ret>"
+                self.assertEqual(self.snapshot(commands)["status"], "3")
+        commands = f":set file-picker.max-depth {largest}<ret>:set file-picker.max-depth null<ret>"
+        self.assertEqual(self.snapshot(commands + ":get file-picker.max-depth<ret>")["status"], "null")
+        for value in [-(2**63), 2**63 - 1]:
+            commands = f":set scroll-lines {value}<ret>:get scroll-lines<ret>"
+            self.assertEqual(self.snapshot(commands)["status"], str(value))
+        for key, invalid in [("indent-guides.skip-levels", 256), ("scroll-lines", 2**63),
+                             ("scrolloff", -1), ("auto-save.after-delay.timeout", 2**64)]:
+            self.assertTrue(self.snapshot(f":set {key} {invalid}<ret>")["error"])
+
     def test_nested_options(self):
         for before, field, expected in [
             ('set soft-wrap {"max-wrap":40}', "soft-wrap.enable", None),

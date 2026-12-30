@@ -11,6 +11,10 @@ struct Mapping {
     end: i64,
 }
 
+// Exact setting values beyond the range used for document coordinates
+// and timer arithmetic. Ordinary configurations leave this list empty.
+struct LargeNumber { key: u8[..48] = "", number: u64 }
+
 root struct Config {
     view: tui::Options = tui::Options {},
     theme: u8[>..] = "default",
@@ -97,5 +101,5 @@ root struct Config {
     shell: u8[>..] = "sh",
     shell_args: u8[>..] = "-c",
     labels: u8[>..] = "abcdefghijklmnopqrstuvwxyz",
-    settings: u8[>..] = [],
+    large_numbers: LargeNumber[>..] = [],
 }
