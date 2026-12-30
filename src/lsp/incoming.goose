@@ -19,6 +19,14 @@ let QUANTUM = 32768;
 enum Result { Pending, Ready, Invalid, Overflow }
 enum Phase { Value, First, Key, Colon, Between, KeyText, StringText }
 
+// Exact tokens sent back in a code action. Offset zero is outside the
+// diagnostics array and represents a missing property.
+struct DiagnosticFields {
+    code: u32 = 0, code_end: u32 = 0,
+    data: u32 = 0, data_end: u32 = 0,
+}
+enum Property { None, Code, Data }
+
 struct Reader {
     ticket: i64 = 0,
     length: i64 = 0, loaded: i64 = 0, pos: i64 = 0,
@@ -27,6 +35,7 @@ struct Reader {
     begin: i64 = 0, write_at: i64 = 0,
     limit: i64 = 0,
     field_depth: i64 = 0, provisional: bool = false,
+    diagnostic_depth: i64 = 0, property: Property = Property.None,
     item_start: i64 = 0, ignored: i64 = 0,
     report: i64 = -1, report_start: i64 = 0, report_end: i64 = 0,
 }
@@ -45,6 +54,7 @@ root struct Decoder {
     frames: Container[>..] = [],
     // Array-relative positions preserve the original wire representation.
     report_offsets: u32[>..] = [],
+    fields: DiagnosticFields[>..] = [],
     // Only completions on this connection can defer option payloads.
     completions: i64[>..] = [],
 }
@@ -67,6 +77,7 @@ fn initialize(d: Decoder&, ticket: i64, length: i64, limit: i64) {
     d.state = Reader { ticket: ticket, length: length, limit: limit, .. };
     d.completions.clear();
     d.report_offsets.clear();
+    d.fields.clear();
     d.frames.clear();
     if ticket == 0 { prior_nodes.clear(); } else { nodes.clear(); }
 }
@@ -168,6 +179,7 @@ fn close_container(d: Decoder&) {
         if parent.at == reader.report {
             reader.report_end = reader.pos + 1;
             reader.field_depth = 0;
+            reader.diagnostic_depth = 0;
         }
         tree[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
                                else { json::Value.Arr { count: parent.count } };
@@ -271,8 +283,20 @@ fn value_token(d: Decoder&, c: u8, raw: const u8[:]) -> bool {
     let reader .= d.state;
     if reader.report >= 0 && d.frames.len > 0 && d.frames[d.frames.len - 1].at == reader.report {
         d.report_offsets.push((reader.pos - reader.report_start) as u32);
+        if reader.diagnostic_depth > 0 { d.fields.push(DiagnosticFields {}); }
         reader.item_start = tree.len;
         reader.ignored = 0;
+    } else if reader.diagnostic_depth > 0 && reader.diagnostic_depth == d.frames.len &&
+              d.frames[d.frames.len - 1].object {
+        let fields .= d.fields[d.fields.len - 1];
+        let key = d.buffer[reader.key..reader.key_end];
+        if key == "data" && fields.data == 0 {
+            fields.data = reader.pos as u32;
+            reader.property = Property.Data;
+        } else if key == "code" && fields.code == 0 {
+            fields.code = reader.pos as u32;
+            reader.property = Property.Code;
+        }
     }
     if c == '"' { open_string(d, false); return string_part(d); }
     if c == '{' || c == '[' {
@@ -298,6 +322,7 @@ fn value_token(d: Decoder&, c: u8, raw: const u8[:]) -> bool {
                     reader.provisional = member(0, "id") < 0;
                     if reader.provisional || completion_response(d) { reader.field_depth = d.frames.len + 2; }
                 }
+                if reader.field_depth == 0 && name != "result" { reader.diagnostic_depth = d.frames.len + 2; }
             }
         }
         let stored = if tree.len == index { -1 } else { index };
@@ -321,6 +346,15 @@ fn token(d: Decoder&, raw: const u8[:]) -> bool {
     let reader .= d.state;
     if reader.phase == Phase.KeyText || reader.phase == Phase.StringText { return string_part(d); }
     let at = reader.pos;
+    // The entire value, including any nested containers, ends before
+    // whitespace or the next separator at the item's own depth.
+    if reader.property != Property.None && reader.phase == Phase.Between &&
+       reader.diagnostic_depth == d.frames.len {
+        let fields .= d.fields[d.fields.len - 1];
+        if reader.property == Property.Data { fields.data_end = at as u32; }
+        else { fields.code_end = at as u32; }
+        reader.property = Property.None;
+    }
     if json::is_space(d.buffer[at]) {
         reader.pos = json::skip_space(d.buffer[..min(at + QUANTUM, reader.length)], at);
         return true;

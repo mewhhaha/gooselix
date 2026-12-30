@@ -15,7 +15,7 @@ struct DiagnosticWork {
     revision: i64 = -1, maximum: i64 = 4,
     path: diagnostic::Field = diagnostic::Field {},
     identifier: diagnostic::Field = diagnostic::Field {},
-    next: i64 = 0, partial: i64 = -1, ready: bool = false, compare: bool = false,
+    next: i64 = 0, ordinal: i64 = 0, partial: i64 = -1, ready: bool = false, compare: bool = false,
     failed: bool = false, only_persistent: bool = true, counts: i64[4] = [0; 4],
     previous: i64 = 0, checked: i64 = 0, duplicate: bool = false,
     mapped: i64 = -1, publication: diagnostic::Publication = diagnostic::Publication.Pending,
@@ -107,12 +107,15 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             } else { work.only_persistent = false; }
         }
         if active || index >= 0 {
+            let fields = incoming::packet.fields[work.ordinal];
             let copied = lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics,
-                                                work.partial, deadline_ns);
+                                                work.partial, deadline_ns, "",
+                                                payload[fields.code..fields.code_end], payload[fields.data..fields.data_end]);
             if copied == diagnostic::Stored.Pending { return false; }
             if copied == diagnostic::Stored.Overflow { work.failed = true; break; }
         }
         work.next = incoming::following(work.next);
+        work.ordinal++;
         check++;
         if check == 64 || staged_table.data.len + staged_diagnostics.data.len - bytes >= incoming::QUANTUM {
             if work.next >= 0 && clock_ns() >= deadline_ns { return false; }

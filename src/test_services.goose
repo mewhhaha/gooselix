@@ -898,8 +898,30 @@ fn test_deferred_completion() {
     assert(decode("{\"id\":5,\"result\":[{\"data\":[1,2,3,4,5,6]}]}", 7) == incoming::Result.Overflow);
 }
 
+fn test_diagnostic_fields() {
+    // A provisional completion may turn out to be a pull report once
+    // its ID arrives. The full replay must populate every item's spans.
+    let packet = "{\"result\":{\"items\":[{\"data\":true,\"code\":0},{\"code\":null,\"data\":\"escaped\\n\"},{},";
+    var bytes: u8[>..] = [];
+    bytes.append(packet);
+    bytes.append("{\"data\":[1,2],\"code\":\"A\"},{\"code\":-1,\"data\":0.125}]},\"id\":9}");
+    let ticket = incoming::claim(bytes.len);
+    incoming::expect_completion(10);
+    var result = incoming::Result.Pending;
+    while result == incoming::Result.Pending { result = incoming::step(bytes, 0); }
+    assert(result == incoming::Result.Ready && incoming::packet.fields.len == 5);
+    let code = ["0", "null", "", "\"A\"", "-1"];
+    let data = ["true", "\"escaped\\n\"", "", "[1,2]", "0.125"];
+    for field, i in incoming::packet.fields {
+        assert(bytes[field.code..field.code_end] == code[i]);
+        assert(bytes[field.data..field.data_end] == data[i]);
+    }
+    incoming::release(ticket);
+}
+
 fn test_incoming() {
     test_deferred_completion();
+    test_diagnostic_fields();
     for lane in 8 {
         for byte in 256 {
             let word = (byte as u64) << (lane * 8);
@@ -1323,12 +1345,15 @@ fn test_large_diagnostic_label() {
     var body: u8[>..] = [];
     var expected: u8[>..] = [];
     var raw: u8[>..] = [];
+    var code_start = 0;
+    var code_end = 0;
     body.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
     body.append("\"params\":{\"uri\":\"file:///label.txt\",\"diagnostics\":[{\"range\":{");
     body.append("\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":2");
     expected.append("WARN");
     for key in ["source", "code", "message"] {
         format(body, ",\"", key, "\":\"");
+        if key == "code" { code_start = body.len - 1; }
         expected.push('\t');
         // A Unicode scalar and two newlines straddle successive yields.
         for i in 3 {
@@ -1344,8 +1369,17 @@ fn test_large_diagnostic_label() {
             } else { expected.append("🪿     "); }
         }
         body.push('"');
+        if key == "code" { code_end = body.len; }
     }
-    body.append("}]}}");
+    // Preserve integer precision, whitespace inside the payload and the
+    // original escape spellings, including nested fields with the same keys.
+    var opaque: u8[>..] = [];
+    opaque.append("{ \"id\": 18446744073709551615, \"inner\": [ {\"data\": 42, \"code\": 17}, \"");
+    opaque.resize(2 * diagnostic::COPY_BYTES + 10, 'x');
+    opaque.append("\\u1234\\n\" ] }");
+    body.append(",\"\\u0064ata\":  ");
+    body.append(opaque);
+    body.append(" \n}]}}");
     var packet: u8[>..] = [];
     rpc::frame(packet, body);
     rpc::restore_input(c.wire, packet);
@@ -1388,6 +1422,13 @@ fn test_large_diagnostic_label() {
     assert(index >= 0 && svc::reports[index].counts[1] == 1);
     let table = svc::reports[index].table;
     assert(table.rows.len == 1 && svc_pool::view(svc::report_labels, table.data) == expected);
+    let records .= svc::diagnostic_records();
+    let row = records.entries[0];
+    assert(diagnostic::field(records, row.data) == opaque);
+    assert(diagnostic::field(records, row.code) == body[code_start..code_end]);
+    var action: u8[>..] = [];
+    lsp::diagnostic_to_lsp_diagnostic(action, svc::current_document(c), records, row);
+    assert(find(action, opaque) >= 0 && find(action, body[code_start..code_end]) >= 0);
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
     svc::stop();

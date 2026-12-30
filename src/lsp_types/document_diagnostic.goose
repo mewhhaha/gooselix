@@ -21,7 +21,8 @@ fn diagnostic_batch(fresh: diagnostic::Diagnostics&, path: const u8[:], identifi
 // the number of messages. An oversized provider leaves the previous list intact.
 fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
                      fresh: diagnostic::Diagnostics&, partial: i64&, deadline_ns: i64,
-                     unchanged: const u8[:] = "") -> diagnostic::Stored {
+                     unchanged: const u8[:] = "", wire_code: const u8[:] = "",
+                     wire_data: const u8[:] = "") -> diagnostic::Stored {
     let level = rpc::integer(item, "severity");
     if level > batch.maximum && level <= 4 { return diagnostic::Stored.Ready; }
     let source, present = json::as_string(json::member(item, "source"));
@@ -32,10 +33,16 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
     if start < 0 || b < 0 { return diagnostic::Stored.Ready; }
     let a = min(start, b);
     let message = rpc::string(item, "message");
+    let code .= json::member(item, "code");
+    let data .= json::member(item, "data");
+    let encoded_code = if rpc::nonnull(code) { wire_code } else { "" };
+    let encoded_data = if rpc::nonnull(data) { wire_data } else { "" };
     if partial < 0 { partial = fresh.data.len; }
     var at = partial;
     if fresh.entries.len >= unix::document_limit() / 192 ||
-       at + message.len + source.len > unix::document_limit() { return diagnostic::Stored.Overflow; }
+       at + message.len + source.len + encoded_code.len + encoded_data.len > unix::document_limit() {
+        return diagnostic::Stored.Overflow;
+    }
     var d = diagnostic::Diagnostic {
         start: a, end: b, line: range.start.line, last_line: range.end.line,
         starts_at_word: a != b && hx::char_is_word(hx::char_at(doc.text, a)),
@@ -47,7 +54,9 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
         ..
     };
     if !diagnostic::store_until(fresh, message, at, d.message, deadline_ns) ||
-       !diagnostic::store_until(fresh, source, at, d.source, deadline_ns) {
+       !diagnostic::store_until(fresh, source, at, d.source, deadline_ns) ||
+       !diagnostic::store_until(fresh, encoded_code, at, d.code, deadline_ns) ||
+       !diagnostic::store_until(fresh, encoded_data, at, d.data, deadline_ns) {
         return diagnostic::Stored.Pending;
     }
     partial = -1;
@@ -65,14 +74,14 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
         tag .= tag.next;
     }
     d.tags = diagnostic::Field { first_tag, fresh.data.len };
-    let code .= json::member(item, "code");
-    if rpc::nonnull(code) {
+    // A small synchronous report has no wire offsets. Keep its original
+    // serialization path, including when restoring a stored report.
+    if encoded_code.len == 0 && rpc::nonnull(code) {
         let p = fresh.data.len;
         rpc::value(fresh.data, code);
         d.code = diagnostic::Field { p, fresh.data.len };
     }
-    let data .= json::member(item, "data");
-    if rpc::nonnull(data) {
+    if encoded_data.len == 0 && rpc::nonnull(data) {
         let p = fresh.data.len;
         rpc::value(fresh.data, data);
         d.data = diagnostic::Field { p, fresh.data.len };
