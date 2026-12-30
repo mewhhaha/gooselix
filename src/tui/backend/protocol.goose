@@ -190,26 +190,11 @@ fn graphic_report(s: const u8[:]) {
     if before != true_color() || before_ul != extended_underlines() { protocol.epoch += 1; }
 }
 
-// Preserve traditional Alt-], Alt-P and Alt-_ unless the following bytes
-// identify a known control string. Wait for BEL or ST across short reads.
-fn string_report(bytes: const u8[:], final: bool) -> i64 {
-    for prefix in ["\x1b]11;","\x1bP1$r","\x1bP0$r","\x1b_G"] {
-        if bytes.len < prefix.len {
-            if !final && starts_with(prefix,bytes) { return 0; }
-            continue;
-        }
-        if !starts_with(bytes,prefix) { continue; }
-        for i in prefix.len..bytes.len {
-            let bel = bytes[i] == 7;
-            let st = bytes[i] == 27 && i+1 < bytes.len && bytes[i+1] == '\\';
-            if !bel && !st { continue; }
-            if bytes[1] == ']' { background_report(bytes[prefix.len..i]); }
-            if bytes[1] == 'P' { graphic_report(bytes[2..i]); }
-            return i + (if bel { 1 } else { 2 });
-        }
-        return if final || bytes.len >= 8192 { bytes.len } else { 0 };
-    }
-    -1
+// Only two control strings answer probes issued by this backend. Other
+// terminal replies are consumed by the input decoder and ignored here.
+fn string_report(bytes: const u8[:]) {
+    if starts_with(bytes,"\x1b]11;") { background_report(bytes[5..]); }
+    if starts_with(bytes,"\x1bP") { graphic_report(bytes[2..]); }
 }
 
 fn restore_background(out: u8[>..]&) {

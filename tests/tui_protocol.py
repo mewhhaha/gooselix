@@ -119,6 +119,19 @@ C-A = ":echo alternate"
         self.finish()
         self.assertIn(b"\x1b]11;rgb:0/1/aA23\x1b\\", self.packet)
 
+    def test_unrelated_terminal_reports(self):
+        path = self.file("responses.txt", b"tail\n")
+        self.start(path.name)
+        self.send(b"iA\x1b]10;rgb:0/1/aA23\x07\x1b]4;1;rgb:0/1/2\x1b\\"
+                  b"\x1bP>|WezTerm 20240402\x1b\\\x1bP1+r544e=787465726d\x1b\\B")
+        # A large response may cross the buffer limit many times. Its
+        # terminator can be split too. Only A, B and C are editor input.
+        self.send(b"\x1b]52;c;" + b"eHl6" * 25000 + b"\x1b")
+        time.sleep(0.06)
+        self.send(b"\\C\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"ABCtail\n")
+
     def test_palette_binding_column_and_activation(self):
         self.file("config/helix/config.toml", b'[keys.normal]\nF8 = "move_line_down"\n')
         path = self.file("commands.txt", b"first\nsecond\n")

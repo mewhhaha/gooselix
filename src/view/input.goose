@@ -260,26 +260,71 @@ fn escape_timeout(bytes: const u8[:]) -> bool {
     bytes == "\x1b" || bytes == "\x1b_"
 }
 
+struct InputDecoder {
+    paste_at: i64 = 0,
+    report_at: i64 = 0,
+    discard_report: bool = false,
+    escape: bool = false,
+}
+
+// OSC and DCS include responses to queries made by another application
+// before the editor started. Read the entire reply, including unfamiliar
+// payloads. Above 8 KiB release the buffered prefix and keep discarding
+// through the terminator so the rest cannot be interpreted as keystrokes.
+fn read_report(d: InputDecoder&, bytes: const u8[:]) -> i64 {
+    let first = if d.discard_report { 0 } else { max(2,d.report_at) };
+    for i in first..bytes.len {
+        let st = d.escape && bytes[i] == '\\';
+        d.escape = bytes[i] == 27;
+        if !st && bytes[i] != 7 { continue; }
+        if !d.discard_report && i < 8192 {
+            string_report(bytes[..(if st { i-1 } else { i })]);
+        }
+        d = InputDecoder {};
+        return i+1;
+    }
+    if d.discard_report || bytes.len >= 8192 {
+        d.discard_report = true;
+        return bytes.len;
+    }
+    d.report_at = bytes.len;
+    0
+}
+
 // Returns the byte count consumed, or zero when another read is required.
 // final resolves an isolated ESC on timeout. A bracketed paste always waits
 // for its closing delimiter so a stalled paste can never execute commands.
 fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
+    var decoder = InputDecoder {};
+    decode(decoder,bytes,final,key)
+}
+
+fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
     key.clear();
     if bytes.len == 0 { return 0; }
+    if d.discard_report { return read_report(d,bytes); }
     if bytes[0] != 27 { return decode_char(bytes, final, key, 0); }
     if bytes.len == 1 {
         if !final { return 0; }
         key.append("esc"); return 1;
     }
     if starts_with(bytes, PASTE_START) {
-        let end = find(bytes[PASTE_START.len..], PASTE_END);
-        if end < 0 { return 0; }
+        // Search each new chunk once, retaining enough trailing bytes
+        // to recognize an end marker split across two tty reads.
+        let scan = max(PASTE_START.len,d.paste_at);
+        let end = find(bytes[scan..], PASTE_END);
+        if end < 0 {
+            d.paste_at = bytes.len-PASTE_END.len+1;
+            return 0;
+        }
+        d.paste_at = 0;
         key.append("paste");
-        return PASTE_START.len + end + PASTE_END.len;
+        return scan + end + PASTE_END.len;
     }
     if bytes[1] == ']' || bytes[1] == 'P' || bytes[1] == '_' {
-        let n = string_report(bytes,final);
-        if n >= 0 { return n; }
+        if bytes.len == 2 {
+            if !final { return 0; }
+        } else if bytes[1] != '_' || bytes[2] == 'G' { return read_report(d,bytes); }
     }
     // Traditional Alt-prefixed arrows are ESC followed by ESC [ <key>.
     let alt = bytes.len >= 3 && bytes[1] == 27 && bytes[2] == '[';

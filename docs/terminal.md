@@ -129,7 +129,10 @@ selection into `editor.mouse-yank-register`. Middle click pastes before
 the pointer and Alt-middle click replaces the current selections.
 
 The backend queries terminal capabilities on entry. A reply can arrive
-after the first frame and trigger a repaint. In the default
+after the first frame and trigger a repaint. OSC and DCS replies for
+other applications are consumed through their terminators. The decoder
+retains at most 8 KiB between reads for these control strings and skips
+larger replies without turning their contents into editor keys. In the default
 `editor.kitty-keyboard-protocol = "auto"` mode, the decoder asks for
 disambiguated keys and alternate key codes only after the terminal reports
 support. A second query verifies the active flags. Incomplete support

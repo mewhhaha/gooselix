@@ -369,29 +369,16 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     ensure_cursor(e);
 }
 
-fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, paste_at: i64&) -> bool {
+fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, decoder: tui::InputDecoder&) -> bool {
     var key: u8[>..] = [];
     var offset = 0;
     while offset < bytes.len && !e.quit && !e.suspended {
-        if starts_with(bytes[offset..],tui::PASTE_START) {
-            // Search each new chunk once, retaining enough trailing bytes
-            // to recognize an end marker split across two tty reads.
-            let start = offset+tui::PASTE_START.len;
-            let scan = max(start,offset+paste_at);
-            let stop = find(bytes[scan..],tui::PASTE_END);
-            if stop < 0 {
-                paste_at = bytes.len-offset-tui::PASTE_END.len+1;
-                break;
-            }
-            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
-            pasted(e,bytes[start..scan+stop]);
-            paste_at = 0;
-            offset = scan+stop+tui::PASTE_END.len;
-            continue;
-        }
-        let n = tui::decode(bytes[offset..],final,key);
+        let n = tui::decode(decoder,bytes[offset..],final,key);
         if n <= 0 { break; }
-        if key == "focus" || key == "blur" {
+        if key == "paste" {
+            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
+            pasted(e,bytes[offset+tui::PASTE_START.len..offset+n-tui::PASTE_END.len]);
+        } else if key == "focus" || key == "blur" {
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
             if key == "focus" { tui::invalidate(frame); }
@@ -449,7 +436,7 @@ fn interactive(e: Editor&) -> bool {
     var signal: u8[128] = [0;128];
     var dirty = true;
     var last_byte = 0;
-    var paste_at = 0;
+    var decoder = tui::InputDecoder {};
     while !e.quit {
         if e.suspended {
             if e.service_active { svc::suspend_git(); svc::suspend_tags(); svc::stop_word_index(); }
@@ -514,9 +501,9 @@ fn interactive(e: Editor&) -> bool {
             if n <= 0 { break; }
             input.append(buf[..n]);
             last_byte = clock_ns();
-            dirty = process_input(e,frame,input,false,paste_at) || dirty;
+            dirty = process_input(e,frame,input,false,decoder) || dirty;
         } else if escape && clock_ns()-last_byte >= 20000000 {
-            dirty = process_input(e,frame,input,true,paste_at) || dirty;
+            dirty = process_input(e,frame,input,true,decoder) || dirty;
         }
     }
     discard_formats(e);

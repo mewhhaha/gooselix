@@ -259,6 +259,23 @@ fn test_input() {
     assert(tui::decode("\xe2\x82",false,key) == 0);
     assert(tui::decode("\xe2\x82x",false,key) == 2 && key == "�");
     assert(tui::decode("\x1b\x1b",true,key) == 1 && key == "esc");
+    var decoder = tui::InputDecoder {};
+    for event in [paste,"\x1b]10;rgb:0/1/aA23\x07","\x1b]4;1;rgb:0/1/2\x1b\\",
+                  "\x1bP>|WezTerm 20240402\x1b\\","\x1bP1+r544e=787465726d\x1b\\",
+                  "\x1b]52;c;eHl6\x07","\x1b]133;A\x07","\x1b]bad\x1b\\"] {
+        for i in event.len { assert(tui::decode(decoder,event[..i],false,key) == 0); }
+        assert(tui::decode(decoder,event,false,key) == event.len);
+        assert(key == (if event == paste { "paste" } else { "" }));
+    }
+    // Drop large strings as we read, including a split final ST. Neither
+    // a paste marker nor embedded key-like text can end the discard.
+    var large: u8[>..] = [];
+    large.append("\x1b]52;c;");
+    for i in 8300 { large.push('x'); }
+    assert(tui::decode(decoder,large,false,key) == large.len && key.len == 0);
+    assert(tui::decode(decoder,"\x1b[200~:q!\x1b",false,key) == 10 && key.len == 0);
+    assert(tui::decode(decoder,"\\i",false,key) == 1 && key.len == 0);
+    assert(tui::decode(decoder,"i",false,key) == 1 && key == "i");
 }
 
 fn test_themes() {
