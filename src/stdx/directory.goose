@@ -8,25 +8,45 @@ import platform.linux;
 
 struct NameRange { start: i64, end: i64 }
 
-fn sorted_entries(name: const u8[:], meta: path::Metadata, out: u8[>..]&) -> bool {
-    var bytes: u8[>..] = [];
-    var names: NameRange[>..] = [];
-    let item = [NameRange { .. }];
-    let budget = unix::document_limit();
-    let capacity = budget/bytes_of(item).len;
-    let room = budget-out.len;
-    let ok = every_entry(name,meta) { child =>
-        if names.len >= capacity || bytes.len+names.len+child.len+1 > room { return false; }
-        let start = bytes.len;
-        bytes.append(child);
-        names.push(NameRange { start: start, end: bytes.len });
-        true
-    };
-    if !ok { return false; }
-    sort(names) { a,b => compare(bytes[a.start..a.end],bytes[b.start..b.end]) < 0 };
-    for part in names {
-        out.append(bytes[part.start..part.end]);
-        out.push(0);
-    }
+root struct DirectoryNames {
+    bytes: u8[>..] = [],
+    ranges: NameRange[>..] = [],
+}
+
+fn remember_name(names: DirectoryNames&, child: const u8[:], room: i64) -> bool {
+    if names.ranges.len >= unix::document_limit()/bytes_of([NameRange { .. }]).len ||
+       names.bytes.len + names.ranges.len + child.len + 1 > room { return false; }
+    let start = names.bytes.len;
+    names.bytes.append(child);
+    names.ranges.push(NameRange { start, names.bytes.len });
     true
+}
+
+// Sorting offsets keeps names compact even for large search paths. A
+// merged list (PATH, theme roots) only needs one copy of each spelling.
+fn sorted_names(names: DirectoryNames&, out: u8[>..]&, unique: bool = false) {
+    let bytes = names.bytes[..];
+    sort(names.ranges) { a,b => compare(bytes[a.start..a.end],bytes[b.start..b.end]) < 0 };
+    var previous = NameRange { .. };
+    for part, i in names.ranges {
+        let name = bytes[part.start..part.end];
+        if unique && i > 0 && bytes[previous.start..previous.end] == name { continue; }
+        out.append(name);
+        out.push(0);
+        previous = part;
+    }
+}
+
+fn sorted_entries(name: const u8[:], meta: path::Metadata, out: u8[>..]&) -> bool {
+    var names = DirectoryNames {};
+    let room = unix::document_limit()-out.len;
+    let ok = every_entry(name,meta) { child => remember_name(names,child,room) };
+    if !ok { return false; }
+    sorted_names(names,out);
+    true
+}
+
+fn sorted_entries(name: const u8[:], out: u8[>..]&) -> bool {
+    var target: u8[>..] = [];
+    path::resolve_target(name,target) && sorted_entries(target,path::metadata(target),out)
 }

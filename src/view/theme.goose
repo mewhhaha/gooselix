@@ -3,8 +3,13 @@
 // the color of a parent's scope without redefining the scope itself.
 namespace tui;
 import std;
+import core.chars;
 import os;
 import stdx.path;
+import stdx.directory;
+import stdx.fs;
+import stdx.remove;
+import platform.linux;
 import view.graphics;
 import loader.toml;
 import view.theme_data;
@@ -36,7 +41,7 @@ fn theme_directory(out: ThemeDirectory[>..]&, root: const u8[:], subdir: const u
     dir.path.append(root);
     dir.path.append(subdir);
     for &seen in out { if seen.path == dir.path { return; } }
-    if is_dir(dir.path) { out.push(dir); }
+    if path::directory(dir.path) { out.push(dir); }
 }
 
 fn theme_directories(out: ThemeDirectory[>..]&) {
@@ -57,8 +62,7 @@ fn theme_directories(out: ThemeDirectory[>..]&) {
 
 fn valid_theme(name: const u8[:]) -> bool {
     if name.len == 0 || name.len > 256 || name == "." || name == ".." { return false; }
-    for c in name { if c < 32 || c == '/' || c == 127 { return false; } }
-    true
+    !contains(name,0) && !contains(name,'/') && hx::valid_utf8(name)
 }
 
 fn has_theme(name: const u8[:]) -> bool {
@@ -68,35 +72,23 @@ fn has_theme(name: const u8[:]) -> bool {
 }
 
 fn theme_names(out: u8[>..]&) {
-    for source, i in THEME_SOURCES {
-        if i != 0 { out.push('\n'); }
-        out.append(source.name);
-    }
+    var names = disk::DirectoryNames {};
+    let room = unix::document_limit() - out.len;
+    for source in THEME_SOURCES { let _ = disk::remember_name(names,source.name,room); }
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
-    var seen: u8[..256][>..] = [];
-    for &dir in dirs {
-        var entries: u8[>..] = [];
-        if !list_dir(dir.path,entries) { continue; }
-        var begin = 0;
-        for i in entries.len+1 {
-            if i < entries.len && entries[i] != '\n' { continue; }
-            let file = entries[begin..i];
-            begin = i+1;
-            if !ends_with(file,".toml") { continue; }
-            let name = file[..file.len-5];
-            if !valid_theme(name) || theme_index(name) >= 0 { continue; }
-            var known = false;
-            for &item in seen { if item == name { known = true; break; } }
-            if !known {
-                var value: u8[..256] = "";
-                value.append(name);
-                seen.push(value);
-            }
-        }
+    fn offer(file: const u8[:]) -> bool {
+        if !ends_with(file,".toml") { return true; }
+        let name = file[..file.len-5];
+        !valid_theme(name) || disk::remember_name(names,name,room)
     }
-    sort(seen) { a,b => compare(a,b) < 0 };
-    for &item in seen { out.push('\n'); out.append(item); }
+    var target: u8[>..] = [];
+    for &dir in dirs {
+        target.clear();
+        if !path::resolve_target(dir.path,target) { continue; }
+        let _ = disk::every_entry(target,path::metadata(target)) { file => offer(file) };
+    }
+    disk::sorted_names(names,out,true);
 }
 
 fn theme_bucket(key: const u8[:]) -> i64 {
@@ -357,7 +349,8 @@ fn theme_layers(name: const u8[:], src: const u8[:], provided: bool, dirs: const
                     format(file,dir.path,"/",key,".toml");
                     let meta = path::metadata(file);
                     if !path::regular(meta) { continue; }
-                    if meta.size > 1048576 || !read_file(file,source) { return false; }
+                    if meta.size > 1048576 || !disk::prefix(file,1048577,source) ||
+                       source.len-start > 1048576 { return false; }
                     origin = i;
                     break;
                 }

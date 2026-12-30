@@ -1,6 +1,7 @@
 // xtask/src/helpers.rs.
 namespace xtask;
 import os;
+import stdx.directory;
 import stdx.path;
 import stdx.fs;
 import view.encoding;
@@ -37,8 +38,8 @@ fn files(base: const u8[:], filename: const u8[:], out: u8[>..]&) -> bool {
         var dir: u8[>..] = [];
         path::join(base,relative,dir);
         var names: u8[>..] = [];
-        if !list_dir(dir,names) { return false; }
-        for name in split(names,'\n') {
+        if !disk::sorted_entries(dir,names) { return false; }
+        for name in split(names,0) {
             if name.len == 0 { continue; }
             var file: u8[>..] = [];
             path::join(dir,name,file);

@@ -42,11 +42,10 @@ fn cache_paths(cursor: i64, enabled: bool) {
         if path_names.len + entry.len > limit || path_options.len >= capacity { return false; }
         // Like DirEntry::metadata, inspect the link itself. Reading by
         // directory descriptor also covers entries beyond PATH_MAX.
-        var data: u8[256] = [0;256];
-        if unix::hx_stat_at(entry, data[..], fd, 256) == 0 {
-            let mode = path::stat_fields(data).mode;
+        let meta = path::metadata_at(fd, entry);
+        if meta.exists {
             path_names.append(entry);
-            path_options.push(PathOption { path_names.len as u32, mode as u16, .. });
+            path_options.push(PathOption { path_names.len as u32, meta.mode as u16, .. });
         }
         true
     }

@@ -245,6 +245,13 @@ fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
     return result;
 }
 
+// Inspect an entry without following its final symlink.
+fn metadata_at(fd: i64, name: const u8[:]) -> Metadata {
+    var data: u8[256] = [0;256];
+    if unix::hx_stat_at(name,data[..],fd,256) != 0 { return Metadata {}; }
+    return stat_fields(data);
+}
+
 fn descriptor(fd: i64) -> Metadata {
     var data: u8[256] = [0;256];
     if unix::hx_fstat(fd,data[..]) < 0 { return Metadata {}; }

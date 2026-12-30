@@ -42,6 +42,27 @@ class Maintenance(unittest.TestCase):
         self.assertIn("Default keybinds", (book / "static-cmd.md").read_text())
         self.assertIn("`:quit`", (book / "typable-cmd.md").read_text())
 
+    def test_newlines_in_checkout_entries(self):
+        # A corpus file with an embedded line break is still one file.
+        original = self.themes
+        folder = self.root / "themes"
+        original.rename(folder)
+        original.symlink_to(folder)
+        (original / "accent\nlayer.toml").write_text('inherits="default"\n')
+        (original / ".toml").write_text("ignored")
+        self.invoke("theme-check")
+        (original / "accent\nlayer.toml").write_text('x="missing"\n')
+        self.assertIn("accent\nlayer", self.invoke("theme-check", rc=1))
+        self.invoke("theme-check", "layer")
+        corpus = self.root / "tests/indent"
+        corpus.mkdir(parents=True)
+        (corpus / "no\nmatch.txt").write_text("a\n")
+        self.assertIn("no\nmatch.txt: no configured language", self.invoke("indent-check", rc=1))
+        highlights = self.root / "tests/query/highlights/rust"
+        highlights.mkdir(parents=True)
+        (highlights / "split\ncase.rs").write_text("fn one() {}\n")
+        self.assertIn("split\ncase.rs: skipped", self.invoke("highlight-check", "rust"))
+
     def test_theme_failures_and_filters(self):
         (self.themes / "source.toml").write_text('''"comment" = {fg="ink",modifiers=["italic"]}
 [palette]

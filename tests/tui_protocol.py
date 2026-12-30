@@ -430,6 +430,49 @@ render = true
         self.finish()
         self.assertEqual(path.read_bytes(), original)
 
+    def test_command_name_sources(self):
+        # Discovery follows search directory symlinks. Duplicate entries
+        # and a newline within a name must not create extra completions.
+        self.file("bin/a/gxomega")
+        self.file("bin/a/gxone")
+        self.file("bin/b/gxone")
+        self.file("bin/b/gxfile\nsplit")
+        self.file("bin/b/gxfoo" + os.fsdecode(b"\xff"))
+        (self.root / "bin/b/gxlink").symlink_to("missing")
+        (self.root / "bin/b/gxfolder").mkdir()
+        (self.root / "bin/other").symlink_to("b")
+        self.env["PATH"] = os.pathsep.join([str(self.root / "bin/a"), str(self.root / "bin/other"),
+                                            self.env["PATH"]])
+        self.file("config/helix/themes/000first.toml", b'inherits = "default"\n')
+        linked = self.root / "config/helix/runtime/themes"
+        linked.parent.mkdir(parents=True)
+        (self.root / "shared-themes").mkdir()
+        linked.symlink_to(self.root / "shared-themes")
+        self.file("config/helix/runtime/themes/000first.toml", b'inherits = "default"\n')
+        self.file("config/helix/runtime/themes/000then.toml", b'inherits = "default"\n')
+        self.file("config/helix/runtime/themes/junk\n000wrong.toml")
+        self.file("input.txt", b"sample\n")
+        self.start("input.txt")
+        self.send(b":sh gx")
+        visible = self.prompt_frame(b":sh gx")
+        self.assertIn("gxlink", visible)
+        self.assertIn("gxomega", visible)
+        self.assertNotIn("gxfoo", visible)
+        self.assertNotIn("gxfolder", visible)
+        self.assertEqual(visible.count("gxone"), 1)
+        self.send(b"filespl\t")
+        self.prompt_frame(":sh gxfile↵split".encode())
+        self.send(b"\x1b[27u:theme \t")
+        self.prompt_frame(b":theme 000first")
+        self.send(b"\t")
+        self.prompt_frame(b":theme 000then")
+        self.send(b"\t")
+        self.prompt_frame(b":theme acid")
+        self.send(b"\x1b[27u:theme junkwrong\t")
+        self.prompt_frame(":theme junk↵000wrong".encode())
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
     def test_command_file_styles(self):
         self.file("config/helix/config.toml", b'theme = "paths"\n[editor]\ntrue-color = true\n')
         self.file("config/helix/themes/paths.toml", b"""

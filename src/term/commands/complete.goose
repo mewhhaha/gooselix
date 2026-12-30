@@ -14,6 +14,9 @@ import loader.ignore;
 import loader.walk;
 import lsp.commands;
 import stdx.path;
+import stdx.directory;
+import stdx.remove;
+import platform.linux;
 import view.document;
 import view.encoding;
 import view.editor;
@@ -66,30 +69,30 @@ fn program_names(out: u8[>..]&) {
     var dirs: u8[>..] = [];
     if !env("PATH",dirs) { return; }
     if program_dirs != dirs {
+        programs.clear();
+        var names = disk::DirectoryNames {};
+        let room = unix::document_limit();
+        // Keep regular files and links just like ui::completers::program.
+        // Query the directory descriptor only for filesystems without d_type.
+        fn offer(fd: i64, file: const u8[:], kind: u8) -> bool {
+            var take = kind == disk::DT_REG || kind == disk::DT_LNK;
+            if kind == disk::DT_UNKNOWN {
+                let mode = path::metadata_at(fd,file).mode & 0xF000;
+                take = mode == 0x8000 || mode == 0xA000;
+            }
+            !take || !hx::valid_utf8(file) || disk::remember_name(names,file,room)
+        }
+        var target: u8[>..] = [];
+        for dir in split(dirs,':') {
+            target.clear();
+            if dir.len == 0 || !path::resolve_target(dir,target) { continue; }
+            let _ = disk::every_entry_at(target,path::metadata(target)) { fd,file,kind =>
+                offer(fd,file,kind)
+            };
+        }
+        disk::sorted_names(names, programs, true);
         program_dirs.clear();
         program_dirs.append(dirs);
-        programs.clear();
-        var names: u8[..256][>..] = [];
-        var entries: u8[>..] = [];
-        var full: u8[>..] = [];
-        for dir in split(dirs,':') {
-            entries.clear();
-            if !list_dir(dir,entries) { continue; }
-            for file in split(entries,'\n') {
-                if file.len == 0 || file.len > 256 { continue; }
-                full.clear();
-                path::join(dir,file,full);
-                let kind = path::metadata(full,false).mode & 0xF000;
-                if kind != 0x8000 && kind != 0xA000 { continue; }
-                var item: u8[..256] = "";
-                item.append(file);
-                names.push(item);
-            }
-        }
-        sort(names) { a,b => compare(a,b) < 0 };
-        for &name,i in names {
-            if i == 0 || names[i-1] != name { line::add(programs,name); }
-        }
     }
     out.append(programs);
 }
@@ -127,7 +130,8 @@ fn finish_option(e: Editor&, offset: i64) {
 // Use literal punctuation here. Picker-specific query syntax is not active.
 fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, from: i64,
                kind: cmdline::TokenKind, paths: bool = false, flags: bool = false,
-               styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "") {
+               styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "",
+               filenames: bool = false) {
     let query = if paths && token[from..] == "~" { home_name } else { token[from..] };
     var m = fuzzy::Matcher {};
     fuzzy::parse(m,query,paths,false);
@@ -136,7 +140,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
     var row = 0;
     // A filename can contain a newline. Keep path candidates separate
     // through matching and use prompt_ends for the completed token.
-    let separator: u8 = if paths { 0 } else { '\n' };
+    let separator: u8 = if paths || filenames { 0 } else { '\n' };
     for name in split(names,separator) {
         let score = if query.len == 0 { 0 } else { fuzzy::score(m,name) };
         if name.len > 0 && score >= 0 {
@@ -245,7 +249,7 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
     } else if name == "lsp_workspace_command" || ends_with(name,"language_servers") {
         svc::prompt_names(name,names);
     } else { return; }
-    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name);
+    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name,name == "theme" || name == "program");
 }
 
 fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: i64) {

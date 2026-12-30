@@ -2,6 +2,7 @@
 // parsed rules as the renderer, with errors for its recoverable warnings.
 namespace xtask;
 import os;
+import stdx.directory;
 import loader.toml;
 import view.graphics;
 import view.theme;
@@ -106,13 +107,13 @@ fn theme_check() -> bool {
     var dirs: tui::ThemeDirectory[>..] = [];
     tui::theme_directory(dirs,RUNTIME,"/themes");
     var names: u8[>..] = [];
-    if !list_dir(THEMES,names) { print("Could not read ",THEMES); return false; }
+    if !disk::sorted_entries(THEMES,names) { print("Could not read ",THEMES); return false; }
     var ok = true;
     for name in ["default","base16_default"] {
         if selected(name) && !check_theme(name,dirs) { ok = false; }
     }
-    for file in split(names,'\n') {
-        if !ends_with(file,".toml") { continue; }
+    for file in split(names,0) {
+        if file.len <= 5 || !ends_with(file,".toml") { continue; }
         let name = file[..file.len-5];
         if selected(name) && !check_theme(name,dirs) { ok = false; }
     }
