@@ -128,7 +128,7 @@ fn index_languages() {
     unindexed = -1;
     glob::restore(matcher,glob::Mark { code:0,intervals:0,bytes:0 });
     for n in language_count() {
-        let i = if profiles.order.len == 0 { n } else { profiles.order[n] };
+        let i = configured_id(n);
         let lang = language(i);
         if lookup(by_name,lang.name) < 0 { insert(by_name,lang.name,i); }
         var at = 0;
@@ -155,7 +155,7 @@ fn language_name(id: i64) -> const u8[:] {
 // a Markdown fence or an injection. The loader exposes a separate lookup.
 fn language_for_scope(scope: const u8[:]) -> i64 {
     for n in language_count() {
-        let id = if profiles.order.len == 0 { n } else { profiles.order[n] };
+        let id = configured_id(n);
         if language(id).scope == scope { return id; }
     }
     return -1;

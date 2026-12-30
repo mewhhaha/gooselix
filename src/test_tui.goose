@@ -1293,7 +1293,15 @@ fn dump_injection_aliases() {
     var labels: u8[>..] = [];
     var names: u8[>..] = [];
     read_stdin(labels);
-    for label in split(labels,'\n') {
+    let config,body,found = split_once(labels,30);
+    assert(found);
+    if config.len > 0 {
+        var profiles = syntax::Profiles {};
+        var err: u8[>..] = [];
+        assert(syntax::load_profiles(profiles,config,err));
+        syntax::install_profiles(profiles);
+    }
+    for label in split(body,'\n') {
         if label.len == 0 { continue; }
         let id = ts::injection_language(label);
         names.append(if id < 0 { "?" } else { syntax::language_name(id) });

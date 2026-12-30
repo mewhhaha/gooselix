@@ -47,7 +47,8 @@ fn injection_patterns() {
     alias_literals.clear();
     var regex = hxre::Program {};
     var err: u8[>..] = [];
-    for i in syntax::language_count() {
+    for n in syntax::language_count() {
+        let i = syntax::configured_id(n);
         let pattern = syntax::language(i).injection_regex;
         if pattern.len == 0 { continue; }
         err.clear();
@@ -72,7 +73,7 @@ fn injection_language(name: const u8[:]) -> i64 {
 fn injection_match(name: const u8[:]) -> InjectionMatch {
     // Fence info strings can include long option lists. Match the whole
     // label without retaining oversized strings in the hot alias table.
-    if name.len == 0 || name.len > 65536 { return InjectionMatch {}; }
+    if name.len == 0 { return InjectionMatch {}; }
     let id = syntax::language_id(name);
     if id >= 0 { return InjectionMatch { language:id, length:name.len, .. }; }
     if alias_generation != syntax::generation { injection_patterns(); }

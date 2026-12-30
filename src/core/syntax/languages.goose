@@ -57,6 +57,12 @@ var generation = 0;
 
 fn language_count() -> i64 { return max(LANGUAGES.len,profiles.indices.len); }
 
+// Document IDs stay stable when a profile is moved to the end of the
+// merged languages.toml array. Lookups that resolve ties use array order.
+fn configured_id(n: i64) -> i64 {
+    return if profiles.order.len == 0 { n } else { profiles.order[n] };
+}
+
 fn property(f: Field, fallback: const u8[:]) -> const u8[:] {
     if f.start < 0 { return fallback; }
     return profiles.bytes[f.start..f.end];
