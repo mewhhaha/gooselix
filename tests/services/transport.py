@@ -37,6 +37,20 @@ def receive(stream):
     expect("textDocument/didSave")
     change("a", 1002, "")
     expect("textDocument/didClose")
+    opened = expect("textDocument/didOpen")
+    assert opened == {"textDocument": dict(uri="file:///a.rs", languageId="rust", version=1003, text=original)}
+    saved = expect("textDocument/didSave")
+    assert saved == {"textDocument": dict(uri="file:///a.rs"), "text": original}
+    giant = "\x01" * (3 * 1024 * 1024) + "🐈\n"
+    changed = expect("textDocument/didChange")
+    assert changed["textDocument"] == {"uri": "file:///a.rs", "version": 1004}
+    assert changed["contentChanges"] == [dict(
+        range=dict(start=dict(line=0, character=0), end=dict(line=2, character=524402)),
+        text=giant,
+    )]
+    opened = expect("textDocument/didOpen")
+    assert opened == {"textDocument": dict(uri="file:///b.rs", languageId="rust", version=8, text=giant)}
+    assert expect("textDocument/didClose") == {"textDocument": dict(uri="file:///a.rs")}
     # Partial writes must finish the frame before sending a cancellation.
     assert expect("workspace/symbol", 3) == {"query": "y" * 524288}
     assert expect("$/cancelRequest") == {"id": 3}

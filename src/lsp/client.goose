@@ -7,6 +7,7 @@ import lsp.transport;
 import lsp_types.client_capabilities;
 import event.debounce;
 import platform.linux;
+import stdx.pool;
 
 namespace req = lsp_request;
 namespace notify = lsp_notification;
@@ -24,6 +25,7 @@ struct Client {
     capabilities: svc_pool::Span = svc_pool::Span {},
     initialized: bool = false,
     uri: svc_pool::Span = svc_pool::Span {}, previous: svc_pool::Span = svc_pool::Span {}, version: i64 = -1,
+    previous_end: Position = Position {}, previous_missing: bool = false,
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
     sync_kind: i64 = 1, send_save: bool = true, save_text: bool = false,
     resolve_completion: bool = false,
@@ -59,6 +61,7 @@ fn reset(client: Client&) {
     client.initialized = false;
     svc_pool::clear(client.uri);
     svc_pool::release(snapshot_pool, client.previous);
+    client.previous_missing = false;
     client.version = -1;
     client.encoding = OffsetEncoding.Utf16;
     client.sync_kind = 1;
@@ -351,15 +354,32 @@ fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], l
     p.append(",\"languageId\":");
     json::format_string(p, language);
     p.append(",\"text\":");
+    if text.len >= rpc::STREAM_THRESHOLD {
+        return rpc::text_notification(wire, rpc::Snapshot.Open, notify::DidOpenTextDocument, p, text);
+    }
     json::format_string(p, text);
     p.append("}}");
     return rpc::notification(wire, notify::DidOpenTextDocument, p);
 }
 
+// The last valid LSP position is sufficient to replace a full revision
+// when several providers cannot all retain incremental snapshots.
+fn remember_snapshot(client: Client&, text: const u8[:]) {
+    svc_pool::release(snapshot_pool, client.previous);
+    client.previous_missing = false;
+    if client.sync_kind != 2 { return; }
+    if !pooled::fits(snapshot_pool, text.len, unix::document_limit()) {
+        client.previous_missing = true;
+        client.previous_end = advance_position(Position {}, text, client.encoding);
+        return;
+    }
+    svc_pool::replace(snapshot_pool, client.previous, text);
+}
+
 fn attach(client: Client&, uri: const u8[:], text: const u8[:], version: i64) {
     svc_pool::add(client.uri, uri);
     client.version = version;
-    if client.sync_kind == 2 { svc_pool::replace(snapshot_pool, client.previous, text); }
+    remember_snapshot(client, text);
 }
 
 fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
@@ -373,10 +393,12 @@ fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: 
 // the document after the preceding changes, so compute the start in the
 // output snapshot and extend it by the removed text from the input.
 fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding,
-                        changes: const diff::Change[:], starts: const i64[:]) {
+                        changes: const diff::Change[:], starts: const i64[:]) -> bool {
+    let limit = min(unix::document_limit(), rpc::MAX_MESSAGE_BYTES) - 512;
     var start = Position {};
     var previous = 0;
     for h, i in changes {
+        if 6 * (h.b - h.a) > limit - out.len { return false; }
         if i > 0 { out.append("},{"); }
         if i == 0 && starts.len > 0 {
             start = pos_to_lsp_pos(Document { text, starts, encoding }, h.a);
@@ -390,20 +412,33 @@ fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], enco
         json::format_string(out, text[h.a..h.b]);
         previous = h.a;
     }
+    true
 }
 
-fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) {
+fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) -> bool {
     let prefix, suffix = diff::equal_edges(old, text);
     // Expand a shared edge if it splits a CRLF. LSP has no position between
     // the two bytes of a single line ending.
     let a = prefix - (if between_crlf(old, prefix) || between_crlf(text, prefix) { 1 } else { 0 });
     let b = suffix - (if between_crlf(old, old.len - suffix) || between_crlf(text, text.len - suffix) { 1 } else { 0 });
+    let limit = min(unix::document_limit(), rpc::MAX_MESSAGE_BYTES) - 512;
+    if 6 * (text.len - a - b) > limit - out.len { return false; }
     let start = advance_position(Position {}, old[..a], encoding);
     let end = advance_position(start, old[a..old.len - b], encoding);
     out.append("\"range\":");
     write_range(out, Range { start, end });
     out.append(",\"text\":");
     json::format_string(out, text[a..text.len - b]);
+    true
+}
+
+fn replacement_change(wire: rpc::Transport&, uri: const u8[:], end: Position, text: const u8[:], version: i64) -> bool {
+    var p: u8[>..] = [];
+    text_document(p, uri, version);
+    p.append("},\"contentChanges\":[{\"range\":");
+    write_range(p, Range { Position {}, end });
+    p.append(",\"text\":");
+    rpc::text_notification(wire, rpc::Snapshot.Replacement, notify::DidChangeTextDocument, p, text)
 }
 
 fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
@@ -414,8 +449,12 @@ fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
     var p: u8[>..] = [];
     text_document(p, uri, version);
     p.append("},\"contentChanges\":[{");
-    if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts); }
-    else { incremental_change(p, previous, text, client.encoding); }
+    let fits = if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts) }
+               else { incremental_change(p, previous, text, client.encoding) };
+    if !fits {
+        let end = advance_position(Position {}, previous, client.encoding);
+        return replacement_change(wire, uri, end, text, version);
+    }
     p.append("}]}");
     return rpc::notification(wire, notify::DidChangeTextDocument, p);
 }
@@ -424,13 +463,15 @@ fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version
               edits: const diff::Change[:] = [], starts: const i64[:] = []) -> bool {
     event::dismiss(client.changed);
     if client.uri.len == 0 || version <= client.version { return false; }
-    let old = svc_pool::view(snapshot_pool, client.previous);
-    if !notify_change(client, wire, svc_pool::bytes(client.uri), old, text, version, edits, starts) { return false; }
-    client.version = version;
-    if client.sync_kind == 2 {
-        svc_pool::release(snapshot_pool, client.previous);
-        svc_pool::replace(snapshot_pool, client.previous, text);
+    let uri = svc_pool::bytes(client.uri);
+    if client.previous_missing {
+        if !replacement_change(wire, uri, client.previous_end, text, version) { return false; }
+    } else {
+        let old = svc_pool::view(snapshot_pool, client.previous);
+        if !notify_change(client, wire, uri, old, text, version, edits, starts) { return false; }
     }
+    client.version = version;
+    remember_snapshot(client, text);
     true
 }
 
@@ -441,6 +482,9 @@ fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], t
     p.push('}');
     if client.save_text {
         p.append(",\"text\":");
+        if text.len >= rpc::STREAM_THRESHOLD {
+            return rpc::text_notification(wire, rpc::Snapshot.Save, notify::DidSaveTextDocument, p, text);
+        }
         json::format_string(p, text);
     }
     p.push('}');
@@ -462,6 +506,7 @@ fn notify_close(wire: rpc::Transport&, uri: const u8[:]) {
 fn detach(client: Client&) {
     svc_pool::clear(client.uri);
     svc_pool::release(snapshot_pool, client.previous);
+    client.previous_missing = false;
     client.version = -1;
     event::dismiss(client.changed);
 }

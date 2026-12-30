@@ -48,6 +48,17 @@ fn to_upper_case(text: const u8[:], out: u8[>..]&) {
     }
 }
 
+// Snippet transforms use char::to_lowercase on the capture iterator.
+// In particular, a final uppercase sigma stays an ordinary sigma.
+fn to_lower_case_with(text: const u8[:], out: u8[>..]&) {
+    var p = 0;
+    while p < text.len {
+        let ch,next = decode_char(text,p);
+        append_lowercase(out,ch);
+        p = next;
+    }
+}
+
 // String lowercasing handles Greek final sigma using the surrounding
 // cased scalars. switch_case instead maps individual characters.
 fn cased_after(text: const u8[:], pos: i64) -> bool {

@@ -70,7 +70,7 @@ fn diagnostic_rows(report: i64, rows: DiagnosticRow[>..]&, data: u8[>..]&) {
         let r = lsp::read_range(json::member(node, "range"));
         if r.start.line >= 0 && r.start.character >= 0 && r.end.line >= 0 && r.end.character >= 0 {
             let item = Item { row: r.start.line, col: r.start.character,
-                              last_row: r.end.line, last_col: r.end.character, index: encoding, .. };
+                              last_row: r.end.line, last_col: r.end.character, index: encoding, show_diagnostic: true, .. };
             let source = data.len;
             data.append(rpc::string(node, "source"));
             let code = data.len;
@@ -186,7 +186,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
         let entry = diagnostics.entries[index];
         result.push_jump = true;
         select(hx::with_direction(hx::range(entry.start, entry.end), name != "goto_prev_diag"));
-        status(diagnostic::field(diagnostics, entry.message));
+        result.show_diagnostic = true;
     }
     true
 }

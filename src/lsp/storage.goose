@@ -6,6 +6,7 @@
 namespace svc_pool;
 
 import slice_pool;
+import stdx.pool;
 
 var byte_pool = slice_pool<u8> {};
 var integer_pool = slice_pool<i64> {};
@@ -18,15 +19,34 @@ fn view<T>(pool: slice_pool<T>&, target: Span) -> T[:] {
 
 // Callers initialize every new element. Keep short allocations on growth
 // and release the entire capacity on session teardown.
+fn grow<T>(pool: slice_pool<T>&, target: Span&, end: i64) {
+    let next = if target.capacity == 0 { alloc_slice(pool, end) }
+               else { realloc_slice(pool, pool.items[target.at..target.at + target.capacity], end) };
+    target.at = pool.items.range_index(next);
+    target.capacity = end;
+}
+
+fn capacity(target: Span, n: i64) -> i64 {
+    max(n, target.capacity + max(1, target.capacity / 2))
+}
+
 fn resize<T>(pool: slice_pool<T>&, target: Span&, n: i64) {
-    if n > target.capacity {
-        let end = max(n, target.capacity + max(1, target.capacity / 2));
-        let next = if target.capacity == 0 { alloc_slice(pool, end) }
-                   else { realloc_slice(pool, pool.items[target.at..target.at + target.capacity], end) };
-        target.at = pool.items.range_index(next);
-        target.capacity = end;
-    }
+    if n > target.capacity { grow(pool, target, capacity(target, n)); }
     target.len = n;
+}
+
+// Leave the original span untouched on failure. Try the exact count
+// when 50% growth would no longer fit in the shared arena.
+fn reserve<T>(pool: slice_pool<T>&, target: Span&, n: i64, limit: i64) -> bool {
+    if n < 0 || n > limit { return false; }
+    if n <= target.capacity { return true; }
+    var end = capacity(target, n);
+    if !pooled::fits(pool, end, limit, target.at, target.capacity) {
+        if n == end || !pooled::fits(pool, n, limit, target.at, target.capacity) { return false; }
+        end = n;
+    }
+    grow(pool, target, end);
+    true
 }
 
 fn release<T>(pool: slice_pool<T>&, target: Span&) {

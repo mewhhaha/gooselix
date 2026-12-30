@@ -78,9 +78,9 @@ The [language server registry](../src/lsp/connections.goose) and [debugger regis
 
 On shutdown the editor queues `shutdown` and `exit` in order for every language server without waiting for individual replies. A shared one-second deadline caps blocked writes. Debuggers receive `disconnect`. The process manager reaps children in batches so an unresponsive process does not delay delivery to the others.
 
-When a server requests full-document synchronization, Gooselix retains one pending snapshot per URI between ordinary messages. Switching focus can update a different document in the same batch. Requests, opens, saves and closes preserve their order. The transport escapes snapshot text in 32 KiB chunks as the connection drains. Canceling a queued request releases its payload immediately. A partly sent request finishes its frame before the cancellation goes out.
+When a server requests full-document synchronization, Gooselix retains one pending snapshot per URI between ordinary messages. Switching focus can update a different document in the same batch. Requests, opens, saves and closes preserve their order. The transport escapes snapshot text in 32 KiB chunks as the connection drains. `didOpen`, `didSave` and whole-range incremental replacements use the same streaming path for large documents. Pending copies of identical text at least 64 KiB long share one immutable snapshot across providers. Canceling a queued request releases its payload immediately. A partly sent request finishes its frame before the cancellation goes out.
 
-The editor records transaction boundaries for incremental synchronization. Each edit starts at its position in the updated snapshot and spans the removed text in the server's negotiated encoding. For multi-cursor edits, this leaves unchanged text between selections out of the protocol messages. Diagnostics, inlay hints, links, colors and snippets use the same verified ranges when available. When history travel or a composed edit changes other regions, the client derives the change from the two snapshots.
+The editor records transaction boundaries for incremental synchronization. Each edit starts at its position in the updated snapshot and spans the removed text in the server's negotiated encoding. For multi-cursor edits, this leaves unchanged text between selections out of the protocol messages. Diagnostics, inlay hints, links, colors and snippets use the same verified ranges when available. When history travel or a composed edit changes other regions, the client derives the change from the two snapshots. If the pool for previous revisions fills, the client remembers the old end position in the provider’s encoding and streams a replacement for that range. A frame beyond the 64 MiB protocol limit or a connection that would exhaust the configured Wasm storage is closed. Other connections and editor buffers remain open.
 
 Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
@@ -185,6 +185,13 @@ python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
 python3 -B tests/services/transactions.py
 python3 -B tests/services/review.py --editor build/hx
+```
+
+To exercise transport streaming with a small Wasm stack, run the following loopback test. It sends a 3 MiB document that expands beyond 18 MiB when escaped, splits a UTF-8 scalar across two chunks and verifies cancellation after partial writes.
+
+```sh
+make BUILD=build/small STACK_RESERVE=16M build/small/test_services
+GOOSELIX_TEST_SERVICES=build/small/test_services python3 -B tests/services/transport.py
 ```
 
 The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, concurrent formatting and save requests, deferred save notifications, workspace folder registration and trust revocation with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The [transport tests](../tests/services/transport.py) check per-document ordering across 1,000 revisions, control and Unicode escapes at chunk boundaries, and cancellations before and during a large write. The [background debugger tests](../tests/services/background.py) cover pending TCP connects, startup cancellation before and after the initialize reply, breakpoint changes during configuration, delayed replies after a step, and an interrupted replacement of a stopped debugger. The [session stress test](../tests/services/sessions.py) holds 15 language servers and seven debug adapters open at once. It checks per-root isolation, seven providers on one document, process reuse, hung peers, child reaping and reclamation of all protocol storage after shutdown.

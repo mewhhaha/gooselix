@@ -41,7 +41,7 @@ fn elaborate(elements: Element[>..]&) {
 fn capture(out: u8[>..]&, cap: const u8[:], instruction: const u8[:]) {
     if instruction.len == 0 { out.append(cap); return; }
     if instruction == "/upcase" { hx::to_upper_case(cap, out); }
-    else if instruction == "/downcase" { hx::to_lower_case(cap, out); }
+    else if instruction == "/downcase" { hx::to_lower_case_with(cap, out); }
     else if instruction == "/pascalcase" { hx::to_pascal_case(cap, out); }
     else if instruction == "/camelcase" { hx::to_camel_case(cap, out); }
     else if instruction == "/capitalize" {

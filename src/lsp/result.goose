@@ -23,7 +23,7 @@ root struct Result {
     show_document: bool = false, take_focus: bool = false, external: bool = false,
     show_provider: i64 = 0, show_id: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
-    completion: bool = false, error: bool = false, push_jump: bool = false,
+    completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
     renames: RenameFile[>..] = [],
@@ -66,6 +66,7 @@ fn clear_result() {
     result.completion = false;
     result.error = false;
     result.push_jump = false;
+    result.show_diagnostic = false;
     result.edits.clear();
     result.files.clear();
     result.renames.clear();
@@ -145,7 +146,7 @@ struct Item {
     start: i64 = -1, end: i64 = -1,
     row: i64 = 0, col: i64 = 0, last_row: i64 = -1, last_col: i64 = -1,
     index: i64 = 0, provider: i64 = 0,
-    pending: i64 = 0, resolved: bool = false,
+    pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
 }
 
 root struct Menu {

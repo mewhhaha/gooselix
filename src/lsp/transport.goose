@@ -7,6 +7,8 @@ import std;
 import lsp.storage;
 import os;
 import platform.process;
+import platform.linux;
+import stdx.pool;
 import lsp.protocol;
 import lsp.jsonrpc;
 import lsp_types.notification;
@@ -23,12 +25,15 @@ struct Request {
     target: i64 = -1,
 }
 
+enum Snapshot { Full, Open, Save, Replacement }
+
 struct Packet {
     data: svc_pool::Span = svc_pool::Span {},
     pos: i64 = 0, request: i64 = 0, canceled: bool = false,
-    // A nonempty URI denotes a deferred full-document change. Its text
-    // remains unescaped until the transport reaches this packet.
+    // Only unsent full changes have a URI for coalescing. Other streamed
+    // notifications carry their complete JSON prefix and form a barrier.
     uri: svc_pool::Span = svc_pool::Span {},
+    prefix: svc_pool::Span = svc_pool::Span {}, kind: Snapshot = Snapshot.Full,
     text: svc_pool::Span = svc_pool::Span {},
     version: i64 = -1, offset: i64 = 0,
 }
@@ -37,6 +42,11 @@ struct Packet {
 // competing with each other or the much smaller, long-lived client records.
 var input_pool = slice_pool<u8> {};
 var output_pool = slice_pool<u8> {};
+var text_pool = slice_pool<u8> {};
+let STREAM_THRESHOLD = 65536;
+
+struct SharedText { span: svc_pool::Span, refs: i64 }
+var shared_texts: SharedText[>..] = [];
 var request_pool = slice_pool<Request> {};
 var packet_pool = slice_pool<Packet> {};
 
@@ -61,11 +71,54 @@ fn input(t: const Transport&) -> u8[:] { svc_pool::view(input_pool, t.input) }
 
 fn now() -> i64 { clock_ns() / 1000000 }
 
-fn discard_packet(t: Transport&, p: Packet&) {
-    t.output_size -= p.data.len + p.uri.len + p.text.len;
-    svc_pool::release(output_pool, p.data);
+fn streaming(p: Packet) -> bool { p.uri.len > 0 || p.prefix.len > 0 }
+
+fn release_text(text: svc_pool::Span&) {
+    if text.len >= STREAM_THRESHOLD {
+        for &entry, i in shared_texts {
+            if entry.span.at != text.at { continue; }
+            entry.refs--;
+            if entry.refs > 0 { text = svc_pool::Span {}; return; }
+            shared_texts[i] = shared_texts[shared_texts.len - 1];
+            shared_texts.pop_n(1);
+            break;
+        }
+    }
+    svc_pool::release(text_pool, text);
+}
+
+// Large immutable revisions are often queued for several providers.
+// Share only after comparing every byte. Small single-provider changes
+// reuse their existing capacity directly.
+fn store_text(dest: svc_pool::Span&, text: const u8[:]) -> bool {
+    if dest.len >= STREAM_THRESHOLD || text.len >= STREAM_THRESHOLD ||
+       text.len > dest.capacity || text.len < dest.capacity / 2 { release_text(dest); }
+    if text.len >= STREAM_THRESHOLD {
+        for &entry in shared_texts {
+            if entry.span.len == text.len && svc_pool::view(text_pool, entry.span) == text {
+                entry.refs++;
+                dest = entry.span;
+                return true;
+            }
+        }
+    }
+    if !pooled::fits(text_pool, text.len, unix::document_limit(), dest.at, dest.capacity) { return false; }
+    svc_pool::replace(text_pool, dest, text);
+    if text.len >= STREAM_THRESHOLD { shared_texts.push(SharedText { dest, 1 }); }
+    true
+}
+
+fn discard_snapshot(t: Transport&, p: Packet&) {
+    t.output_size -= p.uri.len + p.prefix.len + p.text.len;
     svc_pool::release(output_pool, p.uri);
-    svc_pool::release(output_pool, p.text);
+    svc_pool::release(output_pool, p.prefix);
+    release_text(p.text);
+}
+
+fn discard_packet(t: Transport&, p: Packet&) {
+    t.output_size -= p.data.len;
+    svc_pool::release(output_pool, p.data);
+    discard_snapshot(t, p);
 }
 
 fn disconnect(t: Transport&) {
@@ -148,7 +201,10 @@ fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
     var header: u8[>..] = [];
     format(header, "Content-Length: ", body.len, "\r\n\r\n");
     var p = Packet { request: request, .. };
-    svc_pool::resize(output_pool, p.data, header.len + body.len);
+    let limit = unix::document_limit();
+    if !svc_pool::reserve(packet_pool, t.packets, t.packets.len + 1, limit / 192) ||
+       !svc_pool::reserve(output_pool, p.data, header.len + body.len, limit) { t.failed = true; return false; }
+    p.data.len = header.len + body.len;
     svc_pool::view(output_pool, p.data)[..header.len].move_from(header);
     svc_pool::view(output_pool, p.data)[header.len..].move_from(body);
     t.output_size += p.data.len;
@@ -160,32 +216,51 @@ fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
 // multiple documents. Replace only a pending snapshot with the same URI
 // and preserve that URI's original position relative to its neighbors.
 // Ordinary messages and already-started frames are ordering barriers.
-fn full_change(t: Transport&, uri: const u8[:], version: i64, text: const u8[:]) -> bool {
-    if t.handle <= 0 || t.failed || t.eof || uri.len == 0 || text.len > MAX_MESSAGE_BYTES { return false; }
+fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
+              kind: Snapshot, prefix: const u8[:]) -> bool {
+    if t.handle <= 0 || t.failed || t.eof { return false; }
+    if text.len > MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var target = -1;
     var i = t.packets.len;
-    while i > t.next {
+    while kind == Snapshot.Full && i > t.next {
         i--;
         let p = rpc::packets(t)[i];
         if p.uri.len == 0 || p.data.len > 0 { break; }
         if svc_pool::view(output_pool, p.uri) == uri { target = i; break; }
     }
     if target < 0 {
-        if t.output_size > 2 * MAX_MESSAGE_BYTES { t.failed = true; return false; }
-        var packet = Packet {};
-        svc_pool::replace(output_pool, packet.uri, uri);
-        t.output_size += uri.len;
+        let limit = unix::document_limit();
+        var packet = Packet { kind: kind, .. };
+        if t.output_size > 2 * MAX_MESSAGE_BYTES ||
+           !svc_pool::reserve(packet_pool, t.packets, t.packets.len + 1, limit / 192) ||
+           !pooled::fits(output_pool, uri.len + prefix.len, limit) { t.failed = true; return false; }
+        if kind == Snapshot.Full { svc_pool::replace(output_pool, packet.uri, uri); }
+        else { svc_pool::replace(output_pool, packet.prefix, prefix); }
+        t.output_size += packet.uri.len + packet.prefix.len;
         target = t.packets.len;
         svc_pool::push(packet_pool, t.packets, packet);
     }
     let p .= rpc::packets(t)[target];
-    t.output_size += text.len - p.text.len;
-    if text.len > p.text.capacity || text.len < p.text.capacity / 2 {
-        svc_pool::release(output_pool, p.text);
-    }
-    svc_pool::replace(output_pool, p.text, text);
+    let previous = p.text.len;
+    let ok = store_text(p.text, text);
+    t.output_size += p.text.len - previous;
+    if !ok { t.failed = true; return false; }
     p.version = version;
     true
+}
+
+fn full_change(t: Transport&, uri: const u8[:], version: i64, text: const u8[:]) -> bool {
+    uri.len > 0 && queue_text(t, uri, version, text, Snapshot.Full, "")
+}
+
+// The caller supplies the params up to and including the colon before
+// the last text field. The transport writes both quotes around the value.
+fn text_notification(t: Transport&, kind: Snapshot, method: const u8[:], params: const u8[:],
+                     text: const u8[:]) -> bool {
+    var prefix: u8[>..] = [];
+    message(prefix, method, params);
+    prefix[prefix.len - 1] = '"';
+    queue_text(t, "", -1, text, kind, prefix)
 }
 
 // Content-Length must precede the first byte of a frame. Measure the JSON
@@ -202,15 +277,19 @@ fn escaped_len(text: const u8[:]) -> i64 {
 }
 
 fn fill_snapshot(t: Transport&, p: Packet&) -> bool {
-    let text = svc_pool::view(output_pool, p.text);
-    let suffix = "\"}]}}";
+    let text = svc_pool::view(text_pool, p.text);
+    let suffix = if p.kind == Snapshot.Open { "\"}}}" }
+                 else if p.kind == Snapshot.Save { "\"}}" } else { "\"}]}}" };
     var result: u8[>..] = [];
     if p.offset == 0 {
         var prefix: u8[>..] = [];
-        prefix.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":");
-        json::format_string(prefix, svc_pool::view(output_pool, p.uri));
-        if p.version >= 0 { format(prefix, ",\"version\":", p.version); }
-        prefix.append("},\"contentChanges\":[{\"text\":\"");
+        if p.prefix.len > 0 { prefix.append(svc_pool::view(output_pool, p.prefix)); }
+        else {
+            prefix.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":");
+            json::format_string(prefix, svc_pool::view(output_pool, p.uri));
+            if p.version >= 0 { format(prefix, ",\"version\":", p.version); }
+            prefix.append("},\"contentChanges\":[{\"text\":\"");
+        }
         let length = prefix.len + escaped_len(text) + suffix.len;
         if length > MAX_MESSAGE_BYTES { t.failed = true; return false; }
         format(result, "Content-Length: ", length, "\r\n\r\n");
@@ -221,9 +300,11 @@ fn fill_snapshot(t: Transport&, p: Packet&) -> bool {
     p.offset = past;
     if past == text.len {
         result.append(suffix);
-        t.output_size -= p.uri.len + p.text.len;
-        svc_pool::release(output_pool, p.uri);
-        svc_pool::release(output_pool, p.text);
+        discard_snapshot(t, p);
+    }
+    if !svc_pool::reserve(output_pool, p.data, result.len, unix::document_limit()) {
+        t.failed = true;
+        return false;
     }
     t.output_size += result.len - p.data.len;
     svc_pool::replace(output_pool, p.data, result);
@@ -232,7 +313,12 @@ fn fill_snapshot(t: Transport&, p: Packet&) -> bool {
 }
 
 fn register(t: Transport&, method: const u8[:], body: const u8[:], meta: Request) -> bool {
-    if method.len > 96 || !enqueue(t, body, t.seq) { return false; }
+    if method.len > 96 { return false; }
+    if !svc_pool::reserve(request_pool, t.pending, t.pending.len + 1, unix::document_limit() / 256) {
+        t.failed = true;
+        return false;
+    }
+    if !enqueue(t, body, t.seq) { return false; }
     var r = meta;
     r.id = t.seq;
     r.method.clear();
@@ -243,6 +329,7 @@ fn register(t: Transport&, method: const u8[:], body: const u8[:], meta: Request
 }
 
 fn request(t: Transport&, method: const u8[:], params: const u8[:], meta: Request = Request {}) -> i64 {
+    if method.len > 96 || params.len > unix::document_limit() - 1024 { return -1; }
     t.seq++;
     var body: u8[>..] = [];
     message(body, method, params, t.seq);
@@ -251,6 +338,7 @@ fn request(t: Transport&, method: const u8[:], params: const u8[:], meta: Reques
 }
 
 fn notification(t: Transport&, method: const u8[:], params: const u8[:]) -> bool {
+    if params.len + 6 * method.len > unix::document_limit() - 128 { return false; }
     var body: u8[>..] = [];
     message(body, method, params);
     enqueue(t, body)
@@ -322,7 +410,7 @@ fn flush(t: Transport&) -> bool {
     while queued(t) && budget > 0 {
         let p .= rpc::packets(t)[t.next];
         if p.canceled { t.next++; continue; }
-        if p.uri.len > 0 && p.pos == p.data.len {
+        if streaming(p) && p.pos == p.data.len {
             if !fill_snapshot(t, p) { return false; }
         }
         let until = min(p.data.len, p.pos + budget);
@@ -331,7 +419,7 @@ fn flush(t: Transport&) -> bool {
         if sent == 0 { break; }
         p.pos += sent;
         budget -= sent;
-        if p.pos == p.data.len && p.uri.len == 0 {
+        if p.pos == p.data.len && !streaming(p) {
             discard_packet(t, p);
             t.next++;
         }
@@ -345,6 +433,10 @@ fn flush(t: Transport&) -> bool {
 // responses. Return those frames to the front of the normal receive queue.
 fn restore_input(t: Transport&, deferred: u8[>..]&) {
     if deferred.len == 0 { return; }
+    if !svc_pool::reserve(input_pool, t.input, deferred.len + t.input.len - t.consumed, unix::document_limit()) {
+        t.failed = true;
+        return;
+    }
     deferred.append(rpc::input(t)[t.consumed..]);
     svc_pool::replace(input_pool, t.input, deferred);
     t.consumed = 0;
@@ -355,11 +447,16 @@ fn receive(t: Transport&, body: u8[>..]&) -> bool {
     body.clear();
     if t.handle <= 0 || t.failed { return false; }
     for cycle in 2 {
-        let p, len = read_frame(rpc::input(t)[t.consumed..], t.eof);
+        // Leave headroom for the header and the trailing part of one
+        // read, which may contain the beginning of the next message.
+        let limit = unix::document_limit();
+        let p, len = read_frame(rpc::input(t)[t.consumed..], t.eof, limit - MAX_HEADER_BYTES - 32768);
         if p < 0 { t.failed = true; return false; }
         if p > 0 {
             let at = t.consumed + p;
-            body.append(rpc::input(t)[at..at + len]);
+            let payload = rpc::input(t)[at..at + len];
+            if !fits_nodes(payload, limit / 64) { t.failed = true; return false; }
+            body.append(payload);
             t.consumed = at + len;
             return true;
         }
@@ -382,7 +479,13 @@ fn receive(t: Transport&, body: u8[>..]&) -> bool {
         }
         var bytes: u8[>..] = [];
         let count = proc::receive(t.handle, bytes);
-        if count > 0 { svc_pool::append(input_pool, t.input, bytes); }
+        if count > 0 {
+            if !svc_pool::reserve(input_pool, t.input, t.input.len + count, unix::document_limit()) {
+                t.failed = true;
+                return false;
+            }
+            svc_pool::append(input_pool, t.input, bytes);
+        }
         if count == 0 { return false; }
         if count < 0 { t.eof = true; }
     }

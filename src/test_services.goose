@@ -413,6 +413,10 @@ fn test_framing() {
     }
     var long: u8[>..] = [];
     long.resize(rpc::MAX_HEADER_BYTES + 1, '\n');
+    let bounded, _ = rpc::read_frame("Content-Length: 100\r\n\r\n", false, 99);
+    assert(bounded < 0);
+    let sample = "{\"nested\":[[],{},\"\\\"[[[,,,,\",0],\"more\":true}";
+    assert(rpc::fits_nodes(sample, 7) && !rpc::fits_nodes(sample, 6));
     let off, _ = rpc::read_frame(long);
     assert(off < 0);
 }
@@ -457,6 +461,26 @@ fn test_transport() {
     wire.handle = 0;
     rpc::disconnect(wire);
     assert(wire.output_size == 0 && wire.pending.len == 0);
+
+    // One disconnected provider must not invalidate another provider's
+    // pending copy, including when both streams have encoded a prefix.
+    var other = rpc::Transport { handle: 2, .. };
+    wire.handle = 1;
+    var snapshot: u8[>..] = [];
+    for _ in rpc::STREAM_THRESHOLD { snapshot.push('a'); }
+    assert(rpc::full_change(wire, file, 1, snapshot));
+    assert(rpc::full_change(other, file, 1, snapshot));
+    assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 2);
+    assert(rpc::fill_snapshot(wire, rpc::packets(wire)[0]));
+    assert(rpc::fill_snapshot(other, rpc::packets(other)[0]));
+    wire.handle = 0;
+    rpc::disconnect(wire);
+    assert(wire.output_size == 0 && rpc::shared_texts[0].refs == 1);
+    assert(svc_pool::view(rpc::text_pool, rpc::packets(other)[0].text) == snapshot);
+    other.handle = 0;
+    rpc::disconnect(other);
+    assert(other.output_size == 0 && rpc::shared_texts.len == 0);
+    assert_reusable(rpc::text_pool);
 }
 
 // helix-lsp/src/transport/tests.rs. The loopback peer in transport.py
@@ -510,6 +534,26 @@ fn test_full_transport(arg: const u8[:]) {
     assert(rpc::full_change(wire, a, 1002, ""));
     assert(rpc::notification(wire, lsp_notification::DidCloseTextDocument, "{}"));
     flush_transport(wire);
+
+    // Large notifications share immutable snapshots across providers.
+    // The control-heavy JSON exceeds the entire 16 MiB test build's
+    // stack reserve. Only one encoded packet should exist at a time.
+    var client = lsp::Client { initialized: true, sync_kind: 2, save_text: true, .. };
+    assert(lsp::did_open(client, wire, a, "rust", original, 1003));
+    assert(lsp::did_save(client, wire, original));
+    assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 2);
+    client.previous_missing = true;
+    client.previous_end = lsp::advance_position(lsp::Position {}, original, client.encoding);
+    var giant: u8[>..] = [];
+    giant.resize(3 * 1024 * 1024, 1);
+    giant.append("🐈\n");
+    assert(lsp::did_change(client, wire, giant, 1004));
+    assert(lsp::notify_open(client, wire, b, "rust", giant, 8));
+    assert(rpc::shared_texts.len == 2 && rpc::shared_texts[1].refs == 2);
+    lsp::did_close(client, wire);
+    flush_transport(wire);
+    assert(rpc::shared_texts.len == 0);
+    assert_reusable(rpc::text_pool);
 
     let partial = rpc::request(wire, "workspace/symbol", params);
     assert(partial == 3 && rpc::flush(wire) && rpc::queued(wire));
@@ -713,6 +757,9 @@ fn test_snippet_parser() {
     var result: u8[>..] = [];
     snippet::transform(result, transform, nodes[0], "my-file.rs");
     assert(result == "MyFile");
+    result.clear();
+    snippet::capture(result, "ΟΣ", "/downcase");
+    assert(result == "οσ");
     result.clear();
     snippet::choices("first,second\\,third,\\|") { choice => result.append(choice); };
     assert(result == "firstsecond,third|");
@@ -2723,19 +2770,27 @@ fn test_persistent_diagnostics() {
     format(items, "[", hint, ",", again, "]");
     publish_fixture(file, items);
     assert(svc::diagnostic_at(4) == "old" && svc::diagnostic_at(0) == "");
+    assert(svc::diagnostic_motion("goto_next_diag", 0));
+    assert(svc::result.show_diagnostic && svc::result.status.len == 0);
+    svc::clear_result();
+    assert(!svc::result.show_diagnostic);
     // Both pickers use the complete report in the server's coordinates.
     svc::diagnostic_picker(false);
     assert(svc::result.menu == "ERROR\trustc\t\told\nHINT\tlint\t\thidden");
     assert(svc::menu.items[0].row == 0 && svc::menu.items[1].col == 4);
     svc::clear_result();
-    svc::dismiss();
+    svc::accept(0);
+    assert(svc::result.show_diagnostic && svc::result.row == 0);
+    svc::clear_result();
     publish_fixture("file:///src/βeta/missing.rs", items);
     assert(svc::reports.len == 2 && svc::diagnostics.entries.len == 1);
     assert(svc::workspace_diagnostics() == [2, 0, 0, 2]);
     svc::diagnostic_picker(true);
     assert(find(svc::result.menu, "s/β/missing.rs\thidden") > 0);
     svc::clear_result();
-    svc::dismiss();
+    svc::accept(0);
+    assert(svc::result.show_diagnostic);
+    svc::clear_result();
     svc::sync_hidden("/src/βeta/missing.rs", "one two\n", "rust", "/");
     assert(svc::diagnostics.entries.len == 3);
     svc::closed("/src/βeta/missing.rs");
@@ -3132,6 +3187,8 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(rpc::input_pool);
     assert_reusable(rpc::output_pool);
     assert_reusable(lsp::snapshot_pool);
+    assert_reusable(rpc::text_pool);
+    assert(rpc::shared_texts.len == 0);
     assert_reusable(svc::association_pool);
     assert_reusable(svc::document_bytes);
     assert_reusable(svc::completion_data);
@@ -3432,7 +3489,7 @@ fn test_save_capabilities() {
         assert(lsp::did_change(client, wire, "new", 2));
         assert(lsp::did_save(client, wire, "new") == save[i]);
         for j in wire.packets.len {
-            if rpc::packets(wire)[j].uri.len > 0 { assert(rpc::fill_snapshot(wire, rpc::packets(wire)[j])); }
+            if rpc::streaming(rpc::packets(wire)[j]) { assert(rpc::fill_snapshot(wire, rpc::packets(wire)[j])); }
         }
         assert(queued_contains(wire, "didChange") == (change[i] > 0));
         assert(queued_contains(wire, "didSave") == save[i]);
@@ -3466,7 +3523,7 @@ fn test_transactions() {
         let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
         var body: u8[>..] = [];
         body.append("[{");
-        lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts);
+        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts));
         body.append("}]");
         var nodes: json::Node[>..] = [];
         var bytes: u8[>..] = [];
@@ -3494,7 +3551,7 @@ fn test_transactions() {
     svc::begin_transaction("a\nb", false);
     assert(svc::current_changes.len == 0);
     var fallback: u8[>..] = [];
-    lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16);
+    assert(lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16));
     assert(find(fallback, "\"end\":{\"line\":1,\"character\":0}") >= 0);
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }

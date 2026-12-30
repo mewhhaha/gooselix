@@ -41,6 +41,7 @@ fn location_item(c: Connection, loc: lsp::Location, file: const u8[:]) -> Item {
 }
 
 fn open_location(item: Item, path: const u8[:]) {
+    result.show_diagnostic = item.show_diagnostic;
     if item.start >= 0 {
         if path.len != 0 && path != buffer.path {
             if item.kind == ItemKind.Symbol {
@@ -67,9 +68,9 @@ fn open_location(item: Item, path: const u8[:]) {
             let enc = if item.index == 16 { lsp::OffsetEncoding.Utf16 }
                       else if item.index == 8 { lsp::OffsetEncoding.Utf8 } else { lsp::OffsetEncoding.Utf32 };
             let doc = lsp::Document { text, offsets, enc };
-            if item.row < offsets.len {
+            if item.row < lsp::indexed_lines(offsets) {
                 let start = lsp::lsp_pos_to_pos(doc, lsp::Position { item.row, col });
-                col = start - offsets[item.row];
+                col = start - lsp::indexed_start(text, offsets, item.row);
                 if item.last_row >= 0 && item.last_col >= 0 {
                     let end = lsp::lsp_pos_to_pos(doc, lsp::Position { item.last_row, item.last_col });
                     if end >= start { select(hx::range(end, start)); }

@@ -3,6 +3,7 @@
 // unrelated interactive responses return to the asynchronous receive queue.
 namespace svc;
 
+import platform.linux;
 import lsp.requests;
 namespace req = lsp_request;
 
@@ -28,6 +29,10 @@ fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..
         if method == req::ApplyWorkspaceEdit {
             let _ = rpc::reply(c.wire, id, "{\"applied\":false,\"failureReason\":\"Editor transaction in progress\"}");
         } else { language_request(c, id, method, json::member(root, "params")); }
+        return false;
+    }
+    if bytes.len + 32 > unix::document_limit() - postponed.len {
+        c.wire.failed = true;
         return false;
     }
     rpc::frame(postponed, bytes);

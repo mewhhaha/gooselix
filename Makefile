@@ -122,8 +122,9 @@ test: check all $(TESTS) $(BUILD)/xtask
 
 LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)
 test-limits:
-	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all
+	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all "$(BUILD)/small/test_services"
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
+	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" $(PYTHON) -B tests/services/transport.py
 
 test-large: all test-limits
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
