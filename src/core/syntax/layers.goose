@@ -389,7 +389,8 @@ fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revis
 fn indexed_layers(index: InjectionIndex&, language: const u8[:], text: const u8[:],
                   first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
                   unavailable: bool) -> bool {
-    if text.len > MAX_PAYLOAD || parser_for(language,parser_role(revision),revision) < 0 { return false; }
+    if !installed() || text.len > source_limit { return false; }
+    if parser_for(language,parser_role(revision),revision) < 0 { return false; }
     // Stable for this immutable layer stack only. Even callers without a
     // persistent revision reuse the tree across related syntax queries.
     layer_serial += 1;

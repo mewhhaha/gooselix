@@ -12,6 +12,7 @@ import stdx.path;
 import loader.grammar;
 
 const MAX_PAYLOAD = 33554432;
+const MAX_SOURCE = 1073741824;
 const MAX_PARSERS = 6;
 const PREVIEW_REVISION_BASE = 4611686018427387904;
 const DOCUMENT = 0;
@@ -136,6 +137,7 @@ var parsers: Parser[>..] = [];
 var helper: u8[>..] = [];
 var checked: bool = false;
 struct Origin { row: i64 = 0, column: i64 = 0 }
+var source_limit: i64 = 0;
 var incremental: bool = false;
 var capture_order: bool = false;
 var document_coordinates: bool = false;
@@ -177,6 +179,7 @@ fn shutdown() {
     parsers.clear();
     helper.clear();
     checked = false;
+    source_limit = 0;
 }
 
 fn installed() -> bool {
@@ -191,13 +194,15 @@ fn installed() -> bool {
         if grammar::runtime(helper) {
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
-            for name in [grammar::EXECUTABLE,grammar::CAPTURE_EXECUTABLE,grammar::POSITION_EXECUTABLE,
-                         grammar::PARENT_EXECUTABLE,
+            for name in [grammar::EXECUTABLE,grammar::EDIT_EXECUTABLE,grammar::CAPTURE_EXECUTABLE,
+                         grammar::POSITION_EXECUTABLE,grammar::PARENT_EXECUTABLE,
                          grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
                 helper.pop_n(helper.len-base);
                 format(helper,"/grammars/",name);
                 if unix::hx_access(helper,1) == 0 {
-                    incremental = name == grammar::EXECUTABLE;
+                    let current = name == grammar::EXECUTABLE;
+                    source_limit = min(unix::document_limit(),if current { MAX_SOURCE } else { MAX_PAYLOAD });
+                    incremental = current || name == grammar::EDIT_EXECUTABLE;
                     capture_order = incremental || name == grammar::CAPTURE_EXECUTABLE;
                     document_coordinates = capture_order || name == grammar::POSITION_EXECUTABLE;
                     rainbow_parents = document_coordinates || name == grammar::PARENT_EXECUTABLE;
@@ -401,7 +406,8 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     last_error.clear();
     if cancelled() { return false; }
     let id = slot(kind);
-    if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
+    if id < 0 || first < 0 || first > past || past > text.len { return false; }
+    if !installed() || text.len > source_limit { return false; }
     let index = parser_for(language,parser_role(revision,injected),revision);
     if index < 0 { return false; }
     let p .= parsers[index];
@@ -428,8 +434,8 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     var header: u8[>..] = [];
     put_u32(header,id);
     put_u32(header,first);
-    // Source payloads are capped at 32 MiB. Slot zero uses the otherwise
-    // unused high bit to distinguish a branch from a full/ranged tree.
+    // The source limit keeps bit 31 free for a branch request in
+    // slot zero and a replacement in the source length field.
     put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
     put_u32(header,if reuse { 4294967295 } else if patch { 2147483648 + end-start } else { text.len });
     put_u32(header,query.len);
@@ -439,7 +445,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     let shifted = document_coordinates && injected && !reuse && base > 0;
     var encoded: u8[>..] = [];
     if shifted {
-        if base > MAX_PAYLOAD-text.len { return false; }
+        if base > source_limit-text.len { return false; }
         put_u32(header,2147483648+max(1,ranges.len));
         put_u32(encoded,base);
         put_u32(encoded,origin.row);

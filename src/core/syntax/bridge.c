@@ -26,6 +26,8 @@
  * low bits give the replacement size. The previous length, retained
  * prefix and suffix lengths, starting row and byte column precede the
  * replacement. Only complete document trees accept replacements.
+ * Version 8 accepts source lengths and offsets up to 1 GiB. Queries,
+ * range storage and replies keep the separate 32 MiB limit.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -34,7 +36,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { MAX_BYTES = 32 * 1024 * 1024, SLOTS = 16 };
+enum { MAX_SOURCE = 1u << 30, MAX_BYTES = 32 * 1024 * 1024, SLOTS = 16 };
 static char *buffer;
 static uint32_t size, capacity;
 static bool full;
@@ -323,7 +325,7 @@ static void include_ranges(TSParser *parser, const char *text, uint32_t len, uin
     origin = 0;
     if (n >> 31) {
         uint32_t start[3];
-        if (fread(start, sizeof(start), 1, stdin) != 1 || start[0] > MAX_BYTES - len ||
+        if (fread(start, sizeof(start), 1, stdin) != 1 || start[0] > MAX_SOURCE - len ||
             start[1] > start[0] || start[2] > start[0]) exit(4);
         origin = start[0];
         p = (TSPoint){start[1], start[2]};
@@ -447,14 +449,14 @@ static TSTree *apply_change(TSParser *parser, TSTree *tree, Document *d, uint32_
     if (fread(update, sizeof(update), 1, stdin) != 1) exit(4);
     uint32_t first = update[1], tail = update[2];
     if (!tree || update[0] != d->len || first > d->len || tail > d->len - first ||
-        inserted > MAX_BYTES - first - tail || update[3] > first || update[4] > first) exit(4);
+        inserted > MAX_SOURCE - first - tail || update[3] > first || update[4] > first) exit(4);
 
     move_gap(d, first);
     TSPoint start = {update[3], update[4]};
     TSPoint before = point(start, d->bytes, first + d->capacity - d->len, d->capacity - tail);
     uint32_t length = first + inserted + tail;
     if (length > d->capacity) {
-        uint32_t cap = length > MAX_BYTES - 8192 ? MAX_BYTES : length + 8192;
+        uint32_t cap = length > MAX_SOURCE - 8192 ? MAX_SOURCE : length + 8192;
         char *next = realloc(d->bytes, (size_t)cap + 1);
         if (!next) exit(3);
         memmove(next + cap - tail, next + d->capacity - tail, tail);
@@ -474,8 +476,8 @@ static TSTree *apply_change(TSParser *parser, TSTree *tree, Document *d, uint32_
     return result;
 }
 
-static char *read_bytes(uint32_t n) {
-    if (n > MAX_BYTES) exit(4);
+static char *read_bytes(uint32_t n, uint32_t limit) {
+    if (n > limit) exit(4);
     char *bytes = malloc(n + 1);
     if (!bytes || fread(bytes, 1, n, stdin) != n) exit(4);
     bytes[n] = 0;
@@ -504,7 +506,7 @@ int main(int argc, char **argv) {
             if (layered || msg[5]) return 4;
             tree = apply_change(parser, tree, &document, msg[3] & 0x7fffffffu);
         } else if (msg[3] != UINT32_MAX) {
-            char *current = read_bytes(msg[3]);
+            char *current = read_bytes(msg[3], MAX_SOURCE);
             if (layered || msg[5]) {
                 if (tree) ts_tree_delete(tree);
                 tree = NULL;
@@ -519,7 +521,7 @@ int main(int argc, char **argv) {
         if (msg[4]) {
             uint32_t offset;
             TSQueryError error;
-            char *src = read_bytes(msg[4]);
+            char *src = read_bytes(msg[4], MAX_BYTES);
             if (queries[slot]) ts_query_delete(queries[slot]);
             queries[slot] = ts_query_new(language(), src, msg[4], &offset, &error);
             free(src);

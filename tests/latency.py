@@ -33,6 +33,24 @@ def frame(master, keys=b""):
     return 1000 * (time.monotonic() - start)
 
 
+def python_parsers(pid):
+    """Only count the Python document parser, excluding comment injections."""
+    result = subprocess.run(["ps", "--ppid", str(pid), "-o", "pid="], text=True, capture_output=True)
+    if result.returncode and result.stderr:
+        result.check_returncode()
+    children = result.stdout.split()
+    helpers = set()
+    for child in children:
+        try:
+            path = Path(f"/proc/{child}")
+            if ((path / "exe").resolve().name.startswith("gooselix-tree-sitter-")
+                    and b"tree_sitter_python" in (path / "cmdline").read_bytes().split(b"\0")):
+                helpers.add(child)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+    return helpers
+
+
 def bench(editor, root, size, place, count, runtime=None):
     filename = "large.py" if runtime else "large.txt"
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8", HOME=str(root),
@@ -49,14 +67,10 @@ def bench(editor, root, size, place, count, runtime=None):
         startup = 1000 * (time.monotonic() - start)
         enter = b"li" if runtime else b"i"
         frame(master, enter if place == "start" else b"geA")
-        if runtime:
-            # Check that the selected runtime actually loaded a parser.
-            children = subprocess.run(["ps", "--ppid", str(process.pid), "-o", "pid="],
-                                      text=True, capture_output=True, check=True).stdout.split()
-            helpers = [Path(f"/proc/{pid}/exe").resolve().name for pid in children]
-            assert any(n.startswith("gooselix-tree-sitter-") for n in helpers), helpers
+        before = python_parsers(process.pid) if runtime else set()
         keys = bytes(65 + i % 26 for i in range(count))
         samples = [frame(master, bytes([key])) for key in keys]
+        retained = not runtime or bool(before & python_parsers(process.pid))
         os.write(master, b"\x1b[27u:wq\r")
         if process.wait(timeout=30):
             raise RuntimeError(f"Editor failed with exit status {process.returncode}")
@@ -66,9 +80,11 @@ def bench(editor, root, size, place, count, runtime=None):
             elif runtime:
                 f.seek(1)
             assert f.read(len(keys)) == keys, "Timed frames did not contain all expected inserts"
+        status = "" if not runtime else "  native" if retained else "  fallback"
         print(f"{editor}  {size:3d} MiB {place:5}  open {startup:6.1f} ms  "
               f"first key {samples[0]:6.2f} ms  median {statistics.median(samples):7.2f} ms  "
-              f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
+              f"range {min(samples):6.2f} - {max(samples):6.2f} ms{status}", flush=True)
+        return retained
     finally:
         if process is not None and process.poll() is None:
             process.kill()
@@ -98,12 +114,16 @@ def main():
         root = Path(work)
         (root / "config.toml").write_text(
             "[editor]\nauto-completion=false\n[editor.lsp]\nenable=false\n")
+        ok = True
         for size in args.size_mib:
             for place in ["end", "start"]:
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
                         file.write(PYTHON_MIB if runtime else MIB)
-                bench(args.editor.absolute(), root, size, place, args.samples, runtime)
+                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime)
+        if not ok:
+            raise SystemExit("Some runs lost the Python parser. Check the installed helper and "
+                             "the 500 ms parse deadline before comparing native timings.")
 
 
 if __name__ == "__main__":

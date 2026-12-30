@@ -245,6 +245,35 @@ fn injection_coordinates() {
     assert(scope_count(text,marks,"function","adder") == 1);
 }
 
+// Transfer a document larger than the query/reply budget. Limit the
+// included range to one function so a slow machine can also parse it
+// under the normal deadline. Test a separate absolute-offset injection.
+fn large_source() {
+    ts::shutdown();
+    assert(ts::installed());
+    let offset = ts::MAX_PAYLOAD+1024;
+    let code = "function sample(x) { return x; }";
+    if ts::source_limit < offset+code.len { return; }
+    var text: u8[>..] = [];
+    text.resize(offset,' ');
+    text.append(code);
+    let spans = [ts::Span { start: offset, end: text.len, .. }];
+    var captures: ts::Capture[>..] = [];
+    assert(ts::query_ranges("javascript",text,"highlights",offset,text.len,captures,-1,spans,0));
+    var found = 0;
+    for &c in captures {
+        assert(c.start >= offset && c.end <= text.len);
+        if c.name == "function" && text[c.start..c.end] == "sample" { found += 1; }
+    }
+    assert(found == 1);
+    var injected: ts::Capture[>..] = [];
+    let origin = ts::Origin { row: 0, column: offset };
+    assert(ts::query_ranges("javascript",code,"highlights",0,code.len,injected,-1,spans,
+                            offset,-1,-1,true,origin));
+    assert(captures == injected);
+    ts::shutdown();
+}
+
 // In a small build this 160 KiB file fits in the document and wire
 // buffers, but its full tree and its highlight list both exceed the
 // decoded record budget. Narrower queries must still work on the tree.
@@ -315,6 +344,7 @@ fn main() {
     session_reset();
     document_changes();
     parse_deadline();
+    large_source();
     interrupted_parser();
     retained_document();
     alternating_documents();

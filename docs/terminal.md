@@ -546,7 +546,9 @@ offsets and capture metadata. Language selection, query inheritance,
 predicate evaluation, nested injections, local names, rainbow brackets,
 and styling run in Goose.
 
-Version 7 of the helper accepts a replacement for a known source revision.
+Version 8 of the helper accepts sources up to the editor’s document limit
+or 1 GiB, whichever is smaller. Older helpers accept up to 32 MiB.
+Versions 7 and 8 accept a replacement for a known source revision.
 Goose tracks the unchanged prefix and suffix through transactions, undo and
 redo. It sends the intervening bytes and the starting row and byte column
 on the next syntax request. The helper edits its previous tree and reads
@@ -659,7 +661,9 @@ to use the latest helper.
 - After building the grammars, run
   `python3 -B tests/latency.py --grammar-runtime build/ts_check/runtime --size-mib 8 24`.
   This measures inserts inside Python comments near both ends of a file and
-  verifies that a native parser started and the saved edits are correct.
+  verifies that the Python parser stayed active and the saved edits are
+  correct. If a parser times out or is unavailable, the benchmark labels
+  those timings as fallback and returns a nonzero exit status.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
@@ -689,8 +693,9 @@ to use the latest helper.
 
 The lexical fallback recognizes literal query tokens and common language
 constructs. It cannot reproduce a full parse. The native protocol limits
-source and response payloads to 32 MiB and bounds nested injections to
-eight levels and 128 rendering layers. Commands that also request language
+query text, range storage and individual replies to 32 MiB each. Decoded
+syntax records must also fit in the build’s stack reserve. Nested injections
+are limited to eight levels and 128 rendering layers. Commands that also request language
 metadata for missing grammars can retain up to 2,048 layers. Very large
 responses, incompatible grammars, and unsupported queries can fall back to
 lexical or structural behavior.
