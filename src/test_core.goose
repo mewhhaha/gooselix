@@ -46,6 +46,7 @@ fn main() {
     pattern_tests();
     literal_tests();
     literal_capture_tests();
+    repeated_capture_tests();
     character_class_tests();
     repetition_tests();
     var program = hxre::Program {};
@@ -492,6 +493,83 @@ fn literal_capture_tests() {
     assert(m.slots == [-1,-1,123,251,123,251]);
 }
 
+fn repeated_capture_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var out: u8[>..] = [];
+    // The outer capture includes the full run, and the inner captures
+    // are unset for a zero-length match on the following empty line.
+    let text = "文K𐐒\r\n\r\n";
+    let pattern = "^(?P<whole>(?P<last>(.))*)$";
+    assert(hxre::compile(p,pattern,false,true,err) && p.run.last_group == 2);
+    var it = hxre::Iter {};
+    var hit = hxre::next_match(p,m,text,it,text.len,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,0,10,6,10,6,10]);
+    hit = hxre::next_match(p,m,text,it,text.len,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,12,12,-1,-1,-1,-1]);
+    assert(hx::substitute("aaα bK","(?P<whole>(?P<last>\\w)+)","$last/$whole",true,false,out,err) == 2);
+    assert(out == "α/aaα K/bK");
+    assert(hxre::compile(p,"((.){2}){2}",false,false,err) && p.run.high == 4);
+    hit = hxre::find_match(p,m,"éaβ𐐒",0,9,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,3,9,5,9]);
+
+    var input: u8[>..] = [];
+    var names: u8[>..] = [];
+    for i in 2048 { format(names,"(?P<group",i,">x)"); }
+    names.append("(?P<unused>y){0}");
+    assert(hxre::compile(p,names,false,false,err));
+    assert(hxre::name_index(p,"group0") == 1 && hxre::name_index(p,"group2047") == 2048);
+    assert(hxre::name_index(p,"unused") == -1 && hxre::name_index(p,"missing") == -1);
+    input.resize(2048,'x');
+    hit = hxre::find_match(p,m,input,0,input.len,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots[2] == 0 && m.slots[4097] == 2048);
+    names.append("(?P<group512>z)");
+    assert(!hxre::compile(p,names,false,false,err));
+    err.clear();
+
+    // Exercise both halves of a suspended search. The minimum byte
+    // bound leaves one viable start. Each group consumes exactly one
+    // scalar on the winning path through many overlapping branches.
+    names.clear();
+    for _ in 2048 { names.append("(a|x)"); }
+    assert(hxre::compile(p,names,false,false,err) && p.min_bytes == 2048);
+    it = hxre::Iter {};
+    var passes = [0;2];
+    loop {
+        hit = hxre::next_match(p,m,input,it,input.len,true,1);
+        if hit.start != -2 { break; }
+        passes[if it.capture_start < 0 { 0 } else { 1 }] += 1;
+    }
+    assert(passes[0] > 0 && passes[1] > 0);
+    assert(hit.start == 0 && hit.end == input.len);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    for i in input.len { assert(m.slots[2*i+2] == i && m.slots[2*i+3] == i+1); }
+
+    names.clear();
+    for _ in 512 { names.append("(x?)"); }
+    assert(hxre::compile(p,names,false,false,err));
+    hit = hxre::find_match(p,m,input,0,512,true);
+    assert(hit.end == 512 && m.saved.len < 40000);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    for i in 512 { assert(m.slots[2*i+2] == i && m.slots[2*i+3] == i+1); }
+
+    // A program larger than the scheduling quantum must make progress
+    // even when the caller's deadline is already in the past.
+    assert(hxre::compile(p,"a{150000}b+",false,false,err));
+    input.clear();
+    input.resize(150000,'a');
+    input.push('b');
+    it = hxre::Iter {};
+    assert(hxre::resume_match(p,m,input,it,1).start == -2 && it.resume > 0);
+    hit = hxre::resume_match(p,m,input,it,0);
+    assert(hit.start == 0 && hit.end == input.len);
+}
+
 fn pattern_tests() {
     check_match("a β","\\p{Scx=Greek}+","β");
     check_match("ー カ","\\p{Script_Extensions=Hira}","ー");
@@ -612,11 +690,15 @@ fn repetition_tests() {
     // A failed end assertion just after the first character must not
     // suppress a successful assertion on the next empty line.
     let rows = "abc\n\na\n";
-    assert(hxre::compile(p,"^(.?)$",false,false,err) && p.run.atom < 0);
+    assert(hxre::compile(p,"^((?:.|))$",false,false,err) && p.run.atom < 0);
     let empty = hxre::find_match(p,m,rows,0,rows.len,true);
     assert(empty.start == 4 && empty.end == 4);
     hxre::capture_slots(m,empty.trail,p.groups.len);
     assert(m.slots[2] == 4 && m.slots[3] == 4);
+    assert(hxre::compile(p,"^(.?)$",false,false,err) && p.run.atom >= 0);
+    let wrapped = hxre::find_match(p,m,rows,0,rows.len,true);
+    hxre::capture_slots(m,wrapped.trail,p.groups.len);
+    assert(m.slots == [-1,-1,4,4]);
     assert(hxre::compile(p,"^.?$",false,false,err) && p.run.atom >= 0);
     let same = hxre::find_match(p,m,rows,0,rows.len,false);
     assert(same.start == empty.start && same.end == empty.end);

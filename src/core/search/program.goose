@@ -22,10 +22,8 @@ const NFA_LIMIT = 10*1024*1024;
 // A single byte consumes one 32-byte state. The search setup costs
 // 208 bytes. Include our own accept instruction in the storage bound.
 const MAX_NODES = (NFA_LIMIT-208)/32+1;
-const MAX_THREADS = 32768;
 const MAX_DEPTH = 250;
 const MAX_REPEAT = MAX_NODES;
-const MAX_GROUPS = 1024;
 
 enum Kind { Literal, Dot, Class, Look, Sequence, Choice, Repeat, Group, Split, Save, Accept }
 
@@ -98,6 +96,9 @@ struct Prefix {
 struct Endings { ranks: i64[4] = [-1;4] }
 
 struct Run {
+    // Groups outside the quantifier span the match. Groups at or above
+    // this index capture the final scalar, if there was a repetition.
+    last_group: i64 = -1,
     atom: i64 = -1,
     low: i64 = 1,
     high: i64 = 1,
@@ -118,10 +119,16 @@ root struct Program {
     ops: Op[>..] = [],
     names: u8[>..] = [],
     groups: Name[>..] = [],
+    name_slots: i64[>..] = [],
+    named: i64 = 0,
     error: u8[>..] = [],
     size_error: bool = false,
     entry: i64 = 0,
     work: i64 = 0,
+    // Empty states used by the fork for bounded repetitions. Our
+    // instructions jump directly to the target instead.
+    exits: i64 = 0,
+    min_bytes: i64 = 0,
     literal: u8[>..] = [],
     symbols: i64[>..] = [],
     capture_offsets: i64[>..] = [],
@@ -181,7 +188,7 @@ fn add_node(p: Program&, node: Node) -> i64 {
 }
 
 fn member(p: Program&, item: Member) -> i64 {
-    if p.members.len >= MAX_THREADS { fail_size(p); return -1; }
+    if p.members.len >= MAX_NODES { fail_size(p); return -1; }
     p.members.push(item);
     return p.members.len - 1;
 }
@@ -223,17 +230,49 @@ fn skip_extended(p: Program&, src: const u8[:], flags: i64) {
     }
 }
 
-fn name_index(p: const Program&, name: const u8[:]) -> i64 {
-    if name.len == 0 { return -1; }
-    for g, i in p.groups {
-        if p.names[g.start..g.end] == name { return i; }
+// Group zero always denotes the whole match and can never be named.
+// The open-addressed index is allocated only for named captures.
+fn group_slot(p: const Program&, name: const u8[:]) -> i64 {
+    let mask = p.name_slots.len-1;
+    var slot = (hash(name) & (mask as u64)) as i64;
+    while p.name_slots[slot] != 0 {
+        let index = p.name_slots[slot];
+        // The compiler removes trailing groups under {0}. Keep following
+        // their probe chains to find earlier, still reachable names.
+        if index < p.groups.len {
+            let g = p.groups[index];
+            if p.names[g.start..g.end] == name { break; }
+        }
+        slot = (slot+1)&mask;
     }
-    return -1;
+    return slot;
+}
+
+fn name_index(p: const Program&, name: const u8[:]) -> i64 {
+    if name.len == 0 || p.named == 0 { return -1; }
+    let id = p.name_slots[group_slot(p,name)];
+    return if id == 0 { -1 } else { id };
 }
 
 fn add_group(p: Program&, name: const u8[:]) -> i64 {
-    if p.groups.len > MAX_GROUPS { fail(p, "too many groups"); return -1; }
-    if name_index(p, name) >= 0 { fail(p, "duplicate capture name"); return -1; }
+    if p.groups.len >= MAX_NODES { fail_size(p); return -1; }
+    if name.len > 0 {
+        if 2*(p.named+1) > p.name_slots.len {
+            let size = max(8,p.name_slots.len*2);
+            p.name_slots.clear();
+            p.name_slots.resize(size,0);
+            for i in p.groups.len {
+                let g = p.groups[i];
+                if g.start == g.end { continue; }
+                let slot = group_slot(p,p.names[g.start..g.end]);
+                p.name_slots[slot] = i;
+            }
+        }
+        let slot = group_slot(p,name);
+        if p.name_slots[slot] != 0 { fail(p, "duplicate capture name"); return -1; }
+        p.name_slots[slot] = p.groups.len;
+        p.named += 1;
+    }
     let start = p.names.len;
     p.names.append(name);
     p.groups.push(Name { start: start, end: p.names.len });

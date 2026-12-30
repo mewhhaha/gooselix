@@ -144,6 +144,140 @@ fn unicode_cost(cache: Suffix[>..]&, spans: const Interval[:], base: i64) -> i64
     return states-base,4*sequences;
 }
 
+// The forward UTF-8 builder shares suffixes of its byte trie. Sorted
+// scalar intervals leave at most one unfinished node at each of four
+// depths. Each node has at most 256 disjoint byte ranges. Keys are packed
+// as destination-state, first byte, last byte.
+struct Sparse { id: i64 = -1, first: i64 = 0, past: i64 = 0 }
+
+root struct ForwardBuilder {
+    target: i64 = 0,
+    depth: i64 = 0,
+    path: i64[4] = [0;4],
+    lengths: i64[4] = [0;4],
+    pending: i64[1024] = [0;1024],
+    states: Sparse[>..] = [],
+    keys: i64[>..] = [],
+}
+
+fn freeze_suffix(f: ForwardBuilder&, common: i64, states: i64&, extra: i64&) {
+    var target = f.target;
+    var depth = f.depth;
+    while depth > common {
+        depth -= 1;
+        let first = depth*256;
+        f.pending[first+f.lengths[depth]] = (target << 16) | f.path[depth];
+        f.lengths[depth] += 1;
+        if depth == common { break; }
+        let past = first+f.lengths[depth];
+        f.lengths[depth] = 0;
+        var hash: u64 = 14695981039346656037;
+        for key in f.pending[first..past] {
+            hash = (hash ^ (((key>>8)&255) as u64))*1099511628211;
+            hash = (hash ^ ((key&255) as u64))*1099511628211;
+            hash = (hash ^ ((key>>16) as u64))*1099511628211;
+        }
+        let slot = (hash%10000) as i64;
+        let found = f.states[slot];
+        if found.id > f.target && f.keys[found.first..found.past] == f.pending[first..past] {
+            target = found.id;
+            continue;
+        }
+        target = states;
+        states += 1;
+        extra += (past-first)*8;
+        let start = f.keys.len;
+        f.keys.append(f.pending[first..past]);
+        f.states[slot] = Sparse { id:target,first:start,past:f.keys.len };
+    }
+}
+
+fn forward_unicode(f: ForwardBuilder&, spans: const Interval[:], states: i64&, extra: i64&) {
+    if f.states.len == 0 { f.states.resize(10000,Sparse {}); }
+    f.target = states;
+    states += 1;
+    f.keys.clear();
+    f.depth = 0;
+    for span in spans {
+        var a = span.low;
+        while a < span.high {
+            if a >= 0xd800 && a < 0xe000 { a = 0xe000; continue; }
+            let b = sequence_end(a,span.high-1);
+            let width = scalar_size(a);
+            var path = [0;4];
+            path[0] = (leading_byte(a)<<8) | leading_byte(b);
+            for i in 1..width {
+                let shift = 6*(width-i-1);
+                path[i] = 0x8080 | (((a>>shift)&63)<<8) | ((b>>shift)&63);
+            }
+            var common = 0;
+            while common < f.depth && common < width && path[common] == f.path[common] { common += 1; }
+            freeze_suffix(f,common,states,extra);
+            f.depth = width;
+            f.path = path;
+            a = b+1;
+        }
+    }
+    freeze_suffix(f,0,states,extra);
+    // The root has no parent and cannot be shared with a child node.
+    states += 1;
+    extra += f.lengths[0]*8;
+    f.lengths[0] = 0;
+}
+
+fn fits_direction(p: const Program&, limit: i64, reverse: bool) -> bool {
+    var cache: Suffix[>..] = [];
+    var builder = ForwardBuilder {};
+    // Both builders account for the unanchored byte loop and a match
+    // state. The forward program also captures the entire match.
+    var states = p.exits + (if reverse { 3 } else { 4 });
+    var extra = if reverse { 16+32 } else { 16+64 };
+    for i in p.ops.len {
+        let op = p.ops[if reverse { i } else { p.ops.len-1-i }];
+        if op.kind == Kind.Class {
+            let set = p.sets[op.value];
+            let spans = p.ranges[set.first..set.past];
+            if (op.flags & BYTE_MATCH) != 0 {
+                states += 2;
+                extra += 8*spans.len;
+            } else if spans.len == 1 && spans[0].high == spans[0].low+1 {
+                states += scalar_size(spans[0].low);
+            } else if spans.len == 0 || spans[spans.len-1].high <= 128 {
+                states += 2;
+                extra += 8*spans.len;
+            } else if reverse {
+                if cache.len == 0 { cache.resize(1000,Suffix {}); }
+                let count,edges = unicode_cost(cache,spans,states);
+                states += count;
+                extra += edges;
+            } else { forward_unicode(builder,spans,states,extra); }
+        } else if op.kind == Kind.Dot {
+            // All Unicode scalars, optionally excluding LF and CR.
+            let excluded = if (op.flags & DOT_ALL) != 0 { 0 }
+                           else if (op.flags & CRLF) != 0 { 2 } else { 1 };
+            if (op.flags & BYTE_MATCH) != 0 {
+                states += 2;
+                extra += 8*(1+excluded);
+            } else if reverse {
+                states += 29+excluded;
+                extra += 4*(9+excluded);
+            } else {
+                let all = [Interval { low:0,high:0x110000 }];
+                forward_unicode(builder,all,states,extra);
+                extra += 8*excluded;
+            }
+        } else if op.kind == Kind.Literal {
+            let a,b = literal_cost(op.value,op.flags);
+            let size = if reverse { b } else { a };
+            states += size/32;
+            extra += size%32;
+        } else if op.kind == Kind.Look || (op.kind == Kind.Save && !reverse) { states += 1; }
+        else if op.kind == Kind.Split { states += 1; extra += 8; }
+        if states*32+extra > limit { return false; }
+    }
+    true
+}
+
 fn classes_fit(p: const Program&) -> bool {
     // grep-regex uses a tenfold larger NFA limit for project searches.
     let limit = if p.workspace { NFA_LIMIT*10 } else { NFA_LIMIT };
@@ -156,60 +290,5 @@ fn classes_fit(p: const Program&) -> bool {
             bound += (set.past-set.first)*4096;
         }
     }
-    if bound <= limit { return true; }
-    var cache: Suffix[>..] = [];
-    // Byte wildcard loop before an unanchored search. Include the
-    // terminal match state separately so cache keys start at state 3.
-    var states = 3;
-    var extra = 16+32;
-    // The forward prefix also saves both ends of the overall capture.
-    // For byte ranges and singleton classes, the forward body is the
-    // same size. A bounded quantifier adds one common exit and, when its
-    // required count is zero, an empty prefix.
-    var same = true;
-    if p.run.atom >= 0 && p.run.high > p.run.low {
-        states += 1;
-        if p.run.low == 0 && p.run.high > 1 { states += 1; }
-    }
-    for op in p.ops {
-        if op.kind == Kind.Class {
-            let set = p.sets[op.value];
-            let spans = p.ranges[set.first..set.past];
-            if (op.flags & BYTE_MATCH) != 0 {
-                states += 2;
-                extra += 8*spans.len;
-            } else if spans.len == 1 && spans[0].high == spans[0].low+1 {
-                states += scalar_size(spans[0].low);
-            } else if spans.len == 0 || spans[spans.len-1].high <= 128 {
-                states += 2;
-                extra += 8*spans.len;
-            } else {
-                same = false;
-                if cache.len == 0 { cache.resize(1000,Suffix {}); }
-                let count,edges = unicode_cost(cache,spans,states);
-                states += count;
-                extra += edges;
-            }
-        } else if op.kind == Kind.Dot {
-            // All Unicode scalars, optionally excluding LF and CR.
-            let excluded = if (op.flags & DOT_ALL) != 0 { 0 }
-                           else if (op.flags & CRLF) != 0 { 2 } else { 1 };
-            if (op.flags & BYTE_MATCH) != 0 {
-                states += 2;
-                extra += 8*(1+excluded);
-            } else {
-                same = false;
-                states += 29+excluded;
-                extra += 4*(9+excluded);
-            }
-        } else if op.kind == Kind.Literal {
-            let forward,cost = literal_cost(op.value,op.flags);
-            if forward != cost { same = false; }
-            states += cost/32;
-            extra += cost%32;
-        } else if op.kind == Kind.Look { states += 1; }
-        else if op.kind == Kind.Split { states += 1; extra += 8; }
-        if states*32+extra > limit { return false; }
-    }
-    return !same || states*32+extra+64 <= limit;
+    return bound <= limit || (fits_direction(p,limit,true) && fits_direction(p,limit,false));
 }

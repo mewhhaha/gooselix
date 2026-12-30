@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "repeated": "09262c5d19c3872e9a77b6ca2bad852be98d3bf173a31a1433d73d62d636aa58",
+    "large": "173e81cb152be0c273473b5a5cf65ab23b029e29ef4d8d070d1fd90e73fbe1f9",
     "captures": "32c324331fb4054c18919bb0faf68fab8103a3f6e6d6e675189e55b90eca5d4c",
     "nesting": "e3aafc6eb7f332ff6e9ca34b71e1cadf537dafefc77f2108bab2ffb378f2a9c2",
     "alternatives": "6e6aadf79e2f48f68d92912926802af44ea4c89f891608df372b0a2e7b5c8bdd",
@@ -646,6 +648,64 @@ def regex_captures():
     return cases
 
 
+def regex_repeated_captures():
+    rng = random.Random(14491)
+    cases = []
+    atoms = ["a", "s", "k", "Σ", "ß", "[a-c]", "[^0-9]", r"\w", r"\pL", r"\s", ".", "(?s:.)"]
+    texts = [
+        "", "aaa", "a bc \r\n\r\n", "a\nb\n!!!\n123\n", " KkſsſKſ Kſkkſ KSKs",
+        "Σςσςα\nßẞ ẞßẞ ss", "𐐒𐐺𐐺𐐒", "a👩🏿‍🎤bβé_1 a🙃 987",
+    ]
+    limits = ["+", "?", "*?", "*", "{1,3}", "{2}", "{2,}", "{0,5}?", "{3,4}?"]
+    for i in range(4096):
+        atom = rng.choice(atoms)
+        if i % 4:
+            # Empty repetitions leave inner captures unset. A successful
+            # repetition captures just the last scalar in the original text.
+            body = f"(?P<last>({atom}))" + rng.choice(limits)
+        else:
+            body = f"(({atom}){{2}}){{{rng.randint(1, 4)}}}"
+        left = rng.choice(["", "", "^", r"\A", r"\b", r"\B", r"\b{start}"])
+        right = rng.choice(["", "", "$", r"\z", r"\b", r"\B", r"\b{end}"])
+        if rng.randrange(2):
+            pattern = f"{left}(?P<whole>{body}){right}"
+        else:
+            pattern = f"(?P<whole>{left}({body}){right})"
+        flags = rng.choice(["", "(?m)", "(?i)", "(?s)", "(?iU)", "(?-m)", "(?R)"])
+        cases.append(f"R\t{i % 2}\t{flags}{pattern}\t{rng.choice(texts)}")
+    for n in [1024, 1025, 2048]:
+        for atom in ["(x)", "(.)", "(a|x)"]:
+            cases.append(f"R\t0\t{atom * n}\t{'x' * n}")
+        groups = "".join(f"(?P<g{i}>x)" for i in range(n))
+        cases.append(f"R\t0\t{groups}\t{'x' * n}")
+        cases.append(f"R\t0\t{groups}(?P<g42>x)\tx")
+    return cases
+
+
+def regex_large_captures():
+    # Probe the exact repetition cutoffs for captures and classes. The
+    # limiting direction depends on forward saves and shared UTF-8 states.
+    cases = []
+    for pattern, maximum in [
+        ("([A-Z])", 77099), ("([A-Z]{2})", 50411), ("(.)", 10485), ("((.))", 10485),
+        ("(?i)(é)", 56986), ("(?i)(s)", 51400), ("(?i)(x)", 72816), ("([a])", 109224),
+        ("([é])", 81918), ("([aé])", 56986), ("([a-zé])", 56986), ("([α-β])", 59577),
+        ("([αβγΩ])", 56986), (r"(\p{Greek})", 4667), (r"(\w)", 209), (r"(\s)", 15419),
+        ("(?:x(y)z)", 65534), ("([^a-z])", 10485),
+    ]:
+        cases.extend(f"R\t0\t{pattern}{{{n}}}\tq" for n in [maximum, maximum + 1])
+    for n in [32767, 50000, 150000]:
+        for pattern in [f"a{{{n}}}b+", f"a{{{n}}}(b)+", f"(?:ax){{{n}}}(b)+", f"(a|b){{{n}}}x"]:
+            cases.append(f"R\t0\t{pattern}\tq")
+    # Reach the same instruction with distinct capture histories. Compare
+    # every surviving slot after pruning, compaction and anchored replay.
+    for n in [128, 256, 512]:
+        for atom in ["(a?)", "(a?b?)", "(a??)", "(a|aa)", "(?:(a)|a)"]:
+            for text in ["a" * n, "a" * (n // 2)]:
+                cases.append(f"R\t0\t{atom * n}x\t{text}x")
+    return cases
+
+
 def regex_nesting():
     patterns = []
     for p in [
@@ -821,6 +881,8 @@ def main():
             ("grammar", grammar),
             ("nesting", regex_nesting),
             ("captures", regex_captures),
+            ("repeated", regex_repeated_captures),
+            ("large", regex_large_captures),
             ("fuzzy", fuzzy),
             ("paths", fuzzy),
             ("ranking", ranking),

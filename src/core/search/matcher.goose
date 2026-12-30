@@ -26,6 +26,10 @@ struct Iter {
     converted: i64 = 0,
     priority: i64 = -1,
     sliding: bool = false,
+    // Large NFAs first locate the winning span, then replay only that
+    // path's starting position to obtain capture offsets.
+    capture_start: i64 = -1,
+    capture_end: i64 = -1,
 }
 
 root struct Machine {
@@ -35,6 +39,7 @@ root struct Machine {
     epoch: i64 = 0,
     saved: Capture[>..] = [],
     compact: Capture[>..] = [],
+    reclaim_at: i64 = 32768,
     slots: i64[>..] = [],
     starts: i64[>..] = [],
 }
@@ -138,10 +143,50 @@ fn compact_one(m: Machine&, trail: i64, count: i64) -> i64 {
     return next;
 }
 
+// Mark each shared trail only once. Capture slots begin at two, so a
+// negative slot is an unambiguous visited bit during compaction.
+fn mark_trail(m: Machine&, trail: i64) {
+    var at = trail;
+    while at >= 0 && m.saved[at].slot > 0 {
+        m.saved[at].slot = -m.saved[at].slot;
+        at = m.saved[at].prev;
+    }
+}
+
+// Many optional groups can reach a common suffix by different paths.
+// Only the first arrival survives. Reclaim discarded paths before they
+// accumulate, retaining the shared prefix once across all live threads.
+fn reclaim_trails(m: Machine&, best: Hit&) {
+    mark_trail(m,best.trail);
+    for i in m.queue.len {
+        let trail = m.queue[i].trail;
+        mark_trail(m,trail);
+    }
+    m.compact.clear();
+    for i in m.saved.len {
+        let c = m.saved[i];
+        if c.slot >= 0 { continue; }
+        let prev = if c.prev < 0 { -1 } else { m.saved[c.prev].prev };
+        m.saved[i].prev = m.compact.len;
+        m.compact.push(Capture { slot:-c.slot,pos:c.pos,prev:prev });
+    }
+    if best.trail >= 0 { best.trail = m.saved[best.trail].prev; }
+    for &thread in m.queue {
+        if thread.trail >= 0 { thread.trail = m.saved[thread.trail].prev; }
+    }
+    m.saved.clear();
+    m.saved.append(m.compact);
+    m.reclaim_at = max(32768,m.saved.len*2);
+}
+
 // Drop superseded capture writes on long repeats. A capture history then
 // costs at most two entries per group per live thread.
 fn compact_captures(m: Machine&, best: Hit&, count: i64) {
-    if m.saved.len <= 8192 || m.saved.len <= 4 * (m.queue.len + 1) * count { return; }
+    if m.saved.len <= 8192 { return; }
+    if m.saved.len <= 4 * (m.queue.len + 1) * count {
+        if m.saved.len >= m.reclaim_at { reclaim_trails(m,best); }
+        return;
+    }
     m.compact.clear();
     best.trail = compact_one(m,best.trail,count);
     for i in m.queue.len {
@@ -428,16 +473,35 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
 
 // Materialize the same capture trail as the Thompson machine. Folded
 // scalar offsets use the original UTF-8 positions from the KMP ring.
-fn captured_hit(p: const Program&, m: Machine&, hit: Hit, origin: i64) -> Hit {
+fn captured_hit(p: const Program&, m: Machine&, text: const u8[:], hit: Hit, origin: i64) -> Hit {
     m.saved.clear();
+    var last = hit.end;
+    if p.run.last_group >= 0 && p.run.last_group < p.groups.len && hit.start < hit.end {
+        last = if (p.ops[p.run.atom].flags & BYTE_MATCH) != 0 { hit.end-1 }
+               else { hx::prev_char(text,hit.end) };
+    }
+    let map = p.capture_offsets.len > 0 && p.run.atom >= 0 && hit.end-hit.start != p.run.high;
+    if map {
+        m.starts.clear();
+        var at = hit.start;
+        while at < hit.end {
+            m.starts.push(at);
+            at = hx::next_char(text,at);
+        }
+        m.starts.push(at);
+    }
     for slot in 2..p.groups.len*2 {
         var pos = if slot%2 == 0 { hit.start } else { hit.end };
         if p.capture_offsets.len > 0 {
             let offset = p.capture_offsets[slot];
             if offset < 0 { continue; }
-            if p.symbols.len == 0 { pos = hit.start+offset; }
+            if map { pos = m.starts[offset]; }
+            else if p.symbols.len == 0 { pos = hit.start+offset; }
             else if offset == p.symbols.len { pos = hit.end; }
             else { pos = m.starts[(origin+offset)%p.symbols.len]; }
+        } else if p.run.last_group >= 0 && slot/2 >= p.run.last_group {
+            if hit.start == hit.end { continue; }
+            if slot%2 == 0 { pos = last; }
         }
         m.saved.push(Capture { slot:slot,pos:pos,prev:m.saved.len-1 });
     }
@@ -452,10 +516,36 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                   else if p.symbols.len != 0 { scan_symbols(p,m,text,it,end,deadline_ns) }
                   else if p.prefixes.len != 0 { scan_alternatives(p,m,text,it,end,deadline_ns) }
                   else { scan_run(p,text,it,end,deadline_ns) };
-        if capture && p.groups.len > 1 && hit.start >= 0 { return captured_hit(p,m,hit,it.converted); }
+        if capture && p.groups.len > 1 && hit.start >= 0 { return captured_hit(p,m,text,hit,it.converted); }
         return hit;
     }
-    var at = it.at;
+    // Searching from every possible starting point can create many
+    // independent capture histories. For a large program, keep only the
+    // start byte until a match wins. Replay from that one position up to
+    // the known end. Assertions in both passes still see the full input.
+    if !capture || p.groups.len == 1 || p.ops.len <= 128 {
+        return scan_nfa(p,m,text,it,end,capture,deadline_ns);
+    }
+    if it.capture_start < 0 {
+        let span = scan_nfa(p,m,text,it,end,false,deadline_ns);
+        if span.start < 0 { return span; }
+        it.capture_start = span.start;
+        it.capture_end = span.end;
+    }
+    let stop = it.capture_end;
+    let hit = scan_nfa(p,m,text,it,stop,true,deadline_ns);
+    if hit.start != -2 {
+        it.capture_start = -1;
+        it.capture_end = -1;
+    }
+    return hit;
+}
+
+fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+            end: i64, capture: bool, deadline_ns: i64) -> Hit {
+    let replay = it.capture_start >= 0;
+    let last_start = end-p.min_bytes;
+    var at = if replay { it.capture_start } else { it.at };
     var best = Hit {};
     if it.resume >= 0 {
         at = it.resume;
@@ -464,6 +554,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
     } else {
         m.queue.clear();
         m.saved.clear();
+        m.reclaim_at = 32768;
         if m.seen.len < p.ops.len { m.seen.resize(p.ops.len,0); }
         m.epoch += 1;
     }
@@ -471,7 +562,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
     // m.queue describe precisely the threads at this byte, including ones
     // which could extend or supersede an earlier lower-priority acceptance.
     // Large alternations and bounded repeats need more frequent checks.
-    let stride = if deadline_ns > 0 { min(4096,131072 / max(1,p.ops.len)) } else { 0 };
+    let stride = if deadline_ns > 0 { clamp(131072 / max(1,p.ops.len),1,4096) } else { 0 };
     var check = if deadline_ns > 0 { at + stride } else { end+1 };
     while at <= end {
         if at >= check {
@@ -482,10 +573,11 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             }
             check = at + stride;
         }
-        if best.start < 0 {
-            if m.queue.len == 0 && at < end {
+        if m.queue.len == 0 && at > last_start { break; }
+        if best.start < 0 && at <= last_start && (!replay || at == it.capture_start) {
+            if !replay && m.queue.len == 0 && at < end {
                 let previous = at;
-                let limit = min(check,end);
+                let limit = min(check,last_start);
                 if p.anchored && at > 0 {
                     if !p.multiline { break; }
                     while at < limit && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
@@ -534,7 +626,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         }
         if at == end || following <= at { break; }
         let live = m.queue.len - active;
-        if live == 0 && best.start >= 0 { break; }
+        if live == 0 && (best.start >= 0 || replay) { break; }
         for i in live { m.queue[i] = m.queue[active + i]; }
         m.queue.pop_n(active);
         if capture { compact_captures(m,best,p.groups.len); }

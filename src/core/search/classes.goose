@@ -250,10 +250,15 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
     let limit = if (flags & BYTE_MATCH) != 0 { 256 } else if (flags & ASCII) != 0 { 128 } else { 0x110000 };
     if m.kind == Test.Union {
         var i = m.a;
+        var threshold = 16384;
         while i >= 0 {
             compile_class(members,i,flags,ranges);
-            // Bound temporary storage even for many repeated properties.
-            if ranges.len-base > 16384 { union_ranges(ranges,base); }
+            // Bound temporary storage for repeated properties, but avoid
+            // re-sorting a large disjoint set after each added scalar.
+            if ranges.len-base > threshold {
+                union_ranges(ranges,base);
+                threshold = max(16384,2*(ranges.len-base));
+            }
             i = members[i].next;
         }
         union_ranges(ranges,base);

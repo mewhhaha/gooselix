@@ -74,11 +74,18 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
                 // separate optional entry for x* (= (x+)?) preserves
                 // capture priority when x can accept the empty string.
                 if required == 0 {
-                    continuation = if nullable(p,node.value) { emit(p,branch(body,stop,node.greedy)) }
-                                   else { loop_id };
+                    continuation = loop_id;
+                    if nullable(p,node.value) {
+                        p.exits += 1;
+                        continuation = emit(p,branch(body,stop,node.greedy));
+                    }
                 }
                 else { continuation = body; required -= 1; }
             } else {
+                if node.high > node.low {
+                    p.exits += 1;
+                    if node.low == 0 && node.high > 1 { p.exits += 1; }
+                }
                 for _ in node.low..node.high {
                     if p.error.len > 0 { return -1; }
                     let body = compile_sequence(p,node.value,continuation,depth+1);
@@ -191,69 +198,124 @@ fn literal_plan(p: Program&) -> bool {
     return true;
 }
 
-// Other scanners can reconstruct captures only when every group wraps
-// the whole match. Leave branch-specific and repeated groups to the NFA.
-fn outer_captures(p: const Program&, input: i64) -> i64, bool {
+// Alternative branches can recover enclosing captures from the match
+// itself. Inner captures depend on the winning branch.
+fn outer_captures(p: const Program&, input: i64) -> bool {
     var id = input;
     var next = 1;
     while id >= 0 {
         let n = p.nodes[id];
         if n.kind != Kind.Group || n.next >= 0 { break; }
         if n.group != 0 {
-            if n.group != next { return input,false; }
+            if n.group != next { return false; }
             next += 1;
         }
         id = n.value;
     }
-    return id,next == p.groups.len;
-}
-
-fn unwrap_group(p: const Program&, input: i64) -> i64 {
-    var id = input;
-    while id >= 0 {
-        let n = p.nodes[id];
-        if n.kind != Kind.Group || n.group != 0 || n.next >= 0 { break; }
-        id = n.value;
-    }
-    return id;
+    return next == p.groups.len;
 }
 
 // A single scalar predicate, possibly repeated and anchored on either
 // side, needs just one active window rather than a thread per repetition.
+// Walk through nested parentheses, tracking which groups lie inside the
+// quantifier. Assertions within the repeated body still require the NFA.
 fn run_plan(p: Program&, expression: i64) -> bool {
-    var id = unwrap_group(p,expression);
-    if id < 0 { return false; }
+    var id = expression;
     var run = Run {};
-    if p.nodes[id].kind == Kind.Look {
-        run.after = p.nodes[id].value;
-        run.after_flags = p.nodes[id].flags;
-        id = unwrap_group(p,p.nodes[id].next);
-        if id < 0 { return false; }
-    }
-    let item = p.nodes[id];
-    if item.next >= 0 {
-        let first = p.nodes[item.next];
-        if first.kind != Kind.Look || first.next >= 0 { return false; }
-        run.before = first.value;
-        run.before_flags = first.flags;
-    }
-    if item.kind == Kind.Repeat {
-        id = unwrap_group(p,item.value);
-        if id < 0 || p.nodes[id].next >= 0 || item.high == 0 { return false; }
-        run.low = item.low;
-        run.high = item.high;
-        run.greedy = item.greedy;
-    }
-    let kind = p.nodes[id].kind;
-    if kind != Kind.Literal && kind != Kind.Class && kind != Kind.Dot { return false; }
-    for op,i in p.ops {
-        if op.kind == kind {
-            run.atom = i;
-            p.run = run;
-            return true;
+    var group = 1;
+    while id >= 0 {
+        let item = p.nodes[id];
+        if item.kind == Kind.Look {
+            if run.last_group >= 0 || run.after >= 0 { return false; }
+            run.after = item.value;
+            run.after_flags = item.flags;
+            id = item.next;
+            continue;
         }
+        if item.next >= 0 {
+            let first = p.nodes[item.next];
+            if run.last_group >= 0 || run.before >= 0 ||
+               first.kind != Kind.Look || first.next >= 0 { return false; }
+            run.before = first.value;
+            run.before_flags = first.flags;
+        }
+        if item.kind == Kind.Group {
+            if item.group > 0 {
+                if item.group != group { return false; }
+                group += 1;
+            }
+        } else if item.kind == Kind.Repeat {
+            if run.last_group >= 0 || item.high == 0 { return false; }
+            run.low = item.low;
+            run.high = item.high;
+            run.greedy = item.greedy;
+            run.last_group = group;
+        } else {
+            if group != p.groups.len || (item.kind != Kind.Literal &&
+               item.kind != Kind.Class && item.kind != Kind.Dot) { return false; }
+            for op,i in p.ops {
+                if op.kind == item.kind {
+                    run.atom = i;
+                    p.run = run;
+                    return true;
+                }
+            }
+            return false;
+        }
+        id = item.value;
     }
     false
+}
+
+fn same_atom(p: const Program&, a: Op, b: Op) -> bool {
+    if a.kind != b.kind || a.flags != b.flags { return false; }
+    if a.value == b.value { return true; }
+    if a.kind != Kind.Class { return false; }
+    let left = p.sets[a.value];
+    let right = p.sets[b.value];
+    return p.ranges[left.first..left.past] == p.ranges[right.first..right.past];
+}
+
+// Fixed blocks such as ((.{2}){8}) have one path through their capture
+// instructions. Save each group's final offsets in scalars. No history
+// is needed for failed candidates or earlier copies of the same block.
+fn fixed_run_plan(p: Program&) {
+    var run = Run {};
+    var pc = p.entry;
+    var count = 0;
+    while p.ops[pc].kind != Kind.Accept {
+        let op = p.ops[pc];
+        if op.kind == Kind.Look {
+            if count == 0 && run.before < 0 {
+                run.before = op.value;
+                run.before_flags = op.flags;
+            } else if count > 0 && run.after < 0 {
+                run.after = op.value;
+                run.after_flags = op.flags;
+            } else { return; }
+        } else if op.kind != Kind.Save {
+            if run.after >= 0 { return; }
+            if op.kind != Kind.Literal && op.kind != Kind.Class && op.kind != Kind.Dot { return; }
+            if count == 0 { run.atom = pc; }
+            else if !same_atom(p,p.ops[run.atom],op) { return; }
+            count += 1;
+        }
+        pc = op.next;
+    }
+    if count == 0 { return; }
+    run.low = count;
+    run.high = count;
+    p.run = run;
+    if p.groups.len == 1 { return; }
+    p.capture_offsets.resize(p.groups.len*2,-1);
+    count = 0;
+    pc = p.entry;
+    while p.ops[pc].kind != Kind.Accept {
+        let op = p.ops[pc];
+        if op.kind == Kind.Save { p.capture_offsets[op.value] = count; }
+        else if op.kind != Kind.Look { count += 1; }
+        pc = op.next;
+    }
 }
 
 fn add_leading(p: Program&, op: Op) {
@@ -266,6 +328,35 @@ fn add_leading(p: Program&, op: Op) {
             other = next_fold(other);
         }
     }
+}
+
+// Instructions are emitted continuation first. A split that jumps to
+// a later instruction is a loop entry. Its exit is the shortest path.
+// A lower bound in bytes avoids launching a new candidate on every
+// character of an input shorter than a long mandatory prefix.
+fn minimum_bytes(p: const Program&) -> i64 {
+    var widths: i64[>..] = [];
+    for op,i in p.ops {
+        if op.kind == Kind.Accept { widths.push(0); }
+        else if op.kind == Kind.Split {
+            if op.next >= i { widths.push(widths[op.value]); }
+            else if op.value >= i { widths.push(widths[op.next]); }
+            else { widths.push(min(widths[op.next],widths[op.value])); }
+        } else {
+            var width = widths[op.next];
+            if op.kind == Kind.Class {
+                let set = p.sets[op.value];
+                width += if set.first < set.past && (op.flags & BYTE_MATCH) == 0 {
+                    scalar_size(p.ranges[set.first].low)
+                } else { 1 };
+            } else if op.kind == Kind.Dot { width += 1; }
+            else if op.kind == Kind.Literal {
+                width += if (op.flags & (IGNORE_CASE|BYTE_MATCH)) == 0 { scalar_size(op.value) } else { 1 };
+            }
+            widths.push(width);
+        }
+    }
+    return widths[p.entry];
 }
 
 // Before the first branch, every matching path must pass the same
@@ -432,6 +523,8 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.run = Run {};
     p.entry = 0;
     p.work = 0;
+    p.exits = 0;
+    p.min_bytes = 0;
     p.nodes.clear();
     p.members.clear();
     p.ranges.clear();
@@ -439,6 +532,8 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.ops.clear();
     p.names.clear();
     p.groups.clear();
+    p.name_slots.clear();
+    p.named = 0;
     p.error.clear();
     p.size_error = false;
     p.literal.clear();
@@ -489,15 +584,11 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     }
     if literal_plan(p) { return true; }
     if p.error.len > 0 { err.append(p.error); return false; }
-    let inner,whole = outer_captures(p,expression_id);
-    if !whole || !alternative_plan(p) {
-        if (!whole || !run_plan(p,inner)) && p.ops.len > MAX_THREADS {
-            fail_size(p);
-            err.append(p.error);
-            return false;
-        }
+    if !outer_captures(p,expression_id) || !alternative_plan(p) {
         if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
+        if !run_plan(p,expression_id) { fixed_run_plan(p); }
         if !classes_fit(p) { fail_size(p); err.append(p.error); return false; }
+        if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
         start_plan(p);
     }
     return true;
