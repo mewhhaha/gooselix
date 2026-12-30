@@ -5,6 +5,8 @@ import os;
 import stdx.string_list;
 import binary;
 import stdx.path;
+import stdx.directory;
+import view.encoding;
 import stdx.env;
 import stdx.wtime.digest;
 import loader.glob;
@@ -33,22 +35,31 @@ struct Level { path_len: i64, pos: i64, end: i64 }
 // Symlinks to files contribute the target's contents, never descend into
 // a symlinked directory.
 fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..]&) -> bool {
+    var folder: u8[>..] = [];
+    path::join(root,".helix",folder);
+    let meta = path::metadata(folder);
+    if !path::directory(meta) { return true; }
+    // The top-level directory may itself be a dotfiles symlink.
     var name: u8[>..] = [];
-    path::join(root,".helix",name);
-    if !is_dir(name) { return true; }
+    if !path::resolve_target(folder,name) { return false; }
     var entries: u8[>..] = [];
-    if !list_dir(name,entries) { return false; }
+    if !disk::sorted_entries(name,meta,entries) { return false; }
     var stack: Level[>..] = [];
     stack.push(Level { path_len:name.len, pos:0, end:entries.len });
     let relative = name.len+1;
     var content: u8[>..] = [];
     var material: u8[>..] = [];
+    var label: u8[>..] = [];
     while stack.len > 0 {
         let i = stack.len-1;
         let level = stack[i];
-        if level.pos >= level.end { let _ = stack.pop(); continue; }
+        if level.pos >= level.end {
+            let _ = stack.pop();
+            if stack.len > 0 { entries.pop_n(entries.len-stack[stack.len-1].end); }
+            continue;
+        }
         var end = level.pos;
-        while end < level.end && entries[end] != '\n' { end += 1; }
+        while end < level.end && entries[end] != 0 { end += 1; }
         stack[i].pos = end+1;
         if end == level.pos { continue; }
         name.pop_n(name.len-level.path_len);
@@ -58,12 +69,16 @@ fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..
         if !direct.exists { return false; }
         if (direct.mode&0xf000) == 0x4000 {
             let at = entries.len;
-            if !list_dir(name,entries) { return false; }
+            if !disk::sorted_entries(name,direct,entries) { return false; }
             stack.push(Level { path_len:name.len, pos:at, end:entries.len });
         } else if path::regular(direct) || ((direct.mode&0xf000) == 0xa000 && path::regular(path::metadata(name))) {
             content.clear();
             if !read_file(name,content) { return false; }
-            field(material,name[relative..]);
+            // PathBuf sorting uses native components. Hashing then uses
+            // to_string_lossy, including for non-UTF-8 Linux filenames.
+            label.clear();
+            encoding::append_lossy(name[relative..],label);
+            field(material,label);
             field(material,content);
             if name[relative..] == capture { snapshot.append(content); }
         }

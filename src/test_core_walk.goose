@@ -1,10 +1,30 @@
 import os;
 import loader.walk;
+import loader.workspace_trust;
 import loader.ignore;
 import loader.editorconfig;
 import core.editor_config;
 import term.settings;
 import stdx.path;
+
+// Read and write trust files in separate processes to exercise the
+// on-disk records shared with helix-loader.
+fn trust_records(command: const u8[:], out: u8[>..]&) {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for root in split(input,0) {
+        if root.len == 0 { continue; }
+        if command != "status" && !trust::change(root,command) {
+            out.append("Error\n");
+            continue;
+        }
+        let status = trust::status(root);
+        if status == trust::Status.Trusted { out.append("Trusted\n"); }
+        else if status == trust::Status.Untrusted { out.append("Untrusted\n"); }
+        else if status == trust::Status.Excluded { out.append("Excluded\n"); }
+        else { out.append("Stale\n"); }
+    }
+}
 
 fn settings(out: u8[>..]&) {
     var input: u8[>..] = [];
@@ -26,7 +46,8 @@ fn main() {
     var cfg = editor::Config {};
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    if mode == "settings" { settings(out); }
+    if mode == "trust" { trust_records(av[3],out); }
+    else if mode == "settings" { settings(out); }
     else if mode == "config" {
         let s = ec::lookup(root);
         format(out,s.indent,"|",s.tab_width,"|",max(s.text_width,0),"|",s.trim_trailing,"|",

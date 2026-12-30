@@ -239,6 +239,14 @@ tables merge up to depth three. Arrays concatenate within that depth, and
 a matching named table moves to the end of its array after merging.
 A local theme replaces the global one. Both keymaps extend the defaults.
 
+The workspace trust suite checks 994 decisions and the corresponding on-disk
+records for 142 directories. It covers nested and empty directories, symlinked
+files, invalid UTF-8, embedded newlines and names whose component ordering
+differs from byte ordering of the whole path. Reopen each grant in another
+process and compare the results with `helix_loader::workspace_trust` using
+`python3 -B tests/workspace_trust.py --reference-dir ../helix/target/debug/deps`
+after building `build/test_core_walk`.
+
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.
 The runner clears desktop environment variables and uses an empty search

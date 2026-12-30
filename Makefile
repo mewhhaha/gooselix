@@ -97,6 +97,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/pgo.py
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/editorconfig.py --binary $(BUILD)/test_core_walk
+	$(PYTHON) -B tests/workspace_trust.py --binary $(BUILD)/test_core_walk
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/core_workspace.py
