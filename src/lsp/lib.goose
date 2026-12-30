@@ -14,6 +14,14 @@ struct Document {
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
 }
 
+fn between_crlf(text: const u8[:], pos: i64) -> bool {
+    pos > 0 && pos < text.len && text[pos - 1] == '\r' && text[pos] == '\n'
+}
+
+fn valid_boundary(text: const u8[:], at: i64) -> bool {
+    at >= 0 && at <= text.len && (at == text.len || (text[at] & 192) != 128) && !between_crlf(text, at)
+}
+
 fn index_document(text: const u8[:], starts: i64[>..]&) {
     starts.clear();
     starts.push(0);

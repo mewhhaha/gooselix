@@ -80,7 +80,11 @@ fn diagnostic_rows(report: i64, rows: DiagnosticRow[>..]&, data: u8[>..]&) {
                 if string { data.append(name); } else { format(data, rpc::number(number)); }
             }
             let message = data.len;
-            data.append(rpc::string(node, "message"));
+            // Tabs have zero display width and must not introduce
+            // another picker column. Keep all lines searchable.
+            for c in rpc::string(node, "message") {
+                if c != '\t' && c != '\r' { data.push(c); }
+            }
             let level = rpc::integer(node, "severity");
             rows.push(DiagnosticRow { item, report, rows.len, level, source, code, message, data.len });
         }
@@ -130,12 +134,15 @@ fn diagnostic_picker(workspace: bool) {
         let severity = match d.level { 1 => "ERROR", 2 => "WARN", 3 => "INFO", 4 => "HINT", _ => "", };
         let source = data[d.source..d.code];
         let code = data[d.code..d.message];
-        let message = data[d.message..d.end];
+        let message, detail, multiline = split_once(data[d.message..d.end], '\n');
         if workspace {
             short.clear();
             diagnostic_path(file, short);
             add_row([severity, source, code, short[..], message], d.item, file);
         } else { add_row([severity, source, code, message], d.item, file); }
+        // As in the command palette, CR separates the visible label
+        // from additional search text. Sanitize all server-provided bytes.
+        if multiline { result.menu.push('\r'); append_label(detail); }
     }
     if menu.items.len == 0 { result.empty_menu = true; }
 }
@@ -187,19 +194,22 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
 // Keep diagnostic boundaries attached to words between server updates.
 // Input offsets are old document bytes and must be mapped before sync.
 fn map_diagnostics(text: const u8[:]) {
-    map_document_diagnostics(buffer.path, buffer.text, text);
+    map_document_diagnostics(buffer.path, buffer.text, text, current_changes);
 }
 
-fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:]) {
+fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],
+                            edits: const diff::Change[:] = []) {
     let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 { document_index(file) } else { -1 };
     let linked = index >= 0 && ordered_links(index).len > 0;
     let colored = has_colors(index);
     let annotated = has_inlays(index);
     if diagnostics.entries.len == 0 && !linked && !colored && !annotated { return; }
     var changes: diff::Change[>..] = [];
-    diff::compare_ropes(old, text, changes);
+    if edits.len == 0 { diff::compare_ropes(old, text, changes); }
     var t = hx::Transaction {};
-    for h in changes { hx::change(t, h.start, h.end, text[h.a..h.b]); }
+    for h in (if edits.len > 0 { edits } else { changes[..] }) {
+        hx::change(t, h.start, h.end, text[h.a..h.b]);
+    }
     if linked { map_links(index, old, t); }
     if colored { map_colors(index, old, t); }
     if annotated { map_inlays(index, old, t); }

@@ -285,7 +285,8 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 
 fn send_changes(c: Connection) {
     if c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
-        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version);
+        let edits = changes_since(c.client.version);
+        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version, edits, buffer.starts);
     }
 }
 

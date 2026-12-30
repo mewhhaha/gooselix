@@ -1,30 +1,10 @@
-// The active document snapshot is shared by the LSP, DAP and Git handlers.
-// Version numbers are monotonic across file switches as well as local edits.
 namespace svc;
 
 import lsp.result;
 import core.snippets;
+import lsp.buffer;
 import lsp.registry;
 import stdx.path;
-
-root struct Buffer {
-    path: u8[>..] = [], uri: u8[>..] = [], language: u8[>..] = [], cwd: u8[>..] = [],
-    text: u8[>..] = [], starts: i64[>..] = [],
-    version: i64 = 0,
-    encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
-    tab_width: i64 = 4, spaces: bool = true,
-    ranges: hx::Range[>..] = [],
-    primary: i64 = 0, selecting: bool = false, count: i64 = 1,
-}
-
-var buffer = Buffer {};
-var next_revision: i64 = 1;
-
-fn revision() -> i64 {
-    let v = next_revision;
-    next_revision++;
-    v
-}
 
 struct RenameTarget {
     provider: i64 = 0, version: i64 = -1,
@@ -107,7 +87,7 @@ fn selections(ranges: const hx::Range[:], primary: i64, selecting: bool, count: 
 }
 
 fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:],
-                 cwd: const u8[:], switched: bool) {
+                 cwd: const u8[:], switched: bool, edits: const diff::Change[:] = []) {
     if switched {
         snippet::clear(active);
         placeholder_pending = false;
@@ -125,9 +105,12 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
         buffer.spaces = spec.spaces;
     } else if snippet::running(active) && inserted_version != buffer.version {
         placeholder_pending = false;
-        var changes: diff::Change[>..] = [];
-        diff::compare_ropes(buffer.text, text, changes);
-        snippet::map_changes(active, changes);
+        if edits.len > 0 { snippet::map_changes(active, edits); }
+        else {
+            var changes: diff::Change[>..] = [];
+            diff::compare_ropes(buffer.text, text, changes);
+            snippet::map_changes(active, changes);
+        }
     }
     inserted_version = -1;
     buffer.ranges.clear();

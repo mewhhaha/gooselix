@@ -369,8 +369,27 @@ fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: 
     true
 }
 
-fn between_crlf(text: const u8[:], pos: i64) -> bool {
-    pos > 0 && pos < text.len && text[pos - 1] == '\r' && text[pos] == '\n'
+// helix-lsp/src/client.rs::changeset_to_changes. Each range is relative to
+// the document after the preceding changes, so compute the start in the
+// output snapshot and extend it by the removed text from the input.
+fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding,
+                        changes: const diff::Change[:], starts: const i64[:]) {
+    var start = Position {};
+    var previous = 0;
+    for h, i in changes {
+        if i > 0 { out.append("},{"); }
+        if i == 0 && starts.len > 0 {
+            start = pos_to_lsp_pos(Document { text, starts, encoding }, h.a);
+        } else {
+            start = advance_position(start, text[previous..h.a], encoding);
+        }
+        let end = advance_position(start, old[h.start..h.end], encoding);
+        out.append("\"range\":");
+        write_range(out, Range { start, end });
+        out.append(",\"text\":");
+        json::format_string(out, text[h.a..h.b]);
+        previous = h.a;
+    }
 }
 
 fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding) {
@@ -388,13 +407,15 @@ fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encodi
 }
 
 fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
-                 previous: const u8[:], text: const u8[:], version: i64, coalesce: bool) -> bool {
+                 previous: const u8[:], text: const u8[:], version: i64, coalesce: bool,
+                 edits: const diff::Change[:] = [], starts: const i64[:] = []) -> bool {
     if client.sync_kind == 0 { return true; }
     var p: u8[>..] = [];
     text_document(p, uri, version);
     p.append("},\"contentChanges\":[{");
     if client.sync_kind == 2 {
-        incremental_change(p, previous, text, client.encoding);
+        if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts); }
+        else { incremental_change(p, previous, text, client.encoding); }
     } else {
         p.append("\"text\":");
         json::format_string(p, text);
@@ -403,10 +424,12 @@ fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
     return rpc::notification(wire, notify::DidChangeTextDocument, p, coalesce && client.sync_kind == 1);
 }
 
-fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64) -> bool {
+fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64,
+              edits: const diff::Change[:] = [], starts: const i64[:] = []) -> bool {
     event::dismiss(client.changed);
     if client.uri.len == 0 || version <= client.version { return false; }
-    if !notify_change(client, wire, svc_pool::bytes(client.uri), svc_pool::view(snapshot_pool, client.previous), text, version, true) { return false; }
+    let old = svc_pool::view(snapshot_pool, client.previous);
+    if !notify_change(client, wire, svc_pool::bytes(client.uri), old, text, version, true, edits, starts) { return false; }
     client.version = version;
     if client.sync_kind == 2 {
         svc_pool::release(snapshot_pool, client.previous);

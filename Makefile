@@ -98,6 +98,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py
+	$(PYTHON) -B tests/services/transactions.py
 	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx
 
 LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)

@@ -7,6 +7,7 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+import core.transaction;
 import lsp.reports;
 import lsp.filter;
 import lsp.path;
@@ -2430,6 +2431,13 @@ fn test_persistent_diagnostics() {
     assert(svc::diagnostics.entries.len == 2 && svc::reports.len == 2);
     publish_fixture(file, "[]", "independent");
     assert(svc::diagnostics.entries.len == 0 && svc::reports.len == 1);
+    items.clear();
+    format(items, "[{\"range\":{\"start\":", a, ",\"end\":", b, "},\"severity\":1,\"message\":\"one\\ttwo\\n三\\t四\"}]");
+    publish_fixture(file, items);
+    svc::diagnostic_picker(false);
+    assert(svc::result.menu == "ERROR\t\t\tonetwo\r三四" && svc::diagnostic_at(0) == "one\ttwo\n三\t四");
+    svc::clear_result();
+    svc::dismiss();
     svc::stop();
     assert(svc::reports.len == 0 && svc::workspace_diagnostics() == [0; 4]);
     svc::set_enabled(true);
@@ -3042,6 +3050,64 @@ fn test_save_capabilities() {
     }
 }
 
+fn test_transactions() {
+    let old = "💡foo\r\nxx😃yy\nlast";
+    let text = "💡fooX\nβ\r\n😃👋\nlast!";
+    svc::update_buffer("/source", old, "text", "/", true);
+    var tx = hx::Transaction {};
+    hx::change(tx, 4, 7, "fooX\nβ");
+    hx::delete(tx, 9, 11);
+    hx::change(tx, 15, 17, "👋");
+    hx::change(tx, 22, 22, "!");
+    assert(hx::prepare(tx, old.len));
+    svc::record_transaction("/other", tx);
+    assert(!svc::valid_transaction(text));
+    svc::record_transaction("/source", tx);
+    assert(!svc::valid_transaction("💡fooX\nβ\r\n😃👋\nlost!"));
+    assert(!svc::valid_transaction("short"));
+    assert(svc::valid_transaction(text));
+    let before = svc::buffer.version;
+    svc::begin_transaction(text, false);
+    svc::update_buffer("/source", text, "text", "/", false, svc::current_changes);
+    svc::changed_to = svc::buffer.version;
+    assert(svc::changes_since(before - 1).len == 0 && svc::changes_since(before).len == 4);
+    for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
+        let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
+        var body: u8[>..] = [];
+        body.append("[{");
+        lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts);
+        body.append("}]");
+        var nodes: json::Node[>..] = [];
+        var bytes: u8[>..] = [];
+        let root, err = json::parse(body, nodes, bytes);
+        assert(err.len == 0);
+        let rows = [0, 2, 2, 3];
+        let starts = [n, 0, n, 4];
+        let ends = [n + 3, 2, n + 2, 4];
+        let labels = ["fooX\nβ", "", "👋", "!"];
+        for i in rows.len {
+            let item .= rpc::nth(root, i);
+            let range = lsp::read_range(json::member(item, "range"));
+            assert(range.start == lsp::Position { rows[i], starts[i] });
+            assert(range.end == lsp::Position { rows[i], ends[i] });
+            assert(rpc::string(item, "text") == labels[i]);
+        }
+        assert(rpc::nth(root, rows.len) == null);
+    }
+    // A CRLF cannot be addressed as two independent protocol positions.
+    svc::update_buffer("/source", "a\r\nb", "text", "/", true);
+    hx::reset(tx);
+    hx::delete(tx, 1, 2);
+    svc::record_transaction("/source", tx);
+    assert(!svc::valid_transaction("a\nb"));
+    svc::begin_transaction("a\nb", false);
+    assert(svc::current_changes.len == 0);
+    var fallback: u8[>..] = [];
+    lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16);
+    assert(find(fallback, "\"end\":{\"line\":1,\"character\":0}") >= 0);
+    assert(ends_with(fallback, "\"text\":\"\\n\""));
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -3135,5 +3201,6 @@ fn main() {
     test_inlay_views();
     test_format_settings();
     test_save_capabilities();
+    test_transactions();
     print("Service tests passed");
 }

@@ -125,12 +125,13 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      cwd != buffer.cwd || (foreground < 0 && file.len > 0);
     if !switched { ensure_git(foreground, encoding_name, trusted); }
-    if !switched && buffer.text == text { return; }
+    if !switched && buffer.text == text { forget_transaction(); return; }
     if switched {
         cancel_signature();
         // Revoke first, before suspend_current could flush a debounced edit.
         if revoked { closed(file, true); }
         suspend_current();
+        begin_transaction(text, true);
         if changed { stop_servers(); }
         let index = document_index(file);
         let policy = policy_changed(index, trusted, servers_allowed);
@@ -138,12 +139,21 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             closed(file, policy);
         }
     } else {
+        // Preserve the previous incremental transaction before advancing
+        // its snapshot. Full synchronization still coalesces rapid edits.
+        if current_changes.len > 0 {
+            for c in connections {
+                if c.client.sync_kind == 2 { send_changes(c); }
+            }
+        }
+        begin_transaction(text, false);
         if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text); }
         map_diagnostics(text);
     }
     clear_groups();
     clear_highlights();
-    update_buffer(file, text, language, cwd, switched);
+    update_buffer(file, text, language, cwd, switched, current_changes);
+    changed_to = buffer.version;
     deferred.version = -1;
     if switched {
         if file.len > 0 {
@@ -192,6 +202,7 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 }
 
 fn stop() {
+    begin_transaction("", true);
     cancel_save();
     discard_notices();
     stop_git();

@@ -78,6 +78,8 @@ The [language server registry](../src/lsp/connections.goose) and [debugger regis
 
 On shutdown the editor queues `shutdown` and `exit` in order for every language server without waiting for individual replies. A shared one-second deadline caps blocked writes. Debuggers receive `disconnect`. The process manager reaps children in batches so an unresponsive process does not delay delivery to the others.
 
+The editor records transaction boundaries for incremental synchronization. Each edit starts at its position in the updated snapshot and spans the removed text in the server's negotiated encoding. For multi-cursor edits, this leaves unchanged text between selections out of the protocol messages. Diagnostics, inlay hints, links, colors and snippets use the same verified ranges when available. When history travel or a composed edit changes other regions, the client derives the change from the two snapshots.
+
 Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
@@ -170,12 +172,13 @@ build/test_services --allow-files / --allow-env '*' --
 python3 -B tests/services/integration.py
 python3 -B tests/services/hunks.py
 python3 -B tests/services/editor.py
+python3 -B tests/services/transactions.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
 The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, concurrent formatting and save requests, deferred save notifications, workspace folder registration and trust revocation with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The [session stress test](../tests/services/sessions.py) holds 15 language servers and seven debug adapters open at once. It checks per-root isolation, seven providers on one document, process reuse, hung peers, child reaping and reclamation of all protocol storage after shutdown.
 
-The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views and worktree renames. The [transaction tests](../tests/services/transactions.py) replay incremental server updates in UTF-8, UTF-16 and UTF-32 across multi-cursor edits and history travel. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
