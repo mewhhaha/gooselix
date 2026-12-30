@@ -8,6 +8,7 @@ import core.history;
 import core.line_ending;
 import core.selection;
 import core.syntax;
+import core.syntax.transport;
 import lsp.connections;
 import lsp.action_hint;
 import lsp.reports;
@@ -50,6 +51,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let node = e.tree.nodes[view];
     let id = node.doc;
     let doc = e.docs[id];
+    ts::bind_document(id,doc.revision);
     let focused = view == e.tree.focus;
     var opts = display_options(e.config,doc);
     opts.diagnostic_view = (view << 32) | id;

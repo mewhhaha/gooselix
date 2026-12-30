@@ -12,6 +12,7 @@ import core.line_index;
 import core.history;
 import core.transaction;
 import core.syntax;
+import core.syntax.transport;
 import core.syntax.config;
 import core.auto_pairs;
 import term.settings;
@@ -484,6 +485,7 @@ fn changed(e: Editor&) {
     advance_revision(e);
     e.serial += 1;
     e.docs[e.doc].revision = e.revision;
+    ts::bind_document(e.doc,e.revision);
     e.docs[e.doc].last_edit = e.serial;
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }

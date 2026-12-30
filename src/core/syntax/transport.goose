@@ -17,6 +17,32 @@ const DOCUMENT = 0;
 const INJECTION = 1;
 const TRANSIENT = 2;
 
+// A document id survives edits. Revision numbers themselves are globally
+// unique. Remember the last visible and edited documents so a caller
+// passing only a revision can still find the corresponding parser.
+struct DocumentRevision { document: i64, revision: i64, seen: i64 }
+var documents: DocumentRevision[>..] = [];
+var binding_serial: i64 = 0;
+
+fn bind_document(document: i64, revision: i64) {
+    if document < 0 || revision < 0 || revision >= PREVIEW_REVISION_BASE { return; }
+    binding_serial += 1;
+    let update = DocumentRevision { document: document, revision: revision, seen: binding_serial };
+    var oldest = 0;
+    for &entry,i in documents {
+        if entry.document == document { entry = update; return; }
+        if entry.seen < documents[oldest].seen { oldest = i; }
+    }
+    if documents.len < MAX_PARSERS*4 { documents.push(update); }
+    else { documents[oldest] = update; }
+}
+
+fn document_for(revision: i64) -> i64 {
+    if revision < 0 || revision >= PREVIEW_REVISION_BASE { return -1; }
+    for &entry in documents { if entry.revision == revision { return entry.document; } }
+    -1
+}
+
 // Each helper retains one incremental tree. Macro token trees, fenced
 // examples and picker previews can have the same language as the open
 // buffer. Keep them from replacing the document's tree on every scroll.
@@ -32,6 +58,7 @@ var children: Span[>..] = [];
 struct Parser {
     language: u8[..64] = "",
     role: i64 = DOCUMENT,
+    document: i64 = -1,
     handle: i64 = 0,
     used: i64 = 0,
     revision: i64 = -1,
@@ -53,7 +80,12 @@ var generation: i64 = 0;
 // A configuration reload still calls shutdown to unload changed queries.
 fn invalidate() {
     generation += 1;
-    for &parser in parsers { parser.revision = -1; parser.layer_id = -1; }
+    documents.clear();
+    for &parser in parsers {
+        parser.document = -1;
+        parser.revision = -1;
+        parser.layer_id = -1;
+    }
     last_error.clear();
     children.clear();
     reply.clear();
@@ -132,17 +164,27 @@ fn start(language: const u8[:]) -> i64 {
     return proc::spawn(helper,args,"");
 }
 
-fn parser_for(language: const u8[:], role: i64 = DOCUMENT) -> i64 {
+fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if !grammar::identifier(language) || !installed() { return -1; }
+    let document = if role == DOCUMENT { document_for(revision) } else { -1 };
     var live = 0;
     var oldest = -1;
     var recent_document = -1;
     var id = -1;
+    var idle = -1;
+    var failed = false;
     for &p,i in parsers {
         if p.language == language && p.role == role {
-            if p.handle < 0 { return -1; }
-            if p.handle > 0 { p.used = clock_ns(); return i; }
-            id = i;
+            if p.handle < 0 { failed = true; continue; }
+            if p.handle == 0 { id = i; continue; }
+            if p.document == document || (revision >= 0 && p.revision == revision) {
+                if document >= 0 { p.document = document; }
+                p.used = clock_ns();
+                return i;
+            }
+            if p.document < 0 || revision < 0 {
+                if idle < 0 || p.used > parsers[idle].used { idle = i; }
+            }
         }
         if p.handle > 0 {
             live += 1;
@@ -152,6 +194,18 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT) -> i64 {
             }
         }
     }
+    // At capacity, keep a victim's compiled queries when it serves
+    // the same grammar. The next request will supply the new source.
+    if idle < 0 && live >= MAX_PARSERS && oldest >= 0 &&
+       parsers[oldest].language == language && parsers[oldest].role == role {
+        idle = oldest;
+    }
+    if idle >= 0 {
+        if document >= 0 { parsers[idle].document = document; }
+        parsers[idle].used = clock_ns();
+        return idle;
+    }
+    if failed { return -1; }
     let h = start(language);
     if id < 0 { id = parsers.len; parsers.push(Parser {}); }
     if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
@@ -167,7 +221,7 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT) -> i64 {
         proc::close(parsers[oldest].handle);
         parsers[oldest].handle = 0;
     }
-    parsers[id] = Parser { role: role, handle: h, used: clock_ns(), .. };
+    parsers[id] = Parser { role: role, document: document, handle: h, used: clock_ns(), .. };
     parsers[id].language.append(language);
     return if h > 0 { id } else { -1 };
 }
@@ -218,7 +272,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     last_error.clear();
     let id = slot(kind);
     if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
-    let index = parser_for(language,parser_role(revision,injected));
+    let index = parser_for(language,parser_role(revision,injected),revision);
     if index < 0 { return false; }
     let p .= parsers[index];
     let flag = 1 << id;

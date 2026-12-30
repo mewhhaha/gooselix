@@ -203,6 +203,7 @@ fn main() {
     branch_nodes();
     session_reset();
     retained_document();
+    alternating_documents();
     format_injection();
     javascript_predicates();
     rendering();
@@ -225,8 +226,44 @@ fn long_function() {
         assert(ts::highlights("python",text,first,text.len,111+i,0,marks));
         let expected = if i == 2 || i == 4 { 0 } else { 1 };
         assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
-        assert(ts::prefix_revision == 111+i && ts::prefix_source.len > 0);
+        assert(ts::matching_prefix("python",text,first,111+i) >= 0 && ts::prefix_source.len > 0);
     }
+}
+
+fn alternating_documents() {
+    ts::shutdown();
+    var handles = [-1,-1];
+    for doc,i in [0,1,0,1,2,3,4,0,5,6,7,8,2,0,4] {
+        let revision = 7000+i;
+        ts::bind_document(doc,revision);
+        assert(ts::document_for(revision) == doc);
+        var source: u8[>..] = [];
+        var name: u8[>..] = [];
+        format(name,"param",doc);
+        format(source,"def func",doc,"(",name,"):\n");
+        for _ in 2200+doc { source.append("    pass\n"); }
+        let first = source.len;
+        format(source,"    return ",name," + ",i,"\n");
+        var marks: ts::Mark[>..] = [];
+        assert(ts::highlights("python",source,first,source.len,revision,0,marks));
+        assert(scope_count(source,marks,"variable.parameter",name) == 1);
+        let prefix = ts::matching_prefix("python",source,first,revision);
+        assert(prefix >= 0 && ts::prefixes[prefix].revision == revision);
+        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+        let parser = ts::parser_for("python",ts::DOCUMENT,revision);
+        assert(parser >= 0 && ts::parsers[parser].revision == revision);
+        if i < 2 { handles[doc] = ts::parsers[parser].handle; }
+        if i == 2 || i == 3 {
+            assert(handles[0] != handles[1] && ts::parsers[parser].handle == handles[doc]);
+            assert(ts::prefixes.len == 2);
+        }
+        var live = 0;
+        for &p in ts::parsers { if p.handle > 0 { live += 1; } }
+        assert(live <= ts::MAX_PARSERS);
+    }
+    assert(ts::prefixes.len == ts::PREFIX_LIMIT);
+    ts::invalidate();
+    assert(ts::documents.len == 0);
 }
 
 fn javascript_predicates() {

@@ -55,6 +55,8 @@ fn main() {
     ts::shutdown();
     if ts::available("rust") && ts::available("markdown-rustdoc") { rust_documentation(lines); }
     ts::shutdown();
+    if ts::available("rust") { same_language_files(min(lines,12000)); }
+    ts::shutdown();
     giant_line(false);
     giant_line(true);
     wrapped_cursor();
@@ -120,6 +122,41 @@ fn rust_documentation(lines: i64) {
             captures += marks.len;
         }
         print("Rustdoc ",label," ",(clock_ns()-start)/1000/frames,
+              " us/frame  ",captures/frames," marks/frame");
+    }
+}
+
+// Scan two different Rust documents back to back as in a vertical
+// split. An edit changes only one revision on each frame.
+fn same_language_files(lines: i64) {
+    let a = "fn first(x: i32) -> i32 { x + 1 }\n";
+    let b = "fn other(y: u64) -> u64 { y * 2 }\n";
+    assert(a.len == b.len);
+    var left: u8[>..] = [];
+    var right: u8[>..] = [];
+    for _ in lines { left.append(a); right.append(b); }
+    var revisions = [24000,24001];
+    var marks: ts::Mark[>..] = [];
+    for label,i in ["initial","scroll","edit"] {
+        let frames = if i == 0 { 1 } else { 4 };
+        let start = clock_ns();
+        var captures = 0;
+        for j in frames {
+            let first = (lines-65+j)*a.len;
+            let past = first+38*a.len;
+            if i == 2 {
+                if j%2 == 0 { left[first+3] = 'z'; } else { right[first+3] = 'z'; }
+                revisions[j%2] = 24002+j;
+            }
+            for doc in 2 {
+                ts::bind_document(doc,revisions[doc]);
+                marks.clear();
+                let text = if doc == 0 { left[..] } else { right[..] };
+                assert(ts::highlights("rust",text,first,past,revisions[doc],0,marks));
+                captures += marks.len;
+            }
+        }
+        print("Rust pair ",label," ",(clock_ns()-start)/1000/frames,
               " us/frame  ",captures/frames," marks/frame");
     }
 }
