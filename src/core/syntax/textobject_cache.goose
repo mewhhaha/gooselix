@@ -174,7 +174,7 @@ fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Ran
     let source = text[layer.start..layer.end];
     if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
                            if layer.parent < 0 { object_revision } else { -1 },
-                           ts::layer_ranges(layer,object_spans),layer.start,layer.id) { return false; }
+                           ts::layer_ranges(layer,object_spans),layer.start,layer.id,-1,layer.parent >= 0) { return false; }
     var names: const u8[:][>..] = [];
     var patterns: ts::Pattern[>..] = [];
     var raw: ts::RawCapture[>..] = [];

@@ -329,7 +329,7 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
 
 // Keep temporary preview identities separate from real document
 // revisions. A path alone is insufficient for unsaved document text.
-var preview_serial: i64 = 4611686018427387904;
+var preview_serial: i64 = ts::PREVIEW_REVISION_BASE;
 
 fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
     if text.len > 1048576 { return -1; }

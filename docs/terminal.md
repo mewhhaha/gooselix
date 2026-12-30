@@ -173,7 +173,7 @@ locally. Syntax-based symbol pickers omit the container column.
 
 The command palette shows the current mode's bindings after applying
 your keymap. Try `%bindings <F8>` to look up a key or `%doc delete` to
-search help text. Commands beginning with a colon open in the prompt.
+search help text. Commands beginning with a colon run as typed commands.
 The file and explorer pickers accept `%path` and escaped percent signs
 even though they display only one column.
 
@@ -326,8 +326,21 @@ bytes, included ranges, and query text over local pipes. It receives byte
 offsets and capture metadata. Language selection, query inheritance,
 predicate evaluation, nested injections, local names, rainbow brackets,
 and styling run in Goose. The adapter can reuse the previous tree after
-an edit. A pool retains up to six active language processes. Ranged node
-requests for indentation seek to the relevant subtree and retain ancestors,
+an edit. A pool retains up to six active parser processes. Injected code
+and transient previews use different trees from edited documents. For
+example, parsing a Rust macro's arguments no longer replaces the tree of
+the containing Rust file. The pool protects the most recently used
+document while displaying many embedded languages.
+
+Combined injections such as Rust documentation comments can span an
+entire file. For an unchanged document, the editor reuses the resolved
+source ranges and tree when scrolling. It maintains one index for display
+and another for requests that need metadata about missing grammars.
+Queries exceeding 32,767 captures or 65,536 captures plus child ranges
+skip this cache. Edits invalidate the index. A change to a file with many
+combined injections can still require parsing all the embedded text.
+
+Ranged node requests for indentation seek to the relevant subtree and retain ancestors,
 the last preceding leaf, and following siblings. A branch request walks
 the ancestor chain at a byte and includes its immediate siblings. It
 keeps the first and last child in bounded mode and records the parser's
@@ -362,6 +375,8 @@ continue to work. Run `-g build` to enable the additional metadata.
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
+  The native run measures scrolling and editing with Rust macro arguments.
+  When Markdown is installed it also exercises Rustdoc injections.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings
   compare full redraws with cached redraws, then cold and warm picker

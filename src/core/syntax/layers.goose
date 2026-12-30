@@ -75,7 +75,7 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
     if b < a { return false; }
     return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
                         out,if layer.parent < 0 { revision } else { -1 },
-                        layer_ranges(layer,spans),layer.start,newline,layer.id);
+                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0);
 }
 
 fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&,
@@ -204,7 +204,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:]) {
 
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64,
-                unavailable: bool = false) {
+                unavailable: bool = false, capacity: i64 = 0) {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
@@ -214,7 +214,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         first = past;
     }
     prioritize(queue,results);
-    let limit = if unavailable { 2048 } else { 128 };
+    let limit = if capacity > 0 { capacity } else if unavailable { 2048 } else { 128 };
     let host = layers[parent];
     for c,i in queue {
         if c.used || layers.len >= limit { continue; }
@@ -256,16 +256,71 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
     }
 }
 
+// injection.combined needs the full query even for a single visible
+// doc comment. Cache the resolved children, including their immutable
+// layer ids, so scrolling can reuse both the ranges and the child tree.
+// Syntax commands may also need metadata for languages without parsers.
+root struct InjectionIndex {
+    generation: i64 = -1,
+    revision: i64 = -1,
+    layers: Layer[>..] = [],
+    spans: Span[>..] = [],
+}
+var display_index = InjectionIndex {};
+var metadata_index = InjectionIndex {};
+
+fn indexed_children(index: const InjectionIndex&, revision: i64, first: i64, past: i64,
+                    layers: Layer[>..]&, spans: Span[>..]&, unavailable: bool) -> bool {
+    if revision < 0 || index.generation != generation || revision != index.revision ||
+       index.layers.len == 0 || index.layers[0].language != layers[0].language ||
+       index.layers[0].end != layers[0].end { return false; }
+    let limit = if unavailable { 2048 } else { 128 };
+    for &item in index.layers[1..] {
+        if layers.len >= limit || item.start >= past { break; }
+        if item.end <= first { continue; }
+        let pieces = index.spans[item.first..item.past];
+        if !visible_content(pieces,first,past) { continue; }
+        var child = item;
+        child.first = spans.len;
+        spans.append(pieces);
+        child.past = spans.len;
+        layers.push(child);
+    }
+    true
+}
+
+fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revision: i64,
+                  results: const Capture[:], unavailable: bool) -> bool {
+    // At most one node per capture and one more range per excluded child.
+    // Larger inputs fall back to resolving only the requested viewport.
+    if revision < 0 || revision >= PREVIEW_REVISION_BASE ||
+       results.len > 32767 || results.len+children.len > 65536 { return false; }
+    index.layers.clear();
+    index.spans.clear();
+    index.layers.push(root);
+    add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,results.len+1);
+    index.revision = revision;
+    index.generation = generation;
+    true
+}
+
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
           out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
-    if text.len > MAX_PAYLOAD || parser_for(language) < 0 { return false; }
+    if unavailable { return indexed_layers(metadata_index,language,text,first,past,revision,out,spans,true); }
+    indexed_layers(display_index,language,text,first,past,revision,out,spans,false)
+}
+
+fn indexed_layers(index: InjectionIndex&, language: const u8[:], text: const u8[:],
+                  first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
+                  unavailable: bool) -> bool {
+    if text.len > MAX_PAYLOAD || parser_for(language,parser_role(revision)) < 0 { return false; }
     // Stable for this immutable layer stack only. Even callers without a
     // persistent revision reuse the tree across related syntax queries.
     layer_serial += 1;
     var root = Layer { start: 0, end: text.len, id: layer_serial, .. };
     root.language.append(language);
     out.push(root);
-    var i = 0;
+    var i = if indexed_children(index,revision,first,past,out,spans,unavailable) { 1 } else { 0 };
     var results: Capture[>..] = [];
     while i < out.len {
         let layer = out[i];
@@ -275,17 +330,19 @@ fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revis
             // source ranges. A viewport crossing one of these ranges needs
             // its siblings, even when they lie outside the current screen.
             var combined = false;
-            if first > layer.start || past < layer.end {
-                for &c in results { if c.combined { combined = true; break; } }
-            }
-            if combined {
+            for &c in results { if c.combined { combined = true; break; } }
+            if combined && (first > layer.start || past < layer.end) {
                 results.clear();
                 if !layer_query(layer,spans,text,"injections",layer.start,layer.end,revision,results) {
+                    combined = false;
                     results.clear();
                     let _ = layer_query(layer,spans,text,"injections",first,past,revision,results);
                 }
             }
-            add_children(i,text,results,out,spans,first,past,unavailable);
+            if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable) ||
+               !indexed_children(index,revision,first,past,out,spans,unavailable) {
+                add_children(i,text,results,out,spans,first,past,unavailable);
+            }
         }
         i += 1;
     }

@@ -24,7 +24,8 @@ fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[
     if b < a || layer.end > text.len || layer.start < 0 { return false; }
     if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
                        if layer.parent < 0 { revision } else { -1 },
-                       layer_ranges(layer,spans),layer.start,layer.id,branch_limit) { return false; }
+                       layer_ranges(layer,spans),layer.start,layer.id,branch_limit,
+                       layer.parent >= 0) { return false; }
     var r = Read {};
     while r.at < reply.len {
         var node = Node { start: layer.start + number(r), end: layer.start + number(r),

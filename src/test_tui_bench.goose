@@ -51,6 +51,10 @@ fn main() {
     measure("scroll ",12,lines,false,true,data,revision,view,f);
     measure("edit   ",5,lines,true,false,data,revision,view,f);
     ts::shutdown();
+    if ts::parser_for("rust") >= 0 { rust_injections(lines); }
+    ts::shutdown();
+    if ts::available("rust") && ts::available("markdown-rustdoc") { rust_documentation(lines); }
+    ts::shutdown();
     giant_line(false);
     giant_line(true);
     wrapped_cursor();
@@ -60,6 +64,64 @@ fn main() {
     split_frames(source);
     picker_frames();
     ts::shutdown();
+}
+
+// Generic macro arguments are parsed using Rust inside Rust. A visible
+// token tree should not evict the full document between cursor moves.
+fn rust_injections(lines: i64) {
+    let ordinary = "fn sample() { let x = some(1,2,3); }\n";
+    let embedded = "fn sample() { let x = vec![1,2,3]; }\n";
+    assert(ordinary.len == embedded.len);
+    var data: u8[>..] = [];
+    for i in lines { data.append(if i%4 == 0 { embedded } else { ordinary }); }
+    var marks: ts::Mark[>..] = [];
+    let first = (lines-70)*ordinary.len;
+    let past = first+38*ordinary.len;
+    var revision = 22000;
+    assert(ts::highlights("rust",data,first,past,revision,0,marks));
+    for label,i in ["scroll","edit"] {
+        let start = clock_ns();
+        var retained = 0;
+        var captures = 0;
+        let frames = 8;
+        for j in frames {
+            let shift = j*ordinary.len;
+            if i == 1 { data[first+shift+3] = 'z'; revision += 1; }
+            marks.clear();
+            assert(ts::highlights("rust",data,first+shift,past+shift,revision,0,marks));
+            let parser = ts::parser_for("rust");
+            if parser >= 0 && ts::parsers[parser].revision == revision { retained += 1; }
+            captures += marks.len;
+        }
+        print("Rust macros ",label," ",(clock_ns()-start)/1000/frames,
+              " us/frame  host retained ",retained,"/",frames,"  ",captures/frames," marks/frame");
+    }
+}
+
+// Rustdoc uses injection.combined. A small viewport can still include
+// a layer whose noncontiguous source ranges span the whole document.
+fn rust_documentation(lines: i64) {
+    let group = "/// Example with *emphasis* and \x60code\x60.\n///\nfn sample() { let x = 1; }\n";
+    var data: u8[>..] = [];
+    for _ in min(lines,12000)/3 { data.append(group); }
+    var marks: ts::Mark[>..] = [];
+    let first = data.len-21*group.len;
+    let past = first+12*group.len;
+    var revision = 23000;
+    for label,i in ["initial","scroll","edit"] {
+        let start = clock_ns();
+        let frames = if i == 0 { 1 } else { 4 };
+        var captures = 0;
+        for j in frames {
+            let shift = j*group.len;
+            if i == 2 { data[first+shift+5] = 'z'; revision += 1; }
+            marks.clear();
+            assert(ts::highlights("rust",data,first+shift,past+shift,revision,0,marks));
+            captures += marks.len;
+        }
+        print("Rustdoc ",label," ",(clock_ns()-start)/1000/frames,
+              " us/frame  ",captures/frames," marks/frame");
+    }
 }
 
 fn wrapped_cursor() {

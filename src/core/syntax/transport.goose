@@ -12,11 +12,26 @@ import loader.grammar;
 
 const MAX_PAYLOAD = 33554432;
 const MAX_PARSERS = 6;
+const PREVIEW_REVISION_BASE = 4611686018427387904;
+const DOCUMENT = 0;
+const INJECTION = 1;
+const TRANSIENT = 2;
+
+// Each helper retains one incremental tree. Macro token trees, fenced
+// examples and picker previews can have the same language as the open
+// buffer. Keep them from replacing the document's tree on every scroll.
+fn parser_role(revision: i64, injected: bool = false) -> i64 {
+    if injected { return INJECTION; }
+    if revision < 0 || revision >= PREVIEW_REVISION_BASE { return TRANSIENT; }
+    DOCUMENT
+}
+
 struct Span { start: i64, end: i64, named: bool = false }
 var no_ranges: Span[>..] = [];
 var children: Span[>..] = [];
 struct Parser {
     language: u8[..64] = "",
+    role: i64 = DOCUMENT,
     handle: i64 = 0,
     used: i64 = 0,
     revision: i64 = -1,
@@ -91,9 +106,13 @@ fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
 // any of the winning candidates have actually been queried.
 fn available(language: const u8[:]) -> bool {
     if !grammar::identifier(language) { return false; }
+    var failed = false;
     for &parser in parsers {
-        if parser.language == language { return parser.handle >= 0; }
+        if parser.language != language { continue; }
+        if parser.handle >= 0 { return true; }
+        failed = true;
     }
+    if failed { return false; }
     var path: u8[>..] = [];
     if library_path(resolve_grammar(language),path) { return true; }
     if parsers.len < 512 {
@@ -113,13 +132,14 @@ fn start(language: const u8[:]) -> i64 {
     return proc::spawn(helper,args,"");
 }
 
-fn parser_for(language: const u8[:]) -> i64 {
+fn parser_for(language: const u8[:], role: i64 = DOCUMENT) -> i64 {
     if !grammar::identifier(language) || !installed() { return -1; }
     var live = 0;
     var oldest = -1;
+    var recent_document = -1;
     var id = -1;
     for &p,i in parsers {
-        if p.language == language {
+        if p.language == language && p.role == role {
             if p.handle < 0 { return -1; }
             if p.handle > 0 { p.used = clock_ns(); return i; }
             id = i;
@@ -127,15 +147,27 @@ fn parser_for(language: const u8[:]) -> i64 {
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
+            if p.role == DOCUMENT && (recent_document < 0 || p.used > parsers[recent_document].used) {
+                recent_document = i;
+            }
         }
     }
     let h = start(language);
     if id < 0 { id = parsers.len; parsers.push(Parser {}); }
     if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
+        // A single Markdown viewport may contain more languages than
+        // our pool permits. Retain its host during that traversal.
+        if role != DOCUMENT && oldest == recent_document {
+            oldest = -1;
+            for &p,i in parsers {
+                if i == recent_document || p.handle <= 0 { continue; }
+                if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
+            }
+        }
         proc::close(parsers[oldest].handle);
         parsers[oldest].handle = 0;
     }
-    parsers[id] = Parser { handle: h, used: clock_ns(), .. };
+    parsers[id] = Parser { role: role, handle: h, used: clock_ns(), .. };
     parsers[id].language.append(language);
     return if h > 0 { id } else { -1 };
 }
@@ -182,11 +214,11 @@ fn receive(handle: i64) -> bool {
 
 fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
-           branch_limit: i64 = -1) -> bool {
+           branch_limit: i64 = -1, injected: bool = false) -> bool {
     last_error.clear();
     let id = slot(kind);
     if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
-    let index = parser_for(language);
+    let index = parser_for(language,parser_role(revision,injected));
     if index < 0 { return false; }
     let p .= parsers[index];
     let flag = 1 << id;

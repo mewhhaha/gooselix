@@ -88,6 +88,21 @@ fn incremental() {
         if c.name == "variable" { identifiers += 1; }
     }
     assert(identifiers == 2);
+    // Equal source bytes can denote a different syntax tree after an
+    // included range changes. Compare each incremental parse with the
+    // identifiers that are actually inside the active ranges.
+    for pass in 4 {
+        let selected = if pass == 1 { ranges[1..] } else if pass == 2 { ranges[..] } else { ranges[..1] };
+        filtered.clear();
+        assert(ts::query_ranges("javascript",mixed,"highlights",0,mixed.len,filtered,-1,selected,0));
+        identifiers = 0;
+        for &c in filtered {
+            if c.name != "variable" { continue; }
+            assert((c.start < 10 && pass != 1) || (c.start >= 18 && (pass == 1 || pass == 2)));
+            identifiers += 1;
+        }
+        assert(identifiers == selected.len);
+    }
 }
 
 fn rendering() {
@@ -132,7 +147,9 @@ fn highlight_precedence() {
 
 fn additional_languages() {
     combined_layers();
+    indexed_combined();
     highlight_precedence();
+    many_languages();
     for language in ["typescript","tsx","markdown","markdown.inline","css","json",
                      "go","bash","toml","yaml","lua"] {
         ts::activate(language);
@@ -185,6 +202,7 @@ fn main() {
     partial_nodes();
     branch_nodes();
     session_reset();
+    retained_document();
     format_injection();
     javascript_predicates();
     rendering();
@@ -281,12 +299,39 @@ fn combined_layers() {
             caps.clear();
             assert(ts::layer_query(layer,ranges,source,"highlights",0,source.len,320,caps));
             assert(caps.len > 0 && layer.id >= 0);
-            let parser = ts::parser_for("html");
+            let parser = ts::parser_for("html",ts::INJECTION);
             assert(parser >= 0 && ts::parsers[parser].layer_id == layer.id);
         }
         html = true;
     }
     assert(html);
+}
+
+fn indexed_combined() {
+    let text = "/// Before *doc*.\nfn first() {}\n/// After \x60code\x60.\nfn second() {}\n";
+    let a = find(text,"Before");
+    let b = find(text,"After");
+    let gap = find(text,"fn first");
+    var child = -1;
+    for query,i in [a,b,gap,b,a,b] {
+        var layers: ts::Layer[>..] = [];
+        var spans: ts::Span[>..] = [];
+        let rev = if i < 4 { 9082 } else { 9083 };
+        if i == 5 { ts::invalidate(); }
+        assert(ts::layers("rust",text,query,query+3,rev,layers,spans));
+        if query == gap { assert(layers.len == 1); continue; }
+        assert(layers.len > 1 && layers[1].language == "markdown-rustdoc");
+        let layer = layers[1];
+        assert(layer.past-layer.first == 2);
+        assert(spans[layer.first].start <= a && spans[layer.past-1].end > b);
+        if i == 1 || i == 3 { assert(layer.id == child); }
+        else { assert(layer.id != child); }
+        child = layer.id;
+        var caps: ts::Capture[>..] = [];
+        assert(ts::layer_query(layer,spans,text,"highlights",query,query+3,rev,caps));
+        let parser = ts::parser_for("markdown-rustdoc",ts::INJECTION);
+        assert(parser >= 0 && ts::parsers[parser].layer_id == child);
+    }
 }
 
 fn partial_nodes() {
@@ -408,6 +453,52 @@ fn branch_nodes() {
         }
         assert(n == branch.len);
     }
+}
+
+fn retained_document() {
+    let source = "fn alpha() { let values = vec![Some(1),None]; }";
+    let example = "fn beta() { let text = vec![42]; }";
+    let revision = 5314;
+    var out: ts::Mark[>..] = [];
+    assert(ts::highlights("rust",source,0,source.len,revision,4,out));
+    assert(scope_count(source,out,"function","alpha") == 1);
+    let document = ts::parser_for("rust");
+    let macros = ts::parser_for("rust",ts::INJECTION);
+    assert(document >= 0 && macros >= 0 && document != macros);
+    let handle = ts::parsers[document].handle;
+    assert(ts::parsers[document].revision == revision);
+    assert(ts::parsers[macros].layer_id >= 0);
+    var stack: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    assert(ts::layers("rust",source,0,source.len,revision,stack,spans));
+    assert(stack.len == 2 && stack[1].language == "rust");
+    var branch: ts::Node[>..] = [];
+    assert(ts::layer_branch(stack[1],spans,source,branch,find(source,"None"),revision));
+    assert(ts::parsers[macros].layer_id == stack[1].id);
+    for secondary in [-1,ts::PREVIEW_REVISION_BASE+15] {
+        out.clear();
+        assert(ts::highlights("rust",example,0,example.len,secondary,0,out));
+        assert(scope_count(example,out,"function","beta") == 1);
+        assert(ts::parsers[document].handle == handle && ts::parsers[document].revision == revision);
+        out.clear();
+        assert(ts::highlights("rust",source,0,source.len,revision,0,out));
+        assert(scope_count(source,out,"function","alpha") == 1);
+    }
+}
+
+fn many_languages() {
+    let source = "~~~rust\nfn a() {}\n~~~\n~~~python\nx=1\n~~~\n~~~go\nx:=3\n~~~\n~~~javascript\nconst x=1\n~~~\n~~~css\n.x{}\n~~~\n~~~html\n<p/>\n~~~\n~~~lua\nx=3\n~~~\n";
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("markdown",source,0,source.len,6110,0,marks));
+    assert(scope_count(source,marks,"function","a") == 1);
+    var live = 0;
+    var document = false;
+    for &parser in ts::parsers {
+        if parser.handle <= 0 { continue; }
+        live += 1;
+        if parser.language == "markdown" && parser.revision == 6110 { document = true; }
+    }
+    assert(live == ts::MAX_PARSERS && document);
 }
 
 fn session_reset() {

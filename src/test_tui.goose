@@ -1415,6 +1415,10 @@ fn test_markdown_layout() {
     var doc = tui::Markdown {};
     var rows: tui::TextLine[>..] = [];
     tui::begin_frame(f,80,24,"default");
+    let measured,estimated = tui::text_required_size("0123456789\nshort\n",5);
+    assert(measured == 5 && estimated == 4);
+    let _ = tui::layout_markdown(f,doc,"0123456789",5,rows);
+    assert(doc.measured_rows == 3 && rows.len == 2);
     let source = "# Heading\nParagraph &amp; &#x1f642; **bold** *em* ~~old~~\n\n3. one\n   - nested\n3. two\n\n---\n[`link`](https://example.com/a_(b))";
     let width = tui::layout_markdown(f,doc,source,75,rows);
     assert(doc.text == "Heading\n\nParagraph & 🙂 bold em old\n\n3. one\n  • nested\n4. two\n\n───\n\nlink");
