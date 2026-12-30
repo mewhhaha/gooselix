@@ -22,8 +22,8 @@ end-of-line-diagnostics="disable"
 lsp.enable=false
 """
 DIGESTS = {
-    False: "12943791d9750b1a327bb484ab8a1fb05d27144a6c5ad2e359ac97aa55c7b680",
-    True: "fa02266ebc59fbbebef46e7ebf55327c25391360fcf5471cfe5cfca99aef0b0c",
+    False: "38ec6b03485831c44a15b01dfe7e11d8996ec70867ec967460703621c2bbd690",
+    True: "13a0b6861d7b8c8375ccb1ff9f54b459ad7d982ee58c3fcd28cc71bc47ef6fd1",
 }
 
 
@@ -143,8 +143,23 @@ def indentation_and_width():
             )
 
 
+def reloads():
+    # The asynchronous config event must finish before the next edit.
+    profile = ("[[language]]\nname='custom'\nscope='source.custom'\nfile-types=['dummy']\n"
+               "shebangs=['sample']\ncomment-tokens=['!!']\nindent={tab-width=6,unit='   '}\n")
+    for filename, text in (("app.rs", "word\n"), ("app.py", "word\n"), ("app.dummy", "word\n"),
+                           ("app.other", "word\n"), ("app.other", "#!/bin/sample\nword\n"),
+                           ("app.other", "word"), ("app.other", "word\r\n  word\r\n")):
+        for language in ("rust", "python", "custom", "text", ""):
+            select = f":lang {language}<ret>" if language else ""
+            for before, after in (("", "<C-c>"), ("", "i<tab><esc>"), ("", "A<ret><esc>"),
+                                  (":indent-style 7<ret>", "i<tab><esc>")):
+                yield filename, text, select + before + ":config-reload<ret>" + after, "", profile
+
+
 def cases():
     yield from dict.fromkeys(itertools.chain(pairs(), comments(), indentation_and_width()))
+    yield from reloads()
 
 
 def key_bytes(keys):
@@ -209,7 +224,11 @@ def main():
                 [EXE, "--keys", keys, filename], cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=10
             )
             if args.reference:
-                steps = [(key_bytes(keys) + b":wq!\r", 5, None)]
+                steps = []
+                if ":config-reload<ret>" in keys:
+                    before, keys = keys.split(":config-reload<ret>")
+                    steps.append((key_bytes(before) + b":config-reload\r", 5, b"refreshed"))
+                steps.append((key_bytes(keys) + b":wq!\r", 5, None))
                 expected = saved_text(args.reference.resolve(), path, env, steps)
                 if expected != actual:
                     raise AssertionError((i, case, expected, actual))

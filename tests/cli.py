@@ -1282,7 +1282,7 @@ comment-tokens = "--"
         self.assertEqual(self.snapshot("ix<esc>:w<ret>", "foo.gx")["text"], "X\n")
         self.assertEqual((self.root / "foo.gx").read_bytes(), b"X\n")
         keys = "ix<esc>:set-language rust<ret>:config-reload<ret><C-c>"
-        self.assertEqual(self.snapshot(keys, "empty.gx")["text"], "-- x")
+        self.assertEqual(self.snapshot(keys, "empty.gx")["text"], "## x")
         self.assertEqual(self.snapshot("i<tab><esc>", "empty.rs")["text"], "    ")
         self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\ncomment-tokens="!"\n')
         self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
@@ -1381,6 +1381,22 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         self.snapshot(":workspace-trust<ret>", "a.local")
         local.write_bytes(local.read_bytes() + b"# changed\n")
         self.assertEqual(self.snapshot("", "a.local")["language"], "text")
+
+    def test_reload_open_languages(self):
+        self.file("a.rs", b"alpha\n")
+        self.file("b.py", b"beta\n")
+        before = ":lang go<ret>:bn<ret>:lang rust<ret>:config-reload<ret>"
+        self.assertEqual(self.snapshot(before, "a.rs", "b.py")["language"], "python")
+        self.assertEqual(self.snapshot(before + ":bp<ret>", "a.rs", "b.py")["language"], "rust")
+        self.assertEqual(self.snapshot(":lang go<ret>:config-reload<ret>")["language"], "text")
+        self.file("config/helix/languages.toml", b"""
+[[language]]
+name = "text"
+scope = "source.custom"
+file-types = []
+comment-tokens = ["##"]
+""")
+        self.assertEqual(self.snapshot(":lang text<ret><C-c>", "a.rs")["text"], "# alpha\n")
 
     def test_language_config_errors(self):
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')

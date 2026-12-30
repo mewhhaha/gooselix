@@ -104,7 +104,7 @@ fn command_goto(e: Editor&, number: i64, preview: bool) {
 
 fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
     if !supplied { message(e,syntax::language_name(e.docs[e.doc].language)); return; }
-    let id = syntax::language_id(name);
+    let id = if name == "text" { -1 } else { syntax::language_id(name) };
     if id < 0 && name != "text" {
         var error: u8[>..] = [];
         format(error,"invalid language id: ",name);
@@ -118,7 +118,6 @@ fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
         ec::apply(e.docs[e.doc]);
         e.docs[e.doc].encoding = encoding;
     }
-    if name.len <= e.docs[e.doc].manual_language.cap { e.docs[e.doc].manual_language.append(name); }
     refresh_pairs(e);
     changed(e);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);

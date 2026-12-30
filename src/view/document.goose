@@ -40,7 +40,6 @@ struct Document {
     tab_width: i64 = 4,
     indent: i64 = 0, // DEFAULT_INDENT in Helix is a tab until detection or configuration.
     language: i64 = -1,
-    manual_language: u8[..128] = "",
     last_disk: path::Metadata = path::Metadata {},
     branch: hx::Branch = hx::Branch {},
     revision: i64 = 0,
@@ -73,7 +72,6 @@ fn language_indent(unit: const u8[:]) -> i64 {
 
 fn set_language(doc: Document&, id: i64) {
     doc.language = id;
-    doc.manual_language.clear();
     doc.text_width = -1;
     doc.tab_width = 4;
     doc.indent = 0;

@@ -38,22 +38,23 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
     hx::invalidate_lines();
     for &doc,i in e.docs {
         if !doc.active { continue; }
-        let manual = doc.manual_language;
+        // Refresh re-detects the language on every named document,
+        // including one changed with :lang. Unlike :lang itself it
+        // does not re-detect indentation or the current line ending.
         let text = if i == e.doc { active_text(e)[..] } else { stored_text(doc) };
-        let id = syntax::language_id(manual);
-        if manual.len > 0 && (id >= 0 || manual == "text" || manual == "plaintext") {
-            set_language(doc,id);
-            doc.manual_language = manual;
-        } else {
-            let crlf = doc.crlf;
-            detect(doc,text);
-            doc.crlf = crlf;
-        }
+        let id = if doc.path.len == 0 { -1 } else { syntax::detect(doc.path,text) };
+        let indent = doc.indent;
+        let crlf = doc.crlf;
+        set_language(doc,id);
+        doc.trim_trailing = -1;
+        doc.insert_final_newline = -1;
         if e.config.editor_config {
             let encoding = doc.encoding;
             ec::apply(doc);
             doc.encoding = encoding;
         }
+        doc.indent = indent;
+        doc.crlf = crlf;
     }
     if e.doc >= 0 {
         ts::activate(syntax::language_name(e.docs[e.doc].language));
