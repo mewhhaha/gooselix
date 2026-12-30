@@ -24,6 +24,7 @@ struct Iter {
     best: Hit = Hit {},
     matched: i64 = 0,
     converted: i64 = 0,
+    priority: i64 = -1,
 }
 
 root struct Machine {
@@ -34,6 +35,7 @@ root struct Machine {
     saved: Capture[>..] = [],
     compact: Capture[>..] = [],
     slots: i64[>..] = [],
+    starts: i64[>..] = [],
 }
 
 fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bool {
@@ -214,10 +216,89 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
     return Hit {};
 }
 
+fn alternative_rank(p: const Program&, terminal: i64, text: const u8[:], start: i64, end: i64) -> i64 {
+    let ranks = p.endings[terminal].ranks;
+    var best = ranks[0];
+    for mask in 1..4 {
+        let rank = ranks[mask];
+        if rank < 0 || (best >= 0 && rank >= best) { continue; }
+        if (mask & 1) != 0 && !check_assertion(text,start,BOUNDARY,p.literal_flags) { continue; }
+        if (mask & 2) != 0 && !check_assertion(text,end,BOUNDARY,p.literal_flags) { continue; }
+        best = rank;
+    }
+    return best;
+}
+
+// The earliest start wins. At a shared start the first matching branch
+// in the regex wins, even if a later branch is longer. Keep byte offsets
+// for the last longest-pattern scalars so Unicode folds need no rescans.
+fn scan_alternatives(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+                     end: i64, deadline_ns: i64) -> Hit {
+    var state = if it.resume < 0 { 0 } else { it.matched };
+    var slot = if it.resume < 0 { 0 } else { it.converted };
+    var at = if it.resume < 0 { it.at } else { it.resume };
+    var best = if it.resume < 0 { Hit {} } else { it.best };
+    var priority = if it.resume < 0 { -1 } else { it.priority };
+    it.resume = -1;
+    if m.starts.len < p.longest { m.starts.resize(p.longest,0); }
+    var check = if deadline_ns > 0 { at+4096 } else { end+1 };
+    while at < end {
+        if at >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = at;
+                it.matched = state;
+                it.converted = slot;
+                it.best = best;
+                it.priority = priority;
+                return Hit { start:-2, .. };
+            }
+            check = at+4096;
+        }
+        if state == 0 {
+            let limit = min(check,end);
+            while at < limit && !p.leading[text[at]] { at += 1; }
+            if at >= limit { continue; }
+        }
+        let ch,next = hx::decode_char(text,at);
+        if next > end { break; }
+        m.starts[slot] = at;
+        slot += 1;
+        if slot == p.longest { slot = 0; }
+        if text[at] >= 128 && next == at+1 { state = 0; }
+        else { state = prefix_step(p,state,fold(ch,p.literal_flags)); }
+        at = next;
+        var id = p.prefixes[state].output;
+        while id != 0 {
+            let prefix = p.prefixes[id];
+            let index = slot-prefix.depth;
+            let start = m.starts[if index < 0 { index+p.longest } else { index }];
+            if best.start >= 0 && start > best.start { break; }
+            let rank = alternative_rank(p,prefix.terminal,text,start,at);
+            if rank >= 0 {
+                if start != best.start || rank < priority {
+                    best = Hit { start:start,end:at, .. };
+                    priority = rank;
+                }
+                break;
+            }
+            id = p.prefixes[prefix.failure].output;
+        }
+        if best.start >= 0 {
+            if state == 0 { break; }
+            let prefix = p.prefixes[state];
+            let index = slot-prefix.depth;
+            let earliest = m.starts[if index < 0 { index+p.longest } else { index }];
+            if earliest > best.start || (earliest == best.start && prefix.earliest >= priority) { break; }
+        }
+    }
+    return best;
+}
+
 fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
     if p.literal.len != 0 { return scan_literal(p,text,it,end,deadline_ns); }
+    if p.prefixes.len != 0 { return scan_alternatives(p,m,text,it,end,deadline_ns); }
     var at = it.at;
     var best = Hit {};
     if it.resume >= 0 {

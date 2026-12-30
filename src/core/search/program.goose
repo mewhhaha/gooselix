@@ -69,6 +69,21 @@ struct Member {
 
 struct Name { start: i64, end: i64 }
 
+// Literal alternatives share a prefix tree. A failure link finds the
+// longest proper suffix that is also a prefix. Output links skip suffixes
+// without a complete match. Four ranks distinguish the optional leading
+// and trailing word boundaries produced by search_selection_pattern.
+struct Prefix {
+    parent: i64 = 0,
+    symbol: i64 = -1,
+    depth: i64 = 0,
+    earliest: i64 = -1,
+    failure: i64 = 0,
+    output: i64 = 0,
+    terminal: i64 = -1,
+}
+struct Endings { ranks: i64[4] = [-1;4] }
+
 root struct Program {
     at: i64 = 0,
     nodes: Node[>..] = [],
@@ -81,6 +96,11 @@ root struct Program {
     work: i64 = 0,
     literal: u8[>..] = [],
     failures: i64[>..] = [],
+    prefixes: Prefix[>..] = [],
+    edges: i64[>..] = [],
+    endings: Endings[>..] = [],
+    longest: i64 = 0,
+    literal_flags: i64 = 0,
     ascii_fold: bool = false,
     extended_fold: bool = false,
     filter_start: bool = false,
@@ -90,6 +110,26 @@ root struct Program {
     anchored: bool = false,
     multiline: bool = false,
     crlf: bool = false,
+}
+
+fn edge_slot(p: const Program&, state: i64, ch: i64) -> i64 {
+    let mask = p.edges.len-1;
+    var slot = (hash((state << 21) | ch) & (mask as u64)) as i64;
+    while p.edges[slot] != 0 {
+        let next = p.prefixes[p.edges[slot]];
+        if next.parent == state && next.symbol == ch { break; }
+        slot = (slot+1)&mask;
+    }
+    return slot;
+}
+
+fn prefix_step(p: const Program&, state: i64, ch: i64) -> i64 {
+    var at = state;
+    loop {
+        let next = p.edges[edge_slot(p,at,ch)];
+        if next != 0 || at == 0 { return next; }
+        at = p.prefixes[at].failure;
+    }
 }
 
 fn fail(p: Program&, message: const u8[:]) {

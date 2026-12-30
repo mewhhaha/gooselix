@@ -419,6 +419,15 @@ fn pattern_tests() {
     check_match("aβγ","(?s).{2}","aβ");
     check_match("abba","a|ab","a");
     check_match("abba","ab|a","ab");
+    check_match("abc","bc|ab|abc","ab");
+    check_match("abc","abx|bc|b","bc");
+    check_match("abc","abc|b","abc");
+    check_match("abc","abcx|b","b");
+    check_match("xab ab","\\bab|b","b");
+    check_match("abc a","a\\b|a|bc","a");
+    check_match("scat cat","\\bcat\\b|at","at");
+    check_match("sKſſ","(?i)kss|sks|ss","sKſ");
+    check_match("Kſ Kx","(?i)\\bks\\b|k","Kſ");
     check_match("aaaaa","a{1,4}","aaaa");
     check_match("aβ😀","\\x{3b2}\\U0001F600","β😀");
     check_match("ab","a*ab|a*c?","ab");
@@ -492,7 +501,7 @@ fn resume_search_tests() {
     text.append("Kſtar");
     for _ in 3000 { text.append("猫λ"); }
     text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
-    for pattern in ["kstar","star","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
+    for pattern in ["kstar","star","kstar|k|ks","\\bfirst\\b|123|789","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
                     "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}"] {
         assert(hxre::compile(p,pattern,true,true,err));
         var iter = hxre::Iter {};
@@ -528,6 +537,27 @@ fn resume_search_tests() {
     it = hxre::Iter {};
     let fresh = hxre::resume_match(p,m,"012abc",it,0);
     assert(fresh.start == 3 && fresh.end == 6);
+
+    // At the deadline the short alternative has accepted, but a higher
+    // priority branch with a different UTF-8 byte length is still live.
+    assert(hxre::compile(p,"kstar|k|ks",true,true,err));
+    assert(p.prefixes.len > 0);
+    it = hxre::Iter {};
+    assert(hxre::resume_match(p,m,text,it,1).start == -2);
+    assert(it.best.start == 4093 && it.best.end == 4096);
+    let longer = hxre::resume_match(p,m,text,it,1);
+    assert(longer.start == 4093 && text[longer.start..longer.end] == "Kſtar");
+    assert(hxre::compile(p,"(foo|bar)",true,true,err));
+    assert(p.prefixes.len == 0);
+    var pattern: u8[>..] = [];
+    for i in 500 {
+        if i > 0 { pattern.push('|'); }
+        format(pattern,"\\bfile-",i,"\\.goose\\b");
+    }
+    assert(hxre::compile(p,pattern,true,true,err) && p.prefixes.len > 0);
+    let paths = "file-451.goose2 file-421.goose";
+    let file = hxre::find_match(p,m,paths,0,paths.len,false);
+    assert(paths[file.start..file.end] == "file-421.goose");
 }
 
 // ReverseSearchCache tests from helix-core/src/search.rs. Replay every
@@ -582,6 +612,8 @@ fn reverse_tests() {
     reverse_comparison("aa baaa baa","a{1,1000}");
     reverse_comparison("aa baaa baa","b|a*");
     reverse_comparison("aa baaa baa","a+|$");
+    reverse_comparison("aa baaa baa","\\baaa\\b|ba|aba|b|a");
+    reverse_comparison("αKſtar Ks k α","(?i)kstar|α|k|ks");
     counted_reverse("needle x needle\nneedle\n","needle",12,true,false);
     counted_reverse("aaaaa b aaaaaaaaa\n","a{1,4}",7,true,false);
     counted_reverse("baa baab aaaaaa\n","a*|b",8,true,false);

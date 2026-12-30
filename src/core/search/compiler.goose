@@ -144,6 +144,18 @@ fn leading_byte(ch: i64) -> i64 {
     return 0xF0 | (ch >> 18);
 }
 
+fn add_leading(p: Program&, op: Op) {
+    let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
+    p.leading[first] = true;
+    if (op.flags & IGNORE_CASE) != 0 {
+        var other = next_fold(op.value);
+        while other != op.value {
+            if (op.flags & ASCII) == 0 || other < 128 { p.leading[leading_byte(other)] = true; }
+            other = next_fold(other);
+        }
+    }
+}
+
 // Before the first branch, every matching path must pass the same
 // assertions and consume the same literal or character class. Reject
 // impossible starting bytes without entering the NFA at each scalar.
@@ -159,15 +171,7 @@ fn start_plan(p: Program&) {
     }
     if op.kind == Kind.Literal {
         p.leading = [false;256];
-        let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
-        p.leading[first] = true;
-        if (op.flags & IGNORE_CASE) != 0 {
-            var other = next_fold(op.value);
-            while other != op.value {
-                if (op.flags & ASCII) == 0 || other < 128 { p.leading[leading_byte(other)] = true; }
-                other = next_fold(other);
-            }
-        }
+        add_leading(p,op);
         p.filter_start = true;
     } else if op.kind == Kind.Class && p.members.len <= 64 {
         p.leading = [false;256];
@@ -180,6 +184,116 @@ fn start_plan(p: Program&) {
         }
         p.filter_start = true;
     }
+}
+
+// Build Aho-Corasick failure links in breadth-first order. A state can
+// depend on a shorter prefix that was inserted later in the expression.
+fn prefix_links(p: Program&) {
+    var children: i64[>..] = [];
+    var sibling: i64[>..] = [];
+    children.resize(p.prefixes.len,0);
+    sibling.push(0);
+    for id in 1..p.prefixes.len {
+        let parent = p.prefixes[id].parent;
+        sibling.push(children[parent]);
+        children[parent] = id;
+    }
+    var order: i64[>..] = [0];
+    var position = 0;
+    while position < order.len {
+        let parent = order[position];
+        position += 1;
+        var id = children[parent];
+        while id != 0 {
+            let fail = if parent == 0 { 0 }
+                       else { prefix_step(p,p.prefixes[parent].failure,p.prefixes[id].symbol) };
+            p.prefixes[id].failure = fail;
+            p.prefixes[id].output = if p.prefixes[id].terminal >= 0 { id } else { p.prefixes[fail].output };
+            order.push(id);
+            id = sibling[id];
+        }
+    }
+}
+
+struct Alternative { first: i64, boundaries: i64 }
+
+// A multi-selection * or Alt-* search can contain hundreds of literal
+// alternatives. Validate the entire shape before allocating a trie.
+// Other expressions keep using the prioritized Thompson program.
+fn alternative_plan(p: Program&) -> bool {
+    if p.groups.len != 1 || p.byte_mode { return false; }
+    var branch = p.entry;
+    let initial = p.ops[branch];
+    let anchored = initial.kind == Kind.Look && initial.value == BOUNDARY;
+    if anchored { branch = initial.next; }
+    if p.ops[branch].kind != Kind.Split { return false; }
+    var flags = -1;
+    var total = 0;
+    var arms: Alternative[>..] = [];
+    while true {
+        let split = p.ops[branch];
+        var at = if split.kind == Kind.Split { split.next } else { branch };
+        let begin = p.ops[at];
+        var mask = if anchored { 1 } else { 0 };
+        if begin.kind == Kind.Look && begin.value == BOUNDARY {
+            mask = 1;
+            at = begin.next;
+        }
+        let first = at;
+        if p.ops[first].kind != Kind.Literal { return false; }
+        if flags < 0 { flags = p.ops[first].flags; }
+        if (anchored && (initial.flags & ASCII) != (flags & ASCII)) ||
+                (mask == 1 && (begin.flags & ASCII) != (flags & ASCII)) { return false; }
+        while p.ops[at].kind == Kind.Literal {
+            // A common continuation can occur on multiple arms. Limit
+            // expansion to twice the compiled size, including any loop.
+            total += 1;
+            if total > 2*p.ops.len || p.ops[at].flags != flags { return false; }
+            at = p.ops[at].next;
+        }
+        let last = p.ops[at];
+        if last.kind == Kind.Look && last.value == BOUNDARY {
+            if (last.flags & ASCII) != (flags & ASCII) { return false; }
+            mask |= 2;
+            at = last.next;
+        }
+        if p.ops[at].kind != Kind.Accept { return false; }
+        arms.push(Alternative { first:first,boundaries:mask });
+        if split.kind != Kind.Split { break; }
+        branch = split.value;
+    }
+
+    p.literal_flags = flags;
+    p.leading = [false;256];
+    p.prefixes.push(Prefix {});
+    var slots = 8;
+    while slots <= 2*total { slots *= 2; }
+    p.edges.resize(slots,0);
+    for arm,rank in arms {
+        var at = arm.first;
+        var state = 0;
+        add_leading(p,p.ops[at]);
+        while p.ops[at].kind == Kind.Literal {
+            let op = p.ops[at];
+            let slot = edge_slot(p,state,op.value);
+            if p.edges[slot] == 0 {
+                let depth = p.prefixes[state].depth+1;
+                p.edges[slot] = p.prefixes.len;
+                p.prefixes.push(Prefix { parent:state,symbol:op.value,depth:depth,earliest:rank, .. });
+                p.longest = max(p.longest,depth);
+            }
+            state = p.edges[slot];
+            at = op.next;
+        }
+        if p.prefixes[state].terminal < 0 {
+            p.prefixes[state].terminal = p.endings.len;
+            p.endings.push(Endings {});
+        }
+        let index = p.prefixes[state].terminal;
+        if p.endings[index].ranks[arm.boundaries] < 0 { p.endings[index].ranks[arm.boundaries] = rank; }
+    }
+    prefix_links(p);
+    return true;
 }
 
 // grep-regex/src/ast.rs inspects literal scalars and both ends of each
@@ -213,6 +327,10 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.error.clear();
     p.literal.clear();
     p.failures.clear();
+    p.prefixes.clear();
+    p.edges.clear();
+    p.endings.clear();
+    p.longest = 0;
     p.ascii_fold = false;
     p.extended_fold = false;
     p.filter_start = false;
@@ -250,6 +368,6 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
     literal_plan(p);
-    if p.literal.len == 0 { start_plan(p); }
+    if p.literal.len == 0 && !alternative_plan(p) { start_plan(p); }
     return true;
 }

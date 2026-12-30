@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "alternatives": "6e6aadf79e2f48f68d92912926802af44ea4c89f891608df372b0a2e7b5c8bdd",
     "grammar": "b79914af478cf9df42f055cbab91ed7103cde1519f5d271781fcd7d4832885c4",
     "increments": "fe2d71662bd83998c80aef26b48a910a07d8d6299e461a4032243605195e32b4",
     "casing": "7ef6a5c626bdbb2df4ae1bc887ffebe72c8e1a57457b56963c834cd91b44f779",
@@ -118,6 +119,42 @@ def regex():
     for pattern in patterns:
         for i, text in enumerate(texts):
             cases.append(f"R\t{i % 2}\t{pattern}\t{text}")
+    return cases
+
+
+def alternatives():
+    # Selection searches combine escaped fragments with independently
+    # enabled word boundaries. Vary order, prefix length and fold width.
+    rng = random.Random(310177)
+    entries = [
+        "a", "b", "A", "c", "aa", "ab", "ba", "ca", "aba", "abca", "bc", "B",
+        "aaa", "aaba", "aaaa", "aaab", "baaa", "abcd", "bcd", "K", "Ks", "ſk",
+        "s", "Ss", "k", "sk", "Σ", "ς", "σΣ", "σ", "🍣", "图", "你", "α", "Σς",
+        "ﬀ", "Å", "Å", "Å", "é", "𐐒", "𐐺", "!", "_", "-", " ", ".", "1",
+        "foo", "foo1", "F", "file-001", "file-002", "file",
+    ]
+    samples = [
+        "", "foo foo1 foox foo_aaa", "aaabca aaba baa abca", "AaAbbaaabbaababaaabaab",
+        "a\nb\r\naK ſk", "é🍣 ΣΣΣσς", "aaabbaaabbbbaaaccAABBCC", "ΣςσÅ👩‍💻🙂foo",
+        "KKssſΣςσ SSK SK", "a foo1.file-001 file-001file-002",
+    ]
+    cases = []
+    boundary = ["", r"\b", r"\b"]
+    for i in range(4096):
+        labels = rng.choices(entries[:rng.choice([19, len(entries)])], k=rng.randint(2, 10))
+        text = rng.choice(samples) if i % 2 == 0 else "".join(rng.choices(labels + [" ", "..", "\n"], k=24))
+        arms = [s.replace(".", r"\.") for s in labels]
+        if i % 5 == 1:
+            arms = [r"\b" + s + r"\b" for s in arms]
+        if i % 5 == 2:
+            arms = [rng.choice(boundary) + s + rng.choice(boundary) for s in arms]
+        pattern = "|".join(arms)
+        if i % 5 == 3:
+            pattern = r"\b(?:" + pattern + r")\b"
+        if i % 5 == 4:
+            pattern = "(?:" + pattern + ")" + rng.choice(["a", "b", "a{1}", "s", "S", "é"])
+        flags = rng.choice(["", "(?i)", "(?i)", "(?-u)", "(?i-u)"])
+        cases.append(f"R\t{i % 2}\t{flags}{pattern}\t{text}")
     return cases
 
 
@@ -548,6 +585,7 @@ def main():
             ("casing", casing),
             ("indent", indent),
             ("regex", regex),
+            ("alternatives", alternatives),
             ("unicode", unicode_properties),
             ("extended", extended),
             ("grammar", grammar),
