@@ -273,10 +273,20 @@ fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     true
 }
 
+fn consume_frame(c: Connection, past: i64) {
+    c.wire.consumed = past;
+    diagnostic_batch::consumed(c.wire.reports);
+}
+
 fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     let at, len = rpc::frame_range(c.wire);
     if at < 0 { return false; }
+    if diagnostic_batch::discarded(c.wire.reports) {
+        consume_frame(c, at + len);
+        return true;
+    }
     let payload = rpc::input(c.wire)[at..at + len];
+    let tail = rpc::input(c.wire)[at + len..];
     if len < incoming::THRESHOLD && c.wire.decode_ticket == 0 {
         if !rpc::fits_nodes(payload, unix::document_limit() / 64) { c.wire.failed = true; return false; }
         var body: u8[>..] = [];
@@ -284,8 +294,13 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
         var parsed: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let root, _ = json::parse(body, parsed, decoded);
+        diagnostic_batch::coalesce(c.wire.reports, root, tail);
+        if diagnostic_batch::discarded(c.wire.reports) {
+            consume_frame(c, at + len);
+            return true;
+        }
         if !large_predecessor(c, root) {
-            c.wire.consumed = at + len;
+            consume_frame(c, at + len);
             dispatch_parsed(c, root);
             return true;
         }
@@ -299,9 +314,18 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     }
     let state = incoming::step(payload, deadline_ns);
     if state == incoming::Result.Pending { return false; }
-    if state == incoming::Result.Ready && (!prepare_diagnostics(c, payload, deadline_ns) ||
-       !prepare_rows(c, payload, deadline_ns)) { return false; }
-    c.wire.consumed = at + len;
+    if state == incoming::Result.Ready {
+        diagnostic_batch::coalesce(c.wire.reports, incoming::node(0), tail);
+        if diagnostic_batch::discarded(c.wire.reports) {
+            consume_frame(c, at + len);
+            rpc::rewind_decode(c.wire);
+            return false;
+        }
+        if !prepare_diagnostics(c, payload, deadline_ns) || !prepare_rows(c, payload, deadline_ns) {
+            return false;
+        }
+    }
+    consume_frame(c, at + len);
     if state == incoming::Result.Ready { dispatch_parsed(c, incoming::node(0)); }
     else if state == incoming::Result.Overflow { c.wire.failed = true; }
     else { let _ = rpc::reply(c.wire, null, "Parse error", rpc::PARSE_ERROR); }

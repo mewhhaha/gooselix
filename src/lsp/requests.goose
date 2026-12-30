@@ -145,8 +145,13 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
 
 fn language_notification(c: Connection, method: const u8[:], params: json::Node?) {
     if method == notify::PublishDiagnostics && lsp::has_feature(c.client, "diagnostics") {
-        receive_diagnostics(c, rpc::string(params, "uri"), rpc::integer(params, "version", -1),
-                            "", json::member(params, "diagnostics"));
+        let version, valid = diagnostic_batch::version(params);
+        if !valid { return; }
+        let items .= json::member(params, "diagnostics");
+        let prepared = work.ready && work.ticket == c.wire.decode_ticket;
+        if !prepared && !diagnostic_batch::valid_items(items) { return; }
+        receive_diagnostics(c, rpc::string(params, "uri"),
+                            if version == diagnostic_batch::UNVERSIONED { -1 } else { version }, "", items);
     } else if method == notify::ShowMessage {
         let _ = show_message(c, null, params);
     } else if method == notify::Progress {

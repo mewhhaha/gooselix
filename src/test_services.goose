@@ -1069,6 +1069,140 @@ fn test_incoming_transport() {
     svc::set_enabled(true);
 }
 
+// helix-term/src/application/diagnostic_batch.rs, including the wire
+// boundaries between the interactive loop and synchronous requests.
+fn test_ready_reports() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::sync("/open", "abc", "rust", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 603;
+    c.wire.handle = 1;
+    var packet: u8[>..] = [];
+    let request = "{\"jsonrpc\":\"2.0\",\"method\":\"fixture/check\",\"id\":77}";
+    let note = "{\"jsonrpc\":\"2.0\",\"method\":\"fixture/other\"}";
+    let invalid = "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{}}";
+    let malformed = "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///a\",\"version\":1,\"diagnostics\":[{\"message\":\"missing range\"}]}}";
+    fn report(name: const u8[:], message: const u8[:], version: const u8[:] = "1", padding: i64 = 0) {
+        var body: u8[>..] = [];
+        format(body, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///", name, "\",");
+        if version.len > 0 { format(body, "\"version\":", version, ","); }
+        body.append("\"diagnostics\":[");
+        if message.len != 0 {
+            body.append("{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},");
+            format(body, "\"message\":\"", message, "\"}");
+        }
+        body.append("]}}");
+        if padding > 0 { body.resize(body.len + padding, ' '); }
+        rpc::frame(packet, body);
+    }
+    fn step() {
+        assert(svc::next_frame(c, 0));
+        assert(!c.wire.failed);
+    }
+    fn contains_report(name: const u8[:], message: const u8[:]) -> bool {
+        let id = svc::report_for(name, c.client.id, "");
+        id >= 0 && find(svc::report_body(svc::reports[id]), message) >= 0
+    }
+
+    report("a", "old");
+    report("b", "other");
+    report("a", "newer", "2");
+    report("a", "");
+    rpc::restore_input(c.wire, packet);
+    let initial = svc::report_revision;
+    step();
+    assert(svc::report_revision == initial && c.wire.reports.remaining == 3);
+    step();
+    assert(svc::reports.len == 1 && contains_report("/b", "other"));
+    step();
+    assert(contains_report("/a", "newer"));
+    step();
+    assert(svc::reports.len == 1 && c.wire.consumed == c.wire.input.len);
+    // Absent and null versions share a key. An explicit -1 is distinct.
+    report("a", "one", "");
+    report("a", "two", "-1");
+    report("\\u0061", "three", "null");
+    rpc::restore_input(c.wire, packet);
+    step();
+    assert(svc::reports.len == 1);
+    step();
+    assert(contains_report("/a", "two"));
+    step();
+    assert(contains_report("/a", "three"));
+    for barrier in [request, note, invalid, malformed] {
+        report("a", "before");
+        rpc::frame(packet, barrier);
+        report("a", "after");
+        rpc::restore_input(c.wire, packet);
+        step();
+        assert(contains_report("/a", "before"));
+        step();
+        assert(contains_report("/a", "before"));
+        step();
+        assert(contains_report("/a", "after"));
+    }
+    // A malformed replacement is also a barrier on either side of
+    // different keys. It cannot remove a valid report.
+    report("b", "left");
+    rpc::frame(packet, malformed);
+    report("b", "right");
+    rpc::restore_input(c.wire, packet);
+    step();
+    assert(contains_report("/b", "left"));
+    step();
+    assert(contains_report("/a", "after"));
+    step();
+    assert(contains_report("/b", "right"));
+
+    for _ in 63 { report("a", "hidden"); }
+    report("a", "last");
+    report("a", "next batch");
+    rpc::restore_input(c.wire, packet);
+    let before = svc::report_revision;
+    for _ in 63 { step(); assert(svc::report_revision == before); }
+    step();
+    assert(contains_report("/a", "last"));
+    step();
+    assert(contains_report("/a", "next batch"));
+
+    report("a", "delivered");
+    report("b", "taken");
+    report("b", "following");
+    rpc::restore_input(c.wire, packet);
+    step();
+    assert(diagnostic_batch::discarded(c.wire.reports));
+    var body: u8[>..] = [];
+    assert(rpc::receive(c.wire, body) && find(body, "taken") > 0);
+    assert(c.wire.reports.remaining == 0);
+    rpc::frame(packet, body);
+    rpc::frame(packet, note);
+    rpc::restore_input(c.wire, packet);
+    step();
+    assert(contains_report("/b", "taken"));
+    step();
+    step();
+    assert(contains_report("/b", "following"));
+
+    // A large head yields to input during decoding. Its replacement
+    // can still suppress the mapping, sorting and publication stages.
+    report("open", "obsolete", "", 65536);
+    report("open", "latest", "");
+    rpc::restore_input(c.wire, packet);
+    let start = svc::report_revision;
+    finish_large(c);
+    assert(svc::report_revision == start && svc::diagnostic_at(0) == "");
+    step();
+    assert(svc::diagnostic_at(0) == "latest" && c.wire.consumed == c.wire.input.len);
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_diagnostic_order() {
     var d = diagnostic::Diagnostics {};
     let id_z = diagnostic::store(d, "zz");
@@ -5447,6 +5581,7 @@ fn main() {
     test_pool_replacement();
     test_incoming();
     test_incoming_transport();
+    test_ready_reports();
     test_diagnostic_order();
     test_persistent_batches();
     test_large_provider_lists();

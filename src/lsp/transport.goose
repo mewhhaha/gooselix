@@ -10,6 +10,7 @@ import platform.process;
 import platform.linux;
 import stdx.pool;
 import lsp.protocol;
+import term.application.diagnostic_batch;
 import lsp.incoming;
 import lsp.option_storage;
 import lsp.diagnostic_rows;
@@ -65,6 +66,7 @@ struct Transport {
     input: svc_pool::Span = svc_pool::Span {},
     consumed: i64 = 0,
     decode_ticket: i64 = 0,
+    reports: diagnostic_batch::Batch = diagnostic_batch::Batch {},
     last_read: i64 = -1,
     last_write: i64 = -1,
     more_output: bool = false,
@@ -157,6 +159,7 @@ fn rewind_decode(t: Transport&) {
 }
 
 fn disconnect(t: Transport&) {
+    t.reports = diagnostic_batch::Batch {};
     rewind_decode(t);
     t.last_read = -1;
     t.last_write = -1;
@@ -507,6 +510,7 @@ fn flush(t: Transport&, deadline_ns: i64 = -1) -> bool {
 // responses. Return those frames to the front of the normal receive queue.
 fn restore_input(t: Transport&, deferred: u8[>..]&) {
     if deferred.len == 0 { return; }
+    t.reports = diagnostic_batch::Batch {};
     rewind_decode(t);
     if !svc_pool::reserve(input_pool, t.input, deferred.len + t.input.len - t.consumed, unix::document_limit()) {
         t.failed = true;
@@ -568,6 +572,7 @@ fn frame_range(t: Transport&) -> i64, i64 {
 // A blocking request may temporarily take over a channel between polls.
 // The partially parsed packet is still first in input and can be replayed.
 fn receive(t: Transport&, body: u8[>..]&) -> bool {
+    t.reports = diagnostic_batch::Batch {};
     body.clear();
     rewind_decode(t);
     let at, len = frame_range(t);

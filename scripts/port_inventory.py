@@ -19,7 +19,7 @@ REVISION = "a4148d280a6f63b36356db23088f70e09a43a406"
 MOVED = {
     "xtask/main": "xtask xtask/queries xtask/themes xtask/indent xtask/highlight @Makefile",
     "core/config": "core/syntax/languages term/configuration",
-    "core/doc_formatter": "term/ui/formatter core/wrap",
+    "core/doc_formatter": "term/ui/formatter term/ui/inline view/wrap core/wrap",
     "core/increment/mod": "core/increment",
     "core/lib": "core/selection core/transaction",
     "core/rope_reader": "view/encoding view/files",
@@ -50,7 +50,6 @@ MOVED = {
     "stdx/protocol": "lsp/protocol lsp/transport dap/transport",
     "stdx/range": "core/selection core/transaction",
     "stdx/rope": "core/chars core/graphemes core/line_index",
-    "term/application/diagnostic_batch": "lsp/diagnostics lsp/bulk_diagnostics lsp/persistent lsp/pull",
     "term/application/event_batch": "term/application/event_batch term/terminal",
     "term/commands/dap": "dap/handlers dap/client term/application/handlers",
     "term/commands/lsp": "lsp/commands lsp/requests term/application/handlers",
@@ -96,7 +95,7 @@ MOVED = {
     "view/handlers/word_index": "lsp/word_index lsp/word_changes lsp/word_pending lsp/word_worker",
     "view/info": "term/ui/info",
     "view/keyboard": "view/input term/keymap term/keymap/codes",
-    "view/view": "view/editor view/jump view/tree term/ui/formatter",
+    "view/view": "view/editor view/jump view/tree view/wrap term/ui/formatter",
 }
 
 # Rust modules with no separate counterpart in the Linux executable.
@@ -158,6 +157,7 @@ ADDITIONAL = {
     "lsp/client": "lsp/connections lsp/requests lsp/buffer @tests/services/transactions.py",
     "dap/client": "dap/handlers dap/registry",
     "term/application": "term/terminal term/application/handlers term/render term/startup",
+    "term/application/diagnostic_batch": "lsp/handlers lsp/bulk_diagnostics lsp/persistent lsp/diagnostic_rows",
     "term/args": "term/startup @tests/startup.py",
     "term/commands": "term/commands/static term/commands/edit term/commands/movement",
     "term/commands/typed": "term/commands/registry term/commands/typed_files term/commands/options",

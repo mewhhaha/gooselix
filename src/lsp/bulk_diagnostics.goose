@@ -91,6 +91,10 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     var check = 0;
     while work.next >= 0 {
         let item .= incoming::node(work.next);
+        if kind == rpc::Kind.Notification && !diagnostic_batch::valid(item) {
+            work.failed = true;
+            break;
+        }
         work.counts[report_level(item)]++;
         if !add_diagnostic_row(staged_table, item) { work.failed = true; break; }
         if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
