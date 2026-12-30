@@ -776,6 +776,16 @@ sys.stdout.buffer.write(data.upper())
         self.finish()
         self.assertEqual(path.read_bytes(), "αβabc\n".encode())
 
+    def test_statusline_absolute_path_literal_tilde(self):
+        self.file("config/helix/config.toml",
+                  b'[editor.statusline]\nleft=["file-name","file-absolute-path"]\nright=[]\n')
+        self.file("~/demo.txt", b"literal\n")
+        self.start("./~/demo.txt")
+        self.assertIn("~/demo.txt  /", "".join(self.frames.rows[22]))
+        self.assertIn("/~/demo.txt", "".join(self.frames.rows[22]))
+        self.send(b":q\r")
+        self.finish()
+
     def test_statusline_register_and_inactive_mode_width(self):
         self.file("config/helix/config.toml",
                   b'[editor.statusline]\nleft=["mode","file-name","register"]\nright=[]\n'

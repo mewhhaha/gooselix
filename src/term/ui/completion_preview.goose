@@ -68,7 +68,8 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
                          ranges: const hx::Range[:], primary: i64, path: const u8[:],
                          mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
                          edits: const svc::Edit[:], replacement: const u8[:],
-                         selections: const hx::Range[:] = [], selected: i64 = -1) {
+                         selections: const hx::Range[:] = [], selected: i64 = -1,
+                         absolute_path: const u8[:] = "") {
     var transaction = hx::Transaction {};
     var prev = 0;
     for op in edits {
@@ -82,7 +83,7 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         prev = op.end;
     }
     if transaction.edits.len == 0 {
-        draw_view(f,pane,vp,text,ranges,primary,path,mode,modified,focused,opts);
+        draw_view(f,pane,vp,text,ranges,primary,path,mode,modified,focused,opts,absolute_path);
         return;
     }
     var changes: PreviewEdit[>..] = [];
@@ -137,7 +138,7 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         f.provisional_ranges.append(mapped);
         f.provisional_primary = active;
     }
-    draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options);
+    draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
     f.provisional = true;
     f.provisional_view = transient;
     f.provisional_revision = opts.revision;

@@ -99,12 +99,12 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
             if edits.len > 0 {
                 tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,e.text,e.ranges,e.primary,
-                                           file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected);
+                                           file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected,doc.path);
                 return;
             }
         }
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,e.text,e.ranges,e.primary,
-                       file,mode_name(e.mode),modified,true,opts);
+                       file,mode_name(e.mode),modified,true,opts,doc.path);
     } else {
         let index = state_index(e,view,id);
         var fallback: hx::Range[1] = [hx::point(0)];
@@ -112,7 +112,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         let primary = if index < 0 { 0 } else { e.views[index].primary };
         let text = if e.doc == id { e.text[..] } else { stored_text(doc) };
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,ranges,primary,
-                       file,mode_name(e.mode),modified,false,opts);
+                       file,mode_name(e.mode),modified,false,opts,doc.path);
     }
 }
 

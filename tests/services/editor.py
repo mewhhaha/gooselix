@@ -1445,6 +1445,39 @@ enable = {str(enabled).lower()}
         self.finish()
         self.transcript("POSITION 0", "POSITION 1")
 
+    def test_signature_and_completion(self):
+        self.env["INITIAL_SIGNATURE"] = "1"
+        self.source.write_text("pr\n" * 12)
+        self.begin()
+
+        def wait_panels(signature, menu):
+            until = time.monotonic() + 5
+            while True:
+                text = "\n".join("".join(row) for row in self.frames.rows.values())
+                if ("INITIAL" in text, "printLine" in text) == (signature, menu):
+                    return
+                self.read(until - time.monotonic())
+
+        # Near the top, both panels need the space below the cursor.
+        self.send(b"i")
+        wait_panels(True, False)
+        self.send(b"\x18")
+        wait_panels(False, True)
+        self.send(b"\x03")
+        wait_panels(True, False)
+        # In the middle one panel fits above and the other below.
+        self.send(b"\x1b[27u8ji")
+        self.expect(b"INITIAL")
+        self.send(b"\x18")
+        wait_panels(True, True)
+        self.send(b"\x03")
+        wait_panels(False, True)
+        self.send(b"\x03")
+        wait_panels(True, False)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+        self.transcript("signatureHelp", "textDocument/completion")
+
     def test_signature_overloads(self):
         self.env["DELAY_SIGNATURE"] = "1"
         self.begin()

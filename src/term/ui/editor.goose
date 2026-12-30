@@ -21,7 +21,8 @@ import term.ui.color;
 
 fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
              ranges: const hx::Range[:], primary: i64, path: const u8[:],
-             mode: const u8[:], modified: bool, focused: bool, opts: const Options&) {
+             mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
+             absolute_path: const u8[:] = "") {
     let a = intersection(area, f.bounds);
     if a.width <= 0 || a.height <= 0 { clear_decorations(f); return; }
     let index = clamp(primary, 0, max(0, ranges.len - 1));
@@ -114,6 +115,6 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         text[clamp(hx::lo(ranges[index]),0,text.len)..clamp(hx::hi(ranges[index]),0,text.len)]
     } else { text[..0] };
     statusline(f, rect(a.x, bottom(a) - 1, a.width, 1), path, mode, modified,
-        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts,lines,selected);
+        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts,lines,selected,absolute_path);
     clear_decorations(f);
 }

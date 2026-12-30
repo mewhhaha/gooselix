@@ -301,6 +301,9 @@ def run(log):
                          textEdit=dict(range=span(), newText="printed")),
                     dict(label="property", preselect=True, kind=3),
                     dict(label="peek", preselect=True, kind=3, textEdit=dict(range=span(), newText="peeked"))])
+            elif "INITIAL_SIGNATURE" in os.environ:
+                assert p["position"]["character"] == 0
+                result = [dict(label="printLine", kind=3)]
             elif "INSERT_REPLACE" in os.environ:
                 assert p["position"] == span()["end"], p
                 replace = dict(start=span()["start"], end=dict(line=0, character=5))

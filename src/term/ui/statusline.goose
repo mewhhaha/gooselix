@@ -8,7 +8,7 @@ import view.gutter;
 import term.ui.spinner;
 
 struct StatusContext {
-    path: const u8[:], mode: const u8[:], modified: bool, focused: bool,
+    path: const u8[:], absolute_path: const u8[:], mode: const u8[:], modified: bool, focused: bool,
     row: i64, column: i64, count: i64, primary: i64, lines: i64,
     selection: const u8[:], base: Style, diagnostics: i64[4] = [0;4],
 }
@@ -72,6 +72,11 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
             parts.text.push(' ');
             if ctx.path.len == 0 { parts.text.append("[scratch]"); }
             else if name == "file-base-name" { parts.text.append(path::basename(ctx.path)); }
+            // A displayed ~/name may also denote a literal subdirectory
+            // called "~". Only the document retains its unambiguous path.
+            else if name == "file-absolute-path" && ctx.absolute_path.len > 0 {
+                parts.text.append(ctx.absolute_path);
+            }
             else if name == "file-absolute-path" {
                 var full: u8[>..] = [];
                 if path::canonicalize(ctx.path,full) { parts.text.append(full); }
@@ -148,13 +153,14 @@ fn display_status(f: Frame&, x: i64, y: i64, width: i64, parts: const StatusPart
 fn statusline(f: Frame&, a: Rect, path: const u8[:], mode: const u8[:],
               modified: bool, focused: bool, row: i64, column: i64,
               count: i64, primary: i64, opts: const Options&,
-              lines: i64 = 1, selection: const u8[:] = "") {
+              lines: i64 = 1, selection: const u8[:] = "", absolute_path: const u8[:] = "") {
     if area(a) == 0 { return; }
     let base = get_style(f.theme,if focused { "ui.statusline" } else { "ui.statusline.inactive" });
     if focused && opts.cursorcolumn { set_style(f,a,base); }
     else { fill(f,a,patch(f.base,base)); }
     var context = StatusContext {
-        path: path, mode: mode, modified: modified, focused: focused, row: row, column: column,
+        path: path, absolute_path: absolute_path, mode: mode, modified: modified,
+        focused: focused, row: row, column: column,
         count: count, primary: primary, lines: lines, selection: selection, base: base, ..
     };
     for d in f.diagnostics { context.diagnostics[if d.level_present { d.severity-1 } else { 3 }] += 1; }
