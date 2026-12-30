@@ -255,9 +255,9 @@ fn indent(out: u8[>..]&, depth: i64) {
     for _ in depth { out.append("  "); }
 }
 
-// Format compact output from our writers. Keep key order for sidecars and
-// sort CLI object keys like serde_json::WireValue. No changes inside quoted text.
-recursive fn pretty_value(node: json::WireNode?, out: u8[>..]&, depth: i64, sorted: bool) {
+// Keep the writer's member order for sidecars and sort CLI reply keys
+// like serde_json::Value before indenting the tree.
+recursive fn pretty_value(node: json::WireNode?, out: u8[>..]&, depth: i64) {
     let object = rpc::object(node);
     if !object && !rpc::array(node) {
         rpc::value(out, node);
@@ -266,41 +266,21 @@ recursive fn pretty_value(node: json::WireNode?, out: u8[>..]&, depth: i64, sort
     out.push(if object { '{' } else { '[' });
     var item .= rpc::first(node);
     if item {
-        var previous: json::WireNode? = null;
+        var first = true;
         while item {
-            var next .= item.next;
-            if sorted && object {
-                var candidate .= rpc::first(node);
-                var best: json::WireNode? = null;
-                while candidate {
-                    if (previous == null || compare(json_key(previous), candidate.key) < 0) &&
-                       (best == null || compare(candidate.key, json_key(best)) < 0) {
-                        best .= candidate;
-                    }
-                    candidate .= candidate.next;
-                }
-                if best == null { break; }
-                item .= best;
-                next .= best;
-            }
-            if previous != null { out.push(','); }
+            if !first { out.push(','); }
+            first = false;
             indent(out, depth + 1);
             if object {
-                json::format_string(out, json_key(item));
+                json::format_string(out, item.key);
                 out.append(": ");
             }
-            pretty_value(item, out, depth + 1, sorted);
-            previous .= item;
-            item .= next;
+            pretty_value(item, out, depth + 1);
+            item .= item.next;
         }
         indent(out, depth);
     }
     out.push(if object { '}' } else { ']' });
-}
-
-fn json_key(node: json::WireNode?) -> const u8[:] {
-    guard node else { return ""; }
-    node.key
 }
 
 fn pretty(bytes: const u8[:], out: u8[>..]&, sorted: bool) -> bool {
@@ -308,7 +288,8 @@ fn pretty(bytes: const u8[:], out: u8[>..]&, sorted: bool) -> bool {
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
     if error.len != 0 { return false; }
-    pretty_value(root, out, 0, sorted);
+    if sorted { json::order_objects(parsed); }
+    pretty_value(root, out, 0);
     out.push('\n');
     true
 }

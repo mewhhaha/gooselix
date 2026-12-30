@@ -369,6 +369,25 @@ fn check_kind(s: const u8[:], expected: rpc::Kind) {
     assert(err.len == 0 && rpc::classify(root) == expected);
 }
 
+fn test_object_order() {
+    var nodes: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let input = "{\"z\":0,\"x\":1,\"\\u0078\":[{\"b\":0,\"a\":3,\"b\":1}],\"\":2}";
+    let root, err = json::parse(input, nodes, decoded);
+    assert(err.len == 0);
+    var out: u8[>..] = [];
+    rpc::value(out, root);
+    assert(out == "{\"z\":0,\"x\":1,\"x\":[{\"b\":0,\"a\":3,\"b\":1}],\"\":2}");
+    for _ in 2 {
+        json::order_objects(nodes);
+        out.clear();
+        rpc::value(out, root);
+        assert(out == "{\"\":2,\"x\":[{\"a\":3,\"b\":1}],\"z\":0}");
+        guard root else { assert(false); return; }
+        assert(match root.val { Obj o => o.count == 3, _ => false, });
+    }
+}
+
 fn test_wire_numbers() {
     // Opaque JSON data may contain adjacent u64 IDs that round to the
     // same IEEE double. Keep both integer variants distinct from floats.
@@ -406,6 +425,7 @@ fn test_wire_numbers() {
 
 fn test_jsonrpc() {
     test_wire_numbers();
+    test_object_order();
     check_kind("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null,\"extra\":true}", rpc::Kind.Success);
     check_kind("{\"id\":4.0,\"result\":[{\"label\":\"résumé\",\"data\":[1,2]}]}", rpc::Kind.Success);
     check_kind("{\"id\":null,\"method\":\"request\",\"params\":{\"value\":3}}", rpc::Kind.Request);

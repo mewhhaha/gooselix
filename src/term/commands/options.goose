@@ -29,6 +29,7 @@ fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     var strings: u8[>..] = [];
     let root,err = json::parse(value,nodes,strings);
     if err.len > 0 { return false; }
+    json::order_objects(nodes);
     rpc::value(out,root);
     return true;
 }
@@ -216,6 +217,7 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
     var strings: u8[>..] = [];
     let root,err = json::parse(value,nodes,strings);
     if err.len > 0 { return false; }
+    json::order_objects(nodes);
     // Invalid nested keys or bad list elements must not publish half a change.
     var next = Config {};
     config::install(next,c);

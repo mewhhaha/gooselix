@@ -287,6 +287,11 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             "toggle scrolloff 8 9": "'scrolloff' is now set to 8",
             "toggle rulers [72, 81] [100]": "'rulers' is now set to [72,81]",
             "toggle rulers [72, 81] [100]<ret>:toggle rulers [72,81] [100]": "'rulers' is now set to [100]",
+            'toggle search {"wrap-around":true,"smart-case":true} {"wrap-around":false}':
+                "'search' is now set to {\"wrap-around\":false}",
+            'toggle search {"wrap-around":false,"smart-case":true}':
+                "'search' is now set to {\"smart-case\":true,\"wrap-around\":false}",
+            r'set auto-pairs {"\u0078":"()","x":"X"}<ret>:get auto-pairs': '{"x":"X"}',
             "set shell.0 bash<ret>:get shell": '["bash","-c"]',
             "set auto-pairs {\"q\":\"Q\"}<ret>:get auto-pairs": '{"q":"Q"}',
             "set line-number relative<ret>:toggle line-number absolute relative":

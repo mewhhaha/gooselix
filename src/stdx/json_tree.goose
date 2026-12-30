@@ -220,3 +220,34 @@ fn as_string(n: WireNode?) -> const u8[:], bool {
         _ => { return "", false; },
     }
 }
+
+// An editor option or a CLI reply goes through serde_json::Value. That
+// type stores object fields in key order and replaces an earlier occurrence
+// of the same key. Keep this explicit: protocol decoding and sidecar schema
+// checks need the original member order, including any duplicates.
+struct ObjectEntry { item: WireNode?, key: const u8[:], ordinal: i64 }
+
+fn order_objects(doc: WireNode[:]) {
+    var fields: ObjectEntry[>..<] = [];
+    for &node in doc {
+        let size = match node.val { Obj o => o.count, _ => 0, };
+        if size < 2 { continue; }
+        fields.clear();
+        var cur .= node.first;
+        while cur {
+            fields.push(ObjectEntry { item:cur, key:cur.key, ordinal:fields.len });
+            cur .= cur.next;
+        }
+        sort(fields) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.ordinal < b.ordinal) };
+        var last: WireNode? = null;
+        var count = 0;
+        for entry,i in fields {
+            if i+1 < fields.len && entry.key == fields[i+1].key { continue; }
+            if last { last.next .= entry.item; } else { node.first .= entry.item; }
+            last .= entry.item;
+            count += 1;
+        }
+        if last { last.next .= null; }
+        node.val = WireValue.Obj { count:count };
+    }
+}
