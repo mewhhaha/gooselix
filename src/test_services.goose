@@ -752,7 +752,7 @@ fn test_compact_indexes() {
         assert(sampled.len == 9 && lsp::indexed_lines(sampled) == full.len);
         for at, row in full {
             assert(lsp::indexed_start(text, sampled, row) == at);
-            assert(dap::frame_position(text, sampled, row, 0, -1) == dap::frame_position(text, full, row, 0, -1));
+            assert(lsp::indexed_start(text, full, row) == at);
         }
         for encoding in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
             let a = lsp::Document { text, full, encoding };
@@ -2609,7 +2609,7 @@ fn test_snippets() {
     assert(multi.text == "fallback\r\n    x.rs");
 }
 
-// Git counts LF bytes only. DAP and LSP include standalone CR too.
+// Git and DAP count LF bytes. LSP includes standalone CR too.
 // Both must see absolute offsets with either sign of the dense row shift.
 fn test_git_shifted_lines() {
     var text: u8[>..] = [];
@@ -2624,6 +2624,7 @@ fn test_git_shifted_lines() {
         svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
         assert(lsp::row_shift(svc::buffer.starts) == extra.len - 2);
         assert(svc::git_line_starts().len == 10001);
+        hx::index_lines(next,svc::buffer.version);
         assert(svc::git_line_pos(0) == 0);
         for i in 5000 {
             let at = extra.len + 7*i;
@@ -2631,9 +2632,11 @@ fn test_git_shifted_lines() {
             assert(svc::git_line_pos(2*i+2) == at+7);
             assert(svc::git_line_index(at+2) == 2*i);
             assert(svc::git_line_index(at+5) == 2*i+1);
-            assert(dap::frame_position(next, svc::buffer.starts, 3*i+1, 0, -1) == at+2);
+            assert(lsp::indexed_start(next,svc::buffer.starts,3*i+1) == at+2);
+            assert(dap::frame_position(next,2*i+1,0,-1,svc::buffer.version) == at+5);
         }
     }
+    hx::invalidate_lines();
 }
 
 fn test_git_commands() {
@@ -5735,19 +5738,31 @@ fn test_persistent_diagnostics() {
 
 fn test_dap_locations() {
     let text = "💡 pr\nmore\n";
-    let starts = [0, 8, 13];
     var frame = dap::Frame { id: 8, name: dap::Field {}, path: dap::Field {}, line: 0, col: 2, .. };
-    assert(dap::frame_range(frame, text, starts) == hx::range(5, 6));
+    assert(dap::frame_range(frame, text) == hx::range(5, 6));
     frame.last_line = 1;
     frame.last_col = 2;
-    assert(dap::frame_range(frame, text, starts) == hx::range(5, 10));
+    assert(dap::frame_range(frame, text) == hx::range(5, 10));
     frame.last_col = 999;
-    assert(dap::frame_range(frame, text, starts) == hx::range(5, 12));
+    assert(dap::frame_range(frame, text) == hx::range(5, 12));
     frame.last_line = 99;
-    assert(dap::frame_range(frame, text, starts) == hx::range(5, 6));
+    assert(dap::frame_range(frame, text) == hx::range(5, 6));
     frame.line = 99;
-    assert(dap::frame_range(frame, text, starts) == hx::range(0, 4));
-    assert(dap::frame_range(frame, "", [0]) == hx::point(0));
+    assert(dap::frame_range(frame, text) == hx::range(0, 4));
+    assert(dap::frame_range(frame, "") == hx::point(0));
+
+    dap::reset();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::begin_stop(9);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":18446744073709551615,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::request_variables();
+    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615"));
+    let first = dap::wire().packets.len;
+    dap::evaluate("count");
+    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615",first));
+    dap::wire().handle = 0;
+    dap::reset();
 }
 
 fn test_breakpoint_prompts() {
@@ -6125,7 +6140,7 @@ fn test_sessions(root: const u8[:]) {
     for &slot, i in dap::adapters {
         assert(slot.state.thread == 100 + i && slot.state.stage == dap::Stage.Paused);
         let frame = svc_pool::view(dap::frame_pool, slot.state.frames)[0];
-        assert(frame.id == 200 + i);
+        assert(frame.id == ((200 + i) as u64));
         expected.clear();
         format(expected, "frame", i);
         assert(dap::field(svc_pool::bytes(slot.state.frame_data), frame.name) == expected);
@@ -6713,6 +6728,29 @@ fn lsp_progress_cases() {
     assert_reusable(svc::work_bytes);
 }
 
+fn position_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        let text = rpc::string(root,"text");
+        let body .= json::member(root,"body");
+        hx::invalidate_lines();
+        hx::index_lines(text,1);
+        dap::receive_stack(body,9);
+        for frame in svc_pool::view(dap::frame_pool,dap::session().cached_frames) {
+            let r = dap::frame_range(frame,text,1);
+            assert(r == dap::frame_range(frame,text));
+            print(frame.id," ",r.anchor," ",r.head);
+        }
+        dap::clear_stack();
+    }
+}
+
 fn breakpoint_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6893,6 +6931,7 @@ fn main() {
         if av[1] == "--client-requests" { client_request_cases(); return; }
         if av[1] == "--lsp-progress" { lsp_progress_cases(); return; }
         if av[1] == "--dap-breakpoints" { breakpoint_cases(); return; }
+        if av[1] == "--dap-positions" { position_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }

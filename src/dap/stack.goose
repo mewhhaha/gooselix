@@ -72,23 +72,23 @@ fn current_line(file: const u8[:]) -> i64 {
     frame.line
 }
 
-// helix-view/src/handlers/dap.rs counts DAP source columns in Unicode
-// scalars, independently of any LSP encoding negotiated for this file.
-fn frame_position(text: const u8[:], starts: const i64[:], row: i64, column: i64, fallback: i64) -> i64 {
-    if row < 0 || row >= lsp::indexed_lines(starts) { return fallback; }
-    var pos = lsp::indexed_start(text, starts, row);
-    let last = hx::prev_char(text, text.len);
-    for _ in column {
-        if pos >= last { break; }
-        pos = hx::next_char(text, pos);
-    }
-    min(pos, last)
+// helix-view/src/handlers/dap.rs maps from an LF-based Ropey line to
+// a Unicode scalar offset. A column can cross line endings. Ropey also
+// accepts the position just beyond the last line and maps it to EOF.
+fn frame_position(text: const u8[:], row: i64, column: i64, fallback: i64, revision: i64) -> i64 {
+    if row < 0 || row > text.len+1 { return fallback; }
+    let start = hx::line_pos(text,row,revision);
+    if start == text.len && row > hx::line_count(text,revision) { return fallback; }
+    let last = hx::prev_char(text,text.len);
+    let offset = hx::utf8_offset(text[start..],column);
+    if offset < 0 { return last; }
+    min(start+offset,last)
 }
 
-fn frame_range(frame: Frame, text: const u8[:], starts: const i64[:]) -> hx::Range {
-    let a = frame_position(text, starts, frame.line, frame.col, 0);
-    let b = frame_position(text, starts, frame.last_line, frame.last_col, a);
-    hx::range(a, if a == b { hx::next_grapheme(text, a) } else { b })
+fn frame_range(frame: Frame, text: const u8[:], revision: i64 = -1) -> hx::Range {
+    let a = frame_position(text,frame.line,frame.col,0,revision);
+    let b = frame_position(text,frame.last_line,frame.last_col,a,revision);
+    return hx::grapheme_aligned(text,hx::min_width_1(text,hx::range(a,b)));
 }
 
 fn select_frame(index: i64) {
@@ -100,14 +100,12 @@ fn select_frame(index: i64) {
     event::request_redraw(svc::redraw);
     if path.len == 0 { return; }
     if path == svc::buffer.path {
-        svc::select(frame_range(frame, svc::snapshot_text(), svc::buffer.starts));
+        svc::select(frame_range(frame,svc::snapshot_text(),svc::buffer.editor_revision));
     } else {
         var text: u8[>..] = [];
         svc::jump(path, frame.line, 0);
         if !svc::read_target(path, text) { return; }
-        var starts: i64[>..] = [];
-        lsp::index_document(text, starts);
-        svc::select(frame_range(frame, text, starts));
+        svc::select(frame_range(frame,text));
     }
 }
 
@@ -131,6 +129,14 @@ fn select_thread(id: i64) {
     stack_trace(id);
 }
 
+fn frame_offset(item: json::WireNode?, key: const u8[:], fallback: i64 = 0) -> i64 {
+    let v,present = json::as_u64(json::member(item,key));
+    if !present { return fallback; }
+    if v == 0 { return 0; }
+    if v > 0x7FFFFFFFFFFFFFFF { return 0x7FFFFFFFFFFFFFFF; }
+    return (v as i64) - 1;
+}
+
 fn receive_stack(body: json::WireNode?, thread: i64) {
     let first = session().cached_frames.len;
     var item .= rpc::first(json::member(body, "stackFrames"));
@@ -141,11 +147,11 @@ fn receive_stack(body: json::WireNode?, thread: i64) {
         if starts_with(src, "file:") { let _ = lsp::decode_uri(src, file); }
         else if src.len > 0 { path::join(svc_pool::bytes(session().cwd), src, file); }
         let source = store(session().frame_data, file);
+        let id,_ = json::as_u64(json::member(item,"id"));
         svc_pool::push(frame_pool, session().cached_frames, Frame {
-            id: rpc::integer(item, "id"), name: name, path: source,
-            line: max(0, rpc::integer(item, "line") - 1), col: max(0, rpc::integer(item, "column") - 1),
-            last_line: rpc::integer(item, "endLine") - 1,
-            last_col: max(0, rpc::integer(item, "endColumn") - 1)
+            id: id, name: name, path: source,
+            line: frame_offset(item,"line"), col: frame_offset(item,"column"),
+            last_line: frame_offset(item,"endLine",-1), last_col: frame_offset(item,"endColumn")
         });
         item .= item.next;
     }

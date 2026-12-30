@@ -137,7 +137,11 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
-    if !switched && unchanged(text,editor_revision) { forget_transaction(); return; }
+    if !switched && unchanged(text,editor_revision) {
+        buffer.editor_revision = editor_revision;
+        forget_transaction();
+        return;
+    }
     if switched {
         cancel_signature();
         // Revoke first, before suspend_current could flush a debounced edit.
@@ -168,7 +172,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
     clear_groups(keep);
-    update_buffer(file, text, language, cwd, switched, current_changes);
+    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
     if keep { continue_completion(); }
     changed_to = buffer.version;
     deferred.version = -1;

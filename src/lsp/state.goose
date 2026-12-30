@@ -116,7 +116,7 @@ fn selections(ranges: const hx::Range[:], primary: i64, selecting: bool, count: 
 }
 
 fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:],
-                 cwd: const u8[:], switched: bool, edits: const diff::Change[:] = []) {
+                 cwd: const u8[:], switched: bool, edits: const diff::Change[:] = [], editor_revision: i64 = -1) {
     if switched {
         snippet::clear(active);
         placeholder_pending = false;
@@ -149,6 +149,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     buffer.count = 1;
     refresh_snapshot(text,edits);
     buffer.version = revision();
+    buffer.editor_revision = editor_revision;
 }
 
 fn tabstop(forward: bool, cursor: i64) -> bool {

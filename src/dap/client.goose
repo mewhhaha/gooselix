@@ -13,7 +13,7 @@ namespace msg = dap_types;
 enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running, Paused, Resuming, Ending }
 
 struct Field { start: i64 = 0, end: i64 = 0 }
-struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1, last_col: i64 = 0 }
+struct Frame { id: u64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1, last_col: i64 = 0 }
 struct ThreadStack { thread: i64, first: i64, past: i64, valid: bool = true }
 struct Sync { generation: i64 = 0, requested_revision: i64 = 0, pending: bool = false, queued: bool = false }
 struct Source { path: Field, revision: i64 = 0 }

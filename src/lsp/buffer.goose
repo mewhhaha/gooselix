@@ -11,6 +11,7 @@ root struct Buffer {
     text_bytes: u8[>..] = [], starts: i64[>..] = [],
     window: hx::TextWindow = hx::TextWindow {},
     version: i64 = 0,
+    editor_revision: i64 = -1,
     encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
     tab_width: i64 = 4, spaces: bool = true,
     ranges: hx::Range[>..] = [],
