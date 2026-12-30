@@ -9,21 +9,21 @@ import view.document;
 
 fn test_globs() {
     var set = glob::Set {};
-    let pattern,ok = glob::compile(set,"a/**/b/*.rs",false);
+    let pattern,ok = glob::compile_set(set,"a/**/b/*.rs",glob::Mode.Ignore);
     assert(ok && glob::matches(set,pattern,"a/b/x.rs"));
     assert(glob::matches(set,pattern,"a/c/d/b/α.rs"));
     assert(!glob::matches(set,pattern,"a/c/b/c/d.rs"));
-    let chars,good = glob::compile(set,"[!a-c]?\\*.?",false);
+    let chars,good = glob::compile_set(set,"[!a-c]?\\*.?",glob::Mode.Ignore);
     assert(good && glob::matches(set,chars,"d0*.c") && !glob::matches(set,chars,"a0*.c"));
-    let any,valid = glob::compile_set(set,"*/{pkg,{src,lib}}/**/{app,very-long-name}.*",glob::Mode.Language);
+    let any,valid = glob::compile_set(set,"*/{pkg,{src,lib}}/**/{app,very-long-name}.*",glob::Mode.Default);
     assert(valid && glob::matches(set,any,"/src/app.rs"));
     assert(glob::matches(set,any,"/tmp/lib/sub/very-long-name.py"));
     assert(!glob::matches(set,any,"/none/app.rs"));
-    let end,parsed = glob::compile_set(set,"*/{source,config}/[a-z]/**/.config",glob::Mode.Language);
+    let end,parsed = glob::compile_set(set,"*/{source,config}/[a-z]/**/.config",glob::Mode.Default);
     assert(parsed && glob::matches(set,end,"/config/a/.config"));
     assert(glob::matches(set,end,"/source/c/sub/.config"));
     assert(!glob::matches(set,end,"/source/2/.config"));
-    let inside,ok_inside = glob::compile_set(set,"*/abc\\*/β-pkg/*.{rs,go}",glob::Mode.Language);
+    let inside,ok_inside = glob::compile_set(set,"*/abc\\*/β-pkg/*.{rs,go}",glob::Mode.Default);
     assert(ok_inside && glob::matches(set,inside,"/abc*/β-pkg/dir/x.rs"));
     assert(!glob::matches(set,inside,"/abc/β-pkg/dir/x.rs"));
     assert(glob::relative("subdir/*.c") && !glob::relative("*.txt") && !glob::relative("[a/b].c"));

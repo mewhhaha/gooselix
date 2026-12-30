@@ -106,7 +106,7 @@ Workspace searches apply smart case to literal characters and class endpoints. T
 
 For unmarked documents with no charset override, the detector examines the initial 8,192-byte buffer with the same zero padding as Helix. ISO-2022-JP and UTF-8 validation come first. The remaining candidates use the language models, punctuation and capitalization rules, frequency bonuses and tie order from chardetng 1.0.0. Some encodings share the same short byte sequences, so the guessed label can depend on surrounding words. These heuristics apply when opening a document. Workspace search has its own decoder.
 
-The ignore walker, EditorConfig, language detection and LSP globs each use their own globset options. These patterns operate on path bytes, so `?` matches one byte. Workspace trust uses a separate scalar-based dialect.
+Language detection, file operations and workspace trust use the default `globset` rules. The ignore walker, EditorConfig and LSP file watchers have additional options. All match path bytes, so `?` matches one byte. With the default options `*` can span directory separators.
 
 The language loader indexes file patterns by two bytes of a required literal. For a suffix, it checks the last two path bytes. For an interior literal, it scans the path once and visits each matching group once. Shorter patterns remain in a fallback list. The full matcher verifies each candidate, so a hash collision cannot select the wrong language. The longest matching pattern wins, with the last definition taking priority on a tie. Extension and shebang lookups follow if no pattern matched.
 

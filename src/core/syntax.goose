@@ -85,7 +85,7 @@ fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGl
                     c == '/' || c == '\\' { full = true; break; }
         }
     }
-    let code,ok = glob::compile_set(g,if full { actual } else { suffix },glob::Mode.Language);
+    let code,ok = glob::compile_set(g,if full { actual } else { suffix },glob::Mode.Default);
     return FileTypeGlob { pattern:code, full:full, language:id, length:length, .. },ok;
 }
 

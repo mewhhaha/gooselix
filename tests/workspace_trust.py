@@ -18,6 +18,18 @@ fn main() -> io::Result<()> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let mut out = io::BufWriter::new(io::stdout());
+    if action == "globs" {
+        use helix_loader::workspace_trust::build_trusted_globs;
+        let (names, groups) = input.split_once('\x1e').unwrap();
+        for group in groups.split('\0') {
+            let patterns: Vec<String> = group.split('\x1f').map(str::to_owned).collect();
+            let matcher = build_trusted_globs(&patterns);
+            for name in names.split('\0') {
+                out.write_all(if matcher.is_match(name) { b"1" } else { b"0" })?;
+            }
+        }
+        return out.flush();
+    }
     for name in input.split_terminator('\0') {
         let path = Path::new(name);
         let trust = WorkspaceTrust::new(Default::default());
@@ -107,6 +119,36 @@ def record(root, excluded):
     return ("\n".join(lines) + "\n").encode()
 
 
+def check_globs(commands, base):
+    stems = ("work", "beta", ".hidden", "a", "é", "β", "文", "α", "a/b", "one/two/work",
+             "file.rs", "work.txt", "a\nb", "*", "x?", "{work}", "sub/beta", "sub/文", "[]", "a b")
+    paths = [root + name for root in ("/", "/test/", "/test/tree/", "/test/tree/sub/", "/else/") for name in stems]
+    paths.extend(("/test", "/test/tree", "/test/tree/sub"))
+    leaves = ("*", "?", "??", "???", "**", "***", "work", "wo*k", "**/work", "**/wo?k", "*/work",
+              "*/**", "*/**/work", "**/*", "**/*.rs", "*.rs", "*.txt", "[ab]*", "[!a]*", "[αβ]*",
+              "[a-z]?", "*b", "*/*", r"\*", r"x\?", r"\{work\}", "a?b", "a*b", "a**b", "a/**/b",
+              "{work,other}", "{,beta}", "{work,sub/{beta,文}}", "{**,sub}/work", "*/{beta,work}",
+              "a[/-z]b", "[", "{", "unclosed{", "}", "[z-a]", "x\\", "a b", "a\nb")
+    prefixes = ("/", "*/", "/test/**/", "/test/*/", "~/", "$HOME/", "$DIR/", "~/.//", "**/")
+    groups = [(prefix + pattern,) for prefix in prefixes for pattern in leaves]
+    groups.extend([("~",), ("$HOME",), ("~/",), ("$DIR",), ("$HOME/.",), ("",), ("**",),
+                   ("~/[", "$HOME/work"), ("~/other", "~/β"), ("~/[z-a]", "~/work", "~/sub/*")])
+    data = ("\0".join(paths) + "\x1e" + "\0".join("\x1f".join(g) for g in groups)).encode()
+    env = dict(HOME="/test/tree", DIR="/test/tree/sub")
+    outputs = [subprocess.check_output([*command, "globs"], input=data, cwd=base, env=env, timeout=30)
+               for command in commands]
+    count = len(paths) * len(groups)
+    for result in outputs:
+        assert len(result) == count, (len(result), count)
+    if len(outputs) == 2 and outputs[0] != outputs[1]:
+        differences = [(groups[i // len(paths)], paths[i % len(paths)], chr(actual), chr(expected))
+                       for i, (actual, expected) in enumerate(zip(*outputs)) if actual != expected]
+        raise AssertionError((hashlib.sha256(outputs[1]).hexdigest(), len(differences), differences[:5]))
+    digest = hashlib.sha256(outputs[0]).hexdigest()
+    assert digest == "b1d36f0640442a66d331ac1870eb80ffde7328dfdd53fc2bc08cbcb67f6e7cb4", digest
+    print(f"{count} trust decisions matched for {len(groups)} sets of path patterns")
+
+
 def verify(binary, deps, large):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -118,6 +160,8 @@ def verify(binary, deps, large):
 
             rust = compile_adapter(deps.resolve(), base, "trust", REFERENCE, ["helix_core", "helix_loader"])
             commands.append([rust])
+
+        check_globs(commands, base)
 
         def check(action, expected, stored):
             for i, command in enumerate(commands):

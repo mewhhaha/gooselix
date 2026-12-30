@@ -7,11 +7,32 @@ import core.editor_config;
 import term.settings;
 import stdx.path;
 
+// Compare policy decisions against build_trusted_globs, independently
+// of the on-disk grant for each path.
+fn trust_globs(input: const u8[:], out: u8[>..]&) {
+    let end = find(input,"\x1e");
+    assert(end >= 0);
+    var c = editor::Config {};
+    c.trust_level = 0;
+    for patterns in split(input[end+1..],0) {
+        c.trusted.clear();
+        for ch in patterns { c.trusted.push(if ch == 31 { 0 } else { ch }); }
+        for root in split(input[..end],0) {
+            let local,servers = trust::allowed(c,root,trust::Status.Untrusted);
+            assert(local == servers);
+            let config,allowed = trust::allowed(c,root,trust::Status.Excluded);
+            assert(!config && !allowed);
+            out.push(if local { '1' } else { '0' });
+        }
+    }
+}
+
 // Read and write trust files in separate processes to exercise the
 // on-disk records shared with helix-loader.
 fn trust_records(command: const u8[:], out: u8[>..]&) {
     var input: u8[>..] = [];
     read_stdin(input);
+    if command == "globs" { trust_globs(input,out); return; }
     for root in split(input,0) {
         if root.len == 0 { continue; }
         if command != "status" && !trust::change(root,command) {

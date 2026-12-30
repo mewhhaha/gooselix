@@ -45,6 +45,8 @@ Run `make native` to build `build/native/hx` with wtime's native CPU setting. Us
 
 The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it. The trust level, prompt and trusted paths always come from your user configuration, even in a trusted project.
 
+In `editor.workspace-trust.trusted`, a `*` can match across directory boundaries. For example, `~/projects/*` also grants trust to `~/projects/example/nested`. Use an exact path to limit a grant to one workspace. An explicit `:workspace-exclude` overrides these patterns.
+
 Press Tab in the command prompt to complete a command, flag, option, language or file name. Use `:get cursor-shape` to inspect the group, `:set cursor-shape.insert bar` to change one value, or `:toggle line-number absolute relative` to cycle. Use `:get` to see the JSON representation, including quotes around strings. Runtime changes last for this session.
 
 Use `:show-clipboard-provider` to check clipboard support. Configure `editor.clipboard-provider` to use a platform tool, a custom copy/paste command, `"termcode"` for OSC 52 copying or `"none"` for internal registers. Terminal control sequences are disabled in headless mode.

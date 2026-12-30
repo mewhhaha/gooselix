@@ -15,7 +15,7 @@ fn string_array(t: const toml::Tree&, id: i64, patterns: bool = false) -> bool {
         if !toml::is_string(t,i) { return false; }
         if patterns {
             var set = glob::Set {};
-            let _,ok = glob::compile_set(set,toml::text(t,i),glob::Mode.Language);
+            let _,ok = glob::compile_set(set,toml::text(t,i),glob::Mode.Default);
             if !ok { return false; }
         }
         i = t.entries[i].next;

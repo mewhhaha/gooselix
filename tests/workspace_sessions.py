@@ -217,7 +217,7 @@ def policy_cases():
     yield "servers", False, ":set workspace-trust.level none", False
     for level in ("servers", "insecure"):
         yield "none", False, f":set workspace-trust.level {level}", True
-    for pattern in ("~/work", "~/wo*", "$HOME/work", "~/[wx]ork"):
+    for pattern in ("~/work", "~/wo*", "$HOME/work", "~/[wx]ork", "~/{other,work}"):
         yield "none", False, f':set workspace-trust.trusted ["{pattern}"]', True
     yield "none", True, ":set workspace-trust.trusted []", False
     yield "none", True, ":set workspace-trust.trusted.0 ~/other", False

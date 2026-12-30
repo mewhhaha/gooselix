@@ -6,9 +6,9 @@ namespace glob;
 import std;
 import core.chars;
 
-// Only workspace trust uses the original Unicode scalar dialect. The
-// others reproduce the distinct globset options used in the Rust code.
-enum Mode { Scalar, Ignore, EditorConfig, Language, Lsp }
+// Glob::new uses byte wildcards that may span path separators.
+// The builder used by each other subsystem sets its own options.
+enum Mode { Default, Ignore, EditorConfig, Lsp }
 enum Op { Never, Literal, Any, Star, Recursive, Dir, DirBody, Class, Split, Jump, End }
 struct Instruction { op: Op, a: i64 = 0, b: i64 = 0, negated: bool = false }
 struct Interval { low: i64, high: i64 }
@@ -24,7 +24,7 @@ struct Pattern {
     stop: i64 = 0,
     middle: i64 = 0,
     fast: Fast = Fast.Program,
-    mode: Mode = Mode.Scalar,
+    mode: Mode = Mode.Default,
 }
 root struct Set {
     code: Instruction[>..] = [],
@@ -49,35 +49,6 @@ fn relative(pattern: const u8[:]) -> bool {
         if c == '[' { in_class = true; }
         else if c == ']' { in_class = false; }
         else if c == '/' && !in_class { return true; }
-    }
-    return false;
-}
-
-fn read_scalar(pattern: const u8[:], pos: i64&) -> i64 {
-    if pattern[pos] == '\\' && pos + 1 < pattern.len { pos += 1; }
-    let ch,p = hx::decode_char(pattern,pos);
-    pos = p;
-    return ch;
-}
-
-fn read_class(g: Set&, pattern: const u8[:], pos: i64&) -> bool {
-    let start = g.intervals.len;
-    let inverted = pos < pattern.len && (pattern[pos] == '!' || pattern[pos] == '^');
-    if inverted { pos += 1; }
-    while pos < pattern.len {
-        if pattern[pos] == ']' && g.intervals.len > start {
-            pos += 1;
-            g.code.push(Instruction { op:Op.Class,a:start,b:g.intervals.len,negated:inverted });
-            return true;
-        }
-        let low = read_scalar(pattern,pos);
-        var high = low;
-        if pos + 1 < pattern.len && pattern[pos] == '-' && pattern[pos + 1] != ']' {
-            pos += 1;
-            high = read_scalar(pattern,pos);
-            if high < low { return false; }
-        }
-        g.intervals.push(Interval { low:low,high:high });
     }
     return false;
 }
@@ -135,9 +106,8 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
     return true;
 }
 
-fn compile_code(g: Set&, pattern: const u8[:], editor: bool, mode: Mode) -> bool {
-    let bytewise = mode != Mode.Scalar;
-    let empty_alternates = mode == Mode.EditorConfig || !bytewise;
+fn compile_code(g: Set&, pattern: const u8[:], mode: Mode) -> bool {
+    let empty_alternates = mode == Mode.EditorConfig;
     var unclosed = false;
     var braces: Group[>..] = [];
     var p = 0;
@@ -148,25 +118,23 @@ fn compile_code(g: Set&, pattern: const u8[:], editor: bool, mode: Mode) -> bool
         if c == '*' {
             while p < pattern.len && pattern[p] == '*' { p += 1; }
             let branch_start = braces.len > 0 && g.code.len == braces[braces.len - 1].branch + 1;
-            let separator = first == 0 || pattern[first - 1] == '/' || (bytewise && branch_start);
-            let recursive_star = separator && (if bytewise { p - first == 2 } else { p - first >= 2 });
+            let separator = first == 0 || pattern[first - 1] == '/' || branch_start;
+            let recursive_star = separator && p - first == 2;
             let branch_end = braces.len > 0 && p < pattern.len && (pattern[p] == ',' || pattern[p] == '}');
             if recursive_star && p < pattern.len && pattern[p] == '/' {
                 g.code.push(Instruction { op:Op.Dir, .. });
                 g.code.push(Instruction { op:Op.DirBody, .. });
                 p += 1;
-            } else if recursive_star && (p == pattern.len || (bytewise && branch_end && !branch_start) || (!bytewise && editor && pattern[p] == '.')) {
+            } else if recursive_star && (p == pattern.len || (branch_end && !branch_start)) {
                 g.code.push(Instruction { op:Op.Recursive, .. });
             } else { g.code.push(Instruction { op:Op.Star, .. }); }
         } else if c == '?' { g.code.push(Instruction { op:Op.Any, .. }); }
         else if c == '[' {
-            if bytewise {
-                if !read_set_class(g,pattern,p,unclosed,mode) { return false; }
-            } else if !read_class(g,pattern,p) { return false; }
-        } else if editor && c == '{' {
+            if !read_set_class(g,pattern,p,unclosed,mode) { return false; }
+        } else if c == '{' {
             braces.push(Group { branch:g.code.len, .. });
             g.code.push(Instruction { op:Op.Split, .. });
-        } else if editor && c == ',' && braces.len > 0 {
+        } else if c == ',' && braces.len > 0 {
             if !empty_alternates && braces[braces.len - 1].branch+1 == g.code.len { continue; }
             let group = braces.pop();
             let jump = g.code.len;
@@ -174,7 +142,7 @@ fn compile_code(g: Set&, pattern: const u8[:], editor: bool, mode: Mode) -> bool
             g.code[group.branch].a = g.code.len;
             braces.push(Group { branch:g.code.len,jump:jump });
             g.code.push(Instruction { op:Op.Split, .. });
-        } else if editor && c == '}' {
+        } else if c == '}' {
             if braces.len == 0 { return false; }
             let group = braces.pop();
             if !empty_alternates && group.branch+1 == g.code.len && group.jump >= 0 {
@@ -188,22 +156,12 @@ fn compile_code(g: Set&, pattern: const u8[:], editor: bool, mode: Mode) -> bool
             }
         } else {
             if c == '\\' && p == pattern.len { return false; }
-            if bytewise {
-                let b = if c == '\\' { pattern[p] } else { c };
-                if c == '\\' { p += 1; }
-                g.code.push(Instruction { op:Op.Literal,a:b, .. });
-            } else {
-                p = first;
-                let ch = read_scalar(pattern,p);
-                g.code.push(Instruction { op:Op.Literal,a:ch, .. });
-            }
+            let b = if c == '\\' { pattern[p] } else { c };
+            if c == '\\' { p += 1; }
+            g.code.push(Instruction { op:Op.Literal,a:b, .. });
         }
     }
     return braces.len == 0;
-}
-
-fn compile_set(g: Set&, pattern: const u8[:], mode: Mode) -> Pattern, bool {
-    return compile(g,pattern,true,mode);
 }
 
 // The common byte globs need only literal comparisons. Inspect the
@@ -219,7 +177,7 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
     let anywhere = at > 0;
     if anywhere && at == code.len { return Pattern { fast:Fast.Span,mode:mode, .. }; }
     var middle = -1;
-    var across = mode == Mode.Language;
+    var across = mode == Mode.Default;
     var slash = false;
     while at < code.len {
         let op = code[at].op;
@@ -253,7 +211,7 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
 // needs the automaton, reject paths missing a required literal before
 // scanning them one byte at a time. Never use literals that a branch
 // could skip. The targets of all forward jumps delimit those regions.
-fn language_check(g: Set&, m: Mark) -> Check {
+fn literal_check(g: Set&, m: Mark) -> Check {
     var required = m.code;
     var start = m.code;
     var first = m.code;
@@ -277,28 +235,26 @@ fn language_check(g: Set&, m: Mark) -> Check {
     return check;
 }
 
-fn compile(g: Set&, pattern: const u8[:], editor: bool, mode: Mode = Mode.Scalar) -> Pattern, bool {
+fn compile_set(g: Set&, pattern: const u8[:], mode: Mode) -> Pattern, bool {
     let m = mark(g);
-    if !compile_code(g,pattern,editor,mode) {
+    if !compile_code(g,pattern,mode) {
         restore(g,m);
         return Pattern {},false;
     }
     var check = Check.Prefix;
-    if mode != Mode.Scalar {
-        let simple = simplify(g,m,mode);
-        if simple.fast != Fast.Program {
-            g.code.pop_n(g.code.len-m.code);
-            return simple,true;
-        }
-        g.bytes.pop_n(g.bytes.len-m.bytes);
-        if mode == Mode.Language {
-            check = language_check(g,m);
-        } else {
-            // Reject unrelated subtrees before visiting the full automaton.
-            for ins in g.code[m.code..] {
-                if ins.op != Op.Literal { break; }
-                g.bytes.push(ins.a as u8);
-            }
+    let simple = simplify(g,m,mode);
+    if simple.fast != Fast.Program {
+        g.code.pop_n(g.code.len-m.code);
+        return simple,true;
+    }
+    g.bytes.pop_n(g.bytes.len-m.bytes);
+    if mode == Mode.Default {
+        check = literal_check(g,m);
+    } else {
+        // Reject unrelated subtrees before visiting the full automaton.
+        for ins in g.code[m.code..] {
+            if ins.op != Op.Literal { break; }
+            g.bytes.push(ins.a as u8);
         }
     }
     g.code.push(Instruction { op:Op.End, .. });
@@ -312,8 +268,7 @@ fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {
     return inst.negated;
 }
 
-fn unit(name: const u8[:], p: i64, mode: Mode) -> i64,i64 {
-    if mode == Mode.Scalar { return hx::decode_char(name,p); }
+fn unit(name: const u8[:], p: i64) -> i64,i64 {
     if p == name.len { return -1,p; }
     return name[p],p+1;
 }
@@ -364,13 +319,13 @@ fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
             if !ends_with(name,literal) { return false; }
         } else if find(name,literal) < 0 { return false; }
     }
-    let separator = pattern.mode != Mode.Language;
+    let separator = pattern.mode != Mode.Default;
     while g.seen.len < pattern.end - pattern.start { g.seen.push(0); }
     g.current.clear();
     g.current.push(pattern.start);
     var p = 0;
     while g.current.len > 0 {
-        let ch,q = unit(name,p,pattern.mode);
+        let ch,q = unit(name,p);
         g.generation += 1;
         g.next.clear();
         var i = 0;

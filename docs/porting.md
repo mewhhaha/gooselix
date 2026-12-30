@@ -239,7 +239,9 @@ tables merge up to depth three. Arrays concatenate within that depth, and
 a matching named table moves to the end of its array after merging.
 A local theme replaces the global one. Both keymaps extend the defaults.
 
-The workspace trust suite checks 994 decisions and the corresponding on-disk
+The workspace trust suite compares 41,818 decisions from 406 lists of
+patterns with `helix_loader::workspace_trust::build_trusted_globs`. It
+also checks 994 decisions and the corresponding on-disk
 records for 142 directories. It covers nested and empty directories, symlinked
 files, invalid UTF-8, embedded newlines and names whose component ordering
 differs from byte ordering of the whole path. Reopen each grant in another
@@ -271,7 +273,7 @@ If the global file is absent the refresh reports the missing file and
 the project’s languages take effect at the next startup.
 
 Runtime changes to the workspace policy apply to existing documents.
-Eleven sessions check debugger access after changing trust levels,
+Twelve sessions check debugger access after changing trust levels,
 toggling options and replacing or editing the list of trusted paths.
 The live service test switches between a user server, a project server
 and denied access. It checks which server received each open and close

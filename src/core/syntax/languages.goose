@@ -182,7 +182,7 @@ fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64)
             if !starts_with(pattern,"/") && !starts_with(pattern,"*/") { full.append("*/"); }
             full.append(pattern);
             var set = glob::Set {};
-            let _,ok = glob::compile_set(set,full,glob::Mode.Language);
+            let _,ok = glob::compile_set(set,full,glob::Mode.Default);
             if !ok { return false; }
             token_list::add(globs,pattern);
         } else {

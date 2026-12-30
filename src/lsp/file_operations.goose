@@ -16,7 +16,7 @@ fn glob(pattern: const u8[:], name: const u8[:], ignore_case: bool, watcher: boo
         for &c in s { if c >= 'A' && c <= 'Z' { c += 32; } }
     }
     var set = glob::Set {};
-    let mode = if watcher { glob::Mode.Lsp } else { glob::Mode.Language };
+    let mode = if watcher { glob::Mode.Lsp } else { glob::Mode.Default };
     let code, ok = glob::compile_set(set, if ignore_case { p[..] } else { pattern }, mode);
     ok && glob::matches(set, code, if ignore_case { s[..] } else { name })
 }

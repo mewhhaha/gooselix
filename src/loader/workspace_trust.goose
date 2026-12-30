@@ -150,7 +150,7 @@ fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, 
         if entry.len == 0 || !string_list::usable(entry) { continue; }
         expanded.clear();
         path::expand(entry,expanded);
-        let pattern,ok = glob::compile(g,expanded,false);
+        let pattern,ok = glob::compile_set(g,expanded,glob::Mode.Default);
         if ok && glob::matches(g,pattern,root) { return true,true; }
     }
     return false,c.trust_level == 1 || state == Status.Stale;
