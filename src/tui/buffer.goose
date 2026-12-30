@@ -200,6 +200,11 @@ struct PreparedSignature {
     bytes: u8[>..] = [],
 }
 
+struct PreviewEdit {
+    start: i64, end: i64, from: i64, past: i64,
+    row: i64, last: i64, shifted: i64, final_row: i64,
+}
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
@@ -212,8 +217,10 @@ root struct Frame {
     provisional_mouse: bool = false,
     provisional_view: Viewport = Viewport {},
     provisional_revision: i64 = -1,
+    provisional_snapshot: i64 = -1,
     provisional_primary: i64 = 0,
     provisional_ranges: hx::Range[>..] = [],
+    provisional_edits: PreviewEdit[>..] = [],
     provisional_text: u8[>..] = [],
     terminal_focused: bool = true,
     cursor_target: CursorTarget = CursorTarget {},

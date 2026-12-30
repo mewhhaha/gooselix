@@ -10,6 +10,7 @@ import core.line_ending;
 import term.ui.editor;
 import term.ui.picker;
 import term.ui.completion;
+import term.ui.completion_preview;
 import term.ui.lsp.signature_help;
 
 fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool,
@@ -176,8 +177,47 @@ fn main() {
     split_frames(source);
     picker_frames();
     completion_frames(25000);
+    completion_previews();
     popup_frames();
     ts::shutdown();
+}
+
+// Exercise the source snapshot near EOF, including a different-length
+// replacement that shifts the document suffix and UTF-8 byte mapping.
+fn completion_previews() {
+    let row = "pr in the source line with a little content\n";
+    var text: u8[>..] = [];
+    for i in 180000 { text.append(row); }
+    let at = 179900*row.len;
+    let opts = tui::Options { scrolloff: 2, diagnostic_view: 0, syntax: false, revision: 85101, .. };
+    hx::index_lines(text,opts.revision);
+    let ranges = [hx::point(at+2)];
+    var edits = [svc::Edit { start: at, end: at+2, a: 0, b: 0 }];
+    var out: u8[>..] = [];
+    let frames = 24;
+    for alternative in ["prefix","proper","pronoun"] {
+        var f = tui::Frame {};
+        var vp = tui::Viewport {};
+        tui::begin_frame(f,115,31,"default");
+        tui::draw_view(f,f.bounds,vp,text,ranges,0,"a.txt","insert",false,true,opts);
+        var start = 0;
+        var emitted = 0;
+        for i in frames+1 {
+            let label = if i%2 == 0 { "prefix" } else { alternative };
+            edits[0].b = label.len;
+            tui::begin_frame(f,115,31,"default");
+            tui::draw_completion_view(f,f.bounds,vp,text,ranges,0,"a.txt","insert",false,true,opts,edits,label);
+            assert(f.provisional_text.len == text.len+label.len-2);
+            assert(f.provisional_text[at..at+label.len] == label && f.provisional_view.cache.row == 179900);
+            out.clear();
+            tui::end_frame(f,out);
+            if i == 0 { start = clock_ns(); }
+            else { emitted += out.len; }
+        }
+        print("Completion preview ",text.len," bytes, prefix / ",alternative," ",
+              (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+    }
+    hx::invalidate_lines();
 }
 
 // Changing the selection leaves the full provider response in place.

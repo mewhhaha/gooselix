@@ -76,6 +76,7 @@ fn main() {
     test_modal_select();
     test_menu_metrics();
     test_completion_preview();
+    test_preview_revisions();
     test_queries();
     test_injection_aliases();
     test_highlighting();
@@ -2273,6 +2274,48 @@ fn test_completion_preview() {
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(starts_with(out,"prin ") && find(out,"stale!") < 0);
+}
+
+fn test_preview_revisions() {
+    let row = "pr + more\r\n";
+    var text: u8[>..] = [];
+    for i in 3000 { text.append(row); }
+    var opts = tui::Options { soft_wrap: true, syntax: false, revision: 6209, .. };
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var expected: u8[>..] = [];
+    var last = -1;
+    for indexed in [true,false] {
+        opts.revision += 1;
+        if indexed { hx::index_lines(text,opts.revision); }
+        else { hx::invalidate_lines(); }
+        for label,i in ["print!", "print!", "pre\nse", "proper", "proper", "書", "a\nb\nc", ""] {
+            let first = row.len*(if i < 5 { 1000 } else { 22 });
+            let second = row.len*(if i == 6 { 1904 } else { 2970 });
+            let ranges = [hx::point(first+2),hx::point(second+2)];
+            let edits = [svc::Edit { start: first, end: first+2, a: 0, b: label.len },
+                         svc::Edit { start: second, end: second+2, a: 0, b: label.len }];
+            expected.clear();
+            expected.append(text[..first]);
+            expected.append(label);
+            expected.append(text[first+2..second]);
+            expected.append(label);
+            expected.append(text[second+2..]);
+            tui::begin_frame(f,50,12,"default");
+            tui::draw_completion_view(f,f.bounds,vp,text,ranges,1,"a","insert",true,true,opts,edits,label);
+            assert((last == f.provisional_snapshot) == (i == 1 || i == 4));
+            last = f.provisional_snapshot;
+            assert(f.provisional_text == expected);
+            let cache = f.provisional_view.cache;
+            let cursor = hx::cursor(expected,f.provisional_ranges[1]);
+            assert(cache.cursor == cursor && cache.revision == last);
+            assert(cache.row == hx::line_number(expected,cursor));
+            assert(cache.start == hx::line_start(expected,cursor) && cache.end == hx::line_end(expected,cursor));
+            assert(cache.lines == hx::line_count(expected));
+            assert(hx::lines_indexed(text.len,opts.revision) == indexed);
+        }
+        text[0] = 'x';
+    }
 }
 
 fn test_markdown_layout() {

@@ -696,12 +696,27 @@ fn interrupted_parser() {
     assert(ts::available("rust") && ts::parser_failures.len == 1);
     ts::bind_document(12,103);
     assert(!ts::highlights("rust",first,0,first.len,103,0,marks));
+    let preview = ts::PREVIEW_REVISION_BASE+100;
+    ts::bind_completion(preview,103);
+    assert(ts::parser_for("rust",ts::TRANSIENT,preview) < 0);
     assert(ts::highlights("rust",other,0,other.len,102,0,marks));
     assert(scope_count(other,marks,"function","other") == 1);
     marks.clear();
     ts::parser_failures[0].until = 0;
     assert(ts::highlights("rust",first,0,first.len,103,0,marks));
     assert(ts::parser_failures.len == 0 && scope_count(first,marks,"function","sample") == 1);
+    // A failed suggestion should not be retried on each Ctrl-N. The
+    // original document, another preview and a later edit remain usable.
+    ts::remember_failure("rust",ts::TRANSIENT,preview);
+    ts::bind_completion(preview+1,103);
+    assert(ts::parser_for("rust",ts::TRANSIENT,preview+1) < 0);
+    assert(ts::parser_for("rust",ts::DOCUMENT,103) >= 0);
+    assert(ts::parser_for("rust",ts::TRANSIENT,preview+2) >= 0);
+    ts::bind_completion(preview+3,102);
+    assert(ts::parser_for("rust",ts::TRANSIENT,preview+3) >= 0);
+    ts::bind_document(12,104);
+    ts::bind_completion(preview+4,104);
+    assert(ts::parser_for("rust",ts::TRANSIENT,preview+4) >= 0);
     ts::remember_failure("rust",ts::DOCUMENT,103);
     ts::invalidate();
     assert(ts::parser_failures.len == 0);

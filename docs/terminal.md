@@ -186,6 +186,10 @@ document unchanged. `Ctrl-c` restores the original selection. Horizontal
 scrolling follows the cursor through previews and cancellation. Typing
 accepts the item and then inserts the typed character. Set
 `editor.preview-completion-insert = false` to disable the preview.
+The first suggestion materializes a temporary copy of the document.
+Later suggestions reuse the unchanged prefix. Replacements with the same
+byte lengths need only update the edited spans. The original document's
+line index stays available while these previews are displayed.
 Completion documentation uses the area to the right of the menu when
 there is room. The menu keeps its original column during previews on
 the same visual row. Deprecated labels are crossed out. Folder labels use
@@ -480,6 +484,10 @@ examples and 128 KiB per page. When the pool fills, another example
 reuses a transient slot before displacing an edited document. A separate 16 MiB
 cache retains up to four sets of local declarations from before the
 viewport. It checks the source prefix and enclosing scopes after edits.
+If a native helper times out while displaying a suggestion, subsequent
+suggestions on the same document revision use the lexical fallback for
+five seconds. This delay leaves the underlying document, later revisions
+and unrelated previews free to use their own parsers.
 
 Combined injections such as Rust documentation comments can span an
 entire file. For an unchanged document, the editor reuses the resolved
@@ -561,6 +569,8 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   navigation in a 25,000-item completion menu, and scrolling a detailed
   signature while completion documentation
   remains open. Each pair checks the total number of terminal bytes emitted.
+  Separate completion previews near the end of a 7.92 MB text file
+  measure repeated suggestions, same-length edits and length changes.
   Timings depend on the machine and the selected runtime.
 
 The lexical fallback recognizes literal query tokens and common language

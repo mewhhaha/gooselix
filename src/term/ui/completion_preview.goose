@@ -5,13 +5,9 @@ namespace tui;
 import std;
 import core.transaction;
 import core.line_ending;
+import core.syntax.transport;
 import lsp.result;
 import term.ui.editor;
-
-struct PreviewEdit {
-    start: i64, end: i64, from: i64, past: i64,
-    row: i64, last: i64, shifted: i64, final_row: i64,
-}
 
 fn preview_map(changes: const PreviewEdit[:], pos: i64, inverse: bool,
                line: bool = false, after: bool = false) -> i64 {
@@ -64,6 +60,86 @@ fn preview_boundary(text: const u8[:], at: i64) -> bool {
     at >= 0 && at <= text.len && (at == text.len || (text[at] & 0xc0) != 0x80)
 }
 
+// Build the old-to-new coordinate map once. The active document still
+// owns the line index, so a change near EOF need not scan its prefix.
+fn preview_changes(text: const u8[:], revision: i64, transaction: const hx::Transaction&,
+                   changes: PreviewEdit[>..]&) -> i64 {
+    let indexed = hx::lines_indexed(text.len,revision);
+    var before = 0;
+    var row = 0;
+    var bytes = 0;
+    var shift = 0;
+    for op in transaction.edits {
+        if indexed && op.start-before > 4096 { row = hx::line_number(text,op.start,revision); }
+        else { row += hx::line_count(text[before..op.start])-1; }
+        let last = if indexed && op.end-op.start > 4096 { hx::line_number(text,op.end,revision) }
+                   else { row+hx::line_count(text[op.start..op.end])-1 };
+        let new_rows = hx::line_count(transaction.data[op.a..op.b])-1;
+        let from = op.start+bytes;
+        bytes += op.b-op.a-(op.end-op.start);
+        changes.push(PreviewEdit { start: op.start, end: op.end, from: from, past: op.end+bytes,
+                     row: row, last: last, shifted: row+shift, final_row: row+shift+new_rows });
+        before = op.end;
+        shift += new_rows-(last-row);
+        row = last;
+    }
+    shift
+}
+
+// Keep the already materialized prefix while browsing alternatives at
+// the same revision. For equal-size edits the intervening document bytes
+// never move, so compare and overwrite only the small replacement slices.
+fn patch_preview(f: Frame&, text: const u8[:], transaction: const hx::Transaction&,
+                 changes: const PreviewEdit[:], reuse: bool) -> bool {
+    let displayed .= f.provisional_text;
+    let old = f.provisional_edits[..];
+    var same = reuse && old.len == changes.len;
+    if same {
+        for edit,i in changes {
+            if old[i].start != edit.start || old[i].end != edit.end || old[i].past != edit.past {
+                same = false;
+                break;
+            }
+        }
+    }
+    if same {
+        var unchanged = true;
+        for op,i in transaction.edits {
+            let edit = changes[i];
+            let value = transaction.data[op.a..op.b];
+            if displayed[edit.from..edit.past] != value {
+                displayed[edit.from..edit.past].move_from(value);
+                unchanged = false;
+            }
+        }
+        return unchanged;
+    }
+    var before = if reuse { min(old[0].start,changes[0].start) } else { 0 };
+    displayed.pop_n(displayed.len-before);
+    for op in transaction.edits {
+        displayed.append(text[before..op.start]);
+        displayed.append(transaction.data[op.a..op.b]);
+        before = op.end;
+    }
+    displayed.append(text[before..]);
+    false
+}
+
+// Seed the transient line cache with a known byte and row near the primary
+// cursor. Keep lexer state only up to the first changed source byte.
+fn preview_cache(source: LineCache, prefix: i64, change: PreviewEdit,
+                 revision: i64, size: i64, lines: i64) -> LineCache {
+    var cache = LineCache { revision: revision, size: size, lines: lines,
+                            row: change.shifted, start: -1, end: -1, cursor: change.from, .. };
+    if source.revision >= 0 && source.syntax_start <= prefix {
+        cache.syntax_generation = source.syntax_generation;
+        cache.syntax_start = source.syntax_start;
+        cache.syntax_query = source.syntax_query;
+        cache.syntax_state = source.syntax_state;
+    }
+    cache
+}
+
 fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
                          ranges: const hx::Range[:], primary: i64, path: const u8[:],
                          mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
@@ -87,27 +163,15 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         return;
     }
     var changes: PreviewEdit[>..] = [];
-    let displayed .= f.provisional_text;
-    displayed.clear();
-    prev = 0;
-    var row = 0;
-    var shift = 0;
-    for op in transaction.edits {
-        let before = text[prev..op.start];
-        displayed.append(before);
-        row += hx::line_count(before)-1;
-        let old_rows = hx::line_count(text[op.start..op.end])-1;
-        let added = transaction.data[op.a..op.b];
-        let new_rows = hx::line_count(added)-1;
-        changes.push(PreviewEdit { start: op.start, end: op.end,
-                         from: displayed.len, past: displayed.len+added.len, row: row,
-                         last: row+old_rows, shifted: row+shift, final_row: row+shift+new_rows });
-        displayed.append(added);
-        prev = op.end;
-        row += old_rows;
-        shift += new_rows-old_rows;
+    let shift = preview_changes(text,opts.revision,transaction,changes);
+    let reuse = opts.revision >= 0 && f.provisional_revision == opts.revision && f.provisional_edits.len > 0;
+    let unchanged = patch_preview(f,text,transaction,changes,reuse);
+    if !unchanged {
+        f.provisional_snapshot = next_preview_revision();
+        f.provisional_edits.clear();
+        f.provisional_edits.append(changes);
     }
-    displayed.append(text[prev..]);
+    let displayed .= f.provisional_text;
     var active = primary;
     var mapped: hx::Range[>..] = [];
     if selections.len > 0 {
@@ -124,7 +188,7 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     var transient = vp;
     transient.top = preview_map(changes,vp.top,false,true);
     var options = opts;
-    options.revision = preview_revision(f,displayed);
+    options.revision = f.provisional_snapshot;
     options.cursor_smear = false;
     if f.provisional_mouse && f.provisional_revision == opts.revision && f.provisional_ranges.len > 0 {
         transient = f.provisional_view;
@@ -138,6 +202,16 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         f.provisional_ranges.append(mapped);
         f.provisional_primary = active;
     }
+    if unchanged {
+        transient.cache = f.provisional_view.cache;
+    } else {
+        let source = if opts.revision >= 0 && vp.cache.revision == opts.revision && vp.cache.size == text.len {
+            vp.cache
+        } else { LineCache { lines: hx::line_count(text,opts.revision), .. } };
+        let change = changes[clamp(primary,0,changes.len-1)];
+        transient.cache = preview_cache(source,changes[0].start,change,options.revision,displayed.len,source.lines+shift);
+    }
+    ts::bind_completion(options.revision,opts.revision);
     draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
     // The savepoint restores text and selection. Its horizontal viewport
     // still tracks the preview cursor, including between a long suggestion

@@ -368,11 +368,15 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
 // revisions. A path alone is insufficient for unsaved document text.
 var preview_serial: i64 = ts::PREVIEW_REVISION_BASE;
 
+fn next_preview_revision() -> i64 {
+    preview_serial += 1;
+    preview_serial
+}
+
 fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
     if text.len > 1048576 { return -1; }
     if f.preview_source != text {
-        preview_serial += 1;
-        f.preview_revision = preview_serial;
+        f.preview_revision = next_preview_revision();
         f.preview_source.clear();
         f.preview_source.append(text);
     }
@@ -470,7 +474,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     var state = cache.syntax_state;
     var p = cache.syntax_start;
     let history = opts.revision >= 0 && first > 16384 && lex.name.len <= 64;
-    if history { lexical_restore(f,text,lex.name,opts.revision,first,p,state); }
+    if history && p < first { lexical_restore(f,text,lex.name,opts.revision,first,p,state); }
     while p < first {
         let end = hx::line_end(text,p);
         lex_line(f,text,p,end,lex,state,false);

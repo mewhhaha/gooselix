@@ -24,6 +24,24 @@ struct DocumentRevision { document: i64, revision: i64, seen: i64 }
 var documents: DocumentRevision[>..] = [];
 var binding_serial: i64 = 0;
 
+// A completion preview is a separate tree for each candidate, but it
+// keeps the same underlying source until an actual edit. Group retries
+// by that immutable revision. The original document and picker previews
+// continue to use their independent parser slots and failure histories.
+var completion_snapshot: i64 = -1;
+var completion_source: i64 = -1;
+
+fn bind_completion(snapshot: i64, source: i64) {
+    completion_snapshot = snapshot;
+    completion_source = source;
+}
+
+fn failure_revision(role: i64, revision: i64) -> i64 {
+    if role == TRANSIENT && revision >= PREVIEW_REVISION_BASE &&
+       revision == completion_snapshot && completion_source >= 0 { return completion_source; }
+    revision
+}
+
 // A missing grammar is a property of the installed runtime. A timeout or
 // closed parser pipe can be specific to one input. Avoid immediately
 // retrying it for each query slot, without disabling other documents.
@@ -34,8 +52,8 @@ struct ParserFailure {
 var parser_failures: ParserFailure[>..] = [];
 
 fn remember_failure(language: const u8[:], role: i64, revision: i64) {
-    var entry = ParserFailure { role: role, document: document_for(revision),
-                                revision: revision, until: clock_ns()+5000000000, .. };
+    var entry = ParserFailure { role: role, document: if role == DOCUMENT { document_for(revision) } else { -1 },
+                                revision: failure_revision(role,revision), until: clock_ns()+5000000000, .. };
     entry.language.append(language);
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
     var oldest = 0;
@@ -124,6 +142,7 @@ fn cancelled() -> bool { cancel_fd >= 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 }
 // A configuration reload still calls shutdown to unload changed queries.
 fn invalidate() {
     generation += 1;
+    bind_completion(-1,-1);
     documents.clear();
     parser_failures.clear();
     for &parser in parsers {
@@ -218,7 +237,9 @@ fn start(language: const u8[:]) -> i64 {
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if !grammar::identifier(language) || !installed() { return -1; }
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
-    if parser_delayed(language,role,document,revision) { return -1; }
+    let source = failure_revision(role,revision);
+    if parser_delayed(language,role,document,source) { return -1; }
+    if source != revision && parser_delayed(language,DOCUMENT,document_for(source),source) { return -1; }
     var live = 0;
     var oldest = -1;
     var oldest_preview = -1;
