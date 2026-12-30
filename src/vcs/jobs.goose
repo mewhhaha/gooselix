@@ -30,7 +30,7 @@ fn release_job(job: GitJob&) {
     if proc::alive(job.handle) {
         let pid = proc::children[job.handle - 1].pid;
         proc::release(job.handle);
-        retire_child(pid);
+        retire_child(pid,true);
     }
     job.handle = 0;
 }
@@ -72,7 +72,7 @@ fn next_step(job: GitJob&, step: Step, args: const u8[:]) {
     var argv: u8[>..] = [];
     git_arguments(args, argv);
     job.output.clear();
-    job.handle = proc::spawn("git", argv, job.cwd);
+    job.handle = proc::spawn("git", argv, job.cwd, true);
     if job.handle <= 0 { finish_job(job, false); return; }
     if job.queries.len == 0 { let _ = unix::hx_eof(proc::children[job.handle - 1].io); }
     job.step = step;

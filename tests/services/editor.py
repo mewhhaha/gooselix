@@ -1,6 +1,7 @@
 """Black-box service checks against the actual editor and its terminal loop."""
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import subprocess
@@ -363,6 +364,46 @@ exec "$ORIGINAL_GIT" "$@"
         self.send(b"A buffer\x1b[27u:wq\r")
         self.finish()
         self.assertEqual(self.source.read_text(), "prediting buffer\n")
+
+    def test_cancel_git_helper(self):
+        # A wrapper can exit before a child that inherited its output
+        # socket. Wait for EOF on a separate pipe to test the child itself.
+        Motions.git(self, "init", "--initial-branch=cancel")
+        fifo = self.root / ".git/helper"
+        os.mkfifo(fifo)
+        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        wrapper = self.file("bin/git", b"""#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+if "status" in sys.argv:
+    if os.fork():
+        os._exit(0)
+    with open(".git/helper", "wb", buffering=0) as pipe:
+        pipe.write(b"ready")
+        until = time.monotonic() + 10
+        while not Path(".git/proceed").exists() and time.monotonic() < until:
+            time.sleep(.025)
+    os._exit(0)
+os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
+""")
+        wrapper.chmod(0o755)
+        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"],
+                        ORIGINAL_GIT=shutil.which("git"), GOOSELIX_LSP="")
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(b"unstaged")
+        try:
+            self.assertTrue(select.select([fd], [], [], 5)[0], "Git helper never started")
+            self.assertEqual(os.read(fd, 16), b"ready")
+            self.send(b"part\x1b[27uAediting\x1b[27u")
+            self.expect(b"editing")
+            self.assertTrue(select.select([fd], [], [], 2)[0], "Git helper survived cancellation")
+            self.assertEqual(os.read(fd, 16), b"")
+        finally:
+            self.file(".git/proceed")
+        self.send(b":q!\r")
+        self.finish()
 
     def test_git_rename_chain(self):
         self.env["GOOSELIX_LSP"] = ""

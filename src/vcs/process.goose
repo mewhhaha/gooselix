@@ -12,9 +12,14 @@ fn wait_child(pid: i64, blocking: bool) -> i64 {
     code
 }
 
-fn retire_child(pid: i64) {
-    if pid > 0 && wait_child(pid, false) == -11 {
-        let _ = unix::hx_stop(pid, 1);
+fn retire_child(pid: i64, group: bool = false) {
+    if pid <= 0 { return; }
+    // A Git wrapper may have exited while its filter still holds the
+    // output socket. Signal the private group before reaping its leader,
+    // while the kernel cannot reuse that ID. Fork-only tasks run alone.
+    let stopped = group && unix::hx_stop_group(pid,1) == 0;
+    if wait_child(pid, false) == -11 {
+        if !stopped { let _ = unix::hx_stop(pid, 1); }
         retiring.push(pid);
     }
 }
