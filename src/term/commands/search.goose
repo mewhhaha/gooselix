@@ -145,10 +145,46 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
     return true;
 }
 
+// Yield during an interactive selection preview. The previous complete
+// result remains visible until every original range has been examined.
+// Validation, register reads and the headless driver require a final result.
+const REGEX_SLICE_NS = 2000000;
+
+fn cancel_selection_preview(e: Editor&) {
+    e.scan_doc = -1;
+    e.scan_ranges.clear();
+}
+
+fn selection_preview_tick(e: Editor&, deadline: i64) -> bool {
+    if e.scan_doc < 0 { return false; }
+    if e.doc != e.scan_doc || e.docs[e.doc].revision != e.scan_revision ||
+       e.prompt_kind.len == 0 || e.prompt_ranges.len == 0 {
+        cancel_selection_preview(e);
+        return false;
+    }
+    let progress = hx::scan_selections(active_text(e),e.prompt_ranges,e.scan_ranges,
+                                        e.scan,selection_limit(),deadline);
+    if progress == hx::MatchProgress.Pending { return false; }
+    if progress == hx::MatchProgress.Overflow || e.scan_ranges.len == 0 {
+        restore_prompt_ranges(e);
+    } else {
+        e.primary = 0;
+        hx::normalize(e.scan_ranges,e.primary);
+        hx::ensure_invariants(active_text(e),e.scan_ranges,e.primary);
+        e.ranges.clear();
+        e.ranges.append(e.scan_ranges);
+    }
+    cancel_selection_preview(e);
+    e.follow = true;
+    ensure_cursor(e);
+    return true;
+}
+
 // A prompt update always begins at the saved selection. Validate the
 // expression before recording a jump so invalid input never adds one.
 fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool) {
     if pattern.len == 0 { return; }
+    cancel_selection_preview(e);
     var err: u8[>..] = [];
     let doc .= e.docs[e.doc];
     if !hx::prepare_query(active_text(e),pattern,e.config.smart_case,err,eol(doc),doc.revision) {
@@ -172,6 +208,13 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
                  else if kind == "split_selection" { hx::RegexAction.Split }
                  else if kind == "remove_selections" { hx::RegexAction.Remove }
                  else { hx::RegexAction.Keep };
+    if !commit && !e.headless {
+        e.scan = hx::SelectionScan { action:action, .. };
+        e.scan_doc = e.doc;
+        e.scan_revision = doc.revision;
+        let _ = selection_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
+        return;
+    }
     e.primary = e.prompt_primary;
     let matched,too_many = hx::regex_bounded(active_text(e),e.prompt_ranges,e.ranges,e.primary,action,selection_limit());
     if too_many && commit { fail(e,"Too many selections for this build"); }

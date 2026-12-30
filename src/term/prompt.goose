@@ -48,6 +48,7 @@ fn label(kind: const u8[:]) -> const u8[:] {
 fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     let title = label(kind);
     if title.len == 0 { return false; }
+    cancel_selection_preview(e);
     e.prompt_kind.clear();
     e.prompt_kind.append(kind);
     e.prompt_label.clear();
@@ -88,6 +89,7 @@ fn prompt_history(e: Editor&, direction: i64) -> bool {
     // Changing history first aborts the current preview. An empty history
     // returns immediately and must not reapply the line as an update.
     if is_regex_prompt(e.prompt_kind) {
+        cancel_selection_preview(e);
         restore_prompt_ranges(e);
         restore_prompt_view(e);
     }
@@ -116,6 +118,10 @@ fn finish_prompt(e: Editor&, commit: bool) {
     var kind: u8[>..] = [];
     kind.append(e.prompt_kind);
     let name = prompt_register_id(e);
+    if commit && (name == '#' || name == '.' || e.prompt.len == 0) {
+        let _ = selection_preview_tick(e,0);
+    }
+    cancel_selection_preview(e);
     var input: u8[>..] = [];
     input.append(e.prompt);
     let regex = is_regex_prompt(kind);
@@ -221,6 +227,7 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
         return;
     }
     if key == "C-s" {
+        let _ = selection_preview_tick(e,0);
         let word = hx::textobject_word(active_text(e),e.ranges[e.primary],false,false);
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,hx::fragment(active_text(e),word));
         update_prompt(e);
@@ -243,6 +250,7 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
             let ch = keys::printable(key);
             if !e.prompt_register || ch < 0 { return; }
             e.prompt_register = false;
+            if ch == '#' || ch == '.' { let _ = selection_preview_tick(e,0); }
             var values = reg::Values {};
             read_register(e,ch,values,1);
             line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,reg::get(values,0));

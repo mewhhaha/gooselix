@@ -74,6 +74,25 @@ def measure_selection(master, screen, length, count):
     return first, samples
 
 
+def measure_regex(master, screen, count):
+    """Time a complete select prompt, including broad intermediate matches."""
+    def mode(keys, wanted):
+        start = time.monotonic()
+        frame(master, keys, screen)
+        for _ in range(32):
+            if wanted in "".join(screen.rows[26]):
+                return 1000 * (time.monotonic() - start)
+            frame(master, screen=screen)
+        raise RuntimeError(f"Missing {wanted} after {keys!r}")
+
+    samples = []
+    for i in range(count):
+        if i:
+            mode(b"\x1b[27u", "NOR")
+        samples.append(mode(br"%s\A.|.\n\z" + b"\ri", "INS"))
+    return samples
+
+
 def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None, history=False):
     python = runtime is not None or lexical
     filename = "large.py" if python else "large.txt"
@@ -88,9 +107,22 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
         process = subprocess.Popen([editor, "-c", root / "config.toml", filename],
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
         multi = place == "edges" or place.startswith("top-")
-        screen = Frames() if length is not None or multi else None
+        screen = Frames() if length is not None or multi or place == "regex" else None
         frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
+        if place == "regex":
+            samples = measure_regex(master, screen, count)
+            os.write(master, b"Q\x1b[27u:wq!\r")
+            if process.wait(timeout=30):
+                raise RuntimeError(f"Editor failed with exit status {process.returncode}")
+            with (root / filename).open("rb") as f:
+                assert os.fstat(f.fileno()).st_size == size * len(MIB) + 2
+                assert f.read(2) == b"Qx"
+                f.seek(-4, os.SEEK_END)
+                assert f.read() == b"xQx\n"
+            print(f"{editor}  {size:3d} MiB regex  median {statistics.median(samples):7.2f} ms  "
+                  f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
+            return True
         if length is not None:
             first, samples = measure_selection(master, screen, length, count)
             os.write(master, b"\x1b[27u:q!\r")
@@ -184,6 +216,8 @@ def main():
                         help="Measure typing at 8 and 256 adjacent lines and at both file edges")
     syntax.add_argument("--history", action="store_true",
                         help="Measure alternating two-step undo and redo at the multi-cursor sites")
+    syntax.add_argument("--regex", action="store_true",
+                        help="Measure the time to select both edges through the regex prompt")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -205,6 +239,8 @@ def main():
         ok = True
         block = PYTHON_MIB if python else MIB
         scenarios = [("end", block), ("start", block)]
+        if args.regex:
+            scenarios = [("regex", MIB)]
         if args.multi or args.history:
             scenarios = [("top-8", MIB), ("top-256", MIB), ("edges", MIB)]
         if args.selection:

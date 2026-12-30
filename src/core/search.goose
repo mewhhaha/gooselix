@@ -512,39 +512,66 @@ fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
 
 enum RegexAction { Select, Split, Keep, Remove }
 
-// Selections are matched using their document context. Anchors may match
-// an edge of the document or line, never an artificial slice boundary.
-fn collect_matches(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
-                   action: RegexAction, p: const hxre::Program&, m: hxre::Machine&, limit: i64) -> bool {
-    for r in ranges {
-        if result.len >= limit && action != RegexAction.Select { return false; }
-        var start = lo(r);
+enum MatchProgress { Pending, Complete, Overflow }
+
+// Keep only offsets across slices. Restart with a fresh state if the
+// input, original selections, compiled pattern or machine change.
+struct SelectionScan {
+    action: RegexAction = RegexAction.Select,
+    index: i64 = 0,
+    segment: i64 = -1,
+    iter: hxre::Iter = hxre::Iter {},
+}
+
+// Anchors see the full document. A split can pause inside a delimiter
+// match, so retain the previous delimiter's end separately from iter.at.
+fn scan_selections(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
+                   state: SelectionScan&, limit: i64, deadline_ns: i64 = 0) -> MatchProgress {
+    let action = state.action;
+    var steps = 0;
+    while state.index < ranges.len {
+        let r = ranges[state.index];
         let end = hi(r);
-        if action == RegexAction.Keep || action == RegexAction.Remove {
-            let hit = hxre::find_match(p,m,text,start,end,false);
-            if (hit.start >= 0) != (action == RegexAction.Remove) { result.push(r); }
-            continue;
+        if state.segment < 0 {
+            if result.len >= limit && action != RegexAction.Select { return MatchProgress.Overflow; }
+            state.segment = lo(r);
+            state.iter = hxre::Iter { at:state.segment, .. };
         }
-        if action == RegexAction.Split && start == end { result.push(r); continue; }
-        var it = hxre::Iter { at: start, .. };
-        while it.at <= end {
-            let hit = hxre::next_match(p,m,text,it,end,false);
-            if hit.start < 0 { break; }
-            if action == RegexAction.Split {
-                if result.len >= limit { return false; }
-                result.push(range(start,hit.start));
-                start = hit.end;
-            } else if hit.start != end || hit.end != end {
-                if result.len >= limit { return false; }
-                result.push(range(hit.start,hit.end));
+        // next_match checks the deadline while searching for one hit.
+        // Check between hits as well, including many short source ranges.
+        if deadline_ns > 0 {
+            steps++;
+            if steps == 256 {
+                if clock_ns() >= deadline_ns { return MatchProgress.Pending; }
+                steps = 0;
             }
         }
-        if action == RegexAction.Split && start < end {
-            if result.len >= limit { return false; }
-            result.push(range(start,end));
+        if action == RegexAction.Split && lo(r) == end {
+            result.push(r);
+        } else {
+            let hit = hxre::next_match(search_program,search_machine,text,state.iter,end,false,deadline_ns);
+            if hit.start == -2 { return MatchProgress.Pending; }
+            if action == RegexAction.Keep || action == RegexAction.Remove {
+                if (hit.start >= 0) != (action == RegexAction.Remove) { result.push(r); }
+            } else if hit.start >= 0 {
+                if action == RegexAction.Split {
+                    if result.len >= limit { return MatchProgress.Overflow; }
+                    result.push(range(state.segment,hit.start));
+                    state.segment = hit.end;
+                } else if hit.start != end || hit.end != end {
+                    if result.len >= limit { return MatchProgress.Overflow; }
+                    result.push(range(hit.start,hit.end));
+                }
+                continue;
+            } else if action == RegexAction.Split && state.segment < end {
+                if result.len >= limit { return MatchProgress.Overflow; }
+                result.push(range(state.segment,end));
+            }
         }
+        state.index++;
+        state.segment = -1;
     }
-    return true;
+    MatchProgress.Complete
 }
 
 // Source is the immutable selection from the start of the prompt. Write
@@ -560,7 +587,8 @@ fn regex_bounded(text: const u8[:], source: const Range[:], ranges: Range[>..]&,
                  primary: i64&, action: RegexAction, limit: i64) -> bool, bool {
     if !last_search.valid { return false,false; }
     ranges.clear();
-    let complete = collect_matches(text,source,ranges,action,search_program,search_machine,limit);
+    var scan = SelectionScan { action:action, .. };
+    let complete = scan_selections(text,source,ranges,scan,limit) == MatchProgress.Complete;
     if !complete || ranges.len == 0 {
         ranges.clear();
         ranges.append(source);

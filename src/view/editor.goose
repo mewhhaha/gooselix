@@ -5,6 +5,7 @@ namespace editor;
 import term.logging;
 import os;
 import core.selection;
+import core.search;
 import core.editor_config;
 import core.graphemes;
 import core.position;
@@ -202,6 +203,10 @@ root struct Editor {
     prompt_kind: u8[>..] = [],
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
+    scan: hx::SelectionScan = hx::SelectionScan {},
+    scan_doc: i64 = -1,
+    scan_revision: i64 = -1,
+    scan_ranges: hx::Range[>..] = [],
     prompt_primary: i64 = 0,
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,

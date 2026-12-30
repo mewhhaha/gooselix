@@ -994,6 +994,7 @@ fn search_placement_tests() {
 fn search_tests() {
     wildcard_search_tests();
     resume_search_tests();
+    selection_scan_tests();
     search_placement_tests();
     var err: u8[>..] = [];
     var result: u8[>..] = [];
@@ -1211,6 +1212,57 @@ fn wildcard_search_tests() {
         assert(hxre::compile(p,pattern,false,true,err));
         assert(p.wildcard.left == 0);
     }
+}
+
+fn selection_scan_tests() {
+    var text: u8[>..] = [];
+    var source: hx::Range[>..] = [];
+    for i in 4096 {
+        let start = text.len;
+        text.append(if i%2 == 0 { "ab🦆cd\r\n" } else { "1234\n" });
+        source.push(hx::with_direction(hx::range(start,text.len),i%3 != 0));
+    }
+    source.push(hx::point(text.len));
+    var all: hx::Range[>..] = [];
+    var parts: hx::Range[>..] = [];
+    for pattern in ["\\b|\\d", "ab(🦆)", "[0-9]+", "\\r?\\n", "(?m:^|$)", "q.*q", "(?:a?)*", "\\z"] {
+        var err: u8[>..] = [];
+        assert(hx::prepare_query(text,pattern,false,err,"\r\n"));
+        for action in [hx::RegexAction.Select,hx::RegexAction.Split,hx::RegexAction.Keep,hx::RegexAction.Remove] {
+            for limit in [1024,50000] {
+                all.clear();
+                parts.clear();
+                var baseline = hx::SelectionScan { action:action, .. };
+                let expected = hx::scan_selections(text,source,all,baseline,limit);
+                var state = hx::SelectionScan { action:action, .. };
+                var paused = 0;
+                loop {
+                    let step = hx::scan_selections(text,source,parts,state,limit,1);
+                    if step != hx::MatchProgress.Pending {
+                        assert(step == expected && parts == all);
+                        break;
+                    }
+                    assert(state.index < source.len && parts.len <= all.len);
+                    paused++;
+                    assert(paused < 2048);
+                }
+                assert(paused > 0);
+            }
+        }
+    }
+    // A single selection may pause in the middle of a greedy split.
+    var err: u8[>..] = [];
+    assert(hx::prepare_query(text,"ab|(?s:🦆.*x)|\\n",false,err));
+    let one = [hx::range(0,text.len)];
+    all.clear();
+    var ready = hx::SelectionScan { action:hx::RegexAction.Split, .. };
+    let expected = hx::scan_selections(text,one,all,ready,12);
+    parts.clear();
+    var state = hx::SelectionScan { action:hx::RegexAction.Split, .. };
+    assert(hx::scan_selections(text,one,parts,state,12,1) == hx::MatchProgress.Pending);
+    assert(state.iter.resume > 0 && state.segment == 2);
+    assert(hx::scan_selections(text,one,parts,state,12) == expected);
+    assert(expected == hx::MatchProgress.Overflow && parts == all);
 }
 
 fn resume_search_tests() {

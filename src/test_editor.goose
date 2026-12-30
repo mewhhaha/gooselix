@@ -145,6 +145,61 @@ fn search_cycle_tests() {
     }
 }
 
+fn preview_selection_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    var text: u8[>..] = [];
+    text.resize(8192,'a');
+    text.append(" last\n");
+    editor::switch(e,editor::new_buffer(e,"",text));
+    assert(editor::run_keys(e,"%s"));
+    let original = e.ranges[0];
+    var err: u8[>..] = [];
+    for action in ["cancel","change","register","empty","complete","commit","stale"] {
+        // Force a yield without relying on the speed of the machine.
+        if e.prompt_kind.len == 0 { assert(editor::run_keys(e,"%s")); }
+        e.prompt.clear();
+        e.prompt.append("a");
+        e.prompt_pos = 1;
+        assert(hx::prepare_query(text,"a",false,err));
+        e.scan = hx::SelectionScan {};
+        e.scan_doc = e.doc;
+        e.scan_revision = e.docs[e.doc].revision;
+        assert(!editor::selection_preview_tick(e,1));
+        assert(e.ranges == [original] && e.scan_ranges.len > 0 && e.scan_ranges.len < 8192);
+        if action == "change" {
+            editor::dispatch(e,"s");
+            let _ = editor::selection_preview_tick(e,0);
+            assert(e.ranges == [hx::range(8194,8196)]);
+        } else if action == "register" {
+            e.prompt_register = true;
+            editor::dispatch(e,".");
+            assert(e.prompt == "aa");
+        } else if action == "stale" {
+            e.scan_revision--;
+            assert(!editor::selection_preview_tick(e,0));
+            assert(e.ranges == [original] && e.scan_doc < 0);
+        } else if action == "empty" {
+            editor::dispatch(e,"backspace");
+            assert(e.prompt.len == 0 && editor::selection_preview_tick(e,0));
+            assert(e.ranges.len == 8193);
+        } else if action == "complete" {
+            while e.scan_doc >= 0 { let _ = editor::selection_preview_tick(e,1); }
+            assert(e.ranges.len == 8193 && e.ranges[8192] == hx::range(8194,8195));
+        } else if action == "commit" {
+            editor::dispatch(e,"ret");
+            assert(e.ranges.len == 8193 && e.scan_doc < 0);
+            editor::dispatch(e,"%");
+        }
+        if e.prompt_kind.len > 0 { editor::dispatch(e,"esc"); }
+        assert(e.scan_doc < 0 && e.scan_ranges.len == 0 && e.ranges == [original]);
+    }
+    editor::release(e);
+}
+
 fn picker_rescore_tests() {
     var config = editor::Config {};
     var history = hx::History {};
@@ -747,6 +802,7 @@ fn main() {
     interactive_insert_tests();
     repeat_motion_tests();
     search_cycle_tests();
+    preview_selection_tests();
     popup_keys();
     picker_rescore_tests();
     picker_start_tests();

@@ -766,6 +766,35 @@ exit 9
         self.assertEqual(source.read_bytes(), b"unmodified\n")
         self.assertEqual(target.read_bytes(), b"updated new file\n")
 
+    def test_select_prompt_superseded_matches(self):
+        # Both the empty alternative and a dot select almost every byte.
+        # Subsequent input limits the committed pattern to two endpoints.
+        original = (b"x" * 63 + b"\n") * 65536
+        path = self.file("large.txt", original)
+        self.start(path.name)
+        self.send(b"%s.")
+        self.expect(b"select:.")
+        self.send(b"\x1b[27u" + br"%s\A.|.\n\z" + b"\ri")
+        self.expect(b"INS")
+        self.send(b"Q\x1b[27u:wq!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"Q" + original[:-2] + b"Qx\n")
+
+    def test_select_preview_finishes_without_input(self):
+        # A match at the far end must become visible even if no more
+        # input arrives to wake the terminal loop. Cancel restores the top.
+        original = b"start\n" + (b"x" * 63 + b"\n") * 16384 + b"ENDPOINT\n"
+        path = self.file("preview.txt", original)
+        self.start(path.name)
+        self.send(b"%\x1b;s")
+        self.expect(b"select:")
+        self.send(b"\x1b[200~[A-Z]+POINT\x1b[201~")
+        self.expect(b"ENDPOINT")
+        self.send(b"\x1b[27u")
+        self.expect(b"start")
+        self.send(b":q\r")
+        self.finish()
+
     def test_dynamic_search_accept(self):
         self.file("source.txt", b"original\n")
         target = self.file("found.txt", b"before\nmatch me\nafter\n")

@@ -159,6 +159,13 @@ and a click are ready in the same poll, the editor draws the new layout
 before dispatching the click. It still processes the input in that poll
 so continuous resizing cannot block typing.
 
+Regex previews for selecting, splitting, keeping and removing selections
+scan in 2 ms slices. A new pattern discards the unfinished scan. The editor
+keeps the previous complete selection visible until the next one is ready.
+Escape restores the opening selection and viewport. Confirming a pattern
+always evaluates it against the original ranges. Reading the current
+selection into the prompt waits for any pending scan.
+
 The mouse wheel scrolls the text pane under the pointer. In another
 split it also moves that pane's selection when needed to preserve
 `scrolloff`. Keyboard focus stays in the active pane. The gutter and
@@ -807,6 +814,10 @@ to use the latest helper.
   array. It checks that an oversized tree or capture list leaves the
   parsed document usable for smaller viewport queries. Both targets
   require network access on the first run.
+- Run `python3 -B tests/latency.py --regex --size-mib 4 64` to measure
+  the time from `%s\A.|.\n\z<ret>i` to the first Insert frame. It checks
+  both edit locations in the saved file. The incomplete expression matches
+  almost every character before the final anchor limits it to two ranges.
 - Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
   time selecting a whole file and moving the head of the selection.
   The benchmark checks the scalar count on every status line for both
