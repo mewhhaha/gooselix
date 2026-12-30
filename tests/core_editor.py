@@ -26,6 +26,7 @@ FIELDS = ("text", "selections", "index", "mode", "status")
 EXPECTED = {
     "word": "322c9489701771602539665673d7bc7353857d4cd9ee3b6a621e11d9139cdd26",
     "syntax": "2597fcd13fd726f6c9d3f990b0b7fe4656cb2d470c40462697cf6d7cb8e22615",
+    "comments": "33ae9b9aacd54bc7579074871e3828176b7cf781be287d658b7fb5342690eac2",
     "edit": "b6a6d3371b41daf179e8db5866ac866f61e5e40ed4d813d304f03e71c83c20a3",
 }
 
@@ -182,6 +183,71 @@ def positions(text):
     ] + [len(text.encode())]
 
 
+def multi_ranges(rng, text, i, count):
+    points = positions(text)
+    if i % 5 == 0:
+        s = sorted(rng.sample(points, 2 * min(count, len(points) // 2)))
+        ranges = [rng.sample(s[j : j + 2], 2) for j in range(0, len(s), 2)]
+    else:
+        indices = sorted(
+            rng.sample(range(len(points) - 1), min(count, len(points) - 1))
+        )
+        ranges = [[points[j], points[j + 1]] for j in indices]
+        for pair in ranges:
+            if rng.randrange(2):
+                pair.reverse()
+    if i % 3 == 0:
+        ranges.append([points[-1], points[-1]])
+    return ranges
+
+
+# fmt: off
+def multi_comments():
+    rng = random.Random(54512)
+    cases = []
+    docs = [
+        ("", ["# alpha", "#", "# # β", "## doc", "/* ab */", " /* 🌿 */", "/* */", "/*x*/"]),
+        ("rust", ["//", "// α", "/// b", "//! a", "///", "/* d */", "/*! x */", "/** y */"]),
+        ("javascript", ["/**", " * foo", " */", "//", "// x", "/* */", "/* * */", "//  hi"]),
+        ("python", ["# α", "#", "#foo", "## bar", "#!xyz", " # ", "# /**/"]),
+        ("css", [" /* a */", "/* */", "*/", "/*", "*", "  /* */", " /** a */"]),
+        ("html", ["<!-- a -->", "<!--", "-->", "<!-- -->", "<!--abc-->", "<div>hi</div>"]),
+    ]
+    edges = ["", " ", "a", "foo  ", "x🌿", "α", "é", "\t", "\u2003", "\u200b", "\u00a0"]
+    for i in range(6144):
+        language, parts = rng.choice(docs)
+        eol = rng.choice(["\n", "\r\n"])
+        prefix = f":lang<space>{language}<ret>" if language else ""
+        lines = [rng.choice(["", "", "  ", " \t", "\t", "\u2003"])
+                 + rng.choice(parts * 3 + edges) + rng.choice(["", "", "", " ", "\t"])
+                 for _ in range(rng.randint(2, 15))]
+        text = eol.join(lines) + rng.choice(["", eol, eol, "\t"])
+        if i % 4 == 0:
+            pairs = multi_ranges(rng, text, i, 20)
+        elif i % 4 == 1:
+            pairs = [[0, len(text.encode())]]
+            if rng.randrange(2):
+                pairs[0].reverse()
+        elif i % 4 == 2:
+            pairs = []
+            offset = 0
+            for line in lines:
+                end = offset + len(line.encode())
+                if line and rng.randrange(5):
+                    pairs.append(rng.sample([offset, end], 2))
+                offset = end + len(eol)
+            if not pairs:
+                pairs = [[0, len(text.encode())]]
+        else:
+            pairs = multi_ranges(rng, text, i, rng.randint(2, 8))
+        cmd = rng.choice(["J", "<A-J>", "<C-c>", "<space>C", "<space>c", "<space><A-c>"])
+        keys = prefix + rng.choice(["", "", "v"]) + cmd + rng.choice(["", "", "", cmd, "u", "uU", "J"])
+        cases.append({"input": text, "ranges": pairs, "primary": rng.randrange(len(pairs)),
+                      "keys": keys, "commands": True})
+    return sorted(cases, key=lambda case: case["keys"].split("<ret>", 1)[0])
+# fmt: on
+
+
 def scenarios(count, documents, keys):
     rng = random.Random(64)
     cases = []
@@ -282,6 +348,7 @@ def main():
             ("edit", 3800, EDIT, EDIT_KEYS),
         ]:
             check(name, scenarios(count, documents, keys), differential, oracle, work)
+        check("comments", multi_comments(), differential, oracle, work)
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ See [the terminal guide](terminal.md) for grammar setup and [the services guide]
 
 The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. Structural selection and bracket matching keep separate trees for host and embedded languages. The cursor caches complete trees for layers up to 64 KiB. For larger layers it requests ancestors and up to 64 siblings on each side, plus the first and last siblings. Selecting all siblings requests the complete list. The native bridge still limits the number of nodes it can return.
 
-Cursors on one line share its boundaries, leading whitespace and comment leader. Tab insertion counts Unicode scalars between consecutive cursors. When one newline edit changes the bytes under another selection, Goose resolves their character offsets against the sequence of original and inserted spans. It clips positions past EOF to a valid gap. Some of these cases cause out-of-bounds assertions in a Rust debug build.
+Cursors on one line share its boundaries, leading whitespace and comment leader. Line joins visit each line boundary once even if thousands of cursors request the same join. The command resolves the comment leader at the start of each selection’s first line, including injected languages. Tab insertion counts Unicode scalars between consecutive cursors. When one newline edit changes the bytes under another selection, Goose resolves their character offsets against the sequence of original and inserted spans. It clips positions past EOF to a valid gap. Some of these cases cause out-of-bounds assertions in a Rust debug build.
 
 The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
 
@@ -131,7 +131,7 @@ python3 -B tests/core_inspect.py
 python3 -B tests/core_inspect.py --reference-dir ../helix/target/debug/deps
 ```
 
-Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, and 3,800 language-aware edits through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.
+Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, 3,800 language-aware edits and 6,144 comment and line-join sequences through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.
 
 ```sh
 python3 -B tests/core_editor.py

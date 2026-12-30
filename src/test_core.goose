@@ -13,6 +13,7 @@ import core.search.parser;
 import core.search.classes;
 import core.indent;
 import core.comment;
+import core.comment.dispatch;
 import core.transaction;
 import core.auto_pairs;
 import core.case_conversion;
@@ -268,7 +269,32 @@ fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[
     assert(text == expected);
 }
 
+fn join_tests() {
+    var text: u8[>..] = [];
+    var t = hx::Transaction {};
+    var ranges: hx::Range[>..] = [];
+    for _ in 1024 {
+        ranges.push(hx::range(text.len,text.len+1));
+        text.resize(text.len+1024,'x');
+    }
+    let first = text.len;
+    text.append("y\r\n\t z\r\n    \r\n α\nlast");
+    // All points on the long line request its first join. The last
+    // selection extends across the blank line and ends at the next BOL.
+    ranges.push(hx::range(text.len-4,first));
+    hx::join_selections(text,ranges,-1,true,t);
+    assert(t.edits.len == 3 && t.selection.len == 2 && t.primary == 0);
+    assert(t.selection[0] == hx::point(first+1) && t.selection[1] == hx::point(first+3));
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    assert(text[first..] == "y z α\nlast");
+    hx::reset(t);
+    hx::join_selections(text,[hx::point(text.len)],-1,true,t);
+    assert(t.edits.len == 0);
+}
+
 fn comment_tests() {
+    join_tests();
     check_comment_command("/* one */\n/** two */","toggle_comments","//","/*","*/","one\ntwo");
     check_comment_command("/* one\n   two */","toggle_comments","//","/*","*/","one\n   two");
     check_comment_command("one\n   two","toggle_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");

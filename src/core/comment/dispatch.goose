@@ -5,7 +5,6 @@ namespace hx;
 import std;
 import core.syntax.layer_range;
 import core.comment;
-import core.graphemes;
 import core.indent.query;
 import core.line_ending;
 import core.selection;
@@ -70,30 +69,34 @@ fn join_selections(text: const u8[:], ranges: const Range[:], language: i64, sel
                    t: Transaction&, revision: i64 = -1) {
     var tree = IndentTree { revision: revision, .. };
     var previous = -1;
+    var first = LineCursor {};
     for r in ranges {
-        var start = line_start(text,lo(r));
-        let last = line_start(text,max(lo(r),prev_grapheme(text,hi(r))));
-        let stop = if start == last { next_line(text,start) } else { last };
-        let id = join_language(tree,text,start,language);
+        let fresh = seek_line(text,first,lo(r),revision);
+        if first.lf >= text.len { break; }
+        // Every selection joins at least one following line. Repeated
+        // cursors in the same source line need only that first join.
+        // A later range can still extend across additional boundaries.
+        if !fresh && hi(r) <= first.lf+1 { continue; }
+        let id = join_language(tree,text,first.start,language);
         let tokens = if id < 0 { "" } else { syntax::language(id).comment_tokens };
-        var end = line_end(text,start);
-        var current = comment_leader(text,join_skip(text,start,end),end,tokens);
-        while start < stop {
-            let from = end;
-            start = next_line(text,end);
-            if from == start { break; }
-            end = line_end(text,start);
-            var to = join_skip(text,start,end);
-            let token = comment_leader(text,to,end,tokens);
+        let begin = join_skip(text,first.start,first.end);
+        var current = comment_leader(text,begin,first.end,tokens);
+        var row = first;
+        while row.lf < text.len {
+            let from = row.end;
+            let _ = seek_line(text,row,row.lf+1,revision);
+            var to = join_skip(text,row.start,row.end);
+            let token = comment_leader(text,to,row.end,tokens);
             if token.len > 0 {
-                if token == current { to = join_skip(text,to+token.len,end); }
+                if token == current { to = join_skip(text,to+token.len,row.end); }
                 else { current = token; }
             }
-            // Multiple point selections on the same line request one join.
-            if from <= previous { continue; }
-            previous = from;
-            if select_space && to < end { t.selection.push(point(from+t.offset)); }
-            change(t,from,to,if to < end { " " } else { "" });
+            if from > previous {
+                previous = from;
+                if select_space && to < row.end { t.selection.push(point(from+t.offset)); }
+                change(t,from,to,if to < row.end { " " } else { "" });
+            }
+            if hi(r) <= row.lf+1 { break; }
         }
     }
     if t.selection.len > 0 { t.primary = 0; }

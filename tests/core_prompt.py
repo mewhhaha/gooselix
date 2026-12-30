@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from core_editor import ROOT, check, positions
+from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
     "multi_format": "1922c0273d866c72467cd135b0ea0f31d456d638b3e623e8081a2baa99586d87",
@@ -141,24 +141,6 @@ def find():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
         }
-
-
-def multi_ranges(rng, text, i, count):
-    points = positions(text)
-    if i % 5 == 0:
-        s = sorted(rng.sample(points, 2 * min(count, len(points) // 2)))
-        ranges = [rng.sample(s[j : j + 2], 2) for j in range(0, len(s), 2)]
-    else:
-        indices = sorted(
-            rng.sample(range(len(points) - 1), min(count, len(points) - 1))
-        )
-        ranges = [[points[j], points[j + 1]] for j in indices]
-        for pair in ranges:
-            if rng.randrange(2):
-                pair.reverse()
-    if i % 3 == 0:
-        ranges.append([points[-1], points[-1]])
-    return ranges
 
 
 MOTION_TEXT = [
