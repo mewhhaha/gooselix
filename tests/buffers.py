@@ -366,6 +366,21 @@ def navigation():
     yield from open_multiple(["gd", "gD", "gy", "gi", "gr"], wait=True)
 
 
+def nul_paths():
+    """An expansion inside double quotes may introduce a NUL in any component."""
+    args = [
+        "%u{0}", '"a.txt%u{0}def"', '"%u{0}a.txt"', '"nest/d.txt%u{0}def"',
+        '"nest/%u{0}d.txt"', '"nest%u{0}/d.txt"', '"new%u{0}/d.txt"', '"a.txt/%u{0}def"',
+        '"nest/%u{0}/file.txt"', '"a.txt%u{0}/file.txt"', '"%u{0}/file.txt"',
+    ]
+    for cmd, arg, prefix in itertools.product(
+        ["r", "w", "w!", "mv", "mv!", "x", "x!", "wq", "wq!", "wbc", "wbc!", "bc", "bc!", "cd", "pushd"],
+        args, ["", "iX<esc>"],
+    ):
+        keys = prefix + command(cmd + " " + arg)
+        yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=keys)
+
+
 def quoted_paths():
     """Commands echo some file names literally and debug-quote others."""
     parts = [
@@ -391,6 +406,7 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "nul_paths": "6acb6a7eb082f8352d3e9238894237ab13dc80bb4b06f1f2b97a37b67c53f29c",
     "read_commands": "9d4d50cdcd58f47abe45bce7015ccdf4b13cd9e63cb2aac1713858190b242f87",
     "open_commands": "18f4358dec94d385e88ecec96757595f48c1f6b793ee2de162b242ea9785645a",
     "locations": "fab276ba0b3b2ad37ea4d40f44f17d389d064be9ee068871aa19c41087c16d8a",
@@ -479,6 +495,7 @@ def main():
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)
             verify("quoted_paths", list(quoted_paths()), oracle, work)
+            verify("nul_paths", list(nul_paths()), oracle, work)
             verify("read_commands", list(read_commands()), oracle, work)
             verify("open_commands", list(open_commands()), oracle, work)
             verify("navigation", list(navigation()), oracle, work)

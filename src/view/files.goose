@@ -640,7 +640,16 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
             fail(e,msg);
             return false;
         }
-    } else if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
+    } else if !path::canonicalize(file,name) {
+        // Helix checks the parent before testing a destination's writability.
+        // An expanded NUL can make either step fail, even on a forced write.
+        if !contains(file,0) { fail(e,"Invalid path"); }
+        else if contains(path::parent(file),0) {
+            fail(e,if force { path::UNEXPECTED_NUL } else { disk::MISSING_PARENT });
+        } else if !force && !path::metadata(path::parent(file)).exists { fail(e,disk::MISSING_PARENT); }
+        else { fail(e,"Path is read only"); }
+        return false;
+    }
     if !wait_for_saves(e,-1,name) && !force { return false; }
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
@@ -714,6 +723,8 @@ fn move_error(e: Editor&, force: bool, error: const u8[:]) -> bool {
     return false;
 }
 
+let MISSING_MOVE_PARENT = "can't move file, parent directory does not exist (use :mv! to create it)";
+
 fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if !wait_for_saves(e) { return false; }
     let doc = e.docs[e.doc];
@@ -726,7 +737,21 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
         return move_error(e,force,"Could not move file: Directory not empty (os error 39)");
     }
     var target: u8[>..] = [];
-    if !path::canonicalize(dest,target) { fail(e,"Invalid path"); return false; }
+    if !path::canonicalize(dest,target) {
+        if !contains(dest,0) { fail(e,"Invalid path"); return false; }
+        if path::metadata(doc.path,false).exists {
+            let dir = path::parent(dest);
+            if contains(dir,0) {
+                return move_error(e,force,if force { path::UNEXPECTED_NUL } else { MISSING_MOVE_PARENT });
+            }
+            if !force && (path::basename(dest) == dest || !path::metadata(dir).exists) {
+                return move_error(e,force,MISSING_MOVE_PARENT);
+            }
+        }
+        var error: u8[>..] = [];
+        format(error,"Could not move file: ",path::UNEXPECTED_NUL);
+        return move_error(e,force,error);
+    }
     let directory = path::directory(target);
     if directory {
         if !ends_with(target,"/") { target.push('/'); }
@@ -743,7 +768,7 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
         let missing = (!directory && path::basename(dest) == dest) || !parent.exists;
         if missing && (!force || !path::mkdir_all(dir)) {
             if force && status == -20 { return move_error(e,true,path::NOT_DIRECTORY); }
-            return move_error(e,force,"can't move file, parent directory does not exist (use :mv! to create it)");
+            return move_error(e,force,MISSING_MOVE_PARENT);
         }
     }
     if target == doc.path { return true; }

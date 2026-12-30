@@ -268,7 +268,7 @@ select the matching libraries.
 
 ## File-backed comparisons
 
-`make test-buffers` exercises 9,374 sessions, including 621 focused operations, 1,800 mixed sessions, 450 additional save sessions, 1,386 language and encoding changes, 864 encoded file sessions, 565 file argument and write cases, 609 quoted paths, 1,315 file insertions, 1,629 open commands and 135 navigation requests. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases, 18 language and encoding cases, 16 file argument cases and 31 read and open cases.
+`make test-buffers` exercises 9,704 sessions, including 621 focused operations, 1,800 mixed sessions, 450 additional save sessions, 1,386 language and encoding changes, 864 encoded file sessions, 565 file argument and write cases, 609 quoted paths, 330 paths containing NUL, 1,315 file insertions, 1,629 open commands and 135 navigation requests. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases, 18 language and encoding cases, 16 file argument cases and 31 read and open cases.
 
 The `:read` sessions insert files at directed and multiple selections, then check undo, redo and saving. The `:open`, `:hsplit` and `:vsplit` sessions include multiple paths and line and column suffixes. The navigation cases send `gd`, `gD`, `gy`, `gi` and `gr` without a language server. Each runs in a separate Rust process because the job queue is global. The adapter processes callbacks until the editor reports the failed lookup.
 
@@ -285,6 +285,8 @@ Gooselix keeps the shell’s logical working directory when the absolute path in
 The directory stack holds ten entries, newest first. As in the pinned fork, a push records the previous directory even if the change fails. Use the command `:cd -- -` to return to the last directory. The option parser treats a lone dash as a flag until the double dash.
 
 ## File writes
+
+A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open` or a split. Gooselix rejects that name at open time because file and service interfaces use NUL delimiters.
 
 The Linux host reports the device, inode, modification time and size used to detect external changes. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
 

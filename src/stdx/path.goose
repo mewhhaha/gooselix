@@ -255,6 +255,7 @@ fn directory(name: const u8[:]) -> bool {
 
 fn directory(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x4000 }
 
+let UNEXPECTED_NUL = "file name contained an unexpected NUL byte";
 let NOT_DIRECTORY = "Not a directory (os error 20)";
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }

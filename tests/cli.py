@@ -612,6 +612,24 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         # A normal buffer-name expansion still returns the exact name.
         self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", name)["status"], name)
 
+    def test_expanded_nul_in_paths(self):
+        target = self.file("target", b"existing\n")
+        source = self.file("file", b"original\n")
+        arg = '"target%u{0}more"'
+        for cmd in ("open", "vsplit", "hsplit"):
+            state = self.snapshot(f":{cmd} {arg}<ret>", source.name)
+            self.assertEqual(state["status"], f"'{cmd}': path must be a regular file, symlink, or directory")
+            self.assertEqual((state["buffers"], state["views"], state["text"]), (1, 1, "original\n"))
+        for cmd in ("w!", "mv!", "wq!", "wbc!"):
+            state = self.snapshot(f"iX<esc>:{cmd} {arg}<ret>", source.name)
+            self.assertTrue(state["error"], cmd)
+            self.assertEqual(target.read_bytes(), b"existing\n")
+            self.assertEqual(source.read_bytes(), b"original\n")
+        for cmd in ("w!", "mv!"):
+            state = self.snapshot(f':{cmd} "prefix%u{{0}}/file"<ret>', source.name)
+            self.assertIn("file name contained an unexpected NUL byte", state["status"])
+            self.assertFalse((self.root / "prefix").exists())
+
     def test_empty_command_arguments(self):
         for cmd in ("open", "vsplit", "hsplit"):
             result = self.snapshot(f":{cmd} ''<ret>")

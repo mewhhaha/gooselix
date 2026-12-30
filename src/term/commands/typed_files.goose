@@ -38,10 +38,15 @@ fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
         supplied.append(e.last_cwd);
     } else { path::expand_tilde(dest,supplied); }
     var name: u8[>..] = [];
-    if supplied.len == 0 { name.append(e.cwd); }
-    else if !path::canonicalize(supplied,name) { command_error(e,cmd,"Invalid directory"); return; }
-    let rc = path::set_working_dir(name);
     var message: u8[>..] = [];
+    if supplied.len == 0 { name.append(e.cwd); }
+    else if !path::canonicalize(supplied,name) {
+        if !contains(supplied,0) { command_error(e,cmd,"Invalid directory"); return; }
+        format(message,"Could not change working directory to '",supplied,"': ",path::UNEXPECTED_NUL);
+        command_error(e,cmd,message);
+        return;
+    }
+    let rc = path::set_working_dir(name);
     if rc < 0 {
         format(message,"Could not change working directory to '",supplied,"': ");
         if rc == -2 { message.append("No such file or directory "); }
