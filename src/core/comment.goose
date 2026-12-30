@@ -6,6 +6,7 @@ import std;
 import binary;
 import core.chars;
 import core.comment.tokens;
+import stdx.token_list;
 import core.line_ending;
 import core.selection;
 import core.transaction;
@@ -123,8 +124,8 @@ fn find_block_comment(text: const u8[:], r: Range, tokens: const u8[:]) -> Block
     if start == end { return part; }
     var at = 0;
     while at < tokens.len {
-        let left = comments::next(tokens,at);
-        let right = comments::next(tokens,at);
+        let left = token_list::next(tokens,at);
+        let right = token_list::next(tokens,at);
         if left.len + right.len > end-start { continue; }
         // Helix takes the closing slice from one character past the
         // saturating subtraction of its length from the last index.
@@ -200,8 +201,8 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], t
     // An explicitly empty list uses the default pair for insertion only.
     let defaults = if tokens.len == 0 { comments::DEFAULT_BLOCKS } else { tokens };
     var at = 0;
-    let left = comments::next(defaults,at);
-    let right = comments::next(defaults,at);
+    let left = token_list::next(defaults,at);
+    let right = token_list::next(defaults,at);
     var prefix: u8[>..] = [];
     var suffix: u8[>..] = [];
     prefix.append(left);

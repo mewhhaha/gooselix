@@ -229,7 +229,7 @@ The runner clears desktop environment variables and uses an empty search
 path so installed terminal and clipboard programs cannot change defaults.
 
 The language configuration suite checks 342 bundled language profiles,
-202 server definitions, and 2,000 overrides and malformed inputs. It compares
+202 server definitions, and 2,006 overrides and malformed inputs. It compares
 the fields used for file detection, editing, formatting, language servers
 and debug launches. Each fixture identifies a language and optionally a
 server. The reference adapter keeps just those defaults, merges each file
@@ -243,11 +243,14 @@ make build/test_language_config
 python3 -B tests/language_config.py --reference-dir ../helix/target/debug/deps
 ```
 
-The lookup tests run the same 27,164 inputs through the generated profiles
+The lookup tests run the same 31,780 inputs through the generated profiles
 and the runtime TOML loader. They check filename globs and extension
 precedence, Unicode whitespace and digits in interpreter lines, `env`
-options, language IDs and scope names. To compare both paths directly
-with Helix's built-in syntax loader, run
+options, language IDs and scope names. The custom language cases exercise
+equal-length globs, shared extensions, empty values and embedded newlines.
+The two loaders preserve each list element, including an empty extension
+that matches a trailing dot. To compare both paths directly with the
+Helix syntax loader, run
 
 ```sh
 make build/test_languages

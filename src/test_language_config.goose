@@ -10,19 +10,19 @@ import lsp.registry;
 import stdx.string_list;
 import lsp.jsonrpc;
 import core.syntax;
-import core.comment.tokens;
+import stdx.token_list;
 import loader.toml_tree;
 import loader.language_config;
 import core.syntax.languages;
 import core.syntax.config;
 
-fn write_comments(tokens: const u8[:], defined: bool, out: u8[>..]&) {
+fn write_tokens(tokens: const u8[:], defined: bool, out: u8[>..]&) {
     if !defined { out.append("null"); return; }
     out.push('[');
     var at = 0;
     while at < tokens.len {
         if at > 0 { out.push(','); }
-        json::format_string(out,comments::next(tokens,at));
+        json::format_string(out,token_list::next(tokens,at));
     }
     out.push(']');
 }
@@ -33,8 +33,9 @@ fn resolved(id: i64, data: u8[>..]&) {
     for value,i in [v.name,v.scope,v.extensions,v.globs,v.shebangs,v.unit,v.comment_tokens,v.block_tokens,
                     v.formatter,v.arguments,v.pairs,v.grammar,v.injection_regex,v.wrap_indicator] {
         if i > 0 { data.push(','); }
-        if i == 6 { write_comments(value,v.has_comments,data); }
-        else if i == 7 { write_comments(value,v.has_blocks,data); }
+        if i >= 2 && i <= 4 { write_tokens(value,true,data); }
+        else if i == 6 { write_tokens(value,v.has_comments,data); }
+        else if i == 7 { write_tokens(value,v.has_blocks,data); }
         else if i == 9 { string_list::write(value,data); }
         else { json::format_string(data,value); }
     }

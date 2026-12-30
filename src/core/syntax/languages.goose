@@ -5,7 +5,7 @@ namespace syntax;
 
 import std;
 import core.chars;
-import core.comment.tokens;
+import stdx.token_list;
 import core.syntax.config;
 import core.search.compiler;
 import core.search.program;
@@ -85,10 +85,10 @@ fn language(id: i64) -> Language {
     lang.comment_tokens = property(row.comment_tokens,lang.comment_tokens);
     lang.block_tokens = property(row.block_tokens,lang.block_tokens);
     var at = 0;
-    lang.comment = comments::next(lang.comment_tokens,at);
+    lang.comment = token_list::next(lang.comment_tokens,at);
     at = 0;
-    lang.block_start = comments::next(lang.block_tokens,at);
-    lang.block_end = comments::next(lang.block_tokens,at);
+    lang.block_start = token_list::next(lang.block_tokens,at);
+    lang.block_end = token_list::next(lang.block_tokens,at);
     lang.formatter = property(row.formatter,lang.formatter);
     lang.arguments = property(row.arguments,lang.arguments);
     lang.pairs = property(row.pairs,lang.pairs);
@@ -140,8 +140,14 @@ fn read_field(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> b
 }
 
 fn read_list(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> bool {
+    if !toml::is_array(t,id) { return false; }
     let at = data.len;
-    if !toml::strings(t,id,data,'\n') { return false; }
+    var i = toml::first(t,id);
+    while i >= 0 {
+        if !toml::is_string(t,i) { return false; }
+        token_list::add(data,toml::text(t,i));
+        i = t.entries[i].next;
+    }
     field = Field { start:at,end:data.len };
     true
 }
@@ -150,8 +156,6 @@ fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64)
     if !toml::is_array(t,id) { return false; }
     var globs: u8[>..] = [];
     var extensions: u8[>..] = [];
-    var have_glob = false;
-    var have_extension = false;
     var i = toml::first(t,id);
     while i >= 0 {
         if toml::is_table(t,i) {
@@ -164,16 +168,10 @@ fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64)
             var set = glob::Set {};
             let _,ok = glob::compile_set(set,full,glob::Mode.Language);
             if !ok { return false; }
-            if have_glob { globs.push('\n'); }
-            // The empty glob becomes "*/" in FileType::deserialize and
-            // must remain distinct from an absent glob list.
-            globs.append(if pattern.len == 0 { "*/" } else { pattern });
-            have_glob = true;
+            token_list::add(globs,pattern);
         } else {
             if !toml::is_string(t,i) { return false; }
-            if have_extension { extensions.push('\n'); }
-            extensions.append(toml::text(t,i));
-            have_extension = true;
+            token_list::add(extensions,toml::text(t,i));
         }
         i = t.entries[i].next;
     }
@@ -183,18 +181,10 @@ fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64)
 }
 
 fn read_comments(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    if toml::is_array(t,id) { return read_list(data,row.comment_tokens,t,id); }
+    if !toml::is_string(t,id) { return false; }
     let at = data.len;
-    if toml::is_array(t,id) {
-        var i = toml::first(t,id);
-        while i >= 0 {
-            if !toml::is_string(t,i) { return false; }
-            comments::add(data,toml::text(t,i));
-            i = t.entries[i].next;
-        }
-    } else {
-        if !toml::is_string(t,id) { return false; }
-        comments::add(data,toml::text(t,id));
-    }
+    token_list::add(data,toml::text(t,id));
     row.comment_tokens = Field { start:at,end:data.len };
     true
 }
@@ -204,8 +194,8 @@ fn block_pair(t: const toml::Tree&, id: i64, out: u8[>..]&) -> bool {
     let left = toml::field(t,id,"start",0);
     let right = toml::field(t,id,"end",1);
     if !toml::is_string(t,left) || !toml::is_string(t,right) { return false; }
-    comments::add(out,toml::text(t,left));
-    comments::add(out,toml::text(t,right));
+    token_list::add(out,toml::text(t,left));
+    token_list::add(out,toml::text(t,right));
     true
 }
 

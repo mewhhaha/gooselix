@@ -164,11 +164,7 @@ def profile(g):
     pairs = d["pairs"]
     if pairs not in ("inherit", "default"):
         d["pairs"] = dict(zip(pairs[::2], pairs[1::2], strict=True))
-    d["globs"] = (
-        "\n".join(x if x.startswith(("/", "*/")) else "*/" + x for x in d["globs"].split("\n"))
-        if d["globs"]
-        else ""
-    )
+    d["globs"] = [x if x.startswith(("/", "*/")) else "*/" + x for x in d["globs"]]
     return d
 
 
@@ -202,9 +198,9 @@ def refprofile(ref):
             [
                 p["name"],
                 p["scope"],
-                "\n".join(x for x in p["file-types"] if isinstance(x, str)),
-                "\n".join(x["glob"] for x in p["file-types"] if isinstance(x, dict)),
-                "\n".join(p.get("shebangs", [])),
+                [x for x in p["file-types"] if isinstance(x, str)],
+                [x["glob"] for x in p["file-types"] if isinstance(x, dict)],
+                p.get("shebangs", []),
                 indent.get("unit", "\t"),
                 ref["comments"],
                 None if ref["blocks"] is None else [y for x in ref["blocks"] for y in (x["start"], x["end"])],
@@ -235,16 +231,16 @@ def refprofile(ref):
 SUITES = {
     "defaults": (
         cases.defaults_cases,
-        "690330e3afcce6ea5a110786f847209f85d9c959c2307a20a73cce9047d76ea3",
+        "1ef2c01673f2c0c0294e97983dd0d4a4afb19156bac9dbc13638e09770335849",
     ),
-    "profiles": (cases.variants, "cf4ad9d4ad7b048ab0fa85f82b1ba2592b677d4c0e09fd67ce6fb8337da39507"),
+    "profiles": (cases.variants, "b11f4e2cc69582b6372b1d0615f887a95d6b8940184244eee6f545e55e3025af"),
     "services": (
         cases.service_variants,
-        "06e8252c9cd1df2de02ddd0a2f23ae0b711ff7283871495ef55d4ee5ba1b0911",
+        "20f151bd0b913981d431360116c3ff55cdc9b0ddb6ce1fbbb541f729f6af4598",
     ),
     "debuggers": (
         cases.debugger_variants,
-        "dededfbc332fc9ebbca095f8e996799168af9d9f4c73034acb8a4ac94f5d52bb",
+        "c30d8f1660cce28f2d0e6e93d16e2403296c35e0877015a12f397adc2827226a",
     ),
 }
 

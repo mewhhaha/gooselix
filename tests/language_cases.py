@@ -152,6 +152,9 @@ def variants():
             '{é="é"}',
         ),
         "file-types": (
+            r'["", "x\ny", "", {glob="*\n**"}, "", {glob="\n"}]',
+            r'["\u0000", {glob="test\u0000name"}, "a\u0000b"]',
+            r'[""]',
             '["rs",{glob="foo.rs"}]',
             '[{glob="*/*.rs"}]',
             '[{glob="/foo.rs"}]',
@@ -162,6 +165,11 @@ def variants():
             '[{glob=""}]',
             "[{}]",
             '[["x","y"]]',
+        ),
+        "shebangs": (
+            r'["", "abc\ndef", ""]',
+            r'["\u0000", "hello\u0000world"]',
+            r'[""]',
         ),
         "injection-regex": (
             '"["',

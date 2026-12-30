@@ -8,6 +8,7 @@ import core.syntax.config;
 import core.syntax.languages;
 import loader.glob;
 import stdx.path;
+import stdx.token_list;
 
 struct FileTypeGlob {
     pattern: glob::Pattern,
@@ -91,7 +92,6 @@ fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGl
 fn pair_hash(a: u8, b: u8) -> i64 { ((a as i64)*131 ^ b) & 511 }
 
 fn index_glob(pattern: const u8[:], id: i64) {
-    if pattern.len == 0 { return; }
     var entry,ok = compile_file_type(matcher,pattern,id);
     if !ok { return; }
     let literal,suffix = glob::required_literal(matcher,entry.pattern);
@@ -131,13 +131,12 @@ fn index_languages() {
         let i = if profiles.order.len == 0 { n } else { profiles.order[n] };
         let lang = language(i);
         if lookup(by_name,lang.name) < 0 { insert(by_name,lang.name,i); }
-        for word in split(lang.extensions,'\n') {
-            if word.len > 0 { insert(by_extension,word,i); }
-        }
-        for word in split(lang.shebangs,'\n') {
-            if word.len > 0 { insert(by_shebang,word,i); }
-        }
-        for pattern in split(lang.globs,'\n') { index_glob(pattern,i); }
+        var at = 0;
+        while at < lang.extensions.len { insert(by_extension,token_list::next(lang.extensions,at),i); }
+        at = 0;
+        while at < lang.shebangs.len { insert(by_shebang,token_list::next(lang.shebangs,at),i); }
+        at = 0;
+        while at < lang.globs.len { index_glob(token_list::next(lang.globs,at),i); }
     }
     indexed = generation;
 }
@@ -185,14 +184,18 @@ fn shebang_marker(text: const u8[:]) -> i64,bool {
 
 // Path::extension skips trailing separators and current-directory
 // components. File type globs above it use the original path bytes.
-fn filename_extension(name: const u8[:]) -> const u8[:] {
+fn filename_extension(name: const u8[:]) -> const u8[:],bool {
     var end = name.len;
     while end > 0 {
         if name[end-1] == '/' { end -= 1; }
         else if end >= 2 && name[end-1] == '.' && name[end-2] == '/' { end -= 2; }
         else { break; }
     }
-    return path::extension(name[..end]);
+    // An extension of "" matches "file." but not "file", "." or "..".
+    let file = path::basename(name[..end]);
+    let dot = path::last_separator(file,'.');
+    if dot < 1 || file == ".." { return "",false; }
+    return file[dot+1..],true;
 }
 
 // GlobSet reports matches in definition order. max_by_key takes
@@ -227,8 +230,11 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
         }
     }
     if found >= 0 { return file_types[found].language; }
-    let id = lookup(by_extension,filename_extension(name));
-    if id >= 0 { return id; }
+    let ext,present = filename_extension(name);
+    if present {
+        let id = lookup(by_extension,ext);
+        if id >= 0 { return id; }
+    }
     let interpreter,_ = shebang_marker(text);
     return interpreter;
 }

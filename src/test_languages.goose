@@ -90,16 +90,24 @@ fn test_service_options() {
 
 // Compare filename and shebang detection in the generated and live loaders.
 fn detection_cases(runtime: bool) {
-    var p = syntax::Profiles {};
-    if runtime {
-        var err: u8[>..] = [];
-        assert(syntax::load_profiles(p,SOURCE,err));
-        syntax::install_profiles(p);
-    }
     var data: u8[>..] = [];
     read_stdin(data);
+    var cases = 0;
+    if runtime || starts_with(data,"c") {
+        var p = syntax::Profiles {};
+        var t = toml::Tree {};
+        var err: u8[>..] = [];
+        if runtime { assert(langconfig::add(t,SOURCE,err)); }
+        if starts_with(data,"c") {
+            let config,_,present = split_once(data[1..],0);
+            assert(present && langconfig::add(t,config,err));
+            cases = config.len+2;
+        }
+        assert(syntax::load_profiles(p,t,err));
+        syntax::install_profiles(p);
+    }
     var out: u8[>..] = [];
-    for row in split(data,'\0') {
+    for row in split(data[cases..],'\0') {
         if row.len == 0 { continue; }
         let name,text,_ = split_once(row[1..],31);
         let id = if row[0] == 'n' { syntax::language_id(name) }

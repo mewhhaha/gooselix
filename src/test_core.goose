@@ -14,6 +14,7 @@ import core.search.classes;
 import core.indent;
 import core.comment;
 import core.comment.tokens;
+import stdx.token_list;
 import core.comment.dispatch;
 import core.transaction;
 import core.auto_pairs;
@@ -290,8 +291,8 @@ fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[
     text.append(initial);
     var blocks: u8[>..] = [];
     if left.len > 0 {
-        comments::add(blocks,left);
-        comments::add(blocks,right);
+        token_list::add(blocks,left);
+        token_list::add(blocks,right);
         if left == "/*" { blocks.append("/**\xff*/\xff"); }
     }
     let style = hx::CommentStyle { line:line,has_line:line.len > 0,blocks:blocks,has_blocks:blocks.len > 0 };

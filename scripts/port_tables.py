@@ -256,7 +256,7 @@ def language_fields(root, languages):
 
 
 def tokens(items):
-    """Match the byte terminator used by core/comment/tokens.goose."""
+    """Match the byte terminator used by stdx/token_list.goose."""
     return b"".join(item.encode() + b"\xff" for item in items)
 
 
@@ -280,8 +280,8 @@ def language_table(root):
         extensions = [ext for ext in types if isinstance(ext, str)]
         globs = [obj["glob"] for obj in types if isinstance(obj, dict)]
         pairs = lang.get("auto-pairs")
-        settings.append((lang["name"], lang["scope"], "\n".join(extensions),
-                         "\n".join(globs), "\n".join(lang.get("shebangs", [])),
+        settings.append((lang["name"], lang["scope"], tokens(extensions),
+                         tokens(globs), tokens(lang.get("shebangs", [])),
                          indent.get("tab-width", 4), indent.get("unit", "\t"), comments[0] if comments else "",
                          tokens(comments), "comment-token" in lang or "comment-tokens" in lang,
                          blocks[0]["start"] if blocks else "", blocks[0]["end"] if blocks else "",
