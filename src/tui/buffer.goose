@@ -257,9 +257,8 @@ root struct Frame {
     prev_glyphs: u8[>..] = [],
     // Per-document decorations consumed by the next draw_view.
     diagnostics: Diagnostic[>..] = [],
-    diagnostic_view: i64 = -1,
-    diagnostic_line: i64 = -1,
     diagnostic_due: i64 = -1,
+    diagnostic_wake: bool = false,
     diagnostic_tick: i64 = -1,
     hunks: Hunk[>..] = [],
     breakpoints: Breakpoint[>..] = [],

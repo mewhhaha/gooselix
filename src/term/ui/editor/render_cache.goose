@@ -7,6 +7,7 @@ import core.selection;
 import core.line_ending;
 import core.syntax.transport;
 import term.ui.text_decorations;
+import term.ui.text_decorations.diagnostics;
 import tui.buffer;
 
 let MAX_RENDER_BYTES: i64 = 8*1024*1024;
@@ -25,6 +26,7 @@ fn render_key(f: const Frame&, bounds: Rect, vp: const Viewport&, primary: i64,
     options.branch.clear();
     options.spinner_ms = -1;
     options.workspace_diagnostics = [0;4];
+    options.diagnostic_report = 0;
     options.status = StatusConfig {};
     if !opts.cursor_smear { options.cursor_identity = 0; }
     RenderKey { bounds: bounds, top: vp.top, left: vp.left, part: vp.wrap_offset, virtual_offset: vp.virtual_offset,
@@ -111,8 +113,8 @@ fn replay_pane(f: Frame&, key: const RenderKey&, state: const u8[:]) -> bool {
         if key.focused {
             f.cursor = entry.cursor;
             f.cursor_target = entry.target;
-            if entry.wake { f.diagnostic_tick = f.diagnostic_due; }
         }
+        if entry.wake { wake_diagnostics(f); }
         return true;
     }
     false
@@ -175,7 +177,7 @@ fn save_pane(f: Frame&, key: const RenderKey&, state: const u8[:], origin: i64) 
     let entry = RenderEntry {
         key: key, used: f.render_clock, cells: c, start: start, split: split,
         end: start+size, origin: origin, cursor: f.cursor, target: f.cursor_target,
-        wake: f.diagnostic_tick >= 0
+        wake: f.diagnostic_wake
     };
     if slot < 0 {
         f.render_entries.push(entry);

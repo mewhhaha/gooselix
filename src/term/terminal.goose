@@ -115,12 +115,17 @@ fn restore(tty: Terminal&, frame: tui::Frame&) {
 
 fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
              use_frame: bool) -> i64 {
-    let source = if use_frame { tui::source_byte(f,x,y) } else { -1 };
-    if source >= 0 { return min(source,e.text.len); }
     let node = e.tree.nodes[view];
-    let opts = display_options(e.config,e.docs[e.doc]);
+    let doc = e.docs[node.doc];
+    let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
+    if use_frame {
+        if tui::virtual_row(f,x,y) { return -1; }
+        let source = tui::source_byte(f,x,y);
+        if source >= 0 { return min(source,text.len); }
+    }
+    let opts = display_options(e.config,doc);
     let col = max(0,x-node.area.x-node.vp.gutter)+node.vp.left;
-    return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col,[],false,true);
+    return tui::viewport_line(text,node.vp,opts,y-node.area.y,col,[],false,true);
 }
 
 // commands::scroll with sync_cursor=false. Keep the primary where it
@@ -308,16 +313,22 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     if middle && !e.config.middle_click_paste { return; }
     if middle && (gutter || status) { return; }
     if kind == "drag" && (view != e.tree.focus || gutter || status || e.drag_anchor < 0) { return; }
-    if use_frame && tui::virtual_row(f,x,y) { return; }
+    // Resolve the original left hit before focus adjusts an inactive
+    // pane's scroll margins. Virtual-only rows have no selection target.
+    // The Rust gutter fallback and right release both resolve after focus.
+    let column = if right && (gutter || status) { node.area.x } else { x };
+    var pos = source_at(e,f,view,column,y,use_frame && !status && !gutter);
+    if pos < 0 && !left && !right { return; }
+    let fallback = gutter || status || (left && pos < 0);
     if e.tree.focus != view {
         let index = state_index(e,view,node.doc);
         if index >= 0 { e.views[index].vp = node.vp; }
+        focus(e,view);
+        if !middle { ensure_cursor(e); }
+        if right || fallback { pos = source_at(e,f,view,column,y,false); }
     }
-    focus(e,view);
-    let column = if right && (gutter || status) { node.area.x } else { x };
-    let pos = source_at(e,f,view,column,y,use_frame && !status);
     if pos < 0 { return; }
-    if gutter || status {
+    if fallback {
         e.drag_anchor = -1;
         if e.docs[e.doc].path.len == 0 { return; }
         if left {

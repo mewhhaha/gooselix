@@ -63,15 +63,17 @@ skip the line-break calculation.
 
 LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
 wrapped messages below source lines. By default, warnings and errors
-expand 350 ms after the cursor moves to a different line or view.
-Other messages use the available space at line end. The renderer
-accounts for inline hints and color swatches when locating message
-anchors. Stacked messages reserve physical rows, including the clipped
+expand 350 ms after the cursor moves to a different line. Each pane
+tracks its own delay. Diagnostic motions and picker selections show the
+message immediately. Insert mode uses the stricter of the cursor-line
+and other-lines filters. Other messages use the available space at
+line end. The renderer accounts for inline hints and color swatches
+when locating message anchors. Stacked messages reserve physical rows, including the clipped
 portion of a stack above the viewport. Page movement, scrolling, alignment,
 and window jumps count those rows. Clicks and drags skip them. The `j`
 and `k` motions move by wrapped source row. The `gj` and `gk` motions
 move by logical line and retain the desired wrap row and column through
-shorter lines. The focused view keeps the latest diagnostic and inlay
+shorter lines. Each split keeps the latest diagnostic and inlay
 positions for motions between redraws.
 
 Open documents and their picker previews show theme styles for

@@ -8,6 +8,7 @@ import os;
 import core.graphemes;
 import core.line_ending;
 import term.ui.inline;
+import term.ui.annotations;
 import tui.text;
 import tui.widgets.reflow;
 import view.gutter;
@@ -103,14 +104,37 @@ fn diagnostic_timeout(f: const Frame&) -> i64 {
     max(0,(f.diagnostic_tick-clock_ns()+999999)/1000000)
 }
 
-fn cursor_diagnostics(f: Frame&, view: i64, line: i64, now: i64) -> bool {
+// The debounce belongs to the view. Changing keyboard focus must not
+// restart the delay or hide diagnostics in a different split.
+fn cursor_diagnostics(f: Frame&, vp: Viewport&, view: i64, line: i64, now: i64,
+                      paused: bool = false, report: i64 = 0) -> bool {
+    f.diagnostic_wake = false;
+    f.diagnostic_due = -1;
+    let timer .= vp.diagnostic;
+    let changed = timer.report != report;
+    timer.report = report;
+    if paused { return false; }
     if view < 0 { return true; }
-    if view != f.diagnostic_view || line != f.diagnostic_line {
-        f.diagnostic_view = view;
-        f.diagnostic_line = line;
-        f.diagnostic_due = now + 350000000;
+    // DiagnosticEvent::Refresh postpones only an outstanding debounce.
+    if view != timer.view || line != timer.line || (changed && now < timer.due) {
+        timer = DiagnosticClock { view: view, line: line, due: now+350000000, report: report };
     }
-    now >= f.diagnostic_due
+    if now >= timer.due { return true; }
+    f.diagnostic_due = timer.due;
+    false
+}
+
+fn show_diagnostic_now(vp: Viewport&, view: i64, line: i64, cursor: i64) {
+    vp.diagnostic = DiagnosticClock { view: view, line: line, due: 0, .. };
+    touch_annotations(vp,cursor,true);
+}
+
+fn wake_diagnostics(f: Frame&) {
+    if f.diagnostic_due < 0 { return; }
+    f.diagnostic_wake = true;
+    if f.diagnostic_tick < 0 || f.diagnostic_due < f.diagnostic_tick {
+        f.diagnostic_tick = f.diagnostic_due;
+    }
 }
 
 // InlineDiagnosticsConfig::text_fmt. The annotation reserves height from
@@ -221,14 +245,14 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
     var y = 0;
     for row,i in rows {
         if i >= body.height+max(0,skip) { break; }
-        let current = focused && in_row(row,cursor);
-        if current && opts.follow_cursor {
+        let current = in_row(row,cursor);
+        if focused && current && opts.follow_cursor {
             let below = clamp(opts.scrolloff,0,body.height/2);
             layout.skip = max(0,y+1+below-body.height);
         }
         let line,wake = measure_diagnostic_row(layout,f.diagnostics,f.labels,f.inlays,index,text,
                                                 row,body.width,left,current,opts,expanded);
-        if wake { f.diagnostic_tick = f.diagnostic_due; }
+        if wake { wake_diagnostics(f); }
         layout.lines.push(line);
         y += 1+line.height;
     }

@@ -196,9 +196,39 @@ class Terminal(Sandbox):
         self.assertEqual(first.read_bytes(), data.replace(b"line 012", b"Zine 012"))
         self.assertEqual(second.read_bytes(), b"QRabc\n")
 
-    def test_mouse_inline_diagnostic(self):
+    def diagnostic_peer(self):
         self.env["GOOSELIX_LSP"] = str(Path(__file__).resolve().parent / "services/editor_peer.py")
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    def test_diagnostic_jump_and_insert(self):
+        self.diagnostic_peer()
+        self.file("config/helix/config.toml", b'[editor.lsp]\nauto-signature-help = false\n')
+        path = self.file("main.rs", b"first\nsecond\n")
+        self.start(path.name)
+        self.expect(b"Peer ready")
+        self.send(b"j")
+        self.expect(b"1 sel  2:1")
+        self.send(b"[D")
+        self.expect(b"1 sel  1:2")
+        # Inspect the frame containing the jump. A later debounce frame
+        # could mask a delayed expansion if we waited for the message.
+        self.assertIn("└─Rename this call", "".join(self.frames.rows[1]))
+        self.assertNotIn("Rename this call", "".join(self.frames.rows.get(23, [])))
+        self.send(b"i")
+        self.expect(b"INS")
+        self.assertIn("first  Rename this call", "".join(self.frames.rows[0]))
+        self.send(b"\x1b[27uj")
+        self.expect(b"1 sel  2:1")
+        self.send(b" d")
+        self.expect(b"1/1")
+        self.send(b"\r")
+        self.expect(b"1 sel  1:1")
+        self.assertIn("└─Rename this call", "".join(self.frames.rows[1]))
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_mouse_inline_diagnostic(self):
+        self.diagnostic_peer()
         self.file("config/helix/config.toml",
                   b'[editor]\ngutters = []\nscroll-lines = 3\nscrolloff = 0\n'
                   b'[editor.inline-diagnostics]\ncursor-line = "hint"\nother-lines = "hint"\n')

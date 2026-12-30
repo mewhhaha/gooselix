@@ -189,6 +189,13 @@ struct WrapAnchor {
     geometry: WrapGeometry = WrapGeometry {},
 }
 
+struct DiagnosticClock {
+    view: i64 = -1,
+    line: i64 = -1,
+    due: i64 = -1,
+    report: i64 = 0,
+}
+
 // top is a logical (zero-based) line, left is a display column.
 // wrap_offset counts extra visual lines skipped within the top line.
 struct Viewport {
@@ -197,6 +204,7 @@ struct Viewport {
     wrap_offset: i64 = 0,
     virtual_offset: i64 = 0,
     annotation_id: i64 = 0,
+    diagnostic: DiagnosticClock = DiagnosticClock {},
     preserve_offset: bool = false,
     width: i64 = 0,
     height: i64 = 0,
@@ -273,6 +281,8 @@ struct Options {
     cursor_smear: bool = false,
     cursor_identity: i64 = 0,
     diagnostic_view: i64 = -1,
+    diagnostic_pause: bool = false,
+    diagnostic_report: i64 = 0,
     smear_duration: i64 = 120,
     smear_frame_rate: i64 = 60,
     smear_max_distance: i64 = 40,

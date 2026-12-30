@@ -88,6 +88,7 @@ fn main() {
     test_visible_overlays();
     test_diagnostic_panel();
     test_diagnostic_delay();
+    test_split_diagnostic_delay();
     test_annotated_motion();
     test_annotated_splits();
     test_display_options();
@@ -1038,14 +1039,14 @@ fn test_diagnostic_options() {
 
 fn test_diagnostic_delay() {
     var f = tui::Frame {};
-    assert(!tui::cursor_diagnostics(f,10,2,100));
-    assert(!tui::cursor_diagnostics(f,10,2,350000099));
-    assert(tui::cursor_diagnostics(f,10,2,350000100));
-    assert(!tui::cursor_diagnostics(f,10,3,400000000));
-    assert(!tui::cursor_diagnostics(f,20,3,800000000));
+    var view = tui::Viewport {};
+    assert(!tui::cursor_diagnostics(f,view,10,2,100));
+    assert(!tui::cursor_diagnostics(f,view,10,2,350000099));
+    assert(tui::cursor_diagnostics(f,view,10,2,350000100));
+    assert(!tui::cursor_diagnostics(f,view,10,3,400000000));
+    assert(!tui::cursor_diagnostics(f,view,20,3,800000000));
     assert(tui::diagnostic_timeout(f) == -1);
     var out: u8[>..] = [];
-    var view = tui::Viewport {};
     let opts = tui::Options { line_numbers: false, diagnostic_view: 21, revision: 621, .. };
     let text = "a\nZ";
     let primary = [hx::point(0)];
@@ -1059,11 +1060,51 @@ fn test_diagnostic_delay() {
         if pass < 2 {
             assert(find(out,"a  warning") == 0 && find(out,"└─") < 0);
             assert(f.diagnostic_tick == f.diagnostic_due && f.diagnostic_due >= 0);
-            if pass == 1 { f.diagnostic_due = 0; }
+            if pass == 1 { view.diagnostic.due = 0; }
         } else {
             assert(find(out,"└─warning") > 0 && tui::diagnostic_timeout(f) == -1);
         }
     }
+}
+
+fn test_split_diagnostic_delay() {
+    let text = "a\nZ";
+    let primary = [hx::point(0)];
+    var f = tui::Frame {};
+    var left = tui::Viewport {};
+    var right = tui::Viewport {};
+    var opts = tui::Options { line_numbers: false, revision: 620, .. };
+    let first = clock_ns()+5000000000;
+    let second = first+1000000000;
+    left.diagnostic = tui::DiagnosticClock { view: 10, line: 0, due: first, .. };
+    right.diagnostic = tui::DiagnosticClock { view: 20, line: 0, due: second, .. };
+    for pass in 5 {
+        tui::begin_frame(f,126,8,"default");
+        if pass == 2 { left.diagnostic.due = 0; }
+        if pass == 4 { tui::show_diagnostic_now(right,20,0,0); }
+        opts.diagnostic_pause = pass == 3;
+        opts.diagnostic_view = 10;
+        tui::diagnostic(f,0,0,1,2,"left report");
+        tui::draw_view(f,tui::rect(0,0,62,8),left,text,primary,0,"a","normal",false,false,opts);
+        opts.diagnostic_view = 20;
+        tui::diagnostic(f,0,0,1,2,"right report");
+        tui::draw_view(f,tui::rect(63,0,63,8),right,text,primary,0,"a","normal",false,true,opts);
+        // A replayed inactive pane must also contribute its own deadline.
+        if pass == 1 { assert(f.render_hits == 2); }
+        assert(f.diagnostic_tick == (if pass < 2 { first } else if pass == 2 { second } else { -1 }));
+        assert(tui::virtual_row(f,1,1) == (pass == 2 || pass == 4));
+        assert(tui::virtual_row(f,64,1) == (pass == 4));
+    }
+    // Insert mode pauses only display. A movement made in Insert is
+    // observed on the first frame after leaving it.
+    assert(!tui::cursor_diagnostics(f,right,20,1,second,true));
+    assert(right.diagnostic.line == 0 && f.diagnostic_due == -1);
+    assert(!tui::cursor_diagnostics(f,right,20,1,second+12));
+    assert(right.diagnostic.due == second+350000012);
+    assert(!tui::cursor_diagnostics(f,right,20,1,second+123,false,1));
+    assert(right.diagnostic.due == second+350000123);
+    assert(tui::cursor_diagnostics(f,right,20,1,second+400000000,false,2));
+    assert(right.diagnostic.due == second+350000123);
 }
 
 fn test_annotated_motion() {

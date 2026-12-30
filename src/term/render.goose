@@ -58,6 +58,8 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let focused = view == e.tree.focus;
     var opts = display_options(e.config,doc);
     opts.diagnostic_view = (view << 32) | id;
+    opts.diagnostic_pause = e.mode == Mode.Insert;
+    opts.diagnostic_report = svc::report_revision;
     opts.workspace_diagnostics = svc::workspace_diagnostics();
     if focused {
         let status = opts.status;

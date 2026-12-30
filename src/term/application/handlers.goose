@@ -34,6 +34,7 @@ import term.handlers.shell;
 import term.picker;
 import term.prompt;
 import term.ui.line;
+import term.ui.text_decorations.diagnostics;
 
 fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let split = e.picker_split;
@@ -109,6 +110,12 @@ fn service_result(e: Editor&) {
         let ok = service_edits(e);
         svc::edits_applied(ok);
         if !ok { return; }
+    }
+    if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
+        let view = e.tree.focus;
+        let at = cursor(e);
+        let row = hx::line_number(e.text,at,e.docs[e.doc].revision);
+        tui::show_diagnostic_now(e.tree.nodes[view].vp,(view << 32) | e.doc,row,at);
     }
     if svc::result.yank.len > 0 {
         var name = if e.request_reg >= 0 { e.request_reg } else { e.config.yank_register };

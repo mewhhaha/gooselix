@@ -38,7 +38,8 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     vp.width = body.width;
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {
-        let expanded = !focused || cursor_diagnostics(f,opts.diagnostic_view,vp.cache.row,clock_ns());
+        let expanded = cursor_diagnostics(f,vp,opts.diagnostic_view,vp.cache.row,clock_ns(),
+                                          opts.diagnostic_pause || mode == "insert",opts.diagnostic_report);
         // Cursor columns run through the blank status row. Keep that
         // underlay for the statusline's own styles on cache hits, too.
         let bounds = if focused && opts.cursorcolumn { a } else { clip_bottom(a,1) };
