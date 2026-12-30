@@ -357,8 +357,14 @@ fn cell_at(f: const Frame&, x: i64, y: i64) -> Cell {
     f.cells[y * f.bounds.width + x]
 }
 
+// A diagnostic-only row keeps its anchor for source queries, but ignores
+// mouse selection. Encode the flag in the negative offsets below -1 so
+// it travels with cached cells without growing every cell in the frame.
+fn virtual_source(pos: i64) -> i64 { -2-pos }
+fn source_offset(value: i64) -> i64 { if value < -1 { -2-value } else { value } }
+fn virtual_row(f: const Frame&, x: i64, y: i64) -> bool { cell_at(f,x,y).source < -1 }
 fn source_byte(f: const Frame&, x: i64, y: i64) -> i64 {
-    cell_at(f, x, y).source
+    source_offset(cell_at(f, x, y).source)
 }
 
 fn set_cursor(f: Frame&, x: i64, y: i64, kind: i64) {

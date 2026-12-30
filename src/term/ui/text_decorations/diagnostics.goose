@@ -291,4 +291,15 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         row = end;
         previous = anchor;
     }
+    // Include blank cells, branches and gutters. The last painted message
+    // may run into a subsequent source row beyond the reserved height.
+    if notes.len > 0 {
+        let anchor = f.diagnostics[notes[0].index].start;
+        for at in max(first,body.y)..min(first+line.height,bottom(body)) {
+            let origin = at*f.bounds.width;
+            for &cell in f.cells[origin+body.x-gutter..origin+right(body)] {
+                cell.source = virtual_source(if cell.source < 0 { anchor } else { cell.source });
+            }
+        }
+    }
 }

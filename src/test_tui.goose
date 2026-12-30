@@ -969,6 +969,8 @@ fn test_inline_diagnostics() {
         assert(tui::cell_at(f,col,source_y).glyph == 'x');
         assert(tui::cell_at(f,col+2,source_y+1).glyph == '!');
         assert(tui::source_byte(f,col+2,source_y+1) == 10);
+        assert(tui::virtual_row(f,col+2,source_y+1) && !tui::virtual_row(f,col,source_y));
+        assert(!tui::virtual_row(f,0,source_y+2));
         if wrapped { assert(tui::cell_at(f,0,source_y+2).glyph == 'Z'); } else { assert(tui::source_byte(f,0,source_y+2) == 13); }
     }
     opts.soft_wrap = false;
@@ -993,6 +995,10 @@ fn test_inline_diagnostics() {
     tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"┌──┴┘") >= 0 && find(out,"branch") >= 0 && find(out,"second") >= 0);
+    for row in 1..4 {
+        for col in f.bounds.width { assert(tui::virtual_row(f,col,row)); }
+    }
+    assert(!tui::virtual_row(f,0,4));
     assert(tui::cell_at(f,0,4).glyph == 'Z');
     // Clipped diagnostic stacks preserve the document cursor and following row.
     primary[0] = hx::point(12);
@@ -1002,6 +1008,7 @@ fn test_inline_diagnostics() {
     tui::draw_view(f,f.bounds,view,text,primary,0,"a","insert",false,true,opts);
     assert(f.cursor.x == 0 && f.cursor.y == 3 && tui::cell_at(f,0,3).glyph == 'Z');
     assert(tui::source_byte(f,5,0) == 1);
+    for row in 3 { assert(tui::virtual_row(f,0,row)); }
     // Diagnostics are clipped against the pane, even when it is narrower
     // than a message, when the anchor is hidden, or when wrapping is on.
     for width in 1..36 {

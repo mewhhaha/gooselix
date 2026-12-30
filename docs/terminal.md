@@ -53,8 +53,15 @@ expand 350 ms after the cursor moves to a different line or view.
 Other messages use the available space at line end. The renderer
 accounts for inline hints and color swatches when locating message
 anchors. Stacked messages reserve physical rows, including the clipped
-portion of a stack above the viewport. Inline messages use the document
-formatter's word boundaries. Helix measures the space from the source
+portion of a stack above the viewport. Page movement, scrolling, alignment,
+and window jumps count those rows. Clicks and drags skip them. The `j`
+and `k` motions move by wrapped source row. The `gj` and `gk` motions
+move by logical line and retain the desired wrap row and column through
+shorter lines. The focused view keeps the latest diagnostic and inlay
+positions for motions between redraws.
+
+Inline messages use the document formatter's word boundaries. Helix
+measures the space from the source
 anchor and draws text after its connector. On narrow lines, a following
 source row can cover the tail of a wrapped message.
 
@@ -397,7 +404,7 @@ continue to work. Run `-g build` to enable the additional metadata.
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
   The native run measures scrolling and editing with Rust macro arguments
-  and with two Rust documents of the requested length side by side.
+  and with two Rust documents of up to 12,000 lines each side by side.
   When Markdown is installed it also exercises Rustdoc injections.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings
@@ -416,6 +423,4 @@ The integration suite covers a subset of the grammar catalog. Initial
 parsing and directory reads run synchronously. The first jump deep into a
 long wrapped line must establish line breaks up to the target. Popup Markdown
 implements common documentation formatting, language-tagged code fences,
-and color previews. It covers a subset of CommonMark extensions. Diagnostic
-messages are laid out during drawing. Commands that move by screen rows
-currently count wrapped source rows and skip diagnostic-only rows.
+and color previews. It covers a subset of CommonMark extensions.

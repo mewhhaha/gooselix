@@ -200,6 +200,7 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
     let gutter = x < node.area.x+node.vp.gutter;
     if y+1 >= node.area.y+node.area.height || (right && !gutter) || (middle && gutter) { return; }
     if kind == "drag" && (view != e.tree.focus || gutter || e.drag_anchor < 0) { return; }
+    if tui::virtual_row(f,x,y) { return; }
     focus(e,view);
     let pos = source_at(e,f,view,x,y);
     if gutter {
