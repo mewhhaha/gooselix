@@ -43,6 +43,22 @@ fn empty_nodes() {
     assert(hx::covering_node(nodes,3,3,false) == close);
 }
 
+// Each incomplete <a> adds two outstanding match states to the HTML
+// textobject query. At Tree-house's 256-state limit the outer capture
+// disappears, so selecting its contents preserves the original range.
+fn textobject_limit() {
+    for count in [127,128] {
+        var html: u8[>..] = [];
+        html.append("<div>\n");
+        for _ in count { html.append("<a>"); }
+        html.append("\n</div>\n");
+        let here = hx::range(21,22);
+        let picked = hx::textobject_syntax(html,here,'x',false,4000+count);
+        if count == 127 { assert(picked == hx::range(6,388)); }
+        else { assert(picked == here); }
+    }
+}
+
 fn main() {
     empty_nodes();
     if arg_count() > 1 { syntax_cases(); return; }
@@ -90,6 +106,7 @@ fn main() {
     assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,3)) == "{\n        testing!(\"foo)\");\n    }");
     large_document();
     ts::activate("html");
+    textobject_limit();
     let html = "<script>let x = 1;</script>\n";
     assert(hx::expand_selection(html,hx::range(13,12)) == hx::range(17,12));
     assert(hx::expand_selection(html,hx::range(18,8)) == hx::range(27,0));

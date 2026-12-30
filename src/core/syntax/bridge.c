@@ -264,6 +264,9 @@ static void metadata(const TSQuery *query) {
 static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, uint32_t slot) {
     metadata(query);
     TSQueryCursor *cursor = ts_query_cursor_new();
+    /* tree_house::TREE_SITTER_MATCH_LIMIT bounds simultaneously
+     * unfinished matches, including quantified captures in deep trees. */
+    ts_query_cursor_set_match_limit(cursor, 256);
     ts_query_cursor_set_byte_range(cursor, first, past);
     ts_query_cursor_exec(cursor, query, root);
     TSQueryMatch match;
