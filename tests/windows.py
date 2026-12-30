@@ -19,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
-from transforms import command_previews, encoding_commands, shell_filters, transforms
+from transforms import command_previews, encoding_commands, insert_edges, shell_filters, transforms
 
 EXPECTED = {
+    "insert_edges": "83f6aa848ad8ee6d1bf7654e625a2456b08756e7b746e95da45ff5597b64a169",
     "encoding_commands": "548c78ffcda419281b5f10cf752b60fed7a845cdd1b8d20ba52f6028fb9be7de",
     "transforms": "a156c611ba0370a5f75d6a4e636d07bc2462d1be3d0ef929d07e0e11688a76ef",
     "command_previews": "1208709cf561e0a17640c7832d681fd404910110e77424c85dfb9477f36c6f3b",
@@ -106,7 +107,7 @@ def main():
         check(work, "registers", list(register_cases()), oracle, fields)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [transforms, command_previews, encoding_commands, shell_filters]:
+        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges]:
             check(work, group.__name__, list(group()), oracle, fields)
 
 

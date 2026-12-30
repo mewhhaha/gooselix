@@ -115,3 +115,19 @@ def encoding_commands():
         for name in sorted({value for _, value in labels}):
             yield dict(input=cluster + "\n", ranges=[[0, len(cluster.encode())]], primary=0,
                        commands=True, keys=f":encoding {name}<ret>:character-info<ret>")
+
+
+def insert_edges():
+    """Backspacing between cursors after differently sized graphemes."""
+    yield dict(input='  abc  (b c) "d" \n \t p_q \n', ranges=[[2, 0], [3, 5]], primary=1,
+               keys="O*(é<A-del><backspace>'<esc>.")
+    yield dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[0, 2], [8, 6]], primary=1,
+               keys="O*中<A-d><S-backspace><down><A-backspace><C-s><esc>")
+    for text in ["αβγ abcd\n中。\né\n", "abcdef 中\r\nhi\r\n",
+                 "123456  👩‍💻\n", "abcde é中\n", "aabbcc ✈️\n", "abcdef é́́\n"]:
+        starts = [len(text[:i].encode()) for i in range(6)]
+        ranges = [[starts[1], 0], [starts[2], starts[3]], [starts[5], starts[4]]]
+        for typed in ["a", "é", "中", "🦊", "é", "(é"]:
+            for action in ["<backspace>", "<S-backspace>'", "<C-h><down><A-backspace>", "<backspace>中"]:
+                for tail in ["<esc>", "<esc>.", "<esc>u", "<esc>uU"]:
+                    yield dict(input=text, ranges=ranges, primary=1, keys="O*" + typed + "<A-d>" + action + tail)

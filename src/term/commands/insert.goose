@@ -152,12 +152,81 @@ fn delete_mapping(pos: i64, left: i64, right: i64) -> i64 {
     if pos < left { pos } else if pos < right { left } else { pos-(right-left) }
 }
 
+// Two cursors can backspace across the same selection. Helix computes
+// each cursor's destination after its own deletion in Unicode scalars,
+// before applying the deletions from later cursors. A later deletion can
+// change the UTF-8 width of the character under an earlier cursor.
+struct Backspace {
+    left: i64,
+    right: i64,
+    next: hx::Range,
+}
+
+fn scalar_distance(text: const u8[:], start: i64, end: i64) -> i64 {
+    var count = 0;
+    var at = min(start,end);
+    let limit = min(text.len,max(start,end));
+    while at < limit { at = hx::next_char(text,at); count += 1; }
+    return if start <= end { count } else { -count };
+}
+
+fn deletion_delta(text: const u8[:], op: Backspace, pos: i64) -> i64 {
+    if pos <= op.left { return scalar_distance(text,op.left,pos); }
+    return scalar_distance(text,op.right,op.right+(pos-op.left));
+}
+
+// An untouched gap ends each group. Use its byte offset directly so
+// distant cursors never require scanning all the text between them.
+fn deletion_offsets(text: const u8[:], ops: const Backspace[:], ranges: hx::Range[:], bases: i64[>..]&) {
+    var removed = 0;
+    var i = 0;
+    while i < ops.len {
+        var end = i+1;
+        var last = ops[i].right;
+        var edge = last+max(0,hx::hi(ops[i].next)-ops[i].left);
+        var first = ops[i].left;
+        while end < ops.len && ops[end].left < edge {
+            let op = ops[end];
+            first = min(first,op.left);
+            edge = max(edge,op.right+max(0,hx::hi(op.next)-op.left));
+            end += 1;
+        }
+        let base = first-removed;
+        last = first;
+        var chars = 0;
+        for j in i..end {
+            let op = ops[j];
+            if end > i+1 {
+                let gap = scalar_distance(text,last,op.left);
+                let here = chars+gap;
+                ranges[j] = hx::range(here+deletion_delta(text,op,op.next.anchor),
+                                      here+deletion_delta(text,op,op.next.head));
+                chars += max(0,gap);
+                bases.push(base);
+            } else { bases.push(-1); }
+            removed += max(0,op.right-max(last,op.left));
+            last = max(last,op.right);
+        }
+        i = end;
+    }
+}
+
+fn scalar_offset(text: const u8[:], base: i64, delta: i64) -> i64 {
+    var at = clamp(base,0,text.len);
+    var n = delta;
+    while n > 0 && at < text.len { at = hx::next_char(text,at); n -= 1; }
+    while n < 0 && at > 0 { at = hx::prev_char(text,at); n += 1; }
+    return at;
+}
+
 fn backspace(e: Editor&) {
     refresh_pairs(e,-1);
     var t = hx::Transaction {};
     let doc .= e.docs[e.doc];
     var last = 0;
     var removed = 0;
+    var ops: Backspace[>..] = [];
+    var intersects = false;
     for r in e.ranges {
         let pos = hx::cursor(e.text,r);
         let dedent = hx::dedent(e.text,pos,doc.indent,doc.tab_width);
@@ -168,12 +237,31 @@ fn backspace(e: Editor&) {
             let deletion,selection,handled = hx::auto_pair_delete(e.text,r,e.pairs);
             if handled { left = hx::lo(deletion); right = hx::hi(deletion); next = selection; }
         }
+        if e.ranges.len > 1 {
+            if ops.len > 0 && left-removed < hx::hi(t.selection[ops.len-1]) { intersects = true; }
+            ops.push(Backspace { left:left, right:right, next:next });
+        }
         t.selection.push(shifted(next,-removed));
         removed += max(0,right-max(last,left));
         last = max(last,right);
         hx::delete(t,left,right);
     }
-    let _ = apply(e,t);
+    if !intersects { let _ = apply(e,t); return; }
+    var bases: i64[>..] = [];
+    var positions: hx::Range[>..] = [];
+    positions.append(t.selection);
+    deletion_offsets(e.text,ops,positions[..],bases);
+    let primary = e.primary;
+    if !apply(e,t) { return; }
+    for &r,i in positions {
+        if bases[i] < 0 { continue; }
+        r = hx::range(scalar_offset(e.text,bases[i],r.anchor),scalar_offset(e.text,bases[i],r.head));
+    }
+    e.ranges.clear();
+    e.ranges.append(positions);
+    e.primary = primary;
+    hx::normalize(e.ranges,e.primary);
+    normalize(e);
 }
 
 fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
