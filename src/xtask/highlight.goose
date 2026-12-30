@@ -85,12 +85,16 @@ fn debug_text(src: const u8[:], out: u8[>..]&) {
         let ch = hx::char_at(src,p);
         let next = hx::next_char(src,p);
         let kind = hx::char_category_id(ch);
+        // Rust string debug output escapes the Grapheme_Extend property.
+        // GCB=Extend also includes the five emoji skin tone modifiers.
+        let extend = (hx::unicode_attrs(ch) & 15) == ucd::GCB_EXTEND &&
+                     !(ch >= 0x1f3fb && ch <= 0x1f3ff);
         if ch == 0 { out.append("\\0"); }
         else if ch == '\t' { out.append("\\t"); }
         else if ch == '\n' { out.append("\\n"); }
         else if ch == '\r' { out.append("\\r"); }
         else if ch == '"' || ch == '\\' { out.push('\\'); out.push(src[p]); }
-        else if ch != ' ' && (kind == 0 || kind >= 23 || (hx::unicode_attrs(ch) & 15) == ucd::GCB_EXTEND) {
+        else if ch != ' ' && (kind == 0 || kind >= 23 || extend) {
             out.append("\\u{");
             var bits = 20;
             while bits > 0 && ch >> bits == 0 { bits -= 4; }
