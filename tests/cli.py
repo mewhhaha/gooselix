@@ -205,6 +205,8 @@ class CLI(Sandbox):
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
 
     def test_health(self):
+        self.assertIn(b"\x1b[0;31mLanguage 'unknown' not found\x1b[m", self.invoke("--health", "unknown"))
+        self.env["NO_COLOR"] = "1"
         missing = self.invoke("--health", "foo")
         self.assertIn(b"Language 'foo' not found", missing)
         self.assertIn(b"Did you mean one of these: fennel, fish", missing)

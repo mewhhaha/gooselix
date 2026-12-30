@@ -3,7 +3,6 @@
 namespace cli;
 import os;
 import core.chars;
-import core.graphemes;
 import core.syntax;
 import core.syntax.languages;
 import core.syntax.query;
@@ -20,7 +19,6 @@ import stdx.path;
 import term.settings;
 import term.config;
 import term.config.load;
-import tui.text;
 import view.clipboard;
 
 let FEATURES = ["highlights","textobjects","indents","tags","rainbows"];
@@ -32,36 +30,67 @@ fn has_query(language: const u8[:], kind: const u8[:]) -> bool {
     return query.len > 0;
 }
 
-fn binary_status(name: const u8[:], program: const u8[:], out: u8[>..]&) {
+// Individual diagnostics use Termina's NO_COLOR convention even when
+// redirected. The summary table also tests whether stdout is a terminal.
+fn health_colors() -> bool {
+    var value: u8[>..] = [];
+    return !env("NO_COLOR",value) || value.len == 0;
+}
+
+fn health_style(out: u8[>..]&, color: bool, code: const u8[:]) {
+    if !color { return; }
+    if code.len == 0 { out.append("\x1b[m"); }
+    else { format(out,"\x1b[0;",code,"m"); }
+}
+
+fn health_item(out: u8[>..]&, color: bool, code: const u8[:], text: const u8[:]) {
+    health_style(out,color,code);
+    out.append(text);
+    health_style(out,color,"");
+}
+
+fn binary_status(name: const u8[:], program: const u8[:], out: u8[>..]&, color: bool) {
     var executable: u8[>..] = [];
     let found = proc::which(program,executable);
-    out.append(if found { "  ✓ " } else { "  ✘ " });
+    let code = if found { "32" } else { "31" };
+    out.append("  ");
+    health_item(out,color,code,if found { "✓" } else { "✘" });
+    out.push(' ');
     if name.len > 0 { format(out,name,": "); }
+    health_style(out,color,code);
     if found { out.append(executable); }
     else { format(out,"'",program,"' not found in $PATH"); }
+    health_style(out,color,"");
     out.push('\n');
 }
 
-fn probe(kind: const u8[:], program: const u8[:], out: u8[>..]&, configured: bool = false) {
+fn probe(kind: const u8[:], program: const u8[:], out: u8[>..]&, color: bool, configured: bool) {
     format(out,"Configured ",kind,":");
-    if !configured && program.len == 0 { out.append(" None\n"); return; }
+    if !configured && program.len == 0 { health_item(out,color,"33"," None"); out.push('\n'); return; }
     out.push('\n');
-    binary_status("",program,out);
+    binary_status("",program,out,color);
 }
 
 fn language_status(language: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
+    let color = health_colors();
     let id = syntax::language_id(language);
     if id < 0 {
-        format(out,"Language '",language,"' not found\n");
+        health_style(out,color,"31");
+        format(out,"Language '",language,"' not found");
+        health_style(out,color,"");
+        out.push('\n');
         var first = true;
         for i in syntax::language_count() {
-            let name = syntax::language_name(i);
+            let name = syntax::language_name(syntax::configured_id(i));
             if name.len == 0 || language.len == 0 || hx::char_at(name,0) != hx::char_at(language,0) { continue; }
-            out.append(if first { "Did you mean one of these: " } else { ", " });
+            if first {
+                out.append("Did you mean one of these: ");
+                health_style(out,color,"33");
+            } else { out.append(", "); }
             out.append(name);
             first = false;
         }
-        if !first { out.append(" ?\n"); }
+        if !first { health_style(out,color,""); out.append(" ?\n"); }
         return;
     }
     let lang = syntax::language(id);
@@ -73,37 +102,47 @@ fn language_status(language: const u8[:], tree: const toml::Tree&, out: u8[>..]&
         if name.len == 0 { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(tree,name,plan);
-        if plan.program.len == 0 { continue; }
+        if plan.program.len == 0 && langconfig::server(tree,name) < 0 { continue; }
         if first { out.push('\n'); first = false; }
-        binary_status(name,plan.program,out);
+        binary_status(name,plan.program,out,color);
     }
-    if first { out.append(" None\n"); }
+    if first { health_item(out,color,"33"," None"); out.push('\n'); }
     var adapter = dap::Config {};
     dap::configure(adapter,lang.name,tree);
-    probe("debug adapter",adapter.program,out,adapter.name.len > 0);
-    probe("formatter",lang.formatter,out);
-    format(out,"Tree-sitter parser: ",if ts::available(language) { "✓" } else { "None" },"\n");
+    probe("debug adapter",adapter.program,out,color,adapter.name.len > 0);
+    probe("formatter",lang.formatter,out,color,lsp::language_option(tree,lang.name,"formatter") >= 0);
+    out.append("Tree-sitter parser: ");
+    if ts::available(language) { health_item(out,color,"32","✓"); }
+    else { health_item(out,color,"33","None"); }
+    out.push('\n');
     for feature,i in FEATURES {
-        format(out,TITLES[i]," queries: ",if has_query(lang.name,feature) { "✓" } else { "✘" },"\n");
+        format(out,TITLES[i]," queries: ");
+        let found = has_query(lang.name,feature);
+        health_item(out,color,if found { "32" } else { "31" },if found { "✓" } else { "✘" });
+        out.push('\n');
     }
 }
 
 struct HealthTable {
     width: i64,
+    tty: bool,
     color: bool,
 }
 
 fn column(table: HealthTable, out: u8[>..]&, value: const u8[:], style: const u8[:] = "") {
-    if table.color && style.len > 0 { format(out,"\x1b[",style,"m"); }
+    let colored = if style == "1" { table.tty } else { table.color && style.len > 0 };
+    health_style(out,colored,style);
+    // Rust fits a UTF-8 byte prefix if the cut lands on a boundary.
+    // The formatting width counts Unicode scalars, including wide glyphs.
     let limit = table.width-2;
-    var clipped: u8[>..] = [];
-    if value.len >= limit && (value.len == limit || (value[limit] & 0xC0) != 0x80) {
-        clipped.append(value[..limit]);
-        clipped.append("…");
-    } else { clipped.append(value); }
-    out.append(clipped);
-    for _ in max(0,table.width-tui::text_width(clipped)) { out.push(' '); }
-    if table.color && style.len > 0 { out.append("\x1b[0m"); }
+    let short = limit >= 0 && value.len >= limit && (value.len == limit || (value[limit] & 0xC0) != 0x80);
+    let visible = if short { value[..limit] } else { value };
+    out.append(visible);
+    var count = 0;
+    for b in visible { if (b & 0xC0) != 0x80 { count += 1; } }
+    if short { out.append("…"); count += 1; }
+    for _ in max(0,table.width-count) { out.push(' '); }
+    health_style(out,colored,"");
 }
 
 fn program_cell(table: HealthTable, out: u8[>..]&, name: const u8[:], program: const u8[:], configured: bool = false) {
@@ -126,11 +165,11 @@ fn table_row(table: HealthTable, id: i64, tree: const toml::Tree&, out: u8[>..]&
         if name.len == 0 { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(tree,name,plan);
-        if plan.program.len == 0 { continue; }
-        if first { program_cell(table,out,name,plan.program); first = false; }
+        if plan.program.len == 0 && langconfig::server(tree,name) < 0 { continue; }
+        if first { program_cell(table,out,name,plan.program,true); first = false; }
         else {
             column(table,more,"");
-            program_cell(table,more,name,plan.program);
+            program_cell(table,more,name,plan.program,true);
             more.push('\n');
         }
     }
@@ -138,7 +177,7 @@ fn table_row(table: HealthTable, id: i64, tree: const toml::Tree&, out: u8[>..]&
     var adapter = dap::Config {};
     dap::configure(adapter,lang.name,tree);
     program_cell(table,out,adapter.program,adapter.program,adapter.name.len > 0);
-    program_cell(table,out,lang.formatter,lang.formatter);
+    program_cell(table,out,lang.formatter,lang.formatter,lsp::language_option(tree,lang.name,"formatter") >= 0);
     for feature in FEATURES {
         let found = has_query(lang.name,feature);
         column(table,out,if found { "✓" } else { "✘" },if found { "92" } else { "91" });
@@ -157,9 +196,9 @@ fn included(plan: const grammar::Plan&, name: const u8[:]) -> bool {
 
 fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
     var size: u8[8] = [0;8];
-    let color = unix::hx_tty(size[..],1,0x5413) == 0;
-    let cols = if color { path::number(size,2,2) } else { 80 };
-    let table = HealthTable { width:max(5,cols/(4+FEATURES.len)),color:color };
+    let tty = unix::hx_tty(size[..],1,0x5413) == 0;
+    let cols = if tty { path::number(size,2,2) } else { 80 };
+    let table = HealthTable { width:cols/(4+FEATURES.len),tty:tty,color:tty && health_colors() };
     for name in ["Language","Language servers","Debug adapter","Formatter"] { column(table,out,name,"1"); }
     for name in TITLES { column(table,out,name,"1"); }
     out.push('\n');
@@ -186,10 +225,22 @@ fn general(cfg: const editor::Config&, out: u8[>..]&) {
     format(out,"Config file: ",if file_exists(cfg.config_file) { cfg.config_file[..] } else { "default" },"\n");
     format(out,"Language file: ",if file_exists(lang_file) { lang_file[..] } else { "default" },"\n");
     format(out,"Log file: ",cfg.log_file,"\nRuntime directories: ",root,";embedded\n");
-    if !is_dir(root) { format(out,"Runtime directory does not exist: ",root,"\n"); }
-    else {
-        var entries: u8[>..] = [];
-        if list_dir(root,entries) && entries.len == 0 { format(out,"Runtime directory is empty: ",root,"\n"); }
+    let color = health_colors();
+    var link: u8[4096] = [0;4096];
+    let len = unix::hx_readlink(root,link[..]);
+    if len > 0 && len <= link.len {
+        health_style(out,color,"33");
+        format(out,"Runtime directory ",root," is symlinked to: ",link[..len]);
+        health_style(out,color,"");
+        out.push('\n');
+    }
+    var entries: u8[>..] = [];
+    let exists = path::metadata(root).exists;
+    if !exists || (list_dir(root,entries) && entries.len == 0) {
+        health_style(out,color,"33");
+        format(out,if exists { "Runtime directory is empty: " } else { "Runtime directory does not exist: " },root);
+        health_style(out,color,"");
+        out.push('\n');
     }
 }
 
@@ -204,11 +255,18 @@ fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
         }
         clipboard::install(config.clipboard,config.clipboard_data);
     }
-    out.append("System clipboard provider: ");
     if clipboard::provider() == "none" {
-        out.append("Not installed\n    For troubleshooting system clipboard issues, refer\n");
-        out.append("    https://github.com/helix-editor/helix/wiki/Troubleshooting#copypaste-fromto-system-clipboard-not-working");
-    } else { clipboard::describe(out); }
+        let color = health_colors();
+        health_item(out,color,"31","System clipboard provider: Not installed");
+        out.append("\n    ");
+        health_item(out,color,"31","For troubleshooting system clipboard issues, refer");
+        out.append("\n    ");
+        health_item(out,true,if color { "31;4" } else { "4" },
+                    "https://github.com/helix-editor/helix/wiki/Troubleshooting#copypaste-fromto-system-clipboard-not-working");
+    } else {
+        out.append("System clipboard provider: ");
+        clipboard::describe(out);
+    }
     out.push('\n');
 }
 
