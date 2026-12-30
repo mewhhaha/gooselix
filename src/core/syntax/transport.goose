@@ -160,6 +160,7 @@ fn invalidate() {
     generation += 1;
     bind_completion(-1,-1);
     documents.clear();
+    edit_count = 0;
     parser_failures.clear();
     for &parser in parsers {
         parser.document = -1;
@@ -379,13 +380,44 @@ fn receive(handle: i64) -> bool {
     false
 }
 
+// Text revisions are unique within an editor session. Views retain
+// lexical and local-variable checkpoints independently of the parser
+// pool. Follow a short chain of transactions across skipped redraws,
+// even if transactions for another document are interleaved.
+const RECENT_EDITS = 128;
+struct SourceEdit {
+    before: i64, revision: i64, old_size: i64, size: i64, first: i64,
+}
+var recent_edits: SourceEdit[RECENT_EDITS] = [SourceEdit { .. }; RECENT_EDITS];
+var edit_count: i64 = 0;
+
+fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64 {
+    if before < 0 || revision < 0 { return -1; }
+    var wanted = revision;
+    var length = size;
+    var keep = size;
+    for i in min(edit_count,RECENT_EDITS) {
+        let edit .= recent_edits[(edit_count-1-i)%RECENT_EDITS];
+        if edit.revision != wanted { continue; }
+        if edit.size != length { return -1; }
+        keep = min(keep,edit.first);
+        wanted = edit.before;
+        length = edit.old_size;
+        if wanted == before { return if length == old_size { keep } else { -1 }; }
+    }
+    -1
+}
+
 // An editor transaction preserves every byte before the first edit
 // and after the last edit. Across a burst, intersect those regions.
 // The tree in the helper still belongs to p.revision until the next
 // query actually sends the changed span and receives a reply.
 fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
-    if !incremental || before < 0 || revision < 0 || revision == before ||
+    if before < 0 || revision < 0 || revision == before ||
        first < 0 || tail < 0 || first+tail > min(old_size,size) { return; }
+    recent_edits[edit_count%RECENT_EDITS] = SourceEdit { before,revision,old_size,size,first };
+    edit_count += 1;
+    if !incremental { return; }
     for &p in parsers {
         if p.handle <= 0 || p.role != DOCUMENT || p.revision < 0 { continue; }
         if p.change.revision == before && p.change.size == old_size {

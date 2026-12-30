@@ -51,8 +51,9 @@ def python_parsers(pid):
     return helpers
 
 
-def bench(editor, root, size, place, count, runtime=None):
-    filename = "large.py" if runtime else "large.txt"
+def bench(editor, root, size, place, count, runtime=None, lexical=False):
+    python = runtime is not None or lexical
+    filename = "large.py" if python else "large.txt"
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8", HOME=str(root),
                XDG_CONFIG_HOME=str(root), XDG_CACHE_HOME=str(root), XDG_DATA_HOME=str(root),
                GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(runtime or root / "runtime"))
@@ -65,7 +66,7 @@ def bench(editor, root, size, place, count, runtime=None):
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
         frame(master)
         startup = 1000 * (time.monotonic() - start)
-        enter = b"li" if runtime else b"i"
+        enter = b"li" if python else b"i"
         frame(master, enter if place == "start" else b"geA")
         before = python_parsers(process.pid) if runtime else set()
         keys = bytes(65 + i % 26 for i in range(count))
@@ -77,10 +78,12 @@ def bench(editor, root, size, place, count, runtime=None):
         with (root / filename).open("rb") as f:
             if place == "end":
                 f.seek(-len(keys) - 1, os.SEEK_END)
-            elif runtime:
+            elif python:
                 f.seek(1)
             assert f.read(len(keys)) == keys, "Timed frames did not contain all expected inserts"
-        status = "" if not runtime else "  native" if retained else "  fallback"
+        status = "  lexical" if lexical else ""
+        if runtime:
+            status = "  native" if retained else "  fallback"
         print(f"{editor}  {size:3d} MiB {place:5}  open {startup:6.1f} ms  "
               f"first key {samples[0]:6.2f} ms  median {statistics.median(samples):7.2f} ms  "
               f"range {min(samples):6.2f} - {max(samples):6.2f} ms{status}", flush=True)
@@ -99,13 +102,17 @@ def main():
     parser.add_argument("--samples", type=int, default=13)
     parser.add_argument("--editor", type=Path, default=Path(os.environ.get(
         "GOOSELIX_TEST_BIN", ROOT / "build/hx")))
-    parser.add_argument("--grammar-runtime", type=Path,
+    syntax = parser.add_mutually_exclusive_group()
+    syntax.add_argument("--grammar-runtime", type=Path,
                         help="Measure incremental parsing with an installed Python grammar")
+    syntax.add_argument("--lexical", action="store_true",
+                        help="Measure the same Python edits without an installed grammar")
     args = parser.parse_args()
     runtime = args.grammar_runtime.resolve() if args.grammar_runtime else None
     if runtime and not (runtime / "grammars/python.so").is_file():
         parser.error("Build the Python grammar before benchmarking")
-    filename = "large.py" if runtime else "large.txt"
+    python = runtime is not None or args.lexical
+    filename = "large.py" if python else "large.txt"
     if args.size_mib is None:
         args.size_mib = [1, 8, 24] if runtime else [1, 8, 32, 64]
     if args.samples < 1 or min(args.size_mib) < 1:
@@ -119,8 +126,8 @@ def main():
             for place in ["end", "start"]:
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
-                        file.write(PYTHON_MIB if runtime else MIB)
-                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime)
+                        file.write(PYTHON_MIB if python else MIB)
+                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical)
         if not ok:
             raise SystemExit("Some runs lost the Python parser. Check the installed helper and "
                              "the 500 ms parse deadline before comparing native timings.")

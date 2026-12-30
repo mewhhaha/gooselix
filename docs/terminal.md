@@ -664,6 +664,8 @@ to use the latest helper.
   verifies that the Python parser stayed active and the saved edits are
   correct. If a parser times out or is unavailable, the benchmark labels
   those timings as fallback and returns a nonzero exit status.
+  Use `--lexical` in place of `--grammar-runtime DIR` to benchmark the
+  same edits with no installed grammar.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
@@ -692,7 +694,11 @@ to use the latest helper.
   Timings depend on the machine and the selected runtime.
 
 The lexical fallback recognizes literal query tokens and common language
-constructs. It cannot reproduce a full parse. The native protocol limits
+constructs. It saves up to 4,096 lexer states at complete line boundaries,
+increasing the distance between checkpoints as the file grows. Across
+edits, undo and redo, the lexer only reuses states before the first
+changed byte. If the necessary transactions have fallen out of the last
+128 changes, it starts again at the beginning of the file. It cannot reproduce a full parse. The native protocol limits
 query text, range storage and individual replies to 32 MiB each. Decoded
 syntax records must also fit in the build’s stack reserve. Nested injections
 are limited to eight levels and 128 rendering layers. Commands that also request language

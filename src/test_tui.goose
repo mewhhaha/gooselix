@@ -98,6 +98,7 @@ fn main() {
     test_cursor_column_walk();
     test_cursor_column_cache();
     test_long_lines();
+    test_lexical_edits();
     test_markdown_syntax();
     test_example_pressure();
     test_markdown_layout();
@@ -1509,7 +1510,13 @@ fn test_long_lines() {
     for _ in 3000 { text.append("const a = 1;\n"); }
     text.append("*/\n");
     for i in 8 {
-        if i == 6 { text[0] = ' '; }
+        if i > 0 && i < 7 {
+            let at = if i == 6 { 0 } else { text.len-2 };
+            text[at] = if i == 6 { ' ' } else { 'a'+(i as u8) };
+            ts::advance_document(699+i,700+i,text.len,text.len,at,text.len-at-1);
+        }
+        // An untracked replacement invalidates the whole checkpoint list.
+        if i == 7 { text[0] = '/'; }
         let first = hx::line_pos(text,2900-100*i);
         var cache = tui::LineCache {};
         let config = tui::Options { language: "goose", revision: 700+i, .. };
@@ -1517,8 +1524,48 @@ fn test_long_lines() {
         tui::highlight_document(f,"a.goose",text,first,first+12,cache,config,false);
         assert(f.lexical_points.len > 0 && f.syntax_spans.len > 0);
         let comment = tui::get_style(f.theme,"comment.block");
-        assert((f.syntax_spans[0].style == comment) == (i < 6));
+        assert((f.syntax_spans[0].style == comment) == (i != 6));
     }
+}
+
+fn test_lexical_edits() {
+    var f = tui::Frame {};
+    var state = tui::LexicalState {};
+    var pos = 0;
+    let size = 160*1024*1024;
+    var at = tui::lexical_restore(f,size,"rust",800,size,pos,state);
+    while at < size {
+        at = tui::lexical_record(f,at,tui::LexicalState { bracket_depth: at, .. });
+    }
+    assert(f.lexical_points.len <= tui::LEXICAL_POINTS);
+    assert(f.lexical_stride > tui::LEXICAL_STRIDE);
+    let last = f.lexical_points[f.lexical_points.len-1].byte;
+    assert(last > size-2*f.lexical_stride);
+
+    // Skip several redraws and an edit in another document. The
+    // earliest modified byte is exactly on a checkpoint.
+    let first = f.lexical_points[f.lexical_points.len/2].byte;
+    ts::advance_document(800,801,size,size+1,last,size-last);
+    ts::advance_document(750,802,900,896,8,2);
+    ts::advance_document(801,803,size+1,size+5,first,size+1-first);
+    ts::advance_document(803,804,size+5,size+2,last,0);
+    assert(ts::unchanged_prefix(800,804,size,size+2) == first);
+    assert(ts::unchanged_prefix(800,804,size-1,size+2) < 0);
+    assert(ts::unchanged_prefix(800,804,size,size+1) < 0);
+    assert(ts::unchanged_prefix(750,804,900,size+2) < 0);
+    let _ = tui::lexical_restore(f,size+2,"rust",804,size,pos,state);
+    assert(pos == first && state.bracket_depth == first);
+    assert(f.lexical_points[f.lexical_points.len-1].byte == first);
+    // Expired links and changes of language must never leak old state.
+    for i in ts::RECENT_EDITS+1 { ts::advance_document(804+i,805+i,size+2,size+2,last,0); }
+    pos = 0;
+    let _ = tui::lexical_restore(f,size+2,"rust",805+ts::RECENT_EDITS,size,pos,state);
+    assert(pos == 0 && f.lexical_points.len == 0 && f.lexical_stride == tui::LEXICAL_STRIDE);
+    let _ = tui::lexical_record(f,first,state);
+    let _ = tui::lexical_restore(f,size+2,"python",805+ts::RECENT_EDITS,size,pos,state);
+    assert(pos == 0 && f.lexical_points.len == 0);
+    ts::invalidate();
+    assert(ts::edit_count == 0);
 }
 
 fn test_markdown_syntax() {

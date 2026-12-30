@@ -400,45 +400,57 @@ fn native_highlights(f: Frame&, language: const u8[:], text: const u8[:],
     true
 }
 
-// A short backwards scroll should not require rescanning every line
-// above the screen. Remember scanner state on complete line boundaries.
-// After an edit, only reuse checkpoints with byte-identical prefixes.
-fn lexical_restore(f: Frame&, text: const u8[:], language: const u8[:], revision: i64,
-                   first: i64, pos: i64&, state: LexicalState&) {
+// A checkpoint stores the lexer state just after a complete line.
+const LEXICAL_POINTS = 4096;
+const LEXICAL_STRIDE = 4096;
+
+fn lexical_count(points: const LexicalCheckpoint[:], at: i64) -> i64 {
+    var low = 0;
+    var high = points.len;
+    while low < high {
+        let mid = low + (high-low)/2;
+        if points[mid].byte <= at { low = mid+1; }
+        else { high = mid; }
+    }
+    low
+}
+
+fn lexical_restore(f: Frame&, size: i64, language: const u8[:], revision: i64,
+                   first: i64, pos: i64&, state: LexicalState&) -> i64 {
     if f.lexical_language != language {
-        f.lexical_source.clear();
         f.lexical_points.clear();
         f.lexical_language.clear();
         f.lexical_language.append(language);
     }
-    if f.lexical_revision != revision {
-        let n = f.lexical_source.len;
-        if n > text.len || f.lexical_source != text[..n] {
-            var low = 0;
-            var high = f.lexical_points.len;
-            while low < high {
-                let mid = low + (high-low)/2;
-                let at = f.lexical_points[mid].byte;
-                if at <= text.len && text[..at] == f.lexical_source[..at] { low = mid+1; }
-                else { high = mid; }
-            }
-            f.lexical_points.pop_n(f.lexical_points.len-low);
-            let keep = if low == 0 { 0 } else { f.lexical_points[low-1].byte };
-            f.lexical_source.pop_n(n-keep);
-        }
+    if f.lexical_revision != revision || f.lexical_size != size {
+        let keep = ts::unchanged_prefix(f.lexical_revision,revision,f.lexical_size,size);
+        let count = lexical_count(f.lexical_points,keep);
+        f.lexical_points.pop_n(f.lexical_points.len-count);
         f.lexical_revision = revision;
+        f.lexical_size = size;
     }
-    var low = 0;
-    var high = f.lexical_points.len;
-    while low < high {
-        let mid = low + (high-low)/2;
-        if f.lexical_points[mid].byte <= first { low = mid+1; }
-        else { high = mid; }
+    if f.lexical_points.len == 0 {
+        f.lexical_stride = LEXICAL_STRIDE;
+        return f.lexical_stride;
     }
+    let low = lexical_count(f.lexical_points,first);
     if low > 0 && f.lexical_points[low-1].byte > pos {
         pos = f.lexical_points[low-1].byte;
         state = f.lexical_points[low-1].state;
     }
+    f.lexical_points[f.lexical_points.len-1].byte+f.lexical_stride
+}
+
+// Increase the spacing as the file grows. Keep coverage at both ends
+// without copying the document or capping checkpoints at a byte offset.
+fn lexical_record(f: Frame&, byte: i64, state: LexicalState) -> i64 {
+    if f.lexical_points.len == LEXICAL_POINTS {
+        for i in LEXICAL_POINTS/2 { f.lexical_points[i] = f.lexical_points[2*i+1]; }
+        f.lexical_points.pop_n(LEXICAL_POINTS/2);
+        f.lexical_stride *= 2;
+    }
+    f.lexical_points.push(LexicalCheckpoint { byte: byte, state: state });
+    byte+f.lexical_stride
 }
 
 fn ensure_syntax_generation(f: Frame&) {
@@ -446,7 +458,7 @@ fn ensure_syntax_generation(f: Frame&) {
         clear_cache(f.native_cache);
         f.popup_source.clear();
         f.signature.bytes.clear();
-        f.lexical_source.clear();
+        f.lexical_size = -1;
         f.lexical_points.clear();
         f.lexical_language.clear();
         f.lexical_revision = -1;
@@ -474,15 +486,13 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     var state = cache.syntax_state;
     var p = cache.syntax_start;
     let history = opts.revision >= 0 && first > 16384 && lex.name.len <= 64;
-    if history && p < first { lexical_restore(f,text,lex.name,opts.revision,first,p,state); }
+    var next = text.len+1;
+    if history && p < first { next = lexical_restore(f,text.len,lex.name,opts.revision,first,p,state); }
     while p < first {
         let end = hx::line_end(text,p);
         lex_line(f,text,p,end,lex,state,false);
         p = hx::next_grapheme(text,end);
-        if history && p-f.lexical_source.len >= 4096 && p <= 16777216 {
-            f.lexical_source.append(text[f.lexical_source.len..p]);
-            f.lexical_points.push(LexicalCheckpoint { byte: p, state: state });
-        }
+        if p >= next { next = lexical_record(f,p,state); }
     }
     cache.syntax_start = first;
     cache.syntax_state = state;
