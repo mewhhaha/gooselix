@@ -841,6 +841,12 @@ fn test_popup() {
     assert(f.cursor.x == 52 && f.cursor.y == 10);
     assert(find(out,"  a    b") >= 0 && find(out,"**literal**") >= 0);
     assert(find(out,"shell") < 0 && find(out,"$HOME") >= 0);
+    for y,i in [10,9,9] {
+        tui::begin_frame(f,70,14,"default");
+        tui::set_cursor(f,15+i,y,tui::BAR);
+        tui::popup(f,"shell","  a\tb\n**literal**\n$HOME");
+        assert(f.popup_area.x == (if i == 0 { 2 } else { 16 }));
+    }
     tui::begin_frame(f,30,9,"default");
     tui::set_cursor(f,15,0,tui::BAR);
     tui::popup(f,"shell","one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",3);

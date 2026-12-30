@@ -11,6 +11,7 @@ import core.selection;
 import view.document;
 import view.clipboard;
 import view.editor;
+import view.register;
 import view.sync;
 import view.files;
 import view.writes;
@@ -23,7 +24,6 @@ import stdx.path;
 import tui.backend.termina;
 import tui.buffer;
 import tui.terminal;
-import tui.widgets.list;
 import term.application;
 import term.configuration;
 import term.handlers.auto_save;
@@ -123,6 +123,20 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
     return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col);
 }
 
+// commands::scroll with sync_cursor=false. Keep the primary where it
+// is until the configured scrolloff would push it out of the viewport.
+fn scroll_range(text: const u8[:], vp: tui::Viewport&, opts: const tui::Options&,
+                delta: i64, current: hx::Range, extend: bool) -> hx::Range {
+    tui::scroll_rows(text,vp,opts,delta);
+    let height = max(1,vp.height);
+    let off = min(opts.scrolloff,(height-1)/2);
+    let edge = if delta > 0 { off } else { height-off-1 };
+    let head = tui::scroll_boundary(text,vp,opts,edge,delta > 0);
+    let at = hx::cursor(text,current);
+    if (delta > 0 && head <= at) || (delta < 0 && head >= at) { return current; }
+    hx::range(if extend { current.anchor } else { head },head)
+}
+
 // A wheel event targets the pane under the pointer. The Rust editor
 // temporarily changes tree.focus. Update the stored pane directly here
 // so the active document, mode, undo group and buffer history stay put.
@@ -139,20 +153,15 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
     let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
     let vp .= e.tree.nodes[view].vp;
     tui::measure_viewport(text,vp,opts,node.area);
-    tui::scroll_rows(text,vp,opts,delta);
     let state .= e.views[index];
-    state.vp = vp;
-    let height = max(1,vp.height);
-    let off = min(opts.scrolloff,(height-1)/2);
-    let edge = if delta > 0 { off } else { height-off-1 };
-    let head = tui::scroll_boundary(text,vp,opts,edge,delta > 0);
     let current = stored_ranges(state)[state.primary];
-    let at = hx::cursor(text,current);
-    if (delta > 0 && head <= at) || (delta < 0 && head >= at) { return; }
+    let moved = scroll_range(text,vp,opts,delta,current,e.mode == Mode.Select);
+    state.vp = vp;
+    if moved == current { return; }
     var ranges: hx::Range[>..] = [];
     ranges.append(stored_ranges(state));
     var primary = state.primary;
-    ranges[primary] = hx::range(if e.mode == Mode.Select { current.anchor } else { head },head);
+    ranges[primary] = moved;
     hx::ensure_invariants(text,ranges,primary);
     store_selection(state,ranges,primary);
 }
@@ -163,7 +172,72 @@ fn mouse_paste(e: Editor&, action: Paste) {
     if mode == Mode.Select { e.mode = Mode.Select; }
 }
 
-fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:], use_frame: bool = true) {
+fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
+    let changed = if e.mouse_down.anchor >= 0 {
+        e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
+    } else { hx::next_char(text,hx::lo(r)) < hx::hi(r) };
+    if e.config.middle_click_paste && e.drag_anchor >= 0 && changed {
+        let name = e.config.mouse_yank;
+        var values = reg::Values {};
+        reg::add(values,hx::fragment(text,r));
+        if write_register(e,name,values) {
+            var status: u8[>..] = [];
+            status.append("yanked primary selection to register ");
+            push_utf8(status,name);
+            message(e,status);
+        }
+    }
+    e.drag_anchor = -1;
+}
+
+// A completion preview is a temporary document. Pointer motion can
+// address the inserted bytes, but a cancel must restore the real pane's
+// selection and viewport without recording edits or notifying the LSP.
+fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64) -> bool {
+    if !e.completion || !f.provisional || !f.completion_visible || f.completion_index < 0 ||
+       f.completion_index != e.completion_selected || f.provisional_revision != e.docs[e.doc].revision {
+        return false;
+    }
+    let ranges .= f.provisional_ranges;
+    let primary .= f.provisional_primary;
+    let text = f.provisional_text[..];
+    if kind == "release" || kind == "alt-release" {
+        mouse_release(e,text,ranges[primary]);
+        return true;
+    }
+    let view = tui::view_at(e.tree,x,y);
+    if view == 0 || view != e.tree.focus { return false; }
+    let a = e.tree.nodes[view].area;
+    let vp .= f.provisional_view;
+    if x < a.x+vp.gutter || y >= tui::bottom(a)-1 { return false; }
+    var opts = display_options(e.config,e.docs[e.doc]);
+    opts.revision = vp.cache.revision;
+    if kind == "scroll-up" || kind == "scroll-down" {
+        let amount = abs(e.config.scroll_lines);
+        if amount == 0 { return true; }
+        let delta = if kind == "scroll-down" { amount } else { -amount };
+        ranges[primary] = scroll_range(text,vp,opts,delta,ranges[primary],false);
+    } else {
+        let left = kind == "left" || kind == "alt-left";
+        let right = kind == "release-right" || kind == "alt-release-right";
+        if !left && !right && kind != "drag" { return false; }
+        if tui::virtual_row(f,x,y) || (kind == "drag" && e.drag_anchor < 0) { return true; }
+        let pos = tui::viewport_line(text,vp,opts,y-a.y,x-a.x-vp.gutter+vp.left);
+        if left { e.drag_anchor = pos; e.mouse_down = hx::point(-1); }
+        if kind == "drag" { ranges[primary] = hx::put_cursor(text,ranges[primary],pos,true); }
+        else {
+            if kind != "alt-left" { ranges.clear(); }
+            ranges.push(hx::point(pos));
+            primary = ranges.len-1;
+        }
+    }
+    hx::ensure_invariants(text,ranges,primary);
+    f.provisional_mouse = true;
+    e.follow = true;
+    true
+}
+
+fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = true) {
     if !e.config.mouse || e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
@@ -177,25 +251,16 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:], use_frame: bo
         else if !starts_with(kind,"scroll-") { return; }
     }
     if e.popup.len > 0 {
-        if clicked { e.popup.clear(); }
+        let persistent = persistent_popup(e) || e.popup_title == "Signature help";
+        if clicked && !persistent { e.popup.clear(); }
         else if tui::inside(f.popup_area,x,y) {
             if kind == "scroll-down" { e.popup_offset += 1; return; }
             if kind == "scroll-up" { e.popup_offset = max(0,e.popup_offset-1); return; }
         }
     }
-    if (e.picker.len != 0 && !e.service_dialog) || e.completion {
-        if starts_with(kind,"scroll-") { dispatch(e,if kind == "scroll-up" { "up" } else { "down" }); }
-        else if kind == "left" {
-            let item = tui::item_at(f,x,y);
-            if item >= 0 {
-                if e.completion { e.completion_selected = item; }
-                else { e.choice = item; }
-                dispatch(e,"ret");
-            }
-        }
-        return;
-    }
-    if e.prompt_kind.len > 0 { return; }
+    // Picker and Prompt consume mouse events. The completion menu is
+    // part of the editor view and forwards its pointer events to it.
+    if (e.picker.len != 0 && !e.service_dialog) || e.prompt_kind.len > 0 { return; }
     if kind != "move" {
         // The null-key dismissal in handle_non_key_input cancels a
         // partial binding while retaining a sticky parent such as Z.
@@ -205,15 +270,9 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:], use_frame: bo
         e.prefix.append(sticky);
         e.sticky.append(sticky);
     }
+    if preview_pointer(e,f,kind,x,y) { return; }
     if kind == "release" || kind == "alt-release" {
-        let r = e.ranges[e.primary];
-        let changed = if e.mouse_down.anchor >= 0 {
-            e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
-        } else { hx::next_char(e.text,hx::lo(r)) < hx::hi(r) };
-        if e.config.middle_click_paste && e.drag_anchor >= 0 && changed {
-            yank_to_register(e,e.config.mouse_yank,true,false,"");
-        }
-        e.drag_anchor = -1;
+        mouse_release(e,e.text,e.ranges[e.primary]);
         return;
     }
     if kind == "alt-release-middle" {
@@ -325,7 +384,11 @@ fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, p
             // edited the view before the next screen can be painted.
             mouse_event(e,frame,key,offset == 0);
         }
-        else if key.len > 0 { dispatch(e,key); }
+        else if key.len > 0 {
+            frame.provisional_mouse = false;
+            frame.provisional = false;
+            dispatch(e,key);
+        }
         offset += n;
     }
     if offset == 0 { return false; }

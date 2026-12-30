@@ -45,7 +45,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len;
     let style = themed(f,"ui.popup");
-    let a = popup_panel(f,width+2*padding,height+2*padding,true,draw,style);
+    let a = popup_panel(f,width+2*padding,height+2*padding,true,draw,style,PopupKind.Signature);
     let viewport = inner(a,Margin { horizontal: padding, vertical: padding });
     let offset = popup_scroll(f,height+2*padding,a.height,half_pages);
     if offset == 0 && viewport.width >= extra && count > 1 && viewport.height > 0 {

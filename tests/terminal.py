@@ -220,6 +220,39 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), b"aXc\ndXf\n")
 
+    def test_mouse_picker_is_modal(self):
+        path = self.file("sample.txt", b"alpha\nbravo\n")
+        self.start(path.name)
+        self.send(b" b")
+        self.expect(b"1/1")
+        # Neither the wheel nor a click on the only result submits it.
+        self.send(b"\x1b[<65;14;6M\x1b[<0;12;5M\x1b[<0;12;5mnonexistent")
+        self.expect(b"0/1")
+        self.send(b"\x1b[27urY:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"Ylpha\nbravo\n")
+
+    def test_mouse_completion_drag_then_cancel(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\nauto-completion = false\nmouse-yank-register = "a"\n'
+                  b'clipboard-provider = "none"\n')
+        path = self.file("sample.txt", b"start\nalphabetical\n")
+        self.start(path.name)
+        self.send(b"ialph\x18")
+        self.expect(b"word")
+        self.send(b"\x0e")
+        self.expect(b"alphabeticalstart")
+        # These positions are inside the provisional completion, beyond
+        # the end of the real prefix. The register keeps the preview text.
+        self.send(b"\x1b[<0;13;1M\x1b[<32;17;1M\x1b[<0;17;1m")
+        self.expect(b"yanked primary selection to register a")
+        self.send(b"\x03")
+        self.expect(b"1 sel  1:5")
+        self.assertNotIn("yanked", "".join(self.frames.rows[23]))
+        self.send(b"Z\x1b[27u\"aP:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"alphZbeticstart\nalphabetical\n")
+
     def test_mouse_breakpoint(self):
         path = self.file("sample.txt", b"line 1\nline 2\n")
         self.start(path.name)

@@ -102,6 +102,16 @@ bracketed paste. The input decoder leaves incomplete sequences buffered.
 Text from files and popups passes through the cell renderer, which displays
 control characters as glyphs.
 
+The mouse wheel scrolls the text pane under the pointer. In another
+split it also moves that pane's selection when needed to preserve
+`scrolloff`. Keyboard focus stays in the active pane. The gutter and
+status line ignore wheel events. Right-clicking text places the cursor.
+In the gutter, left click toggles a breakpoint and right click edits
+its condition. Alt-right click edits its log message. With
+`editor.middle-click-paste` enabled, releasing a drag yanks the primary
+selection into `editor.mouse-yank-register`. Middle click pastes before
+the pointer and Alt-middle click replaces the current selections.
+
 The backend queries terminal capabilities on entry. A reply can arrive
 after the first frame and trigger a repaint. In the default
 `editor.kitty-keyboard-protocol = "auto"` mode, the decoder asks for
@@ -145,16 +155,19 @@ their process groups. In headless mode, `:sh` waits for completion. Filters
 such as `:pipe` always wait so their edits apply to the invoking selections.
 
 Nonempty output appears as a fenced shell code block. It opens at
-column two, shifts left when needed, and uses the same border and
+column two and shifts left when needed. It follows the cursor when
+the cursor changes screen rows. It uses the same border and
 scrolling controls as hover. Code blocks expand each tab to four spaces.
 Control bytes such as ESC and backspace appear as visible symbols so
 command output cannot change the terminal state.
 
 In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
 to select a suggestion. The temporary view applies a replacement at each
-matching cursor, shows the first snippet placeholder, and maps mouse hit
-positions back to the original document. The preview leaves history and
-the language server's document unchanged. `Ctrl-c` discards it. Typing
+matching cursor and shows the first snippet placeholder. The normal
+pointer controls work in the temporary view, including selection inside
+inserted text. The preview leaves history and the language server's
+document unchanged. `Ctrl-c` restores the selection and viewport from
+before the preview. Typing
 accepts the item and then inserts the typed character. Set
 `editor.preview-completion-insert = false` to disable the preview.
 Completion documentation uses the area to the right of the menu when
@@ -236,6 +249,7 @@ search help text. Commands beginning with a colon run as typed commands.
 The file and explorer pickers accept `%path` and escaped percent signs
 even though they display only one column.
 
+Pickers and prompts consume mouse events. Press `Enter` to confirm a choice.
 Use `Tab` and `Shift-Tab` to move by row, `Ctrl-d` and `Ctrl-u` to move by
 page, `Home` and `End` to jump to the first and last matches, and `Ctrl-t`
 to toggle the preview. `Alt-Enter` opens a selection and keeps the picker

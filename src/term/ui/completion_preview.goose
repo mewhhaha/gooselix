@@ -86,7 +86,8 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         return;
     }
     var changes: PreviewEdit[>..] = [];
-    var displayed: u8[>..] = [];
+    let displayed .= f.provisional_text;
+    displayed.clear();
     prev = 0;
     var row = 0;
     var shift = 0;
@@ -124,7 +125,22 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     var options = opts;
     options.revision = preview_revision(f,displayed);
     options.cursor_smear = false;
+    if f.provisional_mouse && f.provisional_revision == opts.revision && f.provisional_ranges.len > 0 {
+        transient = f.provisional_view;
+        mapped.clear();
+        mapped.append(f.provisional_ranges);
+        active = f.provisional_primary;
+        hx::ensure_invariants(displayed,mapped,active);
+    } else {
+        f.provisional_mouse = false;
+        f.provisional_ranges.clear();
+        f.provisional_ranges.append(mapped);
+        f.provisional_primary = active;
+    }
     draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options);
+    f.provisional = true;
+    f.provisional_view = transient;
+    f.provisional_revision = opts.revision;
     // Hit testing, labels and any callbacks still address the real buffer.
     let a = intersection(f.bounds,clip_bottom(pane,1));
     for y in a.y..bottom(a) {

@@ -4,6 +4,7 @@
 namespace tui;
 import std;
 import core.chars;
+import core.selection;
 import view.graphics;
 import tui.backend.protocol;
 import term.ui.cursor_graphics;
@@ -181,12 +182,22 @@ struct RowCache {
     entries: RowCell[>..] = [],
 }
 
+enum PopupKind { Hover, Signature, Shell, Variables }
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
     presented: Cursor = Cursor {},
     completion_anchor: Cursor = Cursor {},
     completion_visible: bool = false,
+    completion_index: i64 = -1,
+    provisional: bool = false,
+    provisional_mouse: bool = false,
+    provisional_view: Viewport = Viewport {},
+    provisional_revision: i64 = -1,
+    provisional_primary: i64 = 0,
+    provisional_ranges: hx::Range[>..] = [],
+    provisional_text: u8[>..] = [],
     terminal_focused: bool = true,
     cursor_target: CursorTarget = CursorTarget {},
     graphics: CursorGraphics = CursorGraphics {},
@@ -237,6 +248,9 @@ root struct Frame {
     popup_pages: i64 = -1,
     popup_scrollable: bool = false,
     popup_area: Rect = Rect {},
+    popup_anchor: Cursor = Cursor {},
+    popup_kind: PopupKind = PopupKind.Hover,
+    popup_attached: bool = false,
     cells: Cell[>..] = [],
     glyphs: u8[>..] = [],
     previous: Cell[>..] = [],
@@ -341,6 +355,8 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.popup_pages = -1;
     f.popup_scrollable = false;
     f.popup_area = Rect {};
+    if !f.popup_attached { f.popup_anchor = Cursor {}; }
+    f.popup_attached = false;
     // Limit memory even if a terminal reports a bogus 65535x65535 geometry.
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
@@ -366,6 +382,8 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
         get_style(f.theme, "ui.text"));
     if !f.completion_visible { f.completion_anchor = Cursor {}; }
+    if !f.provisional { f.provisional_mouse = false; }
+    f.provisional = false;
     f.completion_visible = false;
     f.cursor = Cursor {};
     f.cursor_target = CursorTarget {};

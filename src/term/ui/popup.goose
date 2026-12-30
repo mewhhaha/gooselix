@@ -62,9 +62,18 @@ fn popup_limits(f: const Frame&, prefer_above: bool, border: bool) -> Rect,bool 
 }
 
 fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
-               border: bool, style: Style, column: i64 = -1) -> Rect {
+               border: bool, style: Style, kind: PopupKind = PopupKind.Hover) -> Rect {
     let extra = if border { 2 } else { 0 };
-    let a = popup_area(f,width+extra,height+extra,prefer_above,column);
+    // Popup::render_info keeps the initial column until the cursor
+    // moves to another screen row, then follows its new position.
+    let initial = f.popup_anchor.x < 0 || f.popup_kind != kind;
+    if initial || f.popup_anchor.y != f.cursor.y {
+        f.popup_anchor = f.cursor;
+        if initial && kind == PopupKind.Shell { f.popup_anchor.x = 2; }
+    }
+    f.popup_kind = kind;
+    f.popup_attached = true;
+    let a = popup_area(f,width+extra,height+extra,prefer_above,f.popup_anchor.x);
     f.popup_area = a;
     if border { return bordered(f,a,"",style,style); }
     fill(f,a,style);
@@ -85,7 +94,7 @@ fn shell_popup(f: Frame&, body: const u8[:], half_pages: i64) {
     let width = layout_markdown(f,doc,markdown,max(0,limit.width-2),rows);
     let style = themed(f,"ui.popup");
     let height = doc.measured_rows+2;
-    let a = popup_panel(f,width+2,height,false,draw,style,2);
+    let a = popup_panel(f,width+2,height,false,draw,style,PopupKind.Shell);
     let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
     let offset = popup_scroll(f,height,a.height,half_pages);
     paragraph(f,viewport,doc.text,rows,offset,style,doc.spans);
@@ -136,7 +145,7 @@ fn variables_popup(f: Frame&, body: const u8[:]) {
         spans.push(Highlight { start: end+3, end: line.end, style: text, .. });
     }
     let base = themed(f,"ui.popup");
-    let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base);
+    let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base,PopupKind.Variables);
     var rows: TextLine[>..] = [];
     let _ = wrap_text(body,a.width,false,rows);
     paragraph(f,a,body,rows,0,base,spans);

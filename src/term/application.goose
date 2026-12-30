@@ -107,6 +107,7 @@ fn app_key(e: Editor&, key: const u8[:]) {
     e.completion_due = -1;
     let filter = e.completion && e.completion_selected < 0 && e.mode == Mode.Insert &&
                  (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
+    if e.completion { clear_status(e); }
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
         return;
