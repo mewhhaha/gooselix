@@ -66,7 +66,7 @@ fn stable_target(text: const u8[:], pos: i64, attrs: i64, target: i64) -> bool {
 // delimiters nest n pairs, and consecutive quotes skip every second one.
 // A paired space, existing closer or new grapheme boundary can change
 // the target. Apply that step individually and reconsider the remainder.
-fn insert_run(e: Editor&, ch: i64, n: i64&) -> bool {
+fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
     let may_pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
     let lang = e.docs[e.doc].language;
     let dynamic = lang >= 0 && may_pair && ts::available(syntax::language_name(lang));
@@ -116,6 +116,12 @@ fn insert_run(e: Editor&, ch: i64, n: i64&) -> bool {
         let paired = found && ch == pair.open && hx::should_close(e.text,pos,pair);
         if symmetric && !paired && !hx::char_is_alphabetic(target) && !hx::char_is_numeric(target) &&
            !hx::char_is_alphabetic(ch) && !hx::char_is_numeric(ch) { return false; }
+        // An empty cursor at EOF becomes a forward selection over the
+        // new closer. Dot must re-enter Insert to turn it around or
+        // append a newline. A lone quote in Insert is the exception,
+        // because the next key skips that quote and restores the point.
+        if dot && paired && r.anchor == r.head &&
+           (!symmetric || e.restore_cursor || e.ranges.len > 1) { return false; }
         if paired && ((hx::grapheme_attrs(pair.close)&15) != ucd::GCB_OTHER ||
                       hx::char_is_alphabetic(pair.close) || hx::char_is_numeric(pair.close)) { return false; }
         let copies = if !paired { 0 } else if symmetric { n%2 } else { n };
@@ -229,7 +235,7 @@ fn try_restore_indent(e: Editor&) {
     let _ = apply(e,t);
 }
 
-fn normal_mode(e: Editor&) {
+fn normal_mode(e: Editor&, finish: bool = true) {
     if e.mode == Mode.Normal { return; }
     e.mode = Mode.Normal;
     try_restore_indent(e);
@@ -241,7 +247,7 @@ fn normal_mode(e: Editor&) {
         normalize(e);
         e.restore_cursor = false;
     }
-    if finishing_repeat(e) { checkpoint(e); }
+    if finish && finishing_repeat(e) { checkpoint(e); }
 }
 
 fn insert_with_indent(e: Editor&, end_of_line: bool) {

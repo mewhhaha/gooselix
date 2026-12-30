@@ -17,7 +17,8 @@ import view.document;
 import view.editor;
 
 fn finish_action(e: Editor&) {
-    if e.pending.len > 0 || e.prompt_kind.len > 0 { return; }
+    if e.pending.len > 0 { e.register = -1; return; }
+    if e.prompt_kind.len > 0 { return; }
     if e.mode != Mode.Insert && finishing_repeat(e) { checkpoint(e); }
     e.count = 0;
     e.register = -1;
@@ -43,6 +44,9 @@ fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
 fn repeat_entry(e: Editor&) {
     var command: u8[>..] = [];
     command.append(e.insert_command);
+    let selected = e.register;
+    e.register = -1;
+    defer { e.register = selected; }
     execute(e,command);
     finish_action(e);
 }
@@ -118,7 +122,14 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     }
     clear_status(e);
     let mode = e.mode;
+    // EditorView takes the selected register only for ordinary Normal
+    // and Select commands. Insert events, next-key callbacks and dot
+    // run with a fresh command context, leaving it for the next command.
+    let preserve = mode == Mode.Insert || e.pending.len > 0 || repeating_insert(e);
+    let selected = e.register;
+    if preserve { e.register = -1; }
     defer {
+        if preserve && e.register < 0 { e.register = selected; }
         if mode == Mode.Insert && e.mode != Mode.Insert && e.popup_title == "Signature help" {
             e.popup.clear();
         }
@@ -156,11 +167,12 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             return;
         }
         if key == "." && e.prefix.len == e.sticky.len {
-            if repeat_plain(e,count(e)) { finish_action(e); return; }
+            let n = count(e);
+            e.count = 0;
+            if repeat_plain(e,n) { return; }
             var repeat: u8[>..] = [];
             repeat.append(e.last_insert);
-            queue_macro(e,-3,repeat,count(e));
-            finish_action(e);
+            queue_macro(e,-3,repeat,n);
             return;
         }
     }

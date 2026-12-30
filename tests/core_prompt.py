@@ -18,6 +18,10 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_dot_register": "70aa257d4c30f8a4c264723360616b58915e71f618a1f9e9cbc403dd956de416",
+    "multi_mapped_register": "44170be453aba4a878490ed6099a865d7f5abcbf56739c8ff815d81f81331d63",
+    "multi_register_macro": "444b36d8ae492a21eeb07fe4b455487d57ff6862bd5ad106d53c2cfecf50072e",
+    "multi_pair_dot": "3de90be3b3f7451876db40ca650a703de1d8f226b91a824d3b2b1e67726bbae7",
     "multi_mapped_macro": "f9d290cac8efde93c50111ba5f11187fada678d2a922c12ed37a3c3bf690a6af",
     "multi_mapped_callbacks": "b808564eb4d721e48539345516d9e64f7b9c9114a0f98ce1797030963283dde1",
     "multi_dot": "741aea1be75755f3fd191e7bd02ccd4a23d7867d5d49c38997ddb53f8c3aff8e",
@@ -429,6 +433,117 @@ CALLBACK_RECOVERY = {366, 378}
 
 def multi_mapped_callbacks():
     return (case for i, case in enumerate(mapped_callback_inputs()) if i not in CALLBACK_RECOVERY)
+
+
+def multi_pair_dot():
+    rng = random.Random(679013)
+    texts = [
+        "", "abc def\n\n  A\n\nB C\n", "a\r\n\r\nb\r\n\r\nabc\r\n", "a\r",
+        "a(a(a)a)a [a] a\n\na b a\n", "🇦🇧🇨🇨🇦\n\n👩‍👩‍👧‍👦\n",
+        "ábáábábác\t\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+        "))))))\r\n", "(((\n", "((((()))))", '"""""', "}}}}}}", "]]]()", "'''''", "'' '''''",
+        "{} () [[]]\n(( ))", "()", ")", "\"", "[]", " «» ", "\r\n\n", "🙂🌿",
+    ]
+    events = ["(", ")", "'", "[", "]", '"', "{", "}", "<space>", "<space>"]
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        keys = rng.choice(["i","a"]) + rng.choice(events) + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "."
+        if i % 3 == 2:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+
+def multi_dot_register():
+    rng = random.Random(6814399)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    for i in range(1024):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        keys += rng.choice(["iX<esc>","aX<esc>","cX<esc>","o!<esc>", "i<C-r>a<esc>","", "IAB<esc>"])
+        keys += '"' + rng.choice(["a","b",'"',"_",".","#","%"]) + rng.choice([".","2.","3."])
+        keys += rng.choice(["p","P","R","rp","yP","dP","wP","vp","<esc>P","XyP"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+
+def multi_mapped_register():
+    rng = random.Random(394812)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        "select_register", "paste_after", "paste_before", "yank", "replace_with_yanked",
+        "insert_register", "copy_between_registers", "insert_char_interactive",
+        "@<esc>p", "@<esc>R", "@<C-r>a", "@<C-r>", "@<esc>y",
+    ]
+    for i in range(1536):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        keymap = f"[keys.insert]\nz='select_register'\nx='{rng.choice(commands)}'\n"
+        reg = rng.choice(["a","b",'"',"_",".","#","%"])
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        event = rng.choice(["zx","x","x<esc>","xa","X","y","x<space>", "xx", "xab", "<C-r>a", "<C-r>b"])
+        enter = rng.choice(["i","a","I", "c"])
+        sequence = enter + "z" + reg + event + "<esc>"
+        if i%4 == 0:
+            keys += "Q" + sequence + "Q" + rng.choice(["q","2q","q."])
+        elif i%4 == 1:
+            keys += sequence + '"' + reg + rng.choice([".","2."])
+        else:
+            keys += sequence
+        keys += rng.choice(["p","P","R","rp","yP","dP","wP","vp","<esc>P","XyP"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_register_macro():
+    rng = random.Random(328538)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    normal = ["@p", "@P", "@yP", "@R", "@.", "@2.p", "@ia<esc>.", "@i<C-r>a<esc>","@l"]
+    events = [
+        "p", "P", "R", "y", "w", "l", "fx", "rY", "maw", "x", "z",
+        "i<C-r>a<esc>", "i<C-r>b<esc>", "cX<esc>", "aX<esc>", "iX<esc>",
+        "q", "iz<esc>", "QllQ", "wz", "zP", ".", "2.", "3.",
+    ]
+    for i in range(1536):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        keymap = f"[keys.normal]\nz='{rng.choice(normal)}'\n"
+        reg = rng.choice(["a","b",'"',"_",".","#","%"])
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        op = rng.choice(events)
+        if op == "q":
+            keys += '"aQiz<esc>Q'
+            reg = "a"
+        if i%3 == 2:
+            keys += "Q" + '"' + reg + op + "Q" + rng.choice(["q","2q","q."])
+        else:
+            keys += '"' + reg + op
+        keys += rng.choice(["p","P","R","rp","yP","dP","wP","vp","<esc>P","XyP"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
 
 
 def multi_dot():
@@ -1564,6 +1679,10 @@ def main():
             multi_sticky,
             multi_mapped_macro,
             multi_mapped_callbacks,
+            multi_pair_dot,
+            multi_dot_register,
+            multi_mapped_register,
+            multi_register_macro,
             multi_dot,
             multi_movement_macro,
             multi_history,

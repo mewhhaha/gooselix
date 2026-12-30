@@ -32,6 +32,20 @@ def macro_limits(root):
     print("Nested macro replay limits passed")
 
 
+def repeat_pair_limits(root):
+    data = b"a\n"
+    check(root, "a(<esc>1000000000.", data=data, message=b"document size limit", expected=b"a()\n")
+    check(root, "a(<esc>3000000.", data=data, expected=b"a"+b"("*3000001+b")"*3000001+b"\n")
+    check(root, "a(<esc>3000000.u", data=data, expected=b"a()\n")
+    check(root, "a(<esc>3000000.uU", data=data, expected=b"a"+b"("*3000001+b")"*3000001+b"\n")
+    check(root, 'i"<esc>l100000.', data=b"", expected=b'"'*100002)
+    check(root, "a<space><esc>100000.", data=b"()\n", expected=b"("+b" "*100002+b")\n")
+    check(root, "a)<esc>1000000000.", data=b"a)", expected=b"a)")
+    check(root, "%sa<ret>a(<esc>5000.", data=data*4096,
+          message=b"document size limit", expected=b"a()\n"*4096)
+    print("Repeated auto-pairs, closer skips, spaces and undo limits passed")
+
+
 def repeat_limits(root):
     data = b"a\n"
     for keys in [
@@ -412,6 +426,7 @@ if __name__ == "__main__":
         counted_edits(Path(work))
         interactive_edits(Path(work))
         repeat_limits(Path(work))
+        repeat_pair_limits(Path(work))
         macro_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))

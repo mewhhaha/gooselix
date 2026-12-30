@@ -27,22 +27,44 @@ fn repeating_insert(e: const Editor&) -> bool {
 
 // Dot repeats the command which entered Insert and its recorded keys.
 // An unbound run of printable scalars followed by Escape can be applied
-// as one transaction when none of the keys can trigger another command,
-// an auto-pair or a change to the original grapheme under the cursor.
+// as one transaction when no key can trigger another command or change
+// the grapheme under the cursor. Handle a single delimiter separately.
 fn plain_insert(e: const Editor&, out: u8[>..]&) -> bool {
     var key: u8[>..] = [];
     var p = 0;
+    var pair = false;
     while p < e.last_insert.len {
         p = keys::parse_macro(e.last_insert,p,key);
         if p < 0 || keys::override_index(e.config,"insert","",key) >= 0 { return false; }
         if key == "esc" { return p == e.last_insert.len; }
         if keys::lookup("insert","",key) >= 0 { return false; }
         let ch = keys::printable(key);
-        if ch < 0 || (hx::grapheme_attrs(ch)&15) != ucd::GCB_OTHER ||
-           (e.config.auto_pairs && hx::pair_key(ch,e.config.pairs)) { return false; }
+        if ch < 0 || (hx::grapheme_attrs(ch)&15) != ucd::GCB_OTHER || pair { return false; }
+        pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
+        if pair && out.len > 0 { return false; }
         push_utf8(out,ch);
     }
     false
+}
+
+// Between two dot iterations a skip can move the selection to EOF,
+// or a closer can change its direction. Apply just that key, then try
+// to fold the remaining keys again from the new insertion point.
+fn repeat_delimiter(e: Editor&, append: bool, ch: i64, n: i64) {
+    var remaining = n;
+    while remaining > 0 {
+        insert_mode(e,append);
+        if e.error { normal_mode(e); return; }
+        refresh_pairs(e,ch);
+        if remaining > 1 && insert_run(e,ch,remaining,true) {
+            normal_mode(e);
+            return;
+        }
+        let ok = insert_one(e,ch);
+        remaining -= 1;
+        normal_mode(e,!ok || remaining == 0);
+        if !ok { return; }
+    }
 }
 
 fn repeat_plain(e: Editor&, n: i64) -> bool {
@@ -67,6 +89,11 @@ fn repeat_plain(e: Editor&, n: i64) -> bool {
     if newline && e.text[e.text.len-1] == '\r' { return false; }
     if unit.len > 0 {
         let first = hx::char_at(unit,0);
+        if e.config.auto_pairs && hx::next_char(unit,0) == unit.len &&
+           (hx::pair_key(first,e.config.pairs) || hx::char_is_space(first)) {
+            repeat_delimiter(e,append,first,n);
+            return true;
+        }
         let attrs = hx::grapheme_attrs(first);
         let space = e.config.auto_pairs && hx::char_is_space(first);
         for r in e.ranges {
