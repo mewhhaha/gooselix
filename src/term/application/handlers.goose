@@ -233,10 +233,12 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     if n < 1 { dismiss_completion(e); return false; }
     if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
         e.completion_selected = (e.completion_selected+1)%n;
+        svc::select_completion(e.completion_selected);
         return true;
     }
     if key == "C-p" || key == "up" || key == "S-tab" {
         e.completion_selected = if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 };
+        svc::select_completion(e.completion_selected);
         return true;
     }
     if key == "pageup" || key == "C-u" || key == "pagedown" || key == "C-d" {
@@ -245,6 +247,7 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
         let base = max(0,e.completion_selected);
         e.completion_selected = if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 }
                                 else { (base+half)%n };
+        svc::select_completion(e.completion_selected);
         return true;
     }
     if key == "C-c" {

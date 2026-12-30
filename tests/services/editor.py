@@ -2462,6 +2462,33 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
     def test_completion_resolution_timeout(self):
         self.commit_completion(b"value\t", "print(value)\n", no_reply=True)
 
+    def resolved_preview(self, navigate):
+        self.env.update(RESOLVE_ITEM="1", DELAY_RESOLVE="1")
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e")
+        self.expect(b"ITEMDOC")
+        # Receiving the resolved metadata updates the documentation but
+        # leaves the current temporary insertion unchanged.
+        self.assertIn("print(input)", "".join(self.frames.rows[0]))
+        if navigate:
+            # Even wrapping to the same entry re-applies its preview.
+            self.send(b"\x0e")
+            self.expect(b"resolved(input)")
+        self.send(b"\rvalue\t\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "resolved(value)\n")
+        self.transcript("completionItem/resolve")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("completionItem/resolve"), 1, log)
+
+    def test_completion_preserves_initial_preview(self):
+        self.resolved_preview(False)
+
+    def test_completion_updates_reselected_preview(self):
+        self.resolved_preview(True)
+
     def test_delayed_completion_documentation(self):
         self.env["RESOLVE_ITEM"] = "1"
         self.begin()

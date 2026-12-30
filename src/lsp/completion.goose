@@ -596,7 +596,7 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
        (menu.version >= 0 && menu.version != buffer.version) { return -1; }
     let item = menu.items[index];
     if item.kind != ItemKind.Completion { return -1; }
-    let bytes = completion_payload(item);
+    let bytes = completion_payload(item, index);
     var ranges: hx::Range[>..] = [];
     if item.row != 0 {
         let primary = completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);

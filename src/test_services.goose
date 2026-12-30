@@ -3768,6 +3768,7 @@ fn test_resolved_completion() {
     assert(err.len == 0);
     svc::complete(root,2,false,31);
     assert(tui::completion_columns() == [10,11]);
+    svc::select_completion(0);
     svc::clear_result();
     var resolved: json::Node[>..] = [];
     var bytes: u8[>..] = [];
@@ -3782,6 +3783,14 @@ fn test_resolved_completion() {
     assert(svc::result.menu == "pr1\tcolor" && svc::result.completion_row == 0);
     assert(svc::completion_styles() == [0x1123abc,-1]);
     assert(tui::completion_columns() == [3,7]);
+    var preview: u8[>..] = [];
+    let _ = svc::completion_preview(0,preview);
+    assert(preview == "pr_longest");
+    assert(find(svc::completion_payload(svc::menu.items[0]), "pr1") >= 0);
+    preview.clear();
+    svc::select_completion(0);
+    let _ = svc::completion_preview(0,preview);
+    assert(preview == "pr1");
     svc::clear_result();
     svc::render_completions(2,true);
     // The resolved response removed preselect. Tied scores now follow

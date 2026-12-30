@@ -176,6 +176,9 @@ struct Item {
 
 root struct Menu {
     styles: i64[>..] = [],
+    // The preview uses the item as selected. Resolution can update its
+    // menu row and the edit later used on acceptance.
+    preview_index: i64 = -1, preview_a: i64 = 0, preview_b: i64 = 0,
     items: Item[>..] = [],
     data: u8[>..] = [],
     revision: i64 = 0,
@@ -190,6 +193,7 @@ var menu = Menu {};
 // status line or document transaction already waiting for the editor.
 fn dismiss() {
     menu.styles.clear();
+    menu.preview_index = -1;
     menu.items.clear();
     menu.data.clear();
     menu.version = -1;

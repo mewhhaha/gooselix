@@ -114,14 +114,31 @@ fn measure_local(label: const u8[:], kind: const u8[:]) {
     local_columns[1] = max(local_columns[1], kind.len);
 }
 
-fn completion_payload(item: Item) -> const u8[:] {
+fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
+    if preview >= 0 && preview != menu.preview_index { menu.preview_index = -1; }
     if item.completion_queue < 0 { return menu.data[item.a..item.b]; }
     if item.completion_queue >= completion_queues.len { return ""; }
     let queue .= completion_queues[item.completion_queue];
     if queue.provider != item.provider { return ""; }
     let options = svc_pool::view(completion_items,queue.items);
     if item.completion_option < 0 || item.completion_option >= options.len { return ""; }
-    cached_field(queue,options[item.completion_option].encoded)
+    let current = options[item.completion_option].encoded;
+    if preview < 0 { return cached_field(queue, current); }
+    // A provider appends resolved items to its cache. The preceding
+    // byte offsets stay valid even when the pool moves the entire list.
+    if menu.preview_index < 0 {
+        menu.preview_index = preview;
+        menu.preview_a = current.a;
+        menu.preview_b = current.b;
+    }
+    cached_field(queue, CompletionSpan { menu.preview_a, menu.preview_b })
+}
+
+// PromptEvent::Update applies a fresh temporary transaction on every
+// selection key, including wrapping around a one-entry menu.
+fn select_completion(index: i64) {
+    menu.preview_index = -1;
+    if index >= 0 && index < menu.items.len { let _ = completion_payload(menu.items[index], index); }
 }
 
 fn reset_queue(queue: CompletionQueue&) {
