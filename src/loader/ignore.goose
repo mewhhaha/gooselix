@@ -33,6 +33,7 @@ struct Options {
     explorer: bool = false,
     flatten: bool = false,
     all_files: bool = false,
+    helix_ignore: bool = true,
 }
 
 fn options(c: const editor::Config&, explorer: bool) -> Options {
@@ -251,6 +252,7 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
         path::join(dir,".ignore",pathbuf);
         load_rules(r,pathbuf,dir.len,IGNORE);
     }
+    if !r.options.helix_ignore { return git; }
     // WalkBuilder treats the absolute Helix ignore path as an extra
     // ignore file in every directory. Reuse its compiled instructions.
     var i = 0;
@@ -295,9 +297,11 @@ fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
     var file: u8[>..] = [];
     let _ = env("HOME",home);
     if !env("XDG_CONFIG_HOME",xdg) || xdg.len == 0 { path::join(home,".config",xdg); }
-    path::join(xdg,"helix/ignore",file);
-    load_rules(r,file,-1,CUSTOM);
-    file.clear();
+    if r.options.helix_ignore {
+        path::join(xdg,"helix/ignore",file);
+        load_rules(r,file,-1,CUSTOM);
+        file.clear();
+    }
     if r.options.git_global {
         var excluded: u8[>..] = [];
         path::join(home,".gitconfig",file);

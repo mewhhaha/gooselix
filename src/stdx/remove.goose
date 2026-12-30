@@ -34,7 +34,13 @@ fn next_entry(data: const u8[:], offset: i64&) -> const u8[:] {
     return data[a+19..end];
 }
 
-fn every_entry<F>(name: const u8[:], expected: path::Metadata) -> bool {
+// d_type is a display hint for clients such as path completion. A filesystem
+// can return DT_UNKNOWN. Removal always checks the actual descriptor.
+const DT_UNKNOWN: u8 = 0;
+const DT_DIR: u8 = 4;
+const DT_LNK: u8 = 10;
+
+fn every_entry_with_type<F>(name: const u8[:], expected: path::Metadata) -> bool {
     let fd = unix::hx_opendir_at(name,-100);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
@@ -45,10 +51,15 @@ fn every_entry<F>(name: const u8[:], expected: path::Metadata) -> bool {
         if n <= 0 { return n == 0; }
         var offset = 0;
         while offset < n {
+            let record = offset;
             let item = next_entry(data[..n],offset);
-            if item.len == 0 || (item != "." && item != ".." && !F(item)) { return false; }
+            if item.len == 0 || (item != "." && item != ".." && !F(item,data[record+18])) { return false; }
         }
     }
+}
+
+fn every_entry<F>(name: const u8[:], expected: path::Metadata) -> bool {
+    every_entry_with_type(name,expected) { item,kind => F(item) }
 }
 
 fn empty_directory(name: const u8[:], expected: path::Metadata) -> bool {

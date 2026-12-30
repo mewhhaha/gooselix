@@ -74,6 +74,27 @@ fn nth(s: const u8[:], index: i64) -> const u8[:] {
     return s[start..past];
 }
 
+// Command completion retains the exclusive byte end of each label. The
+// prompt and its grid can both jump directly to a selected row on Tab.
+fn indexed(s: const u8[:], ends: const i64[:], index: i64) -> const u8[:] {
+    let start = if index == 0 { 0 } else { ends[index-1]+1 };
+    s[start..ends[index]]
+}
+
+fn index_labels(s: const u8[:], ends: i64[>..]&) -> i64 {
+    ends.clear();
+    var longest = 0;
+    var start = 0;
+    while start < s.len {
+        var end = start;
+        while end < s.len && s[end] != '\n' { end++; }
+        ends.push(end);
+        longest = max(longest,end-start);
+        start = end+1;
+    }
+    longest
+}
+
 fn count(s: const u8[:]) -> i64 {
     if s.len == 0 { return 0; }
     return hx::line_count(s);

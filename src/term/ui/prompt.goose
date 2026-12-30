@@ -6,6 +6,7 @@ import core.chars;
 import core.graphemes;
 import core.syntax.highlighter;
 import loader.walk;
+import term.ui.line;
 import term.ui.text_decorations;
 import tui.text;
 import tui.buffer;
@@ -180,15 +181,18 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
 // entry replaces the whole grid, preserving the prompt and its caret.
 fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
                       documentation: const u8[:] = "", styles: const walk::EntryKind[:] = []) {
+    var ends: i64[>..] = [];
+    let longest = line::index_labels(items,ends);
+    prompt_suggestions(f,items,selected,documentation,styles,ends,longest);
+}
+
+fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:],
+                      styles: const walk::EntryKind[:], ends: const i64[:], longest: i64) {
     let a = clip_bottom(f.bounds,1);
     if area(a) == 0 { return; }
-    var rows: TextLine[>..] = [];
-    item_lines(items,rows);
-    var longest = 30;
-    for row in rows { longest = max(longest,row.end-row.start); }
-    let columns = max(1,a.width / longest);
+    let columns = max(1,a.width / max(30,longest));
     let col_width = (a.width-columns) / columns;
-    let height = min(min(10,a.height),(rows.len+columns-1) / columns);
+    let height = min(min(10,a.height),(ends.len+columns-1) / columns);
     let top = bottom(a) - height;
     if height > 0 {
         let page = columns * height;
@@ -198,8 +202,8 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
         let directory = patch(normal,get_style(f.theme,"ui.text.directory"));
         let symlink = patch(normal,get_style(f.theme,"ui.text.symlink"));
         fill(f,rect(a.x,top,a.width,height),normal);
-        for i in offset..min(rows.len,offset+page) {
-            let row = rows[i];
+        for i in offset..min(ends.len,offset+page) {
+            let label = line::indexed(items,ends,i);
             let x = a.x + (i-offset) / height * (1+col_width);
             let y = top + (i-offset) % height;
             let style = if i == selected { active }
@@ -207,7 +211,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
                         else if styles[i] == walk::EntryKind.Directory { directory }
                         else if styles[i] == walk::EntryKind.Symlink { symlink }
                         else { normal };
-            let _ = set_string(f,x,y,items[row.start..row.end],max(0,col_width-1),style);
+            let _ = set_string(f,x,y,label,max(0,col_width-1),style);
         }
     }
     if documentation.len == 0 || f.bounds.height < 2 || a.width < 5 { return; }
@@ -219,6 +223,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
     let h = min(f.bounds.height,required+2);
     let style = cleared(f,"ui.help");
     let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
+    var rows: TextLine[>..] = [];
     let _ = plain_layout(documentation,width-4,rows);
     plain_text(f,clip_right(clip_left(box,1),1),documentation,rows,style);
 }

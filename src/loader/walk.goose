@@ -44,24 +44,11 @@ fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
     if directory { out.push('/'); }
 }
 
-// filename_impl retains the native directory order for equal fuzzy scores.
-// The unfiltered completion list is sorted after adding directory suffixes.
-fn completion_entries(dir: const u8[:], meta: path::Metadata, names: u8[>..]&) -> bool {
-    disk::every_entry(dir,meta) { item =>
-        if !contains(item,'\n') && encoding::valid_utf8(item) {
-            names.append(item);
-            names.push('\n');
-        }
-        true
-    }
-}
-
 fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:],
-            meta: path::Metadata, parent_git: i64, symlink: bool = false, completing: bool = false) -> bool {
+            meta: path::Metadata, parent_git: i64, symlink: bool = false) -> bool {
     if symlink { for frame in stack { if frame.inode == meta.inode { return false; } } }
     let start = names.len;
-    let ok = if completing { completion_entries(dir,meta,names) } else { list_dir(dir,names) };
-    if !ok { names.pop_n(names.len - start); return false; }
+    if !list_dir(dir,names) { names.pop_n(names.len - start); return false; }
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
     let git = directory_rules(r,dir,parent_git);
@@ -92,9 +79,6 @@ root struct Walker {
     seen: i64[>..] = [],
     flattening: bool = false,
     parent_pending: bool = false,
-    completing: bool = false,
-    directories_only: bool = false,
-    kinds: EntryKind[>..] = [],
     offset: i64 = 0,
     opts: Options = Options {},
 }
@@ -117,12 +101,11 @@ fn flatten_step(w: Walker&) -> bool {
     return false;
 }
 
-fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
+fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
     if !path::canonicalize(root,w.original) || !path::directory(w.original) {
         format(err,"Not a directory: ",root);
         return false;
     }
-    if rules.options.depth == 0 { return true; }
     if !physical(w.original,w.base) {
         w.base.clear();
         w.base.append(w.original);
@@ -130,8 +113,14 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     if w.original != w.base { w.logical.append(w.original); }
     w.full.append(w.base);
     w.offset = if w.base.len == 1 { 1 } else { w.base.len + 1 };
+    return true;
+}
+
+fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
+    if !resolve_root(w,root,err) { return false; }
+    if rules.options.depth == 0 { return true; }
     let parent_git = initial_rules(rules,w.base,w.original);
-    if !push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git,false,w.completing) {
+    if !push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git) {
         format(err,"Cannot read directory: ",root);
         return false;
     }
@@ -189,14 +178,6 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         let entry_dir = dir && (!symlink || opts.follow);
         if !entry_dir && !opts.all_files && compressed(name) { continue; }
         if ignored(rules,w.full,name,entry_dir,frame.git,w.logical) { continue; }
-        if w.completing {
-            // A linked directory takes a slash for :open but keeps the
-            // symlink color for both :open and :cd.
-            if w.directories_only && !dir { continue; }
-            add(out,w.full[w.offset..],dir && !w.directories_only);
-            w.kinds.push(if symlink { EntryKind.Symlink } else if dir { EntryKind.Directory } else { EntryKind.File });
-            continue;
-        }
         if dir {
             if opts.explorer {
                 if opts.flatten { w.seen.clear(); w.flattening = true; }
@@ -261,20 +242,69 @@ fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> 
     return true;
 }
 
-// ui::completers::filename_impl uses the file type from the walk itself.
-// Avoid another pair of metadata calls on every redraw of the prompt.
-fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: EntryKind[>..]&) {
+// The command prompt walks a single directory. Directory entries already
+// supply their type on most filesystems. Only unknown types and symlinks
+// need a separate lookup. Ignore rules use the link's type, whereas the
+// :cd filter and :open trailing slash use its target.
+fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git: i64,
+                    directory: bool, absolute: bool, out: u8[>..]&, kinds: EntryKind[>..]&) {
+    if contains(name,'\n') || !encoding::valid_utf8(name) { return; }
+    var link = kind == disk::DT_LNK;
+    var dir = kind == disk::DT_DIR;
+    if kind == disk::DT_UNKNOWN || link || rules.list.len > 0 {
+        w.full.pop_n(w.full.len-w.base.len);
+        if w.base.len > 1 { w.full.push('/'); }
+        w.full.append(name);
+        if kind == disk::DT_UNKNOWN {
+            let meta = path::metadata(w.full,false);
+            if !meta.exists { return; }
+            dir = (meta.mode & 0xF000) == 0x4000;
+            link = (meta.mode & 0xF000) == 0xA000;
+        }
+        if rules.list.len > 0 {
+            if w.logical.len != 0 {
+                w.logical.pop_n(w.logical.len-w.original.len);
+                if w.logical.len > 1 { w.logical.push('/'); }
+                w.logical.append(name);
+            }
+            if ignored(rules,w.full,name,dir,git,w.logical) { return; }
+        }
+        if link { dir = path::directory(w.full); }
+    }
+    if directory && !dir { return; }
+    if absolute {
+        if out.len > 0 { out.push('\n'); }
+        path::join(w.original,name,out);
+        if dir && !directory { out.push('/'); }
+    } else { add(out,name,dir && !directory); }
+    kinds.push(if link { EntryKind.Symlink } else if dir { EntryKind.Directory } else { EntryKind.File });
+}
+
+// ui::completers::filename_impl retains native directory order for tied
+// fuzzy scores and sorts unfiltered results after adding directory suffixes.
+fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: EntryKind[>..]&,
+                    absolute: bool = false) {
     let opts = Options { parents:true,ignore:true,git_ignore:true,git_global:true,
-                         git_exclude:true,depth:1,explorer:true,all_files:true, .. };
-    var w = Walker { completing:true,directories_only:directory, .. };
+                         git_exclude:true,depth:1,helix_ignore:false, .. };
+    var w = Walker {};
     var patterns = glob::Set {};
     var list: Rule[>..] = [];
     var rules = Rules { patterns:patterns,list:list,options:opts };
     var err: u8[>..] = [];
-    if !begin(w,rules,root,err) { return; }
-    w.parent_pending = false;
-    let _ = advance(w,rules,out,-1);
-    kinds.append(w.kinds);
+    if !resolve_root(w,root,err) { return; }
+    // For a bare tilde the root itself also has a nonempty absolute
+    // label. A normal relative walk filters this empty first result.
+    if absolute {
+        if contains(w.original,'\n') || !encoding::valid_utf8(w.original) { return; }
+        add(out,w.original,!directory && w.original.len > 1);
+        kinds.push(EntryKind.Directory);
+    }
+    let parent_git = initial_rules(rules,w.base,w.original);
+    let git = directory_rules(rules,w.base,parent_git);
+    let _ = disk::every_entry_with_type(w.base,path::metadata(w.base)) { item,kind =>
+        completion_entry(w,rules,item,kind,git,directory,absolute,out,kinds);
+        true
+    };
 }
 
 fn files(root: const u8[:], cfg: const editor::Config&, out: u8[>..]&, err: u8[>..]&) -> bool {

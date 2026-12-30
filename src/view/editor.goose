@@ -187,6 +187,8 @@ root struct Editor {
     prompt_register: bool = false,
     prompt_original: u8[>..] = [],
     prompt_offsets: i64[>..] = [],
+    prompt_ends: i64[>..] = [],
+    prompt_width: i64 = 0,
     prompt_styles: walk::EntryKind[>..] = [],
     prompt_matches: reg::Span[>..] = [],
     prompt_dirty: bool = true,

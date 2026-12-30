@@ -94,28 +94,42 @@ fn program_names(out: u8[>..]&) {
 }
 
 fn file_names(e: const Editor&, part: const u8[:], directory: bool, out: u8[>..]&,
-              styles: walk::EntryKind[>..]&) -> i64 {
+              styles: walk::EntryKind[>..]&, home_name: u8[>..]&) -> i64 {
     if part == "~" {
-        path::expand_tilde(part,out);
-        if !directory && !ends_with(out,"/") { out.push('/'); }
-        styles.push(walk::EntryKind.Directory);
+        // A bare '~' matches the expanded basename against absolute
+        // paths. Typing '~/' instead completes children of the home.
+        var home: u8[>..] = [];
+        path::expand_tilde(part,home);
+        while home.len > 1 && home[home.len-1] == '/' { home.pop(); }
+        home_name.append(path::basename(home));
+        let parent = if home_name.len == 0 { e.cwd[..] } else { path::parent(home) };
+        walk::completion_names(parent,directory,out,styles,true);
         return 0;
     }
     let slash = path::last_separator(part,'/')+1;
     var dir: u8[>..] = [];
     if slash == 0 { dir.append(e.cwd); } else { path::expand_tilde(part[..slash],dir); }
     walk::completion_names(dir,directory,out,styles);
-    return slash;
+    // Path::file_name returns None for a trailing parent component.
+    return if part[slash..] == ".." { part.len } else { slash };
+}
+
+fn finish_option(e: Editor&, offset: i64) {
+    let n = e.prompt_ends.len;
+    let start = if n == 0 { 0 } else { e.prompt_ends[n-1]+1 };
+    e.prompt_width = max(e.prompt_width,e.prompt_options.len-start);
+    e.prompt_ends.push(e.prompt_options.len);
+    e.prompt_offsets.push(offset);
 }
 
 // Stable ordering on a single fuzzy atom mirrors nucleo::Atom::match_list.
 // Use literal punctuation here. Picker-specific query syntax is not active.
 fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, from: i64,
                kind: cmdline::TokenKind, paths: bool = false, flags: bool = false,
-               styles: const walk::EntryKind[:] = []) {
-    let query = token[from..];
+               styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "") {
+    let query = if paths && token[from..] == "~" { home_name } else { token[from..] };
     var m = fuzzy::Matcher {};
-    fuzzy::parse(m,if token == "~" && paths { "" } else { query },paths,false);
+    fuzzy::parse(m,query,paths,false);
     var matches: Suggestion[>..] = [];
     var a = 0;
     var row = 0;
@@ -154,7 +168,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
         } else if kind == cmdline::TokenKind.Expand {
             format_replaced(e.prompt_options,name,"\"","\"\"");
         } else { e.prompt_options.append(name); }
-        e.prompt_offsets.push(base);
+        finish_option(e,base);
         if styles.len > 0 { e.prompt_styles.push(hit.style); }
     }
 }
@@ -193,6 +207,7 @@ fn complete_expansion(e: Editor&, kind: cmdline::TokenKind, content: const u8[:]
 fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, content: const u8[:], offset: i64) {
     var names: u8[>..] = [];
     var styles: walk::EntryKind[>..] = [];
+    var home_name: u8[>..] = [];
     var from = 0;
     var paths = false;
     if name == "theme" { tui::theme_names(names); }
@@ -221,11 +236,11 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
                 from = t.content_start;
             }
         }
-        from += file_names(e,content[from..],name == "directory",names,styles);
+        from += file_names(e,content[from..],name == "directory",names,styles,home_name);
     } else if name == "lsp_workspace_command" || ends_with(name,"language_servers") {
         svc::prompt_names(name,names);
     } else { return; }
-    offer_names(e,names,content,offset,from,kind,paths,false,styles);
+    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name);
 }
 
 fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: i64) {
@@ -283,7 +298,7 @@ fn search_options(e: Editor&) {
         if !starts_with(item,e.prompt) { continue; }
         if e.prompt_offsets.len > 0 { e.prompt_options.push('\n'); }
         format_replaced(e.prompt_options,item,"\n","⏎");
-        e.prompt_offsets.push(i);
+        finish_option(e,i);
     }
 }
 
@@ -296,7 +311,8 @@ fn register_labels(e: Editor&) {
     e.prompt_offsets.clear();
     e.prompt_styles.clear();
     register_options(e,e.prompt_options,true);
-    for _ in line::count(e.prompt_options) { e.prompt_offsets.push(-1); }
+    e.prompt_width = line::index_labels(e.prompt_options,e.prompt_ends);
+    for _ in e.prompt_ends.len { e.prompt_offsets.push(-1); }
 }
 
 fn option_labels(e: Editor&) {
@@ -305,6 +321,8 @@ fn option_labels(e: Editor&) {
     e.prompt_complete = -1;
     e.prompt_options.clear();
     e.prompt_offsets.clear();
+    e.prompt_ends.clear();
+    e.prompt_width = 0;
     e.prompt_styles.clear();
     if e.prompt_kind == "search" || e.prompt_kind == "rsearch" { search_options(e); return; }
     e.prompt_original.clear();
@@ -343,13 +361,13 @@ fn complete_prompt(e: Editor&, direction: i64) {
     e.prompt_complete = (e.prompt_complete+direction+n)%n;
     let offset = e.prompt_offsets[e.prompt_complete];
     e.prompt.clear();
-    if offset < 0 { e.prompt.append(line::nth(e.prompt_options,e.prompt_complete)); }
+    if offset < 0 { e.prompt.append(line::indexed(e.prompt_options,e.prompt_ends,e.prompt_complete)); }
     else if e.prompt_kind == "search" || e.prompt_kind == "rsearch" {
         let span = e.prompt_matches[offset];
         e.prompt.append(e.prompt_original[span.start..span.end]);
     } else {
         e.prompt.append(e.prompt_original[..min(e.prompt_original.len,offset)]);
-        e.prompt.append(line::nth(e.prompt_options,e.prompt_complete));
+        e.prompt.append(line::indexed(e.prompt_options,e.prompt_ends,e.prompt_complete));
     }
     e.prompt_pos = e.prompt.len;
     if n == 1 && ends_with(e.prompt,"/") && direction > 0 { e.prompt_dirty = true; }

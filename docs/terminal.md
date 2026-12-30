@@ -191,6 +191,12 @@ flags. The completion grid pages when the selection crosses a screenful.
 Path suggestions in `:open` and `:cd` use the theme's `ui.text.directory`
 and `ui.text.symlink` styles. Links to directories keep the link color.
 The `:open` prompt adds a trailing slash so you can keep completing a path.
+Editing a query reads the directory again. Tab and Shift-Tab reuse the
+matching labels and their byte offsets, including when a name needs quotes.
+Gooselix applies each suggestion to the original argument. This preserves
+the directory prefix when cycling back from a quoted path, where the fork
+can leave a stray quote. As in Helix, these prompts respect `.ignore` and
+Git ignore rules. Helix-specific ignore files apply to file pickers.
 
 Set `editor.bufferline` to `"multiple"` to show file names above the
 views when more than one document is open. The other modes are `"always"`
@@ -570,6 +576,11 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   keyboard negotiation, adaptive colors, completion preview cancellation
   and acceptance, command and prefix help, CJK soft wrapping, the
   bufferline, and restoration on exit.
+- `python3 -B tests/tui_prompt.py` times the first `:open` directory
+  listing, six filtered queries and repeated Tab and Shift-Tab presses
+  through a pseudo-terminal. It creates 25,000 empty files in a temporary
+  directory. Use `--entries` to change this count or `--editor` to select
+  another build.
 - `python3 -B tests/tui_entities.py` checks the HTML5 named character
   references used by popup Markdown against the Python standard library.
   Pass `--write` to regenerate the table.

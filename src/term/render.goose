@@ -171,7 +171,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         }
         var docs: u8[>..] = [];
         if e.prompt_kind == "command_mode" { command_documentation(e.prompt,docs); }
-        tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs,e.prompt_styles);
+        tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs,e.prompt_styles,e.prompt_ends,e.prompt_width);
         tui::prompt(f,e.prompt_label,e.prompt,e.prompt_pos,reg::get(history,0),
                     is_regex_prompt(e.prompt_kind),e.config.view.cursor_insert);
     } else {

@@ -28,6 +28,14 @@ class Protocol(Sandbox):
         self.packet = self.data
         self.data = b""
 
+    def prompt_frame(self, line):
+        until = time.monotonic() + 5
+        while not self.data or not any(row.rstrip() == line for row in self.frames.rendered):
+            self.read(until - time.monotonic())
+        self.packet = self.data
+        self.data = b""
+        return "\n".join("".join(row) for row in self.frames.rows.values())
+
     def setUp(self):
         super().setUp()
         # Stable baseline independent of /usr/share/terminfo on this host.
@@ -406,13 +414,10 @@ inherits = "default"
         (self.root / "pathlink").symlink_to("path folder")
         self.start("sample.txt")
         self.send(b":open path")
-        until = time.monotonic() + 5
-        while not any(line.startswith(b":open path") for line in self.frames.rendered):
-            self.read(until - time.monotonic())
-        self.assertIn(b"38;2;18;52;86", self.data)
-        self.assertIn(b"38;2;69;103;137", self.data)
-        self.assertIn(b"'path folder/'", terminal.CSI.sub(b"", self.data))
-        self.data = b""
+        visible = self.prompt_frame(b":open path")
+        self.assertIn(b"38;2;18;52;86", self.packet)
+        self.assertIn(b"38;2;69;103;137", self.packet)
+        self.assertIn("'path folder/'", visible)
         # Equally scored prefixes follow read_dir. The link still points
         # at a directory and can be completed further in :open.
         first = next(p for p in os.listdir(self.root) if p.startswith("path"))
@@ -425,6 +430,88 @@ inherits = "default"
         self.assertIn("'path folder'", visible)
         self.assertIn("pathlink", visible)
         self.assertNotIn("pathlink/", visible)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
+    def test_command_path_quotes(self):
+        self.file("sample.txt", b"sample\n")
+        self.file("unique/.hidden", b"hidden file\n")
+        self.file("unique/entry one.txt", b"regular file\n")
+        self.start("sample.txt")
+        self.send(b":open unique/")
+        visible = self.prompt_frame(b":open unique/")
+        self.assertIn("'unique/entry one.txt'", visible)
+        # A quoted match replaces the whole argument, whereas the next
+        # match replaces just the basename of the original line.
+        self.send(b"\t")
+        self.prompt_frame(b":open unique/.hidden")
+        self.send(b"\t")
+        self.prompt_frame(b":open 'unique/entry one.txt'")
+        self.send(b"\x1b[Z")
+        self.prompt_frame(b":open unique/.hidden")
+        self.send(b"\r")
+        terminal.Terminal.expect(self, b"hidden file")
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_command_path_refresh(self):
+        self.file("sample.txt", b"sample\n")
+        self.file("files/.helix/ignore", b"local.txt\n")
+        self.file("config/helix/ignore", b"local.txt\n")
+        self.file("files/.ignore", b"library.txt\n")
+        self.file("files/library.txt", b"ignored\n")
+        target = self.file("files/local.txt", b"visible\n")
+        link = target.with_name("link")
+        link.symlink_to(".")
+        self.start("sample.txt")
+        self.send(b":open files/l")
+        visible = self.prompt_frame(b":open files/l")
+        self.assertIn("local.txt", visible)
+        self.assertIn("link/", visible)
+        self.assertNotIn("library.txt", visible)
+        link.unlink()
+        link.symlink_to("local.txt")
+        added = self.file("files/live.txt", b"new file\n")
+        self.send(b"i")
+        visible = self.prompt_frame(b":open files/li")
+        self.assertIn("link", visible)
+        self.assertNotIn("link/", visible)
+        self.assertIn("live.txt", visible)
+        self.assertNotIn("library.txt", visible)
+        added.unlink()
+        link.unlink()
+        self.send(b"\x7f")
+        visible = self.prompt_frame(b":open files/l")
+        self.assertNotIn("live.txt", visible)
+        self.assertNotIn("link/", visible)
+        self.assertIn("local.txt", visible)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
+    def test_command_home_paths(self):
+        self.file("sample.txt", b"sample\n")
+        self.file("actual/nested.txt", b"nested\n")
+        self.file("demo.old", b"old\n")
+        home = self.root / "demo"
+        home.symlink_to("actual")
+        sibling = self.root / "demo-copy"
+        sibling.mkdir()
+        self.env["HOME"] = str(home)
+        self.start("sample.txt")
+        self.send(b":open ~")
+        visible = self.prompt_frame(b":open ~")
+        self.assertIn(str(home) + "/", visible)
+        self.assertIn(str(sibling) + "/", visible)
+        self.assertIn(str(home) + ".old", visible)
+        self.send(b"/")
+        visible = self.prompt_frame(b":open ~/")
+        self.assertIn("nested.txt", visible)
+        self.assertNotIn(str(home) + ".old", visible)
+        self.send(b"\x1b[27u:cd ~")
+        visible = self.prompt_frame(b":cd ~")
+        self.assertIn(str(sibling), visible)
+        self.assertNotIn(str(sibling) + "/", visible)
+        self.assertNotIn(str(home) + ".old", visible)
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 
