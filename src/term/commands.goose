@@ -4,6 +4,8 @@ import term.logging;
 import std;
 import core.chars;
 import core.selection;
+import core.snippets.active;
+import lsp.state;
 import core.syntax;
 import core.syntax.tree_sitter;
 import view.document;
@@ -152,6 +154,12 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd == "dap_edit_condition" { request(e,"prepare_condition",""); return; }
     if cmd == "dap_edit_log" { request(e,"prepare_log",""); return; }
     if picker_command(e,cmd) || start_prompt(e,cmd) { return; }
+    // Resolve the key binding first. A snippet only changes the branch
+    // of smart_tab that would otherwise move to the parent syntax node.
+    if cmd == "smart_tab" && snippet::running(svc::active) && tab_jumps(e) {
+        request(e,"goto_next_tabstop","");
+        return;
+    }
     if syntax_command(e,cmd) {
         if cmd != "match_brackets" && cmd != "smart_tab" { remember(e,cmd,-1); }
         return;

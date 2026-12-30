@@ -92,4 +92,5 @@ fn sync_services(e: Editor&) {
         e.service_active = true;
     }
     svc::indentation(doc.tab_width,doc.indent > 0);
+    svc::snippet_selection(e.ranges);
 }

@@ -3,7 +3,6 @@
 namespace editor;
 import os;
 import core.chars;
-import core.snippets.active;
 import core.syntax.transport;
 import view.document;
 import view.editor;
@@ -51,8 +50,7 @@ fn handle_request(e: Editor&) {
     } else if starts_with(cmd,"workspace-") { workspace_command(e,cmd); }
     else if starts_with(cmd,"tree-sitter-") { inspect_syntax(e,cmd); }
     else if !invoke_service(e,cmd,arg) {
-        if cmd == "goto_next_tabstop" || cmd == "goto_prev_tabstop" { message(e,"No active snippet"); }
-        else { command_error(e,cmd,"Unavailable in this buffer"); }
+        command_error(e,cmd,"Unavailable in this buffer");
     }
 }
 
@@ -112,10 +110,6 @@ fn app_key(e: Editor&, key: const u8[:]) {
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
         return;
-    }
-    if e.mode == Mode.Insert && (key == "tab" || key == "S-tab") && snippet::running(svc::active) {
-        let action = if key == "tab" { "goto_next_tabstop" } else { "goto_prev_tabstop" };
-        if invoke_service(e,action,"") { return; }
     }
     if e.mode == Mode.Insert && svc::placeholder_pending {
         // The snippet callback is a fallback. Bound commands run without

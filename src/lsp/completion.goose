@@ -274,27 +274,6 @@ fn snippet_context(at: i64) -> snippet::Context {
     };
 }
 
-fn placeholder_choices() {
-    if !snippet::running(active) { return; }
-    let s = active.stops[active.current];
-    if s.choice_start >= s.choice_end { return; }
-    begin_menu("Choices", -1, true);
-    snippet::choices(active.choices[s.choice_start..s.choice_end]) { label =>
-        add_item(label, Item { kind: ItemKind.Completion, row: 3, .. }, label);
-    };
-}
-
-fn choose_placeholder(text: const u8[:]) {
-    var ranges: hx::Range[>..] = [];
-    snippet::selections(active, ranges);
-    var offset = 0;
-    for r in ranges {
-        edit(r.anchor, r.head, text);
-        offset += text.len - (r.head - r.anchor);
-        select(hx::point(r.head + offset));
-    }
-}
-
 struct Insertion {
     start: i64, end: i64, primary: bool,
     replacement: const u8[:],
@@ -358,12 +337,6 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
     if item.kind != ItemKind.Completion { return -1; }
     let bytes = menu.data[item.a..item.b];
     var ranges: hx::Range[>..] = [];
-    if item.row == 3 {
-        snippet::selections(active, ranges);
-        if ranges.len == 0 { return -1; }
-        let primary = ranges[clamp(buffer.primary, 0, ranges.len - 1)].anchor;
-        return render_preview(ranges, bytes, false, primary, out, edits, selections, select_stops);
-    }
     if item.row != 0 {
         completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);
         return render_preview(ranges, bytes, false, item.start, out, edits, selections, select_stops);
@@ -450,7 +423,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             for change in result.edits {
                 changes.push(diff::Change { change.start, change.end, change.a, change.b });
             }
-            snippet::map_changes(active, changes);
+            snippet::map_changes(active, buffer.text, changes, result.data);
         }
         snippet::insert_subsnippet(active, inserted);
         result.primary = snippet::primary(active, primary_pos);
@@ -459,7 +432,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         else {
             inserted_version = buffer.version;
             placeholder_pending = true;
-            placeholder_choices();
+            snippet_boundary = true;
         }
     }
 }
@@ -471,6 +444,5 @@ fn apply_completion(item: json::Node?, cursor: i64, provider: i64 = -1) {
 }
 
 fn local_completion(item: Item, label: const u8[:]) {
-    if item.row == 3 { choose_placeholder(label); return; }
     insert_completion(item.index, hx::range(item.start, item.end), label, false, null, item.row);
 }

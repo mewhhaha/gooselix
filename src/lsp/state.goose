@@ -43,6 +43,33 @@ fn trust(allow: bool, servers: bool = true) {
 var active = snippet::Active {};
 var inserted_version: i64 = -1;
 var placeholder_pending = false;
+var snippet_boundary = false;
+
+// SelectionDidChange in helix-term/src/handlers/snippet.rs. Installing a
+// tabstop itself runs before the snippet becomes active. In particular,
+// a zero-width stop at its end may cover the following grapheme until the
+// user moves the selection or changes the document.
+fn snippet_selection(ranges: const hx::Range[:]) {
+    if !snippet::running(active) { return; }
+    if snippet::valid_selection(active, ranges) { snippet_boundary = false; return; }
+    if snippet_boundary {
+        var expected: hx::Range[>..] = [];
+        snippet::selections(active, expected);
+        var primary = 0;
+        hx::ensure_invariants(buffer.text, expected, primary);
+        if expected.len == ranges.len {
+            var same = true;
+            for r, i in ranges {
+                if r.anchor != expected[i].anchor || r.head != expected[i].head { same = false; break; }
+            }
+            if same { return; }
+        }
+    }
+    snippet::clear(active);
+    placeholder_pending = false;
+    snippet_boundary = false;
+    event::request_redraw(redraw);
+}
 
 // Only the first literal key after entering a placeholder replaces its
 // default. Motion or an unrelated selection change leaves the text intact.
@@ -105,11 +132,12 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
         buffer.spaces = spec.spaces;
     } else if snippet::running(active) && inserted_version != buffer.version {
         placeholder_pending = false;
-        if edits.len > 0 { snippet::map_changes(active, edits); }
+        snippet_boundary = false;
+        if edits.len > 0 { snippet::map_changes(active, buffer.text, edits, text); }
         else {
             var changes: diff::Change[>..] = [];
             diff::compare_ropes(buffer.text, text, changes);
-            snippet::map_changes(active, changes);
+            snippet::map_changes(active, buffer.text, changes, text);
         }
     }
     inserted_version = -1;
@@ -124,11 +152,22 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
 }
 
 fn tabstop(forward: bool, cursor: i64) -> bool {
-    if !snippet::valid(active, cursor) { snippet::clear(active); return false; }
-    if !snippet::advance(active, forward) { return false; }
+    if !snippet::running(active) || !snippet::valid(active, cursor) {
+        snippet::clear(active);
+        placeholder_pending = false;
+        return false;
+    }
+    if !snippet::advance(active, forward) {
+        // Moving backwards from the first stop ends the session.
+        snippet::clear(active);
+        placeholder_pending = false;
+        event::request_redraw(redraw);
+        return true;
+    }
     result.primary = snippet::primary(active, cursor);
     snippet::selections(active, result.selections);
     placeholder_pending = snippet::running(active);
+    snippet_boundary = placeholder_pending;
     if !placeholder_pending { snippet::clear(active); }
     event::request_redraw(redraw);
     true

@@ -707,8 +707,39 @@ fn test_snippets() {
     assert(sels.len == 2 && sels[0] == hx::range(11, 18));
     assert(snippet::advance(active, true) && snippet::advance(active, false));
     assert(!snippet::advance(active, false));
-    snippet::map_changes(active, [diff::Change { 4, 4 + nested.text.len, 0, 0 }]);
+    var old: u8[>..] = [];
+    old.append("    ");
+    old.append(nested.text);
+    snippet::map_changes(active, old, [diff::Change { 4, 4 + nested.text.len, 0, 0 }], "");
     assert(!snippet::running(active) && !snippet::valid(active, 4));
+    snippet::insert(active, nested, 4);
+    snippet::insert(active, nested, 64);
+    snippet::activate(active);
+    assert(snippet::valid_selection(active, [hx::range(6,4), hx::range(67, 70)]));
+    assert(snippet::valid_selection(active, [hx::range(74,76)]));
+    assert(!snippet::valid_selection(active, [hx::range(4,5), hx::range(63, 65)]));
+    assert(!snippet::valid_selection(active, [hx::range(6,67)]));
+    assert(!snippet::valid_selection(active, [hx::point(4 + nested.text.len)]));
+    assert(snippet::primary(active, 74) == 2);
+    // Initial stop ends stay before an insertion at the end. Once activated
+    // by navigation, the selected stop and its parent expand together.
+    while old.len < 64 { old.push(' '); }
+    old.append(nested.text);
+    snippet::map_changes(active, old, [diff::Change { 18,18,0,1 }], "x");
+    assert(active.stops[0].end == 18 && active.stops[4].end == 18);
+    assert(snippet::advance(active, true));
+    var edited: u8[>..] = [];
+    edited.append(old[..18]);
+    edited.push('x');
+    edited.append(old[18..]);
+    snippet::map_changes(active, edited, [diff::Change { 18,18,0,1 }], "x");
+    assert(active.stops[0].end == 19 && active.stops[4].end == 19);
+    edited.clear();
+    edited.append(old[..18]);
+    edited.append("xx");
+    edited.append(old[18..]);
+    snippet::map_changes(active, edited, [diff::Change { 11,19,0,3 }], "abc");
+    assert(active.stops[0].start == 11 && active.stops[0].end == 14);
     var cyclic = snippet::Rendered {};
     assert(snippet::render("${1:self $1}", ctx, cyclic) && cyclic.text.len == 0);
     var multi = snippet::Rendered {};

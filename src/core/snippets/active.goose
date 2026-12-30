@@ -3,6 +3,7 @@ namespace snippet;
 
 import core.snippets.render;
 import core.diff;
+import core.transaction;
 import dictionary;
 
 root struct Active {
@@ -10,6 +11,7 @@ root struct Active {
     stops: Stop[>..] = [],
     choices: u8[>..] = [],
     current: i64 = -1,
+    moved: bool = false,
 }
 
 fn clear(active: Active&) {
@@ -17,6 +19,7 @@ fn clear(active: Active&) {
     active.stops.clear();
     active.choices.clear();
     active.current = -1;
+    active.moved = false;
 }
 
 fn insert(active: Active&, rendered: const Rendered&, at: i64) {
@@ -41,6 +44,7 @@ fn insert(active: Active&, rendered: const Rendered&, at: i64) {
 fn activate(active: Active&) {
     sort(active.stops) { a, b => earlier(a, b) };
     active.current = if active.stops.len > 0 { 0 } else { -1 };
+    active.moved = false;
 }
 
 fn running(active: const Active&) -> bool {
@@ -50,6 +54,19 @@ fn running(active: const Active&) -> bool {
 fn valid(active: const Active&, pos: i64) -> bool {
     for span in active.spans { if span.anchor <= pos && pos <= span.head { return true; } }
     false
+}
+
+// The editor keeps ranges sorted and disjoint. A selection crossing a
+// snippet boundary ends the session even if another cursor stays inside.
+fn valid_selection(active: const Active&, ranges: const hx::Range[:]) -> bool {
+    var i = 0;
+    for r in ranges {
+        let start = hx::lo(r);
+        while i < active.spans.len && active.spans[i].head <= start { i++; }
+        if i >= active.spans.len || active.spans[i].anchor > start ||
+           active.spans[i].head < hx::hi(r) { return false; }
+    }
+    true
 }
 
 fn selections(active: const Active&, ranges: hx::Range[>..]&) {
@@ -135,6 +152,7 @@ fn insert_subsnippet(outer: Active&, inner: const Active&) {
     outer.stops.clear();
     outer.stops.append(updated);
     outer.choices.append(inner.choices);
+    outer.moved = true;
 }
 
 fn advance(active: Active&, forward: bool) -> bool {
@@ -150,27 +168,23 @@ fn advance(active: Active&, forward: bool) -> bool {
         while p > 0 && active.stops[p].id == active.stops[p - 1].id { p--; }
     }
     active.current = p;
+    active.moved = true;
     true
 }
 
-fn mapped(pos: i64, changes: const diff::Change[:], after: bool) -> i64 {
-    var delta = 0;
-    for h in changes {
-        if pos < h.start { break; }
-        if pos < h.end || (pos == h.start && h.start == h.end) {
-            return h.start + delta + (if after { h.b - h.a } else { 0 });
-        }
-        delta += (h.b - h.a) - (h.end - h.start);
-    }
-    pos + delta
-}
-
-fn map_changes(active: Active&, changes: const diff::Change[:]) {
-    if !running(active) { return; }
+fn map_changes(active: Active&, old: const u8[:], changes: const diff::Change[:], data: const u8[:]) {
+    if !running(active) || changes.len == 0 { return; }
+    var t = hx::Transaction {};
+    for h in changes { hx::change(t, h.start, h.end, data[h.a..h.b]); }
+    if !hx::prepare(t, old.len) { clear(active); return; }
+    // A replacement keeps its leading boundary in place. A pure insertion
+    // moves the same boundary past the inserted text. Map each sorted run
+    // in one walk so mirrored placeholders scale with the number of cursors.
+    var mapping = hx::Mapping {};
     var empty = true;
     for &span in active.spans {
-        span.anchor = mapped(span.anchor, changes, true);
-        span.head = mapped(span.head, changes, true);
+        span.anchor = hx::map_endpoint(old, t, mapping, span.anchor, hx::Assoc.After);
+        span.head = hx::map_endpoint(old, t, mapping, span.head, hx::Assoc.After);
         if span.head > span.anchor { empty = false; }
     }
     if empty { clear(active); return; }
@@ -178,14 +192,19 @@ fn map_changes(active: Active&, changes: const diff::Change[:]) {
     var parents = dictionary<i64,i64> {};
     for stop in active.stops { let _ = parents.get_or_insert(stop.id, stop.parent); }
     var ancestors = dictionary<i64,bool> {};
-    var id = active.stops[active.current].id;
+    // The initial selection is installed before any tabstop is activated.
+    var id = if active.moved { active.stops[active.current].id } else { -1 };
     while id >= 0 && ancestors.get(id) == null {
         let _ = ancestors.get_or_insert(id, true);
         id = parents.get_or_insert(id, -1);
     }
+    var previous = -1;
+    var end = 0;
     for &s in active.stops {
-        let after = ancestors.get(s.id) != null || s.start == s.end;
-        s.start = mapped(s.start, changes, true);
-        s.end = max(s.start, mapped(s.end, changes, after));
+        if s.id != previous { previous = s.id; end = 0; mapping = hx::Mapping {}; }
+        let assoc = if ancestors.get(s.id) != null || s.start == s.end { hx::Assoc.After } else { hx::Assoc.Before };
+        s.start = max(end, hx::map_endpoint(old, t, mapping, s.start, hx::Assoc.After));
+        s.end = max(s.start, hx::map_endpoint(old, t, mapping, s.end, assoc));
+        end = s.end;
     }
 }

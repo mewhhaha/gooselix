@@ -1533,6 +1533,53 @@ enable = {str(enabled).lower()}
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), "run(v, v, fallback)\n")
 
+    def snippet_keys(self, keys, expected, *, snippet="print(${1:ab},${2:b})$0", config="", error=False):
+        self.env["TEST_SNIPPET"] = snippet
+        self.file("config/helix/config.toml", (
+            '[editor]\nauto-completion = false\n[keys.insert]\n'
+            'C-k = "goto_next_tabstop"\nC-l = "goto_prev_tabstop"\n' + config
+        ).encode())
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r" + keys)
+        if error:
+            self.expect(b"no snippet is currently active")
+        self.send(b"x\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("completion", "didChange")
+        self.assertEqual(self.source.read_text(), expected + "\n")
+
+    def test_snippet_motion_cancels(self):
+        # Crossing the right edge ends the snippet even after moving back.
+        self.snippet_keys(b"\x1b[C" * 5 + b"\x1b[D" * 4 + b"\x0b", "print(abx,b)", error=True)
+
+    def test_snippet_back_before_first(self):
+        self.snippet_keys(b"\x0c\x0b", "print(axb,b)", error=True)
+
+    def test_snippet_previous(self):
+        self.snippet_keys(b"\x0b\x0c", "print(x,b)")
+
+    def test_snippet_final_boundary(self):
+        # A newly installed tabstop may sit on the following newline.
+        self.snippet_keys(b"\x0b", "ax b ", snippet="a$2 b $1")
+
+    def test_snippet_final_edit(self):
+        self.snippet_keys(b"v\x0b", "a b vx", snippet="a$2 b $1", error=True)
+
+    def test_snippet_tab_whitespace(self):
+        self.snippet_keys(b"\t", "    x ", snippet="$1 $2")
+
+    def test_snippet_tab_disabled(self):
+        self.snippet_keys(b"\t", "print(a xb,b)", config="[editor.smart-tab]\nenable = false\n")
+
+    def test_snippet_tab_override(self):
+        self.snippet_keys(b"\t", "print(axb,b)", config='tab = "no_op"\n')
+
+    def test_snippet_choice(self):
+        # Tab should advance past the choice without selecting an option.
+        self.snippet_keys(b"\t", "foo()x", snippet="foo(${1|bar,baz|})$0")
+
     def commit_completion(self, keys, expected, no_reply=False):
         self.env.update(RESOLVE_ITEM="1", DELAY_RESOLVE="1")
         if no_reply:

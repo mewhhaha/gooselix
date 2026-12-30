@@ -229,8 +229,9 @@ fn stop() {
 
 fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if name == "goto_next_tabstop" || name == "goto_prev_tabstop" {
-        if !tabstop(name == "goto_next_tabstop", cursor) { return false; }
-        placeholder_choices();
+        if !tabstop(name == "goto_next_tabstop", cursor) {
+            status("no snippet is currently active", event::Severity.Error);
+        }
         return true;
     }
     if name == "yank-diagnostic" { yank_diagnostic(arg, start, end); return true; }
