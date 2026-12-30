@@ -22,6 +22,7 @@ import lsp.diagnostics;
 import lsp_types.signature_help;
 import lsp.connections;
 import lsp.file_event;
+import lsp.file_requests;
 import lsp_types.progress;
 import lsp.client;
 import lsp.config;
@@ -1075,6 +1076,29 @@ fn test_service_responses() {
     assert(svc::hints.labels == ": int");
     assert(svc::workspace_edit(c, root));
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
+    // A failed pre-rename edit may have changed both active bytes and
+    // earlier hidden revisions, moving every file that followed them.
+    svc::result.paths.append("/one/two");
+    svc::result.original.append("aabb");
+    svc::result.updated.append("AABB");
+    svc::result.files.push(svc::FileEdit { 0, 4, 0, 2, 0, 2 });
+    svc::result.files.push(svc::FileEdit { 4, 8, 2, 4, 2, 4 });
+    assert(svc::stage_revision(0, "longer"));
+    assert(svc::result.files[1].new_a == 6 && svc::result.updated == "longerBB");
+    assert(svc::stage_revision(0, ""));
+    assert(svc::result.files[1].new_a == 0 && svc::result.updated == "BB");
+    assert(svc::stage_revision(0, "AA"));
+    let operation = "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"before\"}";
+    var staged: u8[>..] = [];
+    format(staged, "{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///test\"},\"edits\":[", operation,
+           "]},{\"textDocument\":{\"uri\":\"file:///one\"},\"edits\":[", operation, "]},{\"kind\":\"create\"}]}");
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let changes, error = json::parse(staged, parsed, decoded);
+    assert(error.len == 0);
+    svc::merge_before_operation(c, changes);
+    assert(svc::result.files[1].new_a == 2 && svc::result.updated == "AABB");
+    assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
     svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
     assert(svc::diagnostic_motion("goto_next_diag", 0));
@@ -1222,7 +1246,7 @@ fn test_language_server(root: const u8[:]) {
     issue("rename_symbol", "print");
     assert(svc::result.edits.len == 1 && svc::result.files.len == 1);
     let ext = svc::result.files[0];
-    assert(svc::result.data[ext.new_a..ext.new_b] == "💡 print\n");
+    assert(svc::result.updated[ext.new_a..ext.new_b] == "💡 print\n");
     issue("format");
     assert(svc::result.data == "PR");
     issue("format_selections");
@@ -1924,8 +1948,8 @@ fn test_open_documents(root: const u8[:]) {
     issue("rename_symbol", "other");
     assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
     let edit = svc::result.files[0];
-    assert(svc::result.data[edit.old_a..edit.old_b] == "💡 unsaved\n");
-    assert(svc::result.data[edit.new_a..edit.new_b] == "💡 other\n");
+    assert(svc::result.original[edit.old_a..edit.old_b] == "💡 unsaved\n");
+    assert(svc::result.updated[edit.new_a..edit.new_b] == "💡 other\n");
     svc::clear_result();
     svc::sync_hidden(first, "💡 other\n", "rust", root);
     saved_hidden(first, "💡 other\n", "rust", root);
@@ -2209,8 +2233,8 @@ fn check_rename(old: const u8[:], dest: const u8[:], options: const u8[:], expec
     if moved {
         assert(svc::result.renames.len == 1);
         let entry = svc::result.renames[0];
-        assert(svc::result.data[entry.old_a..entry.old_b] == old);
-        assert(svc::result.data[entry.new_a..entry.new_b] == dest);
+        assert(svc::result.paths[entry.old_a..entry.old_b] == old);
+        assert(svc::result.paths[entry.new_a..entry.new_b] == dest);
         assert(entry.overwrite == (find(options, "overwrite") >= 0));
     }
     assert(file_exists(old));
@@ -2234,7 +2258,7 @@ fn check_resource(file: const u8[:], kind: const u8[:], options: const u8[:], ex
     assert(svc::has_workspace_edits() == staged);
     if staged {
         let entry = if kind == "create" { svc::result.creates[0] } else { svc::result.deletes[0] };
-        assert(svc::result.data[entry.path_a..entry.path_b] == file);
+        assert(svc::result.paths[entry.path_a..entry.path_b] == file);
         assert(entry.overwrite == (find(options, "overwrite") >= 0));
     }
     svc::clear_result();
@@ -2284,7 +2308,7 @@ fn test_save_chain(root: const u8[:]) {
         if edits == 0 {
             assert(svc::result.files.len == 1);
             let extra = svc::result.files[0];
-            assert(svc::result.data[extra.new_a..extra.new_b] == "fixedhelper\n");
+            assert(svc::result.updated[extra.new_a..extra.new_b] == "fixedhelper\n");
         }
         svc::clear_result();
         svc::sync(file, updated, "rust", root);
@@ -2357,8 +2381,8 @@ fn test_async_save(root: const u8[:]) {
             assert(svc::result.workspace_provider == 0 && svc::result.edits.len == 0);
             assert(svc::result.files.len == 1 && edits < expected.len);
             let change = svc::result.files[0];
-            assert(svc::result.data[change.path_a..change.path_b] == file);
-            assert(svc::result.data[change.new_a..change.new_b] == expected[edits]);
+            assert(svc::result.paths[change.path_a..change.path_b] == file);
+            assert(svc::result.updated[change.new_a..change.new_b] == expected[edits]);
             svc::edits_applied(true);
             svc::clear_result();
             svc::sync_hidden(file, expected[edits], "rust", root);
@@ -2397,7 +2421,7 @@ fn test_async_save(root: const u8[:]) {
         if !svc::has_workspace_edits() { continue; }
         assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
         let change = svc::result.files[0];
-        assert(svc::result.data[change.new_a..change.new_b] == "NEW\n");
+        assert(svc::result.updated[change.new_a..change.new_b] == "NEW\n");
         count++;
         svc::clear_result();
         svc::sync_hidden(file, "NEW\n", "rust", root);

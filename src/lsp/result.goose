@@ -31,6 +31,9 @@ root struct Result {
     deletes: ResourceFile[>..] = [],
     workspace_provider: i64 = 0, workspace_id: u8[>..] = [],
     command_provider: i64 = 0, after_command: u8[>..] = [],
+    // Resource operations and hidden-file edits can each occupy a full
+    // document budget. Keep their spans separate from active replacements.
+    paths: u8[>..] = [], original: u8[>..] = [], updated: u8[>..] = [],
     data: u8[>..] = [],
     selections: hx::Range[>..] = [],
     primary: i64 = 0,
@@ -78,6 +81,9 @@ fn clear_result() {
     result.workspace_id.clear();
     result.command_provider = 0;
     result.after_command.clear();
+    result.paths.clear();
+    result.original.clear();
+    result.updated.clear();
     result.data.clear();
     result.selections.clear();
     result.primary = 0;
@@ -132,13 +138,6 @@ fn edit(start: i64, end: i64, replacement: const u8[:]) {
     result.data.append(replacement);
     result.edits.push(Edit { start, end, a, result.data.len });
     event::request_redraw(redraw);
-}
-
-fn apply_edits(doc: lsp::Document, edits: const lsp::TextEdit[:]) {
-    var changes: diff::Change[>..] = [];
-    var replacement: u8[>..] = [];
-    lsp::generate_transaction_from_edits(doc, edits, changes, replacement);
-    for c in changes { edit(c.start, c.end, replacement[c.a..c.b]); }
 }
 
 enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Exception, Execute, Symbol, ServerMessage, Template }

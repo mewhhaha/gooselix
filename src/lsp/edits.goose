@@ -5,6 +5,8 @@ namespace svc;
 import lsp.connections;
 import lsp_types.completion;
 import view.encoding;
+import stdx.fs;
+import platform.linux;
 
 // Wait for the editor to verify every original document and apply the
 // changes before acknowledging an inbound workspace/applyEdit. If a
@@ -52,11 +54,10 @@ fn send_prepared_command() {
 fn read_target(file: const u8[:], out: u8[>..]&) -> bool {
     if cached_text(file, out) { return true; }
     let metadata = path::metadata(file);
-    if !path::regular(metadata) || metadata.size > 32 * 1024 * 1024 { return false; }
-    var data: u8[>..] = [];
+    if !path::regular(metadata) || !disk::read(file, metadata, out) { return false; }
     var encoding_name: u8[>..] = [];
     var bom = false;
-    return read_file(file, data) && encoding::decode(data, "", out, encoding_name, bom);
+    return encoding::decode_in_place(out, "", encoding_name, bom);
 }
 
 // Files are mutated by the editor only after all operations are validated.
@@ -71,10 +72,10 @@ fn file_name(uri: const u8[:], out: u8[>..]&) -> bool {
 fn original_path(file: u8[>..]&) -> bool {
     for n in result.renames.len {
         let r = result.renames[result.renames.len - 1 - n];
-        if file == result.data[r.old_a..r.old_b] { return false; }
-        if file == result.data[r.new_a..r.new_b] {
+        if file == result.paths[r.old_a..r.old_b] { return false; }
+        if file == result.paths[r.new_a..r.new_b] {
             file.clear();
-            file.append(result.data[r.old_a..r.old_b]);
+            file.append(result.paths[r.old_a..r.old_b]);
         }
     }
     true
@@ -82,14 +83,14 @@ fn original_path(file: u8[>..]&) -> bool {
 
 fn file_edit(file: const u8[:]) -> i64 {
     for e, i in result.files {
-        if result.data[e.path_a..e.path_b] == file { return i; }
+        if result.paths[e.path_a..e.path_b] == file { return i; }
     }
     -1
 }
 
 fn staged(entries: const ResourceFile[:], file: const u8[:]) -> bool {
     for entry in entries {
-        if result.data[entry.path_a..entry.path_b] == file { return true; }
+        if result.paths[entry.path_a..entry.path_b] == file { return true; }
     }
     false
 }
@@ -97,7 +98,7 @@ fn staged(entries: const ResourceFile[:], file: const u8[:]) -> bool {
 fn resource_used(file: const u8[:]) -> bool {
     if staged(result.creates, file) || staged(result.deletes, file) { return true; }
     for r in result.renames {
-        if file == result.data[r.old_a..r.old_b] || file == result.data[r.new_a..r.new_b] { return true; }
+        if file == result.paths[r.old_a..r.old_b] || file == result.paths[r.new_a..r.new_b] { return true; }
     }
     false
 }
@@ -129,9 +130,10 @@ fn stage_resource(record: json::Node?, create: bool) -> bool {
         if !target.exists { return rpc::boolean(options, "ignoreIfNotExists"); }
         if !path::regular(target) || rpc::boolean(options, "recursive") { return false; }
     }
-    let a = result.data.len;
-    result.data.append(file);
-    let change = ResourceFile { a, result.data.len, overwrite };
+    if file.len > unix::document_limit() - result.paths.len { return false; }
+    let a = result.paths.len;
+    result.paths.append(file);
+    let change = ResourceFile { a, result.paths.len, overwrite };
     if create { result.creates.push(change); }
     else { result.deletes.push(change); }
     event::request_redraw(redraw);
@@ -156,13 +158,20 @@ fn stage_rename(record: json::Node?) -> bool {
     if target.exists && !overwrite { return rpc::boolean(options, "ignoreIfExists"); }
     if (target.exists && (!source.exists || !path::regular(target))) || document_index(dest) >= 0 ||
        file_edit(dest) >= 0 || dest == buffer.path { return false; }
-    let a = result.data.len;
-    result.data.append(old);
-    let b = result.data.len;
-    result.data.append(dest);
-    result.renames.push(RenameFile { a, b, b, result.data.len, overwrite });
+    if old.len + dest.len > unix::document_limit() - result.paths.len { return false; }
+    let a = result.paths.len;
+    result.paths.append(old);
+    let b = result.paths.len;
+    result.paths.append(dest);
+    result.renames.push(RenameFile { a, b, b, result.paths.len, overwrite });
     event::request_redraw(redraw);
     true
+}
+
+fn changed_size(length: i64, changes: const diff::Change[:]) -> i64 {
+    var size = length;
+    for h in changes { size += (h.b - h.a) - (h.end - h.start); }
+    size
 }
 
 fn apply_to_text(input: const u8[:], encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:],
@@ -173,7 +182,7 @@ fn apply_to_text(input: const u8[:], encoding: lsp::OffsetEncoding, edits: const
     var changes: diff::Change[>..] = [];
     var replacement: u8[>..] = [];
     lsp::generate_transaction_from_edits(doc, edits, changes, replacement);
-    if changes.len == 0 { return false; }
+    if changed_size(input.len, changes) > unix::document_limit() { return false; }
     var last = 0;
     for h in changes {
         out.append(input[last..h.start]);
@@ -184,36 +193,73 @@ fn apply_to_text(input: const u8[:], encoding: lsp::OffsetEncoding, edits: const
     true
 }
 
+// Later TextDocumentEdits address the preceding group's result. Keep
+// only the first base and the latest revision, regardless of how often
+// a provider revisits a file. The two sets have separate stack budgets.
+fn stage_revision(index: i64, text: const u8[:]) -> bool {
+    let file = result.files[index];
+    let end = result.updated.len;
+    let delta = text.len - (file.new_b - file.new_a);
+    if delta > unix::document_limit() - end { return false; }
+    if delta != 0 {
+        if delta > 0 { result.updated.resize(end + delta, 0); }
+        if file.new_b < end {
+            result.updated[file.new_b + delta..end + delta].move_from(result.updated[file.new_b..end]);
+        }
+        if delta < 0 { result.updated.pop_n(-delta); }
+        result.files[index].new_b += delta;
+        for i in index + 1..result.files.len {
+            result.files[i].new_a += delta;
+            result.files[i].new_b += delta;
+        }
+    }
+    result.updated[file.new_a..file.new_a + text.len].move_from(text);
+    true
+}
+
 fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:]) -> bool {
     let previous = file_edit(file);
     var original: u8[>..] = [];
     var updated: u8[>..] = [];
     if previous >= 0 {
         let e = result.files[previous];
-        original.append(result.data[e.new_a..e.new_b]);
-    } else if !staged(result.creates, file) && !read_target(file, original) { return false; }
-    if !apply_to_text(original, encoding, edits, updated) { return true; }
-    if previous < 0 {
-        let a = result.data.len;
-        result.data.append(file);
-        let b = result.data.len;
-        result.data.append(original);
-        result.files.push(FileEdit { a, b, b, result.data.len, 0, 0 });
+        let base = result.updated[e.new_a..e.new_b];
+        if !apply_to_text(base, encoding, edits, updated) { return false; }
+        return stage_revision(previous, updated);
     }
-    let index = if previous >= 0 { previous } else { result.files.len - 1 };
-    result.files[index].new_a = result.data.len;
-    result.data.append(updated);
-    result.files[index].new_b = result.data.len;
+    if !staged(result.creates, file) && !read_target(file, original) { return false; }
+    if !apply_to_text(original, encoding, edits, updated) { return false; }
+    if original == updated { return true; }
+    let limit = unix::document_limit();
+    if file.len > limit - result.paths.len || original.len > limit - result.original.len ||
+       updated.len > limit - result.updated.len || result.files.len >= limit / 48 { return false; }
+    let path_a = result.paths.len;
+    let old_a = result.original.len;
+    let new_a = result.updated.len;
+    result.paths.append(file);
+    result.original.append(original);
+    result.updated.append(updated);
+    result.files.push(FileEdit { path_a, result.paths.len, old_a, result.original.len, new_a, result.updated.len });
     event::request_redraw(redraw);
     true
 }
 
-fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) {
-    if result.edits.len == 0 { apply_edits(current_document(c), edits); return; }
-    // Several TextDocumentEdits can refer to the same file. Each group
-    // addresses the document resulting from the previous group.
-    var original: u8[>..] = [];
+fn stage_active(changes: const diff::Change[:], text: const u8[:]) -> bool {
+    if changed_size(buffer.text.len, changes) > unix::document_limit() { return false; }
+    result.edits.clear();
+    result.data.clear();
+    for change in changes { edit(change.start, change.end, text[change.a..change.b]); }
+    true
+}
+
+fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
+    var changes: diff::Change[>..] = [];
     var updated: u8[>..] = [];
+    if result.edits.len == 0 {
+        lsp::generate_transaction_from_edits(current_document(c), edits, changes, updated);
+        return stage_active(changes, updated);
+    }
+    var original: u8[>..] = [];
     var last = 0;
     for change in result.edits {
         original.append(buffer.text[last..change.start]);
@@ -221,11 +267,9 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) {
         last = change.end;
     }
     original.append(buffer.text[last..]);
-    if !apply_to_text(original, c.client.encoding, edits, updated) { return; }
-    var changes: diff::Change[>..] = [];
+    if !apply_to_text(original, c.client.encoding, edits, updated) { return false; }
     diff::compare_ropes(buffer.text, updated, changes);
-    result.edits.clear();
-    for change in changes { edit(change.start, change.end, updated[change.a..change.b]); }
+    stage_active(changes, updated)
 }
 
 fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?,
@@ -237,15 +281,14 @@ fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::No
         // supply text for a destination that does not exist yet.
         if staged(result.creates, file) { return false; }
         for r in result.renames {
-            if result.data[r.new_a..r.new_b] == file { return false; }
+            if result.paths[r.new_a..r.new_b] == file { return false; }
         }
     } else if !original_path(file) || staged(result.deletes, file) { return false; }
     var edits: lsp::TextEdit[>..] = [];
     if !lsp::read_edits(items, edits) { return false; }
     if file == buffer.path {
         if version >= 0 && version != buffer.version { return false; }
-        active_edits(c, edits);
-        return true;
+        return active_edits(c, edits);
     }
     if version >= 0 {
         let index = document_index(file);
@@ -268,6 +311,9 @@ fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
     result.renames.clear();
     result.creates.clear();
     result.deletes.clear();
+    result.paths.clear();
+    result.original.clear();
+    result.updated.clear();
     result.data.clear();
     false
 }

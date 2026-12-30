@@ -229,7 +229,7 @@ fn service_edits(e: Editor&) -> bool {
     let original = e.doc;
     let mode = e.mode;
     for r in svc::result.creates {
-        let target = svc::result.data[r.path_a..r.path_b];
+        let target = svc::result.paths[r.path_a..r.path_b];
         let meta = path::metadata(target,false);
         if document_id(e,target) >= 0 || (meta.exists && (!r.overwrite || !path::regular(meta))) {
             fail(e,"Workspace edit cancelled: destination already exists");
@@ -237,23 +237,23 @@ fn service_edits(e: Editor&) -> bool {
         }
     }
     for r in svc::result.deletes {
-        if !path::regular(path::metadata(svc::result.data[r.path_a..r.path_b],false)) {
+        if !path::regular(path::metadata(svc::result.paths[r.path_a..r.path_b],false)) {
             fail(e,"Workspace edit cancelled: the file to delete has changed");
             return false;
         }
     }
     for file in svc::result.files {
-        let path = svc::result.data[file.path_a..file.path_b];
+        let path = svc::result.paths[file.path_a..file.path_b];
         if svc::staged(svc::result.creates,path) { ids.push(-1); continue; }
         let id = load_document(e,path);
         if id < 0 { return false; }
-        let old = svc::result.data[file.old_a..file.old_b];
+        let old = svc::result.original[file.old_a..file.old_b];
         let valid = if id == original { e.text == old } else { stored_text(e.docs[id]) == old };
         if !valid { fail(e,"Workspace edit cancelled: a file changed"); return false; }
         ids.push(id);
     }
     for r in svc::result.renames {
-        let target = svc::result.data[r.new_a..r.new_b];
+        let target = svc::result.paths[r.new_a..r.new_b];
         if document_id(e,target) >= 0 || (!r.overwrite && path::metadata(target,false).exists) {
             fail(e,"Workspace edit cancelled: destination already exists");
             return false;
@@ -264,15 +264,47 @@ fn service_edits(e: Editor&) -> bool {
         hx::change(t,edit.start,edit.end,svc::result.data[edit.a..edit.b]);
     }
     if !hx::prepare(t,e.text.len) { fail(e,"Workspace edit cancelled: invalid changes"); return false; }
+    // Reserve room for the entire edit before creating a file or changing
+    // any text. History stores both sides of each replacement. Keep the
+    // computed diffs for applying hidden documents after this check.
+    var changes: diff::Change[>..] = [];
+    var boundaries: i64[>..] = [];
+    var growth = max(0,e.text.len+t.offset-e.docs[original].reserved_bytes);
+    var undo = 2*t.data.len-t.offset;
+    let limit = unix::document_limit();
+    for file,i in svc::result.files {
+        let old = svc::result.original[file.old_a..file.old_b];
+        let new = svc::result.updated[file.new_a..file.new_b];
+        let reserved = if ids[i] < 0 { 0 } else { e.docs[ids[i]].reserved_bytes };
+        growth += max(0,new.len-reserved);
+        var delta: diff::Change[>..] = [];
+        diff::compare_ropes(old,new,delta);
+        if delta.len > limit/32-changes.len {
+            fail(e,"Workspace edit cancelled: too many changes");
+            return false;
+        }
+        for c in delta { undo += c.end-c.start+c.b-c.a; }
+        boundaries.push(changes.len);
+        changes.append(delta);
+    }
+    boundaries.push(changes.len);
+    if growth > limit-e.reserved_bytes {
+        fail(e,"Edit exceeds the document size limit for this build");
+        return false;
+    }
+    if undo > limit-e.history.data.len {
+        fail(e,"Edit exceeds the undo history size limit for this build");
+        return false;
+    }
     for r in svc::result.creates {
-        let target = svc::result.data[r.path_a..r.path_b];
+        let target = svc::result.paths[r.path_a..r.path_b];
         let ok,overwritten = disk::create_empty(target,r.overwrite);
         if !ok { fail(e,"Could not create file for workspace edit"); return false; }
         queue_file_event(e,"",target,false,overwritten);
     }
     for file,i in svc::result.files {
         if ids[i] >= 0 { continue; }
-        let id = load_document(e,svc::result.data[file.path_a..file.path_b]);
+        let id = load_document(e,svc::result.paths[file.path_a..file.path_b]);
         if id < 0 { return false; }
         if stored_text(e.docs[id]).len > 0 { fail(e,"Workspace edit cancelled: a file changed"); return false; }
         ids[i] = id;
@@ -288,7 +320,10 @@ fn service_edits(e: Editor&) -> bool {
     if e.mode != Mode.Insert { checkpoint(e); }
     for file,i in svc::result.files {
         switch(e,ids[i],0,false);
-        if !replace_document(e,svc::result.data[file.new_a..file.new_b]) {
+        let text = svc::result.updated[file.new_a..file.new_b];
+        var hidden = hx::Transaction {};
+        for c in changes[boundaries[i]..boundaries[i+1]] { hx::change(hidden,c.start,c.end,text[c.a..c.b]); }
+        if !apply(e,hidden) {
             switch(e,original,0,false);
             e.mode = mode;
             e.hidden_changed = true;
@@ -298,12 +333,12 @@ fn service_edits(e: Editor&) -> bool {
     }
     if e.doc != original { switch(e,original,0,false); e.mode = mode; e.hidden_changed = true; }
     for r in svc::result.renames {
-        if !rename_path(e,svc::result.data[r.old_a..r.old_b],svc::result.data[r.new_a..r.new_b],r.overwrite) {
+        if !rename_path(e,svc::result.paths[r.old_a..r.old_b],svc::result.paths[r.new_a..r.new_b],r.overwrite) {
             return false;
         }
     }
     for r in svc::result.deletes {
-        let target = svc::result.data[r.path_a..r.path_b];
+        let target = svc::result.paths[r.path_a..r.path_b];
         if !path::regular(path::metadata(target,false)) || !delete_file(target) {
             fail(e,"Could not delete file for workspace edit");
             return false;

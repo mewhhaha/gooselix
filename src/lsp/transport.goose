@@ -446,7 +446,9 @@ fn restore_input(t: Transport&, deferred: u8[>..]&) {
 fn receive(t: Transport&, body: u8[>..]&) -> bool {
     body.clear();
     if t.handle <= 0 || t.failed { return false; }
-    for cycle in 2 {
+    // Match flush's 256 KiB budget. One read per editor tick otherwise
+    // makes large workspace edits slower than a server's request timeout.
+    for cycle in 9 {
         // Leave headroom for the header and the trailing part of one
         // read, which may contain the beginning of the next message.
         let limit = unix::document_limit();
@@ -460,7 +462,7 @@ fn receive(t: Transport&, body: u8[>..]&) -> bool {
             t.consumed = at + len;
             return true;
         }
-        if t.eof || cycle > 0 { return false; }
+        if t.eof || cycle == 8 { return false; }
         if t.consumed > 0 {
             let n = t.input.len - t.consumed;
             rpc::input(t)[..n].move_from(rpc::input(t)[t.consumed..]);

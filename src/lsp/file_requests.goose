@@ -13,7 +13,12 @@ fn merge_before_operation(c: Connection, changes: json::Node?) {
     var files: FileEdit[>..] = [];
     edits.append(result.edits);
     files.append(result.files);
-    let at = result.data.len;
+    let at = result.paths.len;
+    let base = result.original.len;
+    var active: u8[>..] = [];
+    var updated: u8[>..] = [];
+    active.append(result.data);
+    updated.append(result.updated);
     if merge_workspace_edit(c, changes, true) { return; }
     // Preserve the main workspace edit when the server returned an invalid
     // change or a resource operation that would recursively invoke itself.
@@ -21,7 +26,12 @@ fn merge_before_operation(c: Connection, changes: json::Node?) {
     result.edits.append(edits);
     result.files.clear();
     result.files.append(files);
-    result.data.resize(at, 0);
+    result.paths.resize(at, 0);
+    result.original.resize(base, 0);
+    result.data.clear();
+    result.data.append(active);
+    result.updated.clear();
+    result.updated.append(updated);
 }
 
 fn request_operation(c: Connection, method: const u8[:], params: const u8[:], deadline: i64) {
@@ -42,7 +52,7 @@ fn request_operation(c: Connection, method: const u8[:], params: const u8[:], de
 fn before_operation(key: const u8[:], method: const u8[:], destination: const u8[:], source: const u8[:],
                     directory: bool, deadline: i64) {
     if !file_permitted(destination) || !file_permitted(source) { return; }
-    // The response can append new replacements to result.data.
+    // A response can append paths and replace earlier proposals.
     var name: u8[>..] = [];
     var option: u8[>..] = [];
     name.append(method);
@@ -69,13 +79,13 @@ fn will_resources() {
     if !lsp_enabled || (result.creates.len == 0 && result.renames.len == 0 && result.deletes.len == 0) { return; }
     let deadline = rpc::now() + 5000;
     for r in result.creates {
-        before_operation("willCreate", req::WillCreateFiles, result.data[r.path_a..r.path_b], "", false, deadline);
+        before_operation("willCreate", req::WillCreateFiles, result.paths[r.path_a..r.path_b], "", false, deadline);
     }
     for r in result.renames {
-        before_operation("willRename", req::WillRenameFiles, result.data[r.new_a..r.new_b],
-                         result.data[r.old_a..r.old_b], false, deadline);
+        before_operation("willRename", req::WillRenameFiles, result.paths[r.new_a..r.new_b],
+                         result.paths[r.old_a..r.old_b], false, deadline);
     }
     for r in result.deletes {
-        before_operation("willDelete", req::WillDeleteFiles, result.data[r.path_a..r.path_b], "", false, deadline);
+        before_operation("willDelete", req::WillDeleteFiles, result.paths[r.path_a..r.path_b], "", false, deadline);
     }
 }

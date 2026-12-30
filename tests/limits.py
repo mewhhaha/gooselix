@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import subprocess
+import sys
 
 EXE = Path(os.environ["GOOSELIX_TEST_BIN"]).resolve()
 MIB = 1024 * 1024
@@ -61,6 +62,50 @@ def process_limits(root):
     finally:
         editor.doCleanups()
     print("Subprocess, repeated shell selection and async output limits passed")
+
+
+def workspace_limits():
+    from terminal import Terminal
+    peer = Path(__file__).parent.resolve() / "services" / "large_edits.py"
+    for case in ("revisions", "file", "growth", "history"):
+        editor = Terminal()
+        try:
+            editor.setUp()
+            editor.file("config/helix/languages.toml", f"""[[language]]
+name='rust'
+language-servers=['edits']
+[language-server.edits]
+command='{sys.executable}'
+args=['-B','{peer}','{case}']
+""".encode())
+            main = editor.file("main.rs", b"pr\n")
+            other = editor.file("more.txt", b"old\n")
+            if case == "file":
+                editor.file("too-large.txt", b"a" * (17 * MIB))
+            original = b"old\n" + b"x" * (9 * MIB) + b"\n"
+            if case == "history":
+                original = b"y" * (9 * MIB) + b"\n"
+            helper = editor.file("helper.txt", original)
+            # Its reserve counts even though this open file is never edited.
+            spare = editor.file("spare.txt", b"s" * (4 * MIB))
+            editor.start(main.name, spare.name)
+            try:
+                editor.expect(("ACK-" + case).encode(), timeout=30)
+            except AssertionError:
+                log = editor.root / "large-error"
+                if log.exists():
+                    raise AssertionError(log.read_text())
+                raise
+            editor.send(b":wqa\r")
+            editor.finish()
+            success = case == "revisions"
+            assert (editor.root / "created").exists() == success, case
+            assert main.read_bytes() == (b"ok\n" if success else b"pr\n"), case
+            assert other.read_bytes() == (b"MORE\n" if success else b"old\n"), case
+            assert helper.read_bytes() == (b"final" + original[3:] if success else original), case
+        finally:
+            editor.doCleanups()
+    print("Workspace edit revision, input, growth and undo limits passed")
 
 
 def git_limits(root):
@@ -152,4 +197,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
         process_limits(Path(work))
+        workspace_limits()
         git_limits(Path(work) / "repo")
