@@ -90,8 +90,11 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     var short: u8[>..] = [];
     let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);
-    svc::decorate(f,doc.path,view,node.vp.top,max(1,node.area.height-1));
+    let clip = opts.diagnostics.other_lines == 0 && svc::large_diagnostics();
+    let height = max(1,node.area.height-1);
     if focused {
+        let row = if clip { hx::line_number(e.text,cursor(e),doc.revision) } else { -1 };
+        svc::decorate(f,doc.path,view,node.vp.top,height,row);
         if e.completion && e.completion_selected >= 0 && e.config.preview_completion {
             var edits: svc::Edit[>..] = [];
             var replacement: u8[>..] = [];
@@ -111,6 +114,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         let ranges = if index < 0 { fallback[..] } else { stored_ranges(e.views[index]) };
         let primary = if index < 0 { 0 } else { e.views[index].primary };
         let text = if e.doc == id { e.text[..] } else { stored_text(doc) };
+        let row = if clip && primary >= 0 && primary < ranges.len {
+            hx::line_number(text,hx::cursor(text,ranges[primary]),doc.revision)
+        } else { -1 };
+        svc::decorate(f,doc.path,view,node.vp.top,height,row);
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,ranges,primary,
                        file,mode_name(e.mode),modified,false,opts,doc.path);
     }

@@ -2,6 +2,8 @@
 namespace diagnostic;
 
 import std;
+import dictionary;
+import platform.linux;
 import core.chars;
 
 enum Severity { Hint, Info, Warning, Error }
@@ -53,8 +55,29 @@ fn clear(d: Diagnostics&) { d.entries.clear(); d.data.clear(); }
 
 fn includes(sources: const u8[:], source: const u8[:]) -> bool {
     if sources.len == 0 || source.len == 0 { return false; }
-    for name in split(sources, 0) { if name == source { return true; } }
-    false
+    var a = 0;
+    for c, i in sources {
+        if c != 0 { continue; }
+        if sources[a..i] == source { return true; }
+        a = i + 1;
+    }
+    sources[a..] == source
+}
+
+fn precedes(a: Diagnostic, b: Diagnostic) -> bool {
+    a.start < b.start || (a.start == b.start &&
+        (a.end < b.end || (a.end == b.end && a.level < b.level)))
+}
+
+fn order(d: Diagnostics&) {
+    // The usual case is one provider publishing in source order. The
+    // positions mapped through normal insertions also remain monotonic.
+    for i in 1..d.entries.len {
+        if precedes(d.entries[i], d.entries[i - 1]) {
+            sort(d.entries) { a, b => precedes(a, b) };
+            break;
+        }
+    }
 }
 
 // Push and pull diagnostics must not clear one another. Keep the provider
@@ -62,29 +85,52 @@ fn includes(sources: const u8[:], source: const u8[:]) -> bool {
 fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
                     fresh: const Diagnostics&, unchanged: const u8[:] = "") {
     var retained = Diagnostics {};
-    fn copy(src: const Diagnostics&, entry: Diagnostic) {
+    var headers = dictionary<u64,i64> {};
+    let limit = unix::document_limit();
+    fn copy(src: const Diagnostics&, entry: Diagnostic, batch: i64) -> bool {
+        if retained.entries.len >= limit / 192 { return false; }
+        let key = (((entry.path.a as u64) << 32) | ((batch as u64) << 63)) | (entry.identifier.a as u64);
+        let id = headers.get_or_insert(key, retained.entries.len);
+        let shared = id < retained.entries.len;
+        let size = entry.message.b - entry.message.a + entry.source.b - entry.source.a +
+                   entry.code.b - entry.code.a + entry.data.b - entry.data.a;
+        let extra = if shared { 0 } else { entry.path.b - entry.path.a + entry.identifier.b - entry.identifier.a };
+        if retained.data.len + size + extra > limit { return false; }
         var next = entry;
-        next.identifier = store(retained, field(src, entry.identifier));
-        next.path = store(retained, field(src, entry.path));
+        if shared {
+            next.identifier = retained.entries[id].identifier;
+            next.path = retained.entries[id].path;
+        } else {
+            next.identifier = store(retained, field(src, entry.identifier));
+            next.path = store(retained, field(src, entry.path));
+        }
         next.message = store(retained, field(src, entry.message));
         next.source = store(retained, field(src, entry.source));
         next.code = store(retained, field(src, entry.code));
         next.data = store(retained, field(src, entry.data));
         retained.entries.push(next);
+        true
     }
     for entry in d.entries {
         if entry.server == server && field(d, entry.identifier) == identifier &&
            field(d, entry.path) == path && !includes(unchanged, field(d, entry.source)) { continue; }
-        copy(d, entry);
+        if !copy(d, entry, 0) { return; }
     }
-    for entry in fresh.entries { copy(fresh, entry); }
-    clear(d);
-    d.entries.append(retained.entries);
-    d.data.append(retained.data);
-    sort(d.entries) { a, b =>
-        a.start < b.start || (a.start == b.start &&
-          (a.end < b.end || (a.end == b.end && a.level < b.level)))
-    };
+    if retained.entries.len == 0 && unchanged.len == 0 {
+        if fresh.data.len > limit || fresh.entries.len > limit / 192 { return; }
+        clear(d);
+        d.entries.append(fresh.entries);
+        if fresh.entries.len > 0 { d.data.append(fresh.data); }
+    } else {
+        for entry in fresh.entries {
+            if includes(unchanged, field(fresh, entry.source)) { continue; }
+            if !copy(fresh, entry, 1) { return; }
+        }
+        clear(d);
+        d.entries.append(retained.entries);
+        d.data.append(retained.data);
+    }
+    order(d);
 }
 
 fn contains(entry: Diagnostic, cursor: i64) -> bool {

@@ -238,8 +238,5 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
         count++;
     }
     diagnostics.entries.pop_n(diagnostics.entries.len - count);
-    sort(diagnostics.entries) { a, b =>
-        a.start < b.start || (a.start == b.start &&
-          (a.end < b.end || (a.end == b.end && a.level < b.level)))
-    };
+    diagnostic::order(diagnostics);
 }

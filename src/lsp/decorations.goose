@@ -3,18 +3,35 @@ namespace svc;
 import lsp.services;
 import tui.buffer;
 
-fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:]) {
-    for entry in diagnostics.entries {
-        if diagnostic::field(diagnostics, entry.path) == file {
-            tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
-                            diagnostic::field(diagnostics, entry.message), entry.unnecessary,
-                            entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code));
-        }
-    }
+// With inline diagnostics on every line, off-screen messages determine
+// vertical motion. Otherwise only the visible rows (including crossing
+// spans) and the destination of cursor-follow need complete labels.
+fn large_diagnostics() -> bool {
+    diagnostics.entries.len > 512 || diagnostics.data.len > 65536
 }
 
-fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24) {
-    decorate_diagnostics(frame, file);
+fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, height: i64 = 24,
+                        cursor_line: i64 = -1) {
+    var counts: i64[4] = [0; 4];
+    let clipped = cursor_line >= 0;
+    for entry in diagnostics.entries {
+        if diagnostic::field(diagnostics, entry.path) != file { continue; }
+        if clipped {
+            counts[if entry.level_present { clamp(entry.level, 1, 4) - 1 } else { 3 }]++;
+            let last = max(entry.line, entry.last_line);
+            if (last < top - height || entry.line > top + 2 * height) &&
+               (last < cursor_line - height || entry.line > cursor_line + height) { continue; }
+        }
+        tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
+                        diagnostic::field(diagnostics, entry.message), entry.unnecessary,
+                        entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code));
+    }
+    if clipped { tui::diagnostic_counts(frame, counts); }
+}
+
+fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24,
+            cursor_line: i64 = -1) {
+    decorate_diagnostics(frame, file, top, height, cursor_line);
     let current = dap::current_line(file);
     let source = dap::find_source(file);
     var has_breakpoint = false;

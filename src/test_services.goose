@@ -681,6 +681,59 @@ fn test_edits() {
     check_edits("x", [edit(0, 0, 0, 0, "a"), edit(0, 0, 0, 0, "b")], "abx");
 }
 
+fn test_diagnostic_positions() {
+    var text: u8[>..] = [];
+    // Long UTF-16 ranges, out-of-order rows and offsets in the middle of
+    // surrogate pairs must all agree with a linear walk from the line start.
+    for i in 38 {
+        if i % 4 == 2 { text.append("short\n"); continue; }
+        for j in 128 + i * 7 { text.append(if j % 3 == 2 { "🚀" } else { "ο漢é" }); }
+        text.append(if i % 2 == 0 { "\n" } else { "\r\n" });
+    }
+    for compact in [0, 3] {
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts, compact);
+        for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
+            var cache = lsp::DiagnosticCursor {};
+            let doc = lsp::Document { text, starts, mode };
+            for i in 1200 {
+                let p = lsp::Position { (i * 13 + 5) % 42 - 1, (i * 83) % 1450 - 4 };
+                assert(lsp::diagnostic_position(doc, p, cache) == lsp::lsp_pos_to_pos(doc, p));
+            }
+            for i in 600 {
+                let p = lsp::Position { 7, i + 122 };
+                assert(lsp::diagnostic_position(doc, p, cache) == lsp::lsp_pos_to_pos(doc, p));
+            }
+        }
+    }
+}
+
+fn test_diagnostic_viewport() {
+    diagnostic::clear(svc::diagnostics);
+    let path = diagnostic::store(svc::diagnostics, "/sample");
+    let other = diagnostic::store(svc::diagnostics, "/other");
+    let message = diagnostic::store(svc::diagnostics, "problem");
+    for i in 1001 {
+        let last = if i == 1 { 110 } else { i };
+        svc::diagnostics.entries.push(diagnostic::Diagnostic {
+            start: i * 10, end: last * 10 + 3, line: i, last_line: last,
+            level: i % 4 + 1, level_present: i != 4,
+            path: if i == 1000 { other } else { path }, message: message, ..
+        });
+    }
+    assert(svc::large_diagnostics());
+    var frame = tui::Frame {};
+    svc::decorate_diagnostics(frame, "/sample", 100, 10, 800);
+    assert(frame.diagnostics.len == 53);
+    assert(frame.diagnostics[0].line == 1 && frame.diagnostics[1].line == 90);
+    assert(frame.diagnostics[32].line == 790 && frame.diagnostics[52].line == 810);
+    assert(frame.document_diagnostics == [249, 250, 250, 251]);
+    var all = tui::Frame {};
+    svc::decorate_diagnostics(all, "/sample");
+    assert(all.diagnostics.len == 1000 && all.document_diagnostics[0] == -1);
+    diagnostic::clear(svc::diagnostics);
+}
+
 fn test_diagnostics() {
     var records = diagnostic::Diagnostics {};
     var doc: json::Node[>..] = [];
@@ -3856,6 +3909,8 @@ fn main() {
     test_compact_indexes();
     test_edits();
     test_diagnostics();
+    test_diagnostic_positions();
+    test_diagnostic_viewport();
     test_snippet_parser();
     test_snippets();
     test_git_commands();
