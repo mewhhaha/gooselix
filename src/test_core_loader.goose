@@ -63,8 +63,34 @@ fn test_toml_integer() {
     assert(valid && good && hi == 9223372036854775807 && lo == -hi-1);
 }
 
+fn test_toml_strings() {
+    var raw: u8[>..] = [];
+    assert(toml::decode("\"\"\"\r\nabc\\ \t\r\n   123\"\"\"",raw) && raw == "abc123");
+    raw.clear();
+    assert(toml::decode("\"\"\"\"quote\"\"\"\"",raw) && raw == "\"quote\"");
+    raw.clear();
+    assert(toml::decode("'''''abc'''''",raw) && raw == "''abc''");
+    raw.clear();
+    assert(toml::decode("\"\\e\\xFF\\u2605\\U0001fabf\"",raw) && raw == "\x1bÿ★🪿");
+    for invalid in ["\"bad\\u+012\"", "\"bad\\x-4\"", "'abc\r'", "\"\"\"\\   \"\"\"", "'\x7f'"] {
+        raw.clear();
+        assert(!toml::decode(invalid,raw));
+    }
+    let text = "\xef\xbb\xbf[editor] # test\r\n\"scrolloff\" = 5";
+    var r = toml::Reader {};
+    assert(toml::next(text,r) && r.header && r.section == "editor");
+    assert(toml::next(text,r) && r.key == "scrolloff" && text[r.start..r.end] == "5");
+    assert(!toml::next(text,r) && !r.error);
+    for invalid in ["[editor] mouse=true","x. = 2","x y = 2","\"\"\"a\"\"\" = 1",
+                    "# \x01","# \xff","[editor]\rmouse=true"] {
+        var reader = toml::Reader {};
+        assert(!toml::next(invalid,reader) && reader.error);
+    }
+}
+
 fn main() {
     test_toml_integer();
+    test_toml_strings();
     test_globs();
     test_editor_config();
     print("loader tests passed");

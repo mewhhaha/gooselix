@@ -3,6 +3,7 @@
 // distinguish consecutive [[language]] records with identical section names.
 namespace toml;
 import std;
+import core.chars;
 
 struct Reader {
     section: u8[..512] = "",
@@ -13,6 +14,27 @@ struct Reader {
     start: i64 = 0,
     end: i64 = 0,
     error: bool = false,
+}
+
+// Invalid controls and malformed Unicode are errors even in comments.
+// Check the whole input once before handing out any borrowed values.
+fn invalid_byte(text: const u8[:]) -> i64 {
+    var p = 0;
+    while p < text.len {
+        let c = text[p];
+        if c >= 128 {
+            let _,end = hx::decode_char(text,p);
+            if end <= p+1 { return p; }
+            p = end;
+            continue;
+        }
+        if c == 127 { return p; }
+        if c < 32 && c != '\n' && c != '\t' {
+            if c != '\r' || p+1 == text.len || text[p+1] != '\n' { return p; }
+        }
+        p += 1;
+    }
+    -1
 }
 
 fn skip(s: const u8[:], at: i64) -> i64 {
@@ -52,12 +74,23 @@ fn string_end(s: const u8[:], at: i64) -> i64 {
     let triple = at+2 < s.len && s[at+1] == quote && s[at+2] == quote;
     var p = at+(if triple { 3 } else { 1 });
     while p < s.len {
-        if s[p] == '\\' && quote == '"' { p += 2; continue; }
-        if s[p] == quote {
+        let c = s[p];
+        if c == '\\' && quote == '"' { p += 2; continue; }
+        if c == quote {
             if !triple { return p+1; }
-            if p+2 < s.len && s[p+1] == quote && s[p+2] == quote { return p+3; }
+            // One or two quotes immediately before the closing
+            // delimiter are part of the multiline string.
+            if p+2 < s.len && s[p+1] == quote && s[p+2] == quote {
+                var end = p+3;
+                while end < s.len && end < p+5 && s[end] == quote { end += 1; }
+                return end;
+            }
         }
-        if !triple && s[p] == '\n' { break; }
+        if c == 127 { return -1; }
+        if c < 32 && c != '\t' {
+            if !triple { return -1; }
+            if c != '\n' && !(c == '\r' && p+1 < s.len && s[p+1] == '\n') { return -1; }
+        }
         p += 1;
     }
     return -1;
@@ -71,7 +104,10 @@ fn decode(raw: const u8[:], out: u8[>..]&) -> bool {
     let size = if s.len >= 6 && s[1] == s[0] && s[2] == s[0] { 3 } else { 1 };
     let end = s.len-size;
     var p = size;
-    if size == 3 && p < end && s[p] == '\n' { p += 1; }
+    if size == 3 && p < end {
+        if s[p] == '\n' { p += 1; }
+        else if p+1 < end && s[p] == '\r' && s[p+1] == '\n' { p += 2; }
+    }
     while p < end {
         let c = s[p];
         p += 1;
@@ -88,13 +124,24 @@ fn decode(raw: const u8[:], out: u8[>..]&) -> bool {
         else if esc == '\\' || esc == '"' { out.push(esc); }
         else if esc == 'u' || esc == 'U' || esc == 'x' {
             let n = if esc == 'u' { 4 } else if esc == 'x' { 2 } else { 8 };
-            if p+n > end { return false; }
+            if p+n > end || parse_digit(s[p],16) < 0 { return false; }
             let ch,ok = parse_int(s[p..p+n],16);
             if !ok || ch < 0 || ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) { return false; }
             push_utf8(out,ch);
             p += n;
         } else if size == 3 && is_space(esc) {
-            while p < end && is_space(s[p]) { p += 1; }
+            // A line-ending backslash can have horizontal whitespace
+            // before the newline. Horizontal whitespace alone is invalid.
+            p -= 1;
+            var continued = false;
+            while p < end {
+                if s[p] == '\n' { continued = true; }
+                else if s[p] == '\r' {
+                    if p+1 >= end || s[p+1] != '\n' { return false; }
+                } else if s[p] != ' ' && s[p] != '\t' { break; }
+                p += 1;
+            }
+            if !continued { return false; }
         } else { return false; }
     }
     return true;
@@ -114,6 +161,18 @@ fn key_end(text: const u8[:], at: i64, delimiter: u8) -> i64 {
     return -1;
 }
 
+fn decode_key(raw: const u8[:], out: u8[>..]&) -> bool {
+    let key = trim(raw);
+    if key.len == 0 { return false; }
+    if key[0] == '"' || key[0] == '\'' {
+        if key.len >= 3 && key[1] == key[0] && key[2] == key[0] { return false; }
+        return decode(key,out);
+    }
+    for ch in key { if ch != '-' && ch != '_' && !ascii::is_alnum(ch) { return false; } }
+    out.append(key);
+    true
+}
+
 fn dotted(raw: const u8[:], out: u8[..512]&) -> bool {
     var part: u8[>..] = [];
     var p = 0;
@@ -121,7 +180,7 @@ fn dotted(raw: const u8[:], out: u8[..512]&) -> bool {
         var end = key_end(raw,p,'.');
         if end == -1 { end = raw.len; }
         part.clear();
-        if !decode(raw[p..end],part) || part.len+out.len+1 > out.cap { return false; }
+        if end+1 == raw.len || !decode_key(raw[p..end],part) || part.len+out.len+1 > out.cap { return false; }
         if out.len > 0 { out.push('.'); }
         out.append(part);
         p = end+1;
@@ -157,6 +216,11 @@ fn value_end(s: const u8[:], at: i64, inline_value: bool) -> i64 {
 
 fn next(text: const u8[:], r: Reader&) -> bool {
     if r.error { return false; }
+    if r.pos == 0 {
+        let bad = invalid_byte(text);
+        if bad >= 0 { r.pos = bad; r.error = true; return false; }
+        if starts_with(text,"\xef\xbb\xbf") { r.pos = 3; }
+    }
     r.pos = skip(text,r.pos);
     if r.pos >= text.len { return false; }
     r.error = true;
@@ -170,6 +234,8 @@ fn next(text: const u8[:], r: Reader&) -> bool {
         r.section.clear();
         if !dotted(text[r.pos+width..end],r.section) { return false; }
         r.pos = end+width;
+        while r.pos < text.len && (text[r.pos] == ' ' || text[r.pos] == '\t') { r.pos += 1; }
+        if r.pos < text.len && text[r.pos] != '#' && text[r.pos] != '\n' && text[r.pos] != '\r' { return false; }
         r.start = r.pos;
         r.end = r.pos;
     } else {
