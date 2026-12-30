@@ -70,6 +70,9 @@ async fn buffers() -> anyhow::Result<()> {
             "buffers":app.editor.documents.len(),
             "buffer_index":app.editor.documents.keys().position(|id| *id == doc.id()).unwrap(),
             "file":doc.path().map(|p| p.to_string_lossy()).unwrap_or_default(),
+            "error":app.editor.is_err(),
+            "register":app.editor.selected_register.map(|ch| ch as i64).unwrap_or(-1),
+            "language":doc.language_name().unwrap_or(helix_view::document::DEFAULT_LANGUAGE_NAME),
             "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default()
         }))?;
         tokio::task::yield_now().await;
@@ -79,7 +82,7 @@ async fn buffers() -> anyhow::Result<()> {
 """
 
 
-FIELDS = (*differential.FIELDS, "file", "modified", "buffers", "buffer_index", "views", "status")
+FIELDS = (*differential.EDITOR_FIELDS, "file")
 FILES = {"a.txt": "alpha β\nbaz\nlast\n", "b.txt": "line one\r\n🐻\r\n", "c.txt": "third",
          "nest/d.txt": "four\n"}
 
@@ -198,10 +201,10 @@ def mixed(count, seed, write=False):
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
-    "quick": "6d31543c9c33061f07d425616678f1dfa806dd0870d0fe6e7ebd6564a5f1049b",
-    "focused": "6fe73a57de0fa110a5ac49b1389347f3eb480604a54259f0798b1f9c08a9d5f4",
-    "mixed": "0159740b65415c61809f1b2ff9e8bc187558971c95f7e24139d16efeb597f205",
-    "saving": "3d66d719c16f393d60d4cdaebc2a993dc4e79b6d640e53680a58e0e72e651cd9",
+    "quick": "84e3f38bf86be41fccae3032861449f6c0a49a4ef9d5b5d4c7cf6e20ae7751dd",
+    "focused": "e8a2172e843af9dc4f650beec70d196f0074cd687b211b25c4c5a55a7df6e8f7",
+    "mixed": "b4af3017e94ae799366734cb74a8a9ebfe199ebe58044e2f332203d448c87e7d",
+    "saving": "0032b17d6623e0eea90841d1d626db84217802adb1c7a698632990e1613c72cf",
 }
 
 

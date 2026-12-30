@@ -241,7 +241,7 @@ select the matching libraries.
 
 ## File-backed comparisons
 
-`make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, status and resulting directory tree. The ordinary test suite runs 89 focused cases.
+`make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, selected register, active language, status text, error flag and resulting directory tree. The ordinary test suite runs 89 focused cases.
 
 Run `python3 -B tests/buffers.py --reference ../helix` to compare directly with the Rust editor. It builds an integration adapter in a temporary copy and waits for pending pre-save jobs and disk writes before the next key. Mixed save-all cases check state after Escape since concurrent writes may finish in either order. The focused cases also check the status message after a single save.
 
