@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_objects": "56d58c9e35eb4cd024605bbed779f896efc3246a188b0fdf11daafa415f6dc58",
     "multi_delete": "1c602aad527bd302bfed0b569d3859b2f5b2d9af9e6997e7910dc7e7d426fdd2",
     "multi_motion": "63edd88075202fc727fbbf512fe7e2fc67c12a92bc58c306fadc3847cb991b6c",
     "multi_indent": "f798d04d0e15ffa2dfaac66d8259f7a5e3f03209e275273dce7fd64b48b6a9d0",
@@ -293,6 +294,73 @@ def multi_motion():
             "keys": keys,
             "keymap": keymap,
         }
+
+
+# fmt: off
+def multi_objects():
+    rng = random.Random(78812)
+    operators = [
+        "miw", "maw", "miW", "maW", "mip", "map", "mip", "map",
+        "mm", "mim", "mam", "mi(", "ma)", "mi[", "ma]", "mi{", "ma}",
+        "mi<lt>", "ma<gt>", "mi«", "ma»", 'mi"', "ma'", "mi|", "ma/",
+        "md(", "md]", "mdm", 'md"', "mr([", "mr](", "mrm[", 'mr"[',
+    ]
+    atoms = [
+        "x", "aa", "_", "Z", "漢", "é", "🙂", "👨🏽‍🚒", "α", " ", "   ", "\t",
+        "\u2003", "\u00a0", "\n", "\r\n", "\n\n", "\r\n\r\n", ",", "x-", "[",
+        "]", "(", ")", ">", "<", "{", "}", "「y」", "“", "”", "（", "）",
+        "«", "»", "'", '"', "|", "a/s/", "\u200b", "\ufeff", "\u0085",
+    ]
+    patterns = [
+        '(["«' + "abc foo.bar" * 7 + '»"])',
+        "\na\nb\nc\n\n xyz\n   \nx\ny\n" * 5,
+        "foo\n\n\n   \r\n\r\n\r\nbar\r\n",
+        "   \n" * 17 + "   " * 7,
+        "([]{α}) ((中)) [abc] (α [)))",
+        "[(xx){a}] x ((([[[]]])))",
+        '"abc" «a» ||a|| /a/ \'q\' «xx»',
+        "a\x20\u2003x\u2003Ω α",
+        "é👨🏽‍🚒aββ\u00a0ab\r\n漢" * 6,
+    ]
+    for i in range(6144):
+        if i % 4:
+            text = "".join(rng.choices(atoms, k=rng.choice([9, 23, 71])))
+        else:
+            text = rng.choice(patterns)
+        ranges = multi_ranges(rng, text, i, rng.choice([1, 2, 5, 15, 23, 45]))
+        prefix = rng.choice(["", "", "", "2", "3", "7", "18"])
+        keys = rng.choice(["", "v"]) + prefix + rng.choice(operators)
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+    for first in [")(", "][", "}{", "><", "»«", "’‘", "”“", "」「", "）（"]:
+        for operation in ["mim", "mam", "vmim", "vmam"]:
+            for reverse in [False, True]:
+                pair = [0, len(first[0].encode())]
+                if reverse:
+                    pair.reverse()
+                yield {
+                    "input": first + "x",
+                    "ranges": [pair],
+                    "primary": 0,
+                    "keys": operation,
+                }
+
+    for n in [24, 50]:
+        text = "(" * n + "w" + ")" * n + "\n"
+        ranges = [[i, i + 1] for i in range(len(text))]
+        for key in ["mim", "mam", "2mim", "3mam", "mi(", "3ma)", "mm", "vmm"]:
+            yield {
+                "input": text,
+                "ranges": ranges,
+                "primary": n,
+                "keys": key,
+            }
+# fmt: on
 
 
 def multi_indent():
@@ -711,6 +779,7 @@ def main():
             multi_find,
             multi_indent,
             multi_motion,
+            multi_objects,
             multi_delete,
             viewport,
             wrapped_search,

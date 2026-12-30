@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "closest": "8eb44dc5f94cee76c24d6f27b16c1d3040c720eeb2bc7d9469d9fc711b6b200a",
     "repeated": "09262c5d19c3872e9a77b6ca2bad852be98d3bf173a31a1433d73d62d636aa58",
     "large": "173e81cb152be0c273473b5a5cf65ab23b029e29ef4d8d070d1fd90e73fbe1f9",
     "captures": "32c324331fb4054c18919bb0faf68fab8103a3f6e6d6e675189e55b90eca5d4c",
@@ -328,6 +329,32 @@ def objects():
             rng.randrange(22, 24),
         ]:
             cases.append(f"O\t{op}\t{a},{b},{n}\t{text}")
+    return cases
+
+
+def closest_pairs():
+    # A mixed nesting stack decides which close to consider. The lookup
+    # of its opening then tracks only its own bracket type. Include many
+    # unbalanced inputs and the fork's special case at byte zero.
+    rng = random.Random(38491)
+    cases = []
+    atoms = [
+        "a", "π", "é", "🙂", "α", " ", ",", "]", "[", "(", ")", "{", "}", "»", "«",
+        "」", "「", "‘", "’", "“", "”", "（", "）", "<", ">", "\n", "\r\n",
+    ]
+    for i in range(50000):
+        text = "".join(rng.choices(atoms, k=rng.choice([6, 8, 12, 16, 24, 48])))
+        points = [0]
+        for c in text:
+            points.append(points[-1] + len(c.encode()))
+        a = rng.randrange(len(text) + 1)
+        if i % 7 == 0:
+            a = 0
+        b = min(len(text), a + rng.choice([0, 1, 1, 1, 2, 3, 7, 9]))
+        if i % 5 == 1:
+            a, b = b, a
+        n = rng.choice([1, 1, 1, 2, 3, 4])
+        cases.append(f"O\t{22 + i % 2}\t{points[a]},{points[b]},{n}\t{text}")
     return cases
 
 
@@ -865,6 +892,7 @@ def main():
             ("movement", movement),
             ("selections", selections),
             ("objects", objects),
+            ("closest", closest_pairs),
             ("comments", comments),
             ("pairs", pairs),
             ("increments", increments),

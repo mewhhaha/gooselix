@@ -16,16 +16,21 @@ import term.commands.insert;
 
 fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
     let syntax = e.docs[e.doc].language >= 0;
-    for &r in e.ranges {
-        if ch == 'w' || ch == 'W' { r = hx::textobject_word(e.text,r,around,ch == 'W'); }
-        else if ch == 'p' { r = hx::textobject_paragraph(e.text,r,around,n); }
-        else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
-            if syntax { r = hx::textobject_syntax(e.text,r,ch,around,e.docs[e.doc].revision); }
-        } else if ch == 'm' || ch >= 128 || !hx::char_is_word(ch) || ch == '_' {
-            let code = if ch == 'm' { -1 } else { ch };
-            if syntax { r = hx::textobject_pair_syntax(e.text,r,code,around,n,e.docs[e.doc].revision); }
-            else { r = hx::textobject_pair(e.text,r,code,around,n); }
+    if ch == 'w' || ch == 'W' {
+        hx::textobject_words(e.text,e.ranges,around,ch == 'W');
+    } else if ch == 'p' {
+        hx::textobject_paragraphs(e.text,e.ranges,around,n,e.docs[e.doc].revision);
+    } else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
+        if syntax {
+            for &r in e.ranges { r = hx::textobject_syntax(e.text,r,ch,around,e.docs[e.doc].revision); }
         }
+    } else if ch == 'm' || ch >= 128 || !hx::char_is_word(ch) || ch == '_' {
+        let code = if ch == 'm' { -1 } else { ch };
+        if syntax {
+            for &r in e.ranges {
+                r = hx::textobject_pair_syntax(e.text,r,code,around,n,e.docs[e.doc].revision);
+            }
+        } else { hx::textobject_pairs(e.text,e.ranges,code,around,n); }
     }
     normalize(e);
 }
@@ -120,12 +125,13 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
     let syntax = e.docs[e.doc].language >= 0;
     let extend = e.mode == Mode.Select;
     if cmd == "match_brackets" {
-        for &r in e.ranges {
-            let pos = hx::cursor(e.text,r);
-            let dest = if syntax { hx::find_matching_bracket_fuzzy(e.text,pos,e.docs[e.doc].revision) }
-                else { hx::find_matching_bracket_plaintext(e.text,pos) };
-            if dest >= 0 { r = hx::put_cursor(e.text,r,dest,extend); }
-        }
+        if syntax {
+            for &r in e.ranges {
+                let pos = hx::cursor(e.text,r);
+                let dest = hx::find_matching_bracket_fuzzy(e.text,pos,e.docs[e.doc].revision);
+                if dest >= 0 { r = hx::put_cursor(e.text,r,dest,extend); }
+            }
+        } else { hx::match_brackets_plaintext(e.text,e.ranges,extend); }
     } else if cmd == "move_parent_node_end" || cmd == "extend_parent_node_end" ||
               cmd == "move_parent_node_start" || cmd == "extend_parent_node_start" ||
               (cmd == "smart_tab" && tab_jumps(e)) {

@@ -43,6 +43,7 @@ fn main() {
     search_tests();
     find_tests();
     motion_tests();
+    object_batch_tests();
     pattern_tests();
     literal_tests();
     literal_capture_tests();
@@ -824,6 +825,18 @@ fn motion_tests() {
                 for r,i in originals {
                     assert(batch[i] == hx::move_paragraph(text,r,delta,extend));
                 }
+                batch.clear();
+                batch.append(originals);
+                hx::textobject_paragraphs(text,batch,extend,n,revision);
+                for r,i in originals {
+                    assert(batch[i] == hx::textobject_paragraph(text,r,extend,n));
+                }
+                batch.clear();
+                batch.append(originals);
+                hx::textobject_words(text,batch,extend,forward);
+                for r,i in originals {
+                    assert(batch[i] == hx::textobject_word(text,r,extend,forward));
+                }
                 for op in 6 {
                     batch.clear();
                     batch.append(originals);
@@ -1402,6 +1415,74 @@ fn jump_tests() {
     assert(words.len == 3 && words[1] == hx::range(3,0));
     assert(unicode[words[0].anchor..words[0].head] == "ff");
     assert(unicode[words[2].anchor..words[2].head] == "字中");
+}
+
+fn object_batch_tests() {
+    let texts: const u8[:][8] = [
+        "", "(((((((((((((((((((((x)))))))))))))))))))))",
+        "））（（界） a⌚«a»][{{\r\n]}}(((a\nπb\n",
+        "abc (x ([] {{}}) y)\n('a') [é|👨🏽‍🚒b👩🏿‍🎤] {<foo>«xx»}",
+        "(((a「b ‘你’ c “x（y）”⌚」 «π» ⌚)))",
+        "(]))} {([{((x ((((((())]]}}))()_\"_\"_\"_ヽ",
+        "({[<\"'/a\\\\\">]})() [x] [a] \n( )\r\n { }",
+        ")(\na [b]] ‘「）’」 (}})))",
+    ];
+    var original: hx::Range[>..] = [];
+    var batch: hx::Range[>..] = [];
+    for text in texts {
+        for width in [1,2,7] {
+            original.clear();
+            var at = 0;
+            while at < text.len {
+                var next = at;
+                for _ in width { next = hx::next_grapheme(text,next); }
+                original.push(if at%2 == 0 { hx::range(at,next) } else { hx::range(next,at) });
+                at = next;
+            }
+            original.push(hx::point(text.len));
+            for around in [false,true] {
+                batch.clear();
+                batch.append(original);
+                hx::match_brackets_plaintext(text,batch,around);
+                for r,i in original {
+                    let pos = hx::find_matching_bracket_plaintext(text,hx::cursor(text,r));
+                    let expected = if pos < 0 { r } else { hx::put_cursor(text,r,pos,around) };
+                    assert(batch[i] == expected);
+                }
+                for n in [1,2,3,7,10000] {
+                    for ch in ['(', ']', '{', '>', '|', '"', 0x300c, 0x201c, 0xff09, 0xab, 0x231a, -1] {
+                        batch.clear();
+                        batch.append(original);
+                        hx::textobject_pairs(text,batch,ch,around,n);
+                        for r,i in original {
+                            assert(batch[i] == hx::textobject_pair(text,r,ch,around,n));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The scan cap counts Unicode scalars, including both delimiters
+    // inside the longer pair. Only the inner pair is in range.
+    var long: u8[>..] = [];
+    long.append("((");
+    for _ in 9999 { long.append("π"); }
+    let right = long.len;
+    long.append("))");
+    var cursors = [hx::point(0),hx::point(1),hx::point(right),hx::point(right+1)];
+    hx::match_brackets_plaintext(long,cursors,false);
+    assert(cursors == [hx::point(0),hx::point(right),hx::point(1),hx::point(right+1)]);
+
+    // find_nth_closest_pairs_plain increments a saturating byte-zero
+    // start, so both sides can refer to the same delimiter.
+    assert(hx::textobject_pair(")(a",hx::range(0,1),-1,false,1) == hx::range(1,2));
+    assert(hx::textobject_pair(")(a",hx::range(0,1),-1,true,1) == hx::range(2,1));
+    var positions: i64[>..] = [];
+    let invalid = [hx::range(0,1)];
+    assert(hx::surround_positions(")(a",invalid,-1,1,positions,false) ==
+           "Cursors overlap for a single surround pair range");
+    assert(positions.len == 0);
 }
 
 fn surround_position_tests() {

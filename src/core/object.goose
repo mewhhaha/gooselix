@@ -461,10 +461,12 @@ fn goto_object(text: const u8[:], r: Range, ch: i64, delta: i64, revision: i64 =
 // A failed first key must leave the following key free for the next command.
 fn surround_positions(text: const u8[:], ranges: const Range[:], ch: i64,
                       count: i64, positions: i64[>..]&, syntax: bool, revision: i64 = -1) -> const u8[:] {
+    var pairs: Range[>..] = [];
     if syntax { prepare_object_cache(text,revision); }
+    else { plain_pairs(text,ranges,ch,count,pairs); }
     var seen = dictionary<i64,bool> {};
     var result: i64[>..] = [];
-    for r in ranges {
+    for r,i in ranges {
         if ch >= 0 {
             if next_char(text,0) == text.len { return "Surround pair not found around all cursors"; }
             if hi(r) >= text.len { return "Cursor range exceeds text length"; }
@@ -472,7 +474,7 @@ fn surround_positions(text: const u8[:], ranges: const Range[:], ch: i64,
         var a = -1;
         var b = -1;
         if syntax { a,b = pairs_at_cursor(text,r,ch,count); }
-        else { a,b = find_pairs(text,r,ch,count); }
+        else { a = pairs[i].anchor; b = pairs[i].head; }
         if a < 0 || b < 0 {
             let open,close = get_pair(ch);
             let pos = cursor(text,r);
