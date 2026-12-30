@@ -113,8 +113,9 @@ fn restore(tty: Terminal&, frame: tui::Frame&) {
     tty.active = false;
 }
 
-fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64) -> i64 {
-    let source = tui::source_byte(f,x,y);
+fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
+             use_frame: bool) -> i64 {
+    let source = if use_frame { tui::source_byte(f,x,y) } else { -1 };
     if source >= 0 { return min(source,e.text.len); }
     let node = e.tree.nodes[view];
     let opts = display_options(e.config,e.docs[e.doc]);
@@ -122,7 +123,47 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64) 
     return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col);
 }
 
-fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
+// A wheel event targets the pane under the pointer. The Rust editor
+// temporarily changes tree.focus. Update the stored pane directly here
+// so the active document, mode, undo group and buffer history stay put.
+fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
+    let node = e.tree.nodes[view];
+    let doc = e.docs[node.doc];
+    let opts = display_options(e.config,doc);
+    var index = state_index(e,view,node.doc);
+    if index < 0 {
+        index = e.views.len;
+        e.views.push(ViewState { view:view, doc:node.doc, .. });
+        store_selection(e.views[index],[hx::point(0)],0);
+    }
+    let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
+    let vp .= e.tree.nodes[view].vp;
+    tui::measure_viewport(text,vp,opts,node.area);
+    tui::scroll_rows(text,vp,opts,delta);
+    let state .= e.views[index];
+    state.vp = vp;
+    let height = max(1,vp.height);
+    let off = min(opts.scrolloff,(height-1)/2);
+    let edge = if delta > 0 { off } else { height-off-1 };
+    let head = tui::scroll_boundary(text,vp,opts,edge,delta > 0);
+    let current = stored_ranges(state)[state.primary];
+    let at = hx::cursor(text,current);
+    if (delta > 0 && head <= at) || (delta < 0 && head >= at) { return; }
+    var ranges: hx::Range[>..] = [];
+    ranges.append(stored_ranges(state));
+    var primary = state.primary;
+    ranges[primary] = hx::range(if e.mode == Mode.Select { current.anchor } else { head },head);
+    hx::ensure_invariants(text,ranges,primary);
+    store_selection(state,ranges,primary);
+}
+
+fn mouse_paste(e: Editor&, action: Paste) {
+    let mode = e.mode;
+    paste_register(e,e.config.mouse_yank,action);
+    if mode == Mode.Select { e.mode = Mode.Select; }
+}
+
+fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:], use_frame: bool = true) {
     if !e.config.mouse || e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
@@ -155,19 +196,37 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
         return;
     }
     if e.prompt_kind.len > 0 { return; }
-    if kind != "move" { cancel_pending(e); }
-    let view = tui::view_at(e.tree,x,y);
-    if view == 0 { return; }
+    if kind != "move" {
+        // The null-key dismissal in handle_non_key_input cancels a
+        // partial binding while retaining a sticky parent such as Z.
+        var sticky: u8[>..] = [];
+        sticky.append(e.sticky);
+        cancel_pending(e);
+        e.prefix.append(sticky);
+        e.sticky.append(sticky);
+    }
     if kind == "release" || kind == "alt-release" {
         let r = e.ranges[e.primary];
-        if e.config.middle_click_paste && e.drag_anchor >= 0 &&
-           (e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head) {
-            let _ = yank(e,e.config.mouse_yank,true,false,"");
+        let changed = if e.mouse_down.anchor >= 0 {
+            e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
+        } else { hx::next_char(e.text,hx::lo(r)) < hx::hi(r) };
+        if e.config.middle_click_paste && e.drag_anchor >= 0 && changed {
+            yank_to_register(e,e.config.mouse_yank,true,false,"");
         }
         e.drag_anchor = -1;
         return;
     }
+    if kind == "alt-release-middle" {
+        if e.config.middle_click_paste { mouse_paste(e,Paste.Replace); }
+        return;
+    }
+    let view = tui::view_at(e.tree,x,y);
+    if view == 0 { return; }
+    let node = e.tree.nodes[view];
+    let gutter = x < node.area.x+node.vp.gutter;
+    let status = y+1 >= node.area.y+node.area.height;
     if kind == "scroll-up" || kind == "scroll-down" {
+        if gutter || status { return; }
         let amount = e.config.scroll_lines;
         if amount == 0 { return; }
         let down = kind == "scroll-down";
@@ -177,12 +236,9 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
             let _ = scroll(e,if down { "scroll_down" } else { "scroll_up" });
             e.count = old;
         } else {
-            let node .= e.tree.nodes[view];
-            let doc = e.docs[node.doc];
-            let opts = display_options(e.config,doc);
-            let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
-            tui::scroll_rows(text,node.vp,opts,if down { abs(amount) } else { -abs(amount) });
+            scroll_inactive(e,view,if down { abs(amount) } else { -abs(amount) });
         }
+        ensure_cursor(e);
         return;
     }
     let left = kind == "left" || kind == "alt-left";
@@ -190,18 +246,17 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
     let middle = kind == "release-middle" || kind == "alt-release-middle";
     if !left && !right && !middle && kind != "drag" { return; }
     if middle && !e.config.middle_click_paste { return; }
-    if kind == "alt-release-middle" {
-        paste_register(e,e.config.mouse_yank,Paste.Replace);
-        return;
+    if middle && (gutter || status) { return; }
+    if kind == "drag" && (view != e.tree.focus || gutter || status || e.drag_anchor < 0) { return; }
+    if use_frame && tui::virtual_row(f,x,y) { return; }
+    if e.tree.focus != view {
+        let index = state_index(e,view,node.doc);
+        if index >= 0 { e.views[index].vp = node.vp; }
     }
-    let node = e.tree.nodes[view];
-    let gutter = x < node.area.x+node.vp.gutter;
-    if y+1 >= node.area.y+node.area.height || (right && !gutter) || (middle && gutter) { return; }
-    if kind == "drag" && (view != e.tree.focus || gutter || e.drag_anchor < 0) { return; }
-    if tui::virtual_row(f,x,y) { return; }
     focus(e,view);
-    let pos = source_at(e,f,view,x,y);
-    if gutter {
+    let column = if right && (gutter || status) { node.area.x } else { x };
+    let pos = source_at(e,f,view,column,y,use_frame && !status);
+    if gutter || status {
         e.drag_anchor = -1;
         if e.docs[e.doc].path.len == 0 { return; }
         if left {
@@ -210,6 +265,8 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
         } else if right {
             select(e,hx::point(pos));
             let _ = invoke_service(e,if kind == "alt-release-right" { "prepare_log" } else { "prepare_condition" },"");
+            e.follow = true;
+            ensure_cursor(e);
         }
         return;
     }
@@ -223,15 +280,19 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
         } else if e.mode == Mode.Select {
             select(e,hx::put_cursor(e.text,e.ranges[e.primary],pos,true));
         } else { select(e,hx::point(pos)); }
-        e.mouse_down = e.ranges[e.primary];
+        e.mouse_down = if e.mode == Mode.Select && kind == "left" { e.ranges[e.primary] }
+                       else { hx::point(-1) };
     } else if kind == "drag" {
         e.ranges[e.primary] = hx::put_cursor(e.text,e.ranges[e.primary],pos,true);
         normalize(e);
+    } else if right {
+        select(e,hx::point(pos));
     } else if middle {
         select(e,hx::point(pos));
-        paste_register(e,e.config.mouse_yank,Paste.Before);
+        mouse_paste(e,Paste.Before);
     }
     e.follow = true;
+    ensure_cursor(e);
 }
 
 fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, paste_at: i64&) -> bool {
@@ -259,7 +320,11 @@ fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, p
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
             if key == "focus" { tui::invalidate(frame); }
-        } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
+        } else if starts_with(key,"mouse-") {
+            // Earlier events in one terminal read may have scrolled or
+            // edited the view before the next screen can be painted.
+            mouse_event(e,frame,key,offset == 0);
+        }
         else if key.len > 0 { dispatch(e,key); }
         offset += n;
     }

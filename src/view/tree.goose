@@ -177,6 +177,13 @@ fn view_at(t: const Tree&, x: i64, y: i64) -> i64 {
     for n, id in t.nodes {
         if n.view && inside(n.area, x, y) { return id; }
     }
+    // View::text_pos_at_screen_coords accepts the right edge. A split
+    // separator belongs to the pane immediately to its left.
+    if inside(t.area,x,y) {
+        for n,id in t.nodes {
+            if n.view && x == right(n.area) && y >= n.area.y && y < bottom(n.area) { return id; }
+        }
+    }
     0
 }
 

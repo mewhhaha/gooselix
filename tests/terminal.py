@@ -157,9 +157,59 @@ class Terminal(Sandbox):
         self.start(path.name)
         # Click and drag over the three initial letters. Only release yanks.
         self.send(b"\x1b[<0;1;1M\x1b[<32;3;1M\x1b[<0;3;1m")
+        self.expect(b"yanked primary selection to register a")
         self.send(b"\x1b[<1;5;1M\x1b[<1;5;1m:wq\r")
         self.finish()
         self.assertEqual(path.read_bytes(), b"abc abcdef\n")
+
+    def test_mouse_wheel_then_right_click(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\nscroll-lines = 3\nscrolloff = 2\n')
+        data = b"".join(f"line {i:03d}\n".encode() for i in range(1, 101))
+        path = self.file("sample.txt", data)
+        self.start(path.name)
+        # Gutter and statusline wheel events leave the viewport alone.
+        # The next two scrolls move it six lines before the right click.
+        self.send(b"\x1b[<65;2;1M\x1b[<65;12;23M\x1b[<65;12;4M\x1b[<65;12;4M"
+                  b"\x1b[<2;13;5M\x1b[<2;13;5mrZ:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), data.replace(b"line 011", b"line Z11"))
+
+    def test_mouse_wheel_inactive_split(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\nscroll-lines = 3\nscrolloff = 2\n')
+        data = b"".join(f"line {i:03d}\n".encode() for i in range(1, 101))
+        first = self.file("left.txt", data)
+        second = self.file("right.txt", b"abc\n")
+        self.start(first.name)
+        self.send(b":vsplit right.txt\r")
+        self.expect(b"right.txt")
+        self.send(b"iQ")
+        self.expect(b"INS")
+        self.send(b"\x1b[<65;12;5M" * 3)
+        # The active Insert mode stays on the right. The left pane
+        # stores its scrolloff-adjusted cursor for the next focus.
+        self.expect(b"1 sel  12:1")
+        self.send(b"R\x1b[27u:w\r\x17wrZ:wa\r:qa!\r")
+        self.finish()
+        self.assertEqual(first.read_bytes(), data.replace(b"line 012", b"Zine 012"))
+        self.assertEqual(second.read_bytes(), b"QRabc\n")
+
+    def test_mouse_separator_and_sticky_keymap(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\ngutters = []\nscrolloff = 0\n')
+        data = b"normal\n" + b"x" * 60 + b"\n"
+        path = self.file("sample.txt", data)
+        self.start(path.name)
+        self.send(b"\x17vZ")
+        self.expect(b"Align view center")
+        # The separator at x=48 belongs to the pane on its left.
+        # Mouse input dismisses unfinished bindings but keeps sticky Z.
+        self.send(b"\x1b[<0;49;2M\x1b[<0;49;2m")
+        self.expect(b"1 sel  2:49")
+        self.send(b"t\x1b[27urY:w\r:qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), data[:55] + b"Y" + data[56:])
 
     def test_mouse_multiple_cursors(self):
         self.file("config/helix/config.toml", b'[editor]\ngutters = []\n')
