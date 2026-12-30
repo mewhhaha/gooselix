@@ -162,14 +162,13 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     let cmd = if force { name[..name.len-1] } else { name };
     let arg = reg::get(args,0);
     if cmd == "quit" || cmd == "quit-all" || cmd == "cquit" {
-        var code = 1;
-        if cmd == "cquit" && arg.len > 0 {
+        if cmd == "cquit" {
+            // Rust parses i32 with a fallback of one. Store it before
+            // checking for unsaved buffers so a later quit retains it.
             let n,ok = parse_int(arg);
-            if !ok || n < 0 || n > 255 { fail(e,"Invalid exit code"); return true; }
-            code = n;
+            e.exit_code = if ok && n >= -2147483648 && n <= 2147483647 { n as i32 } else { 1 };
         }
         close(e,cmd != "quit",force,cmd);
-        if e.quit && cmd == "cquit" { e.exit_code = code as i32; }
     } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
               cmd == "exit" || cmd == "update" {
         let needed = (cmd != "exit" && cmd != "update") || dirty(e);

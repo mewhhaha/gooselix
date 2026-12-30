@@ -159,6 +159,8 @@ The twelfth command matched all twelve fields for all 80,990 sessions. The run r
 
 The offline suite also checks all nineteen inputs where the source editor panicked. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
+The exit-status suite checks 54 invocations of `:cquit` and `:cquit!` in a terminal and through `--keys`. The editor parses a signed 32-bit integer, falls back to one if it is missing or invalid, and preserves the code if unsaved changes initially prevent quitting. Use `:cq -- -1` to pass a negative number. Linux reports the low eight bits to the shell. Run `python3 -B tests/exit_status.py --reference ../helix/target/debug/hx` to exercise the fork in a terminal too.
+
 The startup tests exercise 142 file placements and 15 argument errors. The file cases cover alternate spellings of a path, multiple cursor positions, line numbers, UTF-8 data, split windows and literal filenames that resemble options. To run both executables use `python3 -B tests/startup.py --reference ../helix/target/debug/hx` with an interactive Helix build. The test edits the selections and verifies the saved file in a temporary directory.
 
 The keymap tests pass the same TOML through both editors. They cover command lists, cancellation of nested insert bindings, sticky menus, Unicode chords and the action repeated by dot. When a binding moves the cursor and switches to Insert mode, dot runs the action that entered Insert and replays the following input.

@@ -20,6 +20,14 @@ def saved_text(exe, path, env, steps):
     Each step sends one burst of keys. Wait for a marker, a timeout, or
     the editor's exit before continuing to the next step.
     """
+    code = terminal_exit(exe, path, env, steps)
+    if code:
+        raise RuntimeError(f"Helix returned {code}")
+    return path.read_bytes()
+
+
+def terminal_exit(exe, path, env, steps):
+    """Run the interactive editor until exit and return the process status."""
     master, slave = os.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
@@ -48,13 +56,13 @@ def saved_text(exe, path, env, steps):
         try:
             drain(5, path.name.encode())
             for payload, timeout, marker in steps:
+                if process.poll() is not None:
+                    break
                 os.write(master, payload)
                 drain(timeout, marker)
-            if process.returncode:
-                raise RuntimeError(f"Helix returned {process.returncode}")
             if process.poll() is None:
                 raise TimeoutError(f"Helix timed out after {steps!r}")
-            return path.read_bytes()
+            return process.returncode
         finally:
             if process.poll() is None:
                 process.kill()

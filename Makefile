@@ -120,6 +120,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/grammars.py
 	$(PYTHON) -B tests/startup.py
+	$(PYTHON) -B tests/exit_status.py
 	$(PYTHON) -B tests/buffers.py --quick
 	$(PYTHON) -B tests/repeat.py
 	$(PYTHON) -B tests/language_editing.py
