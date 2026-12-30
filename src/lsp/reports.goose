@@ -4,6 +4,7 @@
 namespace svc;
 
 import lsp.documents;
+import lsp.diagnostic_rows;
 import lsp_types.document_diagnostic;
 import slice_pool;
 import stdx.pool;
@@ -12,6 +13,7 @@ import lsp.incoming;
 struct Report {
     server: i64, encoding: lsp::OffsetEncoding,
     file: i64, identifier: i64, body: i64, end: i64, counts: i64[4], generation: i64,
+    table: ReportRows,
 }
 
 var report_bytes = slice_pool<u8> {};
@@ -63,6 +65,8 @@ fn release_report(d: Report) {
     if d.end - d.body >= incoming::THRESHOLD { large_reports--; }
     for count, i in d.counts { report_totals[i] -= count; }
     report_revision++;
+    var table = d.table;
+    release_report_rows(table);
     free_slice(report_bytes, report_bytes.items[d.file..d.end]);
 }
 
@@ -169,7 +173,7 @@ fn report_level(item: json::Node?) -> i64 {
 // earlier report if the new one cannot fit the shared storage arena.
 fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
                   items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&,
-                  body: const u8[:], counts: i64[4], checked: bool = false) -> bool {
+                  body: const u8[:], counts: i64[4], table: DiagnosticTable&, checked: bool = false) -> bool {
     let prefix = file.len + identifier.len;
     let size = prefix + body.len;
     let index = report_for(file, server, identifier);
@@ -204,7 +208,9 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
         }
         return true;
     }
-    if index < 0 && reports.len >= unix::document_limit() / 96 { return false; }
+    if index < 0 && reports.len >= unix::document_limit() / 144 { return false; }
+    let old_rows = if index < 0 { ReportRows {} } else { reports[index].table };
+    if !rows_fit(table, old_rows) { return false; }
     offset = pooled::replace_bytes(report_bytes, offset, old, [file, identifier, body], unix::document_limit());
     if offset < 0 { return false; }
     if index >= 0 {
@@ -214,7 +220,8 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
     for count, i in counts { report_totals[i] += count; }
     report_revision++;
     if body.len >= incoming::THRESHOLD { large_reports++; }
-    let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size, counts, report_revision };
+    let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size,
+                     counts, report_revision, publish_rows(table, old_rows) };
     if index < 0 { reports.push(d); } else { reports[index] = d; }
     true
 }
@@ -222,19 +229,23 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
 fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
                  items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&) -> bool {
     var bytes: u8[>..] = [];
+    var table = DiagnosticTable {};
     var node .= rpc::first(items);
     if node { rpc::value(bytes, items); }
     var counts: i64[4] = [0; 4];
     var compare = false;
     while node {
         counts[report_level(node)]++;
+        if !add_diagnostic_row(table, node) { return false; }
         if !compare && persistent.len > 0 && diagnostic::includes(persistent, rpc::string(node, "source")) {
             compare = true;
         }
         node .= node.next;
     }
+    var order = ordering::Order {};
+    let _ = order_rows(table, order, -1);
     install_report(file, server, identifier, encoding, items, if compare { persistent } else { "" },
-                   unchanged, bytes, counts)
+                   unchanged, bytes, counts, table)
 }
 
 fn restore_diagnostics(index: i64, text: const u8[:]) {

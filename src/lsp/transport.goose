@@ -12,6 +12,7 @@ import stdx.pool;
 import lsp.protocol;
 import lsp.incoming;
 import lsp.option_storage;
+import lsp.diagnostic_rows;
 import lsp.jsonrpc;
 import lsp_types.notification;
 
@@ -150,6 +151,7 @@ fn discard_packet(t: Transport&, p: Packet&) {
 fn rewind_decode(t: Transport&) {
     if t.decode_ticket == 0 { return; }
     svc::discard_options(t.decode_ticket);
+    svc::discard_table(t.decode_ticket);
     incoming::release(t.decode_ticket);
     t.decode_ticket = 0;
 }

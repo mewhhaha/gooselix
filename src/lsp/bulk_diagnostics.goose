@@ -73,6 +73,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         diagnostic::clear(staged_diagnostics);
         comparison.ticket = 0;
         ordering::reset(staged_order);
+        reset_staged_table(c.wire.decode_ticket);
         staged_starts.clear();
         lsp::reset_positions(staged_cursor);
         if !active && index >= 0 { lsp::index_document(stored(documents[index].text), staged_starts); }
@@ -91,6 +92,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     while work.next >= 0 {
         let item .= incoming::node(work.next);
         work.counts[report_level(item)]++;
+        if !add_diagnostic_row(staged_table, item) { work.failed = true; break; }
         if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
             work.compare = true;
         } else { work.only_persistent = false; }
@@ -129,6 +131,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             compared = true;
         }
     } else { work.duplicate = false; }
+    if !work.failed && !work.duplicate && !stage_report_rows(deadline_ns) { return false; }
     let keep_all = (work.duplicate && work.only_persistent) || (compared && !comparison.remap);
     if !work.failed && (active || index >= 0) && !keep_all {
         if !diagnostic::order_until(staged_diagnostics, staged_order, deadline_ns) { return false; }
@@ -158,7 +161,7 @@ fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], i
                else { rpc::input(c.wire)[at + incoming::reader.report_start..at + incoming::reader.report_end] };
     var unchanged: u8[>..] = [];
     if !work.duplicate && !install_report(file, c.client.id, identifier, c.client.encoding, items,
-                                           "", unchanged, body, work.counts, true) { return true; }
+                                           "", unchanged, body, work.counts, staged_table, true) { return true; }
     let old = current_arena;
     if work.publication == diagnostic::Publication.Fresh {
         current_arena = staged_arena;

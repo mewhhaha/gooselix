@@ -1158,9 +1158,25 @@ fn test_persistent_batches() {
     assert(svc::report_revision == version && svc::diagnostic_at(12) == "lint0");
     finish_large(c);
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == "error0" && svc::diagnostic_at(12) == "lint0");
+    // Cancel with an incomplete copy of a sorted report. No unpublished
+    // storage can become visible in the picker on the next turn.
+    start_report(count, true, true);
+    for _ in 3000 {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0);
+        if svc::staged_table.pending.rows.len > 0 { break; }
+    }
+    assert(svc::staged_table.pending.rows.len == 1024);
+    svc::diagnostic_picker(false);
+    assert(svc::menu.items.len == count * 2 && svc::menu.items[0].row == 0);
+    assert(svc::menu.items[count * 2 - 1].row == count - 1 && svc::menu.items[count * 2 - 1].col == 4);
+    svc::dismiss();
+    svc::clear_result();
+    rpc::rewind_decode(c.wire);
+    assert(svc::staged_table.ticket == 0 && svc::staged_table.pending.rows.capacity == 0);
+    assert(svc::staged_table.pending.data.capacity == 0 && svc::report_revision == version + 1);
     // Changing only one data field remaps the whole Clippy group. Replace
     // a different provider during the merge to force a generation restart.
-    start_report(count, true, true);
     loop {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
@@ -4320,6 +4336,64 @@ fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = 
     svc::receive_diagnostics(svc::connections[0], file, version, id, items);
 }
 
+fn test_diagnostic_picker_merge() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::sync("/work/test.rs", "one two\n", "rust", "/work");
+    let file = "/work/test.rs";
+    let other = "/work/code/new.rs";
+    fn report(name: const u8[:], provider: i64, namespace_id: const u8[:], encoding: lsp::OffsetEncoding,
+              fields: const u8[:][:]) {
+        var packet: u8[>..] = [];
+        packet.push('[');
+        for props, i in fields {
+            if i != 0 { packet.push(','); }
+            format(packet, "{\"range\":{\"start\":{\"line\":1,\"character\":2},",
+                   "\"end\":{\"line\":1,\"character\":3}},", props, "}");
+        }
+        // An invalid range still contributes to workspace counts.
+        packet.append(",{\"severity\":2,\"message\":\"malformed\"}]");
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let items, err = json::parse(packet, nodes, decoded);
+        assert(err.len == 0);
+        var unchanged: u8[>..] = [];
+        assert(svc::update_report(name, provider, namespace_id, encoding, items, "", unchanged));
+    }
+    let one = "\"severity\":1,\"message\":\"one\"";
+    let two = "\"severity\":1,\"message\":\"two\"";
+    let first = "\"severity\":1,\"message\":\"first\",\"source\":\"s\\r\\n\",\"code\":-1";
+    let extra = "\"severity\":1,\"message\":\"extra\",\"code\":\"a\\tb\"";
+    let hint = "\"severity\":4,\"message\":\"hint\"";
+    let missing = "\"message\":\"detail\\n\\tsecond\\r\\nlast\"";
+    report(file, 8, "", lsp::OffsetEncoding.Utf16, [hint, one, missing, two]);
+    report(file, 3, "a", lsp::OffsetEncoding.Utf8, [first]);
+    report(other, 9, "", lsp::OffsetEncoding.Utf32, [hint, two]);
+    report(file, 3, "b", lsp::OffsetEncoding.Utf8, [extra]);
+    assert(svc::workspace_diagnostics() == [5, 4, 0, 3]);
+    // Equal locations use provider order, then report and wire order.
+    svc::diagnostic_picker(false);
+    assert(svc::result.menu == "ERROR\ts  \t-1\tfirst\nERROR\t\ta b\textra\nERROR\t\t\tone\nERROR\t\t\ttwo\n\t\t\tdetail\rsecond last\nHINT\t\t\thint");
+    assert(svc::menu.items.len == 6 && svc::menu.items[0].index == 8 && svc::menu.items[2].index == 16);
+    svc::diagnostic_picker(true);
+    assert(svc::menu.items.len == 8 && svc::menu.items[0].index == 32);
+    assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\ts  \t-1\ttest.rs\tfirst") == 0);
+    assert(find(svc::result.menu, "HINT\t\t\tc/new.rs\thint\n\t\t\ttest.rs\tdetail\rsecond last\nHINT\t\t\ttest.rs\thint") > 0);
+    // Retiring a provider while a picker is open must leave its jump intact.
+    let action = svc::menu.items[0];
+    svc::remove_reports(9);
+    report("/work/another.rs", 10, "", lsp::OffsetEncoding.Utf16, [first]);
+    assert(svc::menu.data[action.a..action.b] == other && action.show_diagnostic);
+    assert(action.row == 1 && action.col == 2 && action.last_row == 1 && action.last_col == 3);
+    svc::clear_result();
+    svc::accept(0);
+    assert(svc::result.path == other && svc::result.show_diagnostic);
+    svc::clear_result();
+    svc::stop();
+    svc::set_enabled(true);
+}
+
 fn test_persistent_diagnostics() {
     var config: u8[>..] = [];
     assert(svc::diagnostic_options("", "rust", config) == 4 && config == "rustc\x00clippy");
@@ -5369,6 +5443,7 @@ fn main() {
     test_tag_queries();
     test_tag_worker();
     test_persistent_diagnostics();
+    test_diagnostic_picker_merge();
     test_pool_replacement();
     test_incoming();
     test_incoming_transport();

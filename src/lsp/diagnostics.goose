@@ -57,46 +57,6 @@ fn diagnostic_context(file: const u8[:], doc: lsp::Document, start: i64, end: i6
     }
 }
 
-struct DiagnosticRow {
-    item: Item, report: i64, sequence: i64, level: i64,
-    source: i64, code: i64, message: i64, end: i64,
-}
-
-fn diagnostic_rows(report: i64, rows: DiagnosticRow[>..]&, data: u8[>..]&) {
-    let d = reports[report];
-    let encoding = if d.encoding == lsp::OffsetEncoding.Utf8 { 8 }
-                   else if d.encoding == lsp::OffsetEncoding.Utf16 { 16 } else { 32 };
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let root, err = json::parse(report_body(d), nodes, decoded);
-    if err.len > 0 { return; }
-    var node .= rpc::first(root);
-    while node {
-        let r = lsp::read_range(json::member(node, "range"));
-        if r.start.line >= 0 && r.start.character >= 0 && r.end.line >= 0 && r.end.character >= 0 {
-            let item = Item { row: r.start.line, col: r.start.character,
-                              last_row: r.end.line, last_col: r.end.character, index: encoding, show_diagnostic: true, .. };
-            let source = data.len;
-            data.append(rpc::string(node, "source"));
-            let code = data.len;
-            let number .= json::member(node, "code");
-            if rpc::nonnull(number) {
-                let name, string = json::as_string(number);
-                if string { data.append(name); } else { format(data, rpc::number(number)); }
-            }
-            let message = data.len;
-            // Tabs have zero display width and must not introduce
-            // another picker column. Keep all lines searchable.
-            for c in rpc::string(node, "message") {
-                if c != '\t' && c != '\r' { data.push(c); }
-            }
-            let level = rpc::integer(node, "severity");
-            rows.push(DiagnosticRow { item, report, rows.len, level, source, code, message, data.len });
-        }
-        node .= node.next;
-    }
-}
-
 // get_truncated_path abbreviates each directory to its first scalar.
 fn diagnostic_path(file: const u8[:], out: u8[>..]&) {
     let name = path::relative(file, buffer.cwd);
@@ -110,46 +70,102 @@ fn diagnostic_path(file: const u8[:], out: u8[>..]&) {
     out.append(name[a..]);
 }
 
+// Every server report is already sorted. Merge the head of each run
+// by severity, file, position and server. Equal keys retain report order.
+struct DiagnosticRun {
+    report: i64, pos: i64, end: i64, offset: i64,
+    path: i64, past: i64, short: i64, until: i64, encoding: i64,
+}
+
+fn run_before(a: DiagnosticRun, b: DiagnosticRun) -> bool {
+    let x = report_rows.items[a.pos];
+    let y = report_rows.items[b.pos];
+    let left = diagnostic_rank(x.level);
+    let right = diagnostic_rank(y.level);
+    if left != right { return left < right; }
+    let lr = reports[a.report];
+    let rr = reports[b.report];
+    let by_file = compare(report_file(lr), report_file(rr));
+    if by_file != 0 { return by_file < 0; }
+    if row_before(x, y) { return true; }
+    if row_before(y, x) { return false; }
+    if lr.server != rr.server { return lr.server < rr.server; }
+    a.report < b.report
+}
+
+fn sink_run(heap: DiagnosticRun[:], start: i64) {
+    var p = start;
+    let run = heap[p];
+    while p * 2 + 1 < heap.len {
+        var next = p * 2 + 1;
+        if next + 1 < heap.len && run_before(heap[next + 1], heap[next]) { next++; }
+        if !run_before(heap[next], run) { break; }
+        heap[p] = heap[next];
+        p = next;
+    }
+    heap[p] = run;
+}
+
 fn diagnostic_picker(workspace: bool) {
     begin_menu(if workspace { "Workspace diagnostics" } else { "Diagnostics" }, buffer.version);
     result.preview = true;
-    var rows: DiagnosticRow[>..] = [];
-    var data: u8[>..] = [];
+    var heap: DiagnosticRun[>..] = [];
+    var labels: u8[>..] = [];
+    var path: u8[>..] = [];
+    let limit = unix::document_limit();
     for d, i in reports {
-        if workspace || report_file(d) == buffer.path { diagnostic_rows(i, rows, data); }
-    }
-    sort(rows) { a, b =>
-        let la = if a.level == 0 { 4 } else { a.level };
-        let lb = if b.level == 0 { 4 } else { b.level };
-        if la != lb { la < lb }
-        else if report_file(reports[a.report]) != report_file(reports[b.report]) {
-            compare(report_file(reports[a.report]), report_file(reports[b.report])) < 0
-        }
-        else if a.level != b.level { a.level < b.level }
-        else if a.item.row != b.item.row { a.item.row < b.item.row }
-        else if a.item.col != b.item.col { a.item.col < b.item.col }
-        else if reports[a.report].server != reports[b.report].server {
-            reports[a.report].server < reports[b.report].server
-        }
-        else { a.sequence < b.sequence }
-    };
-    var short: u8[>..] = [];
-    for d in rows {
-        let file = report_file(reports[d.report]);
-        let severity = match d.level { 1 => "ERROR", 2 => "WARN", 3 => "INFO", 4 => "HINT", _ => "", };
-        let source = data[d.source..d.code];
-        let code = data[d.code..d.message];
-        let message, detail, multiline = split_once(data[d.message..d.end], '\n');
+        let file = report_file(d);
+        let rows = d.table.rows;
+        if rows.len == 0 || (!workspace && file != buffer.path) { continue; }
+        let full = menu.data.len;
+        let short = labels.len;
         if workspace {
-            short.clear();
-            diagnostic_path(file, short);
-            add_row([severity, source, code, short[..], message], d.item, file);
-        } else { add_row([severity, source, code, message], d.item, file); }
-        // As in the command palette, CR separates the visible label
-        // from additional search text. Sanitize all server-provided bytes.
-        if multiline { result.menu.push('\r'); append_label(detail); }
+            path.clear();
+            diagnostic_path(file, path);
+            label_field(labels, path);
+            labels.push('\t');
+        }
+        // Every jump in this run shares one path owned by the menu.
+        menu.data.append(file);
+        let encoding = if d.encoding == lsp::OffsetEncoding.Utf8 { 8 }
+                       else if d.encoding == lsp::OffsetEncoding.Utf16 { 16 } else { 32 };
+        heap.push(DiagnosticRun { i, rows.at, rows.at + rows.len, d.table.data.at,
+                                  full, menu.data.len, short, labels.len, encoding });
+    }
+    for i in heap.len / 2 { sink_run(heap, heap.len / 2 - i - 1); }
+    while heap.len > 0 {
+        let run = heap[0];
+        let row = report_rows.items[run.pos];
+        let extra = row.end - row.first + run.until - run.short;
+        let separator = if menu.items.len > 0 { 1 } else { 0 };
+        if menu.items.len >= limit / 128 || extra + separator > limit - result.menu.len {
+            status("Too many diagnostics for this picker", event::Severity.Warning);
+            break;
+        }
+        if separator != 0 { result.menu.push('\n'); }
+        let from = run.offset + row.first;
+        let to = run.offset + row.end;
+        if workspace {
+            let at = run.offset + row.message;
+            result.menu.append(report_labels.items[from..at]);
+            result.menu.append(labels[run.short..run.until]);
+            result.menu.append(report_labels.items[at..to]);
+        } else { result.menu.append(report_labels.items[from..to]); }
+        let r = row.range;
+        menu.items.push(Item {
+            a: run.path, b: run.past, row: r.start.line, col: r.start.character,
+            last_row: r.end.line, last_col: r.end.character, index: run.encoding, show_diagnostic: true, ..
+        });
+        heap[0].pos++;
+        if heap[0].pos == run.end {
+            let last = heap.pop();
+            if heap.len == 0 { break; }
+            heap[0] = last;
+        }
+        if heap.len > 1 { sink_run(heap, 0); }
     }
     if menu.items.len == 0 { result.empty_menu = true; }
+    event::request_redraw(redraw);
 }
 
 fn yank_diagnostic(reg: const u8[:], start: i64, end: i64) {
