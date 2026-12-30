@@ -278,13 +278,13 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
 }
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
-    if index < 0 || index >= menu.items.len { dismiss(); return; }
+    if index < 0 || index >= menu_count() { dismiss(); return; }
     if menu.version >= 0 && menu.version != buffer.version {
         dismiss();
         status("Document changed while picker was open");
         return;
     }
-    let item = menu.items[index];
+    let item = menu_item(index);
     var bytes: u8[>..] = [];
     bytes.append(completion_payload(item));
     dismiss();
@@ -294,7 +294,7 @@ fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
 fn poll() -> bool {
     poll_git(false);
     dap::poll();
-    if prompt_provider != 0 && (menu.items.len == 0 || menu.items[0].kind != ItemKind.ServerMessage) {
+    if prompt_provider != 0 && (menu_count() == 0 || menu_item(0).kind != ItemKind.ServerMessage) {
         answer_prompt("");
     }
     send_prepared_command();

@@ -189,7 +189,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if e.mode == Mode.Insert && before != e.revision {
             svc::selections(e.ranges,e.primary,false,e.request_count);
             if svc::refilter_completion(cursor(e),waiting) {
-                if svc::result.menu.len == 0 && e.completion {
+                if !svc::menu_ready() && e.completion {
                     e.completion = false;
                     e.completion_items.clear();
                     e.completion_selected = -1;

@@ -209,7 +209,7 @@ fn resume_completions() -> bool {
     // was displayed. Keep the existing menu and its selection in that case.
     if !completion_window.published || received {
         display_group(r);
-        completion_window.published = completion_queues.len > 0 || menu.items.len > 0 || awaiting_words();
+        completion_window.published = completion_queues.len > 0 || menu_count() > 0 || awaiting_words();
     }
     completion_window.local_due = -1;
     completion_window.deadline = -1;

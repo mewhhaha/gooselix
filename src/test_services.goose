@@ -1929,7 +1929,7 @@ fn test_completion_order() {
         var rows: svc::Ranked[>..] = [];
         for i in 2048 {
             let score = rand_int(random, if dense { 32 } else { 4096 });
-            rows.push(svc::Ranked { score, score <= 10, rand_int(random, 5) == 0, rand_int(random, 4) - 2, i });
+            rows.push(svc::Ranked { score, score <= 10, rand_int(random, 5) == 0, (rand_int(random, 4) - 2) as i32, i as u32, .. });
         }
         var reference: svc::Ranked[>..] = [];
         reference.append(rows);
@@ -4457,6 +4457,92 @@ fn test_completion_widths() {
     svc::dismiss();
 }
 
+fn test_completion_pages() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_completion(false, false);
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    var source: u8[>..] = [];
+    source.append("[{\"label\":\"hidden界label\",\"kind\":25}");
+    for i in 4096 {
+        let id = 14095 - i;
+        let key = if id == 12000 { "\"preselect\":true," } else { "" };
+        format(source,",{",key,"\"sortText\":\"",id,"\",\"filterText\":\"pr",id,"\",");
+        if id == 14094 { source.append("\"label\":\"a\\tb\\nc\",\"tags\":[1],"); }
+        else { format(source,"\"label\":\"pr",id,"\","); }
+        format(source,"\"kind\":2,\"documentation\":\"help ",id,"\"}");
+    }
+    source.push(']');
+    let root, err = json::parse(source, nodes, decoded);
+    assert(err.len == 0);
+    svc::complete(root, 2, false, 31);
+    assert(svc::menu.paged && svc::menu_ready() && svc::busy() && svc::menu_count() == 4096);
+    assert(svc::menu.items.len == 0 && svc::menu.styles.len == 0 && svc::result.menu.len == 0);
+    assert(tui::completion_columns() == [13,10]);
+    svc::clear_result();
+    assert(!svc::menu_ready() && !svc::busy() && svc::filter_active());
+    var page: u8[>..] = [];
+    var styles: i64[>..] = [];
+    svc::completion_page(0, 2, page, styles);
+    assert(page == "pr12000\tmethod\npr10000\tmethod" && styles == [-1,-1]);
+    page.clear();
+    styles.clear();
+    svc::completion_page(4094, 4096, page, styles);
+    assert(page == "a b c\tmethod\npr14095\tmethod" && styles == [-2,-1]);
+    var docs: u8[>..] = [];
+    assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
+    // Filtering below the threshold publishes the whole list again.
+    svc::update_buffer("", "pr14095", "text", "/", false);
+    svc::render_completions(7, true);
+    assert(!svc::menu.paged && svc::menu_count() == 1 && svc::result.menu == "pr14095\tmethod");
+    svc::update_buffer("", "pr", "text", "/", false);
+    svc::selections([hx::point(2)], 0, false, 1);
+    svc::set_completion(true, false);
+    svc::have_word_options = true;
+    svc::partial_words = false;
+    svc::word_options.append("prlocal\x00");
+    svc::render_completions(2, false);
+    assert(svc::menu.paged && svc::menu_count() == 4097 && svc::menu.items.len == 1);
+    page.clear();
+    styles.clear();
+    svc::completion_page(4095, 4097, page, styles);
+    assert(page == "pr14095\tmethod\nprlocal\tword");
+    svc::clear_result();
+    svc::select_completion(4095);
+    var peer = svc::Process {};
+    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    c.client.id = 31;
+    var resolved: json::Node[>..] = [];
+    var bytes: u8[>..] = [];
+    let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}",resolved,bytes);
+    assert(problem.len == 0);
+    svc::set_pending(4095, 11);
+    assert(svc::menu_item(4095).pending == 11 && svc::menu_item(0).pending == 0);
+    let request = rpc::Request { id: 11, version: svc::menu.version, context: 4096, .. };
+    svc::resolved_preview(c, request, reply);
+    assert(!svc::menu_ready() && svc::result.completion_row == -1);
+    assert(svc::menu_item(4095).resolved && svc::menu_item(4095).pending == 0);
+    page.clear();
+    styles.clear();
+    svc::completion_page(4095, 4097, page, styles);
+    assert(page == "prfinal\tcolor\nprlocal\tword" && styles == [0x123abc,-1]);
+    var preview: u8[>..] = [];
+    let _ = svc::completion_preview(4095, preview);
+    assert(preview == "pr14095");
+    svc::select_completion(4095);
+    preview.clear();
+    let _ = svc::completion_preview(4095, preview);
+    assert(preview == "prfinal");
+    svc::accept(4096);
+    assert(!svc::menu.paged && svc::menu_count() == 0 && svc::result.data == "prlocal");
+    svc::set_completion(false, false);
+    svc::stop();
+    svc::clear_result();
+}
+
 fn test_large_completion_menu() {
     test_completion_widths();
     svc::clear_result();
@@ -5961,6 +6047,7 @@ fn main() {
     test_dialog_menu();
     test_word_preview();
     test_completion_rank();
+    test_completion_pages();
     test_large_completion_menu();
     test_completion_styles();
     test_resolved_completion();

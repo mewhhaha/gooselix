@@ -116,6 +116,38 @@ fn measure_local(label: const u8[:], kind: const u8[:]) {
     local_columns[1] = max(local_columns[1], kind.len);
 }
 
+fn ranked_item(index: i64, local: const Item[:]) -> Item {
+    let entry = menu.ranked[ranked_index(index)];
+    if entry.priority > 0 { return local[entry.order]; }
+    let provider = -(entry.priority as i64);
+    let queue .= completion_queues[provider];
+    let option .= svc_pool::view(completion_items, queue.items)[entry.order];
+    Item {
+        kind: ItemKind.Completion, index: filter_cursor, provider: queue.provider,
+        completion_queue: provider, completion_option: entry.order,
+        resolved: entry.resolved || option.resolved,
+        pending: if menu.pending_row == index { menu.pending_request } else { 0 }, ..
+    }
+}
+
+fn menu_item(index: i64) -> Item {
+    if menu.paged { ranked_item(index, menu.items) } else { menu.items[index] }
+}
+
+// At most one preview request is on the wire. Pending requests and
+// resolved flags are scoped to this menu, even if a queue is reused.
+fn set_pending(index: i64, request: i64) {
+    if menu.paged {
+        menu.pending_row = if request > 0 { index } else { -1 };
+        menu.pending_request = request;
+    } else { menu.items[index].pending = request; }
+}
+
+fn mark_resolved(index: i64) {
+    if menu.paged { menu.ranked[ranked_index(index)].resolved = true; }
+    else { menu.items[index].resolved = true; }
+}
+
 fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
     if preview >= 0 && preview != menu.preview_index { menu.preview_index = -1; }
     if item.completion_queue < 0 { return menu.data[item.a..item.b]; }
@@ -140,7 +172,7 @@ fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
 // selection key, including wrapping around a one-entry menu.
 fn select_completion(index: i64) {
     menu.preview_index = -1;
-    if index >= 0 && index < menu.items.len { let _ = completion_payload(menu.items[index], index); }
+    if index >= 0 && index < menu_count() { let _ = completion_payload(menu_item(index), index); }
 }
 
 fn reset_queue(queue: CompletionQueue&) {
@@ -161,6 +193,7 @@ fn clear_positions() {
 }
 
 fn clear_completion_cache() {
+    if menu.paged { dismiss(); }
     completion_options_revision += 1;
     for &queue in completion_queues { reset_queue(queue); }
     completion_queues.clear();
@@ -386,8 +419,8 @@ fn completion_offsets(provider: i64) -> const lsp::CompletionShift[:] {
 }
 
 fn filter_active() -> bool {
-    menu.version == filter_version && menu.items.len > 0 && menu.items[0].kind == ItemKind.Completion &&
-    menu.items[0].row != 3
+    menu.version == filter_version && (menu.paged ||
+        (menu.items.len > 0 && menu.items[0].kind == ItemKind.Completion && menu.items[0].row != 3))
 }
 
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {

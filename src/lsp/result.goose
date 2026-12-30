@@ -34,7 +34,7 @@ root struct Result {
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
-    completion_row: i64 = -1,
+    completion_row: i64 = -1, paged_completion: bool = false,
     dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
     path: u8[>..] = [], url: u8[>..] = [],
     show_document: bool = false, take_focus: bool = false, external: bool = false,
@@ -72,6 +72,7 @@ fn clear_result() {
     result.title.clear();
     result.menu.clear();
     result.completion_row = -1;
+    result.paged_completion = false;
     result.empty_menu = false;
     result.dialog = false;
     result.dynamic_symbols = false;
@@ -114,9 +115,11 @@ fn has_workspace_edits() -> bool {
     result.creates.len > 0 || result.deletes.len > 0
 }
 
+fn menu_ready() -> bool { result.menu.len > 0 || result.paged_completion }
+
 fn busy() -> bool {
     result.path.len > 0 || result.url.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
-    result.menu.len > 0 || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
+    menu_ready() || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
 }
 
 fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
@@ -174,7 +177,19 @@ struct Item {
     pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
 }
 
+// Ranked indices reference the stable sortText order within a provider.
+// Positive priority selects a local item. Other priorities count back
+// through the provider queues, with the last provider ranked first.
+struct Ranked {
+    score: i64, weak: bool, preselect: bool, priority: i32, order: u32,
+    resolved: bool = false,
+}
+
 root struct Menu {
+    // Large completion menus retain the ranking instead of duplicating
+    // every provider's actions, display bytes and styles on each edit.
+    ranked: Ranked[>..] = [], order: u32[>..] = [], paged: bool = false,
+    pending_row: i64 = -1, pending_request: i64 = 0,
     styles: i64[>..] = [],
     // The preview uses the item as selected. Resolution can update its
     // menu row and the edit later used on acceptance.
@@ -190,6 +205,12 @@ root struct Menu {
 
 var menu = Menu {};
 
+fn menu_count() -> i64 { if menu.paged { menu.ranked.len } else { menu.items.len } }
+
+fn ranked_index(index: i64) -> i64 {
+    if menu.order.len > 0 { menu.order[index] } else { index }
+}
+
 fn cancel_resolution() {
     menu.resolve_index = -1;
     event::dismiss(menu.resolve_due);
@@ -199,6 +220,11 @@ fn cancel_resolution() {
 // status line or document transaction already waiting for the editor.
 fn dismiss() {
     cancel_resolution();
+    menu.ranked.clear();
+    menu.order.clear();
+    menu.paged = false;
+    menu.pending_row = -1;
+    menu.pending_request = 0;
     menu.styles.clear();
     menu.preview_index = -1;
     menu.items.clear();
@@ -217,6 +243,7 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.title.append(title);
     result.menu.clear();
     result.completion_row = -1;
+    result.paged_completion = false;
     result.empty_menu = false;
     result.dialog = false;
     result.dynamic_symbols = false;
@@ -225,11 +252,13 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.completion = completion;
 }
 
-fn append_label(label: const u8[:]) {
+fn append_label(label: const u8[:]) { write_label(result.menu, label); }
+
+fn write_label(dst: u8[>..]&, label: const u8[:]) {
     // Sanitize each field before adding tabs between picker columns.
     // Embedded newlines must never shift the mapping from rows to items.
     for c in label {
-        if c < 32 || c == 127 { result.menu.push(' '); } else { result.menu.push(c); }
+        if c < 32 || c == 127 { dst.push(' '); } else { dst.push(c); }
     }
 }
 

@@ -114,7 +114,7 @@ def server(mode, log):
         print(method or message["id"], file=log, flush=True)
         if method == "initialize":
             caps = dict(textDocumentSync=dict(change=1, openClose=True))
-            if mode == "completion":
+            if mode in ("completion", "last-option"):
                 caps["completionProvider"] = dict(resolveProvider=True)
             send(id=message["id"], result=dict(capabilities=caps))
         elif method == "textDocument/completion":
@@ -123,12 +123,17 @@ def server(mode, log):
             send(result=dict(isIncomplete=False, items=[completion_item(i) for i in range(4096)]),
                  id=message["id"])
         elif method == "completionItem/resolve":
-            assert message["params"] == completion_item(0)
-            send(id=message["id"], result=dict(message["params"], documentation="RESOLVED"))
+            index = 4095 if mode == "last-option" else 0
+            assert message["params"] == completion_item(index)
+            reply = dict(message["params"], documentation="RESOLVED")
+            if index:
+                reply["label"] = "last-candidate"
+                reply["textEdit"]["newText"] = "last-option"
+            send(id=message["id"], result=reply)
         elif method == "textDocument/didOpen":
             doc = message["params"]["textDocument"]
             uri, version = doc["uri"], doc["version"]
-            if mode == "completion":
+            if mode in ("completion", "last-option"):
                 send(method="window/showMessage", params=dict(type=3, message="BURSTSTART"))
                 continue
             if mode == "persistent":
@@ -242,6 +247,16 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
         self.expect(b"RESOLVED", 10)
         self.end(b"\r\x1b[27u:wq\r", "textDocument/completion", "completionItem/resolve")
         self.assertEqual(self.path.read_text(), "replacement\nimport\n" + "bad\n" * (COUNT - 1))
+
+    def test_last_completion(self):
+        self.begin("last-option")
+        self.send(b"i\x18")
+        self.expect(b"candidate0000", 15)
+        self.send(b"\x10")  # Ctrl-P wraps to the last page
+        self.expect(b"candidate4095", 10)
+        self.expect(b"RESOLVED", 10)
+        self.end(b"\r\x1b[27u:wq\r", "textDocument/completion", "completionItem/resolve")
+        self.assertEqual(self.path.read_text(), "last-option\nimport\n" + "bad\n" * (COUNT - 1))
 
     def test_outgoing_snapshots(self):
         self.begin("save")

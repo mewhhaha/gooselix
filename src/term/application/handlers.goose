@@ -136,7 +136,7 @@ fn service_result(e: Editor&) {
     }
     if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
     if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
-    if svc::result.menu.len > 0 || svc::result.empty_menu {
+    if svc::menu_ready() || svc::result.empty_menu {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
             if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
@@ -154,7 +154,7 @@ fn service_result(e: Editor&) {
             e.completion_items.clear();
             e.completion_items.append(svc::result.menu);
             e.completion_selected = if refresh {
-                min(e.completion_selected, svc::menu.items.len - 1)
+                min(e.completion_selected, svc::menu_count() - 1)
             } else { -1 };
         } else {
             if svc::result.refresh_menu {
@@ -231,9 +231,8 @@ fn dismiss_completion(e: Editor&) {
 }
 
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
-    // Completion labels and actions are built together. Counting the
-    // rendered label bytes on every Ctrl-N would scan the whole response.
-    let n = svc::menu.items.len;
+    // Navigation uses the full set of actions, including off-screen rows.
+    let n = svc::menu_count();
     if n < 1 { dismiss_completion(e); return false; }
     if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
         e.completion_selected = (e.completion_selected+1)%n;

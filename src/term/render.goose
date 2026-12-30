@@ -203,8 +203,18 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     } else if e.completion {
         var docs: u8[>..] = [];
         let _ = svc::completion_documentation(e.completion_selected,docs);
-        tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles(),
-                        tui::completion_columns(),svc::menu.revision);
+        let columns = tui::completion_columns();
+        if svc::menu.paged {
+            let count = svc::menu_count();
+            let first,end = tui::menu_page(f,count,e.completion_selected);
+            var page: u8[>..] = [];
+            var styles: i64[>..] = [];
+            svc::completion_page(first,end,page,styles);
+            tui::completion(f,page,e.completion_selected,docs,styles,columns,svc::menu.revision,first,count);
+        } else {
+            tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles(),
+                            columns,svc::menu.revision);
+        }
         e.completion_height = max(1,f.list_area.height);
     }
     if e.picker.len == 0 && !e.service_dialog && e.popup.len > 0 &&

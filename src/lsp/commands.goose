@@ -318,7 +318,7 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
     let fresh = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     render_completions(cursor, fresh.len > filter_text.len);
-    if menu.items.len == 0 && !awaiting_words() { return false; }
+    if menu_count() == 0 && !awaiting_words() { return false; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;
@@ -548,7 +548,7 @@ fn workspace_commands(arg: const u8[:]) {
         }
     }
     if name.len == 0 {
-        result.empty_menu = menu.items.len == 0;
+        result.empty_menu = menu_count() == 0;
         return;
     }
     if provider < 0 || duplicates {

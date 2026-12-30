@@ -63,11 +63,6 @@ fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
     n >= needed
 }
 
-struct Ranked {
-    score: i64, weak: bool, preselect: bool, priority: i64,
-    order: i64,
-}
-
 root struct LocalItems {
     items: Item[>..] = [],
     labels: u8[>..] = [],
@@ -174,7 +169,7 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
 fn poll_words() {
     if !word_work::receive() { return; }
     if filter_version != buffer.version || menu.version != filter_version || filter_cursor != focus_cursor ||
-       (menu.items.len > 0 && menu.items[0].kind != ItemKind.Completion) { return; }
+       (menu_count() > 0 && menu_item(0).kind != ItemKind.Completion) { return; }
     word_options.clear();
     word_options.append(word_work::answer);
     word_pattern.clear();
@@ -272,7 +267,7 @@ fn show_completions(cursor: i64, auto: bool) {
     have_word_options = false;
     word_options.clear();
     render_completions(cursor, false);
-    if !background_words && menu.items.len == 0 && !auto { status("No completions available"); }
+    if !background_words && menu_count() == 0 && !auto { status("No completions available"); }
 }
 
 // -1 normal, -2 deprecated, otherwise an RGB swatch and an optional
@@ -300,7 +295,7 @@ fn score_provider(queue: CompletionQueue&, matcher: fuzzy::Matcher&, cursor: i64
         }
         if item.score < 0 { return; }
         let value = item.score / divisor;
-        candidates.push(Ranked { value, value <= cutoff, item.preselect, -priority, i });
+        candidates.push(Ranked { value, value <= cutoff, item.preselect, (-priority) as i32, i as u32, .. });
     }
     if queue.sparse && (incremental || have_scores) {
         for i in svc_pool::view(completion_matches, queue.matched) { score(i); }
@@ -315,7 +310,41 @@ fn score_provider(queue: CompletionQueue&, matcher: fuzzy::Matcher&, cursor: i64
     if queue.sparse {
         queue.matched.len = count;
         let hits = svc_pool::view(completion_matches, queue.matched);
-        for item, i in candidates[first..] { hits[i] = item.order as u32; }
+        for item, i in candidates[first..] { hits[i] = item.order; }
+    }
+}
+
+let PAGE_COMPLETIONS = 4096;
+
+fn local_kind(entry: Item) -> const u8[:] {
+    if entry.row == 1 { "word" } else { path_kind(entry.col) }
+}
+
+// Short lists are formatted at publication. For large lists only the
+// visible rows need labels and styles. Both use the same formatting and
+// the same absolute indices for preview, resolve and acceptance.
+fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
+    for index in first..end {
+        if index > first { rows.push('\n'); }
+        let entry = menu_item(index);
+        if entry.completion_queue < 0 {
+            write_label(rows, menu.data[entry.a..entry.b]);
+            if entry.a == entry.b { rows.push(' '); }
+            format(rows, "\t", local_kind(entry));
+            styles.push(-1);
+            continue;
+        }
+        let queue .= completion_queues[entry.completion_queue];
+        let item .= svc_pool::view(completion_items, queue.items)[entry.completion_option];
+        if queue.rows.len > 0 && item.display.b > item.display.a {
+            rows.append(svc_pool::view(completion_rows, queue.rows)[item.display.a..item.display.b]);
+        } else {
+            write_label(rows, cached_field(queue, item.label));
+            if item.label.a == item.label.b { rows.push(' '); }
+            let kind = lsp::completion_kind(item.kind);
+            if kind.len > 0 { format(rows, "\t", kind); }
+        }
+        styles.push(item.style);
     }
 }
 
@@ -331,7 +360,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     var matcher = fuzzy::Matcher {};
     completion::prepare_filter(matcher, prefix);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
-    var candidates: Ranked[>..] = [];
+    let candidates .= menu.ranked;
     // Start in provider priority order. A common prefix produces
     // many equal scores, so the already-sorted fast path applies.
     for offset in completion_queues.len {
@@ -342,43 +371,31 @@ fn render_completions(cursor: i64, incremental: bool) {
     var local = LocalItems {};
     if paths_enabled() { path_items(local, cursor); }
     word_items(local, cursor, filter_auto, divisor);
+    var label: u8[>..] = [];
     for entry, i in local.items {
-        let raw = fuzzy::score(matcher, local.labels[entry.a..entry.b]);
+        let text = local.labels[entry.a..entry.b];
+        let raw = fuzzy::score(matcher, text);
         if raw < 0 { continue; }
         let score = raw / divisor;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, i });
+        candidates.push(Ranked { score, score <= cutoff, false, 1, i as u32, .. });
+        label.clear();
+        write_label(label, text);
+        measure_local(label, local_kind(entry));
     }
-    var matches: u32[>..] = [];
-    order_matches(candidates, matches);
-    for index in candidates.len {
-        let ranked = candidates[if matches.len == 0 { index } else { matches[index] as i64 }];
-        if ranked.priority > 0 {
-            let entry = local.items[ranked.order];
-            let label = local.labels[entry.a..entry.b];
-            add_item(label, entry, label);
-            menu.styles.push(-1);
-            let kind = if entry.row == 1 { "word" } else { path_kind(entry.col) };
-            measure_local(result.menu[result.menu.len - label.len..], kind);
-            format(result.menu, "\t", kind);
-        } else {
-            let queue .= completion_queues[-ranked.priority];
-            let item = svc_pool::view(completion_items, queue.items)[ranked.order];
-            let choice = Item { kind: ItemKind.Completion, index: cursor, provider: queue.provider,
-                               completion_queue: -ranked.priority, completion_option: ranked.order,
-                               resolved: item.resolved, .. };
-            if queue.rows.len > 0 && item.display.b > item.display.a {
-                if menu.items.len > 0 { result.menu.push('\n'); }
-                result.menu.append(svc_pool::view(completion_rows, queue.rows)[item.display.a..item.display.b]);
-                menu.items.push(choice);
-            } else {
-                add_item(cached_field(queue, item.label), choice);
-                let kind = lsp::completion_kind(item.kind);
-                if kind.len > 0 { format(result.menu, "\t", kind); }
-            }
-            menu.styles.push(item.style);
-        }
+    if candidates.len == 0 { return; }
+    order_matches(candidates, menu.order);
+    menu.data.append(local.labels);
+    if candidates.len >= PAGE_COMPLETIONS {
+        menu.items.append(local.items);
+        menu.paged = true;
+        result.paged_completion = true;
+    } else {
+        for index in candidates.len { menu.items.push(ranked_item(index, local.items)); }
+        completion_page(0, candidates.len, result.menu, menu.styles);
+        menu.ranked.clear();
+        menu.order.clear();
     }
-    if menu.items.len > 0 { event::request_redraw(redraw); }
+    event::request_redraw(redraw);
 }
 
 fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
@@ -388,7 +405,7 @@ fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
         reset_queue(queue);
         if !cache_response(queue, Response { provider, value }, cursor) { reset_queue(queue); }
         render_completions(cursor, false);
-        result.empty_menu = menu.items.len == 0 && !awaiting_words();
+        result.empty_menu = menu_count() == 0 && !awaiting_words();
         return;
     }
 }
@@ -533,9 +550,9 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
 
 fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: hx::Range[>..]&,
                       select_stops: bool = true) -> i64 {
-    if !preview_completion || index < 0 || index >= menu.items.len ||
+    if !preview_completion || index < 0 || index >= menu_count() ||
        (menu.version >= 0 && menu.version != buffer.version) { return -1; }
-    let item = menu.items[index];
+    let item = menu_item(index);
     if item.kind != ItemKind.Completion { return -1; }
     let bytes = completion_payload(item, index);
     var ranges: hx::Range[>..] = [];

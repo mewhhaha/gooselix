@@ -32,8 +32,8 @@ fn poll_resolution(now: i64) {
     if !event::due(menu.resolve_due, now) { return; }
     let index = menu.resolve_index;
     menu.resolve_index = -1;
-    if index < 0 || index >= menu.items.len || menu.version != buffer.version { return; }
-    let item = menu.items[index];
+    if index < 0 || index >= menu_count() || menu.version != buffer.version { return; }
+    let item = menu_item(index);
     if item.kind != ItemKind.Completion || item.row != 0 || item.resolved || item.pending > 0 { return; }
     for c in connections {
         var i = 0;
@@ -41,8 +41,8 @@ fn poll_resolution(now: i64) {
             let r = rpc::pending(c.wire)[i];
             if r.method != lsp_request::ResolveCompletionItem || r.context <= 0 { i++; continue; }
             let old = r.context - 1;
-            if old < menu.items.len && menu.items[old].provider == c.client.id && menu.items[old].pending == r.id {
-                menu.items[old].pending = 0;
+            if old < menu_count() && menu_item(old).provider == c.client.id && menu_item(old).pending == r.id {
+                set_pending(old, 0);
             }
             let _ = rpc::cancel(c.wire, r.id);
         }
@@ -51,19 +51,19 @@ fn poll_resolution(now: i64) {
         if c.client.id != item.provider || !c.client.initialized || !c.client.resolve_completion { continue; }
         let meta = rpc::Request { cursor: item.index, version: buffer.version, context: index + 1, .. };
         let request = rpc::request(c.wire, lsp_request::ResolveCompletionItem, completion_payload(item), meta);
-        if request > 0 { menu.items[index].pending = request; }
-        else { menu.items[index].resolved = true; }
+        if request > 0 { set_pending(index, request); }
+        else { mark_resolved(index); }
         return;
     }
 }
 
 fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
     let index = r.context - 1;
-    if index < 0 || index >= menu.items.len || menu.version != r.version { return; }
-    let old = menu.items[index];
+    if index < 0 || index >= menu_count() || menu.version != r.version { return; }
+    let old = menu_item(index);
     if old.pending != r.id || old.provider != c.client.id { return; }
-    menu.items[index].pending = 0;
-    menu.items[index].resolved = true;
+    set_pending(index, 0);
+    mark_resolved(index);
     if old.completion_queue < 0 || old.completion_queue >= completion_queues.len { return; }
     let queue .= completion_queues[old.completion_queue];
     let options = svc_pool::view(completion_items,queue.items);
@@ -82,9 +82,9 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
     if !svc_pool::reserve(completion_data, queue.data, queue.data.len + data.len, unix::document_limit()) { return; }
     svc_pool::append(completion_data,queue.data,data);
     option = next;
-    menu.styles[index] = next.style;
-    if changed {
-        menu.revision += 1;
+    if !menu.paged { menu.styles[index] = next.style; }
+    if changed { menu.revision += 1; }
+    if changed && !menu.paged {
         result.completion = true;
         result.completion_row = index;
         result.menu.clear();
@@ -106,8 +106,8 @@ var option_docs = CompletionDocumentation {};
 
 // Paths carry cached mode bits. Words and placeholder choices have no docs.
 fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
-    if index < 0 || index >= menu.items.len || menu.version != buffer.version { return false; }
-    let item = menu.items[index];
+    if index < 0 || index >= menu_count() || menu.version != buffer.version { return false; }
+    let item = menu_item(index);
     if item.kind != ItemKind.Completion { return false; }
     if item.row == 2 { return path_documentation(item, menu.data[item.a..item.b], out); }
     if item.row != 0 { return false; }
@@ -120,8 +120,8 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     var decoded: u8[>..] = [];
     let value, err = json::parse(completion_payload(item), parsed, decoded);
     if err.len > 0 { return false; }
-    if resolved_contents(value) { menu.items[index].resolved = true; }
-    preview_resolution(index, menu.items[index]);
+    if resolved_contents(value) { mark_resolved(index); }
+    preview_resolution(index, menu_item(index));
     let detail = rpc::string(value, "detail");
     let start = out.len;
     if detail.len > 0 {
@@ -135,7 +135,7 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     if out.len - start <= 262144 {
         option_docs.revision = menu.revision;
         option_docs.index = index;
-        option_docs.resolved = menu.items[index].resolved;
+        option_docs.resolved = menu_item(index).resolved;
         option_docs.text.clear();
         option_docs.text.append(out[start..]);
     }
