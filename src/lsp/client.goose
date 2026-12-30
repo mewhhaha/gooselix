@@ -1,8 +1,10 @@
 // helix-lsp/src/client.rs. All outbound messages share one ordered transport.
 namespace lsp;
 
+import version;
 import lsp.config;
 import lsp.transport;
+import lsp_types.client_capabilities;
 import event.debounce;
 import platform.linux;
 
@@ -157,7 +159,8 @@ fn remove_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[
 
 fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     var p: u8[>..] = [];
-    format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\"},\"rootUri\":");
+    format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\",\"version\":\"",
+           version::NUMBER, "\"},\"rootUri\":");
     if client.folder.len > 0 { json::format_string(p, svc_pool::bytes(client.folder)); }
     else { p.append("null"); }
     p.append(",\"rootPath\":");
@@ -166,33 +169,9 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     workspace_folders(client, p);
     p.append(",\"initializationOptions\":");
     p.append(if client.settings.len > 0 { svc_pool::bytes(client.settings)[..] } else { "null" });
-    p.append(",\"capabilities\":{");
-    p.append("\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-32\",\"utf-16\"]},");
-    p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
-    p.append("\"workspace\":{\"applyEdit\":true,\"configuration\":true,\"workspaceFolders\":true,");
-    p.append("\"workspaceEdit\":{\"documentChanges\":true,\"resourceOperations\":[\"create\",\"rename\",\"delete\"]},\"diagnostics\":{\"refreshSupport\":true},");
-    p.append("\"inlayHint\":{\"refreshSupport\":true},");
-    p.append("\"fileOperations\":{\"willCreate\":true,\"willRename\":true,\"willDelete\":true,");
-    p.append("\"didCreate\":true,\"didRename\":true,\"didDelete\":true},");
-    p.append("\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},");
-    p.append("\"textDocument\":{\"synchronization\":{\"didSave\":true},");
-    p.append("\"completion\":{\"completionItem\":{\"snippetSupport\":");
-    json::format_bool(p, snippets_enabled);
-    p.append(",\"insertReplaceSupport\":true,");
-    p.append("\"documentationFormat\":[\"markdown\",\"plaintext\"],");
-    p.append("\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}},");
-    p.append("\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},");
-    p.append("\"signatureHelp\":{\"contextSupport\":true,\"signatureInformation\":{\"documentationFormat\":[\"markdown\",\"plaintext\"],");
-    p.append("\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true}},");
-    p.append("\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},");
-    p.append("\"implementation\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},");
-    p.append("\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},");
-    p.append("\"rename\":{\"prepareSupport\":true,\"prepareSupportDefaultBehavior\":1},");
-    p.append("\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"source\"]}},");
-    p.append("\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},");
-    p.append("\"publishDiagnostics\":{\"versionSupport\":true,\"tagSupport\":{\"valueSet\":[1,2]}},");
-    p.append("\"documentLink\":{\"tooltipSupport\":true},");
-    p.append("\"diagnostic\":{\"relatedDocumentSupport\":true},\"inlayHint\":{},\"colorProvider\":{}}}}");
+    p.append(",\"capabilities\":");
+    client_capabilities(p, snippets_enabled);
+    p.push('}');
     return rpc::request(wire, req::Initialize, p) > 0;
 }
 

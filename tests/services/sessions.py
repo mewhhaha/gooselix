@@ -35,7 +35,7 @@ def language(name, log):
             assert params["rootUri"] == current.as_uri()
             assert params["rootPath"] == str(current)
             assert params["workspaceFolders"] == [dict(uri=current.as_uri(), name=current.name)]
-            send(dict(capabilities=dict(hoverProvider=True, textDocumentSync=dict(
+            send(dict(capabilities=dict(hoverProvider=True, completionProvider={}, textDocumentSync=dict(
                 change=1, openClose=True, save=dict(includeText=True)))))
         elif method == "initialized":
             continue
@@ -52,6 +52,11 @@ def language(name, log):
             assert text is not None
             label = f"{current.name}/{name}/{len(text.encode())}"
             send(dict(contents=label))
+        elif method == "textDocument/completion":
+            assert name.startswith("peer")
+            index = int(name[-1])
+            send([dict(label=name, kind=16, tags=[1] if index % 2 else [],
+                       documentation=f"Color code #00FF0{index}")])
         elif method == "textDocument/didClose":
             assert text is not None
             text = None

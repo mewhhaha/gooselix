@@ -199,9 +199,9 @@ fn refilter_completion(cursor: i64) -> bool {
     let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     render_completions(cursor, fresh.len > filter_text.len);
     if menu.items.len == 0 { return false; }
-    for i in completion_count {
-        if !completion_slots[i].list.incomplete { continue; }
-        let provider = completion_slots[i].list.provider;
+    for queue in completion_queues {
+        if !queue.incomplete { continue; }
+        let provider = queue.provider;
         for c in connections {
             if c.client.id == provider && lsp::supports(c.client, req::Completion) {
                 let _ = send_request(c, req::Completion, "", cursor, cursor, cursor, true, 0, true);

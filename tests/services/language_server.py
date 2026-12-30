@@ -69,13 +69,32 @@ def server():
             elif identifier == "workspace":
                 assert message["result"][0]["uri"] == root.as_uri()
             elif identifier == "prompt":
-                assert message["result"] == {"title": "Yes"}
+                assert message["result"] == {"title": "Yes", "unrecognized": {"id": 92}}
             else:
                 assert identifier == 300
             continue
         if method == "initialize":
             assert p["rootUri"] == root.as_uri(), p
-            assert p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
+            assert p["clientInfo"]["name"] == "gooselix" and p["clientInfo"]["version"]
+            workspace = p["capabilities"]["workspace"]
+            assert workspace["diagnostic"]["refreshSupport"]
+            assert workspace["didChangeWatchedFiles"]["relativePatternSupport"]
+            assert workspace["workspaceEdit"]["failureHandling"] == "abort"
+            assert not workspace["workspaceEdit"]["normalizesLineEndings"]
+            window = p["capabilities"]["window"]
+            assert window["showMessage"]["messageActionItem"]["additionalPropertiesSupport"]
+            text = p["capabilities"]["textDocument"]
+            item = text["completion"]["completionItem"]
+            assert item["snippetSupport"] and item["deprecatedSupport"]
+            assert item["tagSupport"]["valueSet"] == [1]
+            for symbol in [workspace["symbol"], text["documentSymbol"]]:
+                assert symbol["symbolKind"]["valueSet"] == list(range(1, 27))
+            action = text["codeAction"]
+            assert action["isPreferredSupport"] and action["disabledSupport"] and action["dataSupport"]
+            assert action["codeActionLiteralSupport"]["codeActionKind"]["valueSet"] == [
+                "", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite",
+                "source", "source.organizeImports", "source.fixAll"
+            ]
             reply = {"capabilities": caps}
         elif method == "initialized":
             send(method="workspace/configuration", params={"items": [{"section": "x"}]}, id="configuration")
@@ -193,7 +212,7 @@ def server():
             if "arguments" in p:
                 assert p["arguments"] == [10, True, "hello world", [1, 2], {"a": "x"}], p
             send(method="window/showMessageRequest", params={"message": "Proceed?", "type": 3,
-                 "actions": [{"title": "No"}, {"title": "Yes"}]}, id="prompt")
+                 "actions": [{"title": "No"}, {"title": "Yes", "unrecognized": {"id": 92}}]}, id="prompt")
         elif method == "textDocument/completion":
             assert p["position"] == span()["end"]
             reply = {"isIncomplete": False, "items": [

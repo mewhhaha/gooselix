@@ -141,7 +141,9 @@ accepts the item and then inserts the typed character. Set
 `editor.preview-completion-insert = false` to disable the preview.
 Completion documentation uses the area to the right of the menu when
 there is room. The menu keeps its original column during previews on
-the same visual row.
+the same visual row. Deprecated labels are crossed out. Folder labels use
+the directory style. A color suggestion shows a swatch when its
+documentation ends with a six-digit hex color such as `#0099cc`.
 
 Hover and signature popups wrap documentation to the available space.
 Use `Ctrl-d` and `Ctrl-u` or the mouse wheel inside a long popup to scroll

@@ -206,7 +206,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     } else if e.completion {
         var docs: u8[>..] = [];
         let _ = svc::completion_documentation(e.completion_selected,docs);
-        tui::completion(f,e.completion_items,e.completion_selected,docs);
+        tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles());
         e.completion_height = max(1,f.list_area.height);
     } else if e.popup.len > 0 {
         if e.title == "Signature help" {

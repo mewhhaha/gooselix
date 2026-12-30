@@ -149,6 +149,7 @@ struct Item {
 }
 
 root struct Menu {
+    styles: i64[>..] = [],
     items: Item[>..] = [],
     data: u8[>..] = [],
     version: i64 = -1,
@@ -161,6 +162,7 @@ var menu = Menu {};
 // Dismissing an old popup invalidates its actions without consuming a new
 // status line or document transaction already waiting for the editor.
 fn dismiss() {
+    menu.styles.clear();
     menu.items.clear();
     menu.data.clear();
     menu.version = -1;

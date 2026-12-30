@@ -2133,6 +2133,23 @@ fn test_word_preview() {
     svc::clear_result();
 }
 
+fn test_completion_styles() {
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#a0ff0c\"},{\"label\":\"pr2\",\"deprecated\":true},{\"label\":\"pr3\",\"tags\":[7,1]},{\"label\":\"pr4\",\"kind\":16,\"documentation\":{\"value\":\"#010203\"},\"deprecated\":true},{\"label\":\"pr5\",\"kind\":16,\"documentation\":\"#xyzzyz\"}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::complete(root, 2);
+    assert(svc::result.menu == "pr1\tcolor\npr2\npr3\npr4\tcolor\npr5\tcolor");
+    assert(svc::completion_styles() == [0xa0ff0c, -2, -2, 0x1010203, -1]);
+    svc::clear_result();
+    assert(svc::completion_styles().len == 5);
+    svc::dismiss();
+    assert(svc::completion_styles().len == 0);
+}
+
 fn test_completion_rank() {
     svc::clear_result();
     svc::update_buffer("", "PR", "text", "/", true);
@@ -2664,6 +2681,22 @@ fn test_sessions(root: const u8[:]) {
     }
     svc::clear_result();
 
+    // The completion cache has to keep all seven responses, in priority
+    // order, with independent cursor offsets and color/deprecation styles.
+    issue("completion", "", 0);
+    assert(svc::menu.items.len == 7 && svc::completion_styles().len == 7);
+    for item, i in svc::menu.items {
+        let n = 6 - i;
+        expected.clear();
+        format(expected, "\"label\":\"peer", n, "\"");
+        assert(find(svc::menu.data[item.a..item.b], expected) >= 0);
+        let style = 0xff00 + n + (if n % 2 == 1 { 0x1000000 } else { 0 });
+        assert(svc::completion_styles()[i] == style);
+        assert(svc::completion_offsets(item.provider).len == 1);
+    }
+    svc::dismiss();
+    svc::clear_result();
+
     // Each adapter owns its stop generation, selected frame and transport.
     var python: u8[>..] = [];
     var peer: u8[>..] = [];
@@ -2707,6 +2740,9 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(lsp::snapshot_pool);
     assert_reusable(svc::association_pool);
     assert_reusable(svc::document_bytes);
+    assert_reusable(svc::completion_data);
+    assert_reusable(svc::completion_items);
+    assert_reusable(svc::completion_shifts);
     assert_reusable(dap::thread_pool);
     assert_reusable(dap::frame_pool);
     assert_reusable(dap::stack_pool);
@@ -3080,6 +3116,7 @@ fn main() {
     test_dialog_menu();
     test_word_preview();
     test_completion_rank();
+    test_completion_styles();
     test_path_prefix();
     test_path_edits();
     test_refilter_completion();

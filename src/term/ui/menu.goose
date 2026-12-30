@@ -25,11 +25,17 @@ fn menu_metrics(f: Frame&, items: const u8[:], rows: TextLine[>..]&, widths: i64
     }
 }
 
-fn menu(f: Frame&, items: const u8[:], selected: i64) -> Rect {
+fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = false,
+        styles: const i64[:] = []) -> Rect {
     var rows: TextLine[>..] = [];
     var widths: i64[>..] = [];
     menu_metrics(f,items,rows,widths);
     if rows.len == 0 { return Rect {}; }
+    if completion_items && widths.len >= 2 && widths[1] < 7 {
+        // The extra space and swatch count toward the shared kind column,
+        // even if the corresponding color is currently off-screen.
+        for value in styles { if value >= 0 { widths[1] = 7; break; } }
+    }
     let limit,draw = popup_limits(f,false,menu_border());
     let height = min(min(10,rows.len),limit.height);
     let overflow = rows.len > height;
@@ -39,12 +45,13 @@ fn menu(f: Frame&, items: const u8[:], selected: i64) -> Rect {
     let base = themed(f,"ui.menu");
     let contents = if draw { bordered(f,a,"",base,base) } else { a };
     if area(contents) == 0 { return a; }
-    menu_rows(f,contents,items,rows,widths,selected,draw);
+    menu_rows(f,contents,items,rows,widths,selected,draw,completion_items,styles);
     a
 }
 
 fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], rows: const TextLine[:],
-             widths: const i64[:], selected: i64, draw: bool) {
+             widths: const i64[:], selected: i64, draw: bool, completion_items: bool = false,
+             styles: const i64[:] = []) {
     let base = themed(f,"ui.menu");
     fill(f,contents,base);
     let focus = patch(base,get_style(f.theme,"ui.menu.selected"));
@@ -58,6 +65,33 @@ fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], rows: const TextLine
         let style = if i == selected { focus } else { base };
         if i == selected { fill(f,if draw { text } else { line },style); }
         table_row(f,text,value,widths,style,[],false,false);
+        if completion_items {
+            let metadata = if i < styles.len { styles[i] } else { -1 };
+            let focus_style = if i == selected { get_style(f.theme,"ui.menu.selected") } else { Style {} };
+            completion_row(f,text,value,widths,base,focus_style,metadata);
+        }
     }
     if rows.len > contents.height { scrollbar(f,contents,rows.len,first,base,draw); }
+}
+
+// CompletionItem::format in helix-term/src/ui/completion.rs. Plain and
+// deprecated labels have metadata -1 and -2. Color items store RGB in
+// the low 24 bits with an optional deprecated flag immediately above.
+fn completion_row(f: Frame&, area: Rect, value: const u8[:], widths: const i64[:],
+                  base: Style, focus: Style, metadata: i64) {
+    let label,kind,_ = split_once(value,'\t');
+    let deprecated = metadata == -2 || (metadata >= 0 && (metadata & 0x1000000) != 0);
+    if deprecated || kind == "folder" {
+        let overlay = if deprecated { Style { add: CROSSED_OUT, .. } }
+                      else { get_style(f.theme,"ui.text.directory") };
+        let width = min(area.width,text_width(label));
+        set_style(f,rect(area.x,area.y,width,1),patch(overlay,focus));
+    }
+    if metadata >= 0 && kind == "color" && widths.len > 1 {
+        let x = area.x+widths[0]+7;
+        if x < right(area) {
+            let swatch = patch(base,Style { fg: metadata & 0xffffff, .. });
+            put(f,x,area.y,"■",1,patch(swatch,focus));
+        }
+    }
 }

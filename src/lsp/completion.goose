@@ -135,6 +135,10 @@ fn completions(sources: const Response[:], cursor: i64, auto: bool) {
     if menu.items.len == 0 && !auto { status("No completions available"); }
 }
 
+// -1 normal, -2 deprecated, otherwise an RGB swatch and an optional
+// 0x1000000 deprecation flag. Keep the row order after fuzzy ranking.
+fn completion_styles() -> const i64[:] { menu.styles[..] }
+
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
@@ -147,9 +151,8 @@ fn render_completions(cursor: i64, incremental: bool) {
     completion::prepare_filter(matcher, prefix);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     var candidates: Ranked[>..] = [];
-    for priority in completion_count {
-        let queue .= completion_slots[priority].list;
-        for item, i in queue.items {
+    for &queue, priority in completion_queues {
+        for item, i in svc_pool::view(completion_items, queue.items) {
             let raw = fuzzy::score(matcher, cached_field(queue, item.filter));
             if raw < 0 { continue; }
             let score = raw / divisor;
@@ -172,13 +175,15 @@ fn render_completions(cursor: i64, incremental: bool) {
             let entry = local.items[ranked.order];
             let label = local.labels[entry.a..entry.b];
             add_item(label, entry, label);
+            menu.styles.push(-1);
             format(result.menu, "\t", if entry.row == 1 { "word" } else { path_kind(entry.col) });
         } else {
-            let queue .= completion_slots[-ranked.priority].list;
-            let item = queue.items[ranked.order];
+            let queue .= completion_queues[-ranked.priority];
+            let item = svc_pool::view(completion_items, queue.items)[ranked.order];
             let kind = lsp::completion_kind(item.kind);
             add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
                 index: cursor, provider: queue.provider, .. }, cached_field(queue, item.encoded));
+            menu.styles.push(item.style);
             if kind.len > 0 { format(result.menu, "\t", kind); }
         }
         if menu.items.len == 512 { break; }
@@ -187,10 +192,10 @@ fn render_completions(cursor: i64, incremental: bool) {
 
 fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
     if !filter_active() || filter_version != buffer.version || filter_cursor != cursor { return; }
-    for i in completion_count {
-        if completion_slots[i].list.provider != provider || !completion_slots[i].list.incomplete { continue; }
-        reset_queue(i);
-        cache_response(completion_slots[i].list, Response { provider, value }, cursor);
+    for &queue in completion_queues {
+        if queue.provider != provider || !queue.incomplete { continue; }
+        reset_queue(queue);
+        cache_response(queue, Response { provider, value }, cursor);
         render_completions(cursor, false);
         result.empty_menu = menu.items.len == 0;
         return;

@@ -37,6 +37,10 @@ fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style,
         if !selected && left { continue; }
         let fg = if selected { color.fg } else { color.bg };
         let x = if on_border { right(a) } else { right(a)-1 };
-        put(f,x,a.y + i,if left { "▌" } else { "▐" },1,patch(base,Style { fg: fg, .. }));
+        // The menu paints its selection through the right-hand padding.
+        // The half block only replaces that cell's symbol and foreground.
+        var cell = patch(base,cell_at(f,x,a.y+i).style);
+        cell.fg = if fg == INHERIT { RESET } else { fg };
+        put(f,x,a.y + i,if left { "▌" } else { "▐" },1,cell);
     }
 }

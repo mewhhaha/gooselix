@@ -3,6 +3,31 @@ namespace lsp;
 
 import lsp.lib;
 import core.completion;
+import stdx.uri;
+
+// helix-term/src/ui/completion.rs renders either form of deprecation.
+// A color completion can carry its swatch as the last seven bytes in a
+// plain string or MarkupContent. Keep textual labels unchanged for filtering.
+fn completion_style(item: json::Node?, kind: i64) -> i64 {
+    var deprecated = rpc::boolean(item, "deprecated");
+    var tag .= rpc::first(json::member(item, "tags"));
+    while tag {
+        if rpc::number(tag) == 1 { deprecated = true; break; }
+        tag .= tag.next;
+    }
+    let fallback = if deprecated { -2 } else { -1 };
+    if kind != 16 { return fallback; }
+    let docs .= json::member(item, "documentation");
+    let value = if rpc::object(docs) { rpc::string(docs, "value") } else { rpc::text(docs) };
+    if value.len < 7 || value[value.len - 7] != '#' { return fallback; }
+    var rgb = 0;
+    for c in value[value.len - 6..] {
+        let digit = uri::hex(c);
+        if digit < 0 { return fallback; }
+        rgb = 16 * rgb + digit;
+    }
+    if deprecated { rgb + 0x1000000 } else { rgb }
+}
 
 fn completion_kind(number: i64) -> const u8[:] {
     let names: const u8[:][26] = [

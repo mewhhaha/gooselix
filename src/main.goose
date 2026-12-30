@@ -2,6 +2,7 @@
 // the headless driver, compiled to WebAssembly and linked by wtime-aot.
 import term.logging;
 import os;
+import version;
 import term.ui.preview;
 import core.history;
 import loader.grammar;
@@ -19,7 +20,6 @@ import term.terminal;
 import view.editor;
 import view.register;
 
-let VERSION = "gooselix 0.1.0 (Helix 25.07.1, a4148d28)\n";
 let USAGE: const u8[:] = embed_file("term/usage.txt");
 
 fn report(msg: const u8[:]) -> i32 {
@@ -85,7 +85,12 @@ fn run() -> i32 {
     var opts = cli::Args {};
     if !cli::parse(opts,argv) { return report(opts.error); }
     if opts.help { write_stdout(USAGE); return 0; }
-    if opts.version { write_stdout(VERSION); return 0; }
+    if opts.version {
+        var banner: u8[>..] = [];
+        format(banner,"gooselix ",version::NUMBER," (Helix ",version::HELIX,", ",version::COMMIT,")\n");
+        write_stdout(banner);
+        return 0;
+    }
     pick::enable_preview_worker();
     return edit(opts);
 }

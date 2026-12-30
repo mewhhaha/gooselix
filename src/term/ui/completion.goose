@@ -4,7 +4,8 @@ namespace tui;
 import std;
 import term.ui.menu;
 
-fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:] = "") {
+fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:] = "",
+              styles: const i64[:] = []) {
     if items.len == 0 { return; }
     // The trigger column survives provisional insertion on this row.
     // Moving to a different visual line reanchors the popup.
@@ -14,7 +15,7 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     }
     f.completion_visible = true;
     f.cursor = f.completion_anchor;
-    let a = menu(f,items,selected);
+    let a = menu(f,items,selected,true,styles);
     f.cursor = actual;
     if documentation.len == 0 || area(a) == 0 { return; }
     let available = clip_bottom(f.bounds,1);
@@ -34,7 +35,10 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
         let _ = layout_markdown(f,doc,documentation,box.width-2,rows);
     }
     let style = themed(f,"ui.popup");
-    if popup_border() { let _ = bordered(f,box,"",style,style); }
+    if popup_border() {
+        let edge = patch(base_style(),get_style(f.theme,"ui.popup"));
+        let _ = bordered(f,box,"",style,edge);
+    }
     else { fill(f,box,style); }
     paragraph(f,inner(box,Margin { horizontal: 1, vertical: 1 }),doc.text,rows,0,style,doc.spans);
 }
