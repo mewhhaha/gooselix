@@ -76,6 +76,24 @@ q = ":e test.md"
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 
+    def test_console_and_kitty_keybindings(self):
+        self.file("config/helix/config.toml", b"""
+[keys.normal]
+C-4 = ":echo control"
+F1 = ":echo console"
+F14 = ":echo extended"
+C-a = ":echo primary"
+C-A = ":echo alternate"
+""")
+        self.start("keys.txt")
+        for key, message in [(b"\x1c", b"control"), (b"\x1b[[A", b"console"),
+                             (b"\x1b[31~", b"extended"), (b"\x1b[97;6u", b"primary"),
+                             (b"\x1b[97:65;6u", b"alternate")]:
+            self.send(key)
+            terminal.Terminal.expect(self, message)
+        self.send(b":q!\r")
+        self.finish()
+
     def test_palette_binding_column_and_activation(self):
         self.file("config/helix/config.toml", b'[keys.normal]\nF8 = "move_line_down"\n')
         path = self.file("commands.txt", b"first\nsecond\n")

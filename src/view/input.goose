@@ -29,11 +29,12 @@ fn character(key: u8[>..]&, cp: i64, bits: i64) {
     if cp == 32 { modifiers(key, bits); key.append("space"); return; }
     if cp < 32 {
         modifiers(key, bits | CONTROL);
-        push_utf8(key, if cp <= 26 { cp + 96 } else { cp + 64 });
+        // termina::parse_event maps the four trailing C0 controls to
+        // Ctrl-4 through Ctrl-7, including when prefixed by Alt.
+        push_utf8(key, if cp <= 26 { cp + 96 } else { cp - 28 + '4' });
         return;
     }
-    // A shifted printable character is itself the key. Kitty supplies the
-    // shifted scalar explicitly. Some older terminals only supply the base.
+    // Legacy xterm modifyOtherKeys supplies the unshifted base.
     modifiers(key, bits & ~SHIFT);
     if (bits & SHIFT) != 0 && cp >= 'a' && cp <= 'z' { push_utf8(key, cp - 32); }
     else { push_utf8(key, cp); }
@@ -92,42 +93,53 @@ fn function_key(key: u8[>..]&, code: i64, bits: i64) {
         21 => "F10",
         23 => "F11",
         24 => "F12",
-        25 => "F13",
-        26 => "F14",
-        28 => "F15",
-        29 => "F16",
-        31 => "F17",
-        32 => "F18",
-        33 => "F19",
-        34 => "F20",
+        // Keep the aliases from termina::parse_csi_special_key_code.
+        25, 28 => "F13",
+        26, 29, 31 => "F14",
+        32 => "F15",
+        33 => "F16",
+        34 => "F17",
         _ => "",
     };
     if name.len != 0 { modifiers(key, bits); key.append(name); }
 }
 
-fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, bits: i64) {
-    if cp < 57344 || cp > 63743 {
-        if (bits & SHIFT) != 0 && shifted > 0 { character(key, shifted, bits & ~SHIFT); }
-        else { character(key, cp, bits); }
+// EditorView::canonicalize_key drops Shift for character keys after
+// termina has applied the optional alternate scalar. Guessing an ASCII
+// capital here changes actions for terminals without alternate keys.
+fn kitty_char(key: u8[>..]&, cp: i64, bits: i64) {
+    if cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return; }
+    modifiers(key,bits & ~SHIFT);
+    if cp == ' ' { key.append("space"); }
+    else { push_utf8(key,cp); }
+}
+
+fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, mask: i64) {
+    if cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return; }
+    let bits = mask | (match cp {
+        57441, 57447 => SHIFT, 57442, 57448 => CONTROL,
+        57443, 57449 => ALT, 57444, 57450 => SUPER, _ => 0,
+    });
+    if (bits & SHIFT) != 0 && shifted >= 0 && shifted <= 0x10ffff &&
+       !(shifted >= 0xd800 && shifted <= 0xdfff) {
+        kitty_char(key,shifted,bits);
         return;
     }
-    if cp >= 57364 && cp <= 57398 {
+    if cp == 9 || cp == 13 || cp == 27 || cp == 127 { character(key,cp,bits); return; }
+    if cp >= 57376 && cp <= 57398 {
         modifiers(key, bits);
         format(key, "F", cp - 57363);
         return;
     }
-    if cp >= 57399 && cp <= 57408 { character(key, cp - 57399 + 48, bits); return; }
+    if cp >= 57399 && cp <= 57408 { kitty_char(key, cp - 57399 + 48, bits); return; }
     let name: const u8[:] = match cp {
-        57344 => "esc", 57345, 57414 => "ret", 57346 => "tab",
-        57347 => "backspace", 57348, 57425 => "ins", 57349, 57426 => "del",
-        57350, 57417 => "left", 57351, 57418 => "right",
-        57352, 57419 => "up", 57353, 57420 => "down",
-        57354, 57421 => "pageup", 57355, 57422 => "pagedown",
-        57356, 57423 => "home", 57357, 57424 => "end",
         57358 => "capslock", 57359 => "scrolllock", 57360 => "numlock",
         57361 => "printscreen", 57362 => "pause", 57363 => "menu",
         57409 => ".", 57410 => "/", 57411 => "*", 57412 => "-",
-        57413 => "+", 57415 => "=", 57416 => ",", 57427 => "keypadbegin",
+        57413 => "+", 57414 => "ret", 57415 => "=", 57416 => ",",
+        57417 => "left", 57418 => "right", 57419 => "up", 57420 => "down",
+        57421 => "pageup", 57422 => "pagedown", 57423 => "home", 57424 => "end",
+        57425 => "ins", 57426 => "del", 57427 => "keypadbegin",
         57428 => "play", 57429 => "pausemedia", 57430 => "playpause",
         57431 => "reverse", 57432 => "stop", 57433 => "fastforward",
         57434 => "rewind", 57435 => "tracknext", 57436 => "trackprevious",
@@ -139,7 +151,9 @@ fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, bits: i64) {
         57452 => "rightmeta", 57453 => "isolevel3shift", 57454 => "isolevel5shift",
         _ => "",
     };
-    if name.len != 0 { modifiers(key, bits); key.append(name); }
+    if name.len == 0 { kitty_char(key,cp,bits); }
+    else if name.len == 1 { kitty_char(key,name[0],bits); }
+    else { modifiers(key,bits); key.append(name); }
 }
 
 fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
@@ -186,7 +200,7 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
     var fields: i64[3] = [0, 0, 0];
     var field = 0;
     var extra = 0;
-    var shifted = 0;
+    var shifted = -1;
     var event = 0;
     for i in (if mouse { 1 } else { 0 })..body.len {
         let c = body[i];
@@ -196,7 +210,7 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
             let digit: i64 = c - '0';
             if field < 3 && extra == 0 {
                 fields[field] = min(9999999, fields[field] * 10 + digit);
-            } else if field == 0 && extra == 1 { shifted = min(9999999, shifted * 10 + digit); }
+            } else if field == 0 && extra == 1 { shifted = min(9999999, max(0,shifted) * 10 + digit); }
             else if field == 1 && extra == 1 { event = min(9999999, event * 10 + digit); }
         } else { return; }
     }
@@ -212,21 +226,31 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
         return;
     }
     let bits = max(0, fields[1] - 1) | (if alt { ALT } else { 0 });
-    if last == 'u' && fields[0] != 0 { kitty_key(key, fields[0], shifted, bits); return; }
+    if last == 'u' && body.len > 0 && body[0] >= '0' && body[0] <= '9' {
+        kitty_key(key, fields[0], shifted, bits);
+        return;
+    }
     if last == '~' {
         if fields[0] == 27 && field == 2 { character(key, fields[2], bits); }
         else { function_key(key, fields[0], bits); }
         return;
     }
     if last == 'Z' { modifiers(key, bits | SHIFT); key.append("tab"); return; }
-    if last == 'R' && fields[0] > 1 { return; } // Cursor position report
+    if last == 'R' && body.len > 0 { return; } // Cursor position report
     let name: const u8[:] = match last {
         'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
         'F' => "end", 'H' => "home", 'E' => "keypadbegin",
         'I' => "focus", 'O' => "blur",
         'P' => "F1", 'Q' => "F2", 'R' => "F3", 'S' => "F4", _ => "",
     };
-    if name.len != 0 { modifiers(key, bits); key.append(name); }
+    if name.len == 0 { return; }
+    // Older terminals omit the initial "1;" when reporting a modified
+    // arrow or function key. termina uses the final parameter digit.
+    let tail = if body.len > 0 { body[body.len-1] } else { 0 };
+    if field == 0 && tail >= '1' && tail <= '9' {
+        modifiers(key,bits | (tail-'1'));
+    } else { modifiers(key,bits); }
+    key.append(name);
 }
 
 // Returns the byte count consumed, or zero when another read is required.
@@ -270,6 +294,16 @@ fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
         let y: i64 = bytes[start + 4];
         if code >= 32 { mouse_event(key, code - 32, x - 32, y - 32, false); }
         return start + 5;
+    }
+    // Linux virtual consoles use ESC [[ A through E for F1 through F5.
+    if bytes[start] == '[' && bytes[start+1] == '[' {
+        if bytes.len < start+3 { return if final { bytes.len } else { 0 }; }
+        let last = bytes[start+2];
+        if last >= 'A' && last <= 'E' {
+            if alt { key.append("A-"); }
+            format(key,"F",(last as i64)-'A'+1);
+        }
+        return start+3;
     }
     if bytes[start] == 'O' && bytes[start + 1] == 'M' { key.append("ret"); return start + 2; }
     for i in (start + 1)..min(128, bytes.len) {
