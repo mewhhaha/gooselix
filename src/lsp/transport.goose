@@ -73,9 +73,12 @@ fn disconnect(t: Transport&) {
 
 // Flush every selected endpoint concurrently, ignoring late replies. The
 // write timeout and process grace period are shared across this batch.
+// After flush, allow a scheduling window for work already ahead of Exit
+// (for example processing the last didSave/didClose). A peer closing the
+// stream ends its wait immediately. No reply is required for shutdown.
 struct Closing { wire: Transport&, launcher: i64 = 0 }
 
-fn close_many(batch: Closing[:], grace: i64 = 20) {
+fn close_many(batch: Closing[:], grace: i64 = 100) {
     if batch.len == 0 { return; }
     var handles: i64[>..] = [];
     for entry in batch {
