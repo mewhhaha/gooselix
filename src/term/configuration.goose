@@ -10,6 +10,7 @@ import core.syntax.tree_sitter;
 import loader.editorconfig;
 import loader.workspace_trust;
 import loader.language_config;
+import loader.language_snapshot;
 import loader.toml_tree;
 import stdx.path;
 import view.editor;
@@ -62,6 +63,10 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
         var c = Config {};
         config::paths(c,e.config.config_file,e.config.log_file);
         config::install(e.config,c);
+        var user = toml::Tree {};
+        langconfig::publish(user);
+        langconfig::clear_projects();
+        invalidate_workspaces(e);
         var empty = syntax::Profiles {};
         apply_profiles(e,empty,c.editor_config);
         e.server_trust = false;
@@ -117,10 +122,14 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
         path::join(e.root,".helix/config.toml",file);
         if !load_settings(c,file,project.config,err,true,settings) { return invalid_config(e,err,preserve); }
     }
+    var user = toml::Tree {};
+    if !langconfig::read(user,e.cwd,"",false,err) {
+        return invalid_config(e,err,preserve);
+    }
     var languages = toml::Tree {};
+    langconfig::copy_tree(languages,user);
     var profiles = syntax::Profiles {};
-    if !langconfig::read(languages,e.cwd,"",false,err) ||
-       (project.languages.len > 0 && !langconfig::add(languages,project.languages,err)) ||
+    if (project.languages.len > 0 && !langconfig::add(languages,project.languages,err)) ||
        !syntax::load_profiles(profiles,languages,err) {
         return invalid_config(e,err,preserve);
     }
@@ -128,6 +137,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // publishing the new global enable flag. Pair maps use the new config.
     let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
     config::install(e.config,c);
+    langconfig::publish(user);
     clear_status(e);
     apply_profiles(e,profiles,read_editor_config);
     // The terminal chooses the adaptive variant and handles the fallback
@@ -140,7 +150,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
             e.config.theme.append("default");
         }
     }
-    configure_workspaces(e,state);
+    configure_workspaces(e,state,project.languages);
     if state == trust::Status.Stale && !local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
         message(e,STALE_WORKSPACE);
     }

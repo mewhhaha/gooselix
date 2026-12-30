@@ -100,6 +100,14 @@ The editor records transaction boundaries for incremental synchronization. Each 
 
 Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
+The editor keeps the loaded language settings for server restarts, save
+hooks and debugger launches. After editing `languages.toml`, run
+`:config-reload` to pick up the changes. A workspace with a changed
+explicit trust record needs a new grant before it can supply project
+commands. The [workspace tests](../tests/workspace_sessions.py) compare
+server selection and debugger templates with Helix on both sides of
+a refresh.
+
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
 
 A server's [work progress](../src/lsp/progress.goose) drives the statusline spinner for its open documents. Concurrent tasks on one provider share the spinner until its final task ends. Enable `editor.lsp.display-progress-messages` to see the server name, percentage, task title and current message. Finishing without a message clears the status line. Finishing the last task also refreshes pull diagnostics for that provider.

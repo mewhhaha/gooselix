@@ -8,6 +8,7 @@ import dap.transport;
 import stdx.string_list;
 import stdx.path;
 import loader.language_config;
+import loader.language_snapshot;
 import loader.language_debugger;
 import loader.toml_tree;
 import loader.toml_json;
@@ -97,7 +98,7 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
 
 fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const u8[:], trusted: bool) {
     var user = toml::Tree {};
-    if !langconfig::read(user,cwd,file,trusted,c.error) { return; }
+    if !langconfig::service_config(user,cwd,file,trusted,c.error) { return; }
     configure(c,language,user);
     var override: u8[>..] = [];
     if env("GOOSELIX_DAP", override) {

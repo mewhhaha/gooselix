@@ -36,12 +36,16 @@ fn server(t: const toml::Tree&, name: const u8[:]) -> i64 {
 
 // The trust decision belongs to this file's workspace, which can differ
 // from the editor's working directory in a split or a picker preview.
-fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
+fn project_path(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
     if cwd.len == 0 { return; }
     var workspace: u8[>..] = [];
     path::workspace(if file.len > 0 && file[0] == '/' { path::parent(file) } else { cwd }, workspace);
+    path::join(workspace, ".helix/languages.toml", out);
+}
+
+fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
     var config: u8[>..] = [];
-    path::join(workspace, ".helix/languages.toml", config);
+    project_path(cwd,file,config);
     if path::regular(path::metadata(config)) { out.append(config); }
 }
 

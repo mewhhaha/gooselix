@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from cli import EXE
@@ -263,10 +264,110 @@ def check_policy(reference):
     print(f"{count} trust policy changes matched in headless and interactive sessions")
 
 
+def service_restart(exe, grant, refresh):
+    # A fixture launch records the selected configuration in its label.
+    # Editing a language file alone should not change a later restart.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        project = root / ".helix"
+        project.mkdir(parents=True)
+        initial = root / "start.rs"
+        initial.write_text("fn main() {}\n")
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        glob = 'trusted = ["~/work"]\n' if grant == "glob" else ""
+        (config / "config.toml").write_text(f'[editor.workspace-trust]\nprompt=false\nlevel="servers"\n{glob}')
+        server = Path(__file__).parent / "services/trust.py"
+
+        def language(label):
+            return (f'[[language]]\nname = "rust"\nlanguage-servers = ["fixture"]\n'
+                    f'[language-server.fixture]\ncommand = "{sys.executable}"\n'
+                    f'args = ["-B", "{server.resolve()}", "{label}"]\n')
+
+        user = config / "languages.toml"
+        user.write_text(language("USER"))
+        local = project / "languages.toml"
+        local.write_text(language("PROJECT"))
+        if grant == "record":
+            trust = base / "data/helix/workspace_trust" / hashlib.sha256(os.fsencode(root)).hexdigest()
+            trust.parent.mkdir(parents=True)
+            trust.write_bytes(record(root, False))
+        original = "USER" if grant == "user" else "PROJECT"
+        expected = ("USER" if grant == "record" else "UPDATED") if refresh else original
+
+        def steps():
+            (user if grant == "user" else local).write_text(language("UPDATED"))
+            if refresh:
+                yield b":config-reload\r", 0.3, None
+            yield b":echo NEXT\r", 5, b"NEXT"
+            yield b":lsp-restart fixture\r", 5, f"OPEN_{expected}".encode()
+            yield b" k", 5, f"HOVER_{expected}".encode()
+            yield b"\x1b[27u:qa!\r", 5, None
+
+        code = terminal_exit(exe, initial, environment(tmp), steps(), ready=f"OPEN_{original}".encode())
+        assert code == 0, (grant, refresh, code)
+        log = (root / "trust.log").read_text()
+        assert "Traceback" not in log and f"{expected} textDocument/hover" in log, log
+        if expected != "UPDATED":
+            assert "UPDATED" not in log, log
+
+
+def debugger_templates(exe, refresh):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        (root / ".helix").mkdir(parents=True)
+        initial = root / "start.rs"
+        initial.write_text("fn main() {}\n")
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        (config / "config.toml").write_text('editor.workspace-trust.trusted = ["~/work"]\neditor.lsp.enable = false\n')
+        local = root / ".helix/languages.toml"
+        settings = """
+[[language]]
+name = "rust"
+[language.debugger]
+name = "fixture"
+transport = "stdio"
+command = "missing"
+templates = [{ name = "ORIGINAL", request = "launch", args = { program = "{0}" } }]
+"""
+        local.write_text(settings)
+
+        def steps():
+            local.write_text(settings.replace("ORIGINAL", "UPDATED"))
+            if refresh:
+                yield b":config-reload\r", 5, b"reshed"
+            yield b" Gl", 5, b"UPDATED" if refresh else b"ORIGINAL"
+            # Close the picker and the sticky debug keymap beneath it.
+            yield b"\x1b[27u\x1b[27u:qa!\r", 5, None
+
+        code = terminal_exit(exe, initial, environment(tmp), steps())
+        assert code == 0, (refresh, code)
+
+
+def check_service_restarts(reference):
+    count = 0
+    for grant in ("record", "glob", "user"):
+        for refresh in (False, True):
+            if reference:
+                service_restart(reference.absolute(), grant, refresh)
+            service_restart(EXE, grant, refresh)
+            count += 1
+    print(f"{count} language server restart sessions selected the expected configuration")
+    for refresh in (False, True):
+        if reference:
+            debugger_templates(reference.absolute(), refresh)
+        debugger_templates(EXE, refresh)
+    print("Debugger templates matched before and after reload")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
     args = parser.parse_args()
+    check_service_restarts(args.reference)
     check_policy(args.reference)
     check_startup(args.reference)
     check_prompts(args.reference)

@@ -11,6 +11,7 @@ import platform.linux;
 import stdx.pool;
 import lsp.client;
 import loader.language_config;
+import loader.language_snapshot;
 import lsp.document_highlight;
 import lsp.state;
 import lsp.word_pending;
@@ -192,7 +193,7 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
     var persistent: u8[>..] = [];
     let severity = diagnostic_options(user, lang, persistent);
     var project: u8[>..] = [];
-    if local { langconfig::project_config(cwd, path, project); }
+    if local { let _ = langconfig::service_project(cwd,path,project); }
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),

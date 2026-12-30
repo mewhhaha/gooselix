@@ -5,7 +5,6 @@ import os;
 import core.syntax;
 import dap.terminal;
 import dap.parameters;
-import loader.workspace_trust;
 import lsp.services;
 import lsp.connections;
 import lsp.state;
@@ -19,14 +18,14 @@ import vcs.service;
 // helix-loader/src/workspace_trust.rs demote_for_query. A stale
 // grant can keep language servers running, but it does not permit a
 // debugger unless the implicit servers policy or a trusted glob allows it.
-fn document_trust(e: const Editor&, id: i64) -> bool, bool, bool {
+fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
     let root = workspace_of(e,id);
     var local = e.local_trust;
     var servers = e.server_trust;
     if root.len > 0 && root != e.root {
-        let config,allowed = trust::allowed(e.config,root,trust::status(root));
-        local = config;
-        servers = allowed;
+        let entry = document_workspace(e,id);
+        local = entry.local;
+        servers = entry.servers;
     }
     return local,servers,servers && (local || e.config.trust_level != 0);
 }

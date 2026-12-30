@@ -9,6 +9,7 @@ import loader.toml_value;
 import loader.toml_json;
 import loader.language_services;
 import loader.language_config;
+import loader.language_snapshot;
 import stdx.string_list;
 import lsp.registry;
 import lsp.lib;
@@ -32,7 +33,7 @@ fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, user: tom
     user.entries.clear();
     user.data.clear();
     var err: u8[>..] = [];
-    if !langconfig::read(user,cwd,file,trusted,err) || !langconfig::validate_servers(user,err) {
+    if !langconfig::service_config(user,cwd,file,trusted,err) || !langconfig::validate_servers(user,err) {
         // The editor reports invalid files during startup and reload. A
         // service must never see a partially parsed command or environment.
         user.entries.clear();

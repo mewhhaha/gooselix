@@ -6,6 +6,7 @@ import view.editor;
 import core.syntax;
 import core.syntax.languages;
 import loader.workspace_trust;
+import loader.language_snapshot;
 import dap.registry;
 import lsp.registry;
 import stdx.path;
@@ -14,6 +15,8 @@ struct Workspace {
     first: i64,
     past: i64,
     checked: bool = false,
+    local: bool = false,
+    servers: bool = false,
     stale: bool = false,
     restricted: bool = false,
     check_services: bool = false,
@@ -41,8 +44,8 @@ fn workspace_of(e: const Editor&, doc: i64) -> const u8[:] {
 
 let STALE_WORKSPACE = "Workspace \x60.helix/\x60 config changed since \x60:workspace-trust\x60. Local config not loaded. Run \x60:workspace-trust\x60 to re-allow.";
 
-// helix-loader/src/workspace_trust.rs::restricted_for_doc. Only the
-// display decision is cached. Service launches use document_trust.
+// helix-loader/src/workspace_trust.rs::restricted_for_doc. The trust
+// decision and service configuration share one lifetime per workspace.
 fn workspace_status(e: Editor&, id: i64, state: trust::Status) {
     let entry = e.workspaces[id];
     let root = e.workspace_names[entry.first..entry.past];
@@ -50,6 +53,8 @@ fn workspace_status(e: Editor&, id: i64, state: trust::Status) {
     let stale = state == trust::Status.Stale;
     let restricted = !local && state != trust::Status.Excluded && (stale || trust::local_config(root));
     e.workspaces[id].checked = true;
+    e.workspaces[id].local = local;
+    e.workspaces[id].servers = servers;
     e.workspaces[id].stale = stale;
     e.workspaces[id].restricted = restricted;
     e.workspaces[id].check_services = !servers && state == trust::Status.Untrusted;
@@ -59,8 +64,10 @@ fn invalidate_workspaces(e: Editor&) {
     for &entry in e.workspaces { entry.checked = false; }
 }
 
-fn configure_workspaces(e: Editor&, state: trust::Status) {
+fn configure_workspaces(e: Editor&, state: trust::Status, languages: const u8[:] = "") {
     invalidate_workspaces(e);
+    langconfig::clear_projects();
+    if e.local_trust { langconfig::remember_project(e.root,languages); }
     let id = remember_workspace(e,"");
     workspace_status(e,id,state);
     e.workspace_events = !e.headless;
@@ -70,11 +77,13 @@ fn configure_workspaces(e: Editor&, state: trust::Status) {
 // workspace as well as other open documents. Do not reload the TOML
 // here, since that would also undo the user's in-session changes.
 fn refresh_workspace_policy(e: Editor&) {
-    let state = trust::status(e.root);
+    var project = trust::Files { want_languages:true, .. };
+    let state = trust::snapshot_status(e.root,project);
     let local,servers = trust::allowed(e.config,e.root,state);
-    e.local_trust = local;
+    var err: u8[>..] = [];
+    e.local_trust = local && (state == trust::Status.Trusted || trust::read_implicit(e.root,project,err));
     e.server_trust = servers;
-    configure_workspaces(e,state);
+    configure_workspaces(e,state,project.languages);
     e.config_changed = true;
 }
 
@@ -82,8 +91,16 @@ fn document_workspace(e: Editor&, doc: i64) -> Workspace {
     let id = e.docs[doc].workspace;
     if id < 0 { return Workspace { .. }; }
     if !e.workspaces[id].checked {
-        let state = trust::status(workspace_of(e,doc));
+        var project = trust::Files { want_languages:true, .. };
+        let state = trust::snapshot_status(workspace_of(e,doc),project);
         workspace_status(e,id,state);
+        if e.workspaces[id].local {
+            var err: u8[>..] = [];
+            let root = workspace_of(e,doc);
+            if state == trust::Status.Trusted || trust::read_implicit(root,project,err) {
+                langconfig::remember_project(root,project.languages);
+            } else { e.workspaces[id].local = false; }
+        }
     }
     e.workspaces[id]
 }
