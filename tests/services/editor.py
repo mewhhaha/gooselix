@@ -2157,6 +2157,16 @@ enable = {str(enabled).lower()}
     def test_completion_before_response_redo(self):
         self.held_completion("🙂".encode(), "print()\n", False, tail=b"uU")
 
+    def test_completion_filter_dot_many_cursors(self):
+        self.source.write_text("pr\npr\nab\nab\n")
+        self.held_completion(b"in", "print()\nprint()\naprint()ab\n\n", False,
+                             tail=b"jj.", initial=b"%spr\ra")
+
+    def test_completion_filter_dot_many_cursors_unicode(self):
+        self.source.write_text("pr\npr\nab\nab\n")
+        self.held_completion("🙂".encode(), "print()\nprint()\naprint(print()b\n\n", False,
+                             tail=b";jj2.", initial=b"%spr\ra")
+
     def start_completion_group(self):
         self.env.pop("GOOSELIX_LSP", None)
         peer = Path(__file__).with_name("editor_peer.py").resolve()

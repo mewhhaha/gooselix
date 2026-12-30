@@ -444,6 +444,7 @@ fn completion_point(e: Editor&) {
     e.completion_revision = e.docs[e.doc].revision;
     e.completion_pending = if branch.pending { branch.current } else { -1 };
     e.completion_step = e.history.steps.len;
+    e.completion_event = e.last_insert.len;
     if branch.pending { e.completion_before = e.history.revisions[branch.current]; }
     e.completion_ranges.clear();
     e.completion_ranges.append(e.ranges);
@@ -537,18 +538,52 @@ fn completion_checkpoint(e: Editor&) {
     hx::apply_in_window(e.text_bytes,e.window,forward);
 }
 
+// RequestCompletion records a savepoint. On dot, Helix restores that
+// savepoint at CompletionApply. Drop the intervening filter keys from
+// the replay and measure the primary edit against the original prefix.
+// History keeps byte offsets for every cursor while dot counts scalars.
+fn completion_filter_delta(e: const Editor&, cursor: i64) -> i64, bool {
+    if e.completion_doc != e.doc || e.completion_event >= e.last_insert.len ||
+       e.completion_step >= e.history.steps.len || e.completion_primary != e.primary ||
+       e.completion_ranges.len != e.ranges.len { return 0,false; }
+    let branch = e.docs[e.doc].branch;
+    let rev = e.history.revisions[branch.current];
+    if !branch.pending || rev.first > e.completion_step || rev.end != e.history.steps.len ||
+       (e.completion_pending >= 0 && branch.current != e.completion_pending) { return 0,false; }
+    var delta = 0;
+    var at = cursor;
+    var i = rev.end;
+    while i > e.completion_step {
+        i -= 1;
+        let step = e.history.steps[i];
+        if step.end-step.first != e.ranges.len { return 0,false; }
+        let op = e.history.patches[step.first+e.primary];
+        if op.new_start+op.end-op.inserted != at { return 0,false; }
+        at = op.old_start+op.inserted-op.deleted;
+        delta += hx::scalar_count(e.history.data[op.inserted..op.end]);
+        delta -= hx::scalar_count(e.history.data[op.deleted..op.inserted]);
+    }
+    return delta,at == e.completion_start;
+}
+
 fn remember_completion(e: Editor&) {
     if e.mode != Mode.Insert || repeating_insert(e) || svc::result.edits.len == 0 { return; }
     let at = cursor(e);
+    let delta,restore = completion_filter_delta(e,at);
     // Only the changes covering the primary trigger are part of dot.
     // In particular, do not insert an import a second time.
     for op in svc::result.edits {
         if at < op.start || at > op.end || op.start < 0 || op.end > active_text(e).len { continue; }
         let first = e.insert_text.len;
         if op.b-op.a > unix::document_limit()-first || e.insert_changes.len >= unix::document_limit()/40 { break; }
+        var before = hx::scalar_count(active_text(e)[op.start..at]);
+        if restore && before >= delta {
+            e.last_insert.pop_n(e.last_insert.len-e.completion_event);
+            before -= delta;
+        }
         e.insert_text.append(svc::result.data[op.a..op.b]);
         e.insert_changes.push(CompletionChange {
-            event:e.last_insert.len, before:hx::scalar_count(active_text(e)[op.start..at]),
+            event:e.last_insert.len, before:before,
             after:hx::scalar_count(active_text(e)[at..op.end]), first:first, end:e.insert_text.len,
         });
     }

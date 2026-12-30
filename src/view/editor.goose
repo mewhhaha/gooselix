@@ -249,6 +249,7 @@ root struct Editor {
     completion_revision: i64 = -1,
     completion_pending: i64 = -1,
     completion_step: i64 = 0,
+    completion_event: i64 = 0,
     completion_before: hx::Revision = hx::Revision {},
     completion_ranges: hx::Range[>..] = [],
     completion_primary: i64 = 0,
