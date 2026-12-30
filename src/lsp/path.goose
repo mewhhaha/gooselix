@@ -15,8 +15,19 @@ import lsp.result;
 // read_dir order for ties. A filename can contain any byte except slash
 // and NUL, but the upstream provider only admits valid UTF-8 strings.
 struct PathOption {
-    end: u32, mode: u16, matched: bool = true,
+    end: u32, letters: u32, mode: u16, matched: bool = true,
 }
+
+// Word completions and language server replies can refresh a path menu
+// without changing its filter. Keep raw scores in read_dir order so the
+// current provider weights and cutoff apply on every merge.
+struct PathHit { index: u32, raw: i32 }
+struct PathFilter {
+    query: u8[..256] = "",
+    first: i64, past: i64, columns: i64[2],
+}
+var path_filters: PathFilter[..8] = [];
+var path_hits: PathHit[>..] = [];
 
 const PATH_QUEUE: i64 = -2;
 var path_options: PathOption[>..] = [];
@@ -28,9 +39,21 @@ var path_start: i64 = -1;
 // New packets must never shift those indices until the menu is rebuilt.
 var path_count = 0;
 
+// An ASCII letter must occur in every matching ASCII path. Uppercase
+// and lowercase share the same low five bits. Extra bits cause only a
+// full fuzzy check. Let the Unicode matcher handle non-ASCII labels.
+fn path_letters(text: const u8[:]) -> u32 {
+    var mask: u32 = 0;
+    for byte in text {
+        if byte >= 128 { return 0xffffffff; }
+        mask |= (1 as u32) << (byte & 31);
+    }
+    return mask;
+}
+
 fn add_path(entry: const u8[:], mode: u16) {
     path_names.append(entry);
-    path_options.push(PathOption { path_names.len as u32, mode, .. });
+    path_options.push(PathOption { end:path_names.len as u32, letters:path_letters(entry), mode:mode, .. });
 }
 
 fn receive_paths() -> bool {
@@ -39,6 +62,8 @@ fn receive_paths() -> bool {
 
 fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_work::cancel();
+    path_filters.clear();
+    path_hits.clear();
     path_options.clear();
     path_names.clear();
     path_directory.clear();

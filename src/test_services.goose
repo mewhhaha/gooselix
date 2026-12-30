@@ -5063,6 +5063,75 @@ fn test_path_worker(directory: const u8[:]) {
     for pid in [canceled, failed, last] { assert(unix::hx_wait(pid, 0) == -10); }
 }
 
+// Check the cached path rows against a full fuzzy scan. Re-merging
+// providers changes the divisor without changing the query. Backspace
+// must restore the prior rows in directory order, including their widths.
+fn test_path_scores() {
+    svc::clear_result();
+    svc::clear_completion_cache();
+    svc::set_completion(false, true);
+    svc::update_buffer("", "./", "text", "/tmp", true);
+    svc::cache_paths(0, false, false);
+    var file: u8[>..] = [];
+    assert(svc::path_at_cursor(2, svc::path_directory, file) == 2);
+    for i in 4321 {
+        file.clear();
+        let stem = if i % 53 == 0 { "Blueberry" }
+                   else if i % 71 == 0 { "bLüé" }
+                   else if i % 19 == 0 { "b-x-l-x-u" }
+                   else { "backup" };
+        format(file, stem, "-", 10000+i);
+        svc::add_path(file, if i % 7 == 0 { 0x4000 } else { 0x8000 });
+    }
+    for label in ["βlu", "Blüe", "b\tlu", "b\nlue", "蓝色", "b́lue", "B_lu", "B2"] {
+        svc::add_path(label, 0x8000);
+    }
+    svc::path_count = svc::path_options.len;
+    var expected: svc::Ranked[>..] = [];
+    var matcher = fuzzy::Matcher {};
+    var text: u8[>..] = [];
+    var display: u8[>..] = [];
+    for query in ["", "b", "bl", "blu", "blue", "blue", "blu", "bl", "b", "b2",
+                  "b", "b_", "b_l", "B", "Bl", "Blü", "β", "βl", "蓝", "blue", "q", "q", "b"] {
+        let incremental = query.len > svc::filter_text.len && starts_with(query,svc::filter_text);
+        text.clear();
+        format(text, "./", query);
+        svc::update_buffer("", text, "text", "/tmp", false);
+        svc::render_completions(text.len, incremental);
+        completion::prepare_filter(matcher, query);
+        let divisor = if incremental { 2 } else { 3 };
+        let cutoff = (7 + matcher.needle.len * 14) / 3;
+        var widths: i64[2] = [0;2];
+        var offset = 0;
+        expected.clear();
+        for option, i in svc::path_options {
+            let label = svc::path_names[offset..option.end];
+            offset = option.end;
+            let raw = fuzzy::score(matcher,label);
+            if raw < 0 { continue; }
+            let score = raw / divisor;
+            expected.push(svc::Ranked { score, score <= cutoff, false, 1, i as u32, .. });
+            display.clear();
+            svc::write_label(display,label);
+            widths[0] = max(widths[0],tui::text_width(display,0,4,120));
+            widths[1] = max(widths[1],svc::path_kind(option.mode).len);
+        }
+        sort(expected) { a,b => svc::better_completion(a,b) };
+        assert(svc::menu_count() == expected.len && svc::local_columns == widths);
+        for entry, i in expected {
+            let item = svc::menu_item(i);
+            assert(item.row == 2 && item.start == 2 && item.end == text.len);
+            assert(item.b == svc::path_options[entry.order].end);
+        }
+    }
+    assert(svc::path_hits.len > 0 && svc::path_filters.len > 0);
+    svc::cache_paths(0,false,false);
+    assert(svc::path_hits.len == 0 && svc::path_filters.len == 0);
+    svc::set_completion(false,false);
+    svc::dismiss();
+    svc::clear_result();
+}
+
 fn test_path_edits() {
     svc::clear_result();
     svc::update_buffer("/work/main.rs", "plain\nother/ba\n./fo\n", "rust", "/", true);
@@ -6531,6 +6600,7 @@ fn main() {
     test_completion_styles();
     test_resolved_completion();
     test_path_prefix();
+    test_path_scores();
     test_path_edits();
     test_completion_shifts();
     test_refilter_completion();

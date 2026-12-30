@@ -204,20 +204,61 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     let start = path_at_cursor(cursor, dir, file);
     if start < 0 || dir != path_directory { return; }
     path_start = start;
-    var display: u8[>..] = [];
-    var offset = 0;
-    for &option, i in path_options {
-        let label = path_names[offset..option.end];
-        offset = option.end;
-        if incremental && !option.matched { continue; }
-        let raw = fuzzy::score(matcher, label);
-        option.matched = raw >= 0;
-        if !option.matched { continue; }
+    inline fn include(index: i64, raw: i64) {
         let score = raw / divisor;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, i as u32, .. });
+        candidates.push(Ranked { score, score <= cutoff, false, 1, index as u32, .. });
+    }
+    // Reserve room for a complete match set. An oversized directory
+    // uses just the previous match bit in each option.
+    let capacity = min(unix::document_limit(),8388608) / bytes_of([PathHit { 0, 0 }]).len;
+    let cached = path_count >= 1024 && path_count <= capacity;
+    var prior = -1;
+    if cached {
+        for &entry, slot in path_filters {
+            if entry.query == filter_text {
+                for hit in path_hits[entry.first..entry.past] { include(hit.index,hit.raw); }
+                local_columns = entry.columns;
+                return;
+            }
+            if incremental && starts_with(filter_text,entry.query) &&
+               (prior < 0 || entry.query.len > path_filters[prior].query.len) { prior = slot; }
+        }
+        if path_filters.len == 8 || path_hits.len+path_count > capacity {
+            path_filters.clear();
+            path_hits.clear();
+            prior = -1;
+        }
+    }
+    let save = cached && filter_text.len <= 256;
+    let letters = path_letters(filter_text);
+    let first = path_hits.len;
+    var display: u8[>..] = [];
+    fn check(i: i64) {
+        let option .= path_options[i];
+        if !cached && incremental && !option.matched { return; }
+        if letters != 0xffffffff && (option.letters & letters) != letters { option.matched = false; return; }
+        let offset = if i == 0 { 0 } else { path_options[i-1].end as i64 };
+        let label = path_names[offset..option.end];
+        let raw = fuzzy::score(matcher,label);
+        option.matched = raw >= 0;
+        if raw < 0 { return; }
+        include(i,raw);
+        if save { path_hits.push(PathHit { i as u32, raw as i32 }); }
         display.clear();
-        if label.len > local_columns[0] && local_columns[0] < 120 { write_label(display, label); }
-        measure_local(display, path_kind(option.mode));
+        if label.len > local_columns[0] && local_columns[0] < 120 { write_label(display,label); }
+        measure_local(display,path_kind(option.mode));
+    }
+    // A longer prefix only needs to examine the earlier hits. The order
+    // is still directory order, even after displaying a ranked page.
+    if prior >= 0 && path_filters[prior].past-path_filters[prior].first < path_count {
+        for p in path_filters[prior].first..path_filters[prior].past { check(path_hits[p].index); }
+    } else {
+        for i in path_count { check(i); }
+    }
+    if save {
+        var entry = PathFilter { first:first, past:path_hits.len, columns:local_columns, .. };
+        entry.query.append(filter_text);
+        path_filters.push(entry);
     }
 }
 
