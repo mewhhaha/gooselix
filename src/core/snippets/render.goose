@@ -28,6 +28,7 @@ root struct Rendered {
     ancestors: i64[65] = [-1; 65],
     at_newline: bool = false,
     steps: i64 = 0,
+    overflow: bool = false,
 }
 
 fn filename(s: const u8[:]) -> const u8[:] {
@@ -64,10 +65,17 @@ fn resolve(name: const u8[:], ctx: Context, out: u8[>..]&) -> bool {
     true
 }
 
+// Enforce the renderer's existing limit before each append. One line
+// break can expand to an entire document's leading indentation.
+let MAX_OUTPUT = 4 * 1024 * 1024;
+let MAX_STEPS = 100000;
+
 fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
     let width = clamp(ctx.tab_width, 1, 256);
     var off = 0;
-    for c in ctx.indent { off += if c == '\t' { width - off % width } else { 1 }; }
+    if contains(text, '\t') {
+        for c in ctx.indent { off += if c == '\t' { width - off % width } else { 1 }; }
+    }
     var p = 0;
     loop {
         var i = p;
@@ -75,6 +83,7 @@ fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
         let end = if p > i && text[p - 1] == '\r' { p - 1 } else { p };
         let first = i == 0;
         if !first {
+            if ctx.newline.len + ctx.indent.len > MAX_OUTPUT - dst.text.len { dst.overflow = true; return; }
             dst.text.append(ctx.newline);
             dst.text.append(ctx.indent);
         }
@@ -86,13 +95,14 @@ fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
                 col += if text[i] == '\t' { width - (off + col) % width } else { 1 };
                 i++;
             }
-            if !ctx.spaces {
-                for _ in col / width { dst.text.push('\t'); }
-                col %= width;
-            }
-            for _ in col { dst.text.push(' '); }
+            let tabs = if ctx.spaces { 0 } else { col / width };
+            col -= tabs * width;
+            if tabs + col > MAX_OUTPUT - dst.text.len { dst.overflow = true; return; }
+            dst.text.resize(dst.text.len + tabs, '\t');
+            dst.text.resize(dst.text.len + col, ' ');
             if i == end { dst.at_newline = true; }
         }
+        if end - i > MAX_OUTPUT - dst.text.len { dst.overflow = true; return; }
         dst.text.append(text[i..end]);
         if p == text.len { break; }
         p++;
@@ -119,7 +129,7 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
     var i = start;
     while i < end {
         dst.steps++;
-        if dst.steps > 100000 || dst.text.len > 4 * 1024 * 1024 { return false; }
+        if dst.steps > MAX_STEPS { dst.overflow = true; return false; }
         let e = elements[i];
         if e.kind == Kind.Text {
             var unescaped: u8[>..] = [];
@@ -140,6 +150,7 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
                 let def = elements[e.definition];
                 if def.kind == Kind.Choice {
                     stop.choice_start = dst.choices.len;
+                    if def.last - def.first > MAX_OUTPUT - dst.choices.len { dst.overflow = true; return false; }
                     dst.choices.append(src[def.first..def.last]);
                     stop.choice_end = dst.choices.len;
                 } else if def.past > e.definition + 1 {
@@ -151,6 +162,7 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
             stop.end = dst.text.len;
             dst.stops.push(stop);
         }
+        if dst.overflow { return false; }
         i = e.past;
     }
     true
@@ -165,7 +177,11 @@ fn earlier(a: Stop, b: Stop) -> bool {
 
 fn render(source: const u8[:], ctx: Context, dst: Rendered&) -> bool {
     var nodes: Element[>..] = [];
-    if source.len > 1024 * 1024 || !parse(source, nodes) { return false; }
+    if source.len > 1024 * 1024 { return false; }
+    if !parse(source, nodes, MAX_STEPS) {
+        dst.overflow = nodes.len >= MAX_STEPS;
+        return false;
+    }
     elaborate(nodes);
     dst.at_newline = ctx.at_newline;
     if !render_elements(dst, ctx, source, nodes, 0, nodes.len, -1, 0) { return false; }

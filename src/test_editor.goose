@@ -39,6 +39,12 @@ import core.graphemes;
 import core.transaction;
 import core.selection;
 import os;
+import platform.linux;
+import lsp.completion;
+import lsp.result;
+import lsp.state;
+import lsp.services;
+import core.snippets;
 
 // Compare the grouped interactive command with Helix's loop over
 // insert_char. Merge adjacent cursors, cross grapheme boundaries and
@@ -453,7 +459,71 @@ fn popup_keys() {
     editor::release(e);
 }
 
+// A failed completion must preserve the directed selections, the
+// preceding undo step, the active snippet and the dot command.
+fn completion_capacity_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers,headless:true,.. };
+    editor::init(e);
+    let source = "pr\npr\nprefix\n";
+    editor::switch(e,editor::new_buffer(e,"",source));
+    assert(editor::run_keys(e,"geiX<esc>%s^pr$<ret>a<C-x><C-n>"));
+    assert(e.completion && e.completion_selected == 0 && e.ranges.len == 2);
+    let left = e.ranges[0];
+    let right = e.ranges[1];
+    let primary = e.primary;
+    let previous = e.docs[e.doc].branch;
+    let reserved = e.reserved_bytes;
+    let size = e.history.data.len;
+    // Simulate other open buffers using nearly all document storage.
+    e.reserved_bytes = unix::document_limit()-3;
+    assert(editor::run_keys(e,"<ret>"));
+    e.reserved_bytes = reserved;
+    assert(e.error && e.status == "Edit exceeds the document size limit for this build");
+    assert(e.ranges.len == 2 && e.ranges[0] == left && e.ranges[1] == right && e.primary == primary);
+    assert(e.docs[e.doc].branch == previous && e.history.data.len == size && e.insert_changes.len == 0);
+    assert(editor::run_keys(e,"<esc>u") && e.text == source);
+    editor::stop(e);
+
+    svc::clear_result();
+    svc::update_buffer("",source,"","",true);
+    svc::selections([hx::point(2),hx::point(5)],0,false,1);
+    var old = snippet::Rendered {};
+    assert(snippet::render("OLD $1",snippet::Context {},old));
+    snippet::insert(svc::active,old,0);
+    snippet::activate(svc::active);
+    svc::placeholder_pending = true;
+    let tiny = hx::EditBudget { bytes:100,history:8,edits:2,selections:2 };
+    svc::insert_completion(2,hx::range(0,2),"print($1)",true,null,0,-1,tiny);
+    assert(svc::result.error && svc::result.status == "Edit exceeds the undo history size limit for this build");
+    assert(svc::result.edits.len == 0 && svc::result.data.len == 0 && svc::result.selections.len == 0);
+    assert(svc::placeholder_pending && svc::active.stops.len == 2 && svc::active.stops[0].start == 4);
+    svc::clear_result();
+    svc::placeholder_pending = false;
+    snippet::clear(svc::active);
+
+    // Every line in this short snippet expands to the enclosing indent.
+    var indent: u8[>..] = [];
+    var lines: u8[>..] = [];
+    indent.resize(8192,' ');
+    lines.resize(600,'\n');
+    svc::update_buffer("",indent,"","",true);
+    var data: u8[>..] = [];
+    var edits: svc::Edit[>..] = [];
+    var selected: hx::Range[>..] = [];
+    data.append("seed");
+    assert(svc::render_preview([hx::point(indent.len)],lines,true,indent.len,data,edits,selected,true) < 0);
+    assert(data == "seed" && edits.len == 0 && selected.len == 0);
+    svc::insert_completion(indent.len,hx::point(indent.len),lines,true,null);
+    assert(svc::result.error && svc::result.edits.len == 0 && svc::result.data.len == 0);
+    svc::clear_result();
+    svc::stop();
+}
+
 fn main() {
+    completion_capacity_tests();
     interactive_insert_tests();
     repeat_motion_tests();
     search_cycle_tests();

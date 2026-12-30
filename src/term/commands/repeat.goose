@@ -421,6 +421,22 @@ fn repeat_plain(e: Editor&, n: i64) -> bool {
     return true;
 }
 
+// Service completions are assembled before they reach editor.apply.
+// Check the entire action, including its undo snapshots, before touching
+// the active snippet or recording an identity edit for the preview.
+fn completion_budget(e: const Editor&) -> hx::EditBudget {
+    let limit = unix::document_limit();
+    let pending = e.docs[e.doc].branch.pending;
+    var budget = edit_budget(e,true);
+    budget.edits = max(0,limit/40-e.history.patches.len);
+    if e.history.steps.len >= limit/16 || (!pending && e.history.revisions.len >= limit/136) {
+        budget.edits = 0;
+    }
+    let before = if pending { 0 } else { e.ranges.len };
+    budget.selections = max(0,limit/32-e.history.ranges.len-before);
+    budget
+}
+
 fn completion_point(e: Editor&) {
     let branch = e.docs[e.doc].branch;
     e.completion_start = cursor(e);
@@ -450,6 +466,16 @@ fn preview_history(e: Editor&, start: i64, end: i64) {
 // effect on undo. Only the changed bytes are needed to split the history.
 fn completion_checkpoint(e: Editor&) {
     if e.completion_doc != e.doc { return; }
+    // A synthetic preview can add a revision and a pair of snapshots.
+    // Always leave room for the accepted edit itself.
+    let limit = unix::document_limit();
+    let ranges = 2*e.completion_ranges.len + e.ranges.len + max(e.ranges.len,svc::result.selections.len);
+    if ranges > limit/32-e.history.ranges.len || e.history.revisions.len+2 > limit/136 ||
+       e.history.steps.len+2 > limit/16 || e.history.patches.len+1+svc::result.edits.len > limit/40 {
+        return;
+    }
+    var cost = 0;
+    for op in svc::result.edits { cost += op.end-op.start+op.b-op.a; }
     let pending = e.completion_pending >= 0;
     var start_byte = e.completion_start;
     var end_byte = start_byte;
@@ -463,7 +489,7 @@ fn completion_checkpoint(e: Editor&) {
         }
     }
     let preview = start_byte >= 0 && start_byte < end_byte &&
-                  e.history.data.len+2*(end_byte-start_byte) <= unix::document_limit();
+                  e.history.data.len+2*(end_byte-start_byte)+cost <= limit;
     if e.completion_revision == e.docs[e.doc].revision {
         if preview && end_byte <= e.text.len { preview_history(e,start_byte,end_byte); }
         checkpoint(e);
@@ -519,7 +545,7 @@ fn remember_completion(e: Editor&) {
     for op in svc::result.edits {
         if at < op.start || at > op.end || op.start < 0 || op.end > e.text.len { continue; }
         let first = e.insert_text.len;
-        if op.b-op.a > unix::document_limit()-first { break; }
+        if op.b-op.a > unix::document_limit()-first || e.insert_changes.len >= unix::document_limit()/40 { break; }
         e.insert_text.append(svc::result.data[op.a..op.b]);
         e.insert_changes.push(CompletionChange {
             event:e.last_insert.len, before:hx::scalar_count(e.text[op.start..at]),
@@ -531,7 +557,7 @@ fn remember_completion(e: Editor&) {
 
 fn repeat_completion(e: Editor&, event: i64) {
     if e.insert_changes.len == 0 || e.mode != Mode.Insert { return; }
-    var t = hx::Transaction {};
+    var t = hx::Transaction { budget:edit_budget(e,false), .. };
     let at = cursor(e);
     for change in e.insert_changes {
         if change.event < event { continue; }

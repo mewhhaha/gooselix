@@ -450,20 +450,56 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     out.len > start
 }
 
-fn snippet_context(at: i64) -> snippet::Context {
-    let start = hx::line_start(buffer.text, at);
-    var indent = start;
-    while indent < at && (buffer.text[indent] == ' ' || buffer.text[indent] == '\t') { indent++; }
-    return snippet::Context {
-        indent: buffer.text[start..indent], newline: hx::auto_detect_line_ending(buffer.text),
-        spaces: buffer.spaces, tab_width: buffer.tab_width, at_newline: indent == at, ..
-    };
+// All cursors in a completion use the same snippet source. The document
+// resolver only varies its indentation and whether the cursor leads a line.
+// Reuse that expansion for equal indentation, especially on long lines.
+struct SnippetPosition {
+    start: i64 = -1, end: i64 = -1, content: i64 = -1,
+    indent: i64 = -1, length: i64 = 0, leading: bool = false, parsed: bool = false,
 }
 
-struct Insertion {
-    start: i64, end: i64, primary: bool,
-    replacement: const u8[:],
+fn render_at(source: const u8[:], at: i64, pos: SnippetPosition&, dst: snippet::Rendered&,
+             newline: const u8[:]) -> bool {
+    if at < pos.start || at > pos.end {
+        pos.start = hx::line_start(buffer.text, at);
+        pos.end = hx::line_end(buffer.text, at);
+        pos.content = pos.start;
+        while pos.content < pos.end && (buffer.text[pos.content] == ' ' || buffer.text[pos.content] == '\t') {
+            pos.content++;
+        }
+    }
+    let indent = buffer.text[pos.start..min(at, pos.content)];
+    let leading = at <= pos.content;
+    if pos.indent >= 0 && pos.leading == leading &&
+       buffer.text[pos.indent..pos.indent + pos.length] == indent { return pos.parsed; }
+    pos.indent = pos.start;
+    pos.length = indent.len;
+    pos.leading = leading;
+    dst.text.clear();
+    dst.choices.clear();
+    dst.stops.clear();
+    dst.steps = 0;
+    dst.overflow = false;
+    let context = snippet::Context {
+        indent: indent, newline: newline, spaces: buffer.spaces, tab_width: buffer.tab_width,
+        at_newline: leading, ..
+    };
+    pos.parsed = snippet::render(source, context, dst);
+    pos.parsed
 }
+
+// Active snippets store selected ranges and six-word stops in separate
+// arrays. A snippet without a final tabstop gains one at insertion.
+fn add_stops(stops: snippet::Active&, rendered: const snippet::Rendered&, at: i64, limit: i64) -> bool {
+    let count = rendered.stops.len;
+    let extra = if count == 0 || rendered.stops[count - 1].id != 0 { 1 } else { 0 };
+    if stops.spans.len >= limit / 32 || count + extra > limit / 48 - stops.stops.len ||
+       rendered.choices.len > limit - stops.choices.len { return false; }
+    snippet::insert(stops, rendered, at);
+    true
+}
+
+struct Insertion { start: i64, end: i64, additional: i64 }
 
 fn primary_forward() -> bool {
     if buffer.primary < 0 || buffer.primary >= buffer.ranges.len { return true; }
@@ -508,24 +544,42 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
 // symbol, enter history and reach the server only after the user accepts.
 fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: bool, primary: i64,
                   out: u8[>..]&, edits: Edit[>..]&, selections: hx::Range[>..]&, select_stops: bool) -> i64 {
+    let limit = unix::document_limit();
+    let data_start = out.len;
+    let edit_start = edits.len;
+    var ready = false;
+    defer {
+        if !ready { out.pop_n(out.len - data_start); edits.pop_n(edits.len - edit_start); }
+    }
     var stops = snippet::Active {};
+    var rendered = snippet::Rendered {};
+    var pos = SnippetPosition {};
+    let newline = if is_snippet { hx::auto_detect_line_ending(buffer.text) } else { "\n" };
     var delta = 0;
     var selected = -1;
     var last = 0;
+    if ranges.len > limit / 32 - edits.len { return -1; }
     for r in ranges {
         if r.anchor < last || r.head < r.anchor || r.head > buffer.text.len { continue; }
         let start = out.len;
-        var rendered = snippet::Rendered {};
-        if is_snippet && snippet::render(text, snippet_context(r.anchor), rendered) {
-            if select_stops { snippet::insert(stops, rendered, r.anchor + delta); }
+        if is_snippet && render_at(text, r.anchor, pos, rendered, newline) {
+            if rendered.text.len > limit - start ||
+               (select_stops && !add_stops(stops, rendered, r.anchor + delta, limit)) { return -1; }
             out.append(rendered.text);
-        } else { out.append(text); }
+        } else {
+            if rendered.overflow || text.len > limit - start { return -1; }
+            out.append(text);
+        }
         if r.anchor == primary { selected = edits.len; }
         delta += (out.len - start) - (r.head - r.anchor);
         edits.push(Edit { r.anchor, r.head, start, out.len });
         last = r.head;
     }
-    if selected >= 0 && stops.stops.len > 0 {
+    if selected < 0 || delta > limit - buffer.text.len || stops.stops.len > limit / 32 - selections.len {
+        return -1;
+    }
+    ready = true;
+    if stops.stops.len > 0 {
         snippet::activate(stops);
         snippet::selections(stops, selections, primary_forward());
         return snippet::initial_primary(stops, selected);
@@ -575,52 +629,111 @@ fn completion_preview(index: i64, out: u8[>..]&) -> i64, i64 {
 }
 
 fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool,
-                     extra: json::Node?, row: i64 = 0, provider: i64 = -1) {
+                     extra: json::Node?, row: i64 = 0, provider: i64 = -1,
+                     budget: hx::EditBudget = hx::EditBudget {}) {
+    // A single replacement can expand at every cursor. Keep the entire
+    // service action private until it fits the document, undo and snippet
+    // capacities. A rejected completion cannot change the active snippet.
+    let limit = unix::document_limit();
+    let data_start = result.data.len;
+    let edit_start = result.edits.len;
+    let first = result.selections.len;
+    let original = result.primary;
+    var failure = hx::EditFailure.Document;
+    defer {
+        if failure != hx::EditFailure.None {
+            result.data.pop_n(result.data.len - data_start);
+            result.edits.pop_n(result.edits.len - edit_start);
+            result.selections.pop_n(result.selections.len - first);
+            result.primary = original;
+            result.status.clear();
+            result.status.append(if failure == hx::EditFailure.Document {
+                "Edit exceeds the document size limit for this build"
+            } else if failure == hx::EditFailure.History {
+                "Edit exceeds the undo history size limit for this build"
+            } else { "Too many completion changes or tabstops for this build" });
+            result.error = true;
+            event::request_redraw(redraw);
+        }
+    }
     var ranges: hx::Range[>..] = [];
     let primary = completion_ranges(cursor, target, ranges, row);
     var edits: Insertion[>..] = [];
-    for r in ranges { edits.push(Insertion { r.anchor, r.head, true, text }); }
+    let max_edits = limit / 32 - edit_start;
+    if ranges.len > max_edits { failure = hx::EditFailure.Changes; return; }
+    for r in ranges { edits.push(Insertion { r.anchor, r.head, -1 }); }
     var additional: lsp::TextEdit[>..] = [];
     let _ = lsp::read_edits(extra, additional);
     var positions = lsp::PositionCursor {};
     let offsets = completion_offsets(provider);
     let doc = document();
-    for e in additional {
+    for e, i in additional {
         let range = lsp::shifted_completion(e.range, offsets);
         let a = lsp::cached_position(doc, range.start, positions);
         let b = lsp::cached_position(doc, range.end, positions);
         if a < 0 || b < a || (a < target.head && target.anchor < b) { continue; }
-        edits.push(Insertion { a, b, false, e.new_text });
+        if edits.len >= max_edits { failure = hx::EditFailure.Changes; return; }
+        edits.push(Insertion { a, b, i });
     }
-    sort(edits) { a, b => a.start < b.start || (a.start == b.start && a.end < b.end) };
+    if additional.len > 0 {
+        sort(edits) { a, b => a.start < b.start || (a.start == b.start && a.end < b.end) };
+    }
     var delta = 0;
     var last = 0;
     var index = 0;
     var inserted = snippet::Active {};
-    placeholder_pending = false;
+    var rendered = snippet::Rendered {};
+    var pos = SnippetPosition {};
+    let newline = if is_snippet { hx::auto_detect_line_ending(buffer.text) } else { "\n" };
     for e in edits {
         if e.start < last { continue; }
         last = e.end;
-        if !e.primary {
-            edit(e.start, e.end, e.replacement);
-            delta += e.replacement.len - (e.end - e.start);
+        if e.additional >= 0 {
+            let replacement = additional[e.additional].new_text;
+            if replacement.len > limit - result.data.len { return; }
+            edit(e.start, e.end, replacement);
+            delta += replacement.len - (e.end - e.start);
             continue;
         }
         if e.start == primary { result.primary = index; }
-        var rendered = snippet::Rendered {};
-        if is_snippet && snippet::render(e.replacement, snippet_context(e.start), rendered) {
-            snippet::insert(inserted, rendered, e.start + delta);
+        if is_snippet && render_at(text, e.start, pos, rendered, newline) {
+            if rendered.text.len > limit - result.data.len { return; }
+            if !add_stops(inserted, rendered, e.start + delta, limit) { failure = hx::EditFailure.Selection; return; }
             edit(e.start, e.end, rendered.text);
             delta += rendered.text.len - (e.end - e.start);
         } else {
-            edit(e.start, e.end, e.replacement);
-            delta += e.replacement.len - (e.end - e.start);
+            if rendered.overflow || text.len > limit - result.data.len { return; }
+            if result.selections.len >= limit / 32 { failure = hx::EditFailure.Selection; return; }
+            edit(e.start, e.end, text);
+            delta += text.len - (e.end - e.start);
             select(hx::point(e.end + delta));
         }
         index++;
     }
+    if delta > limit - buffer.text.len { return; }
+    if budget.bytes >= 0 {
+        if delta > budget.bytes { return; }
+        if 2 * (result.data.len - data_start) - delta > budget.history ||
+           result.edits.len - edit_start > budget.edits || buffer.ranges.len > budget.selections {
+            failure = hx::EditFailure.History;
+            return;
+        }
+    }
+    if inserted.stops.len > limit / 32 - result.selections.len ||
+       (snippet::running(active) && (inserted.stops.len > limit / 48 - active.stops.len ||
+        inserted.choices.len > limit - active.choices.len)) { failure = hx::EditFailure.Selection; return; }
+    if inserted.stops.len > 0 { snippet::activate(inserted); }
+    if budget.bytes >= 0 {
+        var count = result.selections.len - first;
+        for stop in inserted.stops {
+            if stop.id != inserted.stops[0].id { break; }
+            count++;
+        }
+        if count > budget.selections { failure = hx::EditFailure.History; return; }
+    }
+    failure = hx::EditFailure.None;
+    placeholder_pending = false;
     if inserted.stops.len > 0 {
-        snippet::activate(inserted);
         if snippet::running(active) {
             var changes: diff::Change[>..] = [];
             for change in result.edits {
@@ -640,12 +753,13 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     }
 }
 
-fn apply_completion(item: json::Node?, cursor: i64, provider: i64 = -1) {
+fn apply_completion(item: json::Node?, cursor: i64, provider: i64 = -1,
+                    budget: hx::EditBudget = hx::EditBudget {}) {
     let target, text = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
     insert_completion(cursor, target, text, rpc::integer(item, "insertTextFormat") == 2,
-                      json::member(item, "additionalTextEdits"), 0, provider);
+                      json::member(item, "additionalTextEdits"), 0, provider, budget);
 }
 
-fn local_completion(item: Item, label: const u8[:]) {
-    insert_completion(item.index, hx::range(item.start, item.end), label, false, null, item.row);
+fn local_completion(item: Item, label: const u8[:], budget: hx::EditBudget = hx::EditBudget {}) {
+    insert_completion(item.index, hx::range(item.start, item.end), label, false, null, item.row, -1, budget);
 }

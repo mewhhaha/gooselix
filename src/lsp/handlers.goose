@@ -342,10 +342,10 @@ fn poll_connection(c: Connection) {
     } else if rpc::queued(c.wire) && clock_ns() < deadline_ns { let _ = rpc::flush(c.wire, deadline_ns); }
 }
 
-fn language_item(item: Item, bytes: const u8[:]) -> bool {
+fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool {
     if item.kind == ItemKind.Jump || item.kind == ItemKind.Symbol { open_location(item, bytes); return true; }
     if item.kind == ItemKind.ServerMessage { answer_prompt(bytes); return true; }
-    if item.kind == ItemKind.Completion && item.row != 0 { local_completion(item, bytes); return true; }
+    if item.kind == ItemKind.Completion && item.row != 0 { local_completion(item, bytes, budget); return true; }
     if item.kind != ItemKind.Completion && item.kind != ItemKind.CodeAction && item.kind != ItemKind.Execute {
         return false;
     }
@@ -371,13 +371,13 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
                     let resolved, err = json::parse(answer, nodes, strings);
                     if err.len == 0 && rpc::string(resolved, "label").len > 0 {
                         buffer.encoding = c.client.encoding;
-                        apply_completion(resolved, item.index, c.client.id);
+                        apply_completion(resolved, item.index, c.client.id, budget);
                         return true;
                     }
                 }
             }
             buffer.encoding = c.client.encoding;
-            apply_completion(value, item.index, c.client.id);
+            apply_completion(value, item.index, c.client.id, budget);
         } else {
             // A plain Command is complete. A CodeAction can be resolved
             // when either edit or command was omitted, even without data.

@@ -22,6 +22,23 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def completion_limits(root):
+    # A short word can exceed the document budget when repeated across
+    # many cursors. The smaller case fits as text but exceeds undo storage.
+    label = ("pr" + "漢" * 47 + "\n").encode()
+    keys = "%s^pr$<ret>a<C-x><C-n><ret>"
+    doc = root / "completion.txt"
+    for count, message in ((120000, b"document size limit"), (115000, b"undo history size limit")):
+        data = b"pr\n" * count + label
+        doc.write_bytes(data)
+        check(root, keys, doc, expected=data, message=message)
+    data = b"pr\n" * 8192 + label
+    doc.write_bytes(data)
+    check(root, keys, doc, expected=label * 8193)
+    check(root, keys + "<esc>u", doc, expected=data)
+    print("Multicursor completion and undo limits passed")
+
+
 def macro_limits(root):
     # The virtual dot register reads the selection while the @ register
     # already owns one copy of it. Padding F1 keeps dispatch time constant.
@@ -477,6 +494,7 @@ if __name__ == "__main__":
         repeat_delete_limits(Path(work))
         repeat_line_limits(Path(work))
         macro_limits(Path(work))
+        completion_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
         transform_limits(Path(work))

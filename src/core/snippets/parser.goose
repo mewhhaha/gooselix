@@ -112,7 +112,7 @@ fn marker(source: const u8[:], at: i64) -> Element, i64, bool {
     return literal, at + 1, false;
 }
 
-fn parse(source: const u8[:], elements: Element[>..]&) -> bool {
+fn parse(source: const u8[:], elements: Element[>..]&, max_elements: i64 = -1) -> bool {
     assert(elements.len == 0);
     if source.len == 0 { return false; }
     var open: i64[>..<] = [];
@@ -122,6 +122,7 @@ fn parse(source: const u8[:], elements: Element[>..]&) -> bool {
         if end > start { elements.push(Element { kind: Kind.Text, a: start, b: end, past: elements.len + 1, .. }); }
     }
     while p < source.len {
+        if max_elements >= 0 && elements.len >= max_elements { return false; }
         let c = source[p];
         if c == '\\' && p + 1 < source.len && escaped(source[p + 1], false) { p += 2; continue; }
         if c == '}' && open.len > 0 {

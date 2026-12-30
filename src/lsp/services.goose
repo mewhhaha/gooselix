@@ -277,7 +277,7 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
                      clamp(start, 0, buffer.text.len), clamp(end, 0, buffer.text.len))
 }
 
-fn accept(index: i64) {
+fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
     if index < 0 || index >= menu.items.len { dismiss(); return; }
     if menu.version >= 0 && menu.version != buffer.version {
         dismiss();
@@ -288,7 +288,7 @@ fn accept(index: i64) {
     var bytes: u8[>..] = [];
     bytes.append(completion_payload(item));
     dismiss();
-    if !language_item(item, bytes) { dap::accept(item, bytes); }
+    if !language_item(item, bytes, budget) { dap::accept(item, bytes); }
 }
 
 fn poll() -> bool {

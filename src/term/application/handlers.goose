@@ -257,7 +257,7 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     // A selected item is committed before the next key is processed. Escape
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
-        svc::accept(e.completion_selected);
+        svc::accept(e.completion_selected,completion_budget(e));
         svc::cancel_completion();
         remember_completion(e);
         e.completion = false;
