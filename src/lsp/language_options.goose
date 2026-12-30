@@ -30,5 +30,5 @@ fn diagnostic_options(user: const toml::Tree&, lang: const u8[:], persistent: u8
 fn configured_save_actions(user: const toml::Tree&, language: const u8[:], out: u8[>..]&) {
     let list = lsp::language_option(user,language,"code-actions-on-save");
     if list < 0 { out.append(lsp::language(language).save_actions); }
-    else { let _ = toml::strings(user,list,out,0); }
+    else { let _ = toml::tokens(user,list,out); }
 }

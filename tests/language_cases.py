@@ -292,6 +292,12 @@ def service_variants():
         for v in values:
             yield key, layers("rust", f"{key}={v}")
     for key, options in {
+        "code-actions-on-save": (
+            '[""]',
+            '["", "source", ""]',
+            '["a\\u0000b", "a", "b"]',
+            '["line\\nfeed", "tab\\tstop", "\\u0000"]',
+        ),
         "language-servers": (
             '["clang", "rust-analyzer"]',
             '["abc.def"]',

@@ -12,6 +12,10 @@ def goose(value):
     return json.dumps(value, ensure_ascii=False).replace("\\u0000", "\\x00")
 
 
+def tokens(items):
+    return '"' + "".join(goose(item)[1:-1] + r"\xff" for item in items) + '"'
+
+
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -116,7 +120,7 @@ def registry(root):
         if roots:
             fields.append("roots: " + goose("\0".join(roots)))
         if lang.get("code-actions-on-save"):
-            fields.append("save_actions: " + goose("\0".join(lang["code-actions-on-save"])))
+            fields.append("save_actions: " + tokens(lang["code-actions-on-save"]))
         if lang.get("persistent-diagnostic-sources"):
             fields.append("persistent_diagnostics: " + goose("\0".join(lang["persistent-diagnostic-sources"])))
         words = lang.get("word-completion", {})

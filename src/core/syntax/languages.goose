@@ -156,14 +156,8 @@ fn read_field(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> b
 }
 
 fn read_list(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> bool {
-    if !toml::is_array(t,id) { return false; }
     let at = data.len;
-    var i = toml::first(t,id);
-    while i >= 0 {
-        if !toml::is_string(t,i) { return false; }
-        token_list::add(data,toml::text(t,i));
-        i = t.entries[i].next;
-    }
+    if !toml::tokens(t,id,data) { return false; }
     field = Field { start:at,end:data.len };
     true
 }

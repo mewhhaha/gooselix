@@ -2,6 +2,7 @@
 // so nested lookups can propagate absence without manufacturing defaults.
 namespace toml;
 import loader.toml_tree;
+import stdx.token_list;
 
 fn first(t: const Tree&, id: i64) -> i64 {
     if id < 0 || id >= t.entries.len { return -1; }
@@ -53,6 +54,17 @@ fn field(t: const Tree&, id: i64, key: const u8[:], position: i64) -> i64 {
         i = t.entries[i].next;
     }
     i
+}
+
+fn tokens(t: const Tree&, id: i64, out: u8[>..]&) -> bool {
+    if !is_array(t,id) { return false; }
+    var i = first(t,id);
+    while i >= 0 {
+        if !is_string(t,i) { return false; }
+        token_list::add(out,text(t,i));
+        i = t.entries[i].next;
+    }
+    true
 }
 
 fn strings(t: const Tree&, id: i64, out: u8[>..]&, sep: u8) -> bool {

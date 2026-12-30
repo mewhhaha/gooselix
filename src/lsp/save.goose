@@ -4,6 +4,7 @@
 namespace svc;
 
 import loader.toml_tree;
+import stdx.token_list;
 import lsp.language_options;
 
 import lsp.requests;
@@ -27,7 +28,7 @@ root struct SaveChain {
 var saving = SaveChain {};
 
 fn action_matches(kind: const u8[:], requested: const u8[:]) -> bool {
-    requested.len > 0 && starts_with(kind, requested) &&
+    starts_with(kind, requested) &&
         (kind.len == requested.len || kind[requested.len] == '.')
 }
 
@@ -141,8 +142,12 @@ fn prepare_save_actions(c: Connection, value: json::WireNode?) {
     while item {
         let edit .= json::member(item, "edit");
         let command .= json::member(item, "command");
-        if !rpc::nonnull(json::member(item, "disabled")) &&
-           action_matches(rpc::string(item, "kind"), saving.kind) {
+        let kind, named = json::as_string(json::member(item, "kind"));
+        // CodeActionOrCommand deserializes a string command as a
+        // standalone Command, even when it carries action-like fields.
+        let _, standalone = json::as_string(command);
+        if named && !standalone && !rpc::nonnull(json::member(item, "disabled")) &&
+           action_matches(kind, saving.kind) {
             let resolve = c.client.resolve_action && (!rpc::nonnull(edit) || !rpc::nonnull(command));
             if resolve || rpc::object(edit) {
                 let start = saving.data.len;
@@ -290,13 +295,8 @@ fn save_step(blocking: bool = true) -> bool {
         }
     }
     while saving.next_kind < saving.kinds.len {
-        let at = saving.next_kind;
-        var end = at;
-        while end < saving.kinds.len && saving.kinds[end] != 0 { end++; }
-        saving.next_kind = end + 1;
-        if end == at { continue; }
         saving.kind.clear();
-        saving.kind.append(saving.kinds[at..end]);
+        saving.kind.append(token_list::next(saving.kinds,saving.next_kind));
         let i = document_provider(index, req::CodeActionRequest);
         if i >= 0 && request_save_actions(connections[i]) { return true; }
     }

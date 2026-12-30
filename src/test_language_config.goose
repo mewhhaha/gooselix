@@ -75,10 +75,10 @@ fn services(t: const toml::Tree&, lang: const u8[:], out: u8[>..]&) {
     out.push(',');
     string_list::write(workspaces,out);
     format(out,",",words,",",paths,",",trigger,",",severity);
-    for value in [persistent[..],actions[..]] {
-        out.push(',');
-        json::format_string(out,value);
-    }
+    out.push(',');
+    json::format_string(out,persistent);
+    out.push(',');
+    write_tokens(actions,true,out);
     out.push(',');
     write_tokens(names,true,out);
     out.append(",[");

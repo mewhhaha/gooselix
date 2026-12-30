@@ -199,7 +199,7 @@ When a server requests a choice with `window/showMessageRequest`, Enter sends th
 
 Language server settings under `[language-server.<name>.config.format]` apply to `=`, `:format` and automatic formatting. The editor sends the current indentation defaults for `tabSize` and `insertSpaces` unless the table overrides them. As in Helix, one value outside the supported string, boolean and signed 32-bit integer types causes the entire table to be ignored.
 
-For each configured save action, Gooselix asks an initialized provider for matching actions in the configured order. It resolves incomplete actions, applies their text edits, synchronizes affected buffers, then requests the next kind. Commands attached to save actions are skipped. When automatic formatting is enabled, a configured external formatter takes precedence over LSP formatting. Use `:write --no-code-actions` to skip code actions or `:write --no-format` to skip formatting. Service work during a save has a five-second total deadline. A missing provider adds no wait.
+For each configured save action, Gooselix asks an initialized provider for matching actions in the configured order. It sends each kind verbatim, including duplicates and empty strings. A returned action must have that kind or a sub-kind separated by a period. Standalone commands, disabled actions and actions with no kind are skipped. The editor resolves incomplete actions, applies their text edits, synchronizes affected buffers, then requests the next kind. Commands attached to save actions are skipped. When automatic formatting is enabled, a configured external formatter takes precedence over LSP formatting. Use `:write --no-code-actions` to skip code actions or `:write --no-format` to skip formatting. Service work during a save has a five-second total deadline. A missing provider adds no wait.
 
 `svc::save_available` checks whether a document has eligible work. `svc::begin_save` starts the sequence. Calling `svc::save_step(false)` between event-loop iterations keeps unrelated protocol requests and keyboard input available. The response stays attached to its original document after a buffer switch. A newer revision invalidates stale edits. `svc::save_step()` can finish the same sequence synchronously before exit.
 
@@ -268,6 +268,7 @@ python3 -B tests/dap_commands.py
 python3 -B tests/services/integration.py
 python3 -B tests/services/hunks.py
 python3 -B tests/services/diagnostic_sources.py
+python3 -B tests/services/save_kinds.py --reference ../helix/target/debug/hx
 python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
 python3 -B tests/services/transactions.py

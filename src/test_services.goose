@@ -4433,7 +4433,7 @@ fn test_async_save(root: const u8[:]) {
 fn test_save_options() {
     var kinds: u8[>..] = [];
     svc::configured_save_actions(default_services, "go", kinds);
-    assert(kinds == "source.organizeImports");
+    assert(kinds == "source.organizeImports\xff");
     kinds.clear();
     var no_actions = toml::Tree {};
     service_source(no_actions,"[[language]]\nname='go'\ncode-actions-on-save=[]");

@@ -245,7 +245,7 @@ fn language(name: const u8[:]) -> Language {
     if name == "c3" { return Language { id: name, servers: "c3-lsp", roots: "project.json", spaces: false, .. }; }
     if name == "cel" { return Language { id: name, tab_width: 2, .. }; }
     if name == "spicedb" { return Language { id: name, tab_width: 2, .. }; }
-    if name == "go" { return Language { id: name, servers: "gopls\x00golangci-lint-lsp", roots: "go.work\x00go.mod", save_actions: "source.organizeImports", spaces: false, .. }; }
+    if name == "go" { return Language { id: name, servers: "gopls\x00golangci-lint-lsp", roots: "go.work\x00go.mod", save_actions: "source.organizeImports\xff", spaces: false, .. }; }
     if name == "gomod" { return Language { id: name, servers: "gopls", spaces: false, .. }; }
     if name == "gotmpl" { return Language { id: name, servers: "gopls", tab_width: 2, .. }; }
     if name == "gowork" { return Language { id: name, servers: "gopls", spaces: false, .. }; }
