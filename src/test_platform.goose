@@ -2,6 +2,26 @@ import os;
 import platform.process;
 import platform.linux;
 
+fn worker_isolation(inherited: i64) {
+    var fd: i32[1] = [-1];
+    let child = unix::hx_writer_start(fd[..]);
+    if child == 0 {
+        let rc = unix::hx_worker_isolate(fd[0]);
+        // Linux 5.9 introduced close_range. Older kernels and some
+        // emulators lack it. The retained endpoint must work either way.
+        if rc == 0 && unix::hx_send("unwanted",inherited) != -9 { unix::hx_writer_exit(1); }
+        if rc < 0 && rc != -38 && rc != -1 { unix::hx_writer_exit(2); }
+        if unix::hx_send("ok",fd[0]) != 2 { unix::hx_writer_exit(3); }
+        unix::hx_writer_exit(0);
+    }
+    assert(child > 0);
+    assert(unix::hx_wait(child,1) == 0);
+    var result: u8[2] = [0;2];
+    assert(unix::hx_receive(result[..],fd[0]) == 2);
+    assert(result[..] == "ok");
+    let _ = unix::hx_close(fd[0]);
+}
+
 fn main() {
     let port = proc::free_port();
     assert(port > 0 && port < 65536);
@@ -42,7 +62,9 @@ fn main() {
     assert(out == data);
     assert(proc::spawn("no-such-bin-xyz","","") < 0);
     let h = proc::spawn("cat","","");
-    assert(h > 0 && proc::send(h,"abc"));
+    assert(h > 0);
+    worker_isolation(proc::children[h-1].io);
+    assert(proc::send(h,"abc"));
     assert(proc::tcp_status(h) == -9);
     out.clear();
     for _ in 2000 {

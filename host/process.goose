@@ -188,4 +188,15 @@ export fn hx_writer_start(fd: i64, count: i64) -> i64 {
     return pid;
 }
 
+// Child-only cleanup. CLONE above gives each worker its own descriptor
+// table. Keep its result socket and stdio, but release lock files, other
+// worker endpoints, and language, syntax and debugger connections.
+export fn hx_worker_isolate(keep: i64) -> i64 {
+    if keep < 0 || keep > 0x7fffffff { return -22; }
+    var first = 0;
+    if keep > 3 { first = call(sys::CLOSE_RANGE,3,keep-1,0); }
+    let rest = call(sys::CLOSE_RANGE,if keep < 3 { 3 } else { keep+1 },0xffffffff,0);
+    return if first < 0 { first } else { rest };
+}
+
 export fn hx_writer_exit(code: i64) { child_exit(code); }

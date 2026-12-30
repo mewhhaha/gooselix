@@ -16,6 +16,7 @@ fn submit(name: const u8[:], data: const u8[:], expected: path::Metadata,
 
     // Only the writer process enters this block. It exits without running
     // the editor's terminal restoration or service shutdown handlers.
+    let _ = unix::hx_worker_isolate(fd[0]);
     var error: u8[>..] = [];
     var stat: u8[256] = [0;256];
     if save(name,data,expected,force,atomic,error) {

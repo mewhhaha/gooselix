@@ -40,3 +40,4 @@ let BIND: i64 = 200;
 let CONNECT: i64 = 203;
 let GETSOCKNAME: i64 = 204;
 let GETSOCKOPT: i64 = 209;
+let CLOSE_RANGE: i64 = 436;

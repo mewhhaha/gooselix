@@ -33,6 +33,7 @@ extern fn hx_rewind(fd: i64) -> i64;
 extern fn hx_ftruncate(fd: i64, len: i64) -> i64;
 extern fn hx_fsync(fd: i64) -> i64;
 extern fn hx_writer_start(fd: i32[:]) -> i64;
+extern fn hx_worker_isolate(keep: i64) -> i64;
 extern fn hx_writer_exit(code: i64);
 extern fn hx_spawn(command: const u8[:], dir: const u8[:], fds: i32[:], group: i64) -> i64;
 extern fn hx_send(data: const u8[:], fd: i64) -> i64;
