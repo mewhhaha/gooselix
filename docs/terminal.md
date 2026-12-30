@@ -38,6 +38,11 @@ if the viewport has not moved.
 The renderer can replay up to eight unchanged pane bodies using an 8 MiB
 budget for cells, glyphs and annotations. It checks the document revision,
 viewport, selections, focus, display settings and annotation contents.
+Large selection sets use a binary search for ranges crossing the viewport,
+including the cursor at EOF. The cache keeps the primary selection even
+when it is offscreen. With cursor columns enabled, every cursor contributes
+to the visible columns. The renderer walks them in source order and shares
+the current line's wrap points, tab stops and inlay positions.
 It always redraws status lines and skips pane caching when breakpoints
 are present. Cursor positions and mouse coordinates travel with the cells.
 The terminal diff skips identical rows when both glyph arenas match.
@@ -474,7 +479,10 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
   Both runs measure cursor motion with inlays and diagnostics, including a
-  single 65,000-byte wrapped line with 64 hints. The native run measures
+  single 65,000-byte wrapped line with 64 hints. Both runs also measure
+  120,000 selections with a stationary primary cursor, a moving primary
+  cursor and cursor columns enabled. A fourth case puts 600 selections
+  on a single wrapped line with 64 hints. The native run measures
   scrolling and editing with Rust macro arguments
   and with two Rust documents of up to 12,000 lines each side by side.
   When Markdown is installed it also exercises Rustdoc injections.

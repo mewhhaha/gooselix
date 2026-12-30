@@ -62,16 +62,17 @@ fn local_windows(lines: i64) {
 
 // A select-all regex produces one selection per matching line. The
 // primary moves near EOF while the thousands of earlier ranges stay put.
-fn selection_frames(count: i64, moving: bool, columns: bool) {
+fn selection_frames(count: i64, moving: bool, columns: bool, wrapped: bool = false) {
     var text: u8[>..] = [];
     var ranges: hx::Range[>..] = [];
     for i in count {
         ranges.push(hx::range(text.len,text.len+4));
-        text.append("word word word\n");
+        text.append(if wrapped { "word word word " } else { "word word word\n" });
     }
-    let revision = 837024;
+    let revision = if wrapped { 837025 } else { 837024 };
     hx::index_lines(text,revision);
-    let opts = tui::Options { cursorcolumn: columns, diagnostic_view: 35, syntax: false, revision: revision, .. };
+    let opts = tui::Options { cursorcolumn: columns, diagnostic_view: 35, soft_wrap: wrapped,
+                              syntax: false, revision: revision, .. };
     var f = tui::Frame {};
     var vp = tui::Viewport {};
     var out: u8[>..] = [];
@@ -81,6 +82,9 @@ fn selection_frames(count: i64, moving: bool, columns: bool) {
     for i in frames+1 {
         let primary = count-4-(if moving { i%5 } else { 0 });
         tui::begin_frame(f,114,34,"default");
+        if wrapped {
+            for j in 64 { tui::inlay(f,ranges[count-64+j].anchor+2,": usize "); }
+        }
         tui::draw_view(f,f.bounds,vp,text,ranges,primary,"a.txt","normal",false,true,opts);
         out.clear();
         tui::end_frame(f,out);
@@ -88,7 +92,7 @@ fn selection_frames(count: i64, moving: bool, columns: bool) {
         else { emitted += out.len; }
     }
     if !moving { assert(f.render_hits == frames && emitted == 0); }
-    print(count," selections, moving ",moving," cursorcolumn ",columns," ",
+    print(count," selections, moving ",moving," cursorcolumn ",columns," wrapped ",wrapped," ",
           (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
 }
 
@@ -128,6 +132,7 @@ fn main() {
     selection_frames(120000,false,false);
     selection_frames(120000,true,false);
     selection_frames(120000,true,true);
+    selection_frames(600,true,true,true);
     preview_frames();
     var source: u8[>..] = [];
     if arg_count() > 2 { arg(2,source); }

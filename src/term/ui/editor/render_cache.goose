@@ -68,18 +68,19 @@ fn render_selections(key: const RenderKey&, text: const u8[:], ranges: const hx:
     var first = 0;
     var past = ranges.len;
     let opts .= key.options;
-    if ranges.len > 128 && !opts.cursorcolumn && hx::lines_indexed(text.len,opts.revision) {
+    let narrowed = ranges.len > 128 && !opts.cursorcolumn && hx::lines_indexed(text.len,opts.revision);
+    if narrowed {
         let start = hx::line_pos(text,key.top,opts.revision);
         let end = hx::line_pos(text,key.top+key.bounds.height+max(key.virtual_offset,0),opts.revision);
         first,past = visible_selection_indices(ranges,start,end,text.len);
-        state.append(bytes_of(ranges[key.primary..key.primary+1]));
     }
-    let indices = [first,past];
+    let indices = [first,past,if narrowed { 1 } else { 0 }];
+    state.append(bytes_of(indices));
+    if narrowed { state.append(bytes_of(ranges[key.primary..key.primary+1])); }
     let selected = bytes_of(ranges[first..past]);
-    if state.len + bytes_of(indices).len + selected.len + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES {
+    if state.len + selected.len + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES {
         return false;
     }
-    state.append(bytes_of(indices));
     state.append(selected);
     true
 }

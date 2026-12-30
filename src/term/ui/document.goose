@@ -69,33 +69,21 @@ fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
     // last style, since a primary column can interrupt secondary ones.
     var painted: u8[>..] = [];
     if ranges.len > 4 { painted.resize(v.body.width,0); }
-    var previous = 0;
-    var previous_col = 0;
+    var walk = CursorColumns {};
     for r,i in ranges {
         let pos = hx::cursor(text,r);
         var col = v.current_col;
-        if wrapped || f.inlays.len > 0 {
+        if painted.len > 0 {
+            col = next_cursor_column(walk,text,pos,v.body.width,v.left,opts,f.inlays);
+        } else if wrapped || f.inlays.len > 0 {
             let line = hx::line_number(text,pos,opts.revision);
             let start = hx::line_pos(text,line,opts.revision);
             let end = visible_line_end(text,line,start,opts.revision);
             let row = seek_part(text,line,start,end,v.body.width,opts,f.inlays,-1,pos);
             col = column_in_row(text,row,pos,opts.tab_width,f.inlays);
-        } else if i != v.primary && painted.len > 0 {
-            // In document order each gap only needs one backwards line
-            // search. Resume on the same line with its tab stop intact.
-            if previous > pos { previous = 0; previous_col = 0; }
-            var p = previous + hx::line_start(text[previous..pos],pos-previous);
-            col = if p == previous { previous_col } else { 0 };
-            while p < pos && col < v.left+v.body.width {
-                let after = hx::next_grapheme(text,p,true);
-                col += hx::grapheme_width(text,p,col,opts.tab_width,after);
-                p = after;
-            }
         } else if i != v.primary {
             col = hx::visual_col(text,pos,opts.tab_width,opts.revision);
         }
-        previous = pos;
-        previous_col = col;
         let x = v.body.x+col-v.left;
         if x >= v.body.x && x < right(v.body) {
             if painted.len > 0 {

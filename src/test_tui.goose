@@ -76,6 +76,7 @@ fn main() {
     test_highlight_cache();
     test_render_cache();
     test_selection_window();
+    test_cursor_column_walk();
     test_long_lines();
     test_markdown_syntax();
     test_markdown_layout();
@@ -684,6 +685,50 @@ fn test_selection_window() {
         if step == 1 || step == 2 { assert(f.render_hits == hits+1); }
         else { assert(f.render_hits == hits); }
         if step == 5 { assert(f.cursor.x == vp.gutter+4 && f.cursor.y == 1); }
+    }
+    hx::index_lines("",-1);
+}
+
+fn test_cursor_column_walk() {
+    var text: u8[>..] = [];
+    text.append("\tfirst line\r\n短い\n");
+    let start = text.len;
+    let word = "alpha 界 beta\t";
+    for i in 560 { text.append(word); }
+    text.append("\n\nend\n");
+    for wrapped in [true,false] {
+        for hints in [true,false] {
+            var f = tui::Frame {};
+            tui::begin_frame(f,50,12,"default");
+            let width = 25;
+            let left = if wrapped { 0 } else { 6 };
+            let opts = tui::Options { soft_wrap: wrapped, revision: 837026, .. };
+            hx::index_lines(text,opts.revision);
+            if hints {
+                tui::inlay(f,0,"prefix\n");
+                tui::inlay(f,start,"\tlong multiline inlay\n  second line");
+                for j in 35 { tui::inlay(f,start+word.len*j*11,": tuple<usize, usize> "); }
+                tui::inlay(f,text.len,"hint");
+                tui::prepare_decorations(f,wrapped);
+            }
+            var walk = tui::CursorColumns {};
+            var rows: tui::VisualLine[>..] = [];
+            var line = hx::LineCursor {};
+            var p = 0;
+            loop {
+                if hx::seek_line(text,line,p,opts.revision) {
+                    rows.clear();
+                    tui::format_line(rows,text,0,line.start,line.end,width,opts,f.inlays);
+                }
+                let row = tui::selected_row(rows,-1,p);
+                let expected = tui::column_in_row(text,row,p,opts.tab_width,f.inlays);
+                let col = tui::next_cursor_column(walk,text,p,width,left,opts,f.inlays);
+                assert(min(expected,left+width) == min(col,left+width));
+                if p == text.len { break; }
+                let advance = if p >= start && p+30 < text.len { 9 } else { 1 };
+                for i in advance { p = hx::next_grapheme(text,p,true); }
+            }
+        }
     }
     hx::index_lines("",-1);
 }

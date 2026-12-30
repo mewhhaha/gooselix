@@ -372,6 +372,77 @@ fn column_in_row(text: const u8[:], row: VisualLine, pos: i64,
     col + inlay_width(hints,i,p,col,tab_width)
 }
 
+// Cursor columns span the viewport even for cursors outside it. Read
+// sorted selections once, sharing line bounds, row breaks and tab stops
+// instead of reformatting the prefix of a long line for every cursor.
+struct CursorColumns {
+    line: hx::LineCursor = hx::LineCursor {},
+    byte: i64 = 0,
+    col: i64 = 0,
+    hint: i64 = 0,
+    slot: i64 = -1,
+    rows: VisualLine[>..] = [],
+}
+
+fn next_cursor_column(walk: CursorColumns&, text: const u8[:], pos: i64, width: i64,
+                      left: i64, opts: const Options&, hints: const Inlay[:]) -> i64 {
+    let plain = !opts.soft_wrap && hints.len == 0;
+    if plain {
+        // A backwards scan of the gap between cursors is enough when
+        // formatting does not depend on the remainder of the line.
+        if walk.byte > pos { walk.byte = 0; walk.col = 0; }
+        let start = hx::line_start(text[walk.byte..pos],pos-walk.byte);
+        if start > 0 { walk.byte += start; walk.col = 0; }
+    } else if hx::seek_line(text,walk.line,pos,opts.revision) || pos < walk.byte {
+        let line = walk.line;
+        walk.byte = line.start;
+        walk.col = 0;
+        walk.hint = first_inlay(hints,line.start);
+        walk.slot = -1;
+        let available = wrap_width(width,opts);
+        let annotated = walk.hint < hints.len && hints[walk.hint].pos <= line.end;
+        if annotated || (opts.soft_wrap && available > 10 &&
+             (line.end-line.start >= available || find(text[line.start..line.end],"\t") >= 0)) {
+            walk.rows.clear();
+            walk.slot = 0;
+        }
+    }
+    if walk.slot >= 0 {
+        let previous = walk.slot;
+        while walk.slot < walk.rows.len && walk.rows[walk.slot].end <= pos { walk.slot += 1; }
+        let seek = walk.slot == walk.rows.len;
+        if seek {
+            // Only row-local source positions and prefixes are needed.
+            // Skip the absolute line-number lookup on inactive buffers.
+            walk.rows.clear();
+            format_line(walk.rows,text,0,walk.line.start,walk.line.end,width,opts,hints,pos,-1,32);
+            walk.slot = 0;
+            while walk.slot+1 < walk.rows.len && walk.rows[walk.slot].end <= pos { walk.slot += 1; }
+        }
+        if seek || previous != walk.slot {
+            let row = walk.rows[walk.slot];
+            walk.byte = row.start;
+            walk.col = row.prefix;
+            walk.hint = row_hints(hints,row);
+        }
+    }
+    // At and beyond the right edge, only a new row can bring the next
+    // cursor back into the viewport. It will reset the running column.
+    while walk.byte < pos && walk.col < left+width {
+        if walk.hint < hints.len {
+            walk.col += inlay_width(hints,walk.hint,walk.byte,walk.col,opts.tab_width);
+        }
+        let after = hx::next_grapheme(text,walk.byte,true);
+        walk.col += hx::grapheme_width(text,walk.byte,walk.col,opts.tab_width,after);
+        walk.byte = after;
+    }
+    if walk.hint < hints.len && walk.byte == pos {
+        walk.col += inlay_width(hints,walk.hint,pos,walk.col,opts.tab_width);
+    }
+    if plain { walk.byte = pos; }
+    walk.col
+}
+
 fn byte_in_row(text: const u8[:], row: VisualLine, column: i64, tab_width: i64) -> i64 {
     var p = row.start;
     var col = row.prefix;
