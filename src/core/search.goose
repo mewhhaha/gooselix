@@ -497,8 +497,9 @@ enum RegexAction { Select, Split, Keep, Remove }
 // Selections are matched using their document context. Anchors may match
 // an edge of the document or line, never an artificial slice boundary.
 fn collect_matches(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
-                   action: RegexAction, p: const hxre::Program&, m: hxre::Machine&) {
+                   action: RegexAction, p: const hxre::Program&, m: hxre::Machine&, limit: i64) -> bool {
     for r in ranges {
+        if result.len >= limit && action != RegexAction.Select { return false; }
         var start = lo(r);
         let end = hi(r);
         if action == RegexAction.Keep || action == RegexAction.Remove {
@@ -512,14 +513,20 @@ fn collect_matches(text: const u8[:], ranges: const Range[:], result: Range[>..]
             let hit = hxre::next_match(p,m,text,it,end,false);
             if hit.start < 0 { break; }
             if action == RegexAction.Split {
+                if result.len >= limit { return false; }
                 result.push(range(start,hit.start));
                 start = hit.end;
             } else if hit.start != end || hit.end != end {
+                if result.len >= limit { return false; }
                 result.push(range(hit.start,hit.end));
             }
         }
-        if action == RegexAction.Split && start < end { result.push(range(start,end)); }
+        if action == RegexAction.Split && start < end {
+            if result.len >= limit { return false; }
+            result.push(range(start,end));
+        }
     }
+    return true;
 }
 
 // Source is the immutable selection from the start of the prompt. Write
@@ -527,17 +534,24 @@ fn collect_matches(text: const u8[:], ranges: const Range[:], result: Range[>..]
 // storage. An empty result leaves the source selection and primary intact.
 fn regex_prepared(text: const u8[:], source: const Range[:], ranges: Range[>..]&,
                   primary: i64&, action: RegexAction) -> bool {
-    if !last_search.valid { return false; }
+    let matched,_ = regex_bounded(text,source,ranges,primary,action,text.len+source.len+1);
+    return matched;
+}
+
+fn regex_bounded(text: const u8[:], source: const Range[:], ranges: Range[>..]&,
+                 primary: i64&, action: RegexAction, limit: i64) -> bool, bool {
+    if !last_search.valid { return false,false; }
     ranges.clear();
-    collect_matches(text,source,ranges,action,search_program,search_machine);
-    if ranges.len == 0 {
+    let complete = collect_matches(text,source,ranges,action,search_program,search_machine,limit);
+    if !complete || ranges.len == 0 {
+        ranges.clear();
         ranges.append(source);
-        return false;
+        return false,!complete;
     }
     primary = 0;
     normalize(ranges,primary);
     ensure_invariants(text,ranges,primary);
-    return true;
+    return true,false;
 }
 
 fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],

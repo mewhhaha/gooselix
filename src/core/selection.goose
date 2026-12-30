@@ -173,41 +173,61 @@ fn merge_consecutive_ranges(ranges: Range[>..]&, primary: i64&) {
 // Split all selected lines before their terminators. Empty lines have a
 // point at the terminator. A trailing newline does not add a final point.
 fn split_on_newline(text: const u8[:], ranges: Range[>..]&, primary: i64&) {
+    let _ = split_lines_bounded(text,ranges,primary,text.len+1);
+}
+
+fn split_lines_bounded(text: const u8[:], ranges: Range[>..]&, primary: i64&, limit: i64) -> bool {
     var result: Range[>..] = [];
     for r in ranges {
+        if result.len >= limit { return false; }
         if r.anchor == r.head { result.push(r); continue; }
         var start = lo(r);
         let end = hi(r);
         for i in start..end {
             if text[i] != '\n' { continue; }
             let stop = if i > start && text[i - 1] == '\r' { i - 1 } else { i };
+            if result.len >= limit { return false; }
             result.push(range(start, stop));
             start = i + 1;
         }
-        if start < end { result.push(range(start, end)); }
+        if start < end {
+            if result.len >= limit { return false; }
+            result.push(range(start, end));
+        }
     }
     ranges.clear();
     ranges.append(result);
     primary = 0;
     normalize(ranges, primary);
+    return true;
 }
 
 // Unique starts of the lines touched by normalized ranges. Scan forward
 // through each selected block only once, including a final empty cursor.
-fn selected_line_starts(text: const u8[:], ranges: const Range[:], starts: i64[>..]&) {
-    var previous = -1;
-    var limit = 0;
-    for r in ranges {
-        if hi(r) < limit || (hi(r) == limit && lo(r) < limit) { continue; }
-        var p = if lo(r) < limit { limit } else { line_start(text, lo(r)) };
-        while p <= text.len {
-            if p != previous {
-                starts.push(p);
-                previous = p;
-                limit = next_line(text, p);
-            }
-            if limit <= p || limit >= hi(r) { break; }
-            p = limit;
+struct SelectedLines { index: i64 = 0, previous: i64 = -1, limit: i64 = 0 }
+
+fn selected_line(text: const u8[:], ranges: const Range[:], it: SelectedLines&) -> i64 {
+    while it.index < ranges.len {
+        let r = ranges[it.index];
+        if hi(r) < it.limit || (hi(r) == it.limit && lo(r) < it.limit) {
+            it.index += 1;
+            continue;
         }
+        let p = if lo(r) < it.limit { it.limit } else { line_start(text,lo(r)) };
+        if p == it.previous { it.index += 1; continue; }
+        it.previous = p;
+        it.limit = next_line(text,p);
+        if it.limit <= p || it.limit >= hi(r) { it.index += 1; }
+        return p;
+    }
+    return -1;
+}
+
+fn selected_line_starts(text: const u8[:], ranges: const Range[:], starts: i64[>..]&) {
+    var it = SelectedLines {};
+    while true {
+        let start = selected_line(text,ranges,it);
+        if start < 0 { break; }
+        starts.push(start);
     }
 }

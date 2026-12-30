@@ -22,6 +22,43 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def counted_edits(root):
+    # The fork stops appending count digits above 100 million. Oversized
+    # edits must be rejected before allocating any repeated fragment.
+    original = b"a\n"
+    for keys in (
+        "1000000000o", "1000000000O", "1000000000<gt>", "1000000000]<space>",
+        "1000000000[<space>", "y1000000000p", "y1000000000P", "y1000000000R",
+    ):
+        check(root, keys, data=original, message=b"document size limit", expected=original)
+    for key in ["j", "k", "x", "w", "C", "<A-C>", "%", "<lt>"]:
+        check(root, "1000000000" + key, data=original, expected=original)
+
+    # Count CRLF in the destination and all copies across the cursor set.
+    crlf = b"a\r\nb\r\n"
+    check(root, "8000000]<space>", data=crlf, expected=b"a\r\n" + b"\r\n"*8000000 + b"b\r\n")
+    check(root, "9000000]<space>", data=crlf, message=b"document size limit", expected=crlf)
+    many = original * 4096
+    check(root, "%sa<ret>y5000p", data=many, message=b"document size limit", expected=many)
+    for direction in ["C", "<A-C>"]:
+        # These copies reuse the same 4096 target positions.
+        check(root, "%sa<ret>1000000000" + direction + "d", data=many, expected=b"\n"*4096)
+
+    # Entry counts, undo snapshots and text bytes have separate limits.
+    check(root, "600000o", data=original, message=b"Too many selections", expected=original)
+    check(root, "300000o<esc>u", data=original, expected=original)
+    dense = original * 530000
+    for keys in ["%<A-s>", "%s.<ret>", "1000000000C", "/a<ret>v1000000000n", "?a<ret>v1000000000N"]:
+        check(root, keys, data=dense, message=b"Too many selections", expected=dense)
+    check(root, "%<gt>", data=dense, message=b"Too many changes", expected=dense)
+    sparse = original * 290000
+    check(root, "%sa<ret>d", data=sparse, message=b"undo history size limit", expected=sparse)
+    # Adjacent deletions compose to a single patch and one final selection.
+    adjacent = b"a" * 290000
+    check(root, "%sa<ret>du", data=adjacent, expected=adjacent)
+    print("Counted edits, large motions, copied ranges and undo metadata limits passed")
+
+
 def process_limits(root):
     original = b"a b c d\n"
     doc = root / "filter.txt"
@@ -202,6 +239,7 @@ def run(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
+        counted_edits(Path(work))
         process_limits(Path(work))
         workspace_limits()
         git_limits(Path(work) / "repo")

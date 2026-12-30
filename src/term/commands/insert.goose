@@ -157,22 +157,26 @@ fn open_lines(e: Editor&, below: bool, comments: bool) {
     let doc .= e.docs[e.doc];
     let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
     hx::open_lines(e.text,e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
                    doc.language >= 0,tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments,doc.revision);
-    e.mode = Mode.Insert;
-    let _ = apply(e,t);
+    if apply(e,t) { e.mode = Mode.Insert; }
 }
 
 fn add_newline(e: Editor&, below: bool) {
     var t = hx::Transaction {};
-    var lines: u8[>..] = [];
-    for _ in count(e) { lines.append(eol(e.docs[e.doc])); }
+    t.budget = edit_budget(e,true);
+    let lines = eol(e.docs[e.doc]);
+    let n = count(e);
     var line = hx::LineCursor {};
     for r in e.ranges {
         let at = if below { max(hx::lo(r),hx::prev_grapheme(e.text,hx::hi(r))) } else { hx::lo(r) };
         let _ = hx::seek_line(e.text,line,at,e.docs[e.doc].revision);
         let pos = if below { min(line.lf+1,e.text.len) } else { line.start };
-        hx::change(t,pos,pos,lines);
+        if !hx::edit_fits(t,n*lines.len) { break; }
+        let a = t.data.len;
+        hx::repeat_bytes(t.data,lines,n);
+        hx::change_from(t,pos,pos,a);
     }
     let _ = apply(e,t);
 }
@@ -185,10 +189,13 @@ fn delete_mapping(pos: i64, left: i64, right: i64) -> i64 {
 // each cursor's destination after its own deletion in Unicode scalars,
 // before applying the deletions from later cursors. A later deletion can
 // change the UTF-8 width of the character under an earlier cursor.
+// Retain only the endpoints used by deletion_offsets. This keeps the
+// temporary record the same size as an editor range.
 struct Backspace {
     left: i64,
     right: i64,
-    next: hx::Range,
+    anchor: i64,
+    head: i64,
 }
 
 fn scalar_distance(text: const u8[:], start: i64, end: i64) -> i64 {
@@ -212,12 +219,12 @@ fn deletion_offsets(text: const u8[:], ops: const Backspace[:], ranges: hx::Rang
     while i < ops.len {
         var end = i+1;
         var last = ops[i].right;
-        var edge = last+max(0,hx::hi(ops[i].next)-ops[i].left);
+        var edge = last+max(0,max(ops[i].anchor,ops[i].head)-ops[i].left);
         var first = ops[i].left;
         while end < ops.len && ops[end].left < edge {
             let op = ops[end];
             first = min(first,op.left);
-            edge = max(edge,op.right+max(0,hx::hi(op.next)-op.left));
+            edge = max(edge,op.right+max(0,max(op.anchor,op.head)-op.left));
             end += 1;
         }
         let base = first-removed;
@@ -228,8 +235,8 @@ fn deletion_offsets(text: const u8[:], ops: const Backspace[:], ranges: hx::Rang
             if end > i+1 {
                 let gap = scalar_distance(text,last,op.left);
                 let here = chars+gap;
-                ranges[j] = hx::range(here+deletion_delta(text,op,op.next.anchor),
-                                      here+deletion_delta(text,op,op.next.head));
+                ranges[j] = hx::range(here+deletion_delta(text,op,op.anchor),
+                                      here+deletion_delta(text,op,op.head));
                 chars += max(0,gap);
                 bases.push(base);
             } else { bases.push(-1); }
@@ -271,7 +278,7 @@ fn backspace(e: Editor&) {
         }
         if e.ranges.len > 1 {
             if ops.len > 0 && left-removed < hx::hi(t.selection[ops.len-1]) { intersects = true; }
-            ops.push(Backspace { left:left, right:right, next:next });
+            ops.push(Backspace { left:left, right:right, anchor:next.anchor, head:next.head });
         }
         t.selection.push(shifted(next,-removed));
         removed += max(0,right-max(last,left));
@@ -373,6 +380,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
             cmd == "kill_to_line_start" || cmd == "kill_to_line_end" { delete_in_insert(e,cmd); }
     else if cmd == "insert_newline" || cmd == "smart_tab" || cmd == "insert_tab" || cmd == "indent" || cmd == "unindent" {
         var t = hx::Transaction {};
+        t.budget = edit_budget(e,cmd != "insert_newline");
         if cmd == "insert_newline" { refresh_pairs(e,-1); }
         let doc .= e.docs[e.doc];
         if cmd == "insert_newline" {

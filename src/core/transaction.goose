@@ -13,12 +13,55 @@ struct Edit {
     b: i64,
 }
 
+// Growable Goose arrays occupy separate stack regions. Byte payloads,
+// four-word edits and four-word selections have independent capacities.
+// A negative byte limit leaves a standalone core transaction unbounded.
+enum EditFailure { None, Document, History, Selection, Changes }
+struct EditBudget {
+    bytes: i64 = -1,
+    history: i64 = 0,
+    edits: i64 = 0,
+    selections: i64 = 0,
+}
+
 root struct Transaction {
+    budget: EditBudget = EditBudget {},
+    failure: EditFailure = EditFailure.None,
     edits: Edit[>..] = [],
     data: u8[>..] = [],
     selection: Range[>..] = [],
     primary: i64 = -1,
     offset: i64 = 0,
+}
+
+// A count-sensitive builder checks the full insertion and all resulting
+// cursors before allocation. No partial transaction can pass prepare().
+fn edit_fits(t: Transaction&, added: i64, selections: i64 = 0) -> bool {
+    if t.budget.bytes < 0 { return true; }
+    if t.failure != EditFailure.None { return false; }
+    if added > t.budget.bytes-t.data.len { t.failure = EditFailure.Document; }
+    else if added > t.budget.history-t.data.len { t.failure = EditFailure.History; }
+    else if selections > t.budget.selections-t.selection.len { t.failure = EditFailure.Selection; }
+    else if t.edits.len >= t.budget.edits { t.failure = EditFailure.Changes; }
+    return t.failure == EditFailure.None;
+}
+
+// Copy one normalized unit then double the filled prefix. In particular
+// an empty register and a count of millions are still constant work.
+fn repeat_bytes(out: u8[>..]&, unit: const u8[:], count: i64) {
+    if unit.len == 0 || count <= 0 { return; }
+    let start = out.len;
+    let size = unit.len*count;
+    if unit.len == 1 { out.resize(start+size,unit[0]); return; }
+    out.append(unit);
+    if count == 1 { return; }
+    out.resize(start+size,0);
+    var n = unit.len;
+    while n < size {
+        let amount = min(n,size-n);
+        out[start+n..start+n+amount].move_from(out[start..start+amount]);
+        n += amount;
+    }
 }
 
 // A formatter can append its output directly to the insertion arena.
@@ -28,11 +71,14 @@ fn change_from(t: Transaction&, start: i64, end: i64, a: i64) {
     let b = t.data.len;
     assert(a >= 0 && a <= b);
     if start == end && a == b { return; }
+    if t.budget.bytes >= 0 && !edit_fits(t,0) { return; }
     t.edits.push(Edit { start:start, end:end, a:a, b:b });
     t.offset += b-a-(end-start);
 }
 
 fn change(t: Transaction&, start: i64, end: i64, insert: const u8[:]) {
+    if start == end && insert.len == 0 { return; }
+    if t.budget.bytes >= 0 && !edit_fits(t,insert.len) { return; }
     let a = t.data.len;
     t.data.append(insert);
     change_from(t,start,end,a);
@@ -48,11 +94,13 @@ fn reset(t: Transaction&) {
     t.selection.clear();
     t.primary = -1;
     t.offset = 0;
+    t.failure = EditFailure.None;
 }
 
 // Stable order is important when two selections paste at the same line
 // boundary. Coalesce intersecting deletions, reject ambiguous replacements.
 fn prepare(t: Transaction&, len: i64) -> bool {
+    if t.failure != EditFailure.None { return false; }
     var ordered = true;
     var start = 0;
     for op in t.edits {

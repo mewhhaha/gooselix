@@ -78,7 +78,17 @@ fn center_search_hit(e: Editor&) {
     }
 }
 
-fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
+fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
+    let limit = selection_limit();
+    let original = e.primary;
+    var saved: hx::Range[>..] = [];
+    var viewport = tui::Viewport {};
+    // Up to one new range per hit. Retain the initial state only when
+    // this count could exceed the range array's capacity.
+    if extend && times > limit-e.ranges.len {
+        saved.append(e.ranges);
+        if e.tree.focus != 0 { viewport = e.tree.nodes[e.tree.focus].vp; }
+    }
     var displaced: hx::Range[>..] = [];
     var remaining = times;
     var previous = 0;
@@ -90,6 +100,14 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
         let before = e.ranges[e.primary];
         let length = e.ranges.len+displaced.len;
         if !hx::search_buffered(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search,displaced) { break; }
+        if e.ranges.len+displaced.len > limit {
+            e.ranges.clear();
+            e.ranges.append(saved);
+            e.primary = original;
+            if e.tree.focus != 0 { e.tree.nodes[e.tree.focus].vp = viewport; }
+            fail(e,"Too many selections for this build");
+            return false;
+        }
         center_search_hit(e);
         let after = e.ranges[e.primary];
         if e.ranges.len+displaced.len == length && after == before { break; }
@@ -112,6 +130,7 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
         }
     }
     hx::finish_search(e.ranges,displaced);
+    return true;
 }
 
 // A prompt update always begins at the saved selection. Validate the
@@ -133,7 +152,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if searching {
         // Count applies to n and N. The interactive prompt moves once.
         if commit { e.registers.last_search = selected_register(e,'/'); }
-        move_search(e,if kind == "search" { 1 } else { -1 },e.mode == Mode.Select,1);
+        if !move_search(e,if kind == "search" { 1 } else { -1 },e.mode == Mode.Select,1) { return; }
         ensure_cursor(e);
         return;
     }
@@ -142,7 +161,9 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
                  else if kind == "remove_selections" { hx::RegexAction.Remove }
                  else { hx::RegexAction.Keep };
     e.primary = e.prompt_primary;
-    if !hx::regex_prepared(e.text,e.prompt_ranges,e.ranges,e.primary,action) && commit {
+    let matched,too_many = hx::regex_bounded(e.text,e.prompt_ranges,e.ranges,e.primary,action,selection_limit());
+    if too_many && commit { fail(e,"Too many selections for this build"); }
+    else if !matched && commit {
         fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
     }
     ensure_cursor(e);
@@ -172,7 +193,7 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
         var err: u8[>..] = [];
         let direction = if ends_with(cmd,"next") { 1 } else { -1 };
         if hx::prepare_query(e.text,query,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision) {
-            move_search(e,direction,starts_with(cmd,"extend"),count(e));
+            if !move_search(e,direction,starts_with(cmd,"extend"),count(e)) { return true; }
         }
         if err.len > 0 {
             var msg: u8[>..] = [];

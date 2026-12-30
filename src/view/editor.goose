@@ -571,7 +571,51 @@ fn changed(e: Editor&) {
     e.follow = true;
 }
 
+// Growable arrays are independent in the sparse stack. A Range and an
+// Edit each store four i64 fields. The history also retains a fifth word
+// for every patch, plus a pair of words per step and snapshots of ranges.
+fn selection_limit() -> i64 { unix::document_limit()/32 }
+
+fn edit_budget(e: const Editor&, insert_only: bool) -> hx::EditBudget {
+    let limit = unix::document_limit();
+    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-e.text.len;
+    return hx::EditBudget {
+        bytes: if insert_only { max(0,space) } else { limit },
+        history: max(0,limit-e.history.data.len),
+        edits: limit/32, selections: limit/32,
+    };
+}
+
+fn edit_failure(e: Editor&, reason: hx::EditFailure) -> bool {
+    if reason == hx::EditFailure.Selection { fail(e,"Too many selections for this build"); }
+    else if reason == hx::EditFailure.Changes { fail(e,"Too many changes for this build"); }
+    else if reason == hx::EditFailure.History { fail(e,"Edit exceeds the undo history size limit for this build"); }
+    else { fail(e,"Edit exceeds the document size limit for this build"); }
+    return false;
+}
+
+fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
+    if t.edits.len == 0 { return true; }
+    let limit = unix::document_limit();
+    let before = if e.docs[e.doc].branch.pending { 0 } else { e.ranges.len };
+    if t.edits.len > limit/40-e.history.patches.len || e.history.steps.len >= limit/16 ||
+       (before > 0 && e.history.revisions.len >= limit/136) { return false; }
+    let available = limit/32-e.history.ranges.len-before;
+    let count = if t.selection.len > 0 { t.selection.len } else { e.ranges.len };
+    if count <= available { return true; }
+    if available < 1 { return false; }
+    // A dense deletion can collapse many ranges to a single cursor.
+    // Count that normalized result only when the upper bound is too big.
+    var ranges: hx::Range[>..] = [];
+    var primary = e.primary;
+    if t.selection.len > 0 { ranges.append(t.selection); }
+    else { ranges.append(e.ranges); hx::map_ranges(e.text,t,ranges[..]); }
+    hx::normalize(ranges,primary);
+    return ranges.len <= available;
+}
+
 fn apply(e: Editor&, t: hx::Transaction&) -> bool {
+    if t.failure != hx::EditFailure.None { return edit_failure(e,t.failure); }
     if t.edits.len == 0 && t.selection.len == 0 { return true; }
     if !hx::prepare(t,e.text.len) {
         fail(e,"Overlapping or invalid edits");
@@ -579,13 +623,11 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     }
     let growth = max(0,e.text.len+t.offset-e.docs[e.doc].reserved_bytes);
     if growth > unix::document_limit()-e.reserved_bytes {
-        fail(e,"Edit exceeds the document size limit for this build");
-        return false;
+        return edit_failure(e,hx::EditFailure.Document);
     }
     // Every recorded patch stores both the removed and inserted bytes.
-    if e.history.data.len + 2*t.data.len - t.offset > unix::document_limit() {
-        fail(e,"Edit exceeds the undo history size limit for this build");
-        return false;
+    if e.history.data.len + 2*t.data.len - t.offset > unix::document_limit() || !history_fits(e,t) {
+        return edit_failure(e,hx::EditFailure.History);
     }
     e.reserved_bytes += growth;
     e.docs[e.doc].reserved_bytes += growth;

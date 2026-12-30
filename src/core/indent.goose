@@ -275,10 +275,8 @@ fn dedent(text: const u8[:], pos: i64, style: i64, tab_width: i64) -> i64 {
 }
 
 fn insert_tab(text: const u8[:], ranges: const Range[:], count: i64, style: i64, t: Transaction&) {
-    var units: u8[>..] = [];
+    if count <= 0 { return; }
     let unit = indent_unit(style);
-    for _ in count { units.append(unit); }
-    if units.len == 0 { return; }
     // Rust aligns to the scalar column, including combining marks. Keep
     // the column up to the previous cursor so one long line is read once.
     var previous = 0;
@@ -292,27 +290,32 @@ fn insert_tab(text: const u8[:], ranges: const Range[:], count: i64, style: i64,
             column += scalar_count(text[start..pos]);
             previous = pos;
         }
-        change(t,pos,pos,units[column%unit.len..]);
+        let n = unit.len*count-column%unit.len;
+        if !edit_fits(t,n) { return; }
+        let a = t.data.len;
+        t.data.resize(a+n,unit[0]);
+        change_from(t,pos,pos,a);
     }
 }
 
 fn indent_lines(text: const u8[:], ranges: const Range[:], delta: i64,
                 style: i64, tab_width: i64, t: Transaction&) {
     if delta == 0 { return; }
-    var lines: i64[>..] = [];
-    selected_line_starts(text, ranges, lines);
-    var units: u8[>..] = [];
+    var lines = SelectedLines {};
     let unit = indent_unit(style);
-    if delta > 0 {
-        for _ in delta { units.append(unit); }
-    }
-    for start in lines {
+    while t.failure == EditFailure.None {
+        let start = selected_line(text,ranges,lines);
+        if start < 0 { break; }
         if delta > 0 {
             let end = line_end(text, start);
             let first = skip_space(text, start, end);
             if first == end { continue; }
             let offset = if style == 0 { 0 } else { scalar_count(text[start..first]) % unit.len };
-            change(t, start, start, units[offset..]);
+            let n = unit.len*delta-offset;
+            if !edit_fits(t,n) { return; }
+            let a = t.data.len;
+            t.data.resize(a+n,unit[0]);
+            change_from(t,start,start,a);
         } else {
             let target = -delta * indent_width(style, tab_width);
             var col = 0;
@@ -405,6 +408,8 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
                 }
                 insertion.append(indent);
                 if between_auto_pair(text, pos, pairs) {
+                    let extra = indent_unit(style).len+line_ending.len+indent.len;
+                    if !edit_fits(t,insertion.len+extra,1) { return; }
                     insertion.append(indent_unit(style));
                     local = insertion.len;
                     insertion.append(line_ending);
@@ -412,6 +417,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
                 } else { local = insertion.len; }
             }
         }
+        if !edit_fits(t,insertion.len,1) { return; }
         let shift = t.offset + local - (to - from);
         let anchor = if pos > r.anchor { r.anchor + t.offset } else { r.anchor + shift };
         t.selection.push(range(anchor, r.head + shift));
@@ -458,12 +464,18 @@ fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64
             }
         }
 
+        let width = line_ending.len+prefix.len;
+        if !edit_fits(t,count*width,count) { return; }
+        if !at_top { insertion.append(line_ending); }
+        insertion.append(prefix);
+        var target = change_pos+t.offset+insertion.len;
+        if at_top { insertion.append(line_ending); }
+        let a = t.data.len;
+        repeat_bytes(t.data,insertion,count);
         for _ in count {
-            if !at_top { insertion.append(line_ending); }
-            insertion.append(prefix);
-            t.selection.push(point(change_pos + t.offset + insertion.len));
-            if at_top { insertion.append(line_ending); }
+            t.selection.push(point(target));
+            target += width;
         }
-        change(t, change_pos, change_pos, insertion);
+        change_from(t,change_pos,change_pos,a);
     }
 }

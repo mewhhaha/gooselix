@@ -17,6 +17,8 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_copy": "2472c04222a75286f43f54fca80ff8e764617df612fed4435b8b240524fbe67c",
+    "multi_paste": "7a790d7b31d70b59cc515e0af6a48c18ccdad59e276801479648016f88c4f886",
     "search_cycles": "a27a7e9e659e46f6810d30908b5a4708dce6ae618111f24131b6c5abbc5023a4",
     "multi_search": "211c3cc8ab28b1bcc12d18d033c481be706efc7fd7a5e6723b9eea3037c43729",
     "multi_format": "1922c0273d866c72467cd135b0ea0f31d456d638b3e623e8081a2baa99586d87",
@@ -654,6 +656,54 @@ def search_cycles():
         }
 
 
+def multi_copy():
+    # Repeated copies with shared visual columns should visit each target
+    # once. Some lines are too short, tabs or wide cells hide a column,
+    # and a backward copy can saturate at the first row.
+    examples = [
+        "a\nb\nc\nd\ne\nf\n", "áb\n\t\nx\nác🦉\nxy\nsy\n", "αβγΣ\nλ\nσγ\nΣςσΑβ\n",
+        "💡👨‍👩‍👧‍👦\n\n👨‍👩‍👧‍👦x\nabc\na b c\n", "a\r\nb\r\n\r\n\r\naaa\r\n",
+        "a b aa b ab\n \n\nbaa\na b\na\n", "abcde\nxy\n\tdef\na\tbc\n bc\ndef",
+        "\txy\n\tz\n  x\n  x\n   xy\n", "   a\n   b\n\n\n   c\n\n   d\n",
+    ]
+    rng = random.Random(190414)
+    for i in range(4096):
+        text = rng.choice(examples) * rng.randint(1, 3)
+        pairs = multi_ranges(rng, text, i, rng.randint(1, 12))
+        keys = rng.choice(["C", "<A-C>", "4C", "7<A-C>", "5C2<A-C>", "3<A-C>7C", "13C", "12<A-C>"])
+        if i % 4 == 0:
+            keys += rng.choice(["j", "k", "x", "d", ";", ",", "<A-;>"])
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
+def multi_paste():
+    # Normalize register line endings before repeating each fragment.
+    examples = [
+        "a\nb\nc\nd\ne\nf\n", "áb\n\t\nx\nác🦉\nxy\nsy\n", "αβγΣ\nλ\nσγ\nΣςσΑβ\n",
+        "💡👨‍👩‍👧‍👦\n\n👨‍👩‍👧‍👦x\nabc\na b c\n", "a\r\nb\r\n\r\n\r\naaa\r\n",
+        "a b aa b ab\n \n\nbaa\na b\na\n", "abcde\nxy\n\tdef\na\tbc\n bc\ndef",
+        "foo\r\nbar\nbaz\r\nω\n", "abcd\nefgh\nij\r\n\r\nkl\r\n", "a\nb\r\nc\r\nd\n", "\n",
+    ]
+    rng = random.Random(10511)
+    actions = ["p", "P", "R", "4p", "5P", "3R", "vp", "v4P", "3pu", "3Pu<C-r>"]
+    for i in range(2048):
+        text = rng.choice(examples)
+        pairs = multi_ranges(rng, text, i, rng.randint(1, 10))
+        keys = rng.choice(["y", "xy", "y%", "y,", "yC", "y<A-C>", "y;%s.<ret>", "y2l", "y2k"])
+        keys += rng.choice(actions)
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
 def multi_search():
     # Replacement/extension can jump across and absorb existing ranges.
     # Include partial graphemes, overlapping alternatives, nullable rows,
@@ -888,6 +938,8 @@ def main():
         for group in (
             search,
             multi_search,
+            multi_copy,
+            multi_paste,
             search_cycles,
             reverse_windows,
             find,

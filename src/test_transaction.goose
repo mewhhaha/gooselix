@@ -34,6 +34,34 @@ fn editing() {
     assert(!hx::prepare(t,text.len));
 }
 
+fn bounded_edits() {
+    var t = hx::Transaction {};
+    t.budget = hx::EditBudget { bytes:12,history:16,edits:2,selections:4 };
+    hx::change(t,0,0,"a");
+    hx::change(t,1,1,"bcdefghijklm");
+    assert(t.data == "a" && t.failure == hx::EditFailure.Document);
+    assert(!hx::prepare(t,3));
+    hx::reset(t);
+    assert(!hx::edit_fits(t,4,5) && t.failure == hx::EditFailure.Selection);
+    hx::reset(t);
+    t.budget.history = 5;
+    hx::change(t,0,1,"αβ");
+    hx::change(t,1,2,"γ");
+    assert(t.data == "αβ" && t.failure == hx::EditFailure.History);
+    hx::reset(t);
+    hx::delete(t,0,1);
+    hx::delete(t,1,2);
+    hx::delete(t,2,3);
+    assert(t.edits.len == 2 && t.failure == hx::EditFailure.Changes && !hx::prepare(t,3));
+    hx::reset(t);
+    t.budget.history = 12;
+    hx::repeat_bytes(t.data,"",100000000);
+    hx::repeat_bytes(t.data,"_",2);
+    hx::repeat_bytes(t.data,"β",5);
+    hx::change_from(t,0,1,0);
+    assert(hx::prepare(t,1) && t.data == "__βββββ" && t.offset == 11);
+}
+
 fn arena_edits() {
     var text: u8[>..] = "abc🌿 xyz";
     var t = hx::Transaction {};
@@ -203,6 +231,7 @@ fn branching() {
 fn main() {
     editing();
     arena_edits();
+    bounded_edits();
     in_place_edits();
     unordered_edits();
     branching();

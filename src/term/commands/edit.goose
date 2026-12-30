@@ -73,6 +73,17 @@ fn delete_selection(e: Editor&, edit: bool, save: bool) {
 
 enum Paste { Before, After, Cursor, Replace }
 
+fn normalized_length(src: const u8[:], newline: const u8[:]) -> i64 {
+    var size = src.len;
+    for b,i in src {
+        if b == '\n' {
+            let removed = if i > 0 && src[i-1] == '\r' { 2 } else { 1 };
+            size += newline.len-removed;
+        }
+    }
+    return size;
+}
+
 fn normalize_endings(src: const u8[:], newline: const u8[:], out: u8[>..]&) {
     var start = 0;
     for b,i in src {
@@ -94,30 +105,46 @@ fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
         if ends_with(reg::get(values,i),"\n") { lines = true; break; }
     }
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,action != Paste.Replace);
     var part: u8[>..] = [];
+    let newline = eol(e.docs[e.doc]);
+    var line = hx::LineCursor {};
+    var last = -1;
     for r,i in e.ranges {
-        part.clear();
-        let fragment = reg::get(values,i);
-        if fragment.len > 0 && repeat > 268435456/fragment.len { fail(e,"Paste is too large"); return; }
-        for _ in repeat { normalize_endings(fragment,eol(e.docs[e.doc]),part); }
+        if action == Paste.Replace && r.head == r.anchor { continue; }
+        // Normalize a register item once, including the last item reused
+        // by any extra cursors. Check the aggregate size before repeating.
+        let item = min(i,values.items.len-1);
+        if item != last {
+            last = item;
+            let fragment = reg::get(values,item);
+            let width = normalized_length(fragment,newline);
+            if !hx::edit_fits(t,repeat*width) { break; }
+            part.clear();
+            normalize_endings(fragment,newline,part);
+        } else if !hx::edit_fits(t,repeat*part.len) { break; }
+        let a = t.data.len;
+        hx::repeat_bytes(t.data,part,repeat);
         if action == Paste.Replace {
-            if r.head != r.anchor { hx::change(t,hx::lo(r),hx::hi(r),part); }
+            hx::change_from(t,hx::lo(r),hx::hi(r),a);
             continue;
         }
         var pos = hx::cursor(e.text,r);
-        if action == Paste.Before {
-            pos = if lines { hx::line_start(e.text,hx::lo(r)) } else { hx::lo(r) };
-        } else if action == Paste.After {
-            let last = max(hx::lo(r),hx::prev_grapheme(e.text,hx::hi(r)));
-            pos = if lines { hx::next_line(e.text,last) } else { hx::hi(r) };
+        if action != Paste.Cursor {
+            pos = if action == Paste.Before { hx::lo(r) } else { hx::hi(r) };
+            if lines {
+                let at = if action == Paste.Before { pos } else { max(hx::lo(r),hx::prev_grapheme(e.text,pos)) };
+                let _ = hx::seek_line(e.text,line,at,e.docs[e.doc].revision);
+                pos = if action == Paste.Before { line.start } else { min(line.lf+1,e.text.len) };
+            }
         }
         let start = pos+t.offset;
         if e.mode == Mode.Normal {
-            t.selection.push(hx::with_direction(hx::range(start,start+part.len),r.head >= r.anchor));
+            t.selection.push(hx::with_direction(hx::range(start,start+t.data.len-a),r.head >= r.anchor));
         }
-        hx::change(t,pos,pos,part);
+        hx::change_from(t,pos,pos,a);
     }
-    let _ = apply(e,t);
+    if !apply(e,t) { return; }
     checkpoint(e);
     exit_select(e);
 }

@@ -183,39 +183,148 @@ fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
     return true;
 }
 
-fn copy_selection(e: Editor&, forward: bool) {
-    let n = count(e);
-    let tab = e.docs[e.doc].tab_width;
-    let lines = hx::line_count(e.text,e.docs[e.doc].revision);
-    let len = e.ranges.len;
-    let primary = e.primary;
-    for i in len {
-        // Helix constructs a fresh selection by merging the originals
-        // with their copies. That discards the saved vertical column.
-        e.ranges[i].old_col = -1;
-        e.ranges[i].old_row = 0;
-        let r = e.ranges[i];
-        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
-        let a = hx::visual_coords_at_pos(e.text,anchor,tab,e.docs[e.doc].revision);
-        let h = hx::visual_coords_at_pos(e.text,hx::cursor(e.text,r),tab,e.docs[e.doc].revision);
-        let height = abs(h.row-a.row)+1;
-        var added = 0;
-        var offset = 0;
-        while added < n {
-            offset += if forward { height } else { -height };
-            let ar = max(0,a.row+offset);
-            let hr = max(0,h.row+offset);
+// Equal column pairs travel along the same rows when they have the
+// same signed height and starting row modulo that height. Sweep their
+// targets once, resetting the remaining count at each source. A separate
+// counter identifies the last successful copy of the primary range.
+struct CopySource {
+    anchor: i64, head: i64, row: i32, delta: i32, primary: bool,
+}
+
+fn copy_height(src: CopySource) -> i64 {
+    let delta: i64 = src.delta;
+    return abs(delta)+1;
+}
+
+fn copy_less(a: CopySource, b: CopySource, forward: bool) -> bool {
+    if a.anchor != b.anchor { return a.anchor < b.anchor; }
+    if a.head != b.head { return a.head < b.head; }
+    if a.delta != b.delta { return a.delta < b.delta; }
+    let h = copy_height(a);
+    let ra = a.row%h;
+    let rb = b.row%h;
+    if ra != rb { return ra < rb; }
+    return if forward { a.row < b.row } else { a.row > b.row };
+}
+
+struct CopyLine { row: i64 = -2, byte: i64 = 0 }
+
+fn copy_start(text: const u8[:], state: CopyLine&, row: i64, revision: i64) -> i64 {
+    if row == state.row+1 { state.byte = hx::next_line(text,state.byte); }
+    else if row == state.row-1 { state.byte = hx::line_start(text,state.byte-1); }
+    else if row != state.row { state.byte = hx::line_pos(text,row,revision); }
+    state.row = row;
+    return state.byte;
+}
+
+fn copy_targets(text: const u8[:], sources: const CopySource[:], forward: bool, n: i64,
+                tab: i64, revision: i64, selected: hx::Range&, limit: i64,
+                out: hx::Range[>..]&) -> bool {
+    let lines = hx::line_count(text,revision);
+    var a = CopyLine {};
+    var b = CopyLine {};
+    var i = 0;
+    while i < sources.len {
+        let src = sources[i];
+        let height = copy_height(src);
+        let step = if forward { height } else { -height };
+        var past = i+1;
+        while past < sources.len {
+            let item = sources[past];
+            if item.anchor != src.anchor || item.head != src.head || item.delta != src.delta ||
+               (item.row-src.row)%height != 0 { break; }
+            past += 1;
+        }
+        var pending = 0;
+        var primary = 0;
+        var row: i64 = src.row;
+        while i < past || pending > 0 {
+            if pending == 0 { row = sources[i].row; }
+            while i < past && sources[i].row == row {
+                pending = n;
+                if sources[i].primary { primary = n; }
+                i += 1;
+            }
+            row += step;
+            let ar = max(0,row);
+            let hr = max(0,row+src.delta);
             if ar >= lines || hr >= lines { break; }
-            let left = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,ar,e.docs[e.doc].revision),a.col,tab,e.docs[e.doc].revision);
-            let right = hx::pos_at_visual_col(e.text,hx::line_pos(e.text,hr,e.docs[e.doc].revision),h.col,tab,e.docs[e.doc].revision);
-            if hx::visual_col(e.text,left,tab,e.docs[e.doc].revision) == a.col && hx::visual_col(e.text,right,tab,e.docs[e.doc].revision) == h.col {
-                if i == primary { e.primary = e.ranges.len; }
-                e.ranges.push(hx::put_cursor(e.text,hx::point(left),right,true));
-                added += 1;
+            let left_start = copy_start(text,a,ar,revision);
+            let right_start = if hr == ar { left_start } else { copy_start(text,b,hr,revision) };
+            let left = hx::column_at_visual(text,left_start,src.anchor,tab,revision);
+            let right = if hr == ar && src.head == src.anchor { left }
+                        else { hx::column_at_visual(text,right_start,src.head,tab,revision) };
+            if left.visual == src.anchor && right.visual == src.head {
+                let r = hx::put_cursor(text,hx::point(left.byte),right.byte,true);
+                if out.len >= limit {
+                    var first = 0;
+                    hx::normalize(out,first);
+                    if out.len >= limit { return false; }
+                }
+                out.push(r);
+                pending -= 1;
+                if primary > 0 { selected = r; primary -= 1; }
             }
             if ar == 0 && hr == 0 { break; }
         }
+        i = past;
     }
+    return true;
+}
+
+// Merge the sorted sequences directly. The originals and copies might
+// each fit the selection arena even when a temporary concatenation cannot.
+fn combine_copies(original: const hx::Range[:], copies: hx::Range[:], limit: i64,
+                  out: hx::Range[>..]&) -> bool {
+    sort(copies) { a,b => hx::lo(a) < hx::lo(b) };
+    var a = 0;
+    var b = 0;
+    while a < original.len || b < copies.len {
+        var next = hx::Range {};
+        if b == copies.len || (a < original.len && hx::lo(original[a]) <= hx::lo(copies[b])) {
+            next = hx::range(original[a].anchor,original[a].head);
+            a += 1;
+        } else { next = copies[b]; b += 1; }
+        if out.len > 0 && hx::overlaps(out[out.len-1],next) {
+            out[out.len-1] = hx::merge(out[out.len-1],next);
+        } else {
+            if out.len == limit { return false; }
+            out.push(next);
+        }
+    }
+    return true;
+}
+
+fn copy_selection(e: Editor&, forward: bool) {
+    let tab = e.docs[e.doc].tab_width;
+    let revision = e.docs[e.doc].revision;
+    var sources: CopySource[>..] = [];
+    for r,i in e.ranges {
+        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
+        let cursor = hx::cursor(e.text,r);
+        let a = hx::visual_coords_at_pos(e.text,anchor,tab,revision);
+        let h = if anchor == cursor { a } else { hx::visual_coords_at_pos(e.text,cursor,tab,revision) };
+        // Byte offsets in one document are bounded below 1 GiB, so row
+        // indices and their differences fit signed 32-bit words.
+        sources.push(CopySource { anchor:a.col,head:h.col,row:a.row as i32,
+                                  delta:(h.row-a.row) as i32,primary:i == e.primary });
+    }
+    sort(sources) { a,b => copy_less(a,b,forward) };
+    var selected = e.ranges[e.primary];
+    var copies: hx::Range[>..] = [];
+    var result: hx::Range[>..] = [];
+    let limit = selection_limit();
+    if !copy_targets(e.text,sources,forward,count(e),tab,revision,selected,limit,copies) ||
+       !combine_copies(e.ranges,copies,limit,result) {
+        let _ = edit_failure(e,hx::EditFailure.Selection);
+        return;
+    }
+    e.primary = 0;
+    for r,i in result {
+        if hx::overlaps(r,selected) { e.primary = i; break; }
+    }
+    e.ranges.clear();
+    e.ranges.append(result);
     normalize(e);
 }
 
@@ -274,7 +383,11 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "rotate_selections_backward" { e.primary = (e.primary+len-n%len)%len; }
     else if cmd == "rotate_selections_first" { e.primary = 0; }
     else if cmd == "rotate_selections_last" { e.primary = len-1; }
-    else if cmd == "split_selection_on_newline" { hx::split_on_newline(e.text,e.ranges,e.primary); }
+    else if cmd == "split_selection_on_newline" {
+        if !hx::split_lines_bounded(e.text,e.ranges,e.primary,selection_limit()) {
+            let _ = edit_failure(e,hx::EditFailure.Selection);
+        }
+    }
     else if cmd == "merge_selections" { hx::merge_ranges(e.ranges,e.primary); }
     else if cmd == "merge_consecutive_selections" { hx::merge_consecutive_ranges(e.ranges,e.primary); }
     else if cmd == "collapse_selection" {
