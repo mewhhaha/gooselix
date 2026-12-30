@@ -177,7 +177,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         e.root_changed = false;
         var status: u8[>..] = [];
         status.append(e.status);
-        if configure(e,false,true) && e.status.len == 0 { message(e,status); }
+        if change_workspace(e) && e.status.len == 0 { message(e,status); }
     }
     if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
         svc::stage_completion(cursor(e),e.ranges,e.primary,e.tree.focus);

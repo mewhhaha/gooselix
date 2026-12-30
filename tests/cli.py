@@ -1679,6 +1679,19 @@ undercurl = true
         self.file("nested/.helix/config.toml", b"")
         self.assertEqual(self.snapshot(cmd, "nested/readme.txt")["status"], allowed)
 
+    def test_leaving_workspace_overlays(self):
+        self.file("config/helix/config.toml", b'editor.workspace-trust.level = "insecure"\n'
+                  b'keys.normal.F7 = ":echo user"\n')
+        self.file(".helix/config.toml", b'keys.normal.F7 = ":echo first"\n')
+        self.file("other/.helix/config.toml", b'keys.normal.F7 = ":echo second"\n')
+        self.file("sample.txt", b"sample\n")
+        for keys, expected in (("", "first"), (":cd other<ret>", "user"),
+                               (":cd other<ret>:config-reload<ret>", "second"),
+                               (":pushd other<ret>:config-reload<ret>:popd<ret>", "user")):
+            state = self.snapshot(keys + "<F7>", "sample.txt")
+            self.assertEqual(state["status"], expected)
+            self.assertFalse(state["error"])
+
     def test_workspace_config_merge(self):
         self.file("config/helix/config.toml", b"""[editor]
 workspace-trust.level = "insecure"

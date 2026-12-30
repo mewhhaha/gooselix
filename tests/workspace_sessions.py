@@ -363,10 +363,57 @@ def check_service_restarts(reference):
     print("Debugger templates matched before and after reload")
 
 
+def directory_settings(exe, marked, commands, headless=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        (root / "inside").mkdir(parents=True)
+        (root / "other/.helix").mkdir(parents=True)
+        if marked:
+            (root / ".helix").mkdir()
+        initial = root / "start.txt"
+        initial.write_text("test\n")
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        (config / "config.toml").write_text(
+            'editor.lsp.enable = false\neditor.true-color = true\ntheme = "default"\n'
+        )
+        env = environment(tmp)
+        setup = ":set line-number relative\r:theme base16_default\r:lang markdown\r" + commands
+        queries = ((":get line-number", '"relative"'), (":theme", "base16_default"),
+                   (':echo "GO%{language}END"', "GOmarkdownEND"))
+        if headless:
+            for query, want in queries:
+                keys = (setup + query + "\r").replace("\r", "<ret>")
+                p = subprocess.run([exe, "--json", "--keys", keys, initial.name], check=True, input=b"",
+                                   env=env, cwd=root, capture_output=True, timeout=10)
+                state = json.loads(p.stdout)
+                assert state["status"] == want, (marked, commands, query, state)
+            return
+        steps = [(setup.encode(), 0.18, None)]
+        for query, want in queries:
+            steps.append(((query + "\r").encode(), 5, want.encode()))
+        steps.append((b":qa!\r", 5, None))
+        assert terminal_exit(exe, initial, env, steps, status_row=True) == 0
+
+
+def check_directory_settings(reference):
+    count = 0
+    for marked in (True, False):
+        for commands in (":cd inside\r", ":cd other\r", ":pushd other\r", ":pushd other\r:popd\r"):
+            if reference:
+                directory_settings(reference.absolute(), marked, commands)
+            directory_settings(EXE, marked, commands)
+            directory_settings(EXE, marked, commands, headless=True)
+            count += 1
+    print(f"{count} directory changes preserved runtime settings, themes and languages")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
     args = parser.parse_args()
+    check_directory_settings(args.reference)
     check_service_restarts(args.reference)
     check_policy(args.reference)
     check_startup(args.reference)

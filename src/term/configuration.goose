@@ -61,6 +61,9 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     // across a directory change or a revocation if the new files fail.
     if !preserve {
         e.local_trust = false;
+        e.project_profiles = false;
+        e.project_settings = false;
+        e.user_settings.clear();
         var c = Config {};
         config::copy_paths(c,e.config);
         config::install(e.config,c);
@@ -76,14 +79,69 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     false
 }
 
-fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> bool {
-    hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
-    var c = Config {};
+// Editor::set_cwd preserves runtime changes, language selections, and
+// the active theme. Only undo overlays supplied by the previous project.
+// In particular, :cd must not treat a relative --config name in the new
+// directory as the user's settings.
+fn change_workspace(e: Editor&) -> bool {
     var err: u8[>..] = [];
+    if e.project_settings {
+        var c = Config {};
+        base_settings(e,c);
+        if !load_settings(c,e.config.config_file,e.user_settings,err) {
+            return invalid_config(e,err,false);
+        }
+        config::install(e.config,c);
+        e.user_settings.clear();
+        e.project_settings = false;
+        validate_theme(e);
+        if e.doc >= 0 { refresh_pairs(e); }
+        invalidate_workspaces(e);
+        langconfig::clear_projects();
+    }
+    if e.project_profiles {
+        var profiles = syntax::Profiles {};
+        if !syntax::load_profiles(profiles,langconfig::user_snapshot,err) {
+            return invalid_config(e,err,false);
+        }
+        e.project_profiles = false;
+        apply_profiles(e,profiles,e.config.editor_config);
+    }
+    let id = remember_workspace(e,"");
+    let entry = workspace_entry(e,id);
+    e.local_trust = entry.local;
+    e.server_trust = entry.servers;
+    if entry.stale && !entry.local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
+        message(e,STALE_WORKSPACE);
+    }
+    true
+}
+
+fn base_settings(e: const Editor&, c: Config&) {
     config::copy_paths(c,e.config);
     config::terminal_defaults(c);
     c.view.cell_width = e.config.view.cell_width;
     c.view.cell_height = e.config.view.cell_height;
+}
+
+fn validate_theme(e: Editor&) {
+    // The terminal chooses the adaptive variant and handles the fallback
+    // after probing color support. Only an explicit :theme should fail.
+    if e.headless {
+        var theme = tui::Theme {};
+        if !tui::load_theme(theme,e.config.theme) {
+            hxlog::record(hxlog::WARN,"helix_term::application","Failed to load theme ",e.config.theme);
+            e.config.theme.clear();
+            e.config.theme.append("default");
+        }
+    }
+}
+
+fn configure(e: Editor&, reload: bool = false) -> bool {
+    hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
+    var c = Config {};
+    var err: u8[>..] = [];
+    base_settings(e,c);
     // Keep a working session on a bad reload unless its trust was revoked.
     var settings: u8[>..] = [];
     var config_file: u8[>..] = [];
@@ -91,17 +149,8 @@ fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> b
     // Config::load_default reads the global file first. A missing file
     // selects defaults even for a trusted project with a local keymap.
     // The language loader below has its own startup path.
-    // A directory change can alter project trust. It must not turn a
-    // file in the new directory into the user's configuration. Reuse
-    // the loaded bytes until an explicit configuration refresh.
-    var global = e.has_user_settings;
-    var meta = path::Metadata {};
-    var status = 0;
-    if changing_root { settings.append(e.user_settings); }
-    else {
-        meta,status = path::metadata_result(config_file);
-        global = meta.exists;
-    }
+    let meta,status = path::metadata_result(config_file);
+    let global = meta.exists;
     var project = trust::Files { want_config:global, want_languages:true, .. };
     let state = trust::snapshot_status(e.root,project);
     if reload {
@@ -113,7 +162,7 @@ fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> b
             return invalid_config(e,err,!e.local_trust || state == trust::Status.Trusted);
         }
     }
-    if !changing_root && global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
+    if global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
         format(err,"Failed to read ",config_file);
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
@@ -133,8 +182,7 @@ fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> b
         if !load_settings(c,file,project.config,err,true,settings) { return invalid_config(e,err,preserve); }
     }
     var user = toml::Tree {};
-    if changing_root { langconfig::copy_tree(user,langconfig::user_snapshot); }
-    else if !langconfig::read(user,e.cwd,"",false,err) {
+    if !langconfig::read(user,e.cwd,"",false,err) {
         return invalid_config(e,err,preserve);
     }
     var languages = toml::Tree {};
@@ -148,24 +196,14 @@ fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> b
     // publishing the new global enable flag. Pair maps use the new config.
     let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
     config::install(e.config,c);
-    if !changing_root {
-        e.has_user_settings = global;
-        e.user_settings.clear();
-        e.user_settings.append(settings);
-        langconfig::publish(user);
-    }
+    e.project_settings = project.config.len > 0;
+    e.project_profiles = project.languages.len > 0;
+    e.user_settings.clear();
+    if e.project_settings { e.user_settings.append(settings); }
+    langconfig::publish(user);
     clear_status(e);
     apply_profiles(e,profiles,read_editor_config);
-    // The terminal chooses the adaptive variant and handles the fallback
-    // after probing color support. Only an explicit :theme should fail.
-    if e.headless {
-        var theme = tui::Theme {};
-        if !tui::load_theme(theme,c.theme) {
-            hxlog::record(hxlog::WARN,"helix_term::application","Failed to load theme ",c.theme);
-            e.config.theme.clear();
-            e.config.theme.append("default");
-        }
-    }
+    validate_theme(e);
     configure_workspaces(e,state,project.languages);
     if state == trust::Status.Stale && !local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
         message(e,STALE_WORKSPACE);

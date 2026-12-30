@@ -88,15 +88,19 @@ fn refresh_workspace_policy(e: Editor&) {
 }
 
 fn document_workspace(e: Editor&, doc: i64) -> Workspace {
-    let id = e.docs[doc].workspace;
+    workspace_entry(e,e.docs[doc].workspace)
+}
+
+fn workspace_entry(e: Editor&, id: i64) -> Workspace {
     if id < 0 { return Workspace { .. }; }
     if !e.workspaces[id].checked {
         var project = trust::Files { want_languages:true, .. };
-        let state = trust::snapshot_status(workspace_of(e,doc),project);
+        let entry = e.workspaces[id];
+        let root = e.workspace_names[entry.first..entry.past];
+        let state = trust::snapshot_status(root,project);
         workspace_status(e,id,state);
         if e.workspaces[id].local {
             var err: u8[>..] = [];
-            let root = workspace_of(e,doc);
             if state == trust::Status.Trusted || trust::read_implicit(root,project,err) {
                 langconfig::remember_project(root,project.languages);
             } else { e.workspaces[id].local = false; }

@@ -271,6 +271,14 @@ overrides and workspace files. The warning badge follows the active
 document. Each project can prompt once per session, including when a
 document from that project opens in the background.
 
+Eight interactive sessions exercise `:cd`, `:pushd` and `:popd` with
+and without a workspace marker. These commands keep the current theme,
+manual language selection and `:set` changes. Gooselix takes an extra
+precaution when a trusted project supplied global settings or language
+definitions. Leaving its root drops those overlays and restores the
+corresponding user settings from the last successful load. Use
+`:config-reload` to apply the new workspace's approved settings.
+
 Six startup sessions check a missing, empty or populated global config.
 Helix reads the global file before merging project keymaps and settings.
 Without it the editor starts with defaults, while a previously trusted
