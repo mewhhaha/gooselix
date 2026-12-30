@@ -29,7 +29,7 @@ var staged_starts: i64[>..] = [];
 
 fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     let staged_diagnostics .= pending_diagnostics();
-    let report = incoming::reader.report;
+    let report = incoming::packet.state.report;
     if report < 0 { return true; }
     let root .= incoming::node(0);
     let kind = rpc::classify(root);
@@ -81,7 +81,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         work = DiagnosticWork {
             ticket: c.wire.decode_ticket, index: index, active: active,
             revision: revision, maximum: maximum, path: batch.path, identifier: batch.identifier,
-            next: if incoming::nodes[report].first == null { -1 } else { report + 1 }, ..
+            next: incoming::first(report), ..
         };
     }
     let batch = lsp::DiagnosticBatch { work.path, work.identifier, c.client.id, maximum };
@@ -125,7 +125,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     if previous >= 0 && !work.failed && reports[previous].encoding == c.client.encoding {
         let d = reports[previous];
         let before = report_body(d);
-        let body = payload[incoming::reader.report_start..incoming::reader.report_end];
+        let body = payload[incoming::packet.state.report_start..incoming::packet.state.report_end];
         if work.previous != d.generation {
             work.previous = d.generation;
             work.checked = if before.len == body.len { 0 } else { -1 };
@@ -144,9 +144,9 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             compared = true;
         }
     } else { work.duplicate = false; }
-    if !work.failed && !work.duplicate && incoming::report_offsets.len > 0 {
+    if !work.failed && !work.duplicate && incoming::packet.report_offsets.len > 0 {
         if !stage_report_rows(deadline_ns) { return false; }
-        let body = payload[incoming::reader.report_start..incoming::reader.report_end];
+        let body = payload[incoming::packet.state.report_start..incoming::packet.state.report_end];
         if !stage_report_body(file, identifier, body, deadline_ns) { return false; }
     }
     let keep_all = (work.duplicate && work.only_persistent) || (compared && !comparison.remap);
@@ -173,9 +173,9 @@ fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], i
     if !work.ready || work.ticket != c.wire.decode_ticket { return false; }
     work.ready = false;
     if work.failed { return true; }
-    let at = c.wire.consumed - incoming::reader.length;
+    let at = c.wire.consumed - incoming::packet.state.length;
     let body = if rpc::first(items) == null { "" }
-               else { rpc::input(c.wire)[at + incoming::reader.report_start..at + incoming::reader.report_end] };
+               else { rpc::input(c.wire)[at + incoming::packet.state.report_start..at + incoming::packet.state.report_end] };
     var unchanged: u8[>..] = [];
     if !work.duplicate && !install_report(file, c.client.id, identifier, c.client.encoding, items,
                                            "", unchanged, body, work.counts, staged_table, true) { return true; }

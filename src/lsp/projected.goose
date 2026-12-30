@@ -159,7 +159,7 @@ fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) ->
         row_parents.clear();
         lsp::reset_positions(cursor);
         rows = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id,
-                          next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, .. };
+                          next: incoming::first(array), .. };
     }
     var count = 0;
     while rows.next >= 0 {
@@ -167,9 +167,10 @@ fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) ->
         if !project_row(projected, cursor, c, node, symbols, workspace) { projected.overflow = true; break; }
         let children = if symbols { incoming::member(rows.next, "children") } else { -1 };
         let next = incoming::following(rows.next);
-        if children >= 0 && incoming::nodes[children].first != null {
+        let child = incoming::first(children);
+        if child >= 0 {
             if next >= 0 { row_parents.push(next); }
-            rows.next = children + 1;
+            rows.next = child;
         } else if next < 0 && row_parents.len > 0 { rows.next = row_parents.pop(); }
         else { rows.next = next; }
         count++;

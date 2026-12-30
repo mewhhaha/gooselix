@@ -22,6 +22,7 @@ struct SourceCount { a: i64, b: i64, missing: i64 = 0, present: bool = false, ch
 struct Comparison {
     ticket: i64 = 0, generation: i64 = 0, next: i64 = 0, ordinal: i64 = 0,
     cursor: i64 = 1, paired: bool = true, done: bool = false, remap: bool = false,
+    checked: i64 = 0, base: i64 = -1, reading: bool = false,
 }
 var comparison = Comparison {};
 var compared_sources: SourceCount[>..] = [];
@@ -79,44 +80,72 @@ fn compare_item(item: json::Node?, persistent: const u8[:]) -> bool {
     true
 }
 
-// Raw offsets always refer to the unmodified frame, including commas and
-// inter-element whitespace. Comparing delimiters prevents partial matches
-// on e.g. numeric literals. Keep a cursor only, never a borrow across polls.
-fn compare_previous(old: const u8[:], body: const u8[:], persistent: const u8[:]) -> bool {
-    var reader = json::reader(old);
-    reader.pos = comparison.cursor;
-    if json::peek(reader) == ']' { comparison.cursor = old.len; return false; }
-    if comparison.paired {
+enum Compared { Pending, Next, Reorder }
+
+// Offsets refer to the unmodified array, including commas and whitespace.
+// The old array can move when another server publishes. Only the cursor,
+// never a borrowed slice, survives the end of a poll.
+fn compare_previous(old: const u8[:], body: const u8[:], persistent: const u8[:],
+                    deadline_ns: i64) -> Compared {
+    while comparison.cursor < old.len {
+        let start = comparison.cursor;
+        let end = min(start + incoming::QUANTUM, old.len);
+        let next = json::skip_space(old[..end], start);
+        if next < end && old[next] == ',' { comparison.cursor = next + 1; continue; }
+        comparison.cursor = next;
+        if next < end { break; }
+        if clock_ns() >= deadline_ns { return Compared.Pending; }
+    }
+    let at = comparison.cursor;
+    if at == old.len || old[at] == ']' {
+        comparison.cursor = old.len;
+        return Compared.Reorder;
+    }
+    if comparison.paired && !comparison.reading {
+        let offsets = incoming::packet.report_offsets[..];
         let i = comparison.ordinal;
-        let a = incoming::report_offsets[i] as i64;
-        let b = if i + 1 == incoming::report_offsets.len { body.len }
-                else { incoming::report_offsets[i + 1] as i64 };
-        let end = reader.pos + b - a;
-        if end <= old.len && body[a..b] == old[reader.pos..end] {
-            let _ = track_source(incoming::node(comparison.next), persistent);
-            comparison.cursor = end;
-            return true;
+        let a = offsets[i] as i64;
+        let b = if i + 1 == offsets.len { body.len } else { offsets[i + 1] as i64 };
+        if at + b - a <= old.len {
+            while comparison.checked < b - a {
+                let p = comparison.checked;
+                let end = min(p + incoming::QUANTUM, b - a);
+                if body[a + p..a + end] != old[at + p..at + end] { break; }
+                comparison.checked = end;
+                if end < b - a && clock_ns() >= deadline_ns { return Compared.Pending; }
+            }
+            if comparison.checked == b - a {
+                let _ = track_source(incoming::node(comparison.next), persistent);
+                comparison.cursor = at + b - a;
+                comparison.checked = 0;
+                return Compared.Next;
+            }
         }
     }
-    let at = reader.pos;
-    json::skip(reader);
-    var nodes: json::Node[>..] = [];
-    var strings: u8[>..] = [];
-    let item, error = json::parse(old[at..reader.pos], nodes, strings);
-    if error.len != 0 || reader.error.len > 0 {
+    if !comparison.reading {
+        comparison.base = incoming::begin_item(comparison.base, at, old.len);
+        comparison.reading = true;
+        comparison.checked = 0;
+    }
+    let result = incoming::decode(incoming::prior, old[comparison.base..], deadline_ns);
+    if result == incoming::Result.Pending { return Compared.Pending; }
+    if result != incoming::Result.Ready || incoming::prior_nodes.len == 0 {
         for &source in compared_sources { source.changed = true; }
         comparison.cursor = old.len;
-        return false;
+        return Compared.Reorder;
     }
-    if !compare_item(item, persistent) { return false; }
-    comparison.cursor = if json::peek(reader) == ',' { reader.pos + 1 } else { old.len };
-    true
+    // A changed sort key switches to per-source queues. Keep this item
+    // decoded until the remaining incoming items have been indexed.
+    if !compare_item(incoming::prior_nodes[0], persistent) { return Compared.Reorder; }
+    comparison.cursor = comparison.base + incoming::prior.state.pos;
+    comparison.reading = false;
+    Compared.Next
 }
 
 fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadline_ns: i64) -> bool {
-    if comparison.ticket != incoming::reader.ticket || comparison.generation != d.generation {
-        comparison = Comparison { ticket: incoming::reader.ticket, generation: d.generation,
-                                  next: incoming::reader.report + 1, .. };
+    if comparison.ticket != incoming::packet.state.ticket || comparison.generation != d.generation {
+        comparison = Comparison { ticket: incoming::packet.state.ticket, generation: d.generation,
+                                  next: incoming::packet.state.report + 1, .. };
         source_links.clear();
         if compared_items.count != 0 { compared_items.clear(); }
         compared_sources.clear();
@@ -130,26 +159,31 @@ fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadli
     if comparison.done { return true; }
     let old = report_body(d);
     var step = 0;
+    var start = comparison.cursor;
     while comparison.next >= 0 {
-        if comparison.paired && (comparison.cursor >= old.len || !compare_previous(old, body, persistent)) {
-            comparison.paired = false;
+        if comparison.paired {
+            let status = compare_previous(old, body, persistent, deadline_ns);
+            if status == Compared.Pending { return false; }
+            if status == Compared.Reorder { comparison.paired = false; }
         }
         if !comparison.paired { add_source_item(comparison.next, persistent); }
         comparison.next = incoming::following(comparison.next);
         comparison.ordinal++;
         step++;
-        if step == 32 {
+        if step == 32 || comparison.cursor - start >= incoming::QUANTUM {
             if clock_ns() >= deadline_ns { return false; }
             step = 0;
+            start = comparison.cursor;
         }
     }
     comparison.paired = false;
     while comparison.cursor < old.len {
-        let _ = compare_previous(old, body, persistent);
+        if compare_previous(old, body, persistent, deadline_ns) == Compared.Pending { return false; }
         step++;
-        if step == 32 {
+        if step == 32 || comparison.cursor - start >= incoming::QUANTUM {
             if clock_ns() >= deadline_ns { return false; }
             step = 0;
+            start = comparison.cursor;
         }
     }
     for source in compared_sources {

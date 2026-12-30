@@ -35,48 +35,59 @@ struct Container {
     object: bool, at: i64, last: i64 = -1, count: i64 = 0,
 }
 
+// A decoder owns every slice in its tree, including unescaped strings.
+// The packet and a previously published diagnostic can be read side by
+// side. Neither reader may borrow storage from a connection between turns.
+root struct Decoder {
+    state: Reader = Reader {},
+    buffer: u8[>..] = [],
+    scratch: u8[>..] = [],
+    frames: Container[>..] = [],
+    // Array-relative positions preserve the original wire representation.
+    report_offsets: u32[>..] = [],
+    // Only completions on this connection can defer option payloads.
+    completions: i64[>..] = [],
+}
+
 var serial = 0;
-var reader = Reader {};
-// Own all string slices of the active tree, including unescaped strings.
-// Reuse this high-water allocation and decode escapes into the same bytes.
-var buffer: u8[>..] = [];
-var scratch: u8[>..] = [];
-var frames: Container[>..] = [];
+var packet = Decoder {};
+var prior = Decoder {};
+
+// Each self-referencing tree needs a separate allocation root. Its
+// strings always point into the corresponding decoder's byte buffer.
 var nodes: json::Node[>..] = [];
-// Array-relative byte starts allow direct comparison with prior diagnostics
-// and retain completion payloads verbatim without re-encoding JSON.
-var report_offsets: u32[>..] = [];
+var prior_nodes: json::Node[>..] = [];
 
-// CompletionItem.data, text edits and commands stay in their original
-// wire representation until a candidate is selected. Each response is
-// associated with a pending request on its own connection.
-var completions: i64[>..] = [];
+fn values(d: const Decoder&) -> json::Node[>..]& {
+    if d.state.ticket == 0 { return prior_nodes; }
+    nodes
+}
 
-fn initialize(ticket: i64, length: i64, limit: i64) {
-    completions.clear();
-    nodes.clear();
-    report_offsets.clear();
-    frames.clear();
-    reader = Reader { ticket: ticket, length: length, limit: limit, .. };
+fn initialize(d: Decoder&, ticket: i64, length: i64, limit: i64) {
+    d.state = Reader { ticket: ticket, length: length, limit: limit, .. };
+    d.completions.clear();
+    d.report_offsets.clear();
+    d.frames.clear();
+    if ticket == 0 { prior_nodes.clear(); } else { nodes.clear(); }
 }
 
 fn claim(length: i64) -> i64 {
-    if reader.ticket != 0 { return 0; }
+    if packet.state.ticket != 0 { return 0; }
     serial++;
-    initialize(serial, length, unix::document_limit() / 64);
+    initialize(packet, serial, length, unix::document_limit() / 64);
     serial
 }
 
-fn expect_completion(id: i64) { if id > 0 { completions.push(id); } }
+fn expect_completion(id: i64) { if id > 0 { packet.completions.push(id); } }
 
-fn completion_response() -> bool {
-    let id = rpc::integer(nodes[0], "id");
-    for pending in completions { if id == pending { return true; } }
+fn completion_response(d: Decoder&) -> bool {
+    let id = rpc::integer(values(d)[0], "id");
+    for pending in d.completions { if id == pending { return true; } }
     false
 }
 
 fn release(ticket: i64) {
-    if reader.ticket == ticket { reader.ticket = 0; }
+    if packet.state.ticket == ticket { packet.state.ticket = 0; }
 }
 
 fn node(at: i64) -> json::Node? {
@@ -91,6 +102,11 @@ fn member(parent: i64, name: const u8[:]) -> i64 {
     let item .= json::member(nodes[parent], name);
     guard item else { return -1; }
     nodes.index_of(item)
+}
+
+fn first(parent: i64) -> i64 {
+    if parent < 0 || parent >= nodes.len || nodes[parent].first == null { return -1; }
+    parent + 1
 }
 
 fn following(at: i64) -> i64 {
@@ -108,9 +124,15 @@ fn option_field(key: const u8[:]) -> bool {
     key == "preselect" || key == "deprecated" || key == "tags" || key == "documentation"
 }
 
-fn append_value(value: json::Value) {
-    let index = nodes.len;
-    let key = buffer[reader.key..reader.key_end];
+fn append_value(d: Decoder&, value: json::Value) {
+    if d.state.ticket == 0 { append_node(d, prior_nodes, value); }
+    else { append_node(d, nodes, value); }
+}
+
+fn append_node(d: Decoder&, tree: json::Node[>..]&, value: json::Value) {
+    let reader .= d.state;
+    let index = tree.len;
+    let key = d.buffer[reader.key..reader.key_end];
     reader.key = 0;
     reader.key_end = 0;
     reader.phase = Phase.Between;
@@ -121,39 +143,42 @@ fn append_value(value: json::Value) {
             reader.status = Result.Overflow;
             return;
         }
-        let parent = frames[frames.len - 1];
-        if parent.at < 0 || (frames.len == reader.field_depth && parent.object && !option_field(key)) {
+        let parent = d.frames[d.frames.len - 1];
+        if parent.at < 0 || (d.frames.len == reader.field_depth && parent.object && !option_field(key)) {
             reader.ignored++;
             return;
         }
     }
     if index >= reader.limit { reader.status = Result.Overflow; return; }
-    let child .= nodes.push(json::Node { next: null, first: null, key: key, val: value });
-    if frames.len > 0 {
-        let parent .= frames[frames.len - 1];
-        if parent.last < 0 { nodes[parent.at].first .= child; }
-        else { nodes[parent.last].next .= child; }
+    let child .= tree.push(json::Node { next: null, first: null, key: key, val: value });
+    if d.frames.len > 0 {
+        let parent .= d.frames[d.frames.len - 1];
+        if parent.last < 0 { tree[parent.at].first .= child; }
+        else { tree[parent.last].next .= child; }
         parent.count++;
         parent.last = index;
     }
 }
 
-fn close_container() {
-    let parent = frames[frames.len - 1];
+fn close_container(d: Decoder&) {
+    let tree .= values(d);
+    let reader .= d.state;
+    let parent = d.frames[d.frames.len - 1];
     if parent.at >= 0 {
         if parent.at == reader.report {
             reader.report_end = reader.pos + 1;
             reader.field_depth = 0;
         }
-        nodes[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
+        tree[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
                                else { json::Value.Arr { count: parent.count } };
     }
-    frames.pop_n(1);
+    d.frames.pop_n(1);
     reader.phase = Phase.Between;
     reader.pos++;
 }
 
-fn open_string(key: bool) {
+fn open_string(d: Decoder&, key: bool) {
+    let reader .= d.state;
     reader.phase = if key { Phase.KeyText } else { Phase.StringText };
     reader.pos++;
     reader.begin = reader.pos;
@@ -162,7 +187,8 @@ fn open_string(key: bool) {
 
 // Scan each string once, pausing between complete escapes. A UTF-16
 // pair must stay together even if its high surrogate ends at the boundary.
-fn string_part() -> bool {
+fn string_part(d: Decoder&) -> bool {
+    let reader .= d.state;
     let at = reader.pos;
     let bound = min(at + QUANTUM, reader.length);
     var escaped = false;
@@ -170,39 +196,39 @@ fn string_part() -> bool {
     var closed = false;
     while next < bound {
         if next + 8 <= bound {
-            let word = binary::u64le(buffer, next);
+            let word = binary::u64le(d.buffer, next);
             let special = lanes::control(word) | lanes::zero(word ^ 0x2222222222222222) |
                           lanes::zero(word ^ 0x5c5c5c5c5c5c5c5c);
             if special == 0 { next += 8; continue; }
             next += ctz(special) / 8;
         }
-        let c = buffer[next];
+        let c = d.buffer[next];
         if c < 32 { return false; }
         if c == '"' { closed = true; break; }
         if c != '\\' { next++; continue; }
         escaped = true;
         if next + 1 >= reader.length { return false; }
-        if buffer[next + 1] != 'u' { next += 2; continue; }
+        if d.buffer[next + 1] != 'u' { next += 2; continue; }
         if next + 6 > reader.length { return false; }
-        let a = ascii::hex_value(buffer[next + 2]);
-        let b = ascii::hex_value(buffer[next + 3]);
+        let a = ascii::hex_value(d.buffer[next + 2]);
+        let b = ascii::hex_value(d.buffer[next + 3]);
         next += 6;
         if a == 13 && b >= 8 && b < 12 && next + 6 <= reader.length &&
-           buffer[next] == '\\' && buffer[next + 1] == 'u' &&
-           ascii::hex_value(buffer[next + 2]) == 13 && ascii::hex_value(buffer[next + 3]) >= 12 {
+           d.buffer[next] == '\\' && d.buffer[next + 1] == 'u' &&
+           ascii::hex_value(d.buffer[next + 2]) == 13 && ascii::hex_value(d.buffer[next + 3]) >= 12 {
             next += 6;
         }
     }
     if !closed && bound == reader.length { return false; }
     if escaped {
-        scratch.clear();
-        let s, ok = json::decode_string(buffer, at, next, scratch);
+        d.scratch.clear();
+        let s, ok = json::decode_string(d.buffer, at, next, d.scratch);
         if !ok { return false; }
-        buffer[reader.write_at..reader.write_at + s.len].copy_from(s);
+        d.buffer[reader.write_at..reader.write_at + s.len].copy_from(s);
         reader.write_at += s.len;
     } else {
         let b = reader.write_at + next - at;
-        if reader.write_at != at { buffer[reader.write_at..b].move_from(buffer[at..next]); }
+        if reader.write_at != at { d.buffer[reader.write_at..b].move_from(d.buffer[at..next]); }
         reader.write_at = b;
     }
     reader.pos = next;
@@ -213,24 +239,25 @@ fn string_part() -> bool {
         reader.key_end = reader.write_at;
         reader.phase = Phase.Colon;
     } else {
-        append_value(json::Value.Str { s: buffer[reader.begin..reader.write_at] });
+        append_value(d, json::Value.Str { s: d.buffer[reader.begin..reader.write_at] });
     }
     true
 }
 
-fn literal(word: const u8[:], value: json::Value) -> bool {
+fn literal(d: Decoder&, word: const u8[:], value: json::Value) -> bool {
+    let reader .= d.state;
     let end = reader.pos + word.len;
-    if end > reader.length || buffer[reader.pos..end] != word { return false; }
+    if end > reader.length || d.buffer[reader.pos..end] != word { return false; }
     reader.pos = end;
-    append_value(value);
+    append_value(d, value);
     true
 }
 
 fn array_item(payload: const u8[:], ordinal: i64) -> const u8[:] {
-    let a = reader.report_start + report_offsets[ordinal];
-    let last = ordinal + 1 == report_offsets.len;
-    var b = if last { reader.report_end - 1 }
-            else { reader.report_start + report_offsets[ordinal + 1] };
+    let a = packet.state.report_start + packet.report_offsets[ordinal];
+    let last = ordinal + 1 == packet.report_offsets.len;
+    var b = if last { packet.state.report_end - 1 }
+            else { packet.state.report_start + packet.report_offsets[ordinal + 1] };
     while a < b && json::is_space(payload[b - 1]) { b--; }
     if !last {
         b--;
@@ -239,68 +266,71 @@ fn array_item(payload: const u8[:], ordinal: i64) -> const u8[:] {
     payload[a..b]
 }
 
-fn value_token(c: u8) -> bool {
-    if reader.report >= 0 && frames.len > 0 && frames[frames.len - 1].at == reader.report {
-        report_offsets.push((reader.pos - reader.report_start) as u32);
-        reader.item_start = nodes.len;
+fn value_token(d: Decoder&, c: u8, raw: const u8[:]) -> bool {
+    let tree .= values(d);
+    let reader .= d.state;
+    if reader.report >= 0 && d.frames.len > 0 && d.frames[d.frames.len - 1].at == reader.report {
+        d.report_offsets.push((reader.pos - reader.report_start) as u32);
+        reader.item_start = tree.len;
         reader.ignored = 0;
     }
-    if c == '"' { open_string(false); return string_part(); }
+    if c == '"' { open_string(d, false); return string_part(d); }
     if c == '{' || c == '[' {
-        let index = nodes.len;
+        let index = tree.len;
         // Make an earlier id available through json::member while the
         // root envelope is still being parsed.
-        append_value(if c == '{' { json::Value.Obj { count: 0 } } else { json::Value.Null });
+        append_value(d, if c == '{' { json::Value.Obj { count: 0 } } else { json::Value.Null });
         if reader.status == Result.Overflow { return true; }
         // Both CompletionItem[] and CompletionList.items are valid wire
         // shapes. Pull diagnostics use the latter and push notifications
         // use params.diagnostics.
-        if c == '[' && frames.len <= 2 && reader.report < 0 {
-            let outer = if frames.len == 2 { nodes[frames[1].at].key } else { "" };
-            let name = nodes[index].key;
+        if reader.ticket > 0 && c == '[' && d.frames.len <= 2 && reader.report < 0 {
+            let outer = if d.frames.len == 2 { tree[d.frames[1].at].key } else { "" };
+            let name = tree[index].key;
             if (outer == "params" && name == "diagnostics") || (outer == "result" && name == "items") ||
-               (frames.len == 1 && name == "result") {
+               (d.frames.len == 1 && name == "result") {
                 reader.report = index;
                 reader.report_start = reader.pos;
-                if completions.len > 0 && name != "diagnostics" {
+                if d.completions.len > 0 && name != "diagnostics" {
                     // JSON objects are unordered. If the ID comes after
                     // result, validate our assumption at the end of the
                     // frame and replay unprojected on a mismatch.
                     reader.provisional = member(0, "id") < 0;
-                    if reader.provisional || completion_response() { reader.field_depth = frames.len + 2; }
+                    if reader.provisional || completion_response(d) { reader.field_depth = d.frames.len + 2; }
                 }
             }
         }
-        let stored = if nodes.len == index { -1 } else { index };
-        frames.push(Container { object: c == '{', at: stored, .. });
+        let stored = if tree.len == index { -1 } else { index };
+        d.frames.push(Container { object: c == '{', at: stored, .. });
         reader.phase = Phase.First;
         reader.pos++;
         return true;
     }
-    if c == 't' { return literal("true", json::Value.Bool { v: true }); }
-    if c == 'f' { return literal("false", json::Value.Bool { v: false }); }
-    if c == 'n' { return literal("null", json::Value.Null); }
-    let n = json::scan_number(buffer[..reader.length], reader.pos);
+    if c == 't' { return literal(d, "true", json::Value.Bool { v: true }); }
+    if c == 'f' { return literal(d, "false", json::Value.Bool { v: false }); }
+    if c == 'n' { return literal(d, "null", json::Value.Null); }
+    let n = json::scan_number(raw, reader.pos);
     if n.end <= reader.pos { return false; }
     reader.pos = n.end;
-    if n.is_int { append_value(json::Value.Int { v: n.int }); }
-    else { append_value(json::Value.Num { v: n.value }); }
+    if n.is_int { append_value(d, json::Value.Int { v: n.int }); }
+    else { append_value(d, json::Value.Num { v: n.value }); }
     true
 }
 
-fn token() -> bool {
-    if reader.phase == Phase.KeyText || reader.phase == Phase.StringText { return string_part(); }
+fn token(d: Decoder&, raw: const u8[:]) -> bool {
+    let reader .= d.state;
+    if reader.phase == Phase.KeyText || reader.phase == Phase.StringText { return string_part(d); }
     let at = reader.pos;
-    if json::is_space(buffer[at]) {
-        reader.pos = json::skip_space(buffer[..min(at + QUANTUM, reader.length)], at);
+    if json::is_space(d.buffer[at]) {
+        reader.pos = json::skip_space(d.buffer[..min(at + QUANTUM, reader.length)], at);
         return true;
     }
-    let c = buffer[at];
+    let c = d.buffer[at];
     if reader.phase == Phase.First || reader.phase == Phase.Between {
-        if frames.len == 0 { return false; }
-        let object = frames[frames.len - 1].object;
+        if d.frames.len == 0 { return false; }
+        let object = d.frames[d.frames.len - 1].object;
         if c == (if object { '}' } else { ']' }) {
-            close_container();
+            close_container(d);
             return true;
         }
         let after = reader.phase == Phase.Between;
@@ -313,8 +343,8 @@ fn token() -> bool {
     }
     if reader.phase == Phase.Key {
         if c != '"' { return false; }
-        open_string(true);
-        return string_part();
+        open_string(d, true);
+        return string_part(d);
     }
     if reader.phase == Phase.Colon {
         if c != ':' { return false; }
@@ -322,34 +352,69 @@ fn token() -> bool {
         reader.phase = Phase.Value;
         return true;
     }
-    value_token(c)
+    value_token(d, c, raw)
 }
 
-fn step(bytes: const u8[:], deadline_ns: i64) -> Result {
-    if bytes.len != reader.length || reader.ticket == 0 { return Result.Invalid; }
+// A positive ticket describes a complete JSON-RPC envelope. A reader
+// with ticket zero stops after one value in a previously validated array.
+// A full token step covers at most QUANTUM bytes before its final string
+// chunk, which may extend another QUANTUM plus a complete surrogate pair.
+// Numbers can be longer and are scanned directly in the immutable input.
+fn decode(d: Decoder&, bytes: const u8[:], deadline_ns: i64) -> Result {
+    let reader .= d.state;
+    if bytes.len != reader.length { return Result.Invalid; }
+    let single = reader.ticket == 0;
     while reader.status == Result.Pending {
         let at = reader.loaded;
-        if at < reader.length {
+        let needed = if single { min(reader.length, reader.pos + 2 * QUANTUM + 12) } else { reader.length };
+        if at < needed {
             let end = min(reader.length, at + QUANTUM);
-            let overwrite = min(end, buffer.len);
-            if overwrite > at { buffer[at..overwrite].copy_from(bytes[at..overwrite]); }
-            if overwrite < end { buffer.append(bytes[overwrite..end]); }
+            let overwrite = min(end, d.buffer.len);
+            if overwrite > at { d.buffer[at..overwrite].copy_from(bytes[at..overwrite]); }
+            if overwrite < end { d.buffer.append(bytes[overwrite..end]); }
             reader.loaded = end;
         } else {
             let limit = reader.pos + QUANTUM;
             for _ in 256 {
                 if reader.pos >= reader.length {
-                    if reader.phase != Phase.Between || frames.len > 0 { reader.status = Result.Invalid; }
-                    else if reader.provisional && !completion_response() {
-                        initialize(reader.ticket, reader.length, reader.limit);
+                    if reader.phase != Phase.Between || d.frames.len > 0 { reader.status = Result.Invalid; }
+                    else if reader.provisional && !completion_response(d) {
+                        initialize(d, reader.ticket, reader.length, reader.limit);
                     } else { reader.status = Result.Ready; }
                     break;
                 }
-                if !token() { reader.status = Result.Invalid; break; }
-                if reader.pos >= limit || reader.status != Result.Pending { break; }
+                if !token(d, bytes) { reader.status = Result.Invalid; break; }
+                if reader.status != Result.Pending { break; }
+                if single && reader.phase == Phase.Between && d.frames.len == 0 {
+                    reader.status = Result.Ready;
+                    break;
+                }
+                if reader.pos >= limit { break; }
             }
         }
-        if clock_ns() >= deadline_ns { break; }
+        if reader.status == Result.Pending && deadline_ns >= 0 && clock_ns() >= deadline_ns { break; }
     }
     reader.status
+}
+
+fn step(bytes: const u8[:], deadline_ns: i64) -> Result {
+    if packet.state.ticket == 0 { return Result.Invalid; }
+    decode(packet, bytes, deadline_ns)
+}
+
+// The original array is already validated. Start at its next element,
+// reusing prefetched bytes after the last decoded value. String unescaping
+// only writes within that value. Keep the window small on ordinary reports
+// and allow it to grow when a single element needs more room.
+fn begin_item(base: i64, pos: i64, length: i64) -> i64 {
+    let offset = pos - base;
+    let loaded = prior.state.loaded;
+    let reuse = base >= 0 && offset >= prior.state.pos && offset < loaded && offset < 2 * QUANTUM;
+    let first = if reuse { base } else { pos };
+    initialize(prior, 0, length - first, unix::document_limit() / 64);
+    if reuse {
+        prior.state.pos = offset;
+        prior.state.loaded = loaded;
+    }
+    first
 }

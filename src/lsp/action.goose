@@ -35,9 +35,9 @@ fn action_priority(item: json::Node?) -> i64 {
 // Large responses already expose each item's original bytes. Preserve
 // opaque extension fields exactly for a later codeAction/resolve request.
 fn append_actions(c: Connection, items: json::Node?, choices: Actions&) {
-    let use_wire = c.wire.decode_ticket != 0 && c.wire.decode_ticket == incoming::reader.ticket &&
-                   incoming::reader.report >= 0 && incoming::member(0, "result") == incoming::reader.report;
-    let payload = if use_wire { rpc::input(c.wire)[c.wire.consumed - incoming::reader.length..c.wire.consumed] }
+    let use_wire = c.wire.decode_ticket != 0 && c.wire.decode_ticket == incoming::packet.state.ticket &&
+                   incoming::packet.state.report >= 0 && incoming::member(0, "result") == incoming::packet.state.report;
+    let payload = if use_wire { rpc::input(c.wire)[c.wire.consumed - incoming::packet.state.length..c.wire.consumed] }
                   else { "" };
     let limit = unix::document_limit();
     var index = 0;

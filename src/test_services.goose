@@ -853,7 +853,7 @@ fn test_deferred_completion() {
     fn decode(bytes: const u8[:], limit: i64) -> incoming::Result {
         let ticket = incoming::claim(bytes.len);
         assert(ticket > 0);
-        incoming::reader.limit = limit;
+        incoming::packet.state.limit = limit;
         incoming::expect_completion(5);
         incoming::expect_completion(7);
         var state = incoming::Result.Pending;
@@ -875,8 +875,8 @@ fn test_deferred_completion() {
         else { body.append("],\"isIncomplete\":true},\"id\":5}"); }
         assert(!rpc::fits_nodes(body, 36));
         assert(decode(body, 36) == incoming::Result.Ready);
-        assert(incoming::nodes.len < 36 && incoming::report_offsets.len == 2);
-        let option .= rpc::first(incoming::node(incoming::reader.report));
+        assert(incoming::nodes.len < 36 && incoming::packet.report_offsets.len == 2);
+        let option .= rpc::first(incoming::node(incoming::packet.state.report));
         assert(rpc::string(option, "label") == "red" && rpc::string(option, "sortText") == "x");
         assert(rpc::string(option, "filterText") == "r" && rpc::boolean(option, "preselect"));
         assert(lsp::completion_style(option, rpc::integer(option, "kind")) == 0x1ff0000);
@@ -887,7 +887,7 @@ fn test_deferred_completion() {
     // either member order all of its fields must reach the consumer.
     for body in ["{\"result\":[{\"data\":[1,2]}],\"id\":6}", "{\"id\":6,\"result\":[{\"data\":[1,2]}]}"] {
         assert(decode(body, 16) == incoming::Result.Ready);
-        let option .= rpc::first(incoming::node(incoming::reader.report));
+        let option .= rpc::first(incoming::node(incoming::packet.state.report));
         assert(rpc::number(rpc::nth(json::member(option, "data"), 1)) == 2);
     }
     for bad in ["[1,]", "false1", "1.2.3", "\"\\u123G\"", "[{\"x\":1} {}]", "[\"\\XX\"]"] {
@@ -1005,14 +1005,14 @@ fn test_incoming_transport() {
     rpc::restore_input(other.wire, frames);
     assert(svc::next_frame(other, 0) && queued_contains(other.wire, "\"id\":77"));
     assert(!svc::next_frame(other, 0) && other.wire.decode_ticket == 0);
-    assert(incoming::reader.ticket == ticket);
+    assert(incoming::packet.state.ticket == ticket);
     other.wire.handle = 0;
     rpc::disconnect(other.wire);
     // A blocking request can take over without losing or duplicating the
     // partial notification or the complete packet behind it.
     var raw: u8[>..] = [];
     assert(rpc::receive(c.wire, raw) && raw == message);
-    assert(incoming::reader.ticket == 0 && c.wire.decode_ticket == 0);
+    assert(incoming::packet.state.ticket == 0 && c.wire.decode_ticket == 0);
     rpc::frame(frames, raw);
     rpc::restore_input(c.wire, frames);
     assert(!svc::next_frame(c, 0) && c.wire.decode_ticket != ticket);
@@ -1083,10 +1083,10 @@ fn test_incoming_transport() {
     assert(queued_contains(c.wire, "Parse error") && svc::next_frame(c, 0));
     rpc::frame(frames, message);
     rpc::restore_input(c.wire, frames);
-    assert(!svc::next_frame(c, 0) && incoming::reader.ticket != 0);
+    assert(!svc::next_frame(c, 0) && incoming::packet.state.ticket != 0);
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
-    assert(incoming::reader.ticket == 0 && svc::transport_timeout(40) == 40);
+    assert(incoming::packet.state.ticket == 0 && svc::transport_timeout(40) == 40);
     svc::stop();
     svc::clear_result();
     svc::set_enabled(true);
@@ -1388,6 +1388,84 @@ fn test_large_diagnostic_label() {
     assert(index >= 0 && svc::reports[index].counts[1] == 1);
     let table = svc::reports[index].table;
     assert(table.rows.len == 1 && svc_pool::view(svc::report_labels, table.data) == expected);
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
+fn test_large_persistent_value() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    let file = "/long.rs";
+    svc::sync(file, "abc xyz\n", "rust", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 683;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+    var message: u8[>..] = [];
+    message.resize(incoming::QUANTUM * 5 + 13, 'z');
+    var expected: u8[>..] = [];
+    expected.append(message);
+    expected.append("🚀\\\n");
+    fn queue(escapes: bool, reversed: bool, lint: const u8[:]) {
+        var body: u8[>..] = [];
+        body.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
+        body.append("\"params\":{\"uri\":\"file:///long.rs\",\"diagnostics\":[ ");
+        for i in 2 {
+            if i > 0 { body.append(" \t,\n "); }
+            let compiler = (i == 0) != reversed;
+            let col = if compiler { 0 } else { 4 };
+            format(body, "{\"range\":{\"start\":{\"line\":0,\"character\":", col,
+                   "},\"end\":{\"line\":0,\"character\":", col + 3, "}},\"message\":\"");
+            if compiler {
+                body.append(message);
+                body.append(if escapes { "\\ud83d\\ude80" } else { "🚀" });
+                body.append("\\\\\\n\",\"source\":\"rustc\"}");
+            } else { format(body, lint, "\",\"source\":\"clippy\"}"); }
+        }
+        body.append(" ]}}");
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+    }
+    queue(true, false, "lint");
+    finish_large(c);
+    assert(svc::diagnostic_at(0) == expected && svc::diagnostic_at(4) == "lint");
+    svc::sync(file, "new row\nabc xyz\n", "rust", "/");
+    let version = svc::report_revision;
+    // The aligned first item is identical including the array separator.
+    // Abort and retry after comparing only a prefix of its raw bytes.
+    queue(true, false, "changed");
+    for _ in 300 {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.checked > 0 { break; }
+    }
+    assert(svc::comparison.checked == incoming::QUANTUM);
+    rpc::rewind_decode(c.wire);
+    finish_large(c);
+    assert(svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
+    // Reordering and changing only JSON escapes must retain both groups.
+    // Stop halfway through reading the old value while both trees are live.
+    queue(false, true, "changed");
+    for _ in 300 {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0);
+        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.reading &&
+           incoming::prior.state.pos > incoming::QUANTUM { break; }
+    }
+    assert(incoming::prior.state.pos < message.len && incoming::prior.state.status == incoming::Result.Pending);
+    assert(svc::diagnostic_at(8) == expected && svc::report_revision == version + 1);
+    rpc::rewind_decode(c.wire);
+    finish_large(c);
+    assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
+    queue(true, false, "again");
+    finish_large(c);
+    assert(svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "again");
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
     svc::stop();
@@ -5755,6 +5833,7 @@ fn main() {
     test_diagnostic_order();
     test_large_diagnostic_merge();
     test_large_diagnostic_label();
+    test_large_persistent_value();
     test_persistent_batches();
     test_large_provider_lists();
     test_large_annotations();

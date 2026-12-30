@@ -216,7 +216,7 @@ fn dispatch_parsed(c: Connection, root: json::Node?) {
 fn transport_timeout(timeout: i64) -> i64 {
     if timeout <= 0 { return timeout; }
     let available = !busy();
-    if available && incoming::reader.ticket != 0 { return 0; }
+    if available && incoming::packet.state.ticket != 0 { return 0; }
     let now = rpc::now();
     var next = if available { completion_timeout(timeout, now) } else { timeout };
     if available && menu.resolve_due.deadline >= 0 {
@@ -253,7 +253,7 @@ fn large_predecessor(c: Connection, root: json::Node?) -> bool {
 }
 
 fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
-    let list = incoming::reader.report;
+    let list = incoming::packet.state.report;
     if list < 0 { return true; }
     let root .= incoming::node(0);
     if rpc::classify(root) != rpc::Kind.Success { return true; }

@@ -234,7 +234,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         staged_labels.clear();
         completion_batch = CompletionBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id,
-            next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
+            next: incoming::first(array), ..
         };
     }
     let limit = unix::document_limit();
@@ -325,7 +325,7 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     }
     if queue.shifts.len == 0 && !cursor_shifts(queue, cursor, true) { return false; }
     if completion_batch.ready && completion_batch.provider == source.provider &&
-       completion_batch.ticket == incoming::reader.ticket {
+       completion_batch.ticket == incoming::packet.state.ticket {
         completion_batch.ready = false;
         queue.score_version = completion_batch.version;
         queue.score_cursor = completion_batch.cursor;

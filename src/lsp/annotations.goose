@@ -108,7 +108,7 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
     if annotations.ticket != c.wire.decode_ticket {
         annotations = AnnotationBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id,
-            next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
+            next: incoming::first(array), ..
         };
         lsp::reset_positions(annotation_cursor);
         ordering::reset(annotation_order);
