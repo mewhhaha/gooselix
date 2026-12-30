@@ -21,6 +21,7 @@ import term.ui.text_decorations.diagnostics;
 // batch of keys. Inactive splits and newer revisions cannot see them.
 root struct ViewAnnotations {
     id: i64 = 0,
+    hint_layout: i64 = 0,
     revision: i64 = -1,
     cursor: i64 = 0,
     expanded: bool = false,
@@ -39,12 +40,16 @@ fn bind_annotations(f: const Frame&, vp: Viewport&, opts: const Options&, cursor
     annotations.revision = opts.revision;
     annotations.cursor = cursor;
     annotations.expanded = expanded;
-    annotations.hints.clear();
+    if opts.revision < 0 { annotations.hints.clear(); }
+    else if bytes_of(annotations.hints) != bytes_of(f.inlays) {
+        annotations.hints.clear();
+        annotations.hints.append(f.inlays);
+        annotations.hint_layout = annotations.id;
+    }
     annotations.notes.clear();
     annotations.labels.clear();
     let c = opts.diagnostics;
     if opts.revision >= 0 {
-        annotations.hints.append(f.inlays);
         if f.diagnostics.len > 0 && (c.cursor_line > 0 || c.other_lines > 0) &&
            vp.width >= c.min_diagnostic_width+c.prefix_len {
             annotations.notes.append(f.diagnostics);
@@ -60,6 +65,56 @@ fn wrap_width(width: i64, opts: const Options&) -> i64 {
 }
 
 fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && wrap_width(width,opts) > 10 }
+
+fn wrap_geometry(vp: const Viewport&, opts: const Options&) -> WrapGeometry {
+    let width = vp.width;
+    let hints = if has_annotations(vp,opts) && annotations.hints.len > 0 { annotations.hint_layout } else { 0 };
+    let available = wrap_width(width,opts);
+    if !opts.soft_wrap || available <= 10 { return WrapGeometry { hints: hints, .. }; }
+    WrapGeometry {
+        width: if available < width { -available } else { available }, tab: opts.tab_width,
+        retained: min(opts.max_indent_retain,available*2/5), marker: text_width(opts.wrap_indicator),
+        word: min(opts.max_wrap,available/4), hints: hints
+    }
+}
+
+// The same source byte may occur in a different visual row after a
+// resize, :set, or temporary switch to unwrapped display. Tracking the
+// byte across those changes avoids accumulating rounding on each reflow.
+fn restore_anchor(text: const u8[:], vp: Viewport&, opts: const Options&, hints: const Inlay[:]) {
+    if vp.anchor.line < 0 { return; }
+    let saved = vp.anchor;
+    if saved.revision != opts.revision || saved.line != vp.top || saved.part != vp.wrap_offset ||
+       saved.byte > text.len {
+        vp.anchor = WrapAnchor {};
+        return;
+    }
+    let geometry = wrap_geometry(vp,opts);
+    if saved.geometry == geometry { return; }
+    var part = 0;
+    if geometry.width != 0 || has_hint_break(hints) {
+        let start = hx::line_pos(text,vp.top,opts.revision);
+        let end = visible_line_end(text,vp.top,start,opts.revision);
+        part = seek_part(text,vp.top,start,end,vp.width,opts,hints,-1,saved.byte).part;
+    }
+    vp.wrap_offset = part;
+    vp.anchor.part = part;
+    vp.anchor.geometry = geometry;
+}
+
+fn remember_anchor(text: const u8[:], vp: Viewport&, opts: const Options&, row: VisualLine) {
+    if row.line != vp.top || row.part != vp.wrap_offset { return; }
+    if vp.anchor.line == vp.top && vp.anchor.part == vp.wrap_offset &&
+       vp.anchor.revision == opts.revision { return; }
+    if (row.part == 0 && vp.virtual_offset == 0) || row.start == row.end || opts.revision < 0 {
+        vp.anchor = WrapAnchor {};
+        return;
+    }
+    let byte = if vp.virtual_offset == 0 { row.start }
+               else if last_part(row) { row.line_end } else { hx::prev_grapheme(text,row.end,true) };
+    vp.anchor = WrapAnchor { revision: opts.revision, line: row.line, part: row.part,
+                              byte: byte, geometry: wrap_geometry(vp,opts) };
+}
 
 fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64, limit: i64 = 65535) -> i64 {
     var p = start;
@@ -377,7 +432,8 @@ fn visible_line_end(text: const u8[:], row: i64, pos: i64, revision: i64) -> i64
 fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
                   cursor: i64, current: i64, hints: const Inlay[:] = []) {
     var rows: VisualLine[>..] = [];
-    let _ = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,1);
+    let first = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,1);
+    if first < rows.len { remember_anchor(text,vp,opts,rows[first]); }
 }
 
 // Retain the top line's breaks for the drawing pass. When the current
@@ -426,6 +482,7 @@ fn wrapped_anchor(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts
 fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: const Options&,
                 cursor: i64, current: i64, lines: i64, hints: const Inlay[:],
                 resized: bool = false) -> i64 {
+    restore_anchor(text,vp,opts,hints);
     let wrapped = wraps(vp.width, opts);
     let fragmented = wrapped || has_hint_break(hints);
     let follow = (opts.follow_cursor || resized) && !follow_annotations(text,vp,opts,cursor,current);
@@ -457,6 +514,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
     var pos = 0;
     if fragmented && follow {
         anchor = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,height);
+        remember_anchor(text,vp,opts,rows[anchor]);
         if rows.len-anchor >= height { return anchor; }
         first = vp.top+1;
         pos = hx::next_grapheme(text,rows[anchor].line_end,true);
@@ -485,6 +543,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         if rows.len-anchor >= height { break; }
         pos = hx::next_grapheme(text,end,true);
     }
+    if anchor < rows.len { remember_anchor(text,vp,opts,rows[anchor]); }
     anchor
 }
 
@@ -517,7 +576,12 @@ fn logical_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     if extend && first == text.len { return r; }
     let past = visible_line_end(text,line,first,opts.revision);
     let target = seek_part(text,line,first,past,vp.width,opts,hints,part,first);
-    let at = if target.part < part { past } else { row_position(text,target,col,opts.tab_width,hints) };
+    // Unlike forward visual motion, logical motion keeps the previous
+    // real grapheme if the requested wrap row consists entirely of inlays.
+    let at = if target.part < part { past }
+             else if target.start == target.end && target.start > target.line_start {
+                 hx::prev_grapheme(text,target.start,true)
+             } else { row_position(text,target,col,opts.tab_width,hints) };
     var result = hx::put_cursor(text,r,at,extend);
     result.old_row = part;
     result.old_col = col;
@@ -590,6 +654,8 @@ fn measure_viewport(text: const u8[:], vp: Viewport&, opts: const Options&, pane
     vp.gutter = gutter_width(count,empty,pane.width,opts);
     vp.width = max(0,pane.width-vp.gutter);
     vp.height = max(0,pane.height-1);
+    if has_annotations(vp,opts) { restore_anchor(text,vp,opts,annotations.hints); }
+    else { restore_anchor(text,vp,opts,[]); }
 }
 
 struct VisualOffset {
@@ -697,13 +763,13 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
             target = clamp(distance-vp.virtual_offset,before,far);
         }
         if distance >= target || (row.line == 0 && row.part == 0) {
-            if (leading_hints || row.start == row.end) && annotations.notes.len == 0 &&
+            if (leading_hints || row.start == row.end) &&
                (row.line != vp.top || row.part != vp.wrap_offset) {
                 var anchor = vp;
                 anchor.top = current;
                 anchor.wrap_offset = cursor_part;
                 anchor.virtual_offset = 0;
-                let result = source_offset(text,anchor,opts,-target,annotations.hints);
+                let result = visual_offset(text,anchor,opts,-target);
                 vp.top = result.line;
                 vp.wrap_offset = result.part;
                 vp.virtual_offset = result.virtual_offset;
@@ -727,9 +793,16 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
     var row = seek_part(text,top,start,end,vp.width,opts,annotations.hints,vp.wrap_offset,start);
     var remain = offset+vp.virtual_offset;
     while remain < 0 && (row.line > 0 || row.part > 0) {
+        // Moving to the previous block counts the leading virtual rows
+        // between this block's start and its first document grapheme.
+        if row.part == 0 && row.start == row.end {
+            remain += first_source_part(text,row.line,row.line_start,row.line_end,
+                                        vp.width,opts,annotations.hints);
+        }
         row = adjacent_row(text,row,vp,opts,false);
         remain += 1+annotation_height(text,row,vp,opts);
     }
+    let origin = row.line;
     while remain > 0 && !(last_part(row) && row.line_end >= text.len) {
         let n = annotation_height(text,row,vp,opts);
         if remain <= n {
@@ -740,7 +813,18 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
         remain -= 1+n;
         row = adjacent_row(text,row,vp,opts,true);
     }
-    row_offset(text,row,offset-remain,min(row.line,top),vp.width,opts,annotations.hints)
+    var result = row_offset(text,row,offset-remain,origin,vp.width,opts,annotations.hints);
+    if result.line < row.line || result.part < row.part {
+        // A virtual row of inlays anchored on the previous grapheme also
+        // follows any diagnostics attached to that grapheme's source row.
+        let line_start = if result.line == row.line { row.line_start }
+                         else { hx::position_line_start(text,result.byte,opts.revision) };
+        let line_end = if result.line == row.line { row.line_end } else { result.byte };
+        let previous = seek_part(text,result.line,line_start,line_end,vp.width,opts,
+                                 annotations.hints,result.part,result.byte);
+        result.virtual_offset += annotation_height(text,previous,vp,opts);
+    }
+    result
 }
 
 fn visual_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64,
@@ -853,6 +937,11 @@ fn scroll_rows(text: const u8[:], vp: Viewport&, opts: const Options&, offset: i
     vp.top = target.line;
     vp.wrap_offset = target.part;
     vp.virtual_offset = target.virtual_offset;
+    vp.anchor = WrapAnchor {};
+    if (target.part > 0 || target.virtual_offset > 0) && opts.revision >= 0 {
+        vp.anchor = WrapAnchor { revision: opts.revision, line: target.line, part: target.part,
+                                  byte: target.byte, geometry: wrap_geometry(vp,opts) };
+    }
     if wraps(vp.width,opts) { vp.left = 0; }
 }
 

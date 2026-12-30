@@ -178,6 +178,17 @@ struct LineCache {
     syntax_state: LexicalState = LexicalState {},
 }
 
+// ViewPosition.anchor is a source position. Keep the byte even if a
+// temporary change of wrap settings puts it partway through a new row.
+struct WrapGeometry {
+    width: i64 = 0, tab: i64 = 0, retained: i64 = 0, marker: i64 = 0, word: i64 = 0,
+    hints: i64 = 0,
+}
+struct WrapAnchor {
+    revision: i64 = -1, line: i64 = -1, part: i64 = 0, byte: i64 = 0,
+    geometry: WrapGeometry = WrapGeometry {},
+}
+
 // top is a logical (zero-based) line, left is a display column.
 // wrap_offset counts extra visual lines skipped within the top line.
 struct Viewport {
@@ -191,6 +202,7 @@ struct Viewport {
     height: i64 = 0,
     gutter: i64 = 0,
     cache: LineCache = LineCache {},
+    anchor: WrapAnchor = WrapAnchor {},
 }
 
 // Encoded element lists keep per-view options small and allocation-free.

@@ -28,7 +28,10 @@ instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
 16 line layouts. The cache skips lines containing transient inlays.
 Resizing a split reflows each pane and keeps its cursor visible, including
-panes that do not have keyboard focus.
+panes that do not have keyboard focus. A view remembers the source byte
+at the top of a wrapped line across changes to width, indentation, and
+wrap settings. Turning wrapping off and back on preserves that position
+if the viewport has not moved.
 
 The renderer can replay up to eight unchanged pane bodies using an 8 MiB
 budget for cells, glyphs and annotations. It checks the document revision,

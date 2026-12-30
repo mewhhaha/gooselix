@@ -434,6 +434,31 @@ fn test_prompt_window() {
 fn test_formatter() {
     var rows: tui::VisualLine[>..] = [];
     let hints: tui::Inlay[0] = [];
+    // ViewPosition.anchor is a source byte, not a row number. Keep
+    // it through multiple reflows, including a temporarily unwrapped
+    // layout that displays the anchor in the middle of its first row.
+    var wide: u8[..256] = [];
+    for i in 0..220 { wide.push('x'); }
+    var style = tui::Options { soft_wrap: true, follow_cursor: false, .. };
+    style.revision = 193227;
+    var pane = tui::Viewport { width: 42, height: 6, .. };
+    tui::scroll_rows(wide,pane,style,2);
+    assert(pane.wrap_offset == 2 && pane.anchor.byte == 82);
+    style.wrap_at_text_width = true;
+    style.text_width = 24;
+    let narrow = tui::visible_rows(rows,wide,pane,style,82,0,1,hints);
+    assert(pane.wrap_offset == 3 && rows[narrow].start == 68);
+    assert(tui::in_row(rows[narrow],82));
+    rows.clear();
+    style.soft_wrap = false;
+    let nowrap = tui::visible_rows(rows,wide,pane,style,82,0,1,hints);
+    assert(pane.wrap_offset == 0 && rows[nowrap].start == 0);
+    rows.clear();
+    style.soft_wrap = true;
+    style.wrap_at_text_width = false;
+    let restored = tui::visible_rows(rows,wide,pane,style,82,0,1,hints);
+    assert(pane.wrap_offset == 2 && rows[restored].start == 82);
+    rows.clear();
     let opts = tui::Options { scrolloff: 0, soft_wrap: true, .. };
     let text: const u8[:] = "  abcdefgh xx longwordsthatneedwrapping\nz\n";
     var vp = tui::Viewport { width: 12, height: 3, .. };
@@ -981,6 +1006,11 @@ fn test_inline_hints() {
     assert(hx::cursor(text,up) == 3);
     let down = tui::move_visual(text,hx::point(3),1,false,view,opts);
     assert(hx::cursor(text,down) == 4);
+    var remembered = hx::point(7);
+    remembered.old_row = 1;
+    remembered.old_col = 0;
+    let logical = tui::move_logical(text,remembered,-1,false,view,opts);
+    assert(hx::cursor(text,logical) == 3 && logical.old_row == 1);
 
     // Scrolling into a whole line of virtual text anchors to the last
     // actual grapheme. Scrolling back restores the original source row.
@@ -1009,6 +1039,23 @@ fn test_inline_hints() {
     tui::draw_view(f,f.bounds,view,lines,[hx::point(4)],0,"","normal",false,true,opts);
     assert(f.cursor.x == 0 && f.cursor.y == 0);
     assert(tui::source_byte(f,0,0) == 4 && tui::source_byte(f,0,4) == 12);
+
+    // The leading virtual rows of an inlay follow all of the diagnostic
+    // rows attached to the preceding physical line.
+    view = tui::Viewport {};
+    opts.diagnostics.min_diagnostic_width = 5;
+    opts.diagnostics.other_lines = 2;
+    opts.revision += 1;
+    tui::begin_frame(f,11,8,"default");
+    tui::inlay(f,2,label);
+    tui::diagnostic(f,0,0,1,1,"a");
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"","normal",false,true,opts);
+    let note = tui::visual_offset(lines,view,opts,1);
+    assert(note.byte == 1 && note.virtual_offset == 1);
+    let leading = tui::visual_offset(lines,view,opts,2);
+    assert(leading.byte == 1 && leading.virtual_offset == 2);
+    let actual = tui::visual_offset(lines,view,opts,4);
+    assert(actual.byte == 2 && actual.virtual_offset == 0);
 }
 
 fn test_inline_diagnostics() {
