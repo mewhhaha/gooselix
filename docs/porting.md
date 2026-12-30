@@ -24,6 +24,17 @@ The module boundaries are adapted to Goose ownership and WebAssembly. A single e
 
 The terminal and noninteractive modes share the key dispatcher. Headless execution runs commands synchronously and prints the final buffer. Interactive sessions additionally pump asynchronous server and terminal events. Use the terminal for interactive language-server, debugger and picker sessions.
 
+## Protocol libraries
+
+The Goose [LSP types](../src/lsp_types) include library APIs that the source editor does not bind to commands. For example, `semantic_tokens.goose` decodes the five-integer token representation and serializes full responses, partial results and edits. The editor does not request these tokens.
+
+`make test` checks the protocol conversions offline. To compare the same values directly with the Rust types, use a checkout with the fork's compiled Cargo dependencies.
+
+```sh
+make build/test_lsp_types
+python3 -B tests/lsp_types.py --reference-dir ../helix/target/debug/deps
+```
+
 ## Regenerating data
 
 From this checkout, with a matching read-only Helix source at `../helix`, run

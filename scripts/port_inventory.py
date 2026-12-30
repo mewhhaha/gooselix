@@ -111,7 +111,7 @@ OMITTED = {
 }
 for name in (
     "code_lens folding_range inline_completion inline_value linked_editing lsif "
-    "moniker selection_range semantic_tokens trace type_hierarchy"
+    "moniker selection_range trace type_hierarchy"
 ).split():
     OMITTED["lsp_types/" + name] = "Protocol schema outside the editor command set"
 for crate in ("stdx", "tui", "view"):

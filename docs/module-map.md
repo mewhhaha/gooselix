@@ -4,7 +4,7 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 
 | Route | Files | Meaning |
 | --- | ---: | --- |
-| Same path | 105 | The crate-relative name is preserved in Goose |
+| Same path | 106 | The crate-relative name is preserved in Goose |
 | Split | 22 | The matching module shares behavior with additional files |
 | Adapted | 78 | The implementation moved or uses a different abstraction |
 | Generated | 5 | A converter reads the original declarations or data |
@@ -12,7 +12,7 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 | Extracted | 10 | The exporter captured cases from the original test generator |
 | Test | 30 | Related test coverage or support code, grouped by behavior |
 | Sample | 7 | Upstream input data with a Rust extension |
-| Omitted | 22 | No separate port for the reason shown |
+| Omitted | 21 | No separate port for the reason shown |
 
 The editor stores UTF-8 bytes in contiguous buffers, so rope readers and chunk iterators become byte slices and indexed operations. A Linux event loop, subprocesses and deferred work handle the tasks that use Tokio and thread pools in the Rust application. Protocol fields are decoded at their call sites when a standalone type is unnecessary.
 
@@ -145,7 +145,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/rename.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/rename.rs) | Adapted | [`lsp/commands.goose`](../src/lsp/commands.goose), [`lsp/edits.goose`](../src/lsp/edits.goose) |
 | [`src/request.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/request.rs) | Generated | [`lsp_types/request.goose`](../src/lsp_types/request.goose), [`tests/services/generate.py`](../tests/services/generate.py) |
 | [`src/selection_range.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/selection_range.rs) | Omitted | Protocol schema outside the editor command set |
-| [`src/semantic_tokens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/semantic_tokens.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/semantic_tokens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/semantic_tokens.rs) | Same path | [`lsp_types/semantic_tokens.goose`](../src/lsp_types/semantic_tokens.goose) |
 | [`src/signature_help.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/signature_help.rs) | Same path | [`lsp_types/signature_help.goose`](../src/lsp_types/signature_help.goose) |
 | [`src/trace.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/trace.rs) | Omitted | Protocol schema outside the editor command set |
 | [`src/type_hierarchy.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/type_hierarchy.rs) | Omitted | Protocol schema outside the editor command set |
