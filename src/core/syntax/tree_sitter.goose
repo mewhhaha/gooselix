@@ -60,6 +60,7 @@ fn decode_nodes(layer: Layer, out: Node[>..]&) -> bool {
         node.child_for_byte = (flags & 2) != 0;
         node.empty_at_point = (flags & 4) != 0;
         node.after_empty = (flags & 8) != 0;
+        node.has_children = (flags & 16) != 0;
         let kind = bytes(r);
         let field = bytes(r);
         if r.failed || node.end > layer.end || node.start > node.end || node.parent >= out.len ||

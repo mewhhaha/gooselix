@@ -22,10 +22,18 @@ JSDOC = [
     ("typescript", "/**\n * A comment without an example.\n * @param s Some text.\n */\n"),
 ]
 
+# The braces enclosing an HCL object have named wrappers. In a template
+# interpolation the opening brace is one character of a larger token.
+HCL = [
+    ("hcl", 'resource "r" "x" {\n  settings = {\n    label = "${join(",", var.items)}"\n    owner = "${var.name}"\n  }\n}\n'),
+    ("hcl", 'data "template_file" "s" {\n  vars = { proxy = var.http_proxy }\n}\n'),
+    ("hcl", 'variable "t" {\n  default = { a = [1, 2], b = { "hello" = "${var.name}" } }\n}\n'),
+]
+
 EXPECTED = {
-    "syntax": "4362f8e02b31e8be453590f6e62306c9cc814a2989b2d2d264ce49aa2d457e4b",
-    "inspect": "afbfb76f511ea4f2129ae83ab1dadea86830c2868356d7bddf8adcff431f6c15",
-    "injections": "ce292ad7f448765aa08219883396a3436a65c2a554250ce869797de2c2877792",
+    "syntax": "03a246c4355af742703e40c74cb9cfb9cfcff295d05a3f11b96c08df1352ef23",
+    "inspect": "54e75953203eac466ebc949dd43c0fd65b7c51a83187e59b574ee46698ae9861",
+    "injections": "8e81c8085e496327c49806a5abafa6d7c037eefaa1272ef89ac926df074bb8f4",
 }
 
 
@@ -47,6 +55,22 @@ def splits(sources):
         yield f"{lang}-{i}", lang, widths[lang], data, core_newlines.split_points(data)
 
 
+def structural_batch(batch):
+    labels, data = batch
+    labels = labels.copy()
+    # On a large file the native cursor returns a branch. Sibling
+    # wrappers still have children even when those children are omitted.
+    for size in (0, 65536):
+        text = "#" + "x" * size + "\n" + HCL[0][1]
+        pairs = []
+        for word in ("settings", "label", "join", "var.items", "owner", "var.name", "{", "}"):
+            at = text.index(word)
+            pairs.append(f"{at},{at + 1}")
+            labels.append(("hcl", size, at, at + 1))
+        data += f"hcl\t{';'.join(pairs)}\t{text}\0".encode()
+    return labels, data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, default=ROOT / "build/ts_all/runtime")
@@ -59,9 +83,11 @@ def main():
         cwd=ROOT, check=True,
     )
     env = dict(os.environ, GOOSELIX_RUNTIME=str(runtime))
-    sources = INJECTED + JSDOC
+    sources = INJECTED + JSDOC + HCL
     batch = fixtures(sources)
-    count = core_syntax.check(*batch, env, args.reference_dir, EXPECTED["syntax"])
+    count = core_syntax.check(
+        *structural_batch(batch), env, args.reference_dir, EXPECTED["syntax"]
+    )
     print(f"{count} structural editing cases in injected languages passed")
     count = core_inspect.check(*batch, env, args.reference_dir, EXPECTED["inspect"])
     print(f"{count} injected language inspection popups matched")

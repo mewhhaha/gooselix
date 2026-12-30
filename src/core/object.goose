@@ -308,6 +308,13 @@ fn pairs_at_cursor(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64
     return find_pairs(text,r,ch,count);
 }
 
+// Explicit surround accepts named leaves at the edges of a node,
+// but skips named wrappers such as HCL object_start and object_end.
+// The native flag covers children omitted by a bounded branch request.
+fn surround_delimiter(node: SyntaxNode) -> bool {
+    !node.named || (node.first < 0 && !node.has_children)
+}
+
 // Walk each injection from the innermost toward its host. The same
 // delimiter pair can be exposed by two layers or by nested wrapper nodes.
 fn collect_pairs(text: const u8[:], nodes: const SyntaxNode[:], layer: i64, pos: i64,
@@ -319,7 +326,9 @@ fn collect_pairs(text: const u8[:], nodes: const SyntaxNode[:], layer: i64, pos:
         var a = -1;
         var b = -1;
         let left_edge = if item.open_at >= 0 { item.open_at } else { item.start };
-        if !item.error && item.open == open && left_edge <= pos && item.close >= pos {
+        if !item.error && item.open == open && left_edge <= pos && item.close >= pos &&
+           (!item.native || (item.first != item.last && surround_delimiter(nodes[item.first]) &&
+                             surround_delimiter(nodes[item.last]))) {
             a = left_edge;
             b = item.close;
         } else if !item.error && item.first != item.last && open != close {

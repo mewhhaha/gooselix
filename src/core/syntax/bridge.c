@@ -89,6 +89,9 @@ static void emit_node(TSNode root, TSNode node, uint32_t parent, const char *fie
                       bool child_for_byte, const TSTreeCursor *cursor) {
     uint32_t start = ts_node_start_byte(node), end = ts_node_end_byte(node);
     uint32_t flags = ts_node_is_named(node) | ((uint32_t)child_for_byte << 1);
+    /* A branch walk can omit all children of a named delimiter.
+     * Surround distinguishes a leaf from a one-character wrapper. */
+    if (ts_node_child_count(node)) flags |= 16;
     if (start == end) {
         TSNode point = ts_node_descendant_for_byte_range(root, start, start);
         if (!ts_node_is_null(point) && ts_node_start_byte(point) == start && ts_node_end_byte(point) == end)
