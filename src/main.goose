@@ -56,7 +56,7 @@ fn edit(a: const cli::Args&) -> i32 {
 fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
     hxlog::record(hxlog::INFO,"helix_term","Starting Gooselix");
     hxlog::record(hxlog::DEBUG,"helix_term::application","Working directory ",e.cwd);
-    if !editor::configure(e,!a.headless) {
+    if !editor::configure(e) {
         if a.strict { return report(e.status); }
     }
     if !editor::startup(e,a) { return report(e.status); }

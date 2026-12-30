@@ -620,6 +620,48 @@ exit 9
         path.write_bytes(path.read_bytes() + b"# changed\n")
         self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"absolute"')
 
+    def test_workspace_prompt_once_per_project(self):
+        for project in ("one", "two"):
+            self.file(f"{project}/.helix/config.toml", b"# settings\n")
+            self.file(f"{project}/a.txt", b"alpha\n")
+            self.file(f"{project}/b.txt", b"bravo\n")
+        self.file("start.txt", b"home\n")
+        self.start("start.txt")
+
+        def visible(text):
+            return any(text in "".join(row) for row in self.frames.rows.values())
+
+        self.assertFalse(visible("[⚠]"))
+        self.send(b":o one/a.txt\r")
+        self.expect(b"Never")
+        self.assertTrue(visible("[⚠]"))
+        self.send(b"\x1b[27u:o one/b.txt\r")
+        self.expect(b"bravo")
+        self.assertFalse(visible("Never"))
+        self.assertTrue(visible("[⚠]"))
+        self.send(b":o start.txt\r")
+        self.expect(b"home")
+        self.assertFalse(visible("[⚠]"))
+        self.send(b":o two/a.txt\r")
+        self.expect(b"Never")
+        self.send(b"\x0e\r:qa!\r")
+        self.finish()
+        records = list((self.root / "data/helix/workspace_trust").iterdir())
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].read_text(), f"path = {self.root}/two\nexcluded = true\n")
+
+    def test_workspace_modal_remembers_its_target(self):
+        self.file("start.txt")
+        self.file("other/.helix/config.toml", b"# settings\n")
+        self.file("other/hidden.txt")
+        self.start("start.txt", "other/hidden.txt")
+        self.assertIn(b"Never", self.packet)
+        self.send(b"\x0e\r:qa!\r")
+        self.finish()
+        records = list((self.root / "data/helix/workspace_trust").iterdir())
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].read_text(), f"path = {self.root}/other\nexcluded = true\n")
+
     def test_workspace_exclude(self):
         self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         self.start()

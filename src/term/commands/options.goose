@@ -19,6 +19,7 @@ import view.graphics;
 import term.config;
 import term.settings;
 import view.editor;
+import view.workspace;
 import view.register;
 
 fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
@@ -224,6 +225,7 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
         message(e,status);
     }
     if key == "auto-pairs" || starts_with(key,"auto-pairs.") { refresh_pairs(e); }
+    if starts_with(key,"workspace-trust") { invalidate_workspaces(e); }
     e.config_changed = true;
     if !e.config.save_after_delay { e.save_due = -1; }
     e.redraw = true;

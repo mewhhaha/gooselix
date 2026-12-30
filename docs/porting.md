@@ -257,7 +257,11 @@ scratch buffer keeps its initial workspace across `:cd`. A move or a
 completed save-as associates it with the destination workspace.
 `tests/workspace_sessions.py` checks the resulting files after 39 sessions
 in both drivers. Add `--reference ../helix/target/debug/hx` to compare
-the same actions with interactive Helix.
+the same actions with interactive Helix. Another 23 sessions check the
+workspace prompt for plain text, built-in servers and debuggers, language
+overrides and workspace files. The warning badge follows the active
+document. Each project can prompt once per session, including when a
+document from that project opens in the background.
 
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.

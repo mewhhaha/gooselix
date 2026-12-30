@@ -36,6 +36,8 @@ struct Profile {
     tab_width: i64 = -1,
     text_width: i64 = -1,
     auto_format: i64 = -1,
+    has_servers: i64 = -1,
+    has_debugger: bool = false,
     rainbow_brackets: i64 = -1,
     soft_wrap: i64 = -1,
     wrap_at_text_width: i64 = -1,
@@ -119,6 +121,14 @@ fn language(id: i64) -> Language {
 fn ruler_columns(id: i64) -> const u8[:] {
     let list = language(id).rulers;
     if list.len > 0 { list[1..] } else { "" }
+}
+
+// Preserve the distinction between an explicit empty provider list
+// and one inherited from the built-in language configuration.
+fn configured_services(id: i64) -> i64,bool {
+    if id < 0 || id >= profiles.indices.len || profiles.indices[id] < 0 { return -1,false; }
+    let row .= profiles.rows[profiles.indices[id]];
+    return row.has_servers,row.has_debugger;
 }
 
 fn install_profiles(p: const Profiles&) {
@@ -321,7 +331,11 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
         row.arguments = Field { start:at,end:data.len };
         return true;
     }
-    if key == "debugger" { return langconfig::valid_debugger(t,id); }
+    if key == "debugger" {
+        row.has_debugger = true;
+        return langconfig::valid_debugger(t,id);
+    }
+    if key == "language-servers" { row.has_servers = if toml::first(t,id) < 0 { 0 } else { 1 }; }
     langconfig::valid_service_option(t,id)
 }
 

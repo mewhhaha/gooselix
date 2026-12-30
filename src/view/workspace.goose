@@ -3,11 +3,21 @@
 // Split views and files under the same root share the stored path.
 namespace editor;
 import view.editor;
+import core.syntax;
+import core.syntax.languages;
+import loader.workspace_trust;
+import dap.registry;
+import lsp.registry;
 import stdx.path;
 
 struct Workspace {
     first: i64,
     past: i64,
+    checked: bool = false,
+    stale: bool = false,
+    restricted: bool = false,
+    check_services: bool = false,
+    prompted: bool = false,
 }
 
 fn remember_workspace(e: Editor&, file: const u8[:]) -> i64 {
@@ -19,7 +29,7 @@ fn remember_workspace(e: Editor&, file: const u8[:]) -> i64 {
     }
     let first = e.workspace_names.len;
     e.workspace_names.append(root);
-    e.workspaces.push(Workspace { first: first, past: e.workspace_names.len });
+    e.workspaces.push(Workspace { first: first, past: e.workspace_names.len, .. });
     e.workspaces.len-1
 }
 
@@ -27,4 +37,74 @@ fn workspace_of(e: const Editor&, doc: i64) -> const u8[:] {
     if doc < 0 || e.docs[doc].workspace < 0 { return e.root[..]; }
     let entry = e.workspaces[e.docs[doc].workspace];
     e.workspace_names[entry.first..entry.past]
+}
+
+let STALE_WORKSPACE = "Workspace \x60.helix/\x60 config changed since \x60:workspace-trust\x60. Local config not loaded. Run \x60:workspace-trust\x60 to re-allow.";
+
+// helix-loader/src/workspace_trust.rs::restricted_for_doc. Only the
+// display decision is cached. Service launches use document_trust.
+fn workspace_status(e: Editor&, id: i64, state: trust::Status) {
+    let entry = e.workspaces[id];
+    let root = e.workspace_names[entry.first..entry.past];
+    let local,servers = trust::allowed(e.config,root,state);
+    let stale = state == trust::Status.Stale;
+    let restricted = !local && state != trust::Status.Excluded && (stale || trust::local_config(root));
+    e.workspaces[id].checked = true;
+    e.workspaces[id].stale = stale;
+    e.workspaces[id].restricted = restricted;
+    e.workspaces[id].check_services = !servers && state == trust::Status.Untrusted;
+}
+
+fn invalidate_workspaces(e: Editor&) {
+    for &entry in e.workspaces { entry.checked = false; }
+}
+
+fn configure_workspaces(e: Editor&, state: trust::Status) {
+    invalidate_workspaces(e);
+    let id = remember_workspace(e,"");
+    workspace_status(e,id,state);
+    e.workspace_events = !e.headless;
+}
+
+fn document_workspace(e: Editor&, doc: i64) -> Workspace {
+    let id = e.docs[doc].workspace;
+    if id < 0 { return Workspace { .. }; }
+    if !e.workspaces[id].checked {
+        let state = trust::status(workspace_of(e,doc));
+        workspace_status(e,id,state);
+    }
+    e.workspaces[id]
+}
+
+fn servers_to_load(language: i64) -> bool {
+    if language < 0 { return false; }
+    let servers,debugger = syntax::configured_services(language);
+    if debugger || servers > 0 { return true; }
+    let name = syntax::language_name(language);
+    if servers < 0 && lsp::language(name).servers.len > 0 { return true; }
+    dap::adapter(name).name.len > 0
+}
+
+fn restricted_for_doc(e: Editor&, doc: i64) -> bool {
+    if !e.workspace_events || doc < 0 { return false; }
+    let entry = document_workspace(e,doc);
+    entry.restricted || (entry.check_services && servers_to_load(e.docs[doc].language))
+}
+
+// helix-term/src/handlers/workspace_trust.rs::DocumentDidOpen. A
+// dismissal suppresses further prompts for this workspace only. Keep
+// the target on the prompt, since another file may already have focus.
+fn workspace_opened(e: Editor&, doc: i64) {
+    if !e.workspace_events { return; }
+    let entry = document_workspace(e,doc);
+    if entry.stale {
+        message(e,STALE_WORKSPACE);
+        return;
+    }
+    if entry.prompted || !e.config.trust_prompt || !restricted_for_doc(e,doc) { return; }
+    let id = e.docs[doc].workspace;
+    e.workspaces[id].prompted = true;
+    e.prompt_workspace = id;
+    e.trust_selection = 0;
+    e.ask_trust = true;
 }

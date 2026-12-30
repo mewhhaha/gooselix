@@ -134,12 +134,11 @@ root struct Editor {
     server_trust: bool = true,
     ask_trust: bool = false,
     trust_selection: i64 = 0,
-    trust_prompted: u8[>..] = [],
+    workspace_events: bool = false,
+    prompt_workspace: i64 = -1,
     service_dialog: bool = false,
     service_preview: bool = false,
     dynamic_symbols: bool = false,
-    trust_stale: bool = false,
-    restricted: bool = false,
     config_changed: bool = false,
     root_changed: bool = false,
     synced_doc: i64 = -1,
@@ -424,6 +423,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
         assert(id == 0 && e.doc < 0);
         e.doc = id;
     } else { store_text(e.docs[..],id,text); }
+    workspace_opened(e,id);
     return id;
 }
 

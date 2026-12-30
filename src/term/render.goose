@@ -31,6 +31,7 @@ import vcs.service;
 import stdx.path;
 import view.document;
 import view.editor;
+import view.workspace;
 import view.graphics;
 import view.register;
 import view.theme;
@@ -180,8 +181,9 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         let callback = e.pending.len > 0 || e.labels.len > 0;
         if e.count > 0 && !callback { format(pending,e.count); }
         tui::pending_keys(pending,if callback { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
-        if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
-        else { tui::message(f,"",false,pending,e.restricted,e.recording); }
+        let restricted = restricted_for_doc(e,e.doc);
+        if e.status.len > 0 { tui::message(f,e.status,e.error,pending,restricted,e.recording); }
+        else { tui::message(f,"",false,pending,restricted,e.recording); }
     }
     if e.service_dialog {
         tui::select_dialog(f,e.title,e.choices,e.choice);

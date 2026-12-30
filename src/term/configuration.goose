@@ -72,7 +72,7 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     false
 }
 
-fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
+fn configure(e: Editor&, reload: bool = false) -> bool {
     hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
     var err: u8[>..] = [];
@@ -100,18 +100,6 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     }
     let local,servers = trust::allowed(c,e.root,state);
     let preserve = reload && e.local_trust == local && e.server_trust == servers;
-    e.trust_stale = state == trust::Status.Stale;
-    e.restricted = !local && state != trust::Status.Excluded &&
-                   (!servers || e.trust_stale || trust::local_config(e.root));
-    e.ask_trust = prompt && c.trust_prompt && e.restricted && !e.trust_stale;
-    if e.ask_trust {
-        for root in split(e.trust_prompted,0) { if e.root == root { e.ask_trust = false; break; } }
-        if e.ask_trust {
-            e.trust_selection = 0;
-            e.trust_prompted.append(e.root);
-            e.trust_prompted.push(0);
-        }
-    }
     e.local_trust = local;
     e.server_trust = servers;
     if local {
@@ -141,21 +129,25 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
             e.config.theme.append("default");
         }
     }
-    if e.trust_stale && !local {
-        message(e,"Workspace \x60.helix/\x60 config changed since \x60:workspace-trust\x60. Local config not loaded. Run \x60:workspace-trust\x60 to re-allow.");
+    configure_workspaces(e,state);
+    if state == trust::Status.Stale && !local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
+        message(e,STALE_WORKSPACE);
     }
     return !e.error;
 }
 
 fn refresh_config(e: Editor&) {
-    if configure(e,false,true) && e.status.len == 0 { message(e,"Config refreshed"); }
+    if configure(e,true) && e.status.len == 0 { message(e,"Config refreshed"); }
 }
 
 fn workspace_command(e: Editor&, cmd: const u8[:], prompt: bool = false) {
     e.ask_trust = false;
-    let root = if prompt { e.root[..] } else { workspace_of(e,e.doc) };
+    let root = if prompt && e.prompt_workspace >= 0 {
+        let entry = e.workspaces[e.prompt_workspace];
+        e.workspace_names[entry.first..entry.past]
+    } else { workspace_of(e,e.doc) };
     if !trust::change(root,cmd) { fail(e,"Could not update workspace trust"); return; }
-    if !configure(e,false) { return; }
+    if !configure(e) { return; }
     if cmd == "workspace-trust" { message(e,"Workspace trusted"); }
     else if cmd == "workspace-untrust" { message(e,"Workspace trust revoked"); }
     else { message(e,"Workspace excluded"); }

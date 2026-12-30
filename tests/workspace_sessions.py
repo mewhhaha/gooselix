@@ -27,6 +27,11 @@ def cases():
     yield ":mv! sibling/moved.txt<ret>", "sibling"
 
 
+def environment(tmp):
+    return dict(PATH=os.environ["PATH"], HOME=tmp, TERM="xterm-256color", LANG="C.UTF-8",
+                XDG_CONFIG_HOME=f"{tmp}/config", XDG_CACHE_HOME=f"{tmp}/cache", XDG_DATA_HOME=f"{tmp}/data")
+
+
 def exercise(exe, keys, command, folder, headless=False):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -40,8 +45,7 @@ def exercise(exe, keys, command, folder, headless=False):
         config = base / "config/helix"
         config.mkdir(parents=True)
         (config / "config.toml").write_text("editor.workspace-trust.prompt = false\n")
-        env = dict(PATH=os.environ["PATH"], HOME=tmp, TERM="xterm-256color", LANG="C.UTF-8",
-                   XDG_CONFIG_HOME=f"{tmp}/config", XDG_CACHE_HOME=f"{tmp}/cache", XDG_DATA_HOME=f"{tmp}/data")
+        env = environment(tmp)
         records = base / "data/helix/workspace_trust"
 
         def name(directory):
@@ -81,10 +85,88 @@ def exercise(exe, keys, command, folder, headless=False):
             raise AssertionError((keys, headless, exe, list(expected.values()), list(got.values())))
 
 
+PROMPT_LANGUAGES = """
+[[language]]
+name = "stub"
+scope = "source.stub"
+file-types = ["stub"]
+language-servers = ["missing"]
+[[language]]
+name = "adapter"
+scope = "source.adapter"
+file-types = ["adapter"]
+debugger = {name = "stub", transport = "stdio", command = "missing", templates = []}
+[[language]]
+name = "javascript"
+language-servers = []
+[[language]]
+name = "lua"
+language-servers = []
+"""
+
+
+def prompt_cases():
+    # A workspace without local settings needs a modal at level "none"
+    # only if the language declares a server or a debug adapter.
+    for extension in ("txt", "lua", "rs", "js", "sh", "adapter", "stub"):
+        yield "none", extension, None, extension not in ("txt", "lua")
+    yield "servers", "rs", None, False
+    for level in ("servers", "none", "insecure"):
+        for name in ("config.toml", "languages.toml"):
+            yield level, "txt", name, level != "insecure"
+
+
+def prompt(exe, level, extension, local, expected, never):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        (root / ".helix").mkdir(parents=True)
+        project = root / "child"
+        (project / ".helix").mkdir(parents=True)
+        initial = root / "start.txt"
+        initial.write_text("start\n")
+        file = project / f"other.{extension}"
+        file.write_text("child\n")
+        if local:
+            (project / ".helix" / local).write_text("# local\n")
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        (config / "config.toml").write_text(
+            f'editor.workspace-trust.level = "{level}"\neditor.lsp.enable = false\n'
+        )
+        (config / "languages.toml").write_text(PROMPT_LANGUAGES)
+        env = environment(tmp)
+        # Down then Enter selects Never. If no modal appears the same
+        # keystrokes leave the trust directory unchanged.
+        choice = b"\x0e\r" if never else b"\r"
+        steps = [(f":o child/{file.name}\r".encode(), 5, b"Never" if expected else b"child/"),
+                 (choice + b":qa!\r", 5, None)]
+        code = terminal_exit(exe, initial, env, steps)
+        assert code == 0, (level, extension, local, code)
+        records = list((base / "data/helix/workspace_trust").glob("*"))
+        assert len(records) == int(expected), (level, extension, local, records)
+        if expected:
+            lines = records[0].read_text().splitlines()
+            assert lines[0] == f"path = {project}", lines
+            assert lines[-1] == f"excluded = {str(never).lower()}", lines
+
+
+def check_prompts(reference):
+    count = 0
+    for case in prompt_cases():
+        for never in ((True, False) if case[-1] else (True,)):
+            if reference:
+                prompt(reference.absolute(), *case, never)
+            prompt(EXE, *case, never)
+            count += 1
+    print(f"{count} workspace prompt decisions matched in interactive sessions")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
     args = parser.parse_args()
+    check_prompts(args.reference)
     count = 0
     for keys, directory in cases():
         for command in ("trust", "exclude", "untrust"):
