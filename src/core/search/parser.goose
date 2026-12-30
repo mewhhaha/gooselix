@@ -304,8 +304,9 @@ fn repeat_count(p: Program&, src: const u8[:], flags: i64) -> i64 {
         count = count * 10 + (src[p.at] - '0');
         p.at += 1;
         skip_extended(p,src,flags);
-        if count > MAX_REPEAT { fail(p,"repetition count too large"); return 0; }
+        if count > 0xffffffff { fail(p,"invalid repetition count"); return 0; }
     }
+    if count > MAX_REPEAT { fail_size(p); return 0; }
     if p.at == start { fail(p,"missing repetition count"); }
     while hx::char_is_space(peek(p,src)) { let _ = take_char(p,src); }
     return count;

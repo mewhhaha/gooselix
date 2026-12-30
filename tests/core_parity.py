@@ -37,6 +37,8 @@ EXPECTED = {
     "prefix": "37e0cc3cd8061e120fe8aef2031b64cfe334ec593b25744b34128243a8a96ce4",
     "paths": "203b43a05b2ecf15d28a3c5032a43b7482effdbee327062b3be41119ba6a2c02",
     "ranking": "91a711a162838241e44167bdf29ce31895d61348fd092e9a4345299bc67859cd",
+    "fixed": "894a46e057c1219847b109ae8bb463639950105f93a6501db8139ae87184dfc1",
+    "limits": "ef432a4909754eac3c345aaf9e0d99c3abd7a1d078ac3208ea169c8113e97162",
 }
 
 
@@ -474,6 +476,43 @@ def indent():
     return cases
 
 
+def fixed_literals():
+    # Include partial overlaps, Unicode folds of varying UTF-8 widths,
+    # adjacent line endings and independent word boundaries at each end.
+    rng = random.Random(4377)
+    letters = [
+        "σ", "Σ", "ς", "K", "k", "ſ", "s", "É", "é", "Ā", "ā", "ß", "ẞ", "界",
+        "?", "α", "a", "A", ".", " ", "/", "👩🏻‍💻", "\u0301", "\r", "\n", "_", "中", "!",
+    ]
+    targets = [
+        "α", "é", "k", "s", "σ", "ς", "界", "Ā", "ẞ", "👩🏻‍💻", "αΣ", "αẞ", "kś",
+        "kſ", "ßſ", "é/", "ss", "aaa", "aA", "KK", "a界z", "αα", "éKé", "ſßΣ",
+        "é́", "é\né", "中", "σ.", "ααα", "ßß", "α-", "é-é",
+    ]
+    cases = []
+    for i in range(5000):
+        lit = rng.choice(targets)
+        head, tail = [rng.choice(["", r"\b"]) for _ in range(2)]
+        prefix = rng.choice(["(?i)", "(?i)", "(?i)", "(?i-u)", "(?-i)", ""])
+        pattern = prefix + head + lit.replace(".", r"\.") + tail
+        begin = lit[:max(1, len(lit) - 1)] * rng.randint(0, 7) + lit
+        middle = "".join(rng.choices(letters, k=rng.randint(1, 30)))
+        text = " ".join((begin + middle, lit, lit.upper(), lit.lower()))
+        cases.append(f"R\t{i % 2}\t{pattern}\t{text}")
+    return cases
+
+
+def regex_limits():
+    # Maximum exact-repeat count for the forward and reverse Thompson
+    # builders in the fork. The target rejects each pattern immediately.
+    limits = [
+        ("x", 327673), ("(?i)x", 131069), ("(?i)k", 44430), ("(?i)s", 51400),
+        ("é", 163836), ("(?i)é", 62414), ("界", 109224), ("(?i)σ", 52428),
+        ("(?i)Ā", 79436), ("(?i)ẞ", 45196), (r"\bx", 327672),
+    ]
+    return [f"R\t0\t{pat}{{{n + i}}}\tq" for pat, n in limits for i in [0, 1]]
+
+
 def grammar():
     rng = random.Random(1376)
     cases = []
@@ -613,6 +652,8 @@ def main():
             ("casing", casing),
             ("indent", indent),
             ("regex", regex),
+            ("fixed", fixed_literals),
+            ("limits", regex_limits),
             ("alternatives", alternatives),
             ("unicode", unicode_properties),
             ("extended", extended),

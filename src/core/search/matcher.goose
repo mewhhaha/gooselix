@@ -157,6 +157,57 @@ inline fn equal_byte_mask(x: u64) -> u64 {
     return ~(((x & LOW) + LOW) | x | LOW);
 }
 
+inline fn valid_boundaries(p: const Program&, text: const u8[:], start: i64, end: i64) -> bool {
+    if (p.boundaries & 1) != 0 && !check_assertion(text,start,BOUNDARY,p.literal_flags) { return false; }
+    if (p.boundaries & 2) != 0 && !check_assertion(text,end,BOUNDARY,p.literal_flags) { return false; }
+    return true;
+}
+
+// The ring stores original byte positions for the folded scalar window.
+// A failed boundary still leaves a suffix usable by an overlapping match.
+fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+                end: i64, deadline_ns: i64) -> Hit {
+    var n = if it.resume < 0 { 0 } else { it.matched };
+    var slot = if it.resume < 0 { 0 } else { it.converted };
+    var at = if it.resume < 0 { it.at } else { it.resume };
+    it.resume = -1;
+    if m.starts.len < p.symbols.len { m.starts.resize(p.symbols.len,0); }
+    var check = if deadline_ns > 0 { at+4096 } else { end+1 };
+    while at < end {
+        if at >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = at;
+                it.matched = n;
+                it.converted = slot;
+                return Hit { start:-2, .. };
+            }
+            check = at+4096;
+        }
+        if n == 0 {
+            let limit = min(check,end);
+            while at < limit && !p.leading[text[at]] { at += 1; }
+            if at >= limit { continue; }
+        }
+        let ch,next = hx::decode_char(text,at);
+        if next > end { break; }
+        if text[at] >= 128 && next == at+1 { n = 0; at = next; continue; }
+        m.starts[slot] = at;
+        slot += 1;
+        if slot == p.symbols.len { slot = 0; }
+        at = next;
+        let value = fold(ch,p.literal_flags);
+        while n > 0 && value != p.symbols[n] { n = p.failures[n-1]; }
+        if value == p.symbols[n] { n += 1; }
+        if n == p.symbols.len {
+            if valid_boundaries(p,text,m.starts[slot],at) {
+                return Hit { start:m.starts[slot], end:at, .. };
+            }
+            n = p.failures[n-1];
+        }
+    }
+    return Hit {};
+}
+
 fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     var n = if it.resume < 0 { 0 } else { it.matched };
     var i = if it.resume < 0 { it.at } else { it.resume };
@@ -210,7 +261,8 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
                 begin = i;
                 for _ in n { begin = hx::prev_char(text,begin); }
             }
-            return Hit { start:begin, end:i, .. };
+            if valid_boundaries(p,text,begin,i) { return Hit { start:begin, end:i, .. }; }
+            n = p.failures[n-1];
         }
     }
     return Hit {};
@@ -298,6 +350,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
     if p.literal.len != 0 { return scan_literal(p,text,it,end,deadline_ns); }
+    if p.symbols.len != 0 { return scan_symbols(p,m,text,it,end,deadline_ns); }
     if p.prefixes.len != 0 { return scan_alternatives(p,m,text,it,end,deadline_ns); }
     var at = it.at;
     var best = Hit {};

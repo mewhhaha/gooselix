@@ -38,7 +38,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
     var continuation = target;
     while id >= 0 && p.error.len == 0 {
         p.work += 1;
-        if p.work > MAX_NODES * 2 { fail(p,"compiled pattern too large"); return -1; }
+        if p.work > MAX_NODES * 2 { fail_size(p); return -1; }
         let node = p.nodes[id];
         if node.kind == Kind.Group {
             if node.group > 0 {
@@ -106,35 +106,143 @@ fn has_uppercase(text: const u8[:]) -> bool {
     return false;
 }
 
-// Exact literal queries use Knuth–Morris–Pratt. Unicode simple folding
-// has just two non-ASCII inputs with ASCII equivalents (K and ſ).
-fn literal_plan(p: Program&) {
+// regex-automata's two Thompson builders have separate 10 MiB limits.
+// A forward sparse state costs 32 bytes plus 8 per transition. Reverse
+// Unicode classes use a union, an exit and a byte state per shared UTF-8
+// prefix. Simple-fold classes have at most four scalar members.
+inline fn scalar_size(ch: i64) -> i64 {
+    if ch < 128 { return 1; }
+    if ch < 2048 { return 2; }
+    if ch < 65536 { return 3; }
+    return 4;
+}
+
+fn literal_cost(ch: i64, flags: i64) -> i64, i64 {
+    let literal = 32*scalar_size(ch);
+    if (flags & IGNORE_CASE) == 0 { return literal,literal; }
+    if ch < 128 {
+        if ch < 'a' || ch > 'z' { return literal,literal; }
+        if (flags & ASCII) == 0 {
+            if ch == 'k' { return 168,236; }
+            if ch == 's' { return 128,204; }
+        }
+        return 80,80;
+    }
+    if (flags & ASCII) != 0 || next_fold(ch) == ch { return literal,literal; }
+    var ranges = 1;
+    var edges = scalar_size(ch);
+    var prev = ch;
+    // fold() chose the lowest non-ASCII member. next_fold visits the
+    // equivalence class in ascending order, wrapping at its last member.
+    var item = next_fold(ch);
+    while item != ch {
+        let width = scalar_size(item);
+        let diff = prev^item;
+        if item != prev+1 || diff >= 64 {
+            ranges += 1;
+            var bytes = width;
+            if scalar_size(prev) == width {
+                while bytes > 1 && (diff >> (6*(bytes-1))) == 0 { bytes -= 1; }
+            }
+            edges += bytes;
+        }
+        prev = item;
+        item = next_fold(item);
+    }
+    return 64+40*edges-32*ranges,64+32*edges+4*ranges;
+}
+
+fn literal_fits(p: const Program&, flags: i64) -> bool {
+    if p.workspace || p.ops.len <= 16384 { return true; }
+    var forward = 208;
+    var reverse = 144;
+    var last = -1;
+    var f = 0;
+    var r = 0;
+    for op in p.ops {
+        if op.kind == Kind.Accept { continue; }
+        if op.kind == Kind.Look { forward += 32; reverse += 32; continue; }
+        if op.value != last {
+            last = op.value;
+            f,r = literal_cost(last,flags);
+        }
+        forward += f;
+        reverse += r;
+        if forward > NFA_LIMIT || reverse > NFA_LIMIT { return false; }
+    }
+    return true;
+}
+
+fn failure_links<T>(pattern: const T[:], failures: i64[>..]&) {
+    failures.push(0);
+    var n = 0;
+    for i in 1..pattern.len {
+        while n > 0 && pattern[n] != pattern[i] { n = failures[n-1]; }
+        if pattern[n] == pattern[i] { n += 1; }
+        failures.push(n);
+    }
+}
+
+// Use Knuth–Morris–Pratt for a uniform literal with optional word
+// boundaries. Unicode-insensitive patterns may match scalars with
+// different UTF-8 lengths. Preserve a scalar plan for those searches.
+fn literal_plan(p: Program&) -> bool {
     var pc = p.entry;
+    let initial = p.ops[pc];
+    var boundaries = 0;
+    if initial.kind == Kind.Look && initial.value == BOUNDARY {
+        boundaries = 1;
+        pc = initial.next;
+    }
+    let first = pc;
+    if p.ops[pc].kind != Kind.Literal { return false; }
     let flags = p.ops[pc].flags;
-    let insensitive = (flags & IGNORE_CASE) != 0;
+    if boundaries != 0 && (flags & ASCII) != (initial.flags & ASCII) { return false; }
+    let unicode_fold = (flags & (IGNORE_CASE|ASCII)) == IGNORE_CASE;
+    var scalar = false;
+    var special = false;
     while p.ops[pc].kind == Kind.Literal {
         let op = p.ops[pc];
-        if flags != op.flags { break; }
-        if insensitive && op.value > 127 { break; }
-        if insensitive && (flags & ASCII) == 0 && (op.value == 'k' || op.value == 's') {
-            p.extended_fold = true;
+        if flags != op.flags { return false; }
+        if unicode_fold {
+            if op.value > 127 { scalar = true; }
+            // Only Kelvin sign and long s have non-ASCII encodings
+            // that fold to ASCII with Unicode simple case folding.
+            if op.value == 'k' || op.value == 's' { special = true; }
         }
-        if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
-        else { push_utf8(p.literal,op.value); }
         pc = op.next;
     }
-    if p.ops[pc].kind != Kind.Accept || p.literal.len == 0 {
-        p.literal.clear();
-        return;
+    let last = p.ops[pc];
+    if last.kind == Kind.Look && last.value == BOUNDARY && (flags & ASCII) == (last.flags & ASCII) {
+        boundaries |= 2;
+        pc = last.next;
     }
-    p.ascii_fold = insensitive;
-    p.failures.push(0);
-    var n = 0;
-    for i in 1..p.literal.len {
-        while n > 0 && p.literal[n] != p.literal[i] { n = p.failures[n - 1]; }
-        if p.literal[n] == p.literal[i] { n += 1; }
-        p.failures.push(n);
+    if p.ops[pc].kind != Kind.Accept { return false; }
+    if !literal_fits(p,flags) { fail_size(p); return false; }
+
+    p.literal_flags = flags;
+    p.boundaries = boundaries;
+    pc = first;
+    if scalar || (special && boundaries != 0) {
+        p.leading = [false;256];
+        add_leading(p,p.ops[first]);
+        while p.ops[pc].kind == Kind.Literal {
+            p.symbols.push(p.ops[pc].value);
+            pc = p.ops[pc].next;
+        }
+        failure_links(p.symbols[..],p.failures);
+    } else {
+        p.ascii_fold = (flags & IGNORE_CASE) != 0;
+        p.extended_fold = special;
+        while p.ops[pc].kind == Kind.Literal {
+            let op = p.ops[pc];
+            if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
+            else { push_utf8(p.literal,op.value); }
+            pc = op.next;
+        }
+        failure_links(p.literal[..],p.failures);
     }
+    return true;
 }
 
 fn leading_byte(ch: i64) -> i64 {
@@ -325,7 +433,10 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.names.clear();
     p.groups.clear();
     p.error.clear();
+    p.size_error = false;
     p.literal.clear();
+    p.symbols.clear();
+    p.boundaries = 0;
     p.failures.clear();
     p.prefixes.clear();
     p.edges.clear();
@@ -367,7 +478,15 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     if workspace {
         for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
-    literal_plan(p);
-    if p.literal.len == 0 && !alternative_plan(p) { start_plan(p); }
+    if literal_plan(p) { return true; }
+    if p.error.len > 0 { err.append(p.error); return false; }
+    if !alternative_plan(p) {
+        if p.ops.len > MAX_THREADS {
+            fail_size(p);
+            err.append(p.error);
+            return false;
+        }
+        start_plan(p);
+    }
     return true;
 }

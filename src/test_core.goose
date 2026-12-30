@@ -41,6 +41,7 @@ fn main() {
     reverse_tests();
     search_tests();
     pattern_tests();
+    literal_tests();
     var program = hxre::Program {};
     var err: u8[>..] = [];
     assert(hxre::compile(program,"(?i)A[0-9]+|b{3,5}",true,false,err));
@@ -355,6 +356,45 @@ fn check_match(input: const u8[:], pat: const u8[:], expected: const u8[:]) {
         if hit.start >= 0 { print("got: ", input[hit.start..hit.end]); }
         assert(false);
     }
+}
+
+fn literal_tests() {
+    // Failed word boundaries still allow overlapping literal hits.
+    check_match("aaA ","(?i)aa\\b","aA");
+    check_match("ΣΣς ","(?i)σσ\\b","Σς");
+    check_match("kKK ","(?i)kk\\b","KK");
+    check_match("a𐐀Kѕ","(?i)𐐨kѕ","𐐀Kѕ");
+    check_match("aẞßẞς","(?i)ßßσ","ßẞς");
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var input: u8[>..] = [];
+    input.resize(200000,'x');
+    input.push('y');
+    assert(hx::compile_rope_regex(p,input,false,false,err));
+    var it = hxre::Iter {};
+    var hit = hxre::resume_match(p,m,input,it,1);
+    assert(hit.start == -2);
+    while hit.start == -2 { hit = hxre::resume_match(p,m,input,it,1); }
+    assert(hit.start == 0 && hit.end == input.len);
+    assert(hx::compile_rope_regex(p,"x{200000}y",false,false,err));
+    assert(hxre::find_match(p,m,input,0,input.len,false) == hit);
+    assert(!hx::compile_rope_regex(p,"x{327674}",false,false,err));
+    assert(err == "error building NFA");
+    err.clear();
+    assert(!hx::compile_rope_regex(p,"x{4294967296}",false,false,err));
+    assert(err == "error parsing pattern 0");
+    err.clear();
+    // The UTF-8 width of a folded scalar can differ from its source.
+    input.clear();
+    for i in 20000 { input.append(if i%2 == 0 { "ẞ" } else { "ß" }); }
+    input.append("ς");
+    assert(hx::compile_rope_regex(p,"(?i)ß{10000}σ\\b",false,false,err));
+    it = hxre::Iter {};
+    hit = hxre::resume_match(p,m,input,it,1);
+    assert(hit.start == -2);
+    while hit.start == -2 { hit = hxre::resume_match(p,m,input,it,1); }
+    assert(hit.start == 25000 && hit.end == input.len);
 }
 
 fn pattern_tests() {

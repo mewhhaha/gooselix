@@ -18,9 +18,13 @@ const ASCII = 64;
 const AUTO_CASE = 128;
 const BYTE_MATCH = 256;
 
-const MAX_NODES = 32768;
-const MAX_DEPTH = 96;
-const MAX_REPEAT = 10000;
+const NFA_LIMIT = 10*1024*1024;
+// A single byte consumes one 32-byte state. The search setup costs
+// 208 bytes. Include our own accept instruction in the storage bound.
+const MAX_NODES = (NFA_LIMIT-208)/32+1;
+const MAX_THREADS = 32768;
+const MAX_DEPTH = 250;
+const MAX_REPEAT = MAX_NODES;
 const MAX_GROUPS = 1024;
 
 enum Kind { Literal, Dot, Class, Look, Sequence, Choice, Repeat, Group, Split, Save, Accept }
@@ -92,9 +96,12 @@ root struct Program {
     names: u8[>..] = [],
     groups: Name[>..] = [],
     error: u8[>..] = [],
+    size_error: bool = false,
     entry: i64 = 0,
     work: i64 = 0,
     literal: u8[>..] = [],
+    symbols: i64[>..] = [],
+    boundaries: i64 = 0,
     failures: i64[>..] = [],
     prefixes: Prefix[>..] = [],
     edges: i64[>..] = [],
@@ -136,20 +143,27 @@ fn fail(p: Program&, message: const u8[:]) {
     if p.error.len == 0 { format(p.error, "Invalid regex at byte ", p.at, ": ", message); }
 }
 
+fn fail_size(p: Program&) {
+    if p.error.len == 0 {
+        p.size_error = true;
+        fail(p,"compiled pattern too large");
+    }
+}
+
 fn add_node(p: Program&, node: Node) -> i64 {
-    if p.nodes.len >= MAX_NODES { fail(p, "pattern too large"); return -1; }
+    if p.nodes.len >= MAX_NODES { fail_size(p); return -1; }
     p.nodes.push(node);
     return p.nodes.len - 1;
 }
 
 fn member(p: Program&, item: Member) -> i64 {
-    if p.members.len >= MAX_NODES { fail(p, "character class too large"); return -1; }
+    if p.members.len >= MAX_THREADS { fail_size(p); return -1; }
     p.members.push(item);
     return p.members.len - 1;
 }
 
 fn emit(p: Program&, op: Op) -> i64 {
-    if p.ops.len >= MAX_NODES { fail(p, "compiled pattern too large"); return -1; }
+    if p.ops.len >= MAX_NODES { fail_size(p); return -1; }
     p.ops.push(op);
     return p.ops.len - 1;
 }

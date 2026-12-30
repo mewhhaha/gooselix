@@ -169,7 +169,7 @@ fn compile_rope_regex(p: hxre::Program&, pattern: const u8[:], smart_case: bool,
     let before = err.len;
     if hxre::compile(p,pattern,smart_case,crlf,err) { return true; }
     err.pop_n(err.len-before);
-    err.append("error parsing pattern 0");
+    err.append(if p.size_error { "error building NFA" } else { "error parsing pattern 0" });
     return false;
 }
 
