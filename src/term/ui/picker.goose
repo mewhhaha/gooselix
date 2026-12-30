@@ -168,8 +168,9 @@ fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:], da
         let lang = syntax::language(language);
         opts.language.append(syntax::language_name(language));
         opts.tab_width = max(1,lang.tab_width);
-        opts.indent_width = if lang.unit == "\t" { opts.tab_width } else { clamp(lang.unit.len,1,16) };
-        if lang.text_width > 0 { opts.text_width = lang.text_width; }
+        let indent = editor::language_indent(lang.unit);
+        opts.indent_width = if indent == 0 { opts.tab_width } else { indent };
+        if lang.text_width >= 0 { opts.text_width = lang.text_width; }
     }
     editor::language_options(opts,language,data);
     if opts.indent_guides {

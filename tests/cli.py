@@ -1290,6 +1290,21 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
                 self.invoke("--strict", "--headless", "empty.rs", rc=1)
                 self.invoke("--strict", "--health", "rust", rc=1)
 
+    def test_language_width_and_indent(self):
+        self.file("a.rs", b"alpha bravo charlie delta\n")
+        for width in (0, 7, 18, 100000):
+            with self.subTest(width=width):
+                cfg = f"[[language]]\nname='rust'\ntext-width={width}\nindent=[8, 'abc']\n"
+                self.file("config/helix/languages.toml", cfg.encode())
+                expected = self.snapshot(f"%:reflow {width}<ret>", "a.rs")["text"]
+                self.assertEqual(self.snapshot("%:reflow<ret>", "a.rs")["text"], expected)
+                self.assertTrue(self.snapshot("i<tab><esc>", "a.rs")["text"].startswith("\t"))
+        self.file(".editorconfig", b"root=true\n[*]\nmax_line_length=7\n")
+        expected = self.snapshot("%:reflow 7<ret>", "a.rs")["text"]
+        self.assertIn("\n", expected.rstrip())
+        self.assertEqual(self.snapshot("%:reflow<ret>", "a.rs")["text"], expected)
+        self.assertEqual(self.snapshot(":set-language go<ret>%:reflow<ret>", "a.rs")["text"], expected)
+
     def test_language_layer_replacements(self):
         self.file("x.gx", b"text\n")
         self.file("config/helix/languages.toml", b"""

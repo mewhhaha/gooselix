@@ -62,7 +62,7 @@ fn property(f: Field, fallback: const u8[:]) -> const u8[:] {
 fn language(id: i64) -> Language {
     var lang = Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
-        comment:"",comment_tokens:"",block_start:"",block_end:"",block_tokens:"",text_width:0,
+        comment:"",comment_tokens:"",block_start:"",block_end:"",block_tokens:"",text_width:-1,
         formatter:"",arguments:"",auto_format:false,pairs:"default",grammar:"",injection_regex:"",
         soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };

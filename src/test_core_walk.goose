@@ -18,7 +18,7 @@ fn main() {
         var doc = editor::Document {};
         doc.path.append(root);
         ec::apply(doc);
-        format(out,doc.indent,"|",doc.tab_width,"|",doc.text_width,"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
+        format(out,doc.indent,"|",doc.tab_width,"|",max(doc.text_width,0),"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
         var stream: u8[>..] = [];

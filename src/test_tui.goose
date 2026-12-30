@@ -74,6 +74,7 @@ fn main() {
     test_large_layout();
     test_large_indicator();
     test_language_rulers();
+    test_language_text_width();
     test_formatter();
     test_guides_and_split_resize();
     test_horizontal_clipping();
@@ -1352,6 +1353,33 @@ fn test_highlighting() {
     tui::begin_frame(f,50,5,"default");
     tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
+}
+
+fn test_language_text_width() {
+    var config = editor::Config {};
+    config.text_width = 22;
+    config.view.soft_wrap = true;
+    config.view.wrap_at_text_width = true;
+    var doc = editor::Document {};
+    var err: u8[>..] = [];
+    for width in [0,12,100000,-1] {
+        var profiles = syntax::Profiles {};
+        if width >= 0 {
+            var source: u8[>..] = [];
+            format(source,"[[language]]\nname='rust'\ntext-width=",width,"\nindent=[8,'abc']");
+            assert(syntax::load_profiles(profiles,source,err));
+        }
+        syntax::install_profiles(profiles);
+        editor::set_language(doc,syntax::language_id("rust"));
+        let opts = editor::display_options(config,doc);
+        let expected = if width < 0 { 22 } else { width };
+        assert(opts.text_width == expected && tui::wraps(40,opts) == (expected > 10));
+        var preview = config.view;
+        preview.text_width = config.text_width;
+        tui::disk_preview_options(preview,"/example.rs","abc");
+        assert(preview.text_width == expected);
+        if width >= 0 { assert(opts.indent_width == 8 && preview.indent_width == 8); }
+    }
 }
 
 fn test_language_rulers() {

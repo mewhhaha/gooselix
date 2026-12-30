@@ -280,7 +280,7 @@ def language_table(root):
                          indent.get("tab-width", 4), indent.get("unit", "\t"), comments[0], "\n".join(comments),
                          blocks[0].get("start", ""), blocks[0].get("end", ""),
                          "\n".join(token for pair in blocks if pair.get("start") and pair.get("end")
-                                   for token in (pair["start"], pair["end"])), lang.get("text-width", 0),
+                                   for token in (pair["start"], pair["end"])), lang.get("text-width", -1),
                          formatter.get("command", ""), "".join(arg + "\0" for arg in formatter.get("args", [])),
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)

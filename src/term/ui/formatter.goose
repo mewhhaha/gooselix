@@ -19,7 +19,7 @@ import term.ui.text_decorations.diagnostics;
 import term.ui.annotations;
 
 fn wrap_width(width: i64, opts: const Options&) -> i64 {
-    if opts.wrap_at_text_width && opts.text_width > 0 { min(width,opts.text_width) } else { width }
+    if opts.wrap_at_text_width { min(width,opts.text_width) } else { width }
 }
 
 fn marker_width(opts: const Options&, column: i64) -> i64 {

@@ -53,7 +53,7 @@ struct Document {
     end: i64 = 0,
     trim_trailing: i64 = -1,
     insert_final_newline: i64 = -1,
-    text_width: i64 = 0,
+    text_width: i64 = -1, // None inherits the editor width. Zero is explicit.
 }
 
 struct ViewState {
@@ -65,17 +65,23 @@ struct ViewState {
     end: i64 = 0,
 }
 
+// helix-core/src/indent.rs::IndentStyle::from_str. The first
+// character selects the style and the byte count determines its width.
+fn language_indent(unit: const u8[:]) -> i64 {
+    if starts_with(unit," ") { clamp(unit.len,1,16) } else { 0 }
+}
+
 fn set_language(doc: Document&, id: i64) {
     doc.language = id;
     doc.manual_language.clear();
-    doc.text_width = 0;
+    doc.text_width = -1;
     doc.tab_width = 4;
     doc.indent = 0;
     if id >= 0 {
         let lang = syntax::language(id);
         doc.text_width = lang.text_width;
         doc.tab_width = lang.tab_width;
-        doc.indent = if lang.unit == "\t" { 0 } else { clamp(lang.unit.len,1,16) };
+        doc.indent = language_indent(lang.unit);
     }
 }
 
@@ -84,7 +90,7 @@ fn set_language(doc: Document&, id: i64) {
 fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     var opts = c.view;
     opts.tab_width = doc.tab_width;
-    opts.text_width = if doc.text_width > 0 { doc.text_width } else { c.text_width };
+    opts.text_width = if doc.text_width >= 0 { doc.text_width } else { c.text_width };
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.revision = doc.revision;
     language_options(opts,doc.language,c.layout_bytes);

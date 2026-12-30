@@ -192,7 +192,7 @@ fn character_info(e: Editor&) {
 
 fn reflow(e: Editor&, arg: const u8[:], specified: bool) {
     var width = e.docs[e.doc].text_width;
-    if width <= 0 { width = e.config.text_width; }
+    if width < 0 { width = e.config.text_width; }
     if specified {
         let n,err = cmdline::unsigned_number(arg);
         if err.len > 0 { command_error(e,"reflow",err); return; }
