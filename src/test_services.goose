@@ -1886,6 +1886,33 @@ fn test_snippets() {
     assert(multi.text == "fallback\r\n    x.rs");
 }
 
+// Git counts LF bytes only. DAP and LSP include standalone CR too.
+// Both must see absolute offsets with either sign of the dense row shift.
+fn test_git_shifted_lines() {
+    var text: u8[>..] = [];
+    text.append("xy");
+    for _ in 5000 { text.append("a\rb\r\nc\n"); }
+    svc::update_buffer("/file", text, "rust", "/", true);
+    for extra in ["more", "", "xy"] {
+        var next: u8[>..] = [];
+        next.append(extra);
+        next.append(text[2..]);
+        let old_len = svc::snapshot_text().len - (text.len - 2);
+        svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
+        assert(lsp::row_shift(svc::buffer.starts) == extra.len - 2);
+        assert(svc::git_line_starts().len == 10001);
+        assert(svc::git_line_pos(0) == 0);
+        for i in 5000 {
+            let at = extra.len + 7*i;
+            assert(svc::git_line_pos(2*i+1) == at+5);
+            assert(svc::git_line_pos(2*i+2) == at+7);
+            assert(svc::git_line_index(at+2) == 2*i);
+            assert(svc::git_line_index(at+5) == 2*i+1);
+            assert(dap::frame_position(next, svc::buffer.starts, 3*i+1, 0, -1) == at+2);
+        }
+    }
+}
+
 fn test_git_commands() {
     let text = "a\nB\nc\ne\nf\n";
     svc::update_buffer("/file", text, "rust", "/", true);
@@ -5283,6 +5310,7 @@ fn main() {
     test_diagnostic_viewport();
     test_snippet_parser();
     test_snippets();
+    test_git_shifted_lines();
     test_git_commands();
     test_completions();
     test_server_config();

@@ -86,7 +86,55 @@ fn large_snapshot() {
     assert(svc::buffer.window.start == 0 && svc::snapshot_text() == "short");
 }
 
+// Rebuild the reference index after editing near alternating ends.
+// Compare forward and reverse positions including CRLF and non-BMP text.
+fn shifted_rows() {
+    var text: u8[>..] = [];
+    for _ in 5000 { text.append("βab🐈\r\n"); }
+    var starts: i64[>..] = [];
+    lsp::index_document(text,starts);
+    var ref: i64[>..] = [];
+    var fresh: u8[>..] = [];
+    var seed = rng { s: 973518 };
+    let values = ["","q","12","\n","β","🐈","XY","👩‍💻","é","\r\n","\t","xyz","\r","\n\r\n"];
+    var left = false;
+    var right = false;
+    for n in 180 {
+        let row = if n%3 == 0 { rand_int(seed,100) } else { rand_int(seed,starts.len) };
+        let a = lsp::indexed_start(text,starts,row);
+        let b = lsp::indexed_start(text,starts,row+rand_int(seed,3));
+        fresh.clear();
+        fresh.append(text[..a]);
+        if n < 8 { fresh.append("abcdefghijklmnopqrstu\n"); }
+        else { fresh.append(values[rand_int(seed,values.len)]); }
+        let end = fresh.len;
+        // Never patch across an unresolved CR/LF boundary.
+        if !lsp::valid_boundary(text,a) || !lsp::valid_boundary(text,b) { continue; }
+        fresh.append(text[b..]);
+        if !lsp::valid_boundary(fresh,a) || !lsp::valid_boundary(fresh,end) { continue; }
+        assert(lsp::patch_rows(text,fresh,starts,a,b,end));
+        let bias = lsp::row_shift(starts);
+        if bias > 0 { right = true; }
+        if bias < 0 { left = true; }
+        lsp::index_document(fresh,ref);
+        assert(starts.len == ref.len);
+        for at,i in ref { assert(lsp::indexed_start(fresh,starts,i) == at); }
+        let doc = lsp::Document { fresh,starts,lsp::OffsetEncoding.Utf16 };
+        let original = lsp::Document { fresh,ref,lsp::OffsetEncoding.Utf16 };
+        for _ in 16 {
+            let x = rand_int(seed,fresh.len+1);
+            let pos = lsp::pos_to_lsp_pos(doc,x);
+            assert(pos == lsp::pos_to_lsp_pos(original,x));
+            assert(lsp::lsp_pos_to_pos(doc,pos) == lsp::lsp_pos_to_pos(original,pos));
+        }
+        text.clear();
+        text.append(fresh);
+    }
+    assert(left && right);
+}
+
 fn main() {
+    shifted_rows();
     large_snapshot();
     var seed = rng { s: 365459 };
     for sample in [0,8,35] {

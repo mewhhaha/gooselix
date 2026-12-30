@@ -6,6 +6,7 @@ import vcs.jobs;
 import vcs.status_task;
 import platform.linux;
 import lsp.state;
+import lsp.lib;
 import view.encoding;
 
 import lsp.documents;
@@ -177,8 +178,8 @@ fn poll_git(flush: bool) {
 }
 
 // Reuse the active line index when applying large sets of hunks. LSP also
-// treats standalone CR as a line ending. Build a filtered index only for
-// documents containing those, so Git and Helix still agree on LF line numbers.
+// treats standalone CR as a line ending. Materialize absolute offsets
+// only when we need to filter CRs or apply a shared offset adjustment.
 var git_lines_version: i64 = -1;
 var git_lines: i64[>..] = [];
 
@@ -196,7 +197,10 @@ fn git_line_starts() -> const i64[:] {
             }
             return git_lines[..];
         }
-        for p, i in buffer.starts {
+        let bias = lsp::row_shift(buffer.starts);
+        if bias != 0 { git_lines.push(0); }
+        for i in 1..buffer.starts.len {
+            let p = buffer.starts[i]+bias;
             if p > 0 && snapshot_text()[p - 1] != '\n' {
                 if git_lines.len == 0 { git_lines.append(buffer.starts[..i]); }
             } else if git_lines.len > 0 { git_lines.push(p); }

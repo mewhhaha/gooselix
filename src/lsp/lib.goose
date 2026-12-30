@@ -76,12 +76,24 @@ fn index_document(text: const u8[:], starts: i64[>..]&, compact_at: i64 = 0) {
     if sampled { starts[0] = -lines; }
 }
 
+// In a dense index the first line always starts at zero. Use this
+// slot for a shared adjustment on subsequent offsets, so an edit near
+// the beginning does not have to update every later line. Nonnegative
+// codes interleave zero, negative and positive shifts. Negative
+// entries retain their original meaning for a sampled index.
+fn row_shift(starts: const i64[:]) -> i64 {
+    if starts.len == 0 || starts[0] <= 0 { return 0; }
+    let code = starts[0];
+    if (code & 1) == 0 { code/2 } else { -1-code/2 }
+}
+
 fn first_row_after(starts: const i64[:], byte: i64) -> i64 {
+    let target = byte-row_shift(starts);
     var a = 1;
     var b = starts.len;
     while a < b {
         let mid = a+(b-a)/2;
-        if starts[mid] <= byte { a = mid+1; } else { b = mid; }
+        if starts[mid] <= target { a = mid+1; } else { b = mid; }
     }
     a
 }
@@ -119,8 +131,18 @@ fn patch_rows(old: const u8[:], text: const u8[:], starts: i64[>..]&,
     if delta > 0 { starts.resize(n+delta,0); }
     if delta != 0 && past < n { starts[past+delta..n+delta].move_from(starts[past..n]); }
     if delta < 0 { starts.pop_n(-delta); }
-    starts[first..first+rows.len].move_from(rows);
-    if shift != 0 { for i in past+delta..starts.len { starts[i] += shift; } }
+    var bias = row_shift(starts);
+    if shift != 0 {
+        if starts.len >= 4096 && first-1 < n-past && abs(bias+shift) < (1<<40) {
+            bias += shift;
+            starts[0] = if bias < 0 { -2*bias-1 } else { 2*bias };
+            for i in 1..first { starts[i] -= shift; }
+        } else {
+            for i in past+delta..starts.len { starts[i] += shift; }
+        }
+    }
+    if bias == 0 { starts[first..first+rows.len].move_from(rows); }
+    else { for p,i in rows { starts[first+i] = p-bias; } }
     true
 }
 
@@ -143,7 +165,7 @@ fn next_row(text: const u8[:], at: i64) -> i64 {
 fn indexed_start(text: const u8[:], starts: const i64[:], row: i64) -> i64 {
     if row <= 0 { return 0; }
     if row >= indexed_lines(starts) { return text.len; }
-    if starts[0] >= 0 { return starts[row]; }
+    if starts[0] >= 0 { return starts[row]+row_shift(starts); }
     let i = row / LINE_STRIDE;
     var p = if i == 0 { 0 } else { starts[i] };
     for _ in row % LINE_STRIDE { p = next_row(text, p); }
@@ -182,13 +204,8 @@ fn lsp_pos_to_pos(doc: Document, pos: Position) -> i64 {
 }
 
 fn row_for_byte(doc: Document, byte: i64) -> i64, i64 {
-    var a = 0;
-    var b = doc.starts.len;
-    while a + 1 < b {
-        let m = (a + b) / 2;
-        if doc.starts[m] <= byte { a = m; } else { b = m; }
-    }
-    var start = if a == 0 { 0 } else { doc.starts[a] };
+    var a = first_row_after(doc.starts,byte)-1;
+    var start = if a == 0 { 0 } else { doc.starts[a]+row_shift(doc.starts) };
     if doc.starts.len > 0 && doc.starts[0] < 0 {
         a *= LINE_STRIDE;
         let last = min(a + LINE_STRIDE, indexed_lines(doc.starts));
