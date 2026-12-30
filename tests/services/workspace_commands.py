@@ -57,6 +57,8 @@ def invocations():
     yield '"%u{3b2}" false', "β", [False]
     yield "-- -dash null", "-dash", [None]
     yield "refresh", "refresh", []
+    yield "refresh " + '{"a":1,"a":2}[]true', "refresh", [{"a": 2}, [], True]
+    yield "refresh -0 1.2e31 18446744073709551615", "refresh", [-0.0, 1.2000000000000001e31, 18446744073709551615]
 
 
 def check(exe):
@@ -91,6 +93,17 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
                  f"'{command}': Unknown language servers: , another name")
         send("lsp-workspace-command ''", "`` is not supported for any language server")
         send("lsp-workspace-command 'unknown command' 1", "`unknown command` is not supported for any language server")
+        # Rejected streams must not send even their well-formed prefix.
+        for raw, reason in [
+            ("[1,]", "trailing comma at line 1 column 4"),
+            ("1true", "trailing characters at line 1 column 2"),
+            ("{} no", "expected ident at line 1 column 5"),
+            ("1e9999999999999", "number out of range at line 1 column 12"),
+            ('"\\uD800\\u12xZ"', "invalid escape at line 1 column 13"),
+            ("true %u{a} [1", "EOF while parsing a list at line 2 column 3"),
+        ]:
+            send("lsp-workspace-command refresh " + raw,
+                 "'lsp-workspace-command': failed to parse arguments: " + reason)
         for raw, name, args in invocations():
             expected.append({"command": name, "arguments": args})
             send("lsp-workspace-command " + raw, f"RECEIVED{len(expected)}")

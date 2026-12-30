@@ -88,6 +88,23 @@ fn value(out: u8[>..]&, n: json::WireNode?) {
     };
 }
 
+// Both :toggle and :lsp-workspace-command parse a stream of serde_json
+// values. Keep the start of the full input for line and column diagnostics.
+fn stream_value(input: const u8[:], pos: i64&, out: u8[>..]&, err: u8[>..]&,
+                prefix: const u8[:]) -> bool {
+    var nodes: json::WireNode[>..] = [];
+    var strings: u8[>..] = [];
+    let root,error = json::parse_wire(input,nodes,strings,pos,true,true);
+    if error.len > 0 {
+        err.append(prefix);
+        serde::syntax_error(input,error,err,true);
+        return false;
+    }
+    json::order_objects(nodes);
+    value(out,root);
+    return true;
+}
+
 // DAP template substitution rewrites string values, leaving keys alone.
 // Stop at the first failed rewrite, without traversing the remaining tree.
 fn map_strings<F>(out: u8[>..]&, n: json::WireNode?) -> bool {

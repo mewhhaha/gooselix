@@ -42,35 +42,50 @@ fn location(text: const u8[:], end: i64, err: u8[>..]&) {
     format(err, " at line ", line, " column ", end - start);
 }
 
-fn string_error(input: const u8[:], err: u8[>..]&) -> i64 {
-    var p = 0;
+fn string_error(input: const u8[:], start: i64, stream: bool, err: u8[>..]&) -> i64 {
+    // The parser identifies the opening quote. Inspect this string only.
+    // serde_json reads the offending byte when decoding Value. Its
+    // skip-string path for ignored sidecar fields leaves the byte unread.
+    var p = start+1;
+    var need_low = false;
     while p < input.len {
-        let start = p;
+        let c = input[p];
         p++;
-        if input[start] != '"' { continue; }
-        while p < input.len {
-            let c = input[p];
-            p++;
-            if c == '"' { break; }
-            if c < 32 {
-                err.append("control character (\\u0000-\\u001F) found while parsing a string");
-                return if start == 0 { p } else { p - 1 };
-            }
-            if c != '\\' { continue; }
-            if p >= input.len { break; }
-            let esc = input[p];
-            p++;
-            if esc == '"' || esc == '\\' || esc == '/' || esc == 'b' || esc == 'f' ||
-                esc == 'n' || esc == 'r' || esc == 't' { continue; }
-            if esc == 'u' {
-                if p + 4 > input.len { break; }
-                let _, valid = parse_uint(input[p..p + 4], 16);
-                p += 4;
-                if valid && input[p - 4] != '+' { continue; }
-            }
-            err.append("invalid escape");
-            return p;
+        if c == '"' { break; }
+        if c < 32 {
+            err.append("control character (\\u0000-\\u001F) found while parsing a string");
+            return if stream || start == 0 { p } else { p - 1 };
         }
+        if c != '\\' { continue; }
+        if p >= input.len { break; }
+        let esc = input[p];
+        p++;
+        if esc == '"' || esc == '\\' || esc == '/' || esc == 'b' || esc == 'f' ||
+           esc == 'n' || esc == 'r' || esc == 't' { continue; }
+        if esc == 'u' {
+            if p + 4 > input.len { break; }
+            let cp, valid = parse_uint(input[p..p + 4], 16);
+            p += 4;
+            if valid && input[p - 4] != '+' {
+                if !stream { continue; }
+                let low = cp >= 0xdc00 && cp < 0xe000;
+                if low != need_low {
+                    err.append("lone leading surrogate in hex escape");
+                    return p;
+                }
+                need_low = cp >= 0xd800 && cp < 0xdc00;
+                if need_low {
+                    if p == input.len || (input[p] == '\\' && p+1 == input.len) { break; }
+                    if input[p] != '\\' || input[p+1] != 'u' {
+                        err.append("unexpected end of hex escape");
+                        return p + (if input[p] == '\\' { 2 } else { 1 });
+                    }
+                }
+                continue;
+            }
+        }
+        err.append("invalid escape");
+        return p;
     }
     err.append("EOF while parsing a string");
     input.len
@@ -96,7 +111,7 @@ fn bad_number(input: const u8[:], at: i64) -> i64 {
     return p;
 }
 
-fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&) {
+fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: bool = false) {
     let pos = find(error, " at byte ");
     if pos < 6 { err.append(error); return; }
     let at, parsed = parse_int(error[pos + 9..]);
@@ -111,7 +126,7 @@ fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&) {
        why == "unexpected end of hex escape" || why == "lone leading surrogate in hex escape" {
         err.append(why);
     }
-    else if why == "bad string" { end = string_error(input, err); }
+    else if why == "bad string" { end = string_error(input, at, stream, err); }
     else if why == "trailing input" { err.append("trailing characters"); }
     else if why == "unclosed object" || (at == input.len && why == "expected ':'") {
         err.append("EOF while parsing an object");

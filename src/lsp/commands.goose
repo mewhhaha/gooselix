@@ -461,11 +461,17 @@ fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
 
 fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
     if command.len == 0 { return; }
+    var raw: u8[>..] = [];
+    if rpc::array(args) { rpc::value(raw,args); }
+    execute_payload(c,command,raw);
+}
+
+fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
     var p: u8[>..] = [];
     p.append("{\"command\":");
     json::format_string(p, command);
     p.append(",\"arguments\":");
-    if rpc::array(args) { rpc::value(p, args); } else { p.append("[]"); }
+    p.append(if args.len > 0 { args } else { "[]" });
     p.push('}');
     if has_workspace_edits() {
         result.command_provider = c.client.id;
@@ -478,19 +484,17 @@ fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
 
 // Helix accepts a stream of JSON values following the command. An array
 // is one argument, even when it is the only value in the stream.
-fn workspace_arguments(raw: const u8[:], out: u8[>..]&) -> bool {
-    var reader = json::reader(raw);
+fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     out.push('[');
+    var pos = json::skip_space(raw,0);
     var first = true;
-    loop {
-        reader.pos = json::skip_space(raw, reader.pos);
-        if reader.pos >= raw.len { break; }
-        let start = reader.pos;
-        json::skip(reader);
-        if reader.error.len > 0 || reader.pos == start { return false; }
+    while pos < raw.len {
         if !first { out.push(','); }
         first = false;
-        out.append(raw[start..reader.pos]);
+        if !rpc::stream_value(raw,pos,out,err,"'lsp-workspace-command': failed to parse arguments: ") {
+            return false;
+        }
+        pos = json::skip_space(raw,pos);
     }
     out.push(']');
     true
@@ -565,18 +569,12 @@ fn workspace_commands(arg: const u8[:]) {
         status(message);
         return;
     }
-    if pos >= arg.len { execute(connections[provider], name, null); return; }
     var values: u8[>..] = [];
-    if !workspace_arguments(arg[pos+1..], values) {
-        status("Failed to parse arguments", event::Severity.Error);
+    if pos < arg.len && !workspace_arguments(arg[pos+1..], values, problem) {
+        status(problem,event::Severity.Error);
         return;
     }
-    var nodes: json::WireNode[>..] = [];
-    var strings: u8[>..] = [];
-    let args, err = json::parse(values, nodes, strings);
-    if err.len > 0 { status(err, event::Severity.Error); return; }
-    if rpc::first(args) == null { execute(connections[provider], name, null); }
-    else { execute(connections[provider], name, args); }
+    execute_payload(connections[provider],name,values);
 }
 
 fn action_picker(c: Connection, items: json::WireNode?) {

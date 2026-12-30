@@ -128,20 +128,6 @@ fn setting_type(value: const u8[:]) -> const u8[:] {
     return "number";
 }
 
-fn stream_option(input: const u8[:], p: i64&, item: u8[>..]&, err: u8[>..]&) -> bool {
-    var nodes: json::WireNode[>..] = [];
-    var strings: u8[>..] = [];
-    let root,error = json::parse_wire(input,nodes,strings,p,true,true);
-    if error.len > 0 {
-        err.append("failed to parse value: ");
-        serde::syntax_error(input,error,err);
-        return false;
-    }
-    json::order_objects(nodes);
-    rpc::value(item,root);
-    return true;
-}
-
 fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
                 out: u8[>..]&, err: u8[>..]&) -> bool {
     let kind = setting_type(current);
@@ -166,7 +152,7 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
             let t = cmdline::next_token(input,p,false,true,content,error);
             if t.kind == cmdline::TokenKind.Invalid { format(err,"failed to parse values: ",error); return false; }
             json::format_string(item,content);
-        } else if !stream_option(input,p,item,err) { return false; }
+        } else if !rpc::stream_value(input,p,item,err,"failed to parse value: ") { return false; }
         if found < 0 && item == current { found = values.items.len; }
         reg::add(values,item);
     }

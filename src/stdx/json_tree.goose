@@ -110,6 +110,24 @@ fn surrogate_error(text: const u8[:], start: i64, end: i64) -> const u8[:], i64 
     return "",0;
 }
 
+// For an enormous positive exponent serde_json stops at the first
+// digit that overflows its i32 accumulator. Other range errors point
+// to the end of the numeric token.
+fn number_error_position(text: const u8[:], start: i64, end: i64) -> i64 {
+    var p = start;
+    while p < end && text[p] != 'e' && text[p] != 'E' { p += 1; }
+    p += 1;
+    if p < end && text[p] == '+' { p += 1; }
+    if p < end && text[p] == '-' { return end-1; }
+    var value = 0;
+    while p < end {
+        value = value * 10 + (text[p]-'0');
+        if value > 2147483647 { return p; }
+        p += 1;
+    }
+    return end-1;
+}
+
 fn stream_boundary(c: u8) -> bool {
     is_space(c) || c == '"' || c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':'
 }
@@ -147,7 +165,7 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
             pos = end + 1;
             if !escaped { return text[start..end]; }
             let s, ok = decode_string(text, start, end, decoded);
-            if strict && (!ok || contains(s,0xed)) {
+            if strict && ok && contains(s,0xed) {
                 let why,at = surrogate_error(text,start,end);
                 if why.len > 0 { return wire_error(why,at) from parse_wire; }
             }
@@ -187,7 +205,7 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
             return wire_error(what, pos) from parse_wire;
         }
         if strict && n.value - n.value != 0.0 {
-            return wire_error("number out of range", n.end-1) from parse_wire;
+            return wire_error("number out of range", number_error_position(text,pos,n.end)) from parse_wire;
         }
         let token = text[pos..n.end];
         pos = n.end;

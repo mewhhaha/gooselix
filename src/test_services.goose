@@ -6417,9 +6417,29 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn workspace_argument_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::WireNode[>..] = [];
+        var strings: u8[>..] = [];
+        let root,error = json::parse(line,nodes,strings);
+        assert(error.len == 0);
+        var out: u8[>..] = [];
+        var problem: u8[>..] = [];
+        if !svc::workspace_arguments(rpc::text(root),out,problem) {
+            out.clear();
+            json::format_string(out,problem);
+        }
+        print(out);
+    }
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--workspace-arguments" { workspace_argument_cases(); return; }
         if av[1] == "--debug-templates" { debug_template_cases(); return; }
         if av[1] == "--debug-addresses" { debug_address_cases(); return; }
         if av[1] == "--diagnostic-sources" { diagnostic_source_cases(); return; }
