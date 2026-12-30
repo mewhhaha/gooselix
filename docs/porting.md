@@ -288,6 +288,12 @@ Gooselix keeps the shell’s logical working directory when the absolute path in
 
 The directory stack holds ten entries, newest first. As in the pinned fork, a push records the previous directory even if the change fails. Use the command `:cd -- -` to return to the last directory. The option parser treats a lone dash as a flag until the double dash.
 
+## Language health reports
+
+`python3 -B tests/health.py` checks 454 reports. It covers every built-in language, misspelled IDs, user-defined tools and grammar filters, and both piped output and terminals from 24 to 200 columns. The ordinary suite runs 82 reports using custom profiles. Set `NO_COLOR=1` to suppress diagnostic colors. Like Helix, the terminal table still uses bold headings.
+
+Add `--reference ../helix/target/debug/hx` to compare each report with the interactive Helix build. The default comparison uses a temporary runtime with the checked-in queries and no parsers. Add `--runtime build/ts_all/runtime` after `make test-grammars-all` to compare both editors with the same installed grammars.
+
 ## File writes
 
 A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open` or a split. Gooselix rejects that name at open time because file and service interfaces use NUL delimiters.

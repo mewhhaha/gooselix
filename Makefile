@@ -119,6 +119,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
+	$(PYTHON) -B tests/health.py --quick --binary $(BUILD)/hx
 	$(PYTHON) -B tests/grammars.py
 	$(PYTHON) -B tests/startup.py
 	$(PYTHON) -B tests/exit_status.py
