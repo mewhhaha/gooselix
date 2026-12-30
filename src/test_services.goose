@@ -7,6 +7,7 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+import stdx.pool;
 import core.transaction;
 import lsp.reports;
 import lsp.filter;
@@ -533,6 +534,41 @@ fn check_position(text: const u8[:], row: i64, col: i64, expected: i64) {
         let doc = lsp::Document { text, starts, encoding };
         assert(lsp::lsp_pos_to_pos(doc, lsp::Position { row, col }) == expected);
     }
+}
+
+fn test_compact_indexes() {
+    var text: u8[>..] = [];
+    for _ in 28 { text.append("a\r\né\r\n🐈\rx\n\n"); }
+    var full: i64[>..] = [];
+    var sampled: i64[>..] = [];
+    lsp::index_document(text, full);
+    for threshold in [1, 16, 17, 47, 64, 139] {
+        lsp::index_document(text, sampled, threshold);
+        assert(sampled.len == 9 && lsp::indexed_lines(sampled) == full.len);
+        for at, row in full {
+            assert(lsp::indexed_start(text, sampled, row) == at);
+            assert(dap::frame_position(text, sampled, row, 0, -1) == dap::frame_position(text, full, row, 0, -1));
+        }
+        for encoding in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
+            let a = lsp::Document { text, full, encoding };
+            let b = lsp::Document { text, sampled, encoding };
+            for i in text.len + 1 {
+                let p = lsp::pos_to_lsp_pos(a, i);
+                assert(lsp::pos_to_lsp_pos(b, i) == p);
+                assert(lsp::lsp_pos_to_pos(a, p) == lsp::lsp_pos_to_pos(b, p));
+            }
+        }
+    }
+    var pool = slice_pool<u8> {};
+    let _ = alloc_copy(pool,"abcdeXXXXXfghij");
+    free_slice(pool,pool.items[5..10]);
+    // Test placement on fragmented storage without claiming or modifying
+    // the free run. A subsequent real allocation must still get the hole.
+    assert(pooled::fits(pool, 5, 15) && !pooled::fits(pool, 6, 15));
+    assert(pooled::fits(pool, 10, 15, 0, 5) && !pooled::fits(pool, 11, 15, 0, 5));
+    assert(!pooled::fits(pool, 6, 15, 10, 5));
+    let _ = alloc_copy(pool,"12345");
+    assert(pool.items == "abcde12345fghij");
 }
 
 fn test_positions() {
@@ -3500,6 +3536,7 @@ fn main() {
     test_jsonrpc();
     test_transport();
     test_positions();
+    test_compact_indexes();
     test_edits();
     test_diagnostics();
     test_snippet_parser();

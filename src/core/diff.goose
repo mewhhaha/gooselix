@@ -3,7 +3,7 @@
 namespace diff;
 
 import std;
-import dictionary;
+import platform.linux;
 import core.diff.postprocess;
 import core.diff.myers;
 
@@ -22,10 +22,12 @@ root struct Input {
 
 fn index_lines(text: const u8[:], offsets: i64[>..]&, limit: i64) -> bool {
     offsets.clear();
+    let bound = min(limit, unix::document_limit() / 8 - 1);
+    if bound <= 0 { return false; }
     offsets.push(0);
     for c, i in text {
         if c == '\n' {
-            if offsets.len >= limit { return false; }
+            if offsets.len >= bound { return false; }
             offsets.push(i + 1);
         }
     }
@@ -34,13 +36,42 @@ fn index_lines(text: const u8[:], offsets: i64[>..]&, limit: i64) -> bool {
     true
 }
 
-fn intern_lines(table: dictionary<const u8[:],i64>&, text: const u8[:], offsets: const i64[:], ids: i64[>..]&) {
-    ids.clear();
-    for i in offsets.len - 1 {
-        let line = text[offsets[i]..offsets[i + 1]];
-        let id = table.get_or_insert(line, table.count);
-        ids.push(id);
+// Intern the shorter side into a table of 1-based line numbers. The
+// underlying bytes already live in the document, so storing another
+// slice and hash in each slot would waste space on large changes.
+// Lines absent from the shorter side cannot match any token across
+// the two inputs and can safely share a single unmatched ID.
+fn intern_lines(text: const u8[:], offsets: const i64[:], ids: i64[>..]&,
+                other: const u8[:], starts: const i64[:], mapped: i64[>..]&) -> i64 {
+    var table: u32[>..] = [];
+    let n = offsets.len - 1;
+    table.resize(n + n / 2 + 1, 0);
+    var tokens = 0;
+    for side in 2 {
+        let data = if side == 0 { text } else { other };
+        let index = if side == 0 { offsets } else { starts };
+        for i in index.len - 1 {
+            let line = data[index[i]..index[i + 1]];
+            var at = (line.hash() % (table.len as u64)) as i64;
+            var id = tokens;
+            loop {
+                let found = table[at] as i64 - 1;
+                if found < 0 {
+                    if side == 0 { table[at] = (i + 1) as u32; tokens++; }
+                    break;
+                }
+                if line == text[offsets[found]..offsets[found + 1]] {
+                    id = ids[found];
+                    break;
+                }
+                at++;
+                if at == table.len { at = 0; }
+            }
+            if side == 0 { ids.push(id); }
+            else { mapped.push(id); }
+        }
     }
+    tokens + 1
 }
 
 fn continuation(b: u8) -> bool { (b & 192) == 128 }
@@ -175,7 +206,7 @@ fn ordered_anchors(before: const i64[:], after: const i64[:], positions: i64[:],
     true
 }
 
-fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
+fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) -> bool {
     var work = Work {};
     var full = Change { 0, input.before.len, 0, input.after.len };
     while full.start < full.end && full.a < full.b && input.before[full.start] == input.after[full.a] {
@@ -188,9 +219,10 @@ fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
     }
     work.first.resize(input.tokens, -1);
     if ordered_anchors(input.before[full.start..full.end], input.after[full.a..full.b], work.first,
-                       removed[full.start..full.end], added[full.a..full.b]) { return; }
+                       removed[full.start..full.end], added[full.a..full.b]) { return true; }
     work.count.resize(input.tokens, 0);
     work.next.resize(input.before.len, 0);
+    let limit = unix::document_limit();
     work.stack.push(full);
     while work.stack.len > 0 {
         let h = work.stack.pop();
@@ -199,30 +231,38 @@ fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
             let b = input.after[h.a..h.b];
             let split, common = histogram(a, b, work);
             if split.end > 0 {
+                if work.stack.len + 2 > limit / 32 { return false; }
                 work.stack.push(Change { h.start + split.end, h.end, h.a + split.b, h.b });
                 work.stack.push(Change { h.start, h.start + split.start, h.a, h.a + split.a });
                 continue;
             }
             if common {
-                myers(a, b, removed[h.start..h.end], added[h.a..h.b]);
+                if a.len + b.len + 3 > limit / 8 { return false; }
+                myers(a, b, removed[h.start..h.end], added[h.a..h.b], input.tokens);
                 continue;
             }
         }
         for i in h.start..h.end { removed[i] = true; }
         for i in h.a..h.b { added[i] = true; }
     }
+    true
 }
 
-fn collect_changes(removed: const bool[:], added: const bool[:], out: Change[>..]&) {
+fn collect_changes(removed: const bool[:], added: const bool[:], out: Change[>..]&) -> bool {
+    let limit = unix::document_limit() / 32;
     var i = 0;
     var j = 0;
     while i < removed.len || j < added.len {
         let p = run_end(removed, i);
         let q = run_end(added, j);
-        if p > i || q > j { out.push(Change { i, p, j, q }); }
+        if p > i || q > j {
+            if out.len >= limit { out.clear(); return false; }
+            out.push(Change { i, p, j, q });
+        }
         i = p + 1;
         j = q + 1;
     }
+    true
 }
 
 fn character_changes(input: const Input&, out: Change[>..]&) {
@@ -232,7 +272,7 @@ fn character_changes(input: const Input&, out: Change[>..]&) {
     removed.resize(input.before.len, false);
     added.resize(input.after.len, false);
     myers(input.before, input.after, removed, added);
-    collect_changes(removed, added, out);
+    let _ = collect_changes(removed, added, out);
 }
 
 // A one-line edit in a large document should not intern millions of
@@ -240,9 +280,9 @@ fn character_changes(input: const Input&, out: Change[>..]&) {
 // histogram pass does, keeping full masks so the indentation heuristic
 // can still slide hunks across the boundaries of that common region.
 fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new: const i64[:],
-                out: Change[>..]&) {
+                out: Change[>..]&) -> bool {
     out.clear();
-    if before == after { return; }
+    if before == after { return true; }
     var a = old.len - 1;
     var b = new.len - 1;
     var start = 0;
@@ -262,15 +302,15 @@ fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new:
         for i in start..b { added[i] = true; }
     } else {
         var input = Input {};
-        var table = dictionary<const u8[:], i64> {};
-        intern_lines(table, before, old[start..a + 1], input.before);
-        intern_lines(table, after, new[start..b + 1], input.after);
-        input.tokens = table.count;
-        histogram_masks(input, removed[start..a], added[start..b]);
+        let left = old[start..a + 1];
+        let right = new[start..b + 1];
+        input.tokens = if a <= b { intern_lines(before, left, input.before, after, right, input.after) }
+                       else { intern_lines(after, right, input.after, before, left, input.before) };
+        if !histogram_masks(input, removed[start..a], added[start..b]) { return false; }
     }
     slide(after, new, added, removed);
     slide(before, old, removed, added);
-    collect_changes(removed, added, out);
+    collect_changes(removed, added, out)
 }
 
 fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..]&) {
@@ -298,13 +338,19 @@ fn compare_ropes(before: const u8[:], after: const u8[:], changes: Change[>..]&)
     if before == after { return; }
     var old: i64[>..] = [];
     var new: i64[>..] = [];
-    if !index_lines(before, old, 64 * 65535) || !index_lines(after, new, 64 * 65535) {
+    var hunks: Change[>..] = [];
+    if !index_lines(before, old, 64 * 65535) || !index_lines(after, new, 64 * 65535) ||
+       !line_changes(before, after, old, new, hunks) {
         refine(before, after, Change { 0, before.len, 0, after.len }, changes);
         return;
     }
-    var hunks: Change[>..] = [];
-    line_changes(before, after, old, new, hunks);
+    let limit = unix::document_limit() / 32;
     for h in hunks {
+        if changes.len + MAX_CHAR_DIFF_CHARS > limit {
+            changes.clear();
+            refine(before, after, Change { 0, before.len, 0, after.len }, changes);
+            return;
+        }
         refine(before, after, Change {
             old[h.start], old[h.end],
             new[h.a], new[h.b],

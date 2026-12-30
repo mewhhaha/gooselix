@@ -63,6 +63,49 @@ def process_limits(root):
     print("Subprocess, repeated shell selection and async output limits passed")
 
 
+def git_limits(root):
+    root.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.email=hx@example.invalid", "-c", "user.name=Tests",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                       env=dict(HOME=str(root), PATH=os.environ["PATH"], LANG="C.UTF-8"),
+                       cwd=root, check=True, stdout=subprocess.PIPE)
+
+    git("init", "--initial-branch=main")
+    old = {
+        "giant": b"g" * (17 * MIB),
+        "ident": b"$Id$" * 400000,
+        "crlf": b"a\n" * (6 * MIB),
+        "dense": b"\n" * (3 * MIB),
+        "unique": b"".join(b"%08d\n" % i for i in range(310000)),
+        "a": b"a" * (9 * MIB), "b": b"b" * (9 * MIB), "small": b"original\n",
+    }
+    for name, data in old.items():
+        (root / name).write_bytes(data)
+    git("add", *old)
+    git("commit", "-m", "Original")
+    (root / ".gitattributes").write_bytes(b"ident ident\ncrlf text eol=crlf\n")
+    current = b"now\n"
+    for name in old:
+        (root / name).write_bytes(current)
+    # Large baseline, expanded keyword and line ending, and oversized
+    # line index. Each lookup must leave the working document intact.
+    unavailable = b"Diff is not available"
+    for name in ("giant", "ident", "crlf", "dense"):
+        check(root, ":diffget<ret>", name, expected=current, message=unavailable)
+    (root / "small").write_bytes(old["dense"])
+    check(root, ":diffget<ret>", "small", expected=old["dense"], message=unavailable)
+    (root / "small").write_bytes(current)
+    # Two 9 MiB baselines cannot coexist, but a smaller lookup still fits.
+    check(root, "]g:bn<ret>:diffget<ret>", "a", "b", expected=current, message=unavailable)
+    check(root, "]g:bn<ret>]g:bn<ret>:diffget<ret>", "a", "b", "small", expected=old["small"])
+    # Both sides fit in the compact line table despite all lines being distinct.
+    (root / "unique").write_bytes(b"".join(b"X%07d\n" % i for i in range(310000)))
+    check(root, ":diffget<ret>", "unique", expected=old["unique"])
+    print("Git conversion, baseline cache and dense line index limits passed")
+
+
 def run(root):
     limit = 16 * MIB - 2 * 65536
     text = root / "text.txt"
@@ -100,3 +143,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
         process_limits(Path(work))
+        git_limits(Path(work) / "repo")

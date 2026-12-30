@@ -24,7 +24,7 @@ fn perform_diff(base: const u8[:], cache: const i64[:], doc: const u8[:], hunks:
     var after: i64[>..] = [];
     if !index_document(doc, after) { return false; }
     var changes: diff::Change[>..] = [];
-    diff::line_changes(base, doc, cache, after, changes);
+    if !diff::line_changes(base, doc, cache, after, changes) { return false; }
     for c in changes {
         hunks.push(Hunk { c.start, c.end, c.a, c.b });
     }

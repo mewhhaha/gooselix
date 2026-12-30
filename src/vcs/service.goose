@@ -3,6 +3,7 @@ namespace svc;
 
 import vcs.lib;
 import vcs.jobs;
+import platform.linux;
 import lsp.state;
 import view.encoding;
 
@@ -178,6 +179,16 @@ fn git_line_starts() -> const i64[:] {
     if git_lines_version != buffer.version {
         git_lines_version = buffer.version;
         git_lines.clear();
+        if buffer.starts.len > 0 && buffer.starts[0] < 0 {
+            // A sampled LSP index can have many standalone CRs but few
+            // Git lines. Valid diffs always fit in the full LF-only index.
+            let bound = unix::document_limit() / 8;
+            git_lines.push(0);
+            for c, i in buffer.text {
+                if c == '\n' && git_lines.len < bound { git_lines.push(i + 1); }
+            }
+            return git_lines[..];
+        }
         for p, i in buffer.starts {
             if p > 0 && buffer.text[p - 1] != '\n' {
                 if git_lines.len == 0 { git_lines.append(buffer.starts[..i]); }

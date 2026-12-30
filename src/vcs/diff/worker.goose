@@ -7,6 +7,8 @@ import vcs.diff;
 import vcs.diff.task;
 import event.debounce;
 import slice_pool;
+import platform.linux;
+import stdx.pool;
 
 let DIFF_DEBOUNCE_TIME_SYNC = 1;
 let DIFF_DEBOUNCE_TIME_ASYNC = 96;
@@ -71,9 +73,11 @@ fn release_cache(cache: Cache&) {
 
 fn queue_cache(cache: Cache&, encoding: const u8[:], allow: bool, ticket: i64, now: i64) {
     // The supplied encoding can itself refer to the old cache.
-    let next = pool_copy(blobs, encoding);
+    var name: u8[>..] = [];
+    name.append(encoding);
     release_cache(cache);
-    cache.encoding = next;
+    if !pooled::fits(blobs, name.len, unix::document_limit()) { return; }
+    cache.encoding = pool_copy(blobs, name);
     cache.trusted = allow;
     cache.ticket = ticket;
     cache.queued = now + 25;
@@ -81,13 +85,16 @@ fn queue_cache(cache: Cache&, encoding: const u8[:], allow: bool, ticket: i64, n
 
 fn set_branch(cache: Cache&, branch: const u8[:]) {
     pool_free(blobs, cache.branch);
-    cache.branch = pool_copy(blobs, branch);
+    cache.branch = if pooled::fits(blobs, branch.len, unix::document_limit()) { pool_copy(blobs, branch) }
+                   else { Span {} };
 }
 
 fn update_diff_base(worker: DiffWorker&, base: const u8[:], now: i64) {
     reset(worker);
     var offsets: i64[>..] = [];
-    if !index_base(base, offsets) { return; }
+    let limit = unix::document_limit();
+    if !pooled::fits(blobs, base.len, limit) || !index_base(base, offsets) ||
+       !pooled::fits(lines, offsets.len, limit / 8) { return; }
     worker.base = pool_copy(blobs, base);
     worker.offsets = pool_copy(lines, offsets);
     worker.ready = true;
@@ -134,7 +141,8 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
     var out: Hunk[>..] = [];
     worker.valid = perform_diff(bytes(worker.base), offsets(worker), doc, out);
     pool_free(changes, worker.hunks);
-    worker.hunks = pool_copy(changes, out);
+    worker.valid = worker.valid && pooled::fits(changes, out.len, unix::document_limit() / 32);
+    worker.hunks = if worker.valid { pool_copy(changes, out) } else { Span {} };
     worker.generation++;
     true
 }

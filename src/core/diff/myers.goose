@@ -20,17 +20,30 @@ root struct Tokens {
     original: i64[>..] = [],
 }
 
-fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Tokens&) {
+fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Tokens&, tokens: i64) {
+    // Character values are sparse, while the histogram pass already
+    // assigned compact IDs to lines. Avoid a second hash table for them.
     var counts = dictionary<i64,i64> {};
-    for token in other {
-        let n .= counts.get_or_insert(token, 0);
-        n++;
+    var dense: i64[>..] = [];
+    if tokens > 0 {
+        dense.resize(tokens, 0);
+        for id in other { dense[id]++; }
+    } else {
+        for token in other {
+            let n .= counts.get_or_insert(token, 0);
+            n++;
+        }
     }
     let limit = min(1024, root_limit(current.len));
     var frequency: u8[>..] = [];
     for token in current {
-        let count .= counts.get(token);
-        if !count { frequency.push(0); }
+        var count = 0;
+        if tokens > 0 { count = dense[token]; }
+        else {
+            let n .= counts.get(token);
+            if n { count = n; }
+        }
+        if count == 0 { frequency.push(0); }
         else if count >= limit { frequency.push(2); }
         else { frequency.push(1); }
     }
@@ -176,11 +189,11 @@ fn bisect(a: const i64[:], b: const i64[:], front: i64[:], back: i64[:],
 
 struct Box { x: i64, end_x: i64, y: i64, end_y: i64, minimal: bool }
 
-fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: bool[:]) {
+fn myers(before: const i64[:], after: const i64[:], removed: bool[:], added: bool[:], tokens: i64 = 0) {
     var a = Tokens {};
     var b = Tokens {};
-    prune(before, after, removed, a);
-    prune(after, before, added, b);
+    prune(before, after, removed, a, tokens);
+    prune(after, before, added, b, tokens);
     let n = a.ids.len + b.ids.len + 3;
     let limit = max(256, root_limit(n));
     var front: i64[>..] = [];

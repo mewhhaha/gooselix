@@ -59,8 +59,8 @@ fn current_line(file: const u8[:]) -> i64 {
 // helix-view/src/handlers/dap.rs counts DAP source columns in Unicode
 // scalars, independently of any LSP encoding negotiated for this file.
 fn frame_position(text: const u8[:], starts: const i64[:], row: i64, column: i64, fallback: i64) -> i64 {
-    if row < 0 || row >= starts.len { return fallback; }
-    var pos = starts[row];
+    if row < 0 || row >= lsp::indexed_lines(starts) { return fallback; }
+    var pos = lsp::indexed_start(text, starts, row);
     let last = hx::prev_char(text, text.len);
     for _ in column {
         if pos >= last { break; }

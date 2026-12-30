@@ -136,13 +136,12 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
 
     var starts: i64[>..] = [];
     let snapshot = document_snapshot(index, c.client.encoding, starts);
-    win.lines = snapshot.starts.len;
+    win.lines = lsp::indexed_lines(snapshot.starts);
     let top = min(win.top, win.lines - 1);
     win.requested_first = max(0, top - win.height);
     win.requested_last = min(win.lines, top + 2 * win.height);
-    let a = snapshot.starts[win.requested_first];
-    let b = if win.requested_last == win.lines { snapshot.text.len }
-            else { snapshot.starts[win.requested_last] };
+    let a = lsp::indexed_start(snapshot.text, snapshot.starts, win.requested_first);
+    let b = lsp::indexed_start(snapshot.text, snapshot.starts, win.requested_last);
     var params: u8[>..] = [];
     lsp::text_document(params, stored(documents[index].uri));
     params.append("},\"range\":");

@@ -4,6 +4,7 @@
 namespace vcs;
 
 import std;
+import platform.linux;
 import view.encoding;
 
 let ATTRIBUTES: const u8[:] =
@@ -91,27 +92,38 @@ fn convert_to_crlf(data: const u8[:], automatic: bool = true) -> bool {
     lf && controls <= (printable >> 7)
 }
 
-fn convert_lines(data: const u8[:], out: u8[>..]&) {
+fn convert_lines(data: const u8[:], out: u8[>..]&) -> bool {
+    var space = unix::document_limit() - data.len - out.len;
+    if space < 0 { return false; }
     var start = 0;
     for c, i in data {
         if c == '\n' && (i == 0 || data[i - 1] != '\r') {
+            if space == 0 { return false; }
+            space--;
             out.append(data[start..i]);
             out.push('\r');
             start = i;
         }
     }
     out.append(data[start..]);
+    true
 }
 
-fn expand_ident(data: const u8[:], oid: const u8[:], out: u8[>..]&) {
+fn expand_ident(data: const u8[:], oid: const u8[:], out: u8[>..]&) -> bool {
+    var space = unix::document_limit() - data.len - out.len;
+    if space < 0 { return false; }
     var start = 0;
     loop {
         let offset = find(data[start..], "$Id$");
         if offset < 0 { break; }
+        // "$Id$" grows by the object ID and two punctuation bytes.
+        space -= oid.len + 2;
+        if space < 0 { return false; }
         format(out, data[start..start + offset], "$Id: ", oid, "$");
         start += offset + 4;
     }
     out.append(data[start..]);
+    true
 }
 
 // An existing document fixes the decoding of its Git baseline. A blob
@@ -126,21 +138,25 @@ fn decode_base(data: const u8[:], preferred: const u8[:], out: u8[>..]&) -> bool
 fn worktree(attr: const Attributes&, config: const u8[:], oid: const u8[:], data: const u8[:],
             out: u8[>..]&) -> bool {
     var expanded: u8[>..] = [];
-    if attr.ident { expand_ident(data, oid, expanded); }
+    if attr.ident && !expand_ident(data, oid, expanded) { return false; }
     let input = if attr.ident { expanded[..] } else { data };
     let auto = attr.text == Text.Auto || (attr.text == Text.Default && attr.eol < 0);
     let convert = use_crlf(attr, config) && convert_to_crlf(input, auto);
     var normalized: u8[>..] = [];
-    if convert { convert_lines(input, normalized); }
+    if convert && !convert_lines(input, normalized) { return false; }
     let text = if convert { normalized[..] } else { input };
     if attr.charset.len > 0 {
         let codec = encoding::for_label(attr.charset);
         if codec.len == 0 { return false; }
         // Like encoding_rs::new_encoder, UTF-16 labels encode to UTF-8.
         if !encoding::utf8(codec) && !starts_with(codec, "UTF-16") {
-            return encoding::valid_utf8(text) && encoding::encode(text, codec, false, out);
+            let first = out.len;
+            if encoding::valid_utf8(text) && encoding::encode(text, codec, false, out) { return true; }
+            out.pop_n(out.len - first);
+            return false;
         }
     }
+    if text.len > unix::document_limit() - out.len { return false; }
     out.append(text);
     true
 }

@@ -6,6 +6,7 @@ namespace vcs;
 import std;
 import binary;
 import slice_pool;
+import stdx.pool;
 import platform.linux;
 import vcs.diff;
 import vcs.process;
@@ -93,7 +94,8 @@ fn accept_packet(task: DiffTask&, bytes: const u8[:]) -> bool {
     if task.count == WAITING_HEADER {
         if bytes.len != 4 { return false; }
         let n, _ = binary::read_i32le(bytes, 0);
-        if n < -1 || n > MAX_DIFF_LINES || n as i64 * 32 > unix::document_limit() { return false; }
+        if n < -1 || n > MAX_DIFF_LINES { return false; }
+        if n > 0 && !pooled::fits(changes,n,unix::document_limit() / 32) { return false; }
         task.count = n;
         if n > 0 {
             let allocation = alloc_slice(changes, n);

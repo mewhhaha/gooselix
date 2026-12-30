@@ -4,6 +4,7 @@ namespace lsp;
 
 import std;
 import stdx.uri;
+import platform.linux;
 import lsp_types.lib;
 import core.selection;
 import core.diff;
@@ -22,20 +23,67 @@ fn valid_boundary(text: const u8[:], at: i64) -> bool {
     at >= 0 && at <= text.len && (at == text.len || (text[at] & 192) != 128) && !between_crlf(text, at)
 }
 
-fn index_document(text: const u8[:], starts: i64[>..]&) {
+// A file of short or empty lines may fit in the text buffer while one
+// i64 per line would exceed the stack. Compact in place when that happens.
+// In the sampled representation entry zero is the negated line count,
+// and entry i holds the byte offset of line i * LINE_STRIDE.
+let LINE_STRIDE = 16;
+
+fn index_document(text: const u8[:], starts: i64[>..]&, compact_at: i64 = 0) {
     starts.clear();
     starts.push(0);
+    let budget = unix::document_limit() / 8;
+    let limit = if compact_at > 0 { min(compact_at, budget) } else { budget };
+    var lines = 1;
+    var sampled = false;
     for c, i in text {
         if c == '\n' || (c == '\r' && (i + 1 == text.len || text[i + 1] != '\n')) {
-            starts.push(i + 1);
+            if !sampled && lines >= limit {
+                var j = 1;
+                while j * LINE_STRIDE < starts.len {
+                    starts[j] = starts[j * LINE_STRIDE];
+                    j++;
+                }
+                starts.pop_n(starts.len - j);
+                sampled = true;
+            }
+            if !sampled || lines % LINE_STRIDE == 0 { starts.push(i + 1); }
+            lines++;
         }
     }
+    if sampled { starts[0] = -lines; }
+}
+
+fn indexed_lines(starts: const i64[:]) -> i64 {
+    if starts.len > 0 && starts[0] < 0 { return -starts[0]; }
+    starts.len
+}
+
+fn next_row(text: const u8[:], at: i64) -> i64 {
+    for p in at..text.len {
+        if text[p] == '\n' { return p + 1; }
+        if text[p] == '\r' {
+            if p + 1 < text.len && text[p + 1] == '\n' { return p + 2; }
+            return p + 1;
+        }
+    }
+    text.len
+}
+
+fn indexed_start(text: const u8[:], starts: const i64[:], row: i64) -> i64 {
+    if row <= 0 { return 0; }
+    if row >= indexed_lines(starts) { return text.len; }
+    if starts[0] >= 0 { return starts[row]; }
+    let i = row / LINE_STRIDE;
+    var p = if i == 0 { 0 } else { starts[i] };
+    for _ in row % LINE_STRIDE { p = next_row(text, p); }
+    p
 }
 
 fn line_end(doc: Document, row: i64) -> i64 {
-    if row + 1 >= doc.starts.len { return doc.text.len; }
-    var end = doc.starts[row + 1] - 1;
-    if end > doc.starts[row] && doc.text[end] == '\n' && doc.text[end - 1] == '\r' { end--; }
+    if row + 1 >= indexed_lines(doc.starts) { return doc.text.len; }
+    var end = indexed_start(doc.text, doc.starts, row + 1) - 1;
+    if end > 0 && doc.text[end] == '\n' && doc.text[end - 1] == '\r' { end--; }
     end
 }
 
@@ -48,8 +96,8 @@ fn units(c: u8, encoding: OffsetEncoding) -> i64 {
 
 fn lsp_pos_to_pos(doc: Document, pos: Position) -> i64 {
     if pos.line < 0 || pos.character < 0 { return -1; }
-    if pos.line >= doc.starts.len { return doc.text.len; }
-    let start = doc.starts[pos.line];
+    if pos.line >= indexed_lines(doc.starts) { return doc.text.len; }
+    let start = indexed_start(doc.text, doc.starts, pos.line);
     let end = line_end(doc, pos.line);
     if doc.encoding == OffsetEncoding.Utf8 {
         return hx::floor_char(doc.text, start + min(end - start, pos.character));
@@ -71,7 +119,17 @@ fn pos_to_lsp_pos(doc: Document, pos: i64) -> Position {
         let m = (a + b) / 2;
         if doc.starts[m] <= byte { a = m; } else { b = m; }
     }
-    let start = doc.starts[a];
+    var start = if a == 0 { 0 } else { doc.starts[a] };
+    if doc.starts.len > 0 && doc.starts[0] < 0 {
+        a *= LINE_STRIDE;
+        let last = min(a + LINE_STRIDE, indexed_lines(doc.starts));
+        while a + 1 < last {
+            let next = next_row(doc.text, start);
+            if next > byte { break; }
+            start = next;
+            a++;
+        }
+    }
     let end = min(byte, line_end(doc, a));
     if doc.encoding == OffsetEncoding.Utf8 { return Position { a, end - start }; }
     var character = 0;
