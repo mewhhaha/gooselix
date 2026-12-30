@@ -157,6 +157,20 @@ The keymap tests pass the same TOML through both editors. They cover command lis
 
 The completion checks cover 181 insert sessions, including filtered word suggestions, Unicode prefixes, directed selections, macro recording, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.
 
+The language editing suite replays 232 sessions with no installed grammars
+and the same 232 with native Rust and Go parsers. It checks insertions, closing
+delimiters, spaces and backspaces with global and per-language auto-pairs.
+It includes a custom language that borrows the Rust grammar. When the primary
+selection has no syntax layer, Helix uses the global map. For a syntax layer,
+`auto-pairs = true` selects built-in pairs, `false` inherits the editor map
+and `{}` supplies an empty map. A global `false` disables all three.
+Run `make test-grammars-extended` to prepare the native runtime.
+
+```sh
+python3 -B tests/language_editing.py --reference ../helix/target/debug/hx
+python3 -B tests/language_editing.py --reference ../helix/target/debug/hx --runtime build/ts_check/runtime
+```
+
 The build also runs 6,415 macro parser cases. These include the 53 named key codes extracted from `helix-view/src/input.rs`, all modifier orders and combinations, and malformed names and function keys. Run `python3 -B tests/keys.py --reference-dir ../helix/target/debug/deps` to check the canonical recordings and parser errors directly against a built copy of `helix-view`.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.

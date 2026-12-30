@@ -1,17 +1,13 @@
 """Replay completion, dot and undo against the fork's terminal behavior."""
 import argparse
-import fcntl
 import hashlib
 import os
 from pathlib import Path
-import select
-import struct
 import subprocess
 import tempfile
-import termios
-import time
 
 from cli import EXE
+from interactive_reference import saved_text
 
 EXPECTED = "af0a7e9b097bfbc0a3690c08a2a183743e8c4bc6050c3db27caa328daf2a836b"
 CONFIG = """[editor]
@@ -55,56 +51,14 @@ def cases():
                 yield "prefix\npr\nx\n", record + "jla", typed, accept, f'Q"{register}p'
 
 
-def controlling_tty():
-    os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
-
 def terminal_result(exe, path, env, start, typed, accept, tail):
-    """Drive a regular Helix binary with an actual tty and read its saved text."""
-    master, slave = os.openpty()
-    try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
-        process = subprocess.Popen([exe, path.name], cwd=path.parent, env=env,
-                                   stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty)
-
-        def drain(timeout, marker=None):
-            data = bytearray()
-            end = time.monotonic() + timeout
-            while process.poll() is None and time.monotonic() < end:
-                delay = min(.02, max(0, end - time.monotonic()))
-                if select.select([master], [], [], delay)[0]:
-                    data.extend(os.read(master, 65536))
-                    if marker and marker in data:
-                        return
-            if marker:
-                raise RuntimeError(f"Waiting for {marker!r}, last output {data[-200:]!r}")
-
-        try:
-            drain(5, path.name.encode())
-            os.write(master, start.replace("<ret>", "\r").encode() + b"\x18")
-            drain(5, b"word")
-            if typed:
-                os.write(master, typed.encode())
-                drain(.08)
-            os.write(master, b"\x0e" + (b"\r" if accept else b"\x03"))
-            drain(.06)
-            # Send an unambiguous Escape even when the editor reads a burst
-            # of queued input in a single frame on a busy machine.
-            os.write(master, b"\x1b[27u" + tail.encode() + b":wq!\r")
-            drain(5)
-            if process.returncode:
-                raise RuntimeError(f"Helix returned {process.returncode}")
-            if process.poll() is None:
-                raise TimeoutError(f"Helix timed out after {start!r}, {typed!r}, {accept}, {tail!r}")
-            return path.read_bytes()
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait()
-    finally:
-        os.close(slave)
-        os.close(master)
+    steps = [(start.replace("<ret>", "\r").encode() + b"\x18", 5, b"word")]
+    if typed:
+        steps.append((typed.encode(), .08, None))
+    steps.append((b"\x0e" + (b"\r" if accept else b"\x03"), .06, None))
+    # Escape is unambiguous when delivered as part of a burst of input.
+    steps.append((b"\x1b[27u" + tail.encode() + b":wq!\r", 5, None))
+    return saved_text(exe, path, env, steps)
 
 
 def main():

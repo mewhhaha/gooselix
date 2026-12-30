@@ -118,6 +118,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/startup.py
 	$(PYTHON) -B tests/buffers.py --quick
 	$(PYTHON) -B tests/repeat.py
+	$(PYTHON) -B tests/language_editing.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
@@ -161,6 +162,7 @@ test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) highlight-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash go lua tsx typescript)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
+	if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/language_editing.py --runtime "$(CURDIR)/build/ts_check/runtime"; fi
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
 
 # Use a separate runtime so the four- and sixteen-grammar runs stay reproducible.

@@ -12,7 +12,7 @@ import termios
 import time
 
 from cli import EXE
-from repeat import controlling_tty
+from interactive_reference import controlling_tty
 
 EXPECTED = "ff42f4afcdb24148d6749ce6b2dab9099c3604cad12b580c7e017a61649ded85"
 FILES = {
