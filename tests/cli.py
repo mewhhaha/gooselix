@@ -859,6 +859,14 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
     def test_invalid_editor_configuration(self):
         for body in [
             'unknown = 3',
+            'editor."statusline.mode.normal" = "N"',
+            'editor.mouse = false\neditor.mouse = true',
+            '[editor]\n[editor]',
+            'editor = {mouse = true}\neditor.cursorline = true',
+            '[keys.normal]\nx = "no_op"\nx = "yank"',
+            'theme = "default"\n[theme]\ndark = "default"',
+            'editor.rulers = [1,,2]',
+            'editor.statusline = {mode.normal = "N", mode.normal = "n"}',
             '[editor]\nunknown = 3',
             '[editor]\nmous = false',
             '[editor]\nscrolloff = "2"',
@@ -1328,6 +1336,38 @@ undercurl = true
         self.assertEqual(self.snapshot(cmd, "readme.txt")["status"], message)
         self.file("nested/.helix/config.toml", b"")
         self.assertEqual(self.snapshot(cmd, "nested/readme.txt")["status"], allowed)
+
+    def test_workspace_config_merge(self):
+        self.file("config/helix/config.toml", b"""[editor]
+workspace-trust.level = "insecure"
+rulers = [80]
+soft-wrap.max-wrap = 12
+statusline.left = ["mode"]
+statusline.mode.normal = "N"
+[keys.normal]
+space.F7 = ":echo from-user"
+""")
+        self.file(".helix/config.toml", b"""editor.rulers = [0x64]
+editor.soft-wrap.max-indent-retain = 4
+editor.statusline.left = ["file-name"]
+editor.statusline.mode.insert = "I"
+keys.normal.space.F8 = ":echo from-local"
+""")
+        for action in ["", ":config-reload<ret>"]:
+            for name, value in {
+                "rulers": [80, 100],
+                "soft-wrap.enable": None,
+                "soft-wrap.max-wrap": 12,
+                "soft-wrap.max-indent-retain": 4,
+                "statusline.left": ["mode", "file-name"],
+                "statusline.mode.normal": "N",
+                "statusline.mode.insert": "I",
+            }.items():
+                with self.subTest(action=action, name=name):
+                    got = self.snapshot(f"{action}:get {name}<ret>")["status"]
+                    self.assertEqual(json.loads(got), value)
+            self.assertEqual(self.snapshot(action + "<space><F7>")["status"], "from-user")
+            self.assertEqual(self.snapshot(action + "<space><F8>")["status"], "from-local")
 
     def test_workspace_trust_is_global(self):
         self.file("config/helix/config.toml", b"""[editor.workspace-trust]

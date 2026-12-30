@@ -14,6 +14,7 @@ import term.application;
 import lsp.services;
 import term.keymap;
 import term.config;
+import term.config.load;
 import term.settings;
 import term.state;
 import lsp.jsonrpc;

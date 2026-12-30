@@ -5,14 +5,12 @@ import os;
 import json;
 import core.chars;
 import term.settings;
-import term.keymap;
 import term.config.validation;
 import term.commands.setting_names;
 import loader.toml;
 import stdx.path;
 import view.graphics;
 import view.clipboard;
-import view.theme;
 
 fn boolean(target: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" { out.append(if target { "true" } else { "false" }); }
@@ -354,221 +352,6 @@ fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
     return found;
 }
 
-struct MapNode {
-    prefix: u8[..192] = "",
-    key: u8[..64] = "",
-    raw: const u8[:],
-}
-
-fn valid_action(command: const u8[:]) -> bool {
-    if command.len == 0 { return false; }
-    if command[0] == ':' {
-        let line = trim(command[1..]);
-        var end = 0;
-        while end < line.len && line[end] > ' ' { end += 1; }
-        return keys::typed(line[..end]) >= 0;
-    }
-    if command[0] != '@' { return keys::static_id(command) >= 0; }
-    var key: u8[>..] = [];
-    var p = 1;
-    while p < command.len {
-        p = keys::parse_macro(command,p,key);
-        if p < 0 { return false; }
-    }
-    true
-}
-
-fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:],
-           raw: const u8[:]) -> bool {
-    if key.len > 64 || prefix.len > 192 { return false; }
-    var tasks: MapNode[>..] = [];
-    let root .= tasks.push(MapNode { raw:raw, .. });
-    root.key.append(key);
-    root.prefix.append(prefix);
-    var index = 0;
-    while index < tasks.len {
-        let task = tasks[index];
-        index += 1;
-        if task.raw.len == 0 { return false; }
-        var action: u8[>..] = [];
-        if task.raw[0] == '{' {
-            for item in toml::elements(task.raw) {
-                let at = toml::key_end(item,0,'=');
-                var child: u8[>..] = [];
-                if at < 0 || !toml::decode(item[..at],child) { return false; }
-                var name: u8[>..] = [];
-                var error: u8[>..] = [];
-                if !keys::parse_name(child,name,error) { return false; }
-                if task.prefix.len+task.key.len+1 > 192 || name.len > 64 { return false; }
-                let node .= tasks.push(MapNode { raw:trim(item[at+1..]), .. });
-                node.prefix.append(task.prefix);
-                if node.prefix.len > 0 { node.prefix.push(' '); }
-                node.prefix.append(task.key);
-                node.key.append(name);
-            }
-        } else if task.raw[0] == '[' {
-            if !valid_array("keys",task.raw) || !toml::array(task.raw,action,0) { return false; }
-            // An empty sequence consumes this binding. An empty table
-            // still denotes a prefix and merges with existing subkeys.
-            if toml::elements(task.raw).len == 0 { action.append("no_op"); }
-            for cmd in split(action,0) { if !valid_action(cmd) || cmd[0] == '@' { return false; } }
-        } else if !quoted(task.raw) || !toml::decode(task.raw,action) || !valid_action(action) { return false; }
-        if !keys::bind(c,mode,task.prefix,task.key,action) { return false; }
-    }
-    return true;
-}
-
-fn load_pairs(c: editor::Config&, name: const u8[:], raw: const u8[:]) -> bool {
-    if c.pairs == "default" { c.pairs.clear(); }
-    var val: u8[>..] = [];
-    if !quoted(trim(raw)) || !toml::decode(raw,val) || name.len == 0 || val.len == 0 || hx::next_char(name,0) != name.len ||
-        hx::next_char(val,0) != val.len { return false; }
-    c.auto_pairs = true;
-    c.pairs.append(name);
-    c.pairs.append(val);
-    return true;
-}
-
-// A TOML inline table and an ordinary section have identical semantics.
-// Iterate a pending list so arbitrarily nested groups need no recursion.
-struct PendingOption { key: u8[..512] = "", raw: const u8[:] }
-
-fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> bool {
-    if name.len > 512 { return false; }
-    var first = PendingOption { raw:input, .. };
-    first.key.append(name);
-    var pending: PendingOption[>..] = [];
-    pending.push(first);
-    var value: u8[>..] = [];
-    var ignored: u8[>..] = [];
-    var i = 0;
-    while i < pending.len {
-        let current = pending[i];
-        i += 1;
-        let key = current.key[..];
-        let raw = current.raw;
-        if raw.len == 0 { return false; }
-        if raw[0] == '{' && !group_option(key) { return false; }
-        if raw[0] == '{' && key != "auto-pairs" && key != "whitespace.render" {
-            if key == "terminal" { c.has_terminal = true; }
-            for item in toml::elements(raw) {
-                let at = toml::key_end(item,0,'=');
-                if at < 0 { return false; }
-                var next = PendingOption { key:current.key,raw:trim(item[at+1..]) };
-                if !toml::dotted(item[..at],next.key) { return false; }
-                pending.push(next);
-            }
-            continue;
-        }
-        if array_option(key) {
-            if !valid_array(key,raw) || !option(c,key,"set",raw,ignored) { return false; }
-        } else if key == "auto-pairs" && raw[0] == '{' {
-            if c.pairs == "default" { c.pairs.clear(); }
-            c.auto_pairs = true;
-            for item in toml::elements(raw) {
-                let at = toml::key_end(item,0,'=');
-                var left: u8[>..] = [];
-                if at < 0 || !toml::decode(item[..at],left) || !load_pairs(c,left,item[at+1..]) { return false; }
-            }
-        } else {
-            value.clear();
-            if key == "whitespace.render" && raw[0] == '{' {
-                for item in toml::elements(raw) {
-                    let at = toml::key_end(item,0,'=');
-                    if at < 0 || !quoted(trim(item[at+1..])) { return false; }
-                }
-            } else if quoted(raw) != text_option(key) { return false; }
-            if raw[0] == '+' || raw[0] == '-' || ascii::is_digit(raw[0]) {
-                let n,ok = toml::integer(raw);
-                if !ok { return false; }
-                format(value,n);
-            } else if !toml::decode(raw,value) { return false; }
-            if !option(c,key,"set",value,ignored) { return false; }
-            if key == "auto-pairs" { c.pairs.clear(); c.pairs.append("default"); }
-        }
-    }
-    true
-}
-
-fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
-    var r = toml::Reader {};
-    var name: u8[>..] = [];
-    while toml::next(text,r) {
-        if r.header {
-            let category,section,_ = split_once(r.section,'.');
-            var valid = !r.list;
-            if category == "editor" {
-                valid = valid && group_option(section);
-                if section == "terminal" { c.has_terminal = true; }
-                if section == "auto-pairs" && c.pairs == "default" { c.pairs.clear(); c.auto_pairs = true; }
-                if section == "whitespace.render" { c.whitespace_specific = true; }
-            } else if category == "keys" {
-                let mode,_,_ = split_once(section,'.');
-                valid = valid && (section.len == 0 || mode == "normal" || mode == "insert" || mode == "select");
-            } else { valid = valid && r.section == "theme"; }
-            if !valid { format(err,"Unknown configuration table ",r.section); return false; }
-            continue;
-        }
-        let raw = text[r.start..r.end];
-        if starts_with(r.section,"keys.") {
-            let mode,rest,_ = split_once(r.section[5..],'.');
-            var prefix: u8[>..] = [];
-            if rest.len > 0 {
-                for node in split(rest,'.') {
-                    var part: u8[>..] = [];
-                    if !keys::parse_name(node,part,err) || !keys::bind(c,mode,prefix,part,"") { return false; }
-                    if prefix.len > 0 { prefix.push(' '); }
-                    prefix.append(part);
-                }
-            }
-            var key: u8[>..] = [];
-            if !keys::parse_name(r.key,key,err) { return false; }
-            if !mapping(c,mode,prefix,key,raw) {
-                format(err,"Invalid key binding ",r.key);
-                return false;
-            }
-            continue;
-        }
-        if (r.section.len == 0 && r.key == "theme") || r.section == "theme" {
-            let field = if r.section.len == 0 { "" } else { r.key[..] };
-            if !tui::theme_option(c.view,field,raw,c.theme) { err.append("Invalid theme"); return false; }
-            continue;
-        }
-        if r.section == "editor.auto-pairs" {
-            if !load_pairs(c,r.key,raw) { format(err,"Invalid pair ",r.key); return false; }
-            continue;
-        }
-        name.clear();
-        if r.section.len > 0 { format(name,r.section,"."); }
-        name.append(r.key);
-        if name == "editor" && raw[0] == '{' {
-            if !load_option(c,"",raw) { err.append("Invalid editor settings"); return false; }
-            continue;
-        }
-        if !starts_with(name,"editor.") { format(err,"Unknown configuration key ",name); return false; }
-        if !load_option(c,name[7..],raw) { format(err,"Invalid value for ",name); return false; }
-    }
-    if r.error { format(err,"Malformed TOML near byte ",r.pos); return false; }
-    if !clipboard::valid(c.clipboard) { err.append("Custom clipboard requires yank and paste commands"); return false; }
-    if !tui::valid_adaptive(c.view) { err.append("Adaptive themes require both dark and light names"); return false; }
-    return true;
-}
-
-// Config::load_default validates trusted project settings, then pins
-// the workspace trust policy to the values from the user's file.
-fn load_workspace(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
-    let level = c.trust_level;
-    let prompt = c.trust_prompt;
-    var trusted: u8[>..] = [];
-    trusted.append(c.trusted);
-    let ok = load(c,text,err);
-    c.trust_level = level;
-    c.trust_prompt = prompt;
-    c.trusted.clear();
-    c.trusted.append(trusted);
-    ok
-}
-
 fn user_dir(out: u8[>..]&) {
     if !env("XDG_CONFIG_HOME",out) || out.len == 0 { let _ = env("HOME",out); out.append("/.config"); }
     out.append("/helix");
@@ -590,6 +373,11 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
 // Publish a validated configuration only after both config files parsed.
 // Root structures own their arrays, so copy the variable-length fields.
 fn install(c: editor::Config&, src: const editor::Config&) {
+    copy_settings(c,src);
+    clipboard::install(c.clipboard,c.clipboard_data);
+}
+
+fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
     c.layout_bytes.clear(); c.layout_bytes.append(src.layout_bytes);
     c.theme.clear(); c.theme.append(src.theme);
@@ -609,7 +397,6 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.clipboard = src.clipboard;
     c.clipboard_data.clear();
     c.clipboard_data.append(src.clipboard_data);
-    clipboard::install(c.clipboard,c.clipboard_data);
     c.mouse = src.mouse;
     c.mouse_yank = src.mouse_yank;
     c.idle_timeout = src.idle_timeout;

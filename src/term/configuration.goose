@@ -10,20 +10,20 @@ import core.syntax.tree_sitter;
 import loader.editorconfig;
 import loader.workspace_trust;
 import lsp.config;
-import platform.process;
 import stdx.path;
 import view.editor;
 import view.document;
 import term.config;
+import term.config.load;
 import term.settings;
 import view.theme;
 
-fn load_settings(c: Config&, file: const u8[:], err: u8[>..]&, local: bool = false) -> bool {
+fn load_settings(c: Config&, file: const u8[:], src: u8[>..]&, err: u8[>..]&,
+                 local: bool = false, user: const u8[:] = "") -> bool {
     if !file_exists(file) { return true; }
-    var src: u8[>..] = [];
     if !read_file(file,src) { format(err,"Failed to read ",file); return false; }
     var message: u8[>..] = [];
-    let ok = if local { config::load_workspace(c,src,message) } else { config::load(c,src,message) };
+    let ok = if local { config::load_workspace(c,user,src,message) } else { config::load(c,src,message) };
     if !ok {
         format(err,"Error loading ",file,": ",message);
         return false;
@@ -80,35 +80,20 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     false
 }
 
-fn terminal_defaults(c: Config&) {
-    var value: u8[>..] = [];
-    var file: u8[>..] = [];
-    if env("TMUX",value) && value.len > 0 && proc::which("tmux",file) {
-        c.has_terminal = true;
-        c.terminal_command.append("tmux");
-        c.terminal_args.append("split-window");
-        return;
-    }
-    value.clear();
-    file.clear();
-    if env("WEZTERM_UNIX_SOCKET",value) && value.len > 0 && proc::which("wezterm",file) {
-        c.has_terminal = true;
-        c.terminal_command.append("wezterm");
-        c.terminal_args.append("cli\0split-pane");
-    }
-}
-
 fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
     var err: u8[>..] = [];
     config::paths(c,e.config.config_file,e.config.log_file);
-    terminal_defaults(c);
+    config::terminal_defaults(c);
     c.view.cell_width = e.config.view.cell_width;
     c.view.cell_height = e.config.view.cell_height;
     let state = trust::status(e.root);
     // Keep a working session on a bad reload unless its trust was revoked.
-    if !load_settings(c,c.config_file,err) {
+    var settings: u8[>..] = [];
+    var config_file: u8[>..] = [];
+    config_file.append(c.config_file);
+    if !load_settings(c,config_file,settings,err) {
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
     let local,servers = trust::allowed(c,e.root,state);
@@ -130,7 +115,8 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     if local {
         var file: u8[>..] = [];
         path::join(e.root,".helix/config.toml",file);
-        if !load_settings(c,file,err,true) { return invalid_config(e,err,preserve); }
+        var workspace: u8[>..] = [];
+        if !load_settings(c,file,workspace,err,true,settings) { return invalid_config(e,err,preserve); }
     }
     var user: u8[>..] = [];
     lsp::language_config(e.cwd,"",local,user);

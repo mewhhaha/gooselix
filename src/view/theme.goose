@@ -439,11 +439,8 @@ fn load_theme(theme: Theme&, name: const u8[:]) -> bool {
 // independent of the current terminal preference for reloads and resumes.
 fn constant_theme(v: Options&) { v.adaptive = AdaptiveTheme {}; }
 
-fn adaptive_member(a: AdaptiveTheme&, field: const u8[:], raw: const u8[:]) -> bool {
-    let source = trim(raw);
-    if source.len == 0 || (source[0] != '"' && source[0] != 39) { return false; }
-    var name: u8[>..] = [];
-    if !toml::decode(source,name) || !valid_theme(name) { return false; }
+fn adaptive_name(a: AdaptiveTheme&, field: const u8[:], name: const u8[:]) -> bool {
+    if !valid_theme(name) { return false; }
     if field == "dark" { a.dark.clear(); a.dark.append(name); }
     else if field == "light" { a.light.clear(); a.light.append(name); }
     else if field == "fallback" { a.fallback.clear(); a.fallback.append(name); }
@@ -451,39 +448,11 @@ fn adaptive_member(a: AdaptiveTheme&, field: const u8[:], raw: const u8[:]) -> b
     true
 }
 
-fn valid_adaptive(v: const Options&) -> bool {
-    let a .= v.adaptive;
-    (a.light.len != 0 && a.dark.len != 0) ||
-        (a.light.len == 0 && a.dark.len == 0 && a.fallback.len == 0)
-}
-
-fn theme_option(v: Options&, field: const u8[:], raw: const u8[:], out: u8[>..]&) -> bool {
-    let source = trim(raw);
-    var a = AdaptiveTheme {};
-    if field.len != 0 {
-        a = v.adaptive;
-        if !adaptive_member(a,field,source) { return false; }
-    } else if starts_with(source,"{") && ends_with(source,"}") {
-        var key: u8[>..] = [];
-        for part in toml::elements(source) {
-            key.clear();
-            let eq = toml::key_end(part,0,'=');
-            if eq < 0 || !toml::decode(part[..eq],key) || !adaptive_member(a,key,part[eq+1..]) {
-                return false;
-            }
-        }
-        if a.light.len == 0 || a.dark.len == 0 { return false; }
-    } else {
-        if !adaptive_member(a,"dark",source) { return false; }
-        constant_theme(v);
-        out.clear(); out.append(a.dark);
-        return true;
-    }
+fn use_adaptive(v: Options&, a: AdaptiveTheme, out: u8[>..]&) {
     v.adaptive = a;
     out.clear();
     if a.fallback.len != 0 { out.append(a.fallback); }
     else { out.append(a.dark); }
-    true
 }
 
 fn is_16_color(theme: const Theme&) -> bool {

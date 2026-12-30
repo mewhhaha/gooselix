@@ -2,7 +2,6 @@
 // and the JSON values used by the option commands.
 namespace config;
 import core.chars;
-import loader.toml;
 import term.commands.setting_names;
 import term.config.field_table;
 
@@ -66,21 +65,6 @@ fn group_option(key: const u8[:]) -> bool {
                name == "paste-primary" || name == "primary-yank" || name == "primary-paste";
     }
     return key == "cursor-shape" || group_index(key) >= 0;
-}
-
-fn quoted(raw: const u8[:]) -> bool {
-    raw.len > 0 && (raw[0] == '"' || raw[0] == '\'')
-}
-
-fn valid_array(name: const u8[:], raw: const u8[:]) -> bool {
-    if raw.len < 2 || raw[0] != '[' || raw[raw.len-1] != ']' { return false; }
-    for item in toml::elements(raw) {
-        if name == "rulers" {
-            let n,ok = toml::integer(item);
-            if !ok || n < 0 || n > 65535 { return false; }
-        } else if !quoted(item) { return false; }
-    }
-    return true;
 }
 
 fn unique_alphabet(value: const u8[:]) -> bool {

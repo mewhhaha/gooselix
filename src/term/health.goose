@@ -17,6 +17,7 @@ import platform.process;
 import stdx.path;
 import term.settings;
 import term.config;
+import term.config.load;
 import tui.text;
 import view.clipboard;
 

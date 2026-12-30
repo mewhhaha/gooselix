@@ -23,6 +23,7 @@ import term.commands.search;
 import term.commands.syntax;
 import term.commands.shell;
 import term.config;
+import term.config.load;
 import term.keymap;
 import loader.toml;
 import term.commands.edit;
@@ -677,7 +678,22 @@ fn wrap_edit_tests() {
     check();
 }
 
+fn theme_config_tests() {
+    var c = editor::Config {};
+    var err: u8[>..] = [];
+    assert(config::load(c,"theme = 'default'",err) && c.theme == "default");
+    assert(config::load(c,"[theme]\nlight='base16_default'\ndark='default'",err) && c.theme == "default");
+    assert(config::load(c,"theme={dark='default',light='base16_default',fallback='ayu_dark'}",err));
+    assert(c.theme == "ayu_dark" && c.view.adaptive.light == "base16_default");
+    for invalid in ["theme={dark='default'}","[theme]\nlight='../unsafe'\ndark='default'",
+                    "theme={dark='a',light='b',extra='c'}","[theme]\nlight='b'"] {
+        err.clear();
+        assert(!config::load(c,invalid,err) && err.len > 0);
+    }
+}
+
 fn main() {
+    theme_config_tests();
     wrap_edit_tests();
     macro_input_tests();
     completion_capacity_tests();
