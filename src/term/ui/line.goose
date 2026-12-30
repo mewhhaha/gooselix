@@ -19,23 +19,23 @@ fn replace(s: u8[>..]&, pos: i64&, a: i64, b: i64, by: const u8[:]) {
     pos = hx::ceil_grapheme(s,a+by.len);
 }
 
+// helix-term/src/ui/prompt.rs uses whitespace and the platform path
+// separator for both command prompts and picker queries. Punctuation
+// inside filenames and command arguments stays part of the word.
+fn word_separator(ch: i64) -> bool { ch == '/' || hx::char_is_space(ch) }
+
 fn word_left(s: const u8[:], pos: i64) -> i64 {
-    var p = pos;
-    while p > 0 && hx::char_is_space(hx::char_before(s,p)) { p = hx::prev_grapheme(s,p); }
-    let word = hx::char_is_word(hx::char_before(s,p));
-    while p > 0 && !hx::char_is_space(hx::char_before(s,p)) && hx::char_is_word(hx::char_before(s,p)) == word {
-        p = hx::prev_grapheme(s,p);
-    }
+    // At EOF the Rust implementation starts on the last scalar, then
+    // searches strictly before the preceding character for a separator.
+    var p = hx::prev_char(s,if pos == s.len { hx::prev_char(s,pos) } else { pos });
+    while p > 0 && !word_separator(hx::char_before(s,p)) { p = hx::prev_char(s,p); }
     return p;
 }
 
 fn word_right(s: const u8[:], pos: i64) -> i64 {
     var p = pos;
-    while p < s.len && hx::char_is_space(hx::char_at(s,p)) { p = hx::next_grapheme(s,p); }
-    let word = hx::char_is_word(hx::char_at(s,p));
-    while p < s.len && !hx::char_is_space(hx::char_at(s,p)) && hx::char_is_word(hx::char_at(s,p)) == word {
-        p = hx::next_grapheme(s,p);
-    }
+    while p < s.len && !word_separator(hx::char_at(s,p)) { p = hx::next_char(s,p); }
+    while p < s.len && word_separator(hx::char_at(s,p)) { p = hx::next_char(s,p); }
     return p;
 }
 

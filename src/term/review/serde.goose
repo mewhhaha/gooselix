@@ -4,6 +4,7 @@
 namespace review;
 
 import term.review.model;
+import term.review.schema;
 import lsp.jsonrpc;
 
 fn invalid(err: u8[>..]&, key: const u8[:]) {
@@ -137,8 +138,11 @@ fn from_bytes(s: Store&, bytes: const u8[:], err: u8[>..]&) -> bool {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
-    if error.len != 0 { format(err, "Invalid review sidecar: ", error); return false; }
+    if error.len != 0 { review_schema::syntax_error(bytes, error, err); return false; }
+    if !review_schema::valid(bytes, root, "Version", err) { return false; }
     let version = read_number(root, "version", err);
+    if version == 1 && !review_schema::valid(bytes, root, "Legacy", err) { return false; }
+    if version == 2 && !review_schema::valid(bytes, root, "ReviewSidecar", err) { return false; }
     if err.len > 0 { return false; }
     if version == 1 { read_legacy(s, root, err); }
     else if version == 2 {

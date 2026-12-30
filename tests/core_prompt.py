@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Compare regex searches, selection filters, and prompt input with Helix.
+
+The default mode checks digests of the fork's results without Cargo or grammars.
+Use --reference for a Helix checkout or --oracle to reuse its compiled adapter.
+"""
+
+import argparse
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from core_editor import ROOT, check, positions
+
+EXPECTED = {
+    "search": "a1357c672fb2ddef11d5323cb07ad62395f547dea70eb1cb2282e66ab341b922",
+    "history": "a60d246f0f10ea86524f987fca39e5a5b49b5058aee912537cc3fa040db10161",
+    "editing": "9af791e5a4cbef6326455762d19e93419c33e8bfd56f318e24d1ab9db0f7677a",
+    "registers": "794602e0a5ac844d2d78a5343abe42b85ac9f63921c7c656a6acdb66ea45889c",
+}
+
+
+def keyseq(text):
+    return "".join({" ": "<space>", "<": "<lt>", ">": "<gt>"}.get(c, c) for c in text)
+
+
+# fmt: off
+DOCUMENTS = [
+    "", "a", "b", "a\na\n", "aba abb c\nfoo aaa\n", "Aab A A B b a-b\n",
+    "foo\nbar\nfoo", "foo bar\n \n", "a\r\nb\r\na\r\n", "Hi\nAA🍣\naabba\n",
+    "HelloΚαλημέραΣςσÅabcdſxKk\n", "x 👨🏼‍💻 y\nz\n", "xxéé\nécafé\n",
+    "أكله bbb foo αβ好\n", "a\n\nb\nc\n", "a\nb\rafoo\n", "a / 123 xx 1.1 true false\n",
+]
+PATTERNS = [
+    "a", "A", ".", r"\w", r"\s", r"\pL+", r"\p{greek}", r"\b", r"\B", "^", "$",
+    "(?m)^", "(?-m)^", "(?-m)$", "(?R)$", "(?R)^", "(?s).*", "(?s).+?", r"\A", r"\z",
+    r"\b\w+\b", "a?", "a*", "a+", "a|b", "foo", "foo|bar", "oo", "a{0,2}", r"\w+",
+    "[ab]*", r"\b{start}", r"\b{end}", "[^a]+", r"\r?\n", r"\r", r"\n", " ", " +",
+    r"\d+", "🙂", "(?i)ss", "(?i)k", "s", r"(\w+)(.*)", "a*(b*)", "[^A-Z]+",
+    "(?x) a* b? ", "not here", "(", "[", "(?P<x>x)(?P<x>b)", "(?=aa)", r"\p{Greek}",
+    r"\x7f", r"\u{85}", "(?i)Σ", r"\p{ASCII}", "(?i:α+)", "x|", "|x", "(?:)",
+    "[a-z&&[^a]]", "[^a&&[^x]]", "[A-Z]", "[a-z]", r"\x{301}", "👨",
+]
+OPERATIONS = [
+    "/", "?", "2/", "3?", "v/", "v?", "s", "S", "%s", "%S", "K", "<A-K>", "vs", "vK",
+    "vS", "v<A-K>", "%v/", "%v?",
+]
+REPEAT = [
+    "", "", "", "", "n", "N", "2n", "3N", "vn", "vN", "v3n", "nN", "Nn", "n2n",
+    "N2N", "2n2N", "n<esc>n", "<esc>n",
+]
+# fmt: on
+
+
+def search():
+    rng = random.Random(13714)
+    for i in range(5200):
+        text = rng.choice(DOCUMENTS)
+        points = positions(text)
+        if len(points) == 1:
+            pairs = [[0, 0]]
+        elif i % 11 == 0:
+            pairs = [[points[-1], points[-1]]]
+        elif i % 7 == 0:
+            pairs = [[0, points[-1]]]
+        elif i % 5 == 0:
+            targets = sorted(
+                rng.sample(range(len(points) - 1), min(4, len(points) - 1))
+            )
+            pairs = [[points[j], points[j + 1]] for j in targets]
+            for pair in pairs:
+                if rng.choice([True, False]):
+                    pair.reverse()
+        elif i % 4 == 0:
+            pairs = [rng.sample(points, 2)]
+        else:
+            at = rng.randrange(0, len(points) - 1)
+            pairs = [[points[at], points[at + 1]]]
+            if i % 2:
+                pairs[0].reverse()
+        keys = (
+            rng.choice(OPERATIONS)
+            + keyseq(rng.choice(PATTERNS))
+            + "<ret>"
+            + rng.choice(REPEAT)
+        )
+        if i % 17 == 0:
+            # Helix orders distinct alternatives with a randomized HashSet.
+            # Use one selection when checking the exact * register contents.
+            keys = rng.choice(
+                ["*", "*n", "*N", "<A-*>n", "<A-*>N", "*2n", "%*n", "*vn", "*vN"]
+            )
+            pairs = pairs[:1]
+        if i % 13 == 0:
+            keys = ":set<space>search.wrap-around<space>false<ret>" + keys
+        if i % 19 == 0:
+            keys = ":set<space>search.smart-case<space>false<ret>" + keys
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
+# fmt: off
+HISTORY_TEXT = [
+    "foo bar baz\nfoo baz bar\n", "a α a αβ λ foo\nλ α\n", "a\n\nb\nc\n",
+    "a a bc/def b.c a 😼λ\n", "abab ABaz\nx\n'foo'.\n", "foo\n●bb.x ya. αβς\n",
+    "", "abacaba\nbaba\n", "foo-bar/start/next.foo end\n", "abc\nxyz\n",
+]
+HISTORY_START = [
+    "/a<ret>/b<ret>/c<ret>", "/foo<ret>?bar<ret>/baz<ret>", r"/a<ret>K.<ret>/b<ret>%s\w+<ret>",
+    "/a<ret>/aa<ret>/a<ret>", "/abc<ret>/a<ret>/ab<ret>", r"/\w+<ret>/\b<ret>/\s<ret>",
+    "/*<ret>/x<ret>", "/α<ret>?λ<ret>", "/b<ret>/[<ret>", "/a<ret>/foobar<esc>",
+    "%s.<ret>", "%S.<ret>", "y", "w", "", "", "",
+]
+HISTORY_OPS = [
+    "/", "?", "v/", "v?", "%s", "%S", "K", "<A-K>", "s", "vs", "vK", "vS", "/", "/", "/"
+]
+HISTORY_EDIT = [
+    "<tab>", "<tab><tab>", "<S-tab>", "<S-tab><tab>", "<tab><C-q><S-tab>", "<up>",
+    "<up><up><down>", "<down>", "<C-p><C-n>", "<C-p><C-p>", "<C-n><C-n>", "<C-r>/",
+    "<C-r>.", "<C-s>", '<C-r>"', "a<backspace>", "f<backspace>", "a<C-u>", "<backspace>a",
+    "<C-h>b", "a<left><C-d>", "foo<C-w>", "ab<C-a><C-k>", "a<left><tab>", "a<tab>",
+    "a<C-b>b<C-e>c", "<tab><left><tab>", "<C-p><C-u>a", r"\w<tab>", "", "(", "a",
+    "<up><tab>", "f<tab><S-tab>", "b<C-r>/", "<C-r>#",
+]
+HISTORY_END = [
+    "<ret>", "<ret>", "<ret>n", "<ret>N", "<ret>nN", "<ret>v2n", "<ret><C-o>",
+    "<ret><C-o><C-i>", "<ret>/<ret>", "<ret>?<ret>", "<ret>/<tab><ret>", "<esc>",
+    "<esc>n", "", "",
+]
+# fmt: on
+
+
+def history():
+    rng = random.Random(8261)
+    for i in range(2400):
+        text = rng.choice(HISTORY_TEXT)
+        offsets = positions(text)
+        start = rng.randrange(max(len(offsets) - 1, 1))
+        pair = [offsets[start], offsets[min(len(offsets) - 1, start + 1)]]
+        if i % 3 == 0:
+            pair.reverse()
+        if i % 10 == 0:
+            pair = [0, offsets[-1]]
+        keys = "".join(
+            rng.choice(part)
+            for part in (HISTORY_START, HISTORY_OPS, HISTORY_EDIT, HISTORY_END)
+        )
+        yield {"input": text, "ranges": [pair], "primary": 0, "keys": keys}
+
+
+# fmt: off
+def editing():
+    # Echo makes prompt edits observable in the command status.
+    for text in [
+        "abc foo.bar.baz", "abc ghi", "a b", "abc", "x/y.a/bb", "s/xy/z ", "λo/λ/🙂",
+        "αβ.δ§¿π", "a  b  c", "one-two.", "abc_ç-🎲π", "foo ab!cd ghij", "abcdef    abc",
+        "x y z ", "a/b/c/d",
+    ]:
+        for keys in [
+            "<C-w>", "<C-w><C-w>", "<C-left>x", "<C-left><C-left>x", "<A-b>x",
+            "<A-b><A-f>x", "<left><C-w>x", "<A-b><A-d>x", "<A-backspace>x", "<C-a><A-f>abc",
+            "<C-a><A-f><C-del>abc", "<C-a><A-f><A-f>x", "<C-a><C-right><C-right><A-d>",
+            "<left><left><left><left><C-del>x",
+        ]:
+            yield {"input": "abc\n", "ranges": [[0,1]], "primary": 0,
+                       "keys": ":echo<space>"+keyseq(text)+keys+"<ret>","commands": True}
+
+
+def registers():
+    for register in ["a", "b", "/", "_", ".", "#", "%"]:
+        for keys in [
+            "/b<ret>", "/b<ret>n", "/[<ret>n", "s.<ret>n", "K.<ret>n", "S.<ret>n",
+            "*", "*n", "<A-*>n", "/a<ret>/b<ret>n", "/b<ret>%sa<ret>n", "/<ret>n",
+            "/b<ret>/b<ret>/<up><up><ret>", "/b<ret>/<C-r>/<ret>", "s[<ret>n",
+            "/a<ret>/<esc>n", "?a<ret>%K.<ret>n", "s.<ret><C-o>",
+        ]:
+            yield {"input": "foo abba baba\n", "ranges": [[1,2]], "primary": 0,
+                       "keys": '/a<ret>"'+register+keys}
+# fmt: on
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--reference", type=Path, help="Checkout of mewhhaha/helix")
+    source.add_argument(
+        "--oracle", type=Path, help="Prebuilt scripts/differential.py adapter"
+    )
+    options = parser.parse_args()
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import differential
+
+    subprocess.run(["make", "build/test_cases"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        oracle = None
+        if options.oracle:
+            oracle = options.oracle.resolve()
+        elif options.reference:
+            oracle = differential.build(options.reference.resolve(), work)
+        for group in (search, history, editing, registers):
+            name = group.__name__
+            check(name, list(group()), differential, oracle, work, EXPECTED[name])
+
+
+if __name__ == "__main__":
+    main()

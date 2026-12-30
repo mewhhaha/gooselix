@@ -32,6 +32,7 @@ import term.commands.insert;
 import term.commands.movement;
 import term.render;
 import term.ui.formatter;
+import term.ui.text_decorations.diagnostics;
 import dap.breakpoints;
 import term.picker;
 
@@ -293,6 +294,7 @@ fn interactive(e: Editor&) -> bool {
         if service_tick(e) { dirty = true; }
         if picker_tick(e) { sync_services(e); dirty = true; }
         if auto_save(e,false) { sync_services(e); dirty = true; }
+        if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
         if dirty || e.redraw {
             out.clear();
             if tty.mouse != e.config.mouse {
@@ -314,6 +316,8 @@ fn interactive(e: Editor&) -> bool {
         timeout = save_timeout(e,timeout);
         if svc::git_pending() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
+        let diagnostics = tui::diagnostic_timeout(frame);
+        if diagnostics >= 0 { timeout = min(timeout,diagnostics); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }
         let ready = unix::hx_poll(tty.input,tty.signals,1,timeout);

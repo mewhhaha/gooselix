@@ -2,6 +2,7 @@
 namespace editor;
 import os;
 import core.position;
+import core.transaction;
 import core.selection;
 import core.syntax;
 import platform.linux;
@@ -56,13 +57,24 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     }
     if e.doc < 0 || opts.stdin {
         var data: u8[>..] = [];
-        if opts.stdin || (opts.files.len == 0 && !is_terminal(0)) { read_stdin(data); }
+        let from_input = opts.stdin || (opts.files.len == 0 && !is_terminal(0));
+        if from_input { read_stdin(data); }
         var text: u8[>..] = [];
         var name: u8[>..] = [];
         var bom = false;
         if !encoding::decode(data,"",text,name,bom) { fail(e,"Could not decode stdin"); return false; }
-        let id = new_buffer(e,"",text);
+        let id = if from_input { new_buffer(e,"","") } else { new_scratch(e) };
         switch(e,id);
+        if from_input && text.len > 0 {
+            // As in Editor::new_file_from_stdin, the incoming stream is one
+            // undoable edit and must not disappear as an unused scratch.
+            var t = hx::Transaction {};
+            hx::change(t,0,0,text);
+            t.selection.push(hx::point(0));
+            if !apply(e,t) { return false; }
+            checkpoint(e);
+            detect(e.docs[id],e.text);
+        }
         e.docs[id].bom = bom;
         e.docs[id].encoding.clear();
         e.docs[id].encoding.append(name);

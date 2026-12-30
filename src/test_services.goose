@@ -1981,7 +1981,64 @@ fn test_thread_cache() {
     svc::clear_result();
 }
 
+fn test_dynamic_symbols() {
+    svc::clear_result();
+    svc::update_buffer("/work/main.rs", "one\ntwo\n", "rust", "/work", true);
+    svc::start_workspace_symbols();
+    assert(svc::result.dynamic_symbols && svc::result.empty_menu && !svc::result.refresh_menu);
+    let stale = svc::symbol_generation;
+    svc::clear_result();
+    svc::workspace_query("two");
+    assert(svc::symbol_generation != stale && svc::symbol_due.deadline > 0);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("[{\"name\":\"two\",\"kind\":12,\"location\":{\"uri\":\"file:///work/main.rs\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":3}}}},{\"name\":\"second\",\"kind\":16,\"location\":{\"uri\":\"file:///work/second.rs\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":4,\"character\":0}}}}]", nodes, decoded);
+    assert(err.len == 0);
+    svc::symbol_picker(svc::connections[0], root, true, stale);
+    assert(!svc::busy());
+    svc::symbol_picker(svc::connections[0], root, true, svc::symbol_generation);
+    assert(svc::result.dynamic_symbols && svc::result.preview && svc::result.refresh_menu);
+    svc::clear_result();
+    var path: u8[>..] = [];
+    let a, b = svc::picker_target(0, path);
+    assert(a == 1 && b == 1 && path == "/work/main.rs");
+    path.clear();
+    let x, y = svc::picker_target(1, path);
+    assert(x == 2 && y == 4 && path == "/work/second.rs");
+    svc::accept(0);
+    assert(svc::result.selections[0] == hx::range(7, 4));
+    svc::clear_result();
+    svc::symbol_picker(svc::connections[0], root, true, svc::symbol_generation);
+    assert(!svc::busy() && svc::menu.items.len == 0);
+}
+
+// Compare many pairs in a single Wasm invocation. NUL separates the two
+// text fields and SOH encodes line breaks, including the final newline.
+fn hunk_cases(path: const u8[:]) {
+    var input: u8[>..] = [];
+    assert(read_file(path, input));
+    var changes: vcs::Hunk[>..] = [];
+    var out: u8[>..] = [];
+    var start = 0;
+    var mid = 0;
+    for i in input.len {
+        if input[i] == 1 { input[i] = '\n'; }
+        else if input[i] == 0 { mid = i; }
+        else if input[i] == '\n' {
+            assert(vcs::diff_hunks(input[start..mid], input[mid + 1..i], changes));
+            if start != 0 { out.push('\n'); }
+            for h in changes {
+                format(out, h.before_start, ",", h.before_end, ",", h.after_start, ",", h.after_end, ";");
+            }
+            start = i + 1;
+        }
+    }
+    print(out);
+}
+
 fn main() {
+    var hunks: u8[>..] = [];
+    if env("GOOSELIX_TEST_HUNKS", hunks) { hunk_cases(hunks); return; }
     var save: u8[>..] = [];
     if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];
@@ -2046,5 +2103,6 @@ fn main() {
     test_path_edits();
     test_refilter_completion();
     test_thread_cache();
+    test_dynamic_symbols();
     print("Service tests passed");
 }

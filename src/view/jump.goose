@@ -10,12 +10,28 @@ import view.document;
 struct JumpList {
     entries: ViewState[..30] = [],
     current: i64 = 0,
+    last_modified: i64[2] = [-1,-1],
 }
 
 fn clear_jumps(list: JumpList&) {
     for &s in list.entries { release_state(s); }
     list.entries.clear();
     list.current = 0;
+    list.last_modified = [-1,-1];
+}
+
+// A split of the same document clones its view. Duplicate range storage
+// as well, so navigating or closing either pane is independent.
+fn clone_jumps(dst: JumpList&, src: const JumpList&, view: i64) {
+    var copy: hx::Range[>..] = [];
+    for entry in src.entries {
+        copy.clear();
+        copy.append(stored_ranges(entry));
+        let item .= dst.entries.push(ViewState { view:view,doc:entry.doc, .. });
+        store_selection(item,copy,entry.primary);
+    }
+    dst.current = src.current;
+    dst.last_modified = src.last_modified;
 }
 
 fn forget_jumps(list: JumpList&, doc: i64) {
@@ -32,6 +48,8 @@ fn forget_jumps(list: JumpList&, doc: i64) {
     }
     list.entries.pop_n(list.entries.len-count);
     list.current = min(count,current);
+    // View::remove_document retains the two last-modified IDs. A later
+    // gm which names a closed document silently leaves the view in place.
 }
 
 fn same_jump(s: ViewState, doc: i64, ranges: const hx::Range[:], primary: i64) -> bool {

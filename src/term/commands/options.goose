@@ -9,6 +9,10 @@ import core.command_line;
 import core.chars;
 import lsp.jsonrpc;
 import term.commands.setting_names;
+import term.commands.option_objects;
+import term.config.validation;
+import view.clipboard;
+import view.graphics;
 import term.config;
 import term.settings;
 import view.editor;
@@ -31,41 +35,13 @@ fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
 
 fn string_option(c: const Config&, name: const u8[:]) -> bool {
     if name == "soft-wrap.wrap-indicator" { return (c.wrap_set & 8) != 0; }
-    if name == "terminal.command" || starts_with(name,"whitespace.render.") || ends_with(name,".command") {
-        return true;
-    }
-    for key,i in keys::SETTINGS { if key == name { return keys::STRING_SETTING[i]; } }
-    return false;
+    return config::text_option(name);
 }
 
 recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
     if name.len >= 512 { return false; }
-    if name == "terminal" {
-        if c.terminal_command.len == 0 { out.append("null"); return true; }
-        out.append("{\"args\":");
-        var args: u8[>..] = [];
-        if !config::arguments(c.terminal_args,"get","",args) || !compact_json(args,out) { return false; }
-        out.append(",\"command\":");
-        json::format_string(out,c.terminal_command);
-        out.push('}');
-        return true;
-    }
-    if starts_with(name,"terminal.") && c.terminal_command.len == 0 { return false; }
-    if name == "auto-pairs" && c.auto_pairs && c.pairs != "default" {
-        out.push('{');
-        var p = 0;
-        while p < c.pairs.len {
-            let at = hx::next_char(c.pairs,p);
-            if at >= c.pairs.len { return false; }
-            let end = hx::next_char(c.pairs,at);
-            if p > 0 { out.push(','); }
-            json::format_key(out,c.pairs[p..at]);
-            json::format_string(out,c.pairs[at..end]);
-            p = end;
-        }
-        out.push('}');
-        return true;
-    }
+    let special,ok = variant_json(c,name,out);
+    if special { return ok; }
     // SETTINGS is sorted by full serde name. Its finite key tree bounds
     // recursion even if the command contains thousands of path components.
     var prefix: u8[..512] = "";
@@ -127,7 +103,34 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::Node?, de
     if value.val == json::Value.Null {
         let bit = config::optional_wrap(name);
         if bit != 0 { config::reset_wrap(c,bit); return true; }
-        if name == "terminal" { c.terminal_command.clear(); c.terminal_args.clear(); return true; }
+        if name == "terminal" {
+            c.has_terminal = false;
+            c.terminal_command.clear();
+            c.terminal_args.clear();
+            return true;
+        }
+        if name == "smart-tab" {
+            c.has_smart_tab = false;
+            c.tab_smart = false;
+            c.tab_supersede = false;
+            return true;
+        }
+        if starts_with(name,"whitespace.render.") {
+            if name == "whitespace.render.default" {
+                c.whitespace_default = false;
+                c.view.whitespace = false;
+                return true;
+            }
+            for field,i in tui::WHITESPACE_NAMES {
+                if i < 5 && name[18..] == field { c.view.render_whitespace[i] = -1; return true; }
+            }
+        }
+        if name == "clipboard-provider.custom.yank-primary" || name == "clipboard-provider.custom.paste-primary" {
+            let i = if ends_with(name,"yank-primary") { 2 } else { 3 };
+            c.clipboard.commands[i] = clipboard::Span {};
+            c.clipboard.args[i] = clipboard::Span {};
+            return true;
+        }
     }
     if rpc::object(value) {
         var item .= value.first;
@@ -144,16 +147,18 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::Node?, de
             }
             return true;
         }
-        if name == "terminal" {
-            if rpc::string(value,"command").len == 0 { return false; }
-            c.terminal_args.clear();
-        } else {
-            var prefix: u8[..512] = "";
-            format(prefix,name,".");
-            var known = name == "whitespace.render";
-            for field in keys::SETTINGS { if starts_with(field,prefix) { known = true; break; } }
-            if !known { return false; }
-        }
+        if name == "clipboard-provider" || name == "clipboard-provider.custom" {
+            if name == "clipboard-provider" && !rpc::object(json::member(value,"custom")) { return false; }
+            c.clipboard = clipboard::Options {};
+            c.clipboard.name.append("custom");
+            c.clipboard_data.clear();
+        } else if starts_with(name,"clipboard-provider.custom.") {
+            if !config::group_option(name) || rpc::string(value,"command").len == 0 { return false; }
+            let action = name[26..];
+            let i = if action == "yank" { 0 } else if action == "paste" { 1 }
+                    else if action == "yank-primary" { 2 } else { 3 };
+            c.clipboard.args[i] = clipboard::Span {};
+        } else if !config::reset_group(c,name) { return false; }
         var child: u8[..512] = "";
         while item {
             if item.key.len == 0 || name.len+item.key.len+1 >= child.cap || contains(item.key,'.') { return false; }
@@ -164,10 +169,22 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::Node?, de
         }
         return true;
     }
+    if rpc::array(value) && config::group_option(name) && name != "gutters" &&
+       name != "auto-pairs" && name != "cursor-shape" {
+        return !value.first && config::reset_group(c,name);
+    }
     let s,is_text = json::as_string(value);
-    if is_text != (string_option(c,name) || name == "soft-wrap.wrap-indicator") { return false; }
+    if starts_with(name,"auto-pairs.") {
+        return is_text && update_pair(c,name[11..],s);
+    }
+    if is_text != config::text_option(name) { return false; }
+    if name == "whitespace.render" && is_text && s != "all" && s != "none" { return false; }
     var raw: u8[>..] = [];
     if is_text { raw.append(s); } else { rpc::value(raw,value); }
+    if config::array_option(name) && !config::valid_array(name,raw) { return false; }
+    if name == "auto-save" || name == "gutters" {
+        if !config::reset_group(c,name) { return false; }
+    }
     if name == "auto-pairs" { c.pairs.clear(); c.pairs.append("default"); }
     var ignored: u8[>..] = [];
     return config::option(c,name,"set",raw,ignored);
@@ -181,7 +198,7 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
     // Invalid nested keys or bad list elements must not publish half a change.
     var next = Config {};
     config::install(next,c);
-    if !write_setting(next,name,root) { return false; }
+    if !write_setting(next,name,root) || !clipboard::valid(next.clipboard) { return false; }
     config::install(c,next);
     return true;
 }
@@ -264,10 +281,35 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
     return true;
 }
 
+fn setting_error(key: const u8[:], value: const u8[:], err: u8[>..]&) -> bool {
+    let list = config::variants(key);
+    if list.len > 0 && value.len >= 2 {
+        var count = 0;
+        for _ in split(list,' ') { count += 1; }
+        format(err,"Failed to parse config: unknown variant \x60",value[1..value.len-1],"\x60, expected ");
+        if count > 2 { err.append("one of "); }
+        var first = true;
+        for variant in split(list,' ') {
+            if !first { err.append(if count == 2 { " or " } else { ", " }); }
+            format(err,"\x60",variant,"\x60");
+            first = false;
+        }
+    } else if key == "jump-label-alphabet" {
+        err.append("Failed to parse config: jump-label-alphabet must contain unique characters");
+    } else if key == "whitespace.render" {
+        err.append("Failed to parse config: data did not match any variant of untagged enum WhitespaceRender");
+    } else if key == "default-yank-register" || key == "mouse-yank-register" ||
+              starts_with(key,"whitespace.characters.") || key == "indent-guides.character" {
+        format(err,"Failed to parse config: invalid value: string ",value,", expected a character");
+    } else { return false; }
+    return true;
+}
+
 fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const u8[:]) {
     var key: u8[>..] = [];
     hx::to_lower_case(name,key);
-    let at,index = array_key(key);
+    let offset,index = array_key(key);
+    let at = if starts_with(key,"auto-pairs.") { -1 } else { offset };
     var current: u8[>..] = [];
     var err: u8[>..] = [];
     let ok = if at >= 0 { indexed_option(e.config,key,at,index,"",current) }
@@ -289,9 +331,9 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
     let applied = if at >= 0 { apply_setting(e.config,key[..at],array) }
                   else { apply_setting(e.config,key,updated) };
     if !applied {
-        if cmd == "toggle-option" && key == "line-number" && updated.len >= 2 {
-            format(err,"Failed to parse config: unknown variant \x60",updated[1..updated.len-1],"\x60, expected \x60absolute\x60 or \x60relative\x60");
-        } else { format(err,"Could not parse field \x60",arg,"\x60"); }
+        if cmd != "toggle-option" || !setting_error(key,updated,err) {
+            format(err,"Could not parse field \x60",arg,"\x60");
+        }
         command_error(e,cmd,err);
         return;
     }
@@ -300,7 +342,7 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
         format(status,"'",key,"' is now set to ",updated);
         message(e,status);
     }
-    if key == "auto-pairs" { refresh_pairs(e); }
+    if key == "auto-pairs" || starts_with(key,"auto-pairs.") { refresh_pairs(e); }
     e.config_changed = true;
     if !e.config.save_after_delay { e.save_due = -1; }
     e.redraw = true;

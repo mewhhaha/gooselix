@@ -57,7 +57,13 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     if e.config.editor_config { props = ec::lookup(name); }
     let charset = props.values[ec::CHARSET];
     let preferred = if charset >= 0 { ec::ENCODINGS[charset] } else { "" };
-    if meta.exists && !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
+    if meta.exists {
+        if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
+    } else {
+        let ending = props.values[ec::LINE_ENDING];
+        let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
+        text.append(if crlf { "\r\n" } else { "\n" });
+    }
     let id = new_buffer(e,name,text);
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
@@ -72,7 +78,6 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
 fn open_path(e: Editor&, file: const u8[:], pos: hx::Position, split: i64 = 0) -> bool {
     let id = load_document(e,file);
     if id < 0 { return false; }
-    if e.doc >= 0 && e.doc != id { push_jump(e); }
     switch(e,id,split);
     if pos.row > 0 || pos.col > 0 {
         select(e,hx::point(hx::pos_at_coords(e.text,pos,true)));
@@ -288,16 +293,16 @@ fn service_edits(e: Editor&) -> bool {
     }
     if e.mode != Mode.Insert { checkpoint(e); }
     for file,i in svc::result.files {
-        switch(e,ids[i]);
+        switch(e,ids[i],0,false);
         if !replace_document(e,svc::result.data[file.new_a..file.new_b]) {
-            switch(e,original);
+            switch(e,original,0,false);
             e.mode = mode;
             e.hidden_changed = true;
             return false;
         }
         checkpoint(e);
     }
-    if e.doc != original { switch(e,original); e.mode = mode; e.hidden_changed = true; }
+    if e.doc != original { switch(e,original,0,false); e.mode = mode; e.hidden_changed = true; }
     for r in svc::result.renames {
         if !rename_path(e,svc::result.data[r.old_a..r.old_b],svc::result.data[r.new_a..r.new_b],r.overwrite) {
             return false;
@@ -394,14 +399,14 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
     for i in e.docs.len {
         if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
         if !scratch && e.docs[i].path.len == 0 { continue; }
-        if e.doc != i { switch(e,i); }
+        if e.doc != i { switch(e,i,0,false); }
         if !save(e,"",force,format_on_save,code_actions) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;
         }
     }
-    if e.doc != current { switch(e,current); }
+    if e.doc != current { switch(e,current,0,false); }
     for n,i in access { e.docs[i].last_access = n; }
     e.mode = mode;
     e.restore_cursor = restore;

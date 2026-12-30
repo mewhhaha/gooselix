@@ -320,6 +320,7 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
     var p = 0;
     var paragraph_end = false;
     var in_list = false;
+    var loose_list = false;
     var list_indents: i64[..64] = [];
     var list_numbers: i64[..64] = [];
     while p < body.len {
@@ -341,14 +342,17 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
         let heading = level > 0 && (level == line.len || is_space(line[level]));
         let continuation = in_list && !list && !rule && !heading && !fence &&
                            !paragraph_end && indent > 0;
+        if in_list && list && paragraph_end { loose_list = true; }
         if doc.text.len > 0 {
             doc.text.push('\n');
             if paragraph_end || heading || fence || rule || (!continuation && in_list != list) {
                 doc.text.push('\n');
             }
+            if loose_list && !list && !continuation { doc.text.push('\n'); }
         }
         paragraph_end = heading || fence || rule;
         in_list = list || continuation;
+        if !in_list { loose_list = false; }
         if !in_list { list_indents.clear(); list_numbers.clear(); }
         if fence { p = markdown_fence(doc,theme,body,p,line,indent); continue; }
         if rule {
@@ -393,6 +397,9 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
             inline_markdown(doc,theme,line,base);
         }
     }
+    // A loose list ends both a paragraph and a top-level list. The Rust
+    // renderer removes one final blank line, leaving the other visible.
+    if in_list && loose_list { doc.text.append("\n\n"); }
 }
 
 fn code_offset(insertions: const i64[:], byte: i64) -> i64 {
@@ -463,7 +470,13 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
             return f.popup_measure;
         }
     } else { render_markdown(f,doc,body); }
-    let measure = wrap_text(doc.text,width,false,rows);
+    var measure = wrap_text(doc.text,width,false,rows);
+    // text::required_size allocates the full available width whenever
+    // any physical line wraps, even if a word moved to the next row.
+    for row,i in rows {
+        if i+1 >= rows.len { break; }
+        if find(doc.text[row.end..rows[i+1].start],"\n") < 0 { measure = width; break; }
+    }
     if body.len <= 131072 && doc.spans.len <= 8192 && rows.len <= 8192 {
         if !hit {
             f.popup_source.clear();

@@ -316,6 +316,47 @@ def errors(r):
     r.review("list", "f", error="Unsupported review sidecar version")
 
 
+def malformed(r):
+    r.write("source", "sample")
+    cases = [
+        ("", "EOF while parsing a value"),
+        ("{}", "missing field \x60version"),
+        ("[]", "invalid length"),
+        ("null", "expected struct Version"),
+        ("false", "expected struct Version"),
+        ("bad", "expected value"),
+        ('{"version"', "EOF while parsing an object"),
+        ('{"version":2,', "EOF while parsing a value"),
+        ('{"version":2,}', "trailing comma"),
+        ('{"version":2}x', "trailing characters"),
+        ('{"version":2.5}', "floating point"),
+        ('{"version":4294967296}', "expected u32"),
+        ('{"version":-1}', "expected u32"),
+        ('{"version":"2"}', "expected u32"),
+        ('{"version":1,"version":2,"comments":[]}', "duplicate field"),
+        ('{"version":1}', "missing field"),
+        ('{"version":1,"comments":[{}]}', "missing field"),
+        ('{"version":1,"comments":null}', "expected a sequence"),
+        ('{"version":2}', "missing field"),
+        ('{"version":2,"next_id":null}', "expected u64"),
+        ('{"version":2,"reviews":[null]}', "expected struct ReviewSession"),
+        ('{"version":2,"reviews":[{"aliases":[1]}]}', "expected a string"),
+        ('{"version":2,"reviews":[{"editor_only":"yes"}]}', "expected a boolean"),
+        ('{"version":2,"threads":[{"anchor":{"side":"xxx"}}]}', "unknown variant"),
+        ('{"version":2,"threads":[{"anchor":{"range":{"start":-1}}}]}', "expected usize"),
+        ('{\n  "version":2,\n  "next_id":1,"threads":[],"reviews":[],\n  "next_id":4}', "duplicate field"),
+        ('{"version":2,"next_id":1,"threads":[],"reviews":[],"next_\\u0069d":2}', "duplicate field"),
+    ]
+    for raw, reason in cases:
+        sidecar = r.write("source.review.json", raw)
+        r.review("list", "source", error=reason)
+        assert sidecar.read_bytes() == raw.encode()
+    # Ambiguous input must be rejected before the write transaction changes
+    # either field, even when both duplicate values are individually valid.
+    r.review("reply", "source", "--thread", "1", "--body", "test", error="duplicate field")
+    assert sidecar.read_bytes() == raw.encode()
+
+
 def revisions(r):
     r.init({"tracked": "first\n"})
     r.write("tracked", "second\n")
@@ -353,7 +394,7 @@ def main():
     parser.add_argument("--editor", type=Path)
     args = parser.parse_args()
     checks = 0
-    for test in (sessions, ambiguity, migration, deleted, directory, errors, revisions, concurrent):
+    for test in (sessions, ambiguity, migration, deleted, directory, errors, malformed, revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

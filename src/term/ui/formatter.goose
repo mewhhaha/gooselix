@@ -249,15 +249,21 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
             // can occupy the spare cell beyond that column. At the physical
             // terminal edge the cursor instead needs a new wrapped row.
             if p == end && at_text_width && at == available { p += 1; break; }
+            let boundary = p == end || !hx::char_is_word(hx::char_at(text,p));
             if at + width_here > available && p > first {
-                // Short unfinished words move as a unit. Long words can
-                // break at a grapheme boundary. Never split a wide glyph.
-                if word > first && word < p && col - word_col <= max_wrap { p = word; }
+                // In DocumentFormatter a word includes its trailing
+                // separator. A tab beginning inside the viewport can
+                // therefore end beyond the edge. Paint its visible cells
+                // here and start the next row after the tab.
+                if at < available && boundary { p = after; break; }
+                // A wide grapheme crossing the edge contributes to the
+                // max-wrap decision before it is returned to the buffer.
+                let extent = if at < available { at+width_here } else { at };
+                if word > first && word < p && extent-word_col <= max_wrap { p = word; }
                 break;
             }
             col = at + width_here;
             if p == end { p += 1; break; }
-            let boundary = !hx::char_is_word(hx::char_at(text, p));
             p = after;
             if boundary { word = p; word_col = col; }
         }
@@ -363,13 +369,15 @@ fn visible_line_end(text: const u8[:], row: i64, pos: i64, revision: i64) -> i64
 // just the visible rows. For wrapping we only need one screenful of logical
 // lines on each side of the cursor to determine the exact scroll anchor.
 fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: const Options&,
-                cursor: i64, current: i64, lines: i64, hints: const Inlay[:]) -> i64 {
+                cursor: i64, current: i64, lines: i64, hints: const Inlay[:],
+                resized: bool = false) -> i64 {
     let wrapped = wraps(vp.width, opts);
+    let follow = opts.follow_cursor || resized;
     let height = max(1, vp.height);
     vp.top = clamp(vp.top, 0, lines - 1);
     if !wrapped {
         vp.wrap_offset = 0;
-        if opts.follow_cursor {
+        if follow {
             vp.top = scroll_to(vp.top, current, height, opts.scrolloff);
             var col = vp.cache.visual_column;
             let h = first_inlay(hints,vp.cache.start);
@@ -387,7 +395,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         }
     } else { vp.left = 0; }
 
-    let track = wrapped && opts.follow_cursor;
+    let track = wrapped && follow;
     let first = if track { max(0, current - height) } else { vp.top };
     let past = min(lines, if track { current + height } else { first + height });
     var pos = cached_line_at(text, vp.cache, first, opts.revision);

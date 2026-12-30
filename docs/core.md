@@ -37,6 +37,7 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `transaction`, `history` | `transaction`, `history`, `history/compose` | Edit preparation and application, selection mapping, undo and redo branches |
 | `syntax`, `syntax/config`, `config` | `syntax`, `syntax/config`, `syntax/{tree_sitter,transport,layers,query,query_sources,query_result,predicates}`, `src/term/config` | Language table, configuration, parsing, injections and query evaluation |
 | `syntax/display`, `syntax/rainbow` | `syntax/highlighter`, `src/term/ui/syntax`, `src/tui/buffer` | Highlight spans, rainbow brackets and display cache |
+| `syntax::pretty_print_tree`, `indent::get_scopes`, inspection commands in `helix-term/src/commands/typed` | `syntax/inspect`, `src/term/commands/inspect` | Host syntax scopes, injection layer ancestry, pretty-printed subtrees, and visible highlight names from the active theme |
 | `syntax/textobject_cache` | `syntax/textobject_cache` | Per-revision indexes for grouped captures, with layer and query precedence |
 | `completion`, `diagnostic`, `diff` | `completion`, `diagnostic`, `diff` | Completion edits, diagnostic ranges and diffs |
 | `snippets`, `snippets/{active,elaborate,parser,render}` | `snippets`, `snippets/{active,elaborate,parser,render}` | Snippet syntax, expansion, rendering and tab stops |
@@ -60,7 +61,7 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
 
-Run `python3 -B tests/core_parity.py` for 142,199 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
+Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 
@@ -84,6 +85,13 @@ The structural tests cover 182,410 operations across 14 languages. They compare 
 ```sh
 python3 -B tests/core_syntax.py
 python3 -B tests/core_syntax.py --reference-dir ../helix/target/debug/deps
+```
+
+The inspection tests compare 12,628 popup bodies produced by the editor's command dispatcher. They cover the four `:tree-sitter-*` commands, including syntax errors, embedded languages, anonymous nodes and a document larger than the branch threshold. The reference mode requires both `helix_core` and `helix_view` from the same build.
+
+```sh
+python3 -B tests/core_inspect.py
+python3 -B tests/core_inspect.py --reference-dir ../helix/target/debug/deps
 ```
 
 Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, and 3,800 language-aware edits through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.

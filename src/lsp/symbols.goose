@@ -111,6 +111,7 @@ fn finish_locations() {
 var symbol_query: u8[>..] = [];
 var symbol_generation: i64 = 3;
 var symbol_due = event::Debounce {};
+var symbol_pending = false;
 
 fn begin_symbols(workspace: bool, refresh: bool) {
     begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version);
@@ -122,6 +123,7 @@ fn begin_symbols(workspace: bool, refresh: bool) {
 
 fn start_workspace_symbols() {
     symbol_query.clear();
+    symbol_pending = true;
     symbol_generation++;
     event::dismiss(symbol_due);
     begin_symbols(true, true);
@@ -134,6 +136,7 @@ fn current_symbols(context: i64) -> bool {
 }
 
 fn finish_symbols() {
+    if menu.dynamic_symbols { symbol_pending = false; }
     if menu.items.len > 0 { return; }
     if menu.dynamic_symbols { result.empty_menu = true; }
     else { status("No symbols found"); }

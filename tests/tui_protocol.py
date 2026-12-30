@@ -48,6 +48,53 @@ base = "#fedcba"
         self.assertIn(b"abetical", terminal.CSI.sub(b"", self.packet))
         return path
 
+    def test_merged_prefix_help(self):
+        self.file("config/helix/config.toml", b"""
+[keys.normal.m]
+s = "no_op"
+f = "move_char_left"
+left = "move_char_left"
+h = "move_char_left"
+g = ":q"
+j = ["move_line_down", "move_char_left"]
+q = ":e test.md"
+""")
+        path = self.file("keys.txt", b"sample\n")
+        self.start(path.name)
+        self.send(b"m")
+        terminal.Terminal.expect(self, b'test.md')
+        panel = "\n".join("".join(row) for row in self.frames.rows.values())
+        self.assertIn("left, f, h", panel)
+        self.assertIn("Close the current view.", panel)
+        self.assertIn('[Multiple commands]', panel)
+        self.assertIn(':open "test.md"', panel)
+        self.assertNotIn("Surround add", panel)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
+    def test_wrapped_display_and_align(self):
+        self.file("config/helix/config.toml", b"""
+[editor]
+scrolloff = 0
+text-width = 13
+[editor.soft-wrap]
+enable = true
+wrap-at-text-width = true
+[editor.indent-guides]
+render = true
+""")
+        path = self.file("wrap.txt", "123456789 测试 oui\n    abcde abcdefgh ijklmno\n\nx\n".encode())
+        self.start(path.name)
+        rows = self.frames.rows
+        self.assertTrue("".join(rows[0]).rstrip().endswith("测"))
+        self.assertIn("↪ 试 oui", "".join(rows[1]))
+        self.assertIn("│   ↪ ", "".join(rows[3]))
+        self.send(b"jzt")
+        terminal.Terminal.expect(self, b"1:12")
+        self.assertIn("↪ 试 oui", "".join(rows[0]))
+        self.send(b":q!\r")
+        self.finish()
+
     def test_completion_preview_abort(self):
         path = self.preview()
         # Control-C discards the preview. Only the typed prefix is written.

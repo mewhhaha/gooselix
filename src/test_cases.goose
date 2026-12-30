@@ -48,6 +48,7 @@ fn fixture(s: const u8[:]) {
     let id = editor::new_buffer(e,rpc::string(root,"file"),"");
     editor::switch(e,id);
     e.text.append(rpc::string(root,"input"));
+    e.docs[id].modified_since_accessed = e.text.len > 0;
     var r .= rpc::first(json::member(root,"ranges"));
     if r { e.ranges.clear(); }
     while r {

@@ -44,6 +44,7 @@ struct Document {
     revision: i64 = 0,
     last_access: i64 = 0,
     last_edit: i64 = 0,
+    modified_since_accessed: bool = false,
     start: i64 = 0,
     end: i64 = 0,
     trim_trailing: i64 = -1,

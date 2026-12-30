@@ -168,6 +168,48 @@ def insert_sequences(count, seed):
         yield dict(**rng.choice(states), keys=keys)
 
 
+def settings_commands(settings):
+    # Exercise deserialization as well as reading the initial object. The
+    # adapter drains config events so a second command sees the updated value.
+    for name in settings:
+        for value in ("bad", "0", "true"):
+            yield f"set {name} {value}"
+        yield f"toggle {name} invalid"
+    for name in ("smart-tab", "cursor-smear", "cursor-shape", "gutters", "lsp", "whitespace.render",
+                 "soft-wrap", "search", "file-picker", "statusline", "auto-save", "word-completion",
+                 "workspace-trust", "whitespace", "whitespace.characters", "terminal", "auto-pairs",
+                 "clipboard-provider.custom", "clipboard-provider.custom.yank",
+                 "clipboard-provider.custom.yank.args", "whitespace.render.tab",
+                 "whitespace.render.default", "auto-pairs.q", "shell.0"):
+        for value in ("null", "{}", "true", "0", "[]", '"hi"'):
+            yield f"set {name} {value}"
+        yield f"get {name}"
+    for name, values in {
+        "smart-tab": ["null", "true", '{"enable":false}'],
+        "terminal": ["{}", '{"args":[]}', '{"command":"x"}', '{"command":"x","args":["1","2"]}'],
+        "gutters": ['["diagnostics"]', '{"layout":["diagnostics"]}'],
+        "cursor-shape": ['{"insert":"bar"}', '{"normal":"underline"}'],
+        "auto-save": ["true", "false"],
+        "auto-pairs": ['{"q":"Q","a":"A"}', '{"q":"Q"}<ret>:set auto-pairs.q Z'],
+        "whitespace": ['{"render":{"space":"all"}}', '{"render":{"space":"all","default":"none"}}'],
+        "rulers": ["[33,48]", '["33"]', "[null]"],
+        "shell": ["[2]", "[]"],
+        "cursor-smear.frame-rate": ["600", "1", "0"],
+        "jump-label-alphabet": ["a", "abca"],
+    }.items():
+        for value in values:
+            yield f"set {name} {value}<ret>:get {name}"
+    yield 'set search.smart-case false<ret>:set search {"wrap-around":false}<ret>:get search'
+    yield 'set soft-wrap.enable true<ret>:set soft-wrap {"max-wrap":100}<ret>:get soft-wrap'
+    for action in ("get whitespace.render.default", "get whitespace.render.space",
+                   'set whitespace.render.tab "all"<ret>:get whitespace.render',
+                   'set whitespace.render.default "all"<ret>:get whitespace.render'):
+        yield 'set whitespace {"render":{"space":"all"}}<ret>:' + action
+    yield 'set terminal {"command":"x"}<ret>:get terminal.args'
+    yield 'set auto-pairs {"q":"Q"}<ret>:get auto-pairs.q'
+    yield 'set auto-pairs {"q":"Q"}<ret>:set auto-pairs.q Y<ret>:get auto-pairs.q'
+
+
 def commands():
     # Cover all serialized options, every intermediate object, and the
     # status produced by incomplete commands, expansions, flags and history.
@@ -201,7 +243,8 @@ def commands():
         'set soft-wrap {"enable":true}', 'toggle shell ["fish","-c"] ["sh","-c"]',
         'set terminal {"command":"term","args":[]}',
     ])
-    for command in cases:
+    cases.extend(settings_commands(settings))
+    for command in dict.fromkeys(cases):
         yield dict(input="hello world\nfoo bar\n", ranges=[[0, 1]], primary=0,
                    keys=f":{command}<ret>", commands=True)
 

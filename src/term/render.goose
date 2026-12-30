@@ -47,6 +47,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let doc = e.docs[id];
     let focused = view == e.tree.focus;
     var opts = display_options(e.config,doc);
+    opts.diagnostic_view = (view << 32) | id;
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
     opts.tabs = doc.indent == 0;
@@ -184,6 +185,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
                                 a,b,index,count,e.popup_offset);
         } else if e.title == "Hover" { tui::hover(f,e.popup,e.popup_offset); }
         else { tui::popup(f,e.title,e.popup,e.popup_offset); }
+        if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
     }
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }
     tui::end_frame(f,out);

@@ -115,7 +115,7 @@ fn paste_text(e: Editor&, text: const u8[:]) {
 fn paste_register(e: Editor&, name: i64, action: Paste) {
     var v = reg::Values {};
     read_register(e,name,v);
-    if v.items.len == 0 { message(e,"Register is empty"); exit_select(e); return; }
+    if v.items.len == 0 { exit_select(e); return; }
     paste(e,v,action,count(e));
 }
 
@@ -239,7 +239,7 @@ fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "undo" || cmd == "redo" || cmd == "earlier" || cmd == "later" {
         travel(e,if cmd == "undo" || cmd == "earlier" { -count(e) } else { count(e) },cmd == "earlier" || cmd == "later");
     } else if cmd == "jump_forward" || cmd == "jump_backward" { jump(e,if cmd == "jump_forward" { count(e) } else { -count(e) }); }
-    else if cmd == "save_selection" { push_jump(e); }
+    else if cmd == "save_selection" { push_jump(e); message(e,"Selection saved to jumplist"); }
     else { return false; }
     return true;
 }

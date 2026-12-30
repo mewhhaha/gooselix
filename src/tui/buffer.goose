@@ -156,12 +156,17 @@ root struct Frame {
     popup_values: bool = false,
     popup_width: i64 = -1,
     popup_measure: i64 = 0,
+    popup_pages: i64 = -1,
     cells: Cell[>..] = [],
     glyphs: u8[>..] = [],
     previous: Cell[>..] = [],
     prev_glyphs: u8[>..] = [],
     // Per-document decorations consumed by the next draw_view.
     diagnostics: Diagnostic[>..] = [],
+    diagnostic_view: i64 = -1,
+    diagnostic_line: i64 = -1,
+    diagnostic_due: i64 = -1,
+    diagnostic_tick: i64 = -1,
     hunks: Hunk[>..] = [],
     breakpoints: Breakpoint[>..] = [],
     highlights: Highlight[>..] = [],
@@ -229,6 +234,8 @@ fn themed(f: const Frame&, scope: const u8[:]) -> Style {
 }
 
 fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
+    f.diagnostic_tick = -1;
+    f.popup_pages = -1;
     // Limit memory even if a terminal reports a bogus 65535x65535 geometry.
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));

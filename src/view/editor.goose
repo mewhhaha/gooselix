@@ -39,6 +39,8 @@ struct FileEvent {
     deleted: bool, overwritten: bool,
 }
 
+struct Visit { view: i64, doc: i64 }
+
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
 root struct Editor {
@@ -66,6 +68,7 @@ root struct Editor {
     dirs: u8[>..] = [],
     pairs: hx::Pair[>..] = [],
     jumps: JumpList[>..] = [],
+    visits: Visit[>..] = [],
     status: u8[>..] = [],
     error: bool = false,
     quit: bool = false,
@@ -120,6 +123,9 @@ root struct Editor {
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
     prompt_primary: i64 = 0,
+    prompt_top: i64 = 0,
+    prompt_left: i64 = 0,
+    prompt_wrap: i64 = 0,
     prompt_history: i64 = -1,
     prompt_register: bool = false,
     prompt_original: u8[>..] = [],
@@ -296,6 +302,12 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
     return id;
 }
 
+// Helix initializes new documents with a single native line ending.
+// An existing empty file and an empty stdin stream stay byte-for-byte empty.
+fn new_scratch(e: Editor&) -> i64 {
+    return new_buffer(e,"",if e.config.default_crlf { "\r\n" } else { "\n" });
+}
+
 fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {
     for s,i in e.views {
         if s.view == view && s.doc == doc { return i; }
@@ -316,9 +328,9 @@ fn save_view(e: Editor&) {
     e.views[index].vp = e.tree.nodes[view].vp;
 }
 
-fn activate(e: Editor&, view: i64, doc: i64) {
+fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
     let old = e.doc;
-    let old_view = e.tree.focus;
+    let old_view = if source < 0 { e.tree.focus } else { source };
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[old],e.text); }
         e.text.clear();
@@ -333,10 +345,7 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
     var index = state_index(e,view,doc);
-    if index < 0 && old == doc { index = state_index(e,old_view,doc); }
-    if index < 0 {
-        for s,i in e.views { if s.doc == doc && s.view > 0 { index = i; break; } }
-    }
+    if index < 0 && source >= 0 && old == doc { index = state_index(e,old_view,doc); }
     if index >= 0 {
         let s = e.views[index];
         e.tree.nodes[view].vp = s.vp;
@@ -355,19 +364,90 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     refresh_pairs(e);
 }
 
-fn switch(e: Editor&, doc: i64, split: i64 = 0) {
+// Keep access histories per pane. The stored order is oldest to newest.
+// Removing a document also removes its history in panes that are hidden.
+fn forget_visits(e: Editor&, view: i64, doc: i64) {
+    var keep = 0;
+    for entry in e.visits {
+        if (view < 0 || view == entry.view) && (doc < 0 || doc == entry.doc) { continue; }
+        e.visits[keep] = entry;
+        keep += 1;
+    }
+    e.visits.pop_n(e.visits.len-keep);
+}
+
+fn last_visit(e: Editor&, view: i64) -> i64 {
+    for back in e.visits.len {
+        let i = e.visits.len-1-back;
+        if e.visits[i].view == view {
+            let id = e.visits[i].doc;
+            forget_visits(e,view,id);
+            return id;
+        }
+    }
+    return -1;
+}
+
+fn retire_document(e: Editor&, id: i64) {
+    forget_visits(e,-1,id);
+    for &state in e.views { if state.doc == id { release_state(state); } }
+    for &list in e.jumps { forget_jumps(list,id); }
+    unregister_file(e,id);
+    release_text(e.docs[id]);
+    e.docs[id].active = false;
+    e.hidden_changed = true;
+}
+
+fn leave_document(e: Editor&, target: i64) {
+    let old = e.doc;
+    let view = e.tree.focus;
+    if old < 0 || view <= 0 || !e.docs[old].active { return; }
+    var scratch = old != target && e.docs[old].path.len == 0 && !dirty(e);
+    if scratch {
+        for node,i in e.tree.nodes {
+            if node.view && node.doc == old && i != view { scratch = false; break; }
+        }
+        if scratch { retire_document(e,old); return; }
+    }
+    push_jump(e);
+    if old == target { return; }
+    forget_visits(e,view,old);
+    e.visits.push(Visit { view:view, doc:old });
+    if e.docs[old].modified_since_accessed {
+        e.docs[old].modified_since_accessed = false;
+        let list .= e.jumps[view];
+        if list.last_modified[0] != old {
+            list.last_modified[1] = list.last_modified[0];
+            list.last_modified[0] = old;
+        }
+    }
+}
+
+// Temporary activations for applying hidden edits, writes and history
+// traversal do not push jumps or change the pane's buffer history.
+fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
     if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
     save_view(e);
-    var view = e.tree.focus;
+    let source = e.tree.focus;
+    if split == 0 && record { leave_document(e,doc); }
+    var view = source;
     if split != 0 || view == 0 {
         view = tui::split(e.tree,doc,split == 1);
         if e.jumps.len <= view { e.jumps.resize(view+1,JumpList {}); }
         let list .= e.jumps[view];
         clear_jumps(list);
-        let _ = remember(list,view,doc,[hx::point(0)],0);
-        list.current = 0;
+        if source != 0 && doc == e.doc {
+            clone_jumps(list,e.jumps[source],view);
+            for i in e.visits.len {
+                let entry = e.visits[i];
+                if entry.view == source { e.visits.push(Visit { view:view,doc:entry.doc }); }
+            }
+        } else {
+            let _ = remember(list,view,doc,[hx::point(0)],0);
+            list.current = 0;
+        }
     }
-    activate(e,view,doc);
+    activate(e,view,doc,source);
 }
 
 fn focus(e: Editor&, view: i64) {
@@ -389,6 +469,7 @@ fn changed(e: Editor&) {
     e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     e.docs[e.doc].last_edit = e.serial;
+    e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
     e.syntax_stack.clear();
     e.follow = true;
@@ -436,7 +517,7 @@ fn push_jump(e: Editor&) {
 
 fn jump_to(e: Editor&, state: ViewState) {
     if !e.docs[state.doc].active { return; }
-    if state.doc != e.doc { switch(e,state.doc); }
+    if state.doc != e.doc { switch(e,state.doc,0,false); }
     e.ranges.clear();
     e.ranges.append(stored_ranges(state));
     e.primary = state.primary;

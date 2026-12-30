@@ -57,6 +57,7 @@ fn main() {
     test_help();
     test_status_config();
     test_formatter();
+    test_guides_and_split_resize();
     test_visual_offsets();
     test_document();
     test_widgets();
@@ -75,6 +76,7 @@ fn main() {
     test_markdown_layout();
     test_diagnostic_options();
     test_inline_diagnostics();
+    test_diagnostic_delay();
     test_display_options();
     test_wrap_windows();
     test_disjoint_views();
@@ -303,6 +305,7 @@ fn test_help() {
     assert(find(out,"left, f, h") >= 0 && find(out,"Move left") >= 0);
     assert(find(out,"Close the current view.") >= 0 && find(out,":open \"test.md\"") >= 0);
     assert(find(out,"A-minus") >= 0 && find(out,"@abc") >= 0 && find(out,"[Multiple commands]") >= 0);
+    assert(find(out,"A-minus") < find(out,"left, f, h") && find(out,"[Multiple commands]") < find(out,":open"));
 
     var registers = reg::Registers {};
     var values = reg::Values {};
@@ -399,6 +402,55 @@ fn test_formatter() {
     let p = tui::visible_rows(rows,crlf,vp,opts,0,0,3,hints);
     assert(p == 0 && rows[0].line_end == 2 && rows[1].start == 4);
     assert(rows[2].start == 16 && rows[2].end == 17 && rows[3].start == 18);
+
+    // A separator tab begins at column ten, with one column left.
+    rows.clear();
+    let tabbed = "1234567890\tZ";
+    tui::format_line(rows,tabbed,0,0,tabbed.len,11,opts,hints);
+    assert(rows.len == 2 && rows[0].end == 11 && rows[1].start == 11);
+    // The second two-cell grapheme makes the word longer than max-wrap.
+    // The first one stays on this row instead of moving the whole word.
+    rows.clear();
+    let double_width = "123456789 测试 oui";
+    tui::format_line(rows,double_width,0,0,double_width.len,13,opts,hints);
+    assert(rows.len == 2 && rows[1].start == find(double_width,"试"));
+}
+
+fn test_guides_and_split_resize() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    let source = "    abcde abcdefgh ijklmno\n\n       \nx\n";
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, soft_wrap: true,
+                              indent_guides: true, indent_width: 4, .. };
+    tui::begin_frame(f,16,9,"default");
+    tui::draw_view(f,f.bounds,vp,source,[hx::point(0)],0,"a","normal",false,true,opts);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"│   abcde") == 0 && find(out,"│   ↪ ") >= 0);
+    // Empty and whitespace-only rows inherit the last visible level.
+    let blank = find(source,"\n\n")+1;
+    var saw = false;
+    for y in 1..7 {
+        if tui::source_byte(f,0,y) == blank {
+            out.clear();
+            tui::snapshot(f,tui::rect(0,y,1,2),out);
+            assert(out == "│\n│");
+            saw = true;
+        }
+    }
+    assert(saw);
+
+    let lines = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    let cursor = [hx::point(12)];
+    opts.soft_wrap = false;
+    opts.follow_cursor = false;
+    opts.scrolloff = 1;
+    vp = tui::Viewport { width: 16, height: 8, .. };
+    // A non-focused pane keeps its manual scroll offset until resized.
+    tui::draw_view(f,f.bounds,vp,lines,cursor,0,"a","normal",false,false,opts);
+    assert(vp.top == 0);
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    assert(vp.top == 4 && vp.height == 4);
 }
 
 fn test_document() {
@@ -507,6 +559,24 @@ fn test_popup() {
     assert(find(out,"Documentation") >= 0 && find(out,"• one") >= 0);
     assert(find(out,"link") >= 0 && find(out,"example.com") < 0);
     assert(find(out,"fn main()") >= 0);
+    tui::begin_frame(f,40,14,"default");
+    tui::set_cursor(f,7,0,tui::BAR);
+    let room = tui::popup_area(f,120,26,false);
+    assert(tui::bottom(room) == 14 && room.width == 38);
+    assert(tui::popup_scroll(f,28,21,5) == 7 && f.popup_pages == 1);
+    assert(tui::popup_scroll(f,28,21,f.popup_pages-1) == 0 && f.popup_pages == 0);
+    assert(tui::popup_scroll(f,32,19,4) == 13 && f.popup_pages == 2);
+    assert(tui::popup_scroll(f,32,19,f.popup_pages-1) == 9 && f.popup_pages == 1);
+    let previous = tui::protocol.popup_border;
+    tui::protocol.popup_border = 1;
+    var text: u8[>..] = [];
+    for i in 12 { format(text,i+1,". paragraph\n\n"); }
+    tui::hover(f,text);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"▌") >= 0 && find(out,"▐") < 0);
+    assert(f.popup_rows.len == 24);
+    tui::protocol.popup_border = previous;
     for width in 0..15 {
         for height in 0..10 {
             tui::begin_frame(f,width,height,"default");
@@ -685,6 +755,35 @@ fn test_diagnostic_options() {
     assert(opts.diagnostics.end_of_line == 3 && opts.diagnostics.min_diagnostic_width == 8);
     assert(opts.diagnostics.max_wrap == 7 && opts.diagnostics.max_diagnostics == 4);
     assert(opts.diagnostics.prefix_len == 3 && opts.diagnostics.cursor_line == 2);
+}
+
+fn test_diagnostic_delay() {
+    var f = tui::Frame {};
+    assert(!tui::cursor_diagnostics(f,10,2,100));
+    assert(!tui::cursor_diagnostics(f,10,2,350000099));
+    assert(tui::cursor_diagnostics(f,10,2,350000100));
+    assert(!tui::cursor_diagnostics(f,10,3,400000000));
+    assert(!tui::cursor_diagnostics(f,20,3,800000000));
+    assert(tui::diagnostic_timeout(f) == -1);
+    var out: u8[>..] = [];
+    var view = tui::Viewport {};
+    let opts = tui::Options { line_numbers: false, diagnostic_view: 21, .. };
+    let text = "a\nZ";
+    let primary = [hx::point(0)];
+    for pass in 2 {
+        tui::begin_frame(f,70,12,"default");
+        tui::diagnostic(f,0,0,1,2,"warning");
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        out.clear();
+        tui::snapshot(f,f.bounds,out);
+        if pass == 0 {
+            assert(find(out,"a  warning") == 0 && find(out,"└─") < 0);
+            assert(f.diagnostic_tick == f.diagnostic_due && f.diagnostic_due >= 0);
+            f.diagnostic_due = 0;
+        } else {
+            assert(find(out,"└─warning") > 0 && tui::diagnostic_timeout(f) == -1);
+        }
+    }
 }
 
 fn test_inline_diagnostics() {

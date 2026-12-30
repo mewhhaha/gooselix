@@ -28,6 +28,7 @@ root struct Matcher {
     needle: i64[>..] = [],
     chars: i64[>..] = [],
     normalized: i64[>..] = [],
+    classified: i64[>..] = [],
     bonus: i64[>..] = [],
     row: Score[>..] = [],
     parents: i64[>..] = [],
@@ -159,7 +160,8 @@ fn prefix_bonus(start: i64, enabled: bool) -> i64 {
 }
 
 fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
-              trace: bool, matches: i64[>..]&, paths: bool, prefer: bool, base: i64 = 0) -> i64 {
+              trace: bool, matches: i64[>..]&, paths: bool, prefer: bool, base: i64 = 0,
+              classified: const i64[:] = []) -> i64 {
     var a = 0;
     var end = hay.len;
     if (kind == Kind.Prefix || kind == Kind.Exact) && !hx::char_is_space(needle[0]) {
@@ -179,6 +181,9 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
         }
     }
     if start < 0 { return -1; }
+    if classified.len > 0 {
+        return calculate_score(classified,bonuses,needle,start,start+needle.len,trace,matches,prefer);
+    }
     if trace { for j in needle.len { matches.push(start+j); } }
     var cell = Score { value:16 + 2 * bonuses[start],bonus:bonuses[start] };
     for i in 1..needle.len { cell = consecutive(cell,bonuses[start + i]); }
@@ -196,9 +201,14 @@ fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64
         start -= 1;
         if hay[start] == needle[n - 1] { n -= 1; }
     }
+    return calculate_score(hay,bonus,needle,start,end,trace,matches,prefer);
+}
+
+fn calculate_score(hay: const i64[:], bonus: const i64[:], needle: const i64[:],
+                   start: i64, end: i64, trace: bool, matches: i64[>..]&, prefer: bool) -> i64 {
     var cell = Score { value:16 + 2 * bonus[start],bonus:bonus[start] };
     if trace { matches.push(start); }
-    n = 1;
+    var n = 1;
     var gap = false;
     for i in start + 1..end {
         if hay[i] == needle[n] {
@@ -300,7 +310,7 @@ fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     var start = -1;
     var best = -1;
     for i in end {
-        if hay[i] != needle[0] { continue; }
+        if hay[i] != needle[0] || (m.classified.len > 0 && m.classified[i] != needle[0]) { continue; }
         let current = classify(m.chars[i],m.paths,trace);
         let bonus = if found { bonus_for(previous,current,m.paths) } else { m.bonus[i] };
         previous = current;
@@ -311,6 +321,9 @@ fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
         if bonus >= (if m.paths { 8 } else { 10 }) { break; }
     }
     if start < 0 { return -1; }
+    if !single && m.classified.len > 0 {
+        return calculate_score(m.classified,m.bonus,needle,start,start+needle.len,trace,m.positions,m.prefer_prefix);
+    }
     if trace { for j in needle.len { m.positions.push(start+j); } }
     if single { return 16+2*best; }
     var cell = Score { value:16+2*m.bonus[start],bonus:m.bonus[start] };
@@ -333,24 +346,33 @@ fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, tra
             return contiguous(m.chars[..end],m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix);
         }
     }
-    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix);
+    return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix,0,m.classified);
 }
 
 // Nucleo's prefilter and exact matcher apply simple folding directly.
 // Its matrix matcher folds by character class when normalization is off.
 // Lowercase forms with a different simple fold (such as final sigma)
-// consequently keep their original code point in the matrix.
-fn matrix_fold(m: Matcher&, needle: const i64[:]) {
-    if needle.len <= 1 || m.chars.len <= needle.len || m.chars.len*needle.len > 100000 { return; }
+// keep their original code point in the matrix and in score calculation.
+fn class_fold(m: Matcher&) {
+    for ch,i in m.chars {
+        if ch != m.normalized[i] && hx::char_is_lowercase(ch) {
+            if m.classified.len == 0 { m.classified.append(m.normalized); }
+            m.classified[i] = ch;
+        }
+    }
+}
+
+fn class_match(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     var a = 0;
     var b = m.chars.len;
     while a < b && m.normalized[a] != needle[0] { a += 1; }
     while b > a && m.normalized[b-1] != needle[needle.len-1] { b -= 1; }
-    if b-a <= needle.len { return; }
-    for i in a..b {
-        let c = m.chars[i];
-        if c != m.normalized[i] && hx::char_is_lowercase(c) { m.normalized[i] = c; }
+    if b-a < needle.len { return -1; }
+    if b-a == needle.len {
+        return contiguous(m.normalized,m.bonus,needle,Kind.Substring,trace,m.positions,
+                          m.paths,m.prefer_prefix,0,m.classified);
     }
+    return optimal(m.classified,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths,m.prefer_prefix);
 }
 
 // Most paths are ASCII and a single fuzzy atom rejects most candidates.
@@ -428,10 +450,13 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
         }
         let needle = m.needle[atom.start..atom.end];
         let ascii = m.chars.len == label.len;
-        if atom.kind == Kind.Fuzzy && atom.fold && !atom.normalize { matrix_fold(m,needle); }
+        m.classified.clear();
+        if atom.fold && !atom.normalize { class_fold(m); }
         let substring = atom.kind == Kind.Substring || (atom.kind == Kind.Fuzzy && needle.len == 1);
         let value = if !ascii && substring && needle.len < m.chars.len {
             unicode_substring(m,needle,trace)
+        } else if atom.kind == Kind.Fuzzy && m.classified.len > 0 {
+            class_match(m,needle,trace)
         } else if atom.kind == Kind.Fuzzy {
             optimal(m.normalized,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths,m.prefer_prefix)
         } else { literal_score(m,atom,needle,ascii,trace) };

@@ -65,6 +65,10 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt_ranges.clear();
     e.prompt_ranges.append(e.ranges);
     e.prompt_primary = e.primary;
+    let vp .= e.tree.nodes[e.tree.focus].vp;
+    e.prompt_top = vp.top;
+    e.prompt_left = vp.left;
+    e.prompt_wrap = vp.wrap_offset;
     return true;
 }
 
@@ -79,6 +83,10 @@ fn prompt_history(e: Editor&, direction: i64) {
     var values = reg::Values {};
     let id = prompt_register_id(e);
     if id < 0 { return; }
+    if is_regex_prompt(e.prompt_kind) {
+        restore_prompt_ranges(e);
+        restore_prompt_view(e);
+    }
     read_register(e,id,values);
     if values.items.len == 0 { return; }
     if e.prompt_history < 0 {
@@ -96,13 +104,16 @@ fn finish_prompt(e: Editor&, commit: bool) {
     var input: u8[>..] = [];
     input.append(e.prompt);
     let regex = is_regex_prompt(kind);
-    if regex || e.prompt_goto { restore_prompt_ranges(e); }
+    if (!commit && regex) || e.prompt_goto {
+        restore_prompt_ranges(e);
+        restore_prompt_view(e);
+    }
     e.prompt_goto = false;
     e.prompt_theme.clear();
     e.prompt_kind.clear();
     e.prompt_label.clear();
     e.prompt.clear();
-    e.prompt_ranges.clear();
+    if !regex || !commit { e.prompt_ranges.clear(); }
     e.prompt_options.clear();
     if !commit {
         if kind == "dap_parameter" { dap::cancel_parameters(); }
@@ -113,8 +124,11 @@ fn finish_prompt(e: Editor&, commit: bool) {
         read_register(e,name,previous);
         if input.len == 0 { input.append(reg::get(previous,0)); }
     }
-    if regex { query_regex(e,kind,input,true); }
-    else if kind == "command_mode" {
+    if regex {
+        if input.len > 0 && input != reg::get(previous,0) { let _ = push_pattern(e,name,input); }
+        query_regex(e,kind,input,true);
+        e.prompt_ranges.clear();
+    } else if kind == "command_mode" {
         if input.len > 0 && input != reg::get(previous,0) { let _ = reg::prepend(e.registers,':',input); }
         typed(e,input);
     } else if starts_with(kind,"shell_") {
@@ -154,19 +168,16 @@ fn update_prompt(e: Editor&) {
     e.prompt_complete = -1;
     if e.prompt_kind == "command_mode" { preview_command(e); }
     else if is_regex_prompt(e.prompt_kind) {
-        restore_prompt_ranges(e);
         query_regex(e,e.prompt_kind,e.prompt,false);
-        e.follow = true;
     }
 }
 
 fn prompt_key(e: Editor&, key: const u8[:]) {
     if key == "esc" || key == "C-c" { finish_prompt(e,false); return; }
-    if e.prompt_register {
+    if e.prompt_register && keys::character(key) >= 0 && key != "tab" && key != "ret" {
         e.prompt_register = false;
         e.prompt_dirty = true;
         let ch = keys::character(key);
-        if ch < 0 { return; }
         var values = reg::Values {};
         read_register(e,ch,values);
         let text = reg::get(values,0);
@@ -192,15 +203,17 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
     if key == "tab" || key == "S-tab" {
         complete_prompt(e,if key == "tab" { 1 } else { -1 });
         if e.prompt_kind == "command_mode" { preview_command(e); }
+        else if is_regex_prompt(e.prompt_kind) { query_regex(e,e.prompt_kind,e.prompt,false); }
         return;
     }
-    e.prompt_options.clear();
-    e.prompt_complete = -1;
     if key == "up" || key == "C-p" { prompt_history(e,1); }
     else if key == "down" || key == "C-n" { prompt_history(e,-1); }
     else {
-        if (key == "backspace" || key == "C-h") && e.prompt.len == 0 { finish_prompt(e,false); return; }
-        let _ = line::edit(e.prompt,e.prompt_pos,key);
+        let before = e.prompt.len;
+        if !line::edit(e.prompt,e.prompt_pos,key) { return; }
+        if e.prompt.len == before { return; }
     }
+    e.prompt_options.clear();
+    e.prompt_complete = -1;
     update_prompt(e);
 }

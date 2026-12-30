@@ -82,6 +82,7 @@ fn terminal_defaults(c: Config&) {
     var value: u8[>..] = [];
     var file: u8[>..] = [];
     if env("TMUX",value) && value.len > 0 && proc::which("tmux",file) {
+        c.has_terminal = true;
         c.terminal_command.append("tmux");
         c.terminal_args.append("split-window");
         return;
@@ -89,6 +90,7 @@ fn terminal_defaults(c: Config&) {
     value.clear();
     file.clear();
     if env("WEZTERM_UNIX_SOCKET",value) && value.len > 0 && proc::which("wezterm",file) {
+        c.has_terminal = true;
         c.terminal_command.append("wezterm");
         c.terminal_args.append("cli\0split-pane");
     }

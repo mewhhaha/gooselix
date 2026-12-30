@@ -15,7 +15,7 @@ fn hover(f: Frame&, body: const u8[:], half_pages: i64 = 0) {
     let style = themed(f,"ui.popup");
     let a = popup_panel(f,width+2*padding,rows.len+2*padding,false,draw,style);
     let viewport = inner(a,Margin { horizontal: padding, vertical: padding });
-    let offset = popup_scroll(rows.len,viewport.height,half_pages);
+    let offset = popup_scroll(f,rows.len+2*padding,a.height,half_pages);
     paragraph(f,viewport,doc.text,rows,offset,style,doc.spans);
-    scrollbar(f,a,rows.len+2*padding,offset,style);
+    scrollbar(f,a,rows.len+2*padding,offset,style,draw,draw);
 }

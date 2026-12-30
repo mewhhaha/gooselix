@@ -8,7 +8,9 @@ import tui.widgets.list;
 import term.ui.markdown;
 
 fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool) -> Rect {
-    let a = clip_bottom(f.bounds,1);
+    // Popups occupy a compositor layer above both the status and
+    // message rows. The last terminal row is available for content.
+    let a = f.bounds;
     let rel_x = max(0,f.cursor.x);
     let rel_y = clamp(f.cursor.y,0,a.height);
     let above = rel_y;
@@ -30,8 +32,7 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
     let inner = clip_right(clip_left(content,1),1);
     var rows: TextLine[>..] = [];
     let _ = wrap_text(doc.text,inner.width,false,rows);
-    let page = max(1,inner.height / 2);
-    let offset = min(max(0,rows.len - inner.height),clamp(half_pages,0,rows.len) * page);
+    let offset = popup_scroll(f,rows.len,inner.height,half_pages);
     paragraph(f,inner,doc.text,rows,offset,style,doc.spans);
     scrollbar(f,content,rows.len,offset,style);
 }
@@ -64,6 +65,11 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
     a
 }
 
-fn popup_scroll(rows: i64, height: i64, half_pages: i64) -> i64 {
-    min(max(0,rows-height),clamp(half_pages,0,rows)*max(1,height/2))
+fn popup_scroll(f: Frame&, rows: i64, height: i64, half_pages: i64) -> i64 {
+    let step = max(1,height/2);
+    let offset = min(max(0,rows-height),clamp(half_pages,0,rows)*step);
+    // Keep only reachable half pages. Scrolling past the bottom must not
+    // require additional Ctrl-u presses to leave the last page.
+    f.popup_pages = (offset+step-1)/step;
+    offset
 }

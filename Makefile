@@ -71,6 +71,7 @@ test: check all $(TESTS)
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py
+	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/tui_cursor.py
 	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/helix.py

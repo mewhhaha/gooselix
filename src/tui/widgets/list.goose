@@ -26,13 +26,17 @@ fn item_at(f: const Frame&, x: i64, y: i64) -> i64 {
     if index < f.list_count { index } else { -1 }
 }
 
-fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style, left: bool = false) {
+fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style,
+             left: bool = false, on_border: bool = false) {
     if total <= a.height || a.height == 0 || a.width == 0 { return; }
     let thumb = min(a.height, (a.height * a.height + total - 1) / total);
     let at = (a.height - thumb) * offset / max(1, total - a.height);
     let color = get_style(f.theme, "ui.menu.scroll");
     for i in a.height {
-        let fg = if i >= at && i < at + thumb { color.fg } else { color.bg };
-        put(f,right(a) - 1,a.y + i,if left { "▌" } else { "▐" },1,patch(base,Style { fg: fg, .. }));
+        let selected = i >= at && i < at + thumb;
+        if !selected && left { continue; }
+        let fg = if selected { color.fg } else { color.bg };
+        let x = if on_border { right(a) } else { right(a)-1 };
+        put(f,x,a.y + i,if left { "▌" } else { "▐" },1,patch(base,Style { fg: fg, .. }));
     }
 }

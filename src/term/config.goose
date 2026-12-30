@@ -6,6 +6,8 @@ import json;
 import core.chars;
 import term.settings;
 import term.keymap;
+import term.config.validation;
+import term.commands.setting_names;
 import loader.toml;
 import stdx.path;
 import view.graphics;
@@ -71,6 +73,7 @@ fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]
 // A missing optional value differs from an explicit value equal to its
 // fallback. Rendering always operates on concrete values.
 fn optional_wrap(name: const u8[:]) -> i64 {
+    if name == "soft-wrap.enable" { return 16; }
     if name == "soft-wrap.max-wrap" { return 1; }
     if name == "soft-wrap.max-indent-retain" { return 2; }
     if name == "soft-wrap.wrap-at-text-width" { return 4; }
@@ -84,6 +87,7 @@ fn reset_wrap(c: editor::Config&, bit: i64) {
     if bit == 2 { c.view.max_indent_retain = v.max_indent_retain; }
     if bit == 4 { c.view.wrap_at_text_width = v.wrap_at_text_width; }
     if bit == 8 { c.view.wrap_indicator = v.wrap_indicator; }
+    if bit == 16 { c.view.soft_wrap = v.soft_wrap; }
     c.wrap_set &= ~bit;
 }
 
@@ -91,7 +95,20 @@ fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u
     let bit = optional_wrap(name);
     if op == "get" && bit != 0 && (c.wrap_set & bit) == 0 { out.append("null"); return true; }
     if !raw_option(c,name,op,value,out) { return false; }
-    if op != "get" { c.wrap_set |= bit; }
+    if op != "get" {
+        c.wrap_set |= bit;
+        if starts_with(name,"terminal.") { c.has_terminal = true; }
+        if starts_with(name,"smart-tab.") { c.has_smart_tab = true; }
+        if name == "whitespace.render" {
+            c.whitespace_specific = starts_with(value,"{");
+            c.whitespace_default = c.whitespace_specific && toml::field(value,"default").len > 0;
+        }
+        if starts_with(name,"whitespace.render.") {
+            if !c.whitespace_specific && name != "whitespace.render.default" { c.view.whitespace = false; }
+            c.whitespace_specific = true;
+            if name == "whitespace.render.default" { c.whitespace_default = true; }
+        }
+    }
     return true;
 }
 
@@ -118,7 +135,7 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "mouse" { return boolean(c.mouse,op,value,out); }
     if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
     if name == "auto-pairs" { return boolean(c.auto_pairs,op,value,out); }
-    if name == "smart-tab.enable" || name == "smart-tab" { return boolean(c.tab_smart,op,value,out); }
+    if name == "smart-tab.enable" { return boolean(c.tab_smart,op,value,out); }
     if name == "smart-tab.supersede-menu" { return boolean(c.tab_supersede,op,value,out); }
     if name == "continue-comments" { return boolean(c.continue_comments,op,value,out); }
     if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
@@ -183,7 +200,6 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
         }
         if !arguments(shell,op,value,out) { return false; }
         let program,rest,_ = split_once(shell,0);
-        if program.len == 0 { return false; }
         c.shell.clear(); c.shell.append(program);
         c.shell_args.clear(); c.shell_args.append(rest);
         return true;
@@ -213,17 +229,17 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "soft-wrap.enable" { return boolean(v.soft_wrap,op,value,out); }
     if name == "indent-guides.render" { return boolean(v.indent_guides,op,value,out); }
     if name == "cursor-smear.enabled" { return boolean(v.cursor_smear,op,value,out); }
-    if name == "cursor-smear.duration" { return integer(v.smear_duration,op,value,out,1,10000); }
-    if name == "cursor-smear.max-distance" { return integer(v.smear_max_distance,op,value,out,1,10000); }
-    if name == "cursor-smear.frame-rate" { return integer(v.smear_frame_rate,op,value,out,1,240); }
+    if name == "cursor-smear.duration" { return integer(v.smear_duration,op,value,out,0,2147483647); }
+    if name == "cursor-smear.max-distance" { return integer(v.smear_max_distance,op,value,out,0,65535); }
+    if name == "cursor-smear.frame-rate" { return integer(v.smear_frame_rate,op,value,out,0,65535); }
     if name == "cursor-shape.insert" { return shape(v.cursor_insert,op,value,out); }
     if name == "cursor-shape.normal" { return shape(v.cursor_normal,op,value,out); }
     if name == "cursor-shape.select" { return shape(v.cursor_select,op,value,out); }
     if name == "scrolloff" { return integer(v.scrolloff,op,value,out,0,65535); }
     if name == "scroll-lines" { return integer(c.scroll_lines,op,value,out,-65535,65535); }
-    if name == "text-width" { return integer(c.text_width,op,value,out,1,65535); }
-    if name == "completion-trigger-len" { return integer(c.trigger_len,op,value,out,1,255); }
-    if name == "gutters.line-numbers.min-width" { return integer(v.min_line_width,op,value,out,1,20); }
+    if name == "text-width" { return integer(c.text_width,op,value,out,0,2147483647); }
+    if name == "completion-trigger-len" { return integer(c.trigger_len,op,value,out,0,255); }
+    if name == "gutters.line-numbers.min-width" { return integer(v.min_line_width,op,value,out,0,65535); }
     if name == "soft-wrap.max-wrap" { return integer(v.max_wrap,op,value,out,0,65535); }
     if name == "soft-wrap.max-indent-retain" { return integer(v.max_indent_retain,op,value,out,0,65535); }
     if name == "indent-heuristic" {
@@ -261,17 +277,66 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     }
     if name == "jump-label-alphabet" {
         if op == "get" { out.append(c.labels); }
-        else if value.len >= 2 { c.labels.clear(); c.labels.append(value); }
+        else if unique_alphabet(value) { c.labels.clear(); c.labels.append(value); }
         else { return false; }
         return true;
     }
     return false;
 }
 
+// Replacing a whole JSON object restores omitted fields to the defaults
+// of that object. Editing one leaf leaves all its siblings untouched.
+fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
+    if name == "terminal" {
+        c.has_terminal = true;
+        c.terminal_command.clear();
+        c.terminal_args.clear();
+        return true;
+    }
+    if name == "whitespace.render" {
+        c.whitespace_specific = true;
+        c.whitespace_default = false;
+        c.view.whitespace = false;
+        for &setting in c.view.render_whitespace { setting = -1; }
+        return true;
+    }
+    var defaults = editor::Config {};
+    var raw: u8[>..] = [];
+    var ignored: u8[>..] = [];
+    var found = false;
+    for key in keys::SETTINGS {
+        if key.len <= name.len || key[name.len] != '.' || !starts_with(key,name) { continue; }
+        found = true;
+        let bit = optional_wrap(key);
+        if bit != 0 { reset_wrap(c,bit); continue; }
+        raw.clear();
+        if !option(defaults,key,"get","",raw) || !option(c,key,"set",raw,ignored) { return false; }
+    }
+    return found;
+}
+
 struct MapNode {
     prefix: u8[..192] = "",
     key: u8[..64] = "",
     raw: const u8[:],
+}
+
+fn valid_action(command: const u8[:]) -> bool {
+    if command.len == 0 { return false; }
+    if command[0] == ':' {
+        let line = trim(command[1..]);
+        var end = 0;
+        while end < line.len && line[end] > ' ' { end += 1; }
+        return keys::typed(line[..end]) >= 0;
+    }
+    if command[0] != '@' { return keys::static_id(command) >= 0; }
+    var key: u8[>..] = [];
+    var p = 1;
+    while p < command.len {
+        p = keys::parse_macro(command,p,key);
+        if p < 0 { return false; }
+    }
+    true
 }
 
 fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:],
@@ -301,8 +366,9 @@ fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: cons
                 node.key.append(name);
             }
         } else if task.raw[0] == '[' {
-            if !toml::array(task.raw,action,0) { return false; }
-        } else if !toml::decode(task.raw,action) { return false; }
+            if !valid_array("keys",task.raw) || !toml::array(task.raw,action,0) { return false; }
+            for cmd in split(action,0) { if !valid_action(cmd) { return false; } }
+        } else if !quoted(task.raw) || !toml::decode(task.raw,action) || !valid_action(action) { return false; }
         if !keys::bind(c,mode,task.prefix,task.key,action) { return false; }
     }
     return true;
@@ -311,8 +377,9 @@ fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: cons
 fn load_pairs(c: editor::Config&, name: const u8[:], raw: const u8[:]) -> bool {
     if c.pairs == "default" { c.pairs.clear(); }
     var val: u8[>..] = [];
-    if !toml::decode(raw,val) || name.len == 0 || val.len == 0 || hx::next_char(name,0) != name.len ||
+    if !quoted(trim(raw)) || !toml::decode(raw,val) || name.len == 0 || val.len == 0 || hx::next_char(name,0) != name.len ||
         hx::next_char(val,0) != val.len { return false; }
+    c.auto_pairs = true;
     c.pairs.append(name);
     c.pairs.append(val);
     return true;
@@ -337,7 +404,9 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
         let key = current.key[..];
         let raw = current.raw;
         if raw.len == 0 { return false; }
+        if raw[0] == '{' && !group_option(key) { return false; }
         if raw[0] == '{' && key != "auto-pairs" && key != "whitespace.render" {
+            if key == "terminal" { c.has_terminal = true; }
             for item in toml::elements(raw) {
                 let at = toml::key_end(item,0,'=');
                 if at < 0 { return false; }
@@ -347,9 +416,11 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
             }
             continue;
         }
-        if key == "workspace-trust.trusted" || key == "workspace-lsp-roots" || key == "shell" {
-            if !option(c,key,"set",raw,ignored) { return false; }
+        if array_option(key) {
+            if !valid_array(key,raw) || !option(c,key,"set",raw,ignored) { return false; }
         } else if key == "auto-pairs" && raw[0] == '{' {
+            if c.pairs == "default" { c.pairs.clear(); }
+            c.auto_pairs = true;
             for item in toml::elements(raw) {
                 let at = toml::key_end(item,0,'=');
                 var left: u8[>..] = [];
@@ -357,9 +428,14 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
             }
         } else {
             value.clear();
-            if !toml::decode(raw,value) { return false; }
-            let known = option(c,key,"set",value,ignored);
-            if !known && starts_with(key,"clipboard-provider") { return false; }
+            if key == "whitespace.render" && raw[0] == '{' {
+                for item in toml::elements(raw) {
+                    let at = toml::key_end(item,0,'=');
+                    if at < 0 || !quoted(trim(item[at+1..])) { return false; }
+                }
+            } else if quoted(raw) != text_option(key) { return false; }
+            if !toml::decode(raw,value) || !option(c,key,"set",value,ignored) { return false; }
+            if key == "auto-pairs" { c.pairs.clear(); c.pairs.append("default"); }
         }
     }
     true
@@ -369,7 +445,21 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
     var r = toml::Reader {};
     var name: u8[>..] = [];
     while toml::next(text,r) {
-        if r.header { continue; }
+        if r.header {
+            let category,section,_ = split_once(r.section,'.');
+            var valid = !r.list;
+            if category == "editor" {
+                valid = valid && group_option(section);
+                if section == "terminal" { c.has_terminal = true; }
+                if section == "auto-pairs" && c.pairs == "default" { c.pairs.clear(); c.auto_pairs = true; }
+                if section == "whitespace.render" { c.whitespace_specific = true; }
+            } else if category == "keys" {
+                let mode,_,_ = split_once(section,'.');
+                valid = valid && (section.len == 0 || mode == "normal" || mode == "insert" || mode == "select");
+            } else { valid = valid && r.section == "theme"; }
+            if !valid { format(err,"Unknown configuration table ",r.section); return false; }
+            continue;
+        }
         let raw = text[r.start..r.end];
         if starts_with(r.section,"keys.") {
             let mode,rest,_ = split_once(r.section[5..],'.');
@@ -393,7 +483,7 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
             continue;
         }
         if r.section == "editor.auto-pairs" {
-            if !load_pairs(c,r.key,raw) { return false; }
+            if !load_pairs(c,r.key,raw) { format(err,"Invalid pair ",r.key); return false; }
             continue;
         }
         name.clear();
@@ -403,7 +493,7 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
             if !load_option(c,"",raw) { err.append("Invalid editor settings"); return false; }
             continue;
         }
-        if !starts_with(name,"editor.") { continue; }
+        if !starts_with(name,"editor.") { format(err,"Unknown configuration key ",name); return false; }
         if !load_option(c,name[7..],raw) { format(err,"Invalid value for ",name); return false; }
     }
     if r.error { format(err,"Malformed TOML near byte ",r.pos); return false; }
@@ -441,6 +531,7 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.commands.clear(); c.commands.append(src.commands);
     c.pairs.clear(); c.pairs.append(src.pairs);
     c.auto_pairs = src.auto_pairs;
+    c.has_smart_tab = src.has_smart_tab;
     c.tab_smart = src.tab_smart;
     c.tab_supersede = src.tab_supersede;
     c.continue_comments = src.continue_comments;
@@ -457,6 +548,8 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.workspace_roots.clear(); c.workspace_roots.append(src.workspace_roots);
     c.native_line_ending = src.native_line_ending;
     c.wrap_set = src.wrap_set;
+    c.whitespace_specific = src.whitespace_specific;
+    c.whitespace_default = src.whitespace_default;
     c.preview_completion = src.preview_completion;
     c.completion_replace = src.completion_replace;
     c.middle_click_paste = src.middle_click_paste;
@@ -504,6 +597,7 @@ fn install(c: editor::Config&, src: const editor::Config&) {
     c.hint_limit = src.hint_limit;
     c.auto_signature_help = src.auto_signature_help;
     c.display_signature_docs = src.display_signature_docs;
+    c.has_terminal = src.has_terminal;
     c.terminal_command.clear(); c.terminal_command.append(src.terminal_command);
     c.terminal_args.clear(); c.terminal_args.append(src.terminal_args);
     c.lsp = src.lsp;

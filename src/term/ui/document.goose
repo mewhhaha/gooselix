@@ -5,6 +5,7 @@ namespace tui;
 import term.ui.color;
 import term.ui.cursor_graphics;
 import std;
+import os;
 import core.chars;
 import core.graphemes;
 import core.selection;
@@ -77,28 +78,25 @@ fn draw_hint(f: Frame&, hint: Inlay, x: i64, y: i64, line: Rect, style: Style) {
     }
 }
 
-fn guide_limit(text: const u8[:], row: VisualLine, left: i64, width: i64,
-               indent: i64, opts: const Options&) -> i64 {
-    if !opts.indent_guides || row.part != 0 || !row.leading { return 0; }
-    var col = row.prefix;
-    var p = row.start;
-    while p < row.line_end && col < left+width+indent && (text[p] == ' ' || text[p] == '\t') {
-        let after = hx::next_grapheme(text,p,true);
-        col += hx::grapheme_width(text,p,col,opts.tab_width,after);
-        p = after;
+// Paint guides after the row. The first non-whitespace grapheme sets
+// the level, including virtual wrap indicators. A whitespace-only row
+// inherits the preceding visible row's level.
+fn draw_indent_guides(f: Frame&, v: const ViewContext&, opts: const Options&,
+                      y: i64, level: i64, width: i64) {
+    let first = (v.left+width-1)/width + opts.indent_skip_levels;
+    let past = min(level/width,(v.left+v.body.width+width-1)/width);
+    for i in first..past {
+        let x = v.body.x + i*width-v.left;
+        let cell = cell_at(f,x,y);
+        put(f,x,y,opts.indent_character,1,patch(cell.style,v.paint.guide),cell.source);
     }
-    return col/indent*indent;
 }
 
 fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, style: Style,
-            x: i64, y: i64, width: i64, pos: i64, guides: i64) {
-    let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+            x: i64, y: i64, width: i64, pos: i64) {
     let markers = show_whitespace(opts,3);
     for at in max(view.body.x, x)..min(right(view.body), x + width) {
-        let column = at - view.body.x + view.left;
-        if column < guides && column % indent == 0 && column / indent >= opts.indent_skip_levels {
-            put(f,at,y,opts.indent_character,1,patch(style,view.paint.guide),pos);
-        } else if markers {
+        if markers {
             let id = if at == x { 3 } else { 5 };
             put(f,at,y,opts.whitespace_characters[id],1,patch(style,view.paint.whitespace),pos);
         } else { put(f,at,y," ",1,style,pos); }
@@ -138,9 +136,11 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
     var overlay = OverlayCursor {};
     var syntax_cursor = OverlayCursor {};
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
+    var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
     if !v.preview {
-        measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts);
+        let expanded = !v.focused || cursor_diagnostics(f,opts.diagnostic_view,v.current_row,clock_ns());
+        measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts,expanded);
     }
     var next_y = v.body.y-diagnostics.skip;
     for row, i in rows {
@@ -161,12 +161,32 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         decorate_line(f, v, opts, row, y, selected);
         var col = row.prefix;
         var p = row.start;
-        let guides = guide_limit(text,row,v.left,v.body.width,indent,opts);
+        var leading = opts.indent_guides && row.leading;
+        if !row.leading { indent_level = 0; }
+        if leading && row.part > 0 && opts.wrap_indicator.len > 0 {
+            let width = text_width(opts.wrap_indicator);
+            var col = max(0,row.prefix-width);
+            var j = 0;
+            while j < opts.wrap_indicator.len {
+                if !hx::char_is_whitespace(hx::char_at(opts.wrap_indicator,j)) {
+                    indent_level = col;
+                    leading = false;
+                    break;
+                }
+                let after = hx::next_grapheme(opts.wrap_indicator,j,true);
+                col += hx::grapheme_width(opts.wrap_indicator,j,col,opts.tab_width,after);
+                j = after;
+            }
+        }
         var hint = if v.preview { f.inlays.len } else { first_inlay(f.inlays, p) };
         while p < row.end && col < v.left + v.body.width {
             while hint < f.inlays.len && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
                 if h.pos == p {
+                    if leading && trim(f.labels[h.start..h.end]).len > 0 {
+                        indent_level = col;
+                        leading = false;
+                    }
                     let hint_x = v.body.x + col - v.left;
                     let hint_style = if h.color >= 0 {
                         color_swatch(cell_at(f,max(v.body.x,hint_x),y).style,h.color)
@@ -178,6 +198,10 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             }
             let x = v.body.x + col - v.left;
             let newline = p == row.line_end;
+            if leading && !newline && !hx::char_is_whitespace(hx::char_at(text,p)) {
+                indent_level = col;
+                leading = false;
+            }
             let next = if newline { row.end } else { hx::next_grapheme(text,p,true) };
             let width = if newline { 1 } else { hx::grapheme_width(text,p,col,opts.tab_width,next) };
             if x + width > v.body.x && x < right(v.body) {
@@ -206,13 +230,11 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                         put(f,x,y,opts.whitespace_characters[4],1,patch(style,v.paint.whitespace),p);
                     } else { put(f, x, y, " ", 1, style, p); }
                 } else if text[p] == '\t' {
-                    draw_tab(f,v,opts,style,x,y,width,p,guides);
+                    draw_tab(f,v,opts,style,x,y,width,p);
                 } else if x < v.body.x || x + width > right(v.body) {
                     for j in max(x,v.body.x)..min(x + width,right(v.body)) {
                         put(f, j, y, " ", 1, style, p);
                     }
-                } else if col < guides && col % indent == 0 && col / indent >= opts.indent_skip_levels {
-                    put(f,x,y,opts.indent_character,1,patch(style,v.paint.guide),p);
                 } else if text[p..next] == " " || text[p..next] == " " || text[p..next] == " " {
                     let id = if text[p] == ' ' { 0 } else if text[p] == 0xc2 { 1 } else { 2 };
                     if show_whitespace(opts,id) {
@@ -224,6 +246,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             }
             col += width;
             p = next;
+        }
+        if opts.indent_guides {
+            if leading && p < row.line_end && col >= v.left+v.body.width {
+                indent_level = col+indent-1;
+            }
+            draw_indent_guides(f,v,opts,y,indent_level,indent);
         }
         if note.height > 0 || note.eol >= 0 {
             draw_diagnostics(f,diagnostics,note,v.body,v.gutter,y,col-v.left,opts.diagnostics);

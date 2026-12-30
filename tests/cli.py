@@ -45,6 +45,23 @@ class Sandbox(unittest.TestCase):
 
 
 class CLI(Sandbox):
+    def test_document_initialization(self):
+        self.file("empty.txt")
+        self.assertEqual(self.snapshot("", "empty.txt")["text"], "")
+        self.assertEqual(self.snapshot(data=b"")["text"], "")
+        for command in ("new", "vsplit-new", "hsplit-new"):
+            result = self.snapshot(f":{command}<ret>", data=b"abc")
+            self.assertEqual(result["text"], "\n")
+            self.assertFalse(result["modified"])
+        self.assertEqual(self.snapshot("", "fresh.txt")["text"], "\n")
+        self.assertFalse((self.root / "fresh.txt").exists())
+        self.file(".editorconfig", b"root=true\n[*.txt]\nend_of_line=crlf\n")
+        self.assertEqual(self.snapshot("", "fresh.txt")["text"], "\r\n")
+        self.assertEqual(self.snapshot("", "empty.txt")["text"], "")
+        self.assertEqual(self.snapshot(":set default-line-ending crlf<ret>:new<ret>")["text"], "\r\n")
+        self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>", data=b"abcd\n")["selections"], [[2, 3]])
+        self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>l:q<ret>", data=b"abcd\n")["selections"], [[2, 3]])
+
     def test_usage(self):
         self.assertIn(b"gooselix", self.invoke("-V"))
         self.assertIn(b"--grammar", self.invoke("--help"))
@@ -391,6 +408,53 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
+    def test_invalid_editor_configuration(self):
+        for body in [
+            'unknown = 3',
+            '[editor]\nunknown = 3',
+            '[editor]\nmous = false',
+            '[editor]\nscrolloff = "2"',
+            '[editor]\nscrolloff = -1',
+            '[editor]\nmouse = "true"',
+            '[editor]\nline-number = "fixed"',
+            '[editor]\njump-label-alphabet = "abcc"',
+            '[editor]\nrulers = ["90"]',
+            '[editor]\nshell = ["sh", 1]',
+            '[editor]\nsmart-tab = true',
+            '[editor.gutter]\nlayout = []',
+            '[editor.cursor-shape]\ninsert = "unknown"',
+            '[keys.normal]\nx = "invalid_command"',
+            '[keys.select]\nx = ["yank", ":invalid-command"]',
+            '[keys.insert]\nx = "@<unclosed"',
+            '[keys.incorrect]\nx = "yank"',
+        ]:
+            with self.subTest(body=body):
+                self.file("example.toml", body.encode())
+                message = self.invoke("--strict", "--headless", "-c", "example.toml", rc=1)
+                self.assertIn(b"Error loading", message)
+        self.file("example.toml", b'[editor]\njump-label-alphabet = "abc"\n[editor.cursor-smear]\nframe-rate = 0')
+        self.assertEqual(self.snapshot(":get cursor-smear.frame-rate<ret>", "-c", "example.toml")["status"], "0")
+
+    def test_nested_options(self):
+        for before, field, expected in [
+            ('set soft-wrap {"max-wrap":40}', "soft-wrap.enable", None),
+            ('set smart-tab null', "smart-tab", None),
+            ('set terminal {"command":"test"}', "terminal", {"command": "test"}),
+            ('set search.smart-case false<ret>:set search {"wrap-around":false}', "search",
+             {"smart-case": True, "wrap-around": False}),
+            ('set search {"smart-case":false,"invalid":true}', "search.smart-case", True),
+            ('set auto-pairs {"1":"a","b":"é"}<ret>:set auto-pairs.1 X', "auto-pairs", {"1": "X", "b": "é"}),
+            ('set whitespace {"render":{"space":"all"}}<ret>:set whitespace.render.tab "none"',
+             "whitespace.render", {"space": "all", "tab": "none", "default": None,
+                                   "nbsp": None, "nnbsp": None, "newline": None}),
+            ('set shell [1,2]', "shell", ["sh", "-c"]),
+            ('set rulers ["80"]', "rulers", []),
+            ('set cursor-smear.frame-rate 600', "cursor-smear.frame-rate", 600),
+        ]:
+            with self.subTest(before=before):
+                result = self.snapshot(f":{before}<ret>:get {field}<ret>")
+                self.assertEqual(json.loads(result["status"]), expected)
+
     def test_editor_options(self):
         self.file("config/helix/config.toml", b'''
 [editor]
@@ -415,7 +479,7 @@ auto-signature-help = false
             "soft-wrap.wrap-indicator": "->",
             "soft-wrap.wrap-at-text-width": True,
             "whitespace.render.tab": "all",
-            "whitespace.render.space": "none",
+            "whitespace.render.space": None,
             "indent-guides.character": "|",
             "indent-guides.skip-levels": 2,
             "terminal.command": "term",
@@ -445,7 +509,8 @@ name = "rust"
 comment-token = "--"
 ''')
         self.assertIn(os.fsencode(shutil.which("tr")), self.invoke("--health", "custom"))
-        self.file("src/templates/test.py")
+        for name in ("foo.gx", "empty.gx", "empty.rs", "src/templates/test.py"):
+            self.file(name)
         for path in ["foo.gx", "custom.go", "custom.lx", "src/templates/test.py"]:
             with self.subTest(path=path):
                 self.assertEqual(self.snapshot("", path)["language"], "custom")
@@ -545,7 +610,7 @@ primary-paste = { command = "tee", args = ["primary"] }
         self.snapshot(":clear-register +<ret>")
         self.assertEqual(clip.read_bytes(), b"")
         self.assertEqual(primary.read_bytes(), b"primary text")
-        self.assertEqual(self.invoke("--keys", ':set clipboard-provider termcode<ret>%"+y"+p',
+        self.assertEqual(self.invoke("--keys", ':set clipboard-provider "termcode"<ret>%"+y"+p',
                                      data=b"cat"), b"catcat")
         self.assertEqual(clip.read_bytes(), b"")
 

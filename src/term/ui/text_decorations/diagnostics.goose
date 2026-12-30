@@ -4,6 +4,7 @@
 // covers the following line or moves the cursor off the screen.
 namespace tui;
 import std;
+import os;
 import core.graphemes;
 import core.line_ending;
 import term.ui.formatter;
@@ -47,9 +48,27 @@ fn diagnostic_text(f: const Frame&, d: Diagnostic) -> const u8[:] {
     trim(f.labels[d.message_start..d.message_end])
 }
 
-fn measure_diagnostics(layout: DiagnosticLayout&, f: const Frame&, text: const u8[:],
+// helix-view/src/handlers/diagnostics.rs waits 350 ms after moving to
+// a different logical line. Keep the ordinary filter in force while the
+// user moves and request another frame only when messages need expanding.
+fn diagnostic_timeout(f: const Frame&) -> i64 {
+    if f.diagnostic_tick < 0 { return -1; }
+    max(0,(f.diagnostic_tick-clock_ns()+999999)/1000000)
+}
+
+fn cursor_diagnostics(f: Frame&, view: i64, line: i64, now: i64) -> bool {
+    if view < 0 { return true; }
+    if view != f.diagnostic_view || line != f.diagnostic_line {
+        f.diagnostic_view = view;
+        f.diagnostic_line = line;
+        f.diagnostic_due = now + 350000000;
+    }
+    now >= f.diagnostic_due
+}
+
+fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
                        rows: const VisualLine[:], body: Rect, left: i64, cursor: i64,
-                       focused: bool, opts: const Options&) {
+                       focused: bool, opts: const Options&, expanded: bool = true) {
     let c = opts.diagnostics;
     if rows.len == 0 || f.diagnostics.len == 0 ||
        (c.end_of_line == 0 && c.cursor_line == 0 && c.other_lines == 0) { return; }
@@ -66,7 +85,8 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: const Frame&, text: const u
             let below = clamp(opts.scrolloff,0,body.height/2);
             layout.skip = max(0,y+1+below-body.height);
         }
-        let filter = if !enabled { 0 } else if current { c.cursor_line } else { c.other_lines };
+        let filter = if !enabled { 0 } else if !current { c.other_lines }
+                     else if expanded { c.cursor_line } else { min(c.cursor_line,c.other_lines) };
         var line = DiagnosticLine { first: layout.notes.len, .. };
         var p = row.start;
         var col = row.prefix;
@@ -87,6 +107,11 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: const Frame&, text: const u
             col += inlay_width(f.inlays,hint,p);
             let anchor = col-left;
             if p != d.start || anchor < 0 || anchor >= body.width { continue; }
+            if current && enabled && !expanded && d.severity > filter && d.severity <= c.cursor_line {
+                // A frame only needs waking if the active line has a
+                // message that changes its placement after the delay.
+                f.diagnostic_tick = f.diagnostic_due;
+            }
             if d.severity > filter {
                 if d.severity <= c.end_of_line && (line.eol < 0 || d.severity <= f.diagnostics[line.eol].severity) {
                     line.eol = id;

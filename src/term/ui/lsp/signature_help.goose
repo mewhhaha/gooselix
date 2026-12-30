@@ -47,7 +47,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     let style = themed(f,"ui.popup");
     let a = popup_panel(f,width+2*padding,height+2*padding,true,draw,style);
     let viewport = inner(a,Margin { horizontal: padding, vertical: padding });
-    let offset = popup_scroll(height,viewport.height,half_pages);
+    let offset = popup_scroll(f,height+2*padding,a.height,half_pages);
     if offset == 0 && viewport.width >= extra && count > 1 && viewport.height > 0 {
         let _ = set_string(f,right(viewport)-extra,viewport.y,counter,counter.len,style);
     }
@@ -60,5 +60,5 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
         let contents = clip_top(viewport,max(0,at+1));
         paragraph(f,contents,doc.text,doc_rows,max(0,-at-1),style,doc.spans);
     }
-    scrollbar(f,a,height+2*padding,offset,style);
+    scrollbar(f,a,height+2*padding,offset,style,draw,draw);
 }

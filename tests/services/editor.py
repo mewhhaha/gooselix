@@ -207,6 +207,44 @@ exec "$ORIGINAL_GIT" "$@"
     def test_close_dialog_and_forward(self):
         self.dialog("forward", b"i")
 
+    def test_dynamic_symbols(self):
+        self.begin()
+        self.send(b" S")
+        self.expect(b"InitialSymbol")
+        self.send(b"ta")
+        self.expect(b"TargetInitial")
+        self.send(b"r")
+        self.expect(b"TargetFinal")
+        self.send(b"\rcsymbol\x1b[27u:wqa\r")
+        self.finish()
+        self.transcript("workspace/symbol", "query=ta", "query=tar")
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.assertEqual(self.other.read_text(), "symbol();\n")
+
+    def test_cancel_symbols(self):
+        self.begin()
+        self.send(b" S")
+        self.expect(b"InitialSymbol")
+        self.send(b"slow")
+        until = time.monotonic() + 2
+        while "query=slow" not in (self.root / "peer.log").read_text() and time.monotonic() < until:
+            time.sleep(0.015)
+        self.send(b"\x1b[27u")
+        time.sleep(0.45)
+        self.send(b"iword\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("workspace/symbol", "query=slow", "$/cancelRequest")
+        self.assertEqual(self.source.read_text(), "wordpr\n")
+
+    def test_local_symbol_selection(self):
+        self.begin()
+        self.send(b" s")
+        self.expect(b"CurrentSymbol")
+        self.send(b"\ricursor-\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("textDocument/documentSymbol")
+        self.assertEqual(self.source.read_text(), "cursor-pr\n")
+
     def test_workspace_rename(self):
         self.begin()
         self.send(b" k")

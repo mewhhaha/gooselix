@@ -32,9 +32,9 @@ EXPECTED = {
     "regex": "45fabf354957e7c8ac6edb72d1913b82a5ce8dab4913096eb139aa6afa273062",
     "unicode": "54a6f04bacb9e00395ae82c1d0f75fd4cdd5830c06ead3d7bc510a45075d287e",
     "extended": "91f5848c7e81a438440e7b2e3b892e1c6cee81ac9fb7211d17ab60b33ded4159",
-    "fuzzy": "587ce205b0b6a66e8acb7ea46fb6bc2ec64b6e894350e4f041c324cfa02766aa",
-    "prefix": "bad558c1d4eeb32b36cd862fae6dd032b582fe54affde9cc94fb6881047541f7",
-    "paths": "2c484461be5571dafd20ab2a8c986291cf03acc03697629c9c2a70b85d975585",
+    "fuzzy": "1596fd89cc16a4affcbfbe769f9b454456601d03b8379416b5c2639058876b05",
+    "prefix": "6fbb1e288bf48ab259c9f7fc7f31d8756c9fef8ea0ef45c1c638d89541d8a056",
+    "paths": "df1bae233230d0ec189ad71f18c5bf05fd9c82b6836e8144ccb1f34b48b22c37",
 }
 
 
@@ -191,6 +191,13 @@ def fuzzy():
             "café", "cafe", "ß", "AaBbCc", "ÀbC", "Ä", "ä", "Äe", "👍🏿🧑🏻👩🏻‍💻", "¡!",
             "foo bar", "straße", "faß",
         ]:
+            pairs.append((q, word))
+    # Keep case-sensitive anchors, escaped Unicode atoms and the
+    # class-sensitive folding in Nucleo's matrix covered separately.
+    for q in ["^Ab","Ab$","^Ab$","!^Ab","!Ab$","'Ab","^Äb","Äb$",
+              r"é\ a",r"'é\ a",r"é\q","ǆäσ", "źİé$"]:
+        for word in ["Ab","Abc","cAb"," Ab ","Äbc","cÄb","é a",r"é\ a",r"é\\q",
+                     "ǆä界$'0ςσ", "ǆäς","^äAλ$.,/bźİé"]:
             pairs.append((q, word))
     return [f"{q}\t{w}" for q, w in pairs]
 

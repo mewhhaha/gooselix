@@ -259,6 +259,28 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
     }
 }
 
+// commands.rs::search_completions. Keep the original values beside the
+// single-line labels so a selection containing newlines can be recalled
+// exactly even though each displayed candidate occupies just one line.
+fn search_options(e: Editor&) {
+    var values = reg::Values {};
+    read_register(e,selected_register(e,'/'),values);
+    var matches: const u8[:][>..] = [];
+    for i in min(values.items.len,200) {
+        let item = reg::get(values,i);
+        if starts_with(item,e.prompt) { matches.push(item); }
+    }
+    sort(matches) { a,b => compare(a,b) < 0 };
+    e.prompt_original.clear();
+    for &item,i in matches {
+        if i > 0 && matches[i-1] == item { continue; }
+        if e.prompt_offsets.len > 0 { e.prompt_options.push('\n'); }
+        format_replaced(e.prompt_options,item,"\n","⏎");
+        e.prompt_offsets.push(e.prompt_original.len);
+        e.prompt_original.append(item);
+    }
+}
+
 fn option_labels(e: Editor&) {
     if !e.prompt_dirty { return; }
     e.prompt_dirty = false;
@@ -268,6 +290,7 @@ fn option_labels(e: Editor&) {
     e.prompt_original.clear();
     e.prompt_original.append(e.prompt);
     if e.prompt_register { register_options(e,e.prompt_options,true); return; }
+    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" { search_options(e); return; }
     let shell = starts_with(e.prompt_kind,"shell_");
     if e.prompt_kind == "dap_parameter" {
         var input: u8[>..] = [];
@@ -302,8 +325,14 @@ fn complete_prompt(e: Editor&, direction: i64) {
     e.prompt_complete = (e.prompt_complete+direction+n)%n;
     let offset = min(e.prompt_original.len,e.prompt_offsets[e.prompt_complete]);
     e.prompt.clear();
-    e.prompt.append(e.prompt_original[..offset]);
-    e.prompt.append(line::nth(e.prompt_options,e.prompt_complete));
+    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" {
+        let end = if e.prompt_complete+1 < n { e.prompt_offsets[e.prompt_complete+1] }
+                  else { e.prompt_original.len };
+        e.prompt.append(e.prompt_original[offset..end]);
+    } else {
+        e.prompt.append(e.prompt_original[..offset]);
+        e.prompt.append(line::nth(e.prompt_options,e.prompt_complete));
+    }
     e.prompt_pos = e.prompt.len;
     if n == 1 && ends_with(e.prompt,"/") && direction > 0 { e.prompt_dirty = true; }
 }

@@ -4,6 +4,7 @@ namespace diff;
 
 import std;
 import dictionary;
+import core.diff.postprocess;
 
 let MAX_CHAR_DIFF_CHARS = 16 * 1024;
 
@@ -152,17 +153,21 @@ fn middle(a: const i64[:], b: const i64[:], work: Work&) -> i64, i64 {
     return -1, -1;
 }
 
+// Anchor selection follows imara-diff 0.2.0's histogram/lcs.rs, Pascal
+// Kuthe, Apache-2.0 (diff/LICENSE-APACHE). The Goose implementation uses
+// reverse-linked indices and an explicit stack instead of pooled lists.
 fn histogram(a: const i64[:], b: const i64[:], work: Work&) -> Change, bool {
     // Prefer long common runs containing rare lines. Highly repetitive
     // regions fall back to Myers. Return whether there is *any* shared token.
     for id in a { work.first[id] = -1; work.count[id] = 0; }
     for id in b { work.first[id] = -1; work.count[id] = 0; }
+    for id in a { work.count[id]++; }
     for i in a.len {
         let p = a.len - i - 1;
         let id = a[p];
+        if work.count[id] > 64 { work.count[id]--; continue; }
         work.next[p] = work.first[id];
         work.first[id] = p;
-        work.count[id]++;
     }
     var best = Change {};
     var rare = 64;
@@ -190,11 +195,16 @@ fn histogram(a: const i64[:], b: const i64[:], work: Work&) -> Change, bool {
                 best = Change { low, high, j + low - i, j + high - i };
                 rare = frequency;
             }
-            skip = max(skip, j + high - i);
-            while i >= 0 && i < high { i = work.next[i]; }
+            // Skip occurrences through the end of the matched run in
+            // the second input, matching imara-diff's tie breaking.
+            let stop = j + high - i;
+            skip = max(skip, stop);
+            i = work.next[i];
+            while i >= 0 && i <= stop { i = work.next[i]; }
         }
         j = skip;
     }
+    if rare == 64 { return Change {}, common; }
     return best, common;
 }
 
@@ -206,15 +216,19 @@ fn compute(input: const Input&, work: Work&, out: Change[>..]&) {
         work.next.resize(input.before.len, 0);
     }
     work.stack.push(Change { 0, input.before.len, 0, input.after.len });
+    var top = true;
     while work.stack.len > 0 {
         var h = work.stack.pop();
-        while h.start < h.end && h.a < h.b && input.before[h.start] == input.after[h.a] {
-            h.start++;
-            h.a++;
-        }
-        while h.start < h.end && h.a < h.b && input.before[h.end - 1] == input.after[h.b - 1] {
-            h.end--;
-            h.b--;
+        if top || input.tokens == 0 {
+            top = false;
+            while h.start < h.end && h.a < h.b && input.before[h.start] == input.after[h.a] {
+                h.start++;
+                h.a++;
+            }
+            while h.start < h.end && h.a < h.b && input.before[h.end - 1] == input.after[h.b - 1] {
+                h.end--;
+                h.b--;
+            }
         }
         if h.start == h.end || h.a == h.b { emit(out, h); continue; }
         let a = input.before[h.start..h.end];
@@ -237,58 +251,29 @@ fn compute(input: const Input&, work: Work&, out: Change[>..]&) {
     }
 }
 
-fn indent(text: const u8[:], offsets: const i64[:], line: i64) -> i64 {
-    if line < 0 || line + 1 >= offsets.len { return -1; }
-    var level = 0;
-    for c in text[offsets[line]..offsets[line + 1]] {
-        if c == ' ' { level++; }
-        else if c == '\t' { level += 4 - level % 4; }
-        else if c == '\n' || c == '\r' { return -1; }
-        else { return level; }
-    }
-    -1
-}
-
-fn boundary_score(text: const u8[:], offsets: const i64[:], line: i64) -> i64 {
-    let prev = indent(text, offsets, line - 1);
-    let next = indent(text, offsets, line);
-    if prev < 0 { return 64; }
-    if next < 0 { return 48; }
-    if prev > next { return 32 - min(next, 16); }
-    -min(next, 16)
-}
-
 fn line_changes(before: const u8[:], after: const u8[:], input: const Input&, out: Change[>..]&) {
     var work = Work {};
     compute(input, work, out);
-    // Equivalent insertions/deletions can slide across repeated lines. Prefer
-    // the split at a blank line or at the end of an indented block.
-    for &h, i in out {
-        let added = h.start == h.end;
-        if !added && h.a != h.b { continue; }
-        let min_before = if i == 0 { 0 } else { out[i - 1].end };
-        let min_after = if i == 0 { 0 } else { out[i - 1].b };
-        let max_before = if i + 1 == out.len { input.before.len } else { out[i + 1].start };
-        let max_after = if i + 1 == out.len { input.after.len } else { out[i + 1].a };
-        let ids = if added { input.after[..] } else { input.before[..] };
-        let offsets = if added { input.after_offsets[..] } else { input.before_offsets[..] };
-        let text = if added { after } else { before };
-        let start = if added { h.a } else { h.start };
-        let end = if added { h.b } else { h.end };
-        var first = 0;
-        var last = 0;
-        while h.start + first > min_before && h.a + first > min_after &&
-              ids[start + first - 1] == ids[end + first - 1] { first--; }
-        while h.end + last < max_before && h.b + last < max_after &&
-              ids[start + last] == ids[end + last] { last++; }
-        if first == last { continue; }
-        var best = -100;
-        var offset = 0;
-        for shift in first..last + 1 {
-            let score = boundary_score(text, offsets, start + shift) + boundary_score(text, offsets, end + shift);
-            if score >= best { best = score; offset = shift; }
-        }
-        h = Change { h.start + offset, h.end + offset, h.a + offset, h.b + offset };
+    if out.len == 0 { return; }
+    var removed: bool[>..] = [];
+    var added: bool[>..] = [];
+    removed.resize(input.before.len, false);
+    added.resize(input.after.len, false);
+    for h in out {
+        for i in h.start..h.end { removed[i] = true; }
+        for i in h.a..h.b { added[i] = true; }
+    }
+    slide(after, input.after_offsets, input.after, added, removed);
+    slide(before, input.before_offsets, input.before, removed, added);
+    out.clear();
+    var i = 0;
+    var j = 0;
+    while i < removed.len || j < added.len {
+        let p = run_end(removed, i);
+        let q = run_end(added, j);
+        if p > i || q > j { out.push(Change { i, p, j, q }); }
+        i = p + 1;
+        j = q + 1;
     }
 }
 

@@ -1,11 +1,13 @@
 // helix-term/src/commands.rs and commands/typed.rs -- views and buffers.
 namespace editor;
 import os;
+import json;
 import core.history;
 import core.selection;
 import core.position;
 import view.editor;
 import view.files;
+import view.graphics;
 import view.document;
 import view.jump;
 import view.tree;
@@ -13,33 +15,37 @@ import stdx.path;
 import lsp.links;
 import term.args;
 
-fn unsaved(e: Editor&) -> bool {
-    var names: u8[>..] = [];
-    var first = -1;
-    var n = 0;
-    for doc,i in e.docs {
-        if !doc.active || !hx::modified(doc.branch) { continue; }
-        if first < 0 { first = i; }
-        if n != 0 { names.append(", "); }
-        names.append(if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) });
-        n += 1;
-    }
-    if n == 0 { return false; }
-    if !dirty(e) { switch(e,first); }
+fn report_unsaved(e: Editor&, ids: const i64[:], cmd: const u8[:]) {
+    if ids.len == 0 { return; }
+    if !contains(ids,e.doc) { switch(e,ids[0]); }
     var msg: u8[>..] = [];
-    format(msg,n," unsaved buffer(s) remaining: ",names);
+    if cmd.len != 0 { format(msg,"'",cmd,"': "); }
+    format(msg,ids.len," unsaved buffer",if ids.len == 1 { "" } else { "s" }," remaining: [");
+    for id,i in ids {
+        if i > 0 { msg.append(", "); }
+        let name = e.docs[id].path;
+        json::format_string(msg,if name.len > 0 { path::relative(name,e.cwd) } else { "[scratch]" });
+    }
+    msg.push(']');
     fail(e,msg);
-    return true;
+}
+
+fn unsaved(e: Editor&, cmd: const u8[:]) -> bool {
+    var ids: i64[>..] = [];
+    for doc,i in e.docs { if doc.active && hx::modified(doc.branch) { ids.push(i); } }
+    report_unsaved(e,ids,cmd);
+    return ids.len > 0;
 }
 
 fn discard_view(e: Editor&, view: i64) {
     for &s in e.views { if s.view == view { release_state(s); } }
     clear_jumps(e.jumps[view]);
+    forget_visits(e,view,-1);
 }
 
-fn close(e: Editor&, all: bool, force: bool) {
+fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
     if all || e.tree.count <= 1 {
-        if !force && unsaved(e) { return; }
+        if !force && unsaved(e,cmd) { return; }
         e.quit = true;
         return;
     }
@@ -50,31 +56,35 @@ fn close(e: Editor&, all: bool, force: bool) {
     activate(e,e.tree.focus,e.tree.nodes[e.tree.focus].doc);
 }
 
-fn alternative(e: const Editor&, modified: bool, except: i64) -> i64 {
-    var best = -1;
-    var rank = -1;
-    for doc,id in e.docs {
-        if !doc.active || id == except { continue; }
-        let score = if modified { doc.last_edit } else { doc.last_access };
-        if score > rank && (!modified || score > 0) { rank = score; best = id; }
-    }
-    return best;
-}
-
+// Drop the closed document from each pane's history first. A pane that
+// has previously held another document returns to it. Otherwise close it.
 fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
-    if id < 0 || id >= e.docs.len || !e.docs[id].active { fail(e,"No such buffer"); return false; }
-    if !force && hx::modified(e.docs[id].branch) { fail(e,"Buffer has unsaved changes"); return false; }
-    var alt = alternative(e,false,id);
-    if alt < 0 { alt = new_buffer(e,"",""); }
-    if id == e.doc { switch(e,alt); }
-    for &view in e.tree.nodes {
-        if view.view && view.doc == id { view.doc = alt; }
+    if id < 0 || id >= e.docs.len || !e.docs[id].active { return true; }
+    if !force && hx::modified(e.docs[id].branch) { return false; }
+    if id == e.doc { save_view(e); }
+    retire_document(e,id);
+    for view in e.tree.nodes.len {
+        if !tui::is_view(e.tree,view) || e.tree.nodes[view].doc != id { continue; }
+        let previous = last_visit(e,view);
+        if previous >= 0 {
+            e.tree.nodes[view].doc = previous;
+            let index = state_index(e,view,previous);
+            if index >= 0 { e.tree.nodes[view].vp = e.views[index].vp; }
+            else { e.tree.nodes[view].vp = tui::Viewport {}; }
+        } else {
+            tui::remove(e.tree,view);
+            discard_view(e,view);
+        }
     }
-    for &s in e.views { if s.doc == id { release_state(s); } }
-    for &list in e.jumps { forget_jumps(list,id); }
-    unregister_file(e,id);
-    release_text(e.docs[id]);
-    e.docs[id].active = false;
+    if e.tree.count == 0 {
+        var next = -1;
+        for doc,i in e.docs { if doc.active { next = i; break; } }
+        if next < 0 { next = new_scratch(e); }
+        switch(e,next,0,false);
+    } else if e.doc == id {
+        let view = e.tree.focus;
+        activate(e,view,e.tree.nodes[view].doc);
+    }
     return true;
 }
 
@@ -105,7 +115,7 @@ fn open_selection(e: Editor&, split: i64) {
 
 fn windows(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "vsplit" || cmd == "hsplit" || cmd == "vsplit_new" || cmd == "hsplit_new" {
-        let id = if ends_with(cmd,"_new") { new_buffer(e,"","") } else { e.doc };
+        let id = if ends_with(cmd,"_new") { new_scratch(e) } else { e.doc };
         switch(e,id,if cmd[0] == 'v' { 1 } else { 2 });
     } else if cmd == "wclose" { close(e,false,false); }
     else if cmd == "wonly" {
@@ -119,8 +129,16 @@ fn windows(e: Editor&, cmd: const u8[:]) -> bool {
     } else if starts_with(cmd,"jump_view_") { focus(e,tui::neighbor(e.tree,cmd[10..])); }
     else if starts_with(cmd,"swap_view_") { tui::swap_views(e.tree,tui::neighbor(e.tree,cmd[10..])); }
     else if cmd == "goto_last_accessed_file" || cmd == "goto_last_modified_file" {
-        let id = alternative(e,cmd == "goto_last_modified_file",e.doc);
-        if id >= 0 { switch(e,id); } else { fail(e,"No other buffer"); }
+        let view = e.tree.focus;
+        let modified = cmd == "goto_last_modified_file";
+        var id = -1;
+        if modified {
+            for other in e.jumps[view].last_modified {
+                if other >= 0 && other != e.doc { id = other; break; }
+            }
+        } else { id = last_visit(e,view); }
+        if id >= 0 { switch(e,id); }
+        else { fail(e,if modified { "no last modified buffer" } else { "no last accessed buffer" }); }
     } else if cmd == "goto_next_buffer" || cmd == "goto_previous_buffer" {
         cycle_buffer(e,if cmd == "goto_next_buffer" { count(e) } else { -count(e) });
     } else if cmd == "goto_file" || cmd == "goto_file_vsplit" || cmd == "goto_file_hsplit" {

@@ -221,7 +221,7 @@ def project(state):
     return [state[name] for name in FIELDS]
 
 
-def check(name, cases, adapter, oracle, work):
+def check(name, cases, adapter, oracle, work, expected_digest=None):
     actual = subprocess.check_output(
         [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
         cwd=work,
@@ -239,8 +239,10 @@ def check(name, cases, adapter, oracle, work):
             assert got == project(expected), (case, got, expected)
     data = json.dumps(states, separators=(",", ":"), ensure_ascii=False).encode()
     digest = hashlib.sha256(data).hexdigest()
-    assert digest == EXPECTED[name], (
-        f"{name} produced {digest}. Install extended grammars or use --reference."
+    if expected_digest is None:
+        expected_digest = EXPECTED[name]
+    assert digest == expected_digest, (
+        f"{name} produced {digest}. Run with --reference for details."
     )
     print(f"{len(cases)} {name} command cases passed", flush=True)
 

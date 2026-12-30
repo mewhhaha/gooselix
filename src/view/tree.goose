@@ -215,6 +215,11 @@ fn transpose(t: Tree&) {
     let parent = t.nodes[t.focus].parent;
     t.nodes[parent].vertical = !t.nodes[parent].vertical;
     recalculate(t);
+    // Unlike opening a new split, transposing just swaps the geometry.
+    // Inactive panes retain their offsets until the next regular resize.
+    for &node,i in t.nodes {
+        if node.view && i != t.focus { node.vp.preserve_offset = true; }
+    }
 }
 
 fn swap_views(t: Tree&, target: i64) {

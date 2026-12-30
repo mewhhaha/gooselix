@@ -220,26 +220,35 @@ fn workspace_query(pattern: const u8[:]) {
     symbol_generation++;
     symbol_query.clear();
     symbol_query.append(pattern);
+    cancel_symbol_query();
     event::schedule(symbol_due, rpc::now(), 100);
+}
+
+fn cancel_symbol_query() {
+    event::dismiss(symbol_due);
+    if !symbol_pending { return; }
+    symbol_pending = false;
     discard_group(req::WorkspaceSymbolRequest);
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
             let r = c.wire.pending[i];
-            if r.method == req::WorkspaceSymbolRequest { let _ = rpc::cancel(c.wire, r.id); }
+            if r.method == req::WorkspaceSymbolRequest && r.context > 0 { let _ = rpc::cancel(c.wire, r.id); }
             else { i++; }
         }
     }
 }
 
 fn poll_symbols() {
-    if busy() || !event::due(symbol_due, rpc::now()) || !current_symbols(symbol_generation) { return; }
+    if !current_symbols(symbol_generation) { cancel_symbol_query(); return; }
+    if busy() || !event::due(symbol_due, rpc::now()) { return; }
     var providers: Connection[..5] = [];
     for c in connections {
         if lsp::supports(c.client, req::WorkspaceSymbolRequest) { providers.push(c); }
     }
     var group = 0;
     if providers.len > 1 { group = next_group; next_group++; }
+    symbol_pending = true;
     var query: u8[>..] = [];
     query.append(symbol_query);
     var sent = 0;

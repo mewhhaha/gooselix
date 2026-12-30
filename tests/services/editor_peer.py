@@ -40,6 +40,7 @@ def run(log):
                 workspace["fileOperations"].update(willCreate=options, willRename=options, willDelete=options)
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
                                              workspace=workspace, hoverProvider=True, documentLinkProvider={},
+                                             workspaceSymbolProvider=True, documentSymbolProvider=True,
                                              referencesProvider=True, documentHighlightProvider=True,
                                              codeActionProvider=True,
                                              signatureHelpProvider=dict(triggerCharacters=["(", ","]),
@@ -135,6 +136,22 @@ def run(log):
                 assert message["result"]["failedChange"] == 2, message
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="APPLIED")))
             continue
+        elif method == "workspace/symbol":
+            query = p["query"]
+            print("query=" + query, file=log, flush=True)
+            if query == "":
+                result = [dict(name="InitialSymbol", kind=12, location=dict(uri=uri, range=span()))]
+            elif query == "ta":
+                result = [dict(name="TargetInitial", kind=12, location=dict(uri=other, range=span()))]
+            elif query == "tar":
+                result = [dict(name="TargetFinal", kind=12, location=dict(uri=other, range=span()))]
+            elif query == "slow":
+                time.sleep(0.35)
+                result = [dict(name="SlowTarget", kind=12, location=dict(uri=other, range=span()))]
+            else:
+                result = []
+        elif method == "textDocument/documentSymbol":
+            result = [dict(name="CurrentSymbol", kind=12, range=span(), selectionRange=span())]
         elif method == "textDocument/documentHighlight":
             result = [dict(range=span())]
         elif method == "textDocument/references":
