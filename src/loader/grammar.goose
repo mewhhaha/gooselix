@@ -5,7 +5,9 @@ namespace grammar;
 import os;
 import stdx.path;
 import stdx.token_list;
-import loader.toml;
+import loader.toml_tree;
+import loader.toml_value;
+import loader.language_config;
 import loader.workspace_trust;
 import platform.process;
 import platform.linux;
@@ -96,103 +98,85 @@ fn insert(plan: Plan&, source: const Source&) -> bool {
     true
 }
 
-// The source editor merges use-grammars arrays across config layers.
-// Its untagged GrammarSelection checks "only" before "except".
-fn selection(plan: Plan&, raw: const u8[:], only: bool) -> bool {
-    if raw.len < 2 || raw[0] != '[' || raw[raw.len-1] != ']' { return false; }
-    let body = raw[1..raw.len-1];
-    if only && !plan.only { plan.selection.clear(); plan.only = true; }
-    var name: u8[>..] = [];
-    var pos = toml::skip(body,0);
-    while pos < body.len {
-        let end = toml::value_end(body,pos,true);
-        if end <= pos || (body[pos] != '"' && body[pos] != '\'') { return false; }
-        name.clear();
-        // Filter entries are names to compare, including arbitrary
-        // language IDs in --health. Paths only use validated sources.
-        if !toml::decode(body[pos..end],name) { return false; }
-        if only == plan.only { token_list::add(plan.selection,name); }
-        pos = toml::advance(body,end);
-        if pos < 0 { return false; }
+// GrammarSelection is untagged. After merging arrays from all layers,
+// the source editor checks "only" before "except".
+fn selection(plan: Plan&, t: const toml::Tree&, id: i64) -> bool {
+    if id < 0 { return true; }
+    let only = toml::member(t,id,"only");
+    plan.only = only >= 0;
+    let list = if plan.only { only } else { toml::member(t,id,"except") };
+    if !toml::is_array(t,list) { return false; }
+    var i = toml::first(t,list);
+    while i >= 0 {
+        // Filter entries are comparison keys. Only validated Source
+        // identifiers may be used for native library and checkout paths.
+        if !toml::is_string(t,i) { return false; }
+        token_list::add(plan.selection,toml::text(t,i));
+        i = t.entries[i].next;
     }
     true
 }
 
-fn configure(plan: Plan&, text: const u8[:]) -> bool {
-    var r = toml::Reader {};
-    var entry = Source {};
-    var in_grammar = false;
-    var value: u8[>..] = [];
-    while toml::next(text,r) {
-        if r.header {
-            if in_grammar && r.section != "grammar.source" {
-                if !insert(plan,entry) { return false; }
-                entry = Source {};
-                in_grammar = false;
-            }
-            if r.section == "grammar" {
-                if !r.list { return false; }
-                in_grammar = true;
-            }
-            if r.section == "grammar.source" && (!in_grammar || r.list) { return false; }
-            if r.section == "use-grammars" && r.list { return false; }
-            continue;
-        }
-        let raw = text[r.start..r.end];
-        if r.section == "" && r.key == "use-grammars" {
-            let only = toml::field(raw,"only");
-            let except = toml::field(raw,"except");
-            if only.len == 0 && except.len == 0 { return false; }
-            if only.len > 0 && !selection(plan,only,true) { return false; }
-            if except.len > 0 && !selection(plan,except,false) { return false; }
-            continue;
-        }
-        if r.section == "use-grammars" || (r.section.len == 0 && starts_with(r.key,"use-grammars.")) {
-            let option = if r.section.len > 0 { r.key[..] } else { r.key[13..] };
-            if (option != "only" && option != "except") || !selection(plan,raw,option == "only") { return false; }
-            continue;
-        }
-        if !in_grammar { continue; }
-        if r.section == "grammar" && r.key == "name" {
-            if raw[0] != '"' && raw[0] != '\'' { return false; }
-            value.clear();
-            if entry.name.len > 0 || !toml::decode(raw,value) || !identifier(value) { return false; }
-            entry.name.append(value);
-            continue;
-        }
-        let dotted = r.section == "grammar" && starts_with(r.key,"source.");
-        if r.section == "grammar" && !dotted && r.key != "source" { return false; }
-        for key in ["git","rev","subpath","path"] {
-            let field = if r.section == "grammar.source" || dotted {
-                if key == r.key[if dotted { 7 } else { 0 }..] { raw } else { "" }
-            } else { toml::field(raw,key) };
-            if field.len == 0 { continue; }
-            value.clear();
-            if (field[0] != '"' && field[0] != '\'') || !toml::decode(field,value) { return false; }
-            for b in value { if b == 0 { return false; } }
-            if key == "git" && entry.remote.len == 0 && value.len <= entry.remote.cap { entry.remote.append(value); }
-            else if key == "rev" && entry.rev.len == 0 && value.len <= entry.rev.cap { entry.rev.append(value); }
-            else if key == "subpath" && entry.subpath.len == 0 && value.len <= entry.subpath.cap { entry.subpath.append(value); }
-            else if key == "path" && entry.local.len == 0 && value.len <= entry.local.cap { entry.local.append(value); }
-            else { return false; }
-        }
+fn read_source(t: const toml::Tree&, id: i64, entry: Source&) -> bool {
+    if !toml::record(t,id,2,"name source") { return false; }
+    let name = toml::text(t,toml::field(t,id,"name",0));
+    if !identifier(name) { return false; }
+    entry.name.append(name);
+    let source = toml::field(t,id,"source",1);
+    if !toml::record(t,source,3) { return false; }
+    let sequence = toml::is_array(t,source);
+    let local = if sequence { t.entries[source].count == 1 } else { toml::member(t,source,"path") >= 0 };
+    if local {
+        if !sequence && (toml::member(t,source,"git") >= 0 || toml::member(t,source,"rev") >= 0 ||
+                         toml::member(t,source,"subpath") >= 0) { return false; }
+        let path = toml::text(t,toml::field(t,source,"path",0));
+        if path.len == 0 || path.len > entry.local.cap || contains(path,0) { return false; }
+        entry.local.append(path);
+        return true;
     }
-    return !r.error && (!in_grammar || insert(plan,entry));
+    let remote = toml::text(t,toml::field(t,source,"git",0));
+    let rev = toml::text(t,toml::field(t,source,"rev",1));
+    let subpath = toml::field(t,source,"subpath",2);
+    if remote.len > entry.remote.cap || rev.len > entry.rev.cap || contains(remote,0) || contains(rev,0) { return false; }
+    entry.remote.append(remote);
+    entry.rev.append(rev);
+    if subpath >= 0 {
+        let path = toml::text(t,subpath);
+        if !toml::is_string(t,subpath) || path.len > entry.subpath.cap || contains(path,0) { return false; }
+        entry.subpath.append(path);
+    }
+    true
+}
+
+fn configure(plan: Plan&, t: const toml::Tree&) -> bool {
+    plan.grammars.clear();
+    plan.selection.clear();
+    plan.only = false;
+    if !selection(plan,t,toml::member(t,0,"use-grammars")) { return false; }
+    let grammars = toml::member(t,0,"grammar");
+    if !toml::is_array(t,grammars) { return false; }
+    var i = toml::first(t,grammars);
+    while i >= 0 {
+        var entry = Source {};
+        if !read_source(t,i,entry) || !insert(plan,entry) { return false; }
+        i = t.entries[i].next;
+    }
+    true
 }
 
 fn settings(plan: Plan&) -> bool {
-    if !configure(plan,DEFAULTS) { return false; }
-    var dir: u8[>..] = [];
-    if configuration(dir) {
-        for file in ["helix/languages.toml","gooselix/languages.toml"] {
-            var name: u8[>..] = [];
-            path::join(dir,file,name);
-            if path::regular(path::metadata(name)) {
-                var text: u8[>..] = [];
-                if !read_file(name,text) || !configure(plan,text) { return false; }
-            }
-        }
+    var tree = toml::Tree {};
+    if toml::document(tree,DEFAULTS) < 0 { return false; }
+    var err: u8[>..] = [];
+    var files: u8[>..] = [];
+    langconfig::user_paths(files);
+    for file in split(files,0) {
+        if file.len == 0 { continue; }
+        var text: u8[>..] = [];
+        if !read_file(file,text) || !langconfig::add(tree,text,err) { return false; }
     }
+    // Parse the bytes that were checked against the trust record. A
+    // workspace path must not be re-opened between approval and parsing.
     var cwd: u8[>..] = [];
     var root: u8[>..] = [];
     var local: u8[>..] = [];
@@ -202,12 +186,13 @@ fn settings(plan: Plan&) -> bool {
     if path::regular(path::metadata(local)) {
         var text: u8[>..] = [];
         if trust::snapshot_status(root,"languages.toml",text) == trust::Status.Trusted {
-            return configure(plan,text);
+            if !langconfig::add(tree,text,err) { return false; }
+        } else {
+            print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",
+                  "`:workspace-trust` from an interactive helix session in this workspace to opt in.");
         }
-        print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",
-              "`:workspace-trust` from an interactive helix session in this workspace to opt in.");
     }
-    true
+    return configure(plan,tree);
 }
 
 fn command(program: const u8[:], args: const u8[:], dir: const u8[:], data: const u8[:],

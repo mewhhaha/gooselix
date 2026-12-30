@@ -172,6 +172,27 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             self.snapshot(":workspace-trust<ret>")
             self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
 
+    def test_inline_grammar_layers(self):
+        # A name-only overlay inherits the lower layer's entire source.
+        self.config.write_text(
+            'use-grammars = {only = ["sample", "extra"]}\n'
+            'grammar = [{name="sample", source={git="' + str(self.remote)
+            + '", rev="' + self.revision + '"}}]\n'
+        )
+        self.file("config/gooselix/languages.toml", b'grammar = [{name="sample"}]\n')
+        self.file(".helix/languages.toml", self.grammar("extra").encode())
+        self.snapshot(":workspace-trust<ret>")
+        self.assertIn("2/2 grammars ready", self.command("--strict", "-g", "fetch"))
+        for name in ("sample", "extra"):
+            self.assertEqual((self.sources / name / "version").read_text(), "first\n")
+
+    def test_replacing_a_grammar_source(self):
+        self.config.write_text('use-grammars.only = ["sample"]\n' + self.grammar())
+        self.file("config/gooselix/languages.toml",
+                  b'grammar = [{name="sample",source={path="local directory"}}]\n')
+        self.assertIn("0/0 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertFalse((self.sources / "sample").exists())
+
     def test_dotted_git_source_and_long_branch(self):
         branch = "nonhex-" + "x" * 57
         self.git("branch", branch)
@@ -189,7 +210,11 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
                      '[use-grammars]\nonly = ["a",, "b"]',
                      '[[grammar]]\nname="sample"\nsource={path=1234}',
                      '[[grammar]]\nname=7\nsource={path="."}',
-                     '[[grammar]]\nname="sample"\nbad={path="."}']:
+                     '[[grammar]]\nname="sample"\nbad={path="."}',
+                     'grammar = [{name="sample",source={path=1234}}]',
+                     'grammar = [{name="sample",source={git="file",rev=123}}]',
+                     'grammar = [{name="sample",source={path="."}, name="other"}]',
+                     'grammar = [{name="sample",source={path="foo\\u0000bar"}}]']:
             self.config.write_text(text + "\n")
             with self.subTest(text=text):
                 self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
