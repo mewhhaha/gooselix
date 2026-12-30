@@ -74,7 +74,7 @@ def measure_selection(master, screen, length, count):
     return first, samples
 
 
-def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None):
+def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None, history=False):
     python = runtime is not None or lexical
     filename = "large.py" if python else "large.txt"
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8", HOME=str(root),
@@ -121,8 +121,20 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
             else:
                 raise RuntimeError("Editor did not enter insert mode")
         before = python_parsers(process.pid) if runtime else set()
-        keys = bytes(65 + i % 26 for i in range(count))
-        samples = [frame(master, bytes([key])) for key in keys]
+        if history:
+            keys = b"AB"
+            for edit in (b"A", b"iB"):
+                frame(master, edit + b"\x1b[27u", screen)
+                for _ in range(10):
+                    if "NOR" in "".join(screen.rows[26]):
+                        break
+                    frame(master, screen=screen)
+                else:
+                    raise RuntimeError("Editor did not finish the history step")
+            samples = [frame(master, command) for _ in range(count) for command in (b"2u", b"2U")]
+        else:
+            keys = bytes(65 + i % 26 for i in range(count))
+            samples = [frame(master, bytes([key])) for key in keys]
         retained = not runtime or bool(before & python_parsers(process.pid))
         os.write(master, b"\x1b[27u:wq\r")
         if process.wait(timeout=30):
@@ -141,6 +153,8 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
                 f.seek(1)
             assert f.read(len(keys)) == keys, "Timed frames did not contain all expected inserts"
         status = "  lexical" if lexical else ""
+        if history:
+            status = "  paired undo and redo"
         if runtime:
             status = "  native" if retained else "  fallback"
         print(f"{editor}  {size:3d} MiB {place:5}  open {startup:6.1f} ms  "
@@ -168,6 +182,8 @@ def main():
                         help="Measure the same Python edits without an installed grammar")
     syntax.add_argument("--multi", action="store_true",
                         help="Measure typing at 8 and 256 adjacent lines and at both file edges")
+    syntax.add_argument("--history", action="store_true",
+                        help="Measure alternating two-step undo and redo at the multi-cursor sites")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -189,7 +205,7 @@ def main():
         ok = True
         block = PYTHON_MIB if python else MIB
         scenarios = [("end", block), ("start", block)]
-        if args.multi:
+        if args.multi or args.history:
             scenarios = [("top-8", MIB), ("top-256", MIB), ("edges", MIB)]
         if args.selection:
             scenarios = [("ascii", MIB), ("mixed", MIXED_MIB)]
@@ -204,7 +220,8 @@ def main():
                         file.seek(-2, os.SEEK_END)
                         file.write(b"@")
                 length = len(data.decode()) * size if args.selection else None
-                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical, length)
+                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical, length,
+                            args.history)
         if not ok:
             raise SystemExit("Some runs lost the Python parser. Check the installed helper and "
                              "the 500 ms parse deadline before comparing native timings.")

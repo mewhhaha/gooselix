@@ -293,10 +293,12 @@ root struct Editor {
 // Shared parser and search caches may outlive an Editor instance. Even
 // newly opened documents must have distinct identities within the process.
 var revision_counter = 0;
-fn advance_revision(e: Editor&) {
+fn fresh_revision() -> i64 {
     revision_counter += 1;
-    e.revision = revision_counter;
+    revision_counter
 }
+
+fn advance_revision(e: Editor&) { e.revision = fresh_revision(); }
 
 fn init(e: Editor&) {
     let _ = path::working_dir(e.cwd);
@@ -619,8 +621,9 @@ fn release(e: Editor&) {
     reg::clear(e.registers,-1);
 }
 
-fn changed(e: Editor&) {
-    advance_revision(e);
+fn changed(e: Editor&, replayed: i64 = -1) {
+    if replayed < 0 { advance_revision(e); }
+    else { e.revision = replayed; }
     e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     ts::bind_document(e.doc,e.revision);
@@ -726,6 +729,9 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
     let old_size = active_text(e).len;
     var first = old_size;
     var tail = old_size;
+    var current = old;
+    let synced = e.service_active && e.doc == e.synced_doc && e.synced_revision == old &&
+                 e.docs[e.doc].path == svc::buffer.path;
     let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,e.text_bytes,e.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before {
@@ -733,7 +739,14 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
                     first = min(first,t.edits[0].start);
                     tail = min(tail,src.len-t.edits[t.edits.len-1].end);
                 }
-                map_view_positions(e.tree,e.views,e.doc,src,t,old);
+                map_view_positions(e.tree,e.views,e.doc,src,t,current);
+            } else {
+                // Keep one document event for the whole command, with the
+                // correct index and anchors at every intermediate revision.
+                let next = fresh_revision();
+                hx::update_lines(src,t,current,next);
+                if synced { svc::record_history(t,current == old,current,next); }
+                current = next;
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
     };
@@ -741,10 +754,9 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
         if !moved { return; }
     }
-    changed(e);
+    changed(e,current);
     ts::advance_document(old,e.docs[e.doc].revision,old_size,active_text(e).len,first,tail);
     tui::advance_wraps(first,old,e.docs[e.doc].revision);
-    hx::index_lines(active_text(e),e.docs[e.doc].revision);
     finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
 }
 

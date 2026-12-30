@@ -117,7 +117,11 @@ On shutdown the editor queues `shutdown` and `exit` in order for every language 
 
 When a server requests full-document synchronization, Gooselix retains one pending snapshot per URI between ordinary messages. Switching focus can update a different document in the same batch. Requests, opens, saves and closes preserve their order. The transport escapes snapshot text in 32 KiB chunks as the connection drains. `didOpen`, `didSave` and whole-range incremental replacements use the same streaming path for large documents. Providers can share an immutable snapshot for the same editor revision at 64 KiB or larger. The transport counts escapes for `Content-Length` in bounded passes and caches that count with the snapshot. It immediately resumes unfinished work between terminal polls, then backs off when the server stops accepting bytes. Canceling a queued request releases its payload immediately. A partly sent request finishes its frame before the cancellation goes out.
 
-The editor records transaction boundaries for incremental synchronization. Each edit starts at its position in the updated snapshot and spans the removed text in the server's negotiated encoding. For multi-cursor edits, this leaves unchanged text between selections out of the protocol messages. Diagnostics, inlay hints, links, colors and snippets use the same verified ranges when available. Incremental providers preserve unchanged spans of their previous snapshots across edits. A single inserted range of at least 64 KiB streams in chunks at its original protocol location, including after undo or redo. When history travel or a composed edit changes other regions, the client derives the change from the two snapshots. If the pool for previous revisions fills, the client remembers the old end position in the provider’s encoding and streams a replacement for that range. A frame beyond the 64 MiB protocol limit or a connection that would exhaust the configured Wasm storage is closed. Other connections and editor buffers remain open.
+The editor records transaction boundaries for incremental synchronization. Each edit starts at its position in the updated snapshot and spans the removed text in the server's negotiated encoding. For multi-cursor edits, this leaves unchanged text between selections out of the protocol messages. Diagnostics, inlay hints, links, colors and snippets use the same verified ranges when available. Incremental providers preserve unchanged spans of their previous snapshots across edits. A single inserted range of at least 64 KiB streams in chunks at its original protocol location, including after undo or redo. When a macro or other unrecorded edit changes additional regions, the client derives the change from the two snapshots. If the pool for previous revisions fills, the client remembers the old end position in the provider’s encoding and streams a replacement for that range. A frame beyond the 64 MiB protocol limit or a connection that would exhaust the configured Wasm storage is closed. Other connections and editor buffers remain open.
+
+Counted undo, redo, `:earlier` and `:later` follow the fork’s `Document::apply_history_steps`. Each intermediate edit updates the document index and view anchors. The [service buffer](../src/lsp/buffer.goose) combines ranges across the intermediate revisions and sends a single change notification for the command. The message preserves unchanged text between disjoint selections.
+
+The [composition checks](../tests/history_changes.py) compare 28,805 states in 4,099 sequences with `helix_core::ChangeSet::compose`. The [live history tests](../tests/services/history_steps.py) check all 51 notifications in 12 terminal sessions using UTF-8, UTF-16 and UTF-32 positions. They compare each transmitted range, replacement string and resulting document, including a branch reached through chronological history.
 
 Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
@@ -284,7 +288,7 @@ Comments stay in `FILE.review.json`. Edits take an exclusive lock on `FILE.revie
 Build with goose-to-wasm and wtime using the repository Makefile. The following tests use temporary directories, local processes and loopback sockets.
 
 ```sh
-make build/hx build/test_services build/test_review
+make build/hx build/test_services build/test_review build/test_snapshot
 build/test_services --allow-files / --allow-env '*' --
 python3 -B tests/dap_commands.py
 python3 -B tests/services/integration.py
@@ -294,6 +298,8 @@ python3 -B tests/services/diagnostic_positions.py --reference ../helix/target/de
 python3 -B tests/services/save_kinds.py --reference ../helix/target/debug/hx
 python3 -B tests/services/snippets.py
 python3 -B tests/services/editor.py
+python3 -B tests/history_changes.py --reference-dir ../helix/target/debug/deps
+python3 -B tests/services/history_steps.py --reference ../helix/target/debug/hx
 python3 -B tests/services/transactions.py
 python3 -B tests/services/bursts.py
 python3 -B tests/services/review.py --editor build/hx

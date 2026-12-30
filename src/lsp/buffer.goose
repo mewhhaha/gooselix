@@ -61,6 +61,60 @@ fn record_transaction(path: const u8[:], t: const hx::Transaction&, editor_revis
     pending_editor_revision = editor_revision;
 }
 
+// Document::apply_history_steps composes each replayed ChangeSet before
+// notifying language servers. The intermediate bytes are already in the
+// editor, so combine just the ranges in their common coordinate system.
+// Walk each connected group of changed or inserted spans. A gap between
+// groups survives unchanged, with the original and final offsets below.
+fn compose_history(prior: const diff::Change[:], edits: const hx::Edit[:], out: diff::Change[>..]&) {
+    var i = 0;
+    var j = 0;
+    var old_shift = 0;
+    var new_shift = 0;
+    while i < prior.len || j < edits.len {
+        var lo = if i < prior.len { prior[i].a } else { edits[j].start };
+        if j < edits.len { lo = min(lo,edits[j].start); }
+        let start = lo+old_shift;
+        let a = lo+new_shift;
+        var hi = lo;
+        while true {
+            if i < prior.len && prior[i].a <= hi {
+                let left = prior[i];
+                old_shift += left.end-left.start-(left.b-left.a);
+                hi = max(hi,left.b);
+                i++;
+            } else if j < edits.len && edits[j].start <= hi {
+                let right = edits[j];
+                new_shift += right.b-right.a-(right.end-right.start);
+                hi = max(hi,right.end);
+                j++;
+            } else { break; }
+        }
+        let end = hi+old_shift;
+        let b = hi+new_shift;
+        if start != end || a != b { out.push(diff::Change { start, end, a, b }); }
+    }
+}
+
+fn record_history(t: const hx::Transaction&, first: bool, before: i64, after: i64) {
+    if first {
+        forget_transaction();
+        pending_revision = buffer.version;
+    } else if pending_revision != buffer.version || pending_editor_revision != before {
+        forget_transaction();
+        return;
+    }
+    if pending_changes.len+t.edits.len > unix::document_limit()/32 {
+        forget_transaction();
+        return;
+    }
+    var merged: diff::Change[>..] = [];
+    compose_history(pending_changes,t.edits,merged);
+    pending_changes.clear();
+    pending_changes.append(merged);
+    pending_editor_revision = after;
+}
+
 // A macro, a reload or history travel can change more than the recorded
 // transaction before the next sync. A matching editor revision identifies
 // exactly one application of this transaction. Otherwise verify every

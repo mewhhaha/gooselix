@@ -1,6 +1,8 @@
 // Compare the active service snapshot and line positions after each
 // transaction with scalar scans independent of the incremental index.
 import std;
+import os;
+import binary;
 import core.chars;
 import core.diff;
 import core.transaction;
@@ -193,7 +195,64 @@ fn distant_changes() {
     }
 }
 
+fn read_length(input: const u8[:], at: i64&) -> i64 {
+    let n = binary::u16le(input,at);
+    at += 2;
+    n
+}
+
+fn read_text(input: const u8[:], at: i64&) -> const u8[:] {
+    let n = read_length(input,at);
+    at += n;
+    input[at-n..at]
+}
+
+// Compare the full set of changed ranges after each step, against the
+// original document at the start of the command.
+fn history_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var at = 0;
+    var out: u8[>..] = [];
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    while at < input.len {
+        let start = read_text(input,at);
+        text.clear();
+        text.append(start);
+        svc::refresh_snapshot(start,[]);
+        let count = read_length(input,at);
+        for i in count {
+            hx::reset(t);
+            let n = read_length(input,at);
+            for j in n {
+                let from = read_length(input,at);
+                let end = read_length(input,at);
+                let value = read_text(input,at);
+                hx::change(t,from,end,value);
+            }
+            assert(hx::prepare(t,text.len));
+            hx::apply_text(text,t);
+            svc::record_history(t,i == 0,i,i+1);
+            assert(svc::pending_editor_revision == i+1);
+            assert(svc::valid_transaction(text,i+1) == svc::valid_transaction(text));
+            binary::write_u16le(out,svc::pending_changes.len as u16);
+            var x = 0;
+            var z = 0;
+            for edit in svc::pending_changes {
+                assert(start[x..edit.start] == text[z..edit.a]);
+                x = edit.end;
+                z = edit.b;
+                for v in [edit.start,edit.end,edit.a,edit.b] { binary::write_u16le(out,v as u16); }
+            }
+            assert(start[x..] == text[z..]);
+        }
+    }
+    write_stdout(out);
+}
+
 fn main() {
+    if arg_count() > 1 && args()[1] == "--history" { history_cases(); return; }
     distant_changes();
     shifted_rows();
     large_snapshot();

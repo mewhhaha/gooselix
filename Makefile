@@ -95,6 +95,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" $(PYTHON) -B tests/xtask.py
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
 	$(PYTHON) -B tests/pgo.py
+	$(PYTHON) -B tests/history_changes.py --binary $(BUILD)/test_snapshot
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/editorconfig.py --binary $(BUILD)/test_core_walk
 	$(PYTHON) -B tests/workspace_trust.py --binary $(BUILD)/test_core_walk
@@ -167,6 +168,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/yank_diagnostic.py
 	$(PYTHON) -B tests/services/workspace_commands.py
 	$(PYTHON) -B tests/services/editor.py
+	$(PYTHON) -B tests/services/history_steps.py
 	$(PYTHON) -B tests/services/transactions.py
 	$(PYTHON) -B tests/services/bursts.py
 	$(PYTHON) -B tests/services/resource_sequences.py
