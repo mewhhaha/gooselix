@@ -1,10 +1,11 @@
 // Port of helix-loader/src/grammar.rs. Grammar sources are executable code.
-// Only the embedded languages.toml and the user's config may select sources.
-// Workspace language files can never cause a fetch, build or native load.
+// The workspace must have a current trust record to supply native sources,
+// even when the editor accepts local configuration without prompting.
 namespace grammar;
 import os;
 import stdx.path;
 import loader.toml;
+import loader.workspace_trust;
 import platform.process;
 import platform.linux;
 
@@ -149,6 +150,20 @@ fn settings(plan: Plan&) -> bool {
             }
         }
     }
+    var cwd: u8[>..] = [];
+    var root: u8[>..] = [];
+    var local: u8[>..] = [];
+    if !path::working_dir(cwd) { return false; }
+    path::workspace(cwd,root);
+    path::join(root,".helix/languages.toml",local);
+    if path::regular(path::metadata(local)) {
+        var text: u8[>..] = [];
+        if trust::snapshot_status(root,"languages.toml",text) == trust::Status.Trusted {
+            return configure(plan,text);
+        }
+        print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",
+              "`:workspace-trust` from an interactive helix session in this workspace to opt in.");
+    }
     true
 }
 
@@ -185,7 +200,6 @@ fn fetch_bindings(dir: const u8[:]) -> bool {
 }
 
 fn fetch(source: const Source&, dir: const u8[:]) -> bool {
-    if source.local.len > 0 { return is_dir(dir); }
     if !path::mkdir_all(dir) { return false; }
     let raw = source.rev[..];
     let sha256 = starts_with(raw,"sha256:") || (raw.len == 64 && !starts_with(raw,"sha1:"));
@@ -293,9 +307,11 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     return write_file_atomic(stamp_path,stamp);
 }
 
-fn run(action: const u8[:], languages: const u8[:] = "") -> bool {
+fn run(action: const u8[:], languages: const u8[:] = "", strict: bool = true) -> bool {
     if action != "fetch" && action != "build" { print("Expected fetch or build"); return false; }
     var dir: u8[>..] = [];
+    var git: u8[>..] = [];
+    if !proc::which("git",git) { print("Git is required for grammar commands"); return false; }
     if !runtime(dir) { print("Cannot locate runtime directory"); return false; }
     dir.append("/grammars");
     var sources: u8[>..] = [];
@@ -318,6 +334,7 @@ fn run(action: const u8[:], languages: const u8[:] = "") -> bool {
     var total = 0;
     var failed = 0;
     for &source in plan.grammars {
+        if action == "fetch" && source.local.len > 0 { continue; }
         if !selected(plan,source.name,filter) { continue; }
         var cwd: u8[>..] = [];
         if source.local.len > 0 {
@@ -330,5 +347,5 @@ fn run(action: const u8[:], languages: const u8[:] = "") -> bool {
         total += 1;
     }
     print(total - failed,"/",total," grammars ready");
-    return failed == 0;
+    return !strict || failed == 0;
 }

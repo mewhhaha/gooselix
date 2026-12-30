@@ -377,8 +377,17 @@ The build uses Git, curl, tar, sha256sum, find, sort, a C compiler called
 `languages.toml`, then user `helix/languages.toml` and
 `gooselix/languages.toml`. A grammar may specify a local source path.
 Use trusted sources and runtime directories. The build compiles and
-executes native code with the user's permissions. Project-local language
-files cannot select sources for this build.
+executes native code with the user's permissions. The grammar commands
+read a project's `.helix/languages.toml` only with a current on-disk
+`:workspace-trust` record. Changes anywhere in `.helix/` invalidate
+that record. Relaxing the editor's trust level does not opt a project
+into native builds.
+
+`-g fetch` skips local grammar directories. Both commands report individual
+failures and continue working on the rest of the selection. Add `--strict`
+to return a nonzero exit status for any failed grammar. Errors that stop
+the whole job, including an invalid configuration, a missing Git installation
+or a failed parser runtime checksum, always return a nonzero status.
 
 The runtime is the first configured value of `GOOSELIX_RUNTIME` or
 `HELIX_RUNTIME`, falling back to `$XDG_CONFIG_HOME/gooselix/runtime`.

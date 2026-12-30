@@ -31,7 +31,7 @@ struct Level { path_len: i64, pos: i64, end: i64 }
 // Directory enumeration is sorted per component, just like PathBuf::sort.
 // Symlinks to files contribute the target's contents, never descend into
 // a symlinked directory.
-fn hash(root: const u8[:], out: u8[>..]&) -> bool {
+fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..]&) -> bool {
     var name: u8[>..] = [];
     path::join(root,".helix",name);
     if !is_dir(name) { return true; }
@@ -64,6 +64,7 @@ fn hash(root: const u8[:], out: u8[>..]&) -> bool {
             if !read_file(name,content) { return false; }
             field(material,name[relative..]);
             field(material,content);
+            if name[relative..] == capture { snapshot.append(content); }
         }
     }
     if material.len > 0 {
@@ -73,7 +74,10 @@ fn hash(root: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-fn status(root: const u8[:]) -> Status {
+// Use the very bytes covered by the trust record when loading executable
+// grammar sources. A second read could observe a different file.
+fn snapshot_status(root: const u8[:], capture: const u8[:], snapshot: u8[>..]&) -> Status {
+    snapshot.clear();
     var file: u8[>..] = [];
     var record: u8[>..] = [];
     if !storage(root,file) || !read_file(file,record) { return Status.Untrusted; }
@@ -90,8 +94,16 @@ fn status(root: const u8[:]) -> Status {
     if !path_ok { return Status.Untrusted; }
     if excluded { return Status.Excluded; }
     var current: u8[>..] = [];
-    if !hash(root,current) || current != expected { return Status.Stale; }
+    if !hash(root,current,capture,snapshot) || current != expected {
+        snapshot.clear();
+        return Status.Stale;
+    }
     return Status.Trusted;
+}
+
+fn status(root: const u8[:]) -> Status {
+    var unused: u8[>..] = [];
+    return snapshot_status(root,"",unused);
 }
 
 fn change(root: const u8[:], command: const u8[:]) -> bool {
@@ -100,7 +112,8 @@ fn change(root: const u8[:], command: const u8[:]) -> bool {
     if command == "workspace-untrust" { return !file_exists(file) || delete_file(file); }
     let excluded = command == "workspace-exclude";
     var digest: u8[>..] = [];
-    if !excluded && !hash(root,digest) { return false; }
+    var unused: u8[>..] = [];
+    if !excluded && !hash(root,digest,"",unused) { return false; }
     var contents: u8[>..] = [];
     format(contents,"path = ",root,"\n");
     if digest.len > 0 { format(contents,"hash = ",digest,"\n"); }

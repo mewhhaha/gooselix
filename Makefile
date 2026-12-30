@@ -91,6 +91,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
+	$(PYTHON) -B tests/grammars.py
 	$(PYTHON) -B tests/startup.py
 	$(PYTHON) -B tests/repeat.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
@@ -113,6 +114,7 @@ test-large: all test-limits
 # Networked, optional tests with pinned native grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
+	GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/grammars.py
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi

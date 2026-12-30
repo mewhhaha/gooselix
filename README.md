@@ -49,6 +49,8 @@ build/hx -g fetch
 build/hx -g build
 ```
 
+Use `--strict` with either grammar command to fail the command if any grammar fails. Grammar sources can run native code. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
+
 The default native grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary override. Omitting the filter selects the grammar set in `languages.toml`. The grammar build compiles a small C bridge for the native Tree-sitter ABI. It runs in a separate process. Without installed grammars the editor uses fallback highlighting and text-based editing.
 
 ## Noninteractive editing

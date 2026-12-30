@@ -1,0 +1,145 @@
+"""Grammar CLI checks. All Git repositories and trust records are temporary."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+from cli import EXE, Sandbox
+
+
+class GrammarCLI(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.env.update(GOOSELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
+                        GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        self.sources = self.root / "runtime/grammars/sources"
+        # The offline fetch tests need no C runtime or downloads. Build tests
+        # below use the verified upstream source from test-grammars.
+        self.vendor = self.sources / "tree-house-bindings-0.3.2/vendor"
+        (self.vendor / "src").mkdir(parents=True)
+        (self.vendor / "src/lib.c").touch()
+        self.config = self.file("config/helix/languages.toml")
+        self.remote = self.root / "local git source"
+        self.remote.mkdir()
+        self.git("init", "-q")
+        self.revision = self.commit("first\n")
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Grammar test", "-c", "user.email=grammar@example.test",
+             *args], env=self.env, cwd=self.remote, timeout=10).decode().strip()
+
+    def commit(self, contents):
+        (self.remote / "version").write_text(contents)
+        self.git("add", "version")
+        self.git("commit", "-q", "-m", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def grammar(self, name="sample", rev=None):
+        return (f'[[grammar]]\nname = "{name}"\n'
+                f'source = {{ git = "{self.remote}", rev = "{rev or self.revision}" }}\n')
+
+    def command(self, *args, rc=0, cwd=None):
+        result = subprocess.run([EXE, *args], cwd=cwd or self.root, env=self.env,
+                                input=b"", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=40)
+        text = result.stdout.decode()
+        self.assertEqual(result.returncode, rc, (args, text[:800]))
+        return text
+
+    def test_explicit_trust_is_required(self):
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.file("config/helix/config.toml", b'[editor.workspace-trust]\nlevel="insecure"\n')
+        local = self.file(".helix/languages.toml", self.grammar().encode())
+        sub = self.root / "project"
+        sub.mkdir()
+
+        def denied():
+            notice = self.command("-g", "fetch", rc=1, cwd=sub)
+            self.assertIn("workspace-trust", notice)
+            self.assertIn("Unknown grammar sample", notice)
+
+        denied()
+        self.assertFalse((self.sources / "sample").exists())
+        self.snapshot(":workspace-trust<ret>")
+        self.assertIn("1/1 grammars ready", self.command("-g", "fetch", cwd=sub))
+        version = self.sources / "sample/version"
+        self.assertEqual(version.read_text(), "first\n")
+        local.write_text(self.grammar(rev=self.commit("updated\n")))
+        denied()
+        self.assertEqual(version.read_text(), "first\n")
+        self.snapshot(":workspace-trust<ret>")
+        self.command("-g", "fetch")
+        self.assertEqual(version.read_text(), "updated\n")
+        self.file(".helix/other", b"changed")
+        denied()
+        self.snapshot(":workspace-exclude<ret>")
+        denied()
+        self.snapshot(":workspace-untrust<ret>")
+        denied()
+
+    def test_workspace_override_and_pinned_revisions(self):
+        self.config.write_text('use-grammars = { only = ["sample"] }\n' + self.grammar())
+        latest = self.commit("second\n")
+        self.file(".helix/languages.toml", self.grammar(rev=f"sha1:{latest}").encode())
+        version = self.sources / "sample/version"
+        self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertEqual(version.read_text(), "first\n")
+        self.snapshot(":workspace-trust<ret>")
+        self.assertIn("1/1 grammars ready", self.command("--grammar", "fetch"))
+        self.assertEqual(version.read_text(), "second\n")
+        self.remote.rename(self.root / "unavailable")
+        self.command("-g", "fetch", "--strict")
+        self.assertEqual(version.read_text(), "second\n")
+
+    def test_strict_fetch_continues_after_one_failure(self):
+        self.config.write_text('use-grammars = { only = ["missing", "sample"] }\n'
+                               + self.grammar("missing", "missing-ref") + self.grammar())
+        version = self.sources / "sample/version"
+        for args, rc in [(("--strict",), 1), ((), 0)]:
+            output = self.command("-g", "fetch", *args, rc=rc)
+            self.assertIn("fetch failed for missing", output)
+            self.assertIn("1/2 grammars ready", output)
+            self.assertEqual(version.read_text(), "first\n")
+
+    def test_fetch_skips_local_sources(self):
+        self.config.write_text('use-grammars = { only = ["local"] }\n'
+                               '[[grammar]]\nname="local"\nsource={path="future"}\n')
+        self.assertIn("0/0 grammars ready", self.command("-g", "fetch", "--strict"))
+        self.assertFalse((self.sources / "local").exists())
+
+    def test_fatal_errors_even_without_strict(self):
+        self.env["GOOSELIX_GRAMMARS"] = "unknown"
+        self.assertIn("Unknown grammar", self.command("-g", "fetch", rc=1))
+        self.config.write_text('[[grammar]]\nname="bad"\nsource={git="file"}\n')
+        self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
+        bin_dir = self.root / "no-git"
+        bin_dir.mkdir()
+        for tool in ("dirname", "readlink"):
+            (bin_dir / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(bin_dir)
+        self.assertIn("Git is required", self.command("-g", "build", rc=1))
+
+    @unittest.skipUnless(os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME"), "needs the parser runtime")
+    def test_build_strict_and_retain_previous_library(self):
+        actual = Path(os.environ["GOOSELIX_TEST_GRAMMAR_RUNTIME"])
+        shutil.copytree(actual / "grammars/sources" / self.vendor.parent.name / "vendor",
+                        self.vendor, dirs_exist_ok=True)
+        self.config.write_text('use-grammars = { only = ["sample", "missing"] }\n'
+                               '[[grammar]]\nname="sample"\nsource={path="my parser"}\n'
+                               '[[grammar]]\nname="missing"\nsource={path="missing"}\n')
+        source = self.file("my parser/src/parser.c", b"int test_export(void) { return 1; }\n")
+        target = self.sources.parent / "sample.so"
+        self.assertIn("1/2 grammars ready", self.command("-g", "build"))
+        original = target.read_bytes()
+        self.assertTrue(original.startswith(b"\x7fELF"))
+        self.assertIn("1/2 grammars ready", self.command("-g", "build", "--strict", rc=1))
+        source.write_text("invalid C code\n")
+        self.assertIn("0/2 grammars ready", self.command("--strict", "-g", "build", rc=1))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse(list(target.parent.glob("*.tmp*")))
+
+
+if __name__ == "__main__":
+    unittest.main()
