@@ -75,23 +75,32 @@ enum Copy { Pending, Ready, NoSpace }
 // untouched and return the partial run to the caller for release.
 fn copy_until<T>(pool: slice_pool<T>&, target: Span&, source: const T[:],
                  quantum: i64, limit: i64, deadline_ns: i64) -> Copy {
-    if quantum <= 0 || target.len > source.len { return Copy.NoSpace; }
-    if target.len == source.len { return Copy.Ready; }
+    copy_part(pool, target, source, 0, source.len, quantum, limit, deadline_ns)
+}
+
+// Parts of one allocation may live in disjoint source slices. Revisit
+// the same parts in order on each turn, skipping bytes already copied.
+fn copy_part<T>(pool: slice_pool<T>&, target: Span&, source: const T[:],
+                first: i64, total: i64, quantum: i64, limit: i64, deadline_ns: i64) -> Copy {
+    if quantum <= 0 || first < 0 || target.len < first || target.len > total ||
+       source.len > total - first { return Copy.NoSpace; }
+    let last = first + source.len;
+    if target.len >= last { return Copy.Ready; }
     if target.capacity == 0 {
-        if !pooled::fits(pool, source.len, limit) { return Copy.NoSpace; }
-        target.at = slice_pool_detail::place(pool.nodes, pool.tree, pool.items.len, source.len);
-        target.capacity = min(source.len, pool.items.len - target.at);
+        if !pooled::fits(pool, total, limit) { return Copy.NoSpace; }
+        target.at = slice_pool_detail::place(pool.nodes, pool.tree, pool.items.len, total);
+        target.capacity = min(total, pool.items.len - target.at);
     }
-    while target.len < source.len {
-        let end = min(target.len + quantum, source.len);
+    while target.len < last {
+        let end = min(target.len + quantum, last);
         let covered = min(end, target.capacity);
         if covered < end {
             if target.at + covered != pool.items.len { return Copy.NoSpace; }
-            pool.items.append(source[covered..end]);
+            pool.items.append(source[covered - first..end - first]);
             target.capacity = end;
         }
         if covered > target.len {
-            pool.items[target.at + target.len..target.at + covered].copy_from(source[target.len..covered]);
+            pool.items[target.at + target.len..target.at + covered].copy_from(source[target.len - first..covered - first]);
         }
         target.len = end;
         if deadline_ns >= 0 && clock_ns() >= deadline_ns { return Copy.Pending; }

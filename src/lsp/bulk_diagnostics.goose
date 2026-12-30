@@ -140,7 +140,11 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             compared = true;
         }
     } else { work.duplicate = false; }
-    if !work.failed && !work.duplicate && !stage_report_rows(deadline_ns) { return false; }
+    if !work.failed && !work.duplicate && incoming::report_offsets.len > 0 {
+        if !stage_report_rows(deadline_ns) { return false; }
+        let body = payload[incoming::reader.report_start..incoming::reader.report_end];
+        if !stage_report_body(file, identifier, body, deadline_ns) { return false; }
+    }
     let keep_all = (work.duplicate && work.only_persistent) || (compared && !comparison.remap);
     if !work.failed && (active || index >= 0) && !keep_all {
         if !diagnostic::order_until(staged_diagnostics, staged_order, deadline_ns) { return false; }

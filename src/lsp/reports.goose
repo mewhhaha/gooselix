@@ -16,7 +16,6 @@ struct Report {
     table: ReportRows,
 }
 
-var report_bytes = slice_pool<u8> {};
 var reports: Report[>..] = [];
 // A large frame builds a new provider list in isolation. If another
 // provider also contributes records, build their merge in the third arena.
@@ -168,6 +167,29 @@ fn report_level(item: json::Node?) -> i64 {
     if level >= 1 && level <= 3 { level - 1 } else { 3 }
 }
 
+// Reserve the path, identifier and exact wire array as a single run.
+// Another client may publish between turns. If space is tight, publication
+// can still try reusing the old report once every other check has passed.
+fn stage_report_body(file: const u8[:], identifier: const u8[:], body: const u8[:], deadline_ns: i64) -> bool {
+    let t .= staged_table;
+    if t.raw_state != TableState.Preparing { return true; }
+    let size = file.len + identifier.len + body.len;
+    var start = 0;
+    for part in [file, identifier, body] {
+        let copy = svc_pool::copy_part(report_bytes, t.raw, part, start, size, 131072,
+                                       unix::document_limit(), deadline_ns);
+        if copy == svc_pool::Copy.Pending { return false; }
+        if copy == svc_pool::Copy.NoSpace {
+            svc_pool::release(report_bytes, t.raw);
+            t.raw_state = TableState.Reuse;
+            return true;
+        }
+        start += part.len;
+    }
+    t.raw_state = TableState.Ready;
+    true
+}
+
 // Publication is separate from preparing a response. Counts, picker data
 // and mapped ranges become visible on the same editor turn. Keep a complete
 // earlier report if the new one cannot fit the shared storage arena.
@@ -211,8 +233,16 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
     if index < 0 && reports.len >= unix::document_limit() / 144 { return false; }
     let old_rows = if index < 0 { ReportRows {} } else { reports[index].table };
     if !rows_fit(table, old_rows) { return false; }
-    offset = pooled::replace_bytes(report_bytes, offset, old, [file, identifier, body], unix::document_limit());
-    if offset < 0 { return false; }
+    if table.raw_state == TableState.Ready {
+        assert(table.raw.len == size && table.raw.capacity == size);
+        if old > 0 { free_slice(report_bytes, report_bytes.items[offset..offset + old]); }
+        offset = table.raw.at;
+        table.raw = svc_pool::Span {};
+        table.raw_state = TableState.Preparing;
+    } else {
+        offset = pooled::replace_bytes(report_bytes, offset, old, [file, identifier, body], unix::document_limit());
+        if offset < 0 { return false; }
+    }
     if index >= 0 {
         if reports[index].end - reports[index].body >= incoming::THRESHOLD { large_reports--; }
         for count, i in reports[index].counts { report_totals[i] -= count; }

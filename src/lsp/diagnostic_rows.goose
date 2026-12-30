@@ -42,10 +42,13 @@ root struct DiagnosticTable {
     rows: DiagnosticRow[>..] = [],
     data: u8[>..] = [],
     pending: ReportRows = ReportRows {},
+    raw: svc_pool::Span = svc_pool::Span {},
+    raw_state: TableState = TableState.Preparing,
     ticket: i64 = 0,
     state: TableState = TableState.Preparing,
 }
 
+var report_bytes = slice_pool<u8> {};
 var report_rows = slice_pool<DiagnosticRow> {};
 var report_labels = slice_pool<u8> {};
 var staged_table = DiagnosticTable {};
@@ -59,6 +62,8 @@ fn release_report_rows(rows: ReportRows&) {
 fn reset_staged_table(ticket: i64) {
     let t .= staged_table;
     release_report_rows(t.pending);
+    svc_pool::release(report_bytes, t.raw);
+    t.raw_state = TableState.Preparing;
     t.ticket = ticket;
     t.label = PendingLabel {};
     t.rows.clear();

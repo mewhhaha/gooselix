@@ -789,6 +789,15 @@ fn test_pool_copy() {
     assert(svc_pool::copy_until(pool, active, text, 6, 16, -1) == svc_pool::Copy.Ready);
     assert(active.at == 0 && svc_pool::view(pool, active) == text);
     svc_pool::release(pool, active);
+    // Keep an empty middle part, then resume a fragment across the old end.
+    assert(svc_pool::copy_part(pool, active, "abc", 0, 15, 5, 16, 0) == svc_pool::Copy.Pending);
+    assert(svc_pool::copy_part(pool, active, "abc", 0, 15, 5, 16, 0) == svc_pool::Copy.Ready);
+    assert(svc_pool::copy_part(pool, active, "", 3, 15, 5, 16, 0) == svc_pool::Copy.Ready);
+    assert(svc_pool::copy_part(pool, active, "defghijklmno", 3, 15, 5, 16, 0) == svc_pool::Copy.Pending);
+    assert(svc_pool::view(pool, active) == "abcdefgh");
+    assert(svc_pool::copy_part(pool, active, "defghijklmno", 3, 15, 5, 16, -1) == svc_pool::Copy.Ready);
+    assert(svc_pool::view(pool, active) == "abcdefghijklmno");
+    svc_pool::release(pool, active);
     assert_reusable(pool);
 }
 
@@ -1300,6 +1309,16 @@ fn test_large_diagnostic_label() {
         rpc::rewind_decode(c.wire);
         assert(svc::staged_table.label.part == svc::LabelPart.Start && svc::staged_table.data.len == 0);
     }
+    // A canceled partially copied frame must not leak its wire allocation.
+    for _ in 100 {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        if svc::staged_table.raw.len > 131072 { break; }
+    }
+    assert(svc::staged_table.raw.len > 131072 && svc::staged_table.raw.len < body.len);
+    rpc::rewind_decode(c.wire);
+    assert(svc::staged_table.raw.capacity == 0);
+    assert_reusable(svc::report_bytes);
     finish_large(c);
     assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == raw);
     let index = svc::report_for("/label.txt", c.client.id, "");
