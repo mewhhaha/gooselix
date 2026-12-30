@@ -6,9 +6,15 @@ import std;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
+import core.match_brackets;
+import core.object;
+import core.structure;
 import core.syntax;
 import core.syntax.highlighter;
+import core.syntax.layers;
+import core.syntax.layer_range;
 import core.syntax.transport;
+import core.syntax.tree_sitter;
 import tui.queries;
 import tui.buffer;
 import term.ui.formatter;
@@ -24,6 +30,37 @@ struct Lexer {
     markdown: bool,
     diff: bool,
     rainbow: bool,
+}
+
+// EditorView::highlight_focused_view_elements. A brace in a string or
+// comment must not close a block in its parent. Ask the same syntax
+// matcher used by motions, but fetch only a branch at the cursor so a
+// redraw never needs the text-object index for the entire document.
+fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
+                  at: i64, opts: const Options&) -> i64 {
+    if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text,at)) ||
+       scope_exact(f.theme,"ui.cursor.match") < 0 { return -1; }
+    let language = if opts.language.len > 0 { opts.language[..] }
+                   else { syntax::language_name(syntax::detect(path,text)) };
+    if language == "text" && !ends_with(path,".goose") { return -1; }
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    if ts::available(language) &&
+       ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) {
+        var index = hx::layer_for_range(layers,spans,at,at);
+        var raw: ts::Node[>..] = [];
+        var nodes: hx::SyntaxNode[>..] = [];
+        while index >= 0 {
+            raw.clear();
+            nodes.clear();
+            if ts::layer_branch(layers[index],spans,text,raw,at,opts.revision) &&
+               hx::native_tree(text,raw,nodes,true) {
+                return hx::matching_in_tree(text,nodes,at,false);
+            }
+            index = layers[index].parent;
+        }
+    }
+    hx::find_matching_bracket_plaintext(text,at)
 }
 
 fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],

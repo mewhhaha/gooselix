@@ -200,6 +200,7 @@ fn main() {
     fixture("html","<script>function add(x, y) { return x + y; }</script>","document",js,"add","x");
     fixture("python",python,"module",python,"test_sum","a");
     rainbow_scopes();
+    bracket_overlay();
     incremental();
     long_function();
     paged_locals();
@@ -252,6 +253,29 @@ fn rainbow_scopes() {
     assert(ts::highlights("python",python,0,python.len,1842,6,marks));
     assert(scope_count(python,marks,"rainbow.0","[") == 1);
     assert(scope_count(python,marks,"rainbow.1","(") == 1);
+}
+
+fn bracket_overlay() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,70,8,"default");
+    tui::set_style(f.theme,"ui.cursor.match",tui::Style { fg: 0xabcdef, .. });
+    let rust = "fn main() { let x = [\"]\", 2]; if x < y && y > z { } }";
+    let opts = tui::Options { revision: 1850, .. };
+    let open = find(rust,"[");
+    let quote = open+1;
+    let close = find(rust,"];");
+    assert(tui::document_match(f,"sample.rs",rust,open,opts) == close);
+    assert(tui::document_match(f,"sample.rs",rust,close,opts) == open);
+    assert(tui::document_match(f,"sample.rs",rust,quote,opts) == quote+2);
+    assert(tui::document_match(f,"sample.rs",rust,quote+1,opts) == -1);
+    assert(tui::document_match(f,"sample.rs",rust,find(rust,"<"),opts) == -1);
+    assert(tui::document_match(f,"sample.txt",rust,open,opts) == -1);
+    let html = "<div><script>console.log(\"text [a]\")</script></div>";
+    let start = find(html,"\"");
+    let injected = tui::Options { revision: 1851, .. };
+    assert(tui::document_match(f,"sample.html",html,start,injected) == start+9);
+    assert(tui::document_match(f,"sample.html",html,find(html,"</div>"),injected) == -1);
+    assert(tui::document_match(f,"sample.html",html,html.len,injected) == -1);
 }
 
 // A declaration on the first page can remain in scope several pages

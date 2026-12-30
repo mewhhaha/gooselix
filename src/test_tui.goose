@@ -573,6 +573,11 @@ fn test_document() {
     tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.txt","insert",true,true,opts);
     assert(f.cursor.x == 7 && f.cursor.y == 1 && f.cursor.kind == tui::BAR);
     assert(vp.cache.row == 1 && vp.cache.raw_column == 0);
+    // Plain text has no syntax overlay. The optional lexical highlighter
+    // still marks pairs for source languages without an installed grammar.
+    assert(tui::cell_at(f,12,1).style.bg == f.base.bg);
+    tui::begin_frame(f,50,8,"default");
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.goose","insert",true,true,opts);
     assert(tui::cell_at(f,12,1).style.bg == 0x6c6999);
     tui::begin_frame(f,8,2,"default");
     tui::draw_view(f,tui::screen(8,2),vp,text,ranges,0,"","normal",false,true,opts);

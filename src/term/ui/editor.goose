@@ -7,7 +7,6 @@ import term.ui.editor.render_cache;
 import term.ui.text_decorations.diagnostics;
 import core.line_ending;
 import core.selection;
-import core.match_brackets;
 import view.tree;
 import view.gutter;
 import tui.terminal;
@@ -68,7 +67,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             let ctx = ViewContext {
                 body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
                 current_row: vp.cache.row, current_col: vp.cache.visual_column,
-                matching: if focused { hx::find_matching_bracket_plaintext(text, cursor) } else { -1 },
+                matching: if focused { document_match(f,path,text,cursor,opts) } else { -1 },
                 focused: focused, primary: index, insert: mode == "insert",
                 paint: document_paint(f, opts, mode),
                 virtual_offset: if has_annotations(vp,opts) || vp.virtual_offset > 0 { vp.virtual_offset } else { -1 },
