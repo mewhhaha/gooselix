@@ -53,16 +53,17 @@ fn reset(t: Transaction&) {
 // Stable order is important when two selections paste at the same line
 // boundary. Coalesce intersecting deletions, reject ambiguous replacements.
 fn prepare(t: Transaction&, len: i64) -> bool {
-    for i in t.edits.len {
-        let op = t.edits[i];
+    var ordered = true;
+    var start = 0;
+    for op in t.edits {
         if op.start < 0 || op.end < op.start || op.end > len { return false; }
-        var j = i;
-        while j > 0 && t.edits[j-1].start > op.start {
-            t.edits[j] = t.edits[j-1];
-            j -= 1;
-        }
-        t.edits[j] = op;
+        if op.start < start { ordered = false; }
+        start = op.start;
     }
+    // Interactive edits usually arrive in order. Server edits may arrive
+    // backwards. Natural merge sort handles both orders in linear time
+    // while preserving insertion order for edits sharing a source gap.
+    if !ordered { stable_sort(t.edits) { a,b => a.start < b.start }; }
     var n = 0;
     var offset = 0;
     for op in t.edits {

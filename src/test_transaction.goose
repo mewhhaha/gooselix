@@ -126,6 +126,44 @@ fn in_place_edits() {
     }
 }
 
+fn unordered_edits() {
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    var expected: u8[>..] = [];
+    text.resize(32768,'x');
+    for i in text.len {
+        let start = text.len-1-i;
+        hx::change(t,start,start+1,"y");
+    }
+    assert(hx::prepare(t,text.len));
+    assert(t.edits.len == text.len);
+    hx::apply_text(text,t);
+    expected.resize(32768,'y');
+    assert(text == expected);
+
+    // Every pass inserts exactly once at each gap, in a different
+    // permutation. The result at each gap must preserve pass order.
+    hx::reset(t);
+    text.resize(4096);
+    expected.clear();
+    let letters = "abcdefghijklmnop";
+    for pass in letters.len {
+        for i in text.len {
+            let at = (17*i+31*pass)%text.len;
+            hx::change(t,at,at,letters[pass..pass+1]);
+        }
+    }
+    assert(hx::prepare(t,text.len));
+    var inverse = hx::Transaction {};
+    hx::invert(text,t,inverse);
+    for _ in text.len { expected.append(letters); expected.push('y'); }
+    hx::apply_text(text,t);
+    assert(text == expected);
+    hx::apply_text(text,inverse);
+    assert(text.len == 4096);
+    for ch in text { assert(ch == 'y'); }
+}
+
 fn branching() {
     var text: u8[>..] = "x";
     var ranges: hx::Range[>..] = [hx::range(1,0)];
@@ -166,6 +204,7 @@ fn main() {
     editing();
     arena_edits();
     in_place_edits();
+    unordered_edits();
     branching();
     print("transaction and history tests passed");
 }

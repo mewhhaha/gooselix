@@ -115,7 +115,22 @@ fn bench_reflow() {
     }
 }
 
+fn bench_prepare(size: i64, order: const u8[:]) {
+    var t = hx::Transaction {};
+    var state = rng { s: 987 };
+    for i in size {
+        let start = if order == "sorted" { i }
+                    else if order == "descending" { size-1-i }
+                    else { rand_int(state,size) };
+        hx::change(t,2*start,2*start,"abc");
+    }
+    let before = clock_ns();
+    assert(hx::prepare(t,2*size));
+    print("prepare ",size," ",order," ns ",clock_ns()-before,", edits ",t.edits.len);
+}
+
 fn main() {
+    for order in ["sorted","descending","random"] { bench_prepare(16384,order); }
     bench_flags();
     bench_reflow();
     bench_search();
