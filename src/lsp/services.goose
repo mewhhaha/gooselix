@@ -310,6 +310,6 @@ fn poll() -> bool {
     poll_links();
     resume_group();
     resume_command();
-    if !busy() { poll_local_completions(); }
+    if !busy() && !holding_paths() { poll_local_completions(); }
     present()
 }

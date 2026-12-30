@@ -33,6 +33,10 @@ fn add_path(entry: const u8[:], mode: u16) {
     path_options.push(PathOption { path_names.len as u32, mode, .. });
 }
 
+fn receive_paths() -> bool {
+    path_work::receive() { entry, mode => add_path(entry, mode) }
+}
+
 fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_work::cancel();
     path_options.clear();

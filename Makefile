@@ -155,6 +155,8 @@ test-limits:
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/grammars.py GrammarCLI.test_large_header
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" $(PYTHON) -B tests/services/transport.py
+	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" \
+	    $(PYTHON) -B tests/path_completion.py
 
 test-buffers: all
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/buffers.py

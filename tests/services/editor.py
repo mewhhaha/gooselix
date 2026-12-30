@@ -2281,6 +2281,40 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
     def test_completion_provider_after_dismiss(self):
         self.late_completion_provider(b"\x03", b"\x0e\r", "prn\n\n", False)
 
+    def path_before_provider(self, merge):
+        self.env["HOLD_COMPLETION"] = "1"
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\nword-completion.enable=false\n")
+        self.source.write_text("./\n")
+        self.file("prince.ts")
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"WAITING")
+        self.send(b"pri")
+        self.wait_completion_label("prince.ts")
+        if merge:
+            self.file("release")
+            self.expect(b"DONE")
+            self.wait_completion_label("print")
+            self.send(b"\x10\r")
+        else:
+            self.send(b"\x0e\r")
+            self.wait_row("./prince.ts")
+            self.file("release")
+            self.expect(b"DONE")
+        self.send(b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "./prince.ts\n")
+        self.transcript("textDocument/completion")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("textDocument/completion"), 1, log)
+        self.assertEqual("cancelled completion" in log, not merge, log)
+
+    def test_completion_paths_before_provider(self):
+        self.path_before_provider(False)
+
+    def test_completion_paths_with_provider(self):
+        self.path_before_provider(True)
+
     def test_completion_local_before_provider(self):
         self.env["HOLD_COMPLETION"] = "1"
         self.source.write_text("pr\nprintLocal\n")

@@ -705,17 +705,18 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             }
             discard_group(method);
             let auto = name == "auto_completion";
-            let local = method == req::Completion && background_completion &&
-                        ((words_enabled() && enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 })) ||
-                         (paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0));
+            let local = method == req::Completion && background_completion;
+            let words = local && words_enabled() &&
+                        enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 });
+            let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
             var group = 0;
-            if providers.len > 1 || local { group = next_group; next_group++; }
+            if providers.len > 1 || words || paths { group = next_group; next_group++; }
             var sent = 0;
             for c in providers {
                 if send_request(c, method, arg, cursor, start, end, name == "auto_completion", group) { sent++; }
             }
             if sent == 0 { status("Language server unavailable"); }
-            else if method == req::Completion && group > 0 { start_completion_group(group, cursor, auto, local); }
+            else if method == req::Completion && group > 0 { start_completion_group(group, cursor, auto, words, paths); }
             return true;
         }
     }

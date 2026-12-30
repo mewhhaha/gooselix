@@ -174,7 +174,7 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
 
 fn poll_local_completions() {
     let words = word_work::receive();
-    let paths = path_work::receive() { entry, mode => add_path(entry, mode) };
+    let paths = receive_paths();
     if !words && !paths { return; }
     if filter_version != buffer.version || menu.version != filter_version || filter_cursor != focus_cursor ||
        (menu_count() > 0 && menu_item(0).kind != ItemKind.Completion) { return; }
@@ -283,11 +283,11 @@ fn completions(sources: const Response[:], cursor: i64, auto: bool) {
     show_completions(cursor, auto);
 }
 
-fn show_completions(cursor: i64, auto: bool) {
+fn show_completions(cursor: i64, auto: bool, prepared: bool = false) {
     cancel_word_request();
     have_word_options = false;
     word_options.clear();
-    cache_paths(cursor, paths_enabled(), background_completion);
+    if !prepared { cache_paths(cursor, paths_enabled(), background_completion); }
     render_completions(cursor, false);
     if !background_completion && menu_count() == 0 && !auto { status("No completions available"); }
 }

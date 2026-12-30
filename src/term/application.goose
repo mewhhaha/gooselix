@@ -111,7 +111,8 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
 }
 
 fn route_key(e: Editor&, key: const u8[:]) {
-    let waiting = svc::awaiting_local_completion() && (!e.completion || e.completion_selected < 0);
+    let waiting = !svc::holding_paths() && svc::awaiting_local_completion() &&
+                  (!e.completion || e.completion_selected < 0);
     // Word lookup depends on the query. A path scan only depends on the
     // directory and can survive another edit to the filename.
     svc::cancel_word_request();

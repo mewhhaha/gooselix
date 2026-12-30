@@ -28,15 +28,23 @@ var next_group = 1;
 // for 100 ms. Later providers join the visible menu as they finish.
 struct CompletionWindow {
     meta: rpc::Request = rpc::Request {}, deadline: i64 = -1,
-    local_due: i64 = -1, published: bool = false,
+    local_due: i64 = -1, published: bool = false, paths: bool = false,
 }
 var completion_window = CompletionWindow {};
 
-fn start_completion_group(group: i64, cursor: i64, auto: bool, local: bool) {
+fn holding_paths() -> bool { completion_window.paths && !completion_window.published }
+
+fn start_completion_group(group: i64, cursor: i64, auto: bool, words: bool, paths: bool) {
+    // The Rust JoinSet starts directory enumeration alongside the server
+    // requests. Hold a fast path response for the same 100 ms as an LSP
+    // reply, without touching a menu that still owns the previous snapshot.
+    let prepare = paths && menu_count() == 0;
+    if prepare { cache_paths(cursor, true, true); }
     completion_window = CompletionWindow {
         meta: rpc::Request { method: req::Completion, generation: group, cursor: cursor,
                              version: buffer.version, context: if auto { 1 } else { 0 }, .. },
-        local_due: if local { rpc::now() + 100 } else { -1 }, ..
+        local_due: if words || (prepare && path_count > 0) { rpc::now() + 100 } else { -1 },
+        paths: prepare, ..
     };
 }
 
@@ -181,7 +189,7 @@ fn display_group(r: rpc::Request) {
         if append {
             render_completions(r.cursor, false);
             result.refresh_menu = true;
-        } else { show_completions(r.cursor, filter_auto); }
+        } else { show_completions(r.cursor, filter_auto, completion_window.paths); }
         return;
     }
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }
@@ -200,9 +208,14 @@ fn display_group(r: rpc::Request) {
 fn resume_completions() -> bool {
     let r = completion_window.meta;
     if r.generation == 0 { return false; }
+    if holding_paths() && receive_paths() {
+        path_count = path_options.len;
+        if path_count > 0 && completion_window.local_due < 0 { completion_window.local_due = rpc::now() + 100; }
+    }
     let more = pending(r.generation);
+    let waiting = more || (holding_paths() && path_work::active());
     let received = completion_window.deadline >= 0;
-    if more && !((completion_window.published && received) || completion_timeout(1, rpc::now()) == 0) {
+    if waiting && !((completion_window.published && received) || completion_timeout(1, rpc::now()) == 0) {
         return false;
     }
     // A provider can fail or return an empty array after an earlier menu

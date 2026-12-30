@@ -4961,6 +4961,33 @@ fn test_path_worker(directory: const u8[:]) {
     assert(failed > 0 && unix::hx_stop(failed,1) == 0);
     while path_work::active() && rpc::now() < deadline { svc::poll_local_completions(); sleep_ms(1); }
     assert(!path_work::active() && svc::path_count == 0 && !svc::menu_ready());
+    // A held language server and the directory run concurrently. Once
+    // the path response arrives, its grace period starts exactly once.
+    let index = svc::allocate_connection();
+    let c = svc::connections[index];
+    c.wire.handle = 1;
+    c.client.id = 31;
+    c.client.initialized = true;
+    let group = 22;
+    let meta = rpc::Request { version: svc::buffer.version, cursor: at, generation: group, .. };
+    let request = rpc::request(c.wire, lsp_request::Completion, "{}", meta);
+    assert(request > 0);
+    svc::start_completion_group(group, at, false, false, true);
+    assert(path_work::active() && svc::holding_paths() && svc::completion_window.local_due == -1);
+    while path_work::active() && rpc::now() < deadline {
+        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        svc::resume_group();
+    }
+    assert(svc::holding_paths() && svc::path_count == 4354 && !svc::menu_ready());
+    assert(svc::completion_window.local_due > 0);
+    svc::completion_window.local_due = 0;
+    svc::resume_group();
+    assert(svc::completion_window.published && svc::menu_count() == 4354 && !path_work::active());
+    svc::clear_result();
+    svc::clear_groups();
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    lsp::reset(c.client);
     svc::complete(null, at);
     let last = path_work::pid;
     assert(last > 0);
