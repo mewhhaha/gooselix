@@ -146,7 +146,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false, editor_revision);
-        if (foreground >= 0 && documents[foreground].indexed) || (foreground < 0 && word_work::pid > 0) {
+        if (foreground >= 0 && documents[foreground].indexed) || (foreground < 0 && word_work::active()) {
             word_work::update(buffer.text, text, current_changes);
         }
         map_diagnostics(text);

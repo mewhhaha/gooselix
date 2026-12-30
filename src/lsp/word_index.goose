@@ -12,6 +12,11 @@ import platform.linux;
 // bytes. Store each index field separately so even the densest supported
 // document fits the same Wasm stack budget as the text. Head and next
 // slots are one-based, with zero terminating a collision chain.
+// These are set only in isolated dictionary workers. Route all
+// occurrences of a word to the same worker, including later deletions.
+var partitions: i64 = 1;
+var partition: i64 = 0;
+
 var labels: u8[>..] = [];
 var starts: u32[>..] = [];
 var sizes: u8[>..] = [];
@@ -110,6 +115,7 @@ fn compact_words() {
 
 fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
     let key = word.hash();
+    if partitions > 1 && ((key >> 32) as i64)%partitions != partition { return; }
     let at, prior = find_word(word, key);
     if at < 0 {
         if delta <= 0 || word.len == 0 || word.len >= free.len { return; }
@@ -233,8 +239,10 @@ fn tie(a: i64, b: i64) -> bool {
     // The Rust hash map randomizes equal scores. Keep tied labels stable
     // in the editor, using frequency then byte order for repeatable menus.
     if occurrences[a] != occurrences[b] { return occurrences[a] > occurrences[b]; }
-    let left = label(a);
-    let right = label(b);
+    alphabetic(label(a),label(b))
+}
+
+fn alphabetic(left: const u8[:], right: const u8[:]) -> bool {
     for i in min(left.len,right.len) {
         if left[i] != right[i] { return left[i] < right[i]; }
     }
@@ -295,7 +303,7 @@ fn offer(entries: Candidate[>..]&, item: Candidate) {
 
 // Apply both scores before limiting visible entries. A strong match near
 // the end of a large dictionary can outrank the first 512 matches.
-fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
+fn ranked<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
     var entries: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};
     completion::prepare_filter(matcher,query);
@@ -309,5 +317,9 @@ fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
         }
     };
     sort(entries) { a, b => precedes(a,b) };
-    for item in entries { F(label(item.slot)); }
+    for item in entries { F(item); }
+}
+
+fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
+    ranked(query,divisor,cancel_fd) { item => F(label(item.slot)); };
 }

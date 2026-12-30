@@ -15,6 +15,7 @@ extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;
 extern fn hx_suspend() -> i64;
+extern fn hx_affinity() -> i64;
 extern fn hx_pid() -> i64;
 extern fn hx_getcwd(data: u8[:]) -> i64;
 extern fn hx_mkdir(path: const u8[:]) -> i64;

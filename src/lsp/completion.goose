@@ -1,6 +1,7 @@
 // Completion providers and transactions shared by manual and automatic requests.
 namespace svc;
 
+import stdx.cpu;
 import lsp.documents;
 import lsp.path;
 import lsp.filter;
@@ -85,7 +86,7 @@ fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64, m
 // The parent retains membership flags while the worker owns the dictionary.
 // After cancellation or a dropped update, rebuild from the next snapshots.
 fn stop_word_index(wait: bool = false) {
-    if word_work::pid > 0 || word_work::invalid {
+    if word_work::active() || word_work::invalid {
         for &doc in documents { doc.indexed = false; }
         word_index::clear();
     }
@@ -97,8 +98,8 @@ fn awaiting_words() -> bool { word_work::pending > 0 }
 fn cancel_word_request() { word_work::cancel(); }
 
 fn prepare_word_index() -> bool {
-    if word_work::invalid || (!background_words && word_work::pid > 0) { stop_word_index(); }
-    if word_work::pid > 0 {
+    if word_work::invalid || (!background_words && word_work::active()) { stop_word_index(); }
+    if word_work::active() {
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
         if !word_work::invalid { return true; }
         stop_word_index();
@@ -110,7 +111,10 @@ fn prepare_word_index() -> bool {
         }
     }
     if background_words && bytes >= 256*1024 {
-        let started = word_work::start() {
+        // A 1 MiB snapshot holds roughly the fork's parallel threshold
+        // of 32,768 ordinary labels at 32 bytes per candidate.
+        let count = if bytes >= 1024*1024 { cpu::workers(cpu::parallelism()) } else { 1 };
+        let started = word_work::start(count) {
             word_index::clear();
             for doc, i in documents {
                 if doc.version < 0 || !index_enabled(doc) { continue; }
@@ -143,7 +147,7 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         if !partial_words || query == word_pattern { return; }
         // The visible page alone cannot rule out a better match. Show
         // its matches while the worker ranks the full dictionary again.
-        if word_work::pid > 0 {
+        if word_work::active() {
             word_incremental = divisor == 2;
             if word_work::request(query,divisor) { return; }
         }

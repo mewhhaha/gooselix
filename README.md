@@ -90,6 +90,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
 | `make test-buffers` | Run 2,871 file-backed sessions covering pane selections, reloads, writes, moves and directory changes |
+| `make bench-words` | Compare serial and parallel word completion on 150,000 distinct words |
 | `make bench-latency` | Measure terminal redraw time after individual inserts at the start and end of large files |
 | `make test-large` | Edit and verify a 96 MiB file on x86-64 or 32 MiB on AArch64, then exercise file, encoding and history limits on a reduced build |
 | `make test-grammars` | Networked integration with four pinned grammars |

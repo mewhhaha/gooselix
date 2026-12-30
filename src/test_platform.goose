@@ -1,3 +1,4 @@
+import stdx.cpu;
 import os;
 import platform.process;
 import platform.socket;
@@ -52,6 +53,14 @@ fn socket_literals() {
 }
 
 fn main() {
+    assert(cpu::parallelism() >= 1);
+    assert(cpu::limit(8,"max 100000") == 8);
+    assert(cpu::limit(4,"900000 100000") == 4);
+    assert(cpu::limit(8,"200000 100000\n") == 2);
+    assert(cpu::limit(8,"10000 100000") == 1);
+    assert(cpu::limit(8,"not-a-quota") == 8);
+    assert(cpu::workers(1) == 1 && cpu::workers(5) == 2 && cpu::workers(16) == 4);
+    assert(cpu::auxiliary_workers(5) == 1 && cpu::auxiliary_workers(16) == 2);
     socket_literals();
     let port = proc::free_port();
     assert(port > 0 && port < 65536);

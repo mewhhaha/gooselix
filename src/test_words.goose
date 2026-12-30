@@ -75,8 +75,8 @@ fn wait_for_words() {
     let end = clock_ns()+10000000000;
     while clock_ns() < end {
         if word_work::receive() { return; }
-        assert(word_work::pending > 0 && word_work::fd >= 0);
-        let _ = unix::hx_poll(word_work::fd,-1,1,50);
+        assert(word_work::pending > 0 && word_work::active());
+        let _ = unix::hx_poll(word_work::workers[0].fd,-1,1,2);
     }
     abort("word worker timeout");
 }
@@ -91,7 +91,7 @@ fn test_word_worker() {
         word_index::adjust("second shared",1);
         word_index::adjust(words,1);
     };
-    assert(started && word_work::pid > 0);
+    assert(started && word_work::active());
     assert(word_work::request("can",3));
     wait_for_words();
     assert(word_work::answer.len > word_work::MAX_PACKET);
@@ -113,7 +113,7 @@ fn test_word_worker() {
     wait_for_words();
     assert(word_work::answer.len == 0);
     word_work::adjust(words,-1);
-    assert(word_work::invalid && word_work::pid < 0);
+    assert(word_work::invalid && !word_work::active());
     word_work::stop(true);
     assert(word_work::exited.len == 0 && !word_work::invalid);
     assert(word_index::distinct == 0);
@@ -163,8 +163,61 @@ fn test_word_ranking() {
     word_index::clear();
 }
 
+// Compare every merged page against a serial lookup over identical
+// occurrence counts. Includes stale replies, edits and a failed worker.
+fn check_page(q: const u8[:], divisor: i64) {
+    var expected: u8[>..] = [];
+    assert(word_work::request(q,divisor));
+    word_index::suggestions(q,divisor) { word => expected.append(word); expected.push(0); };
+    wait_for_words();
+    assert(word_work::answer == expected);
+}
+
+fn test_partitioned_words() {
+    var text: u8[>..] = [];
+    for i in 8309 {
+        let n = (i*37) % 8309;
+        let prefix = ["name","Nama","nameβ","Name","Name_"][n%5];
+        format(text,prefix,n,"Shared ");
+        if i%4 == 0 { format(text,prefix,n,"Shared "); }
+    }
+    word_index::adjust(text,1);
+    for total in [2,3,4] {
+        let started = word_work::start(total) {
+            word_index::clear();
+            word_index::adjust(text,1);
+        };
+        assert(started && word_work::workers.len == total);
+        for query in ["name","naMe","Nama","N","β","nameβ","n9s","123","missing"] {
+            check_page(query,2);
+        }
+        assert(word_work::request("nam",3));
+        word_work::cancel();
+        word_work::adjust("nameExtra nameExtra",1);
+        word_index::adjust("nameExtra nameExtra",1);
+        for _ in 5 { assert(word_work::request("name",3)); }
+        check_page("name",3);
+        check_page("nameEx",3);
+        word_work::adjust("nameExtra nameExtra",-1);
+        word_index::adjust("nameExtra nameExtra",-1);
+        check_page("nameEx",3);
+        // Retiring one partition makes the whole result unusable.
+        let _ = unix::hx_stop(word_work::workers[1].pid,1);
+        let deadline = clock_ns()+10000000000;
+        while word_work::active() && clock_ns() < deadline {
+            assert(!word_work::receive());
+            if word_work::active() { sleep_ms(1); }
+        }
+        assert(!word_work::active() && word_work::invalid && word_work::answer.len == 0);
+        word_work::stop(true);
+        assert(word_work::exited.len == 0);
+    }
+    word_index::clear();
+}
+
 fn main() {
     test_word_ranking();
+    test_partitioned_words();
     test_word_worker();
     test_word_windows();
     var input: u8[>..] = [];

@@ -77,6 +77,20 @@ fn signal_mask(on: bool) -> i64 {
 
 export fn hx_signals(on: i64) -> i64 { signal_mask(on != 0) }
 export fn hx_suspend() -> i64 { call(sys::KILL, call(sys::GETPID), 19) }
+// sched_getaffinity returns the number of bytes written, rounded up
+// to whole machine words. Fall back to a serial worker on older kernels.
+export fn hx_affinity() -> i64 {
+    var mask: u8[1024] = [0;1024];
+    let rc = call(sys::SCHED_GETAFFINITY,0,mask.len,host_address(mask[..]));
+    if rc <= 0 { return 1; }
+    var n = 0;
+    for byte in mask[..rc] {
+        var bits = byte;
+        while bits != 0 { n++; bits &= bits-1; }
+    }
+    return if n > 0 { n } else { 1 };
+}
+
 export fn hx_pid() -> i64 { call(sys::GETPID) }
 export fn hx_getcwd(ptr: i64, len: i64) -> i64 { call(sys::GETCWD, span(ptr,len),len) }
 

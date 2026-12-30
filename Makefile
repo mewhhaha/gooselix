@@ -32,7 +32,7 @@ RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 
-.PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
+.PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-words bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -137,6 +137,9 @@ test-limits:
 
 test-buffers: all
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/buffers.py
+
+bench-words: $(BUILD)/test_word_perf
+	$(BUILD)/test_word_perf $(RUN_FLAGS)
 
 bench-latency: all
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/latency.py --size-mib $(filter-out $(LARGE_MIB),1 8 32) $(LARGE_MIB)

@@ -1,7 +1,8 @@
 // helix-view/src/handlers/word_index.rs and helix-core/src/fuzzy.rs.
-// A long-lived copy-on-write child owns the large dictionary. The editor
-// sends complete word windows, never references to mutable editor text.
-// SOCK_SEQPACKET preserves the order of changes and prefix lookups.
+// Persistent copy-on-write workers own disjoint parts of the dictionary.
+// Each receives complete word windows, never references to mutable editor
+// text. SOCK_SEQPACKET preserves the order of changes and prefix lookups.
+// The parent merges bounded sorted pages only for the current query.
 namespace word_work;
 
 import std;
@@ -10,15 +11,26 @@ import lsp.word_index;
 import platform.linux;
 
 let MAX_PACKET: i64 = 32768;
-let RESPONSE_BYTES: i64 = 512*201;
+let ENTRY_BYTES: i64 = 25; // Menu score, provider score, frequency and label length.
+let RESPONSE_BYTES: i64 = 512*(200+ENTRY_BYTES);
 
-var pid: i64 = -1;
-var fd: i64 = -1;
+struct Worker {
+    pid: i64,
+    fd: i64,
+    ready: bool = false,
+    data: u8[..115200] = [], // RESPONSE_BYTES
+    offset: i64 = 0,
+    count: i64 = 0,
+}
+
+var workers: Worker[>..] = [];
 var invalid = false;
 var sequence: i64 = 0;
 var pending: i64 = 0;
 var answer: u8[>..] = [];
 var exited: i64[..8] = [];
+
+fn active() -> bool { workers.len > 0 }
 
 fn put_id(out: u8[>..]&, value: i64) {
     for i in 8 { out.push(((value >> (i*8)) & 255) as u8); }
@@ -42,6 +54,7 @@ fn reply(socket: i64, id: i64, labels: const u8[:]) -> bool {
         loop {
             let rc = unix::hx_send(part,socket);
             if rc == part.len { break; }
+            if unix::hx_poll(socket,-1,1,0) > 0 { return true; }
             if rc != -11 || unix::hx_poll(socket,-1,4,100) < 0 { return false; }
         }
         offset = end;
@@ -70,9 +83,13 @@ fn run(socket: i64) {
         // invalidates this generation. Skip obsolete ranking promptly.
         if unix::hx_poll(socket,-1,1,0) > 0 { continue; }
         batch.clear();
-        word_index::suggestions(packet[10..n],packet[9],socket) { label =>
+        word_index::ranked(packet[10..n],packet[9],socket) { item =>
+            let label = word_index::label(item.slot);
+            put_id(batch,item.score);
+            put_id(batch,item.provider_score);
+            put_id(batch,word_index::occurrences[item.slot]);
+            batch.push(label.len as u8);
             batch.append(label);
-            batch.push(0);
         };
         if unix::hx_poll(socket,-1,1,0) > 0 { continue; }
         if !reply(socket,read_id(packet[1..9]),batch) { return; }
@@ -93,14 +110,13 @@ fn reap(wait: bool) {
 
 fn stop(wait: bool = false) {
     reap(wait);
-    if fd >= 0 { let _ = unix::hx_close(fd); }
-    if pid > 0 {
-        let _ = unix::hx_stop(pid,1);
+    for &worker in workers {
+        let _ = unix::hx_close(worker.fd);
+        let _ = unix::hx_stop(worker.pid,1);
         let sync = wait || exited.len >= 8;
-        if unix::hx_wait(pid,if sync { 1 } else { 0 }) == -11 { exited.push(pid); }
+        if unix::hx_wait(worker.pid,if sync { 1 } else { 0 }) == -11 { exited.push(worker.pid); }
     }
-    fd = -1;
-    pid = -1;
+    workers.clear();
     invalid = false;
     pending = 0;
     answer.clear();
@@ -114,30 +130,46 @@ fn discard() {
     invalid = true;
 }
 
-fn start<F>() -> bool {
+fn start<F>(count: i64 = 1) -> bool {
     stop();
-    var channel: i32[1] = [-1];
-    let child = unix::hx_writer_start(channel[..]);
-    if child < 0 { return false; }
-    if child == 0 {
-        let _ = unix::hx_worker_isolate(channel[0]);
-        F();
-        run(channel[0]);
-        unix::hx_writer_exit(0);
-        abort("word worker did not exit");
+    // If a fork fails partway through, retire the partial dictionary
+    // and try again with a single complete worker.
+    for total in [clamp(count,1,4),1] {
+        for part in total {
+            var channel: i32[1] = [-1];
+            let child = unix::hx_writer_start(channel[..]);
+            if child < 0 { break; }
+            if child == 0 {
+                let _ = unix::hx_worker_isolate(channel[0]);
+                word_index::partitions = total;
+                word_index::partition = part;
+                F();
+                run(channel[0]);
+                unix::hx_writer_exit(0);
+                abort("word worker did not exit");
+            }
+            workers.push(Worker { pid:child, fd:channel[0], .. });
+        }
+        if workers.len == total { return true; }
+        stop();
+        if total == 1 { break; }
     }
-    fd = channel[0];
-    pid = child;
-    true
+    return false;
 }
 
 fn submit(packet: const u8[:]) -> bool {
     pending = 0;
     answer.clear();
-    if fd < 0 { return false; }
-    if packet.len > MAX_PACKET || unix::hx_send(packet,fd) != packet.len {
-        discard();
-        return false;
+    if !active() { return false; }
+    for &worker in workers {
+        if packet.len > MAX_PACKET || unix::hx_send(packet,worker.fd) != packet.len {
+            discard();
+            return false;
+        }
+        worker.data.clear();
+        worker.ready = false;
+        worker.offset = 0;
+        worker.count = 0;
     }
     true
 }
@@ -160,7 +192,7 @@ fn request(query: const u8[:], divisor: i64) -> bool {
 }
 
 fn send_delta(old: const u8[:], fresh: const u8[:]) {
-    if fd < 0 || old == fresh { return; }
+    if !active() || old == fresh { return; }
     if old.len+fresh.len > MAX_PACKET-3 { discard(); return; }
     var packet: u8[>..] = [];
     packet.push('D');
@@ -173,35 +205,89 @@ fn send_delta(old: const u8[:], fresh: const u8[:]) {
 
 fn update(old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
     if invalid { return; }
-    if pid < 0 { word_index::update(old,fresh,edits); return; }
+    if !active() { word_index::update(old,fresh,edits); return; }
     word_index::edited_windows(old,fresh,edits) { removed, inserted => send_delta(removed,inserted); };
 }
 
 fn adjust(text: const u8[:], delta: i64) {
     if invalid { return; }
-    if pid < 0 { word_index::adjust(text,delta); }
+    if !active() { word_index::adjust(text,delta); }
     else if delta > 0 { send_delta("",text); }
     else { send_delta(text,""); }
 }
 
-// At most four 32 KiB packets are required for an answer. Drain a few
-// stale ones as well, without starving terminal input.
-fn receive() -> bool {
-    reap(false);
-    if fd < 0 { return false; }
-    if unix::hx_poll(fd,-1,1,0) <= 0 { return false; }
+// Compare just the heads of up to four sorted pages. No omitted entry
+// can reach the global first page if 512 entries precede it in its own.
+struct Entry { score: i64, raw: i64, frequency: i64, a: i64, b: i64 }
+
+fn front(worker: const Worker&) -> Entry, bool {
+    let at = worker.offset;
+    let a = at+ENTRY_BYTES;
+    if a > worker.data.len || worker.count >= word_index::PAGE { return Entry {0,0,0,0,0},false; }
+    let b = a+worker.data[a-1];
+    if b <= a || b-a > 200 || b > worker.data.len { return Entry {0,0,0,0,0},false; }
+    let data = worker.data[at..a];
+    return Entry {read_id(data),read_id(data[8..]),read_id(data[16..]),a,b},true;
+}
+
+fn first(i: i64, a: Entry, j: i64, b: Entry) -> bool {
+    if a.score != b.score { return a.score > b.score; }
+    if a.raw != b.raw { return a.raw < b.raw; }
+    if a.frequency != b.frequency { return a.frequency > b.frequency; }
+    word_index::alphabetic(workers[i].data[a.a..a.b],workers[j].data[b.a..b.b])
+}
+
+fn merge() -> bool {
+    var heads: Entry[4] = [Entry {0,0,0,0,0};4];
+    for _ in word_index::PAGE {
+        var next = -1;
+        for &worker,i in workers {
+            if worker.offset == worker.data.len { continue; }
+            if heads[i].b <= worker.offset {
+                let item,ok = front(worker);
+                if !ok { return false; }
+                heads[i] = item;
+            }
+            if next < 0 || first(i,heads[i],next,heads[next]) { next = i; }
+        }
+        if next < 0 { break; }
+        let worker .= workers[next];
+        let item = heads[next];
+        answer.append(worker.data[item.a..item.b]);
+        answer.push(0);
+        worker.offset = item.b;
+        worker.count++;
+    }
+    true
+}
+
+// At most four 32 KiB packets are required for each partial page. Bound
+// every polling turn, including responses superseded by later requests.
+fn drain(worker: Worker&) -> bool {
+    if unix::hx_poll(worker.fd,-1,1,0) <= 0 { return true; }
     var packet: u8[32768] = [0;32768];
     for _ in 8 {
-        let n = unix::hx_receive(packet[..],fd);
+        let n = unix::hx_receive(packet[..],worker.fd);
         if n == -11 { break; }
-        if n < 9 { discard(); return false; }
+        if n < 9 { return false; }
         if pending == 0 || read_id(packet[..8]) != pending { continue; }
-        if n-9 > RESPONSE_BYTES-answer.len { discard(); return false; }
-        answer.append(packet[9..n]);
-        if packet[8] != 0 {
-            pending = 0;
-            return true;
-        }
+        if worker.ready || n-9 > RESPONSE_BYTES-worker.data.len { return false; }
+        worker.data.append(packet[9..n]);
+        if packet[8] != 0 { worker.ready = true; break; }
     }
-    false
+    true
+}
+
+fn receive() -> bool {
+    reap(false);
+    if !active() { return false; }
+    var complete = pending > 0;
+    for &worker in workers {
+        if !drain(worker) { discard(); return false; }
+        if !worker.ready { complete = false; }
+    }
+    if !complete { return false; }
+    if !merge() { discard(); return false; }
+    pending = 0;
+    true
 }
