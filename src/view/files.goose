@@ -706,13 +706,24 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
     return ok;
 }
 
+fn move_error(e: Editor&, force: bool, error: const u8[:]) -> bool {
+    var msg: u8[>..] = [];
+    msg.append(if force { "'move!': " } else { "'move': " });
+    msg.append(error);
+    fail(e,msg);
+    return false;
+}
+
 fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if !wait_for_saves(e) { return false; }
     let doc = e.docs[e.doc];
     if doc.path.len == 0 {
-        fail(e,if force { "'move!': Scratch buffer cannot be moved. Use :write instead" }
-               else { "'move': Scratch buffer cannot be moved. Use :write instead" });
-        return false;
+        return move_error(e,force,"Scratch buffer cannot be moved. Use :write instead");
+    }
+    if dest.len == 0 {
+        // An empty path does not pass the directory check in move_buffer_impl.
+        // Never attempt to replace the working directory with the source file.
+        return move_error(e,force,"Could not move file: Directory not empty (os error 39)");
     }
     var target: u8[>..] = [];
     if !path::canonicalize(dest,target) { fail(e,"Invalid path"); return false; }
@@ -724,13 +735,15 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     // move_buffer_impl checks the parent of the supplied path before
     // canonicalizing it. A bare filename has an empty parent on Linux.
     if path::metadata(doc.path,false).exists {
-        let missing = (!directory && path::basename(dest) == dest) || !path::directory(path::parent(target));
-        if missing && (!force || !path::mkdir_all(path::parent(target))) {
-            var msg: u8[>..] = [];
-            msg.append(if force { "'move!': " } else { "'move': " });
-            msg.append("can't move file, parent directory does not exist (use :mv! to create it)");
-            fail(e,msg);
-            return false;
+        let dir = path::parent(target);
+        let parent,status = path::metadata_result(dir);
+        if parent.exists && !path::directory(parent) {
+            return move_error(e,force,"Could not move file: Not a directory (os error 20)");
+        }
+        let missing = (!directory && path::basename(dest) == dest) || !parent.exists;
+        if missing && (!force || !path::mkdir_all(dir)) {
+            if force && status == -20 { return move_error(e,true,path::NOT_DIRECTORY); }
+            return move_error(e,force,"can't move file, parent directory does not exist (use :mv! to create it)");
         }
     }
     if target == doc.path { return true; }

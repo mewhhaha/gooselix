@@ -218,10 +218,16 @@ fn number(data: const u8[:], start: i64, size: i64) -> i64 {
     return n;
 }
 
-fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
+fn metadata_result(name: const u8[:], follow: bool = true) -> Metadata,i64 {
     var data: u8[256] = [0;256];
-    if unix::hx_stat(name,data[..],if follow { 0 } else { 256 }) < 0 { return Metadata {}; }
-    return stat_fields(data);
+    let status = unix::hx_stat(name,data[..],if follow { 0 } else { 256 });
+    if status < 0 { return Metadata {},status; }
+    return stat_fields(data),0;
+}
+
+fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
+    let result,_ = metadata_result(name,follow);
+    return result;
 }
 
 fn descriptor(fd: i64) -> Metadata {
@@ -244,9 +250,12 @@ fn same_file(a: Metadata, b: Metadata) -> bool {
 
 // statx follows a directory symlink just like Path::is_dir.
 fn directory(name: const u8[:]) -> bool {
-    let m = metadata(name);
-    m.exists && (m.mode & 0xf000) == 0x4000
+    directory(metadata(name))
 }
+
+fn directory(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x4000 }
+
+let NOT_DIRECTORY = "Not a directory (os error 20)";
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
 

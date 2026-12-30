@@ -159,6 +159,7 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
     return false;
 }
 
+let MISSING_PARENT = "can't save file, parent directory does not exist (use :w! to create it)";
 let EXTERNAL_CHANGE = "file modified by an external process, use :w! to overwrite";
 
 fn directory_error(meta: path::Metadata, last_save: i64, force: bool) -> const u8[:] {
@@ -172,17 +173,23 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     var target: u8[>..] = [];
     var depth = 0;
     if !path::resolve_target(name,target,depth) {
-        err.append("Cannot resolve file path");
+        // An existing regular file can block either the direct parent
+        // or a more distant ancestor. The latter fails during directory
+        // creation on a forced save, before Helix checks writability.
+        let parent,status = path::metadata_result(path::parent(name));
+        if parent.exists && !path::directory(parent) { err.append("Path is read only"); }
+        else if status == -20 { err.append(if force { path::NOT_DIRECTORY } else { MISSING_PARENT }); }
+        else { err.append("Cannot resolve file path"); }
         return false;
     }
     let dir = path::parent(target);
-    if (path::metadata(dir).mode & 0xf000) != 0x4000 && (!force || !path::mkdir_all(dir)) {
-        err.append("can't save file, parent directory does not exist (use :w! to create it)");
+    if !path::directory(dir) && (!force || !path::mkdir_all(dir)) {
+        err.append(MISSING_PARENT);
         return false;
     }
     let meta = path::metadata(target);
     if meta.exists && !path::regular(meta) {
-        if (meta.mode & 0xf000) == 0x4000 { err.append(directory_error(meta,expected.mtime,force)); }
+        if path::directory(meta) { err.append(directory_error(meta,expected.mtime,force)); }
         else { err.append("Path must be a regular file"); }
         return false;
     }

@@ -264,9 +264,47 @@ def encoded():
         yield dict(files=[name], split="", keys=start + keys)
 
 
+def file_arguments():
+    """Distinguish omitted paths, empty expansions and missing parents."""
+    files = ["a.txt", "b.txt"]
+    commands = [
+        "open", "vsplit", "hsplit", "read", "write", "write!", "write-buffer-close",
+        "write-buffer-close!", "write-quit", "exit", "move", "move!", "buffer-close",
+        "buffer-close!", "cd", "pushd",
+    ]
+    values = [
+        "''", '""', "-- ''", "%reg{x}", "'' ''", "' '", "--", "missing.txt", "nest/z.txt",
+        "nest", "nest/", "a.txt:2:2", "file with space", "a.txt/child", "'-x'", ":1", ":1:1",
+    ]
+    for cmd, value in itertools.product(commands, values):
+        if cmd in ("cd", "pushd") and value == "--":
+            continue  # Stay within the fixture directory.
+        # The adapter needs a remaining view to inspect after :wq and :x.
+        split = "vsplit" if cmd in ("exit", "write-quit") else ""
+        yield dict(files=files, split=split, keys="iX<esc>" + command(cmd + " " + value))
+    for cmd in ("o", "vs", "hs"):
+        for args in ("'' a.txt", "b.txt ''", "'' b.txt", "a.txt '' b.txt", "b.txt :12:3"):
+            yield dict(files=files, split="", keys=command(cmd + " " + args))
+
+
+def write_arguments():
+    """Run each command with and without a pending edit."""
+    commands = ["w", "w!", "wq", "wq!", "x", "x!", "wbc", "wbc!", "mv", "mv!"]
+    values = [
+        "", " ''", " -- ''", " final.name", " ./other.name", " mia/p", " nest", " .", " ./",
+        " a.txt/sub", " a.txt/sub/file", " nest/d.txt/child", " --no-format ''",
+        " --no-code-actions ''",
+    ]
+    for cmd, arg, start in itertools.product(commands, values, ["", "iX<esc>"]):
+        yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=start + command(cmd + arg))
+
+
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "file_arguments": "fc832fa33bedab7447f26622b3347d41a3491ddd5b17f9db47d9811ffa345ad9",
+    "write_arguments": "d70973b9f0fc53527ce0c84a5ed061dbf15c6aa77ed10bd19ccb1b572b546ca4",
+    "destinations": "2a37ccb12ad2754a6196c9e866090d953a6e9de4ab9dd06fe4f6efa17c527094",
     "quick": "84e3f38bf86be41fccae3032861449f6c0a49a4ef9d5b5d4c7cf6e20ae7751dd",
     "focused": "e8a2172e843af9dc4f650beec70d196f0074cd687b211b25c4c5a55a7df6e8f7",
     "mixed": "b4af3017e94ae799366734cb74a8a9ebfe199ebe58044e2f332203d448c87e7d",
@@ -328,12 +366,16 @@ def main():
         if args.quick:
             verify("quick", cases[::7], oracle, work)
             verify("formats", list(metadata())[::128] + list(encoded())[::128], oracle, work)
+            focus = list(file_arguments())[::36] + list(write_arguments())[::36]
+            verify("destinations", focus, oracle, work)
         else:
             verify("focused", cases, oracle, work)
             verify("mixed", list(mixed(1800, 42121)), oracle, work)
             verify("saving", list(mixed(450, 56351, True)), oracle, work)
             verify("metadata", list(metadata()), oracle, work)
             verify("encoded", list(encoded()), oracle, work)
+            verify("file_arguments", list(file_arguments()), oracle, work)
+            verify("write_arguments", list(write_arguments()), oracle, work)
 
 
 if __name__ == "__main__":
