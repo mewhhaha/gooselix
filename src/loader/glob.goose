@@ -15,7 +15,9 @@ struct Interval { low: i64, high: i64 }
 struct Group { branch: i64, jump: i64 = -1 }
 struct Mark { code: i64, intervals: i64, bytes: i64 }
 enum Fast { Program, Exact, PathEnd, Component, Span, Basename, Subpath }
+enum Check { Prefix, Suffix, Anywhere }
 struct Pattern {
+    check: Check = Check.Prefix,
     start: i64 = 0,
     end: i64 = 0,
     prefix: i64 = 0,
@@ -247,12 +249,41 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
     return Pattern { prefix:m.bytes, middle:middle, stop:g.bytes.len, fast:fast, mode:mode, .. };
 }
 
+// Relative language globs begin with */. For a pattern that still
+// needs the automaton, reject paths missing a required literal before
+// scanning them one byte at a time. Never use literals that a branch
+// could skip. The targets of all forward jumps delimit those regions.
+fn language_check(g: Set&, m: Mark) -> Check {
+    var required = m.code;
+    var start = m.code;
+    var first = m.code;
+    var last = m.code;
+    for i in m.code..g.code.len {
+        let inst = g.code[i];
+        if inst.op == Op.Split || inst.op == Op.Jump { required = max(required,inst.a); }
+        if i < required || inst.op != Op.Literal {
+            start = i+1;
+        } else if i+1 == g.code.len || i+1-start > last-first {
+            // Prefer a fixed suffix, even if a longer infix exists.
+            first = start;
+            last = i+1;
+        }
+    }
+    let check = if first == m.code { Check.Prefix } else if last == g.code.len { Check.Suffix }
+                else { Check.Anywhere };
+    // Bound the cost of the substring search on repetitive paths.
+    if check == Check.Anywhere { last = min(first+16,last); }
+    for i in first..last { g.bytes.push(g.code[i].a as u8); }
+    return check;
+}
+
 fn compile(g: Set&, pattern: const u8[:], editor: bool, mode: Mode = Mode.Scalar) -> Pattern, bool {
     let m = mark(g);
     if !compile_code(g,pattern,editor,mode) {
         restore(g,m);
         return Pattern {},false;
     }
+    var check = Check.Prefix;
     if mode != Mode.Scalar {
         let simple = simplify(g,m,mode);
         if simple.fast != Fast.Program {
@@ -260,14 +291,18 @@ fn compile(g: Set&, pattern: const u8[:], editor: bool, mode: Mode = Mode.Scalar
             return simple,true;
         }
         g.bytes.pop_n(g.bytes.len-m.bytes);
-        // Reject unrelated subtrees before visiting the full automaton.
-        for ins in g.code[m.code..] {
-            if ins.op != Op.Literal { break; }
-            g.bytes.push(ins.a as u8);
+        if mode == Mode.Language {
+            check = language_check(g,m);
+        } else {
+            // Reject unrelated subtrees before visiting the full automaton.
+            for ins in g.code[m.code..] {
+                if ins.op != Op.Literal { break; }
+                g.bytes.push(ins.a as u8);
+            }
         }
     }
     g.code.push(Instruction { op:Op.End, .. });
-    return Pattern { start:m.code,end:g.code.len,prefix:m.bytes,stop:g.bytes.len,mode:mode, .. },true;
+    return Pattern { start:m.code,end:g.code.len,prefix:m.bytes,stop:g.bytes.len,check:check,mode:mode, .. },true;
 }
 
 fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {
@@ -312,7 +347,14 @@ fn simple_match(bytes: const u8[:], pattern: Pattern, name: const u8[:]) -> bool
 
 fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
     if pattern.fast != Fast.Program { return simple_match(g.bytes,pattern,name); }
-    if pattern.stop > pattern.prefix && !starts_with(name,g.bytes[pattern.prefix..pattern.stop]) { return false; }
+    if pattern.stop > pattern.prefix {
+        let literal = g.bytes[pattern.prefix..pattern.stop];
+        if pattern.check == Check.Prefix {
+            if !starts_with(name,literal) { return false; }
+        } else if pattern.check == Check.Suffix {
+            if !ends_with(name,literal) { return false; }
+        } else if find(name,literal) < 0 { return false; }
+    }
     let separator = pattern.mode != Mode.Language;
     while g.seen.len < pattern.end - pattern.start { g.seen.push(0); }
     g.current.clear();
