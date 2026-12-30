@@ -78,6 +78,34 @@ fn single_tests() {
     }
 }
 
+// Picker rows have already been split on LF, so each CR is a complete
+// grapheme. Test every lane of the ASCII shortcut, including CR next to
+// combining marks and transitions between ASCII and non-ASCII text.
+fn single_line_tests() {
+    var m = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    for needle in ["x","z","a","A","ab","_","x9","4m","n","/","F","é","猫","́a","xyz"] {
+        for mode in 4 {
+            m.prefer_prefix = mode%2 == 0;
+            fuzzy::parse(m,needle,mode >= 2,false);
+            for offset in 24 {
+                for tail in ["xy\rzA","ab","A","α猫","́a","é","","xyz","d\r\rbody"] {
+                    label.clear();
+                    label.resize(offset,'f');
+                    label.push('\r');
+                    label.append(tail);
+                    label.append("AA_xa.9988273/abb");
+                    let fast = fuzzy::score(m,label,false,true);
+                    let length = m.length;
+                    assert(fuzzy::score(m,label) == fast && (fast < 0 || m.length == length));
+                }
+            }
+        }
+    }
+    fuzzy::parse(m,"Type",true);
+    assert(fuzzy::score(m,"X\r\nType") >= 0 && m.length == 6);
+}
+
 // The display scorer records a full traceback. Compare it with the
 // sparse scorer used to filter off-screen labels, reusing one matcher
 // through query, prefix and path changes.
@@ -114,6 +142,7 @@ fn sparse_tests() {
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     single_tests();
+    single_line_tests();
     sparse_tests();
     stream_tests();
     rank_tests();

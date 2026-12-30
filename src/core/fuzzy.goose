@@ -490,11 +490,11 @@ inline fn equal_bytes(x: u64) -> u64 {
     ~(((x & LOW)+LOW) | x | LOW)
 }
 
-inline fn plain_chunk(bytes: u64) -> bool {
-    (bytes & 0x8080808080808080) == 0 && equal_bytes(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0
+inline fn plain_chunk(bytes: u64, single_line: bool) -> bool {
+    (bytes & 0x8080808080808080) == 0 && (single_line || equal_bytes(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0)
 }
 
-fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool) -> i64 {
+fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool, single_line: bool) -> i64 {
     if c > 127 { return -2; }
     let threshold = if m.paths { 8 } else { 10 };
     let needle = (c as u64)*0x0101010101010101;
@@ -506,7 +506,7 @@ fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool) -> i64 {
     var best = -1;
     while p+8 <= label.len {
         let bytes = binary::u64le(label,p);
-        if !plain_chunk(bytes) { return -2; }
+        if !plain_chunk(bytes,single_line) { return -2; }
         var hits = equal_bytes((bytes | case_flag)^needle);
         while hits != 0 && best < threshold {
             let at = p+ctz(hits)/8;
@@ -515,13 +515,13 @@ fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool) -> i64 {
         }
         p += 8;
         if best >= threshold {
-            if !plain_suffix(label,p) { return -2; }
+            if !plain_suffix(label,p,single_line) { return -2; }
             p = label.len;
         }
     }
     while p < label.len {
         let b = label[p];
-        if b >= 128 || b == '\r' { return -2; }
+        if b >= 128 || (!single_line && b == '\r') { return -2; }
         if (b | flag) == c && best < threshold {
             best = max(best,weight(label,p,m.paths));
         }
@@ -534,15 +534,15 @@ fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool) -> i64 {
 
 // Once a prefix has reached the maximum score the suffix can only
 // affect the choice of Unicode matcher and the label's grapheme count.
-fn plain_suffix(label: const u8[:], start: i64) -> bool {
+fn plain_suffix(label: const u8[:], start: i64, single_line: bool = false) -> bool {
     var p = start;
     while p+8 <= label.len {
         let bytes = binary::u64le(label,p);
-        if !plain_chunk(bytes) { return false; }
+        if !plain_chunk(bytes,single_line) { return false; }
         p += 8;
     }
     while p < label.len {
-        if label[p] >= 128 || label[p] == '\r' { return false; }
+        if label[p] >= 128 || (!single_line && label[p] == '\r') { return false; }
         p++;
     }
     true
@@ -552,17 +552,17 @@ fn plain_suffix(label: const u8[:], start: i64) -> bool {
 // Find the earliest usable first character and latest usable last one
 // before allocating matrix rows. Any non-ASCII byte defers to the Unicode
 // grapheme path. Only materialize the candidate span needed for scoring.
-fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
+fn ascii_score(m: Matcher&, label: const u8[:], fold: bool, single_line: bool) -> i64 {
     let needle = m.needle[..];
     if needle.len > label.len { return -1; }
-    if needle.len == 1 { return ascii_single(m,label,needle[0],fold); }
+    if needle.len == 1 { return ascii_single(m,label,needle[0],fold,single_line); }
     var first = -1;
     var past = 0;
     var earliest_end = 0;
     var at = 0;
     var best = -1;
     for byte,i in label {
-        if byte >= 128 || byte == '\r' { return -2; }
+        if byte >= 128 || (!single_line && byte == '\r') { return -2; }
         let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
         if at < needle.len {
             if c != needle[at] { continue; }
@@ -576,7 +576,7 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
                     // A contiguous match at the strongest boundary attains
                     // the upper bound on every subsequent transition.
                     if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || first == 0) {
-                        if !plain_suffix(label,past) { return -2; }
+                        if !plain_suffix(label,past,single_line) { return -2; }
                         m.length = label.len;
                         return needle.len*(16+best)+best+prefix_bonus(first,m.prefer_prefix);
                     }
@@ -607,11 +607,13 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
     return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,first);
 }
 
-fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
+// A caller that has just split on LF can set single_line. An isolated CR
+// is one whitespace grapheme, unlike the two-byte CRLF in arbitrary input.
+fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool = false) -> i64 {
     if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
     if !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert {
-        let value = ascii_score(m,label,m.atoms[0].fold);
+        let value = ascii_score(m,label,m.atoms[0].fold,single_line);
         if value != -2 { return if m.atoms[0].unicode { -1 } else { value }; }
     }
     prepare(m,label,trace);

@@ -211,6 +211,8 @@ root struct Editor {
     picker_pattern: u8[>..] = [],
     picker_path: u8[>..] = [],
     picker_published: i64 = 0,
+    picker_anchor_row: i64 = -1,
+    picker_anchor_byte: i64 = -1,
     picker_refresh: i64 = 0,
     picker_preview: bool = true,
     preview: u8[>..] = [],

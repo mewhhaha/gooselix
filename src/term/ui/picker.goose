@@ -9,6 +9,7 @@ import tui.widgets.table;
 import tui.widgets.borders;
 import term.ui.overlay;
 import term.ui.prompt;
+import term.ui.line;
 import term.ui.preview;
 import term.ui.picker_query;
 import term.ui.picker.row_cache;
@@ -43,7 +44,7 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
 fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  items: const u8[:], selected: i64, total: i64, cursor: i64, matched: i64,
                  global_search: bool, running: bool, path_query: const u8[:],
-                 suggestion: const u8[:], kind: i64) {
+                 suggestion: const u8[:], kind: i64, selected_byte: i64) {
     if area(a) == 0 { return; }
     let border = f.background;
     let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
@@ -75,7 +76,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     // list. Retain the absolute offset for mouse activation.
     let offset = list_bounds(f,body,n,selected,true);
     var rows: TextLine[>..] = [];
-    var p = hx::line_pos(items,offset);
+    var p = line::row_start(items,offset,n,selected,selected_byte);
     while p < items.len && rows.len < body.height {
         let end = hx::line_end(items,p);
         rows.push(TextLine { start: p, end: end, .. });
@@ -306,18 +307,18 @@ fn picker(f: Frame&, title: const u8[:], query: const u8[:], items: const u8[:],
           preview_path: const u8[:] = "", preview_line: i64 = -1, options: Options = Options {},
           matched: i64 = -1, global_search: bool = false, running: bool = false,
           path_query: const u8[:] = "", preview_last_line: i64 = -1, preview_enabled: bool = false,
-          suggestion: const u8[:] = "") {
+          suggestion: const u8[:] = "", selected_byte: i64 = -1) {
     // DAP switch pickers are direct compositor children in commands/dap.rs.
     // They alone extend through the editor status and message rows.
     let a = if title == "Threads" || title == "Stack frames" { f.bounds } else { overlaid(f.bounds) };
     if a.width > 72 && (preview_enabled || preview.len > 0 || preview_path.len > 0) {
         let left = rect(a.x,a.y,a.width/2,a.height);
         render_picker(f,left,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
-                      suggestion,options.cursor_insert);
+                      suggestion,options.cursor_insert,selected_byte);
         render_preview(f,clip_left(a,left.width),preview_path,preview,preview_line,options,preview_last_line);
     } else {
         render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
-                      suggestion,options.cursor_insert);
+                      suggestion,options.cursor_insert,selected_byte);
     }
 }
 

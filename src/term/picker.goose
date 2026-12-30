@@ -65,6 +65,8 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.choices.clear();
     e.query.clear();
     e.filtered.clear();
+    e.picker_anchor_row = -1;
+    e.picker_anchor_byte = -1;
     e.candidates.clear();
     e.choice_data.clear();
     e.picker_ranges.clear();
@@ -101,6 +103,12 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
     let query = if e.picker == "global_search" || files { e.picker_path[..] } else { e.query[..] };
     let has_query = query.len > 0;
     let from = e.picker_published;
+    // Appending unfiltered rows preserves existing coordinates. Ranking a
+    // filtered stream can move a different item into the selected row.
+    if from == 0 || has_query {
+        e.picker_anchor_row = -1;
+        e.picker_anchor_byte = -1;
+    }
     if has_query && (files || e.picker == "global_search") {
         let start = !update && (reset || (from == 0 && !pick::filter_pending()));
         let deadline = if e.headless || e.replaying.len > 0 { 0 }
@@ -204,6 +212,17 @@ fn picker_index(e: const Editor&) -> i64 {
     return e.candidates[e.choice];
 }
 
+fn locate_choice(e: Editor&) {
+    if e.choice < 0 || e.choice >= e.candidates.len {
+        e.picker_anchor_row = -1;
+        e.picker_anchor_byte = -1;
+        return;
+    }
+    e.picker_anchor_byte = line::row_start(e.filtered,e.choice,e.candidates.len,
+                                           e.picker_anchor_row,e.picker_anchor_byte);
+    e.picker_anchor_row = e.choice;
+}
+
 fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
     if index < 0 { return; }
     if index < e.targets.len {
@@ -213,7 +232,9 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
     } else if e.picker == "file_picker" || e.picker == "file_explorer" {
         // The visible rank is usually near the beginning, even if a
         // fuzzy match came from the end of a large directory walk.
-        if index == picker_index(e) { path::join(e.picker_root,line::nth(e.filtered,e.choice),out); }
+        if index == picker_index(e) {
+            path::join(e.picker_root,line::nth(e.filtered,e.choice,e.picker_anchor_row,e.picker_anchor_byte),out);
+        }
         else { path::join(e.picker_root,line::nth(e.choices,index),out); }
     }
 }

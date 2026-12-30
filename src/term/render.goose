@@ -186,6 +186,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::select_dialog(f,e.title,e.choices,e.choice);
         e.picker_page = max(1,f.list_area.height);
     } else if e.picker.len > 0 {
+        locate_choice(e);
         if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
         else { pick::cancel_preview(); e.preview_index = -1; }
         var history = reg::Values {};
@@ -197,7 +198,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
                     e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
-                    reg::get(history,0));
+                    reg::get(history,0),e.picker_anchor_byte);
         e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
         var docs: u8[>..] = [];

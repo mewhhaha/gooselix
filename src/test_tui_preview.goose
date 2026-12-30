@@ -3,6 +3,7 @@ import stdx.path;
 import view.theme;
 import term.ui.preview;
 import term.ui.picker;
+import term.ui.line;
 import term.ui.picker.row_cache;
 import core.fuzzy;
 import term.ui.picker_query;
@@ -29,6 +30,7 @@ fn main() {
     assert(out == "<File not found>");
     render_preview();
     render_page();
+    page_offsets();
     disk_themes();
     preview_files();
     preview_directories();
@@ -193,6 +195,28 @@ fn render_preview() {
     // the editor-wide setting used by the plain-text preview above.
     tui::render_preview(f,area,"story.ink",long[..120],-1,opts);
     assert(tui::source_byte(f,4,2) == 46);
+}
+
+fn page_offsets() {
+    for text in ["a\nb\nc\nx","a\nb\nc\nx\n","\r\nb\nc\nx","this\n🇺🇸\rhidden\nprefix\nx","c\n\nx\nabc"] {
+        for from in 4 {
+            let previous = hx::nth_newline(text,from);
+            for row in 4 {
+                let byte = line::row_start(text,row,4,from,previous);
+                assert(byte == hx::nth_newline(text,row));
+                assert(line::nth(text,row,row,byte) == line::nth(text,row));
+            }
+        }
+    }
+    var labels: u8[>..] = [];
+    for i in 10000 { format(labels,"entry-",i,"\n"); }
+    var previous = -1;
+    var offset = -1;
+    for row in [0,5,50,51,9876,9875,9999,5001,5000,11,0,9999] {
+        offset = line::row_start(labels,row,10000,previous,offset);
+        previous = row;
+        assert(offset == hx::nth_newline(labels,row));
+    }
 }
 
 fn render_page() {
@@ -401,6 +425,11 @@ fn filter_tables() {
     tui::picker(f,"Diagnostics","longer",filtered,0);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"Missing item") >= 0 && find(out,"Try a longer name") < 0);
+    // Equal-score rows break ties by total grapheme count, including
+    // hidden diagnostic continuations and columns without a query.
+    let ties = "WARN\tabc\tX\tmessage\rmore\nWARN\t🇺🇸\tX\tmessage\rmore\nWARN\txx\tX\tmessage\rmore";
+    pick::filter_columns("Diagnostics",ties,"more %sev W",candidates,filtered);
+    assert(candidates.len == 3 && candidates[0] == 1 && candidates[1] == 2 && candidates[2] == 0);
     out.clear();
     tui::begin_frame(f,96,16,"default");
     tui::picker(f,"Buffers","%flags +",buffers,1);

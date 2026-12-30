@@ -66,9 +66,33 @@ fn edit(s: u8[>..]&, pos: i64&, key: const u8[:], insert: bool = true) -> bool {
     return true;
 }
 
-fn nth(s: const u8[:], index: i64) -> const u8[:] {
+// A filtered picker snapshot knows both its row count and its last
+// selection. Seek from that selection or the nearest end of the list.
+// An invalidated or unpublished selection has a negative byte offset.
+fn row_start(s: const u8[:], row: i64, total: i64, previous: i64 = -1, byte: i64 = -1) -> i64 {
+    if row <= 0 { return 0; }
+    if row >= total || s.len == 0 { return s.len; }
+    var from = 0;
+    var start = 0;
+    if previous >= 0 && previous < total && byte >= 0 && byte <= s.len && abs(row-previous) < row {
+        from = previous;
+        start = byte;
+    }
+    if total-row < abs(row-from) {
+        from = total;
+        start = s.len + (if s[s.len-1] == '\n' { 0 } else { 1 });
+    }
+    if row > from { return start + hx::nth_newline(s[start..],row-from); }
+    while row < from {
+        start = hx::line_start(s,start-1);
+        from -= 1;
+    }
+    start
+}
+
+fn nth(s: const u8[:], index: i64, previous: i64 = -1, byte: i64 = -1) -> const u8[:] {
     if index < 0 { return ""; }
-    let start = hx::nth_newline(s,index);
+    let start = if index == previous && byte >= 0 && byte <= s.len { byte } else { hx::nth_newline(s,index) };
     var past = start;
     while past < s.len && s[past] != '\n' { past += 1; }
     return s[start..past];

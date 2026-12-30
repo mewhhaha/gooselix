@@ -217,19 +217,22 @@ fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
     var matcher = fuzzy::Matcher {};
     let _,_ = score_rows(matcher,choices,0,0,matches);
     var any = false;
+    var scored: bool[MAX_COLUMNS] = [false;MAX_COLUMNS];
     for field,i in fields {
         let pattern = local_pattern(c,title,field);
         if pattern.len == 0 { continue; }
         fuzzy::parse(matcher,pattern,column_paths(title));
         if matcher.atoms.len == 0 { continue; }
         any = true;
+        scored[i] = true;
         var count = 0;
         for m in matches {
             let value = column_value(choices[m.start..m.end],i,fields.len);
-            let hit = fuzzy::score(matcher,value);
+            let hit = fuzzy::score(matcher,value,false,true);
             if hit < 0 { continue; }
             matches[count] = m;
             matches[count].score += hit;
+            matches[count].length += matcher.length;
             count += 1;
         }
         matches.resize(count,Match { idx: 0, start: 0, end: 0, score: 0, length: 0 });
@@ -241,10 +244,13 @@ fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
             var pos = m.start;
             for field,i in fields {
                 let end = column_end(choices[..m.end],pos,i == fields.len-1);
-                if field != NAME || !dynamic_name(title) {
-                    while pos < end {
-                        m.length += 1;
-                        pos = hx::next_grapheme(choices,pos,true);
+                if !scored[i] && (field != NAME || !dynamic_name(title)) {
+                    if fuzzy::plain_suffix(choices[..end],pos,true) { m.length += end-pos; }
+                    else {
+                        while pos < end {
+                            m.length += 1;
+                            pos = hx::next_grapheme(choices,pos,true);
+                        }
                     }
                 }
                 pos = min(m.end,end+1);
