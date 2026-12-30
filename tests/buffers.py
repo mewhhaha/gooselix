@@ -535,6 +535,10 @@ def verify(group, cases, oracle, work):
     # The Rust callback channel is process-global. A fresh process
     # gives every navigation session its own callback receiver.
     size = 1 if cases and cases[0].get("wait") else 48
+    # A full .editorconfig replacement generates over a hundred key events
+    # per app. Limit the accumulated hooks sharing the Rust job queue.
+    if group in ("configuration_edits", "refresh"):
+        size = 8
     for start in range(0, len(cases), size):
         part = cases[start:start + size]
         with tempfile.TemporaryDirectory(dir=work) as directory:
