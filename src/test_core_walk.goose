@@ -97,7 +97,7 @@ fn main() {
         while walk::next_files(stream,clock_ns()+2500) {
             attempts += 1;
             assert(attempts < 100000);
-            assert(stream.len == 0 || stream[stream.len-1] != '\n');
+            assert(stream.len == 0 || stream[stream.len-1] != 0);
         }
         assert(stream == out);
         assert(!walk::next_files(stream,-1) && stream == out);
@@ -132,7 +132,7 @@ fn main() {
         while walk::next_files(out,clock_ns()+2500) {
             attempts += 1;
             assert(attempts < 100000);
-            assert(out.len == 0 || out[out.len-1] != '\n');
+            assert(out.len == 0 || out[out.len-1] != 0);
         }
         assert(attempts > 0);
         assert(!walk::next_files(out,clock_ns()+1000000));
@@ -149,6 +149,9 @@ fn main() {
         if mode == "parents" { cfg.parents = false; }
         if mode == "nofollow" { cfg.follow_symlinks = false; }
         assert(walk::files(root,cfg,out,err));
+    }
+    if mode != "trust" && (av.len < 4 || av[3] != "raw") {
+        for &ch in out { if ch == 0 { ch = '\n'; } }
     }
     write_stdout(out);
 }

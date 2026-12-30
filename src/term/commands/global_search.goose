@@ -12,6 +12,7 @@ import loader.walk;
 import platform.linux;
 import stdx.path;
 import view.document;
+import view.encoding;
 import view.editor;
 
 root struct WorkspaceScan {
@@ -97,7 +98,7 @@ fn bind_search_source(e: const Editor&, s: WorkspaceScan&) {
 
 fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
     let a = s.next;
-    while s.next < s.names.len && s.names[s.next] != '\n' { s.next += 1; }
+    while s.next < s.names.len && s.names[s.next] != 0 { s.next += 1; }
     s.name.append(s.names[a..s.next]);
     s.next += 1;
     path::join(e.picker_root,s.name,s.file);
@@ -149,7 +150,8 @@ fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {
         e.choice_data.append(s.file);
     }
     if e.choices.len > 0 { e.choices.push('\n'); }
-    format(e.choices,s.name,":",rows.first+1);
+    let _ = encoding::path_label(s.name,e.choices);
+    format(e.choices,":",rows.first+1);
     e.targets.push(Choice { a:s.ref_start,b:e.choice_data.len,row:rows.first,last_row:rows.last, .. });
 }
 

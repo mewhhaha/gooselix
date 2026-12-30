@@ -6,6 +6,7 @@ import loader.ignore;
 import loader.glob;
 import stdx.path;
 import stdx.remove;
+import stdx.directory;
 import term.settings;
 import view.encoding;
 import platform.linux;
@@ -38,8 +39,10 @@ fn compressed(name: const u8[:]) -> bool {
     return false;
 }
 
-fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
-    if out.len > 0 { out.push('\n'); }
+// Directory entries are opaque Linux byte strings. Only NUL is safe as
+// a separator. Convert to single-line labels when publishing to the UI.
+fn add(out: u8[>..]&, path: const u8[:], directory: bool, separator: u8 = 0) {
+    if out.len > 0 { out.push(separator); }
     out.append(path);
     if directory { out.push('/'); }
 }
@@ -48,7 +51,9 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:]
             meta: path::Metadata, parent_git: i64, symlink: bool = false) -> bool {
     if symlink { for frame in stack { if frame.inode == meta.inode { return false; } } }
     let start = names.len;
-    if !list_dir(dir,names) { names.pop_n(names.len - start); return false; }
+    var target: u8[>..] = [];
+    if symlink && !path::resolve_target(dir,target) { return false; }
+    if !disk::sorted_entries(if symlink { target[..] } else { dir },meta,names) { return false; }
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
     let git = directory_rules(r,dir,parent_git);
@@ -90,12 +95,18 @@ fn flatten_step(w: Walker&) -> bool {
     if !meta.exists || contains(w.seen,meta.inode) { return false; }
     w.seen.push(meta.inode);
     w.listing.clear();
-    if !list_dir(w.full,w.listing) || w.listing.len == 0 { return false; }
-    let entry,rest,_ = split_once(w.listing,'\n');
-    if rest.len > 0 || entry.len == 0 { return false; }
+    var target: u8[>..] = [];
+    if !path::resolve_target(w.full,target) { return false; }
+    // A second name rules out flattening, regardless of type or ignores.
+    let single = disk::every_entry(target,meta) { entry =>
+        if w.listing.len > 0 { return false; }
+        w.listing.append(entry);
+        true
+    };
+    if !single || w.listing.len == 0 { return false; }
     let len = w.full.len;
     w.full.push('/');
-    w.full.append(entry);
+    w.full.append(w.listing);
     if path::directory(w.full) { return true; }
     w.full.pop_n(w.full.len - len);
     return false;
@@ -128,7 +139,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     return true;
 }
 
-// Directory reads are sorted by list_dir. Resume a depth-first traversal at
+// Directory reads are sorted by name. Resume a depth-first traversal at
 // the next entry, preserving the file order from WalkBuilder::sort_by_file_name.
 // A negative deadline drains the walk synchronously for callers of files().
 fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
@@ -152,7 +163,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             continue;
         }
         var end = frame.pos;
-        while end < frame.end && w.names[end] != '\n' { end += 1; }
+        while end < frame.end && w.names[end] != 0 { end += 1; }
         w.stack[top].pos = end + 1;
         if end == frame.pos { continue; }
         let name = w.names[frame.pos..end];
@@ -276,7 +287,7 @@ fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git:
         if out.len > 0 { out.push('\n'); }
         path::join(w.original,name,out);
         if dir && !directory { out.push('/'); }
-    } else { add(out,name,dir && !directory); }
+    } else { add(out,name,dir && !directory,'\n'); }
     kinds.push(if link { EntryKind.Symlink } else if dir { EntryKind.Directory } else { EntryKind.File });
 }
 
@@ -296,7 +307,7 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
     // label. A normal relative walk filters this empty first result.
     if absolute {
         if contains(w.original,'\n') || !encoding::valid_utf8(w.original) { return; }
-        add(out,w.original,!directory && w.original.len > 1);
+        add(out,w.original,!directory && w.original.len > 1,'\n');
         kinds.push(EntryKind.Directory);
     }
     let parent_git = initial_rules(rules,w.base,w.original);

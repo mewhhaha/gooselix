@@ -106,23 +106,29 @@ fn directory_preview(dir: const u8[:], out: u8[>..]&, options: walk::Options) ->
     var entries: u8[>..] = [];
     var err: u8[>..] = [];
     if !walk::enumerate(dir,options,entries,err) { return false; }
-    directory_rows(entries,out);
+    directory_rows(entries,out,0);
     true
 }
 
-fn directory_rows(entries: const u8[:], out: u8[>..]&) {
+fn directory_rows(entries: const u8[:], out: u8[>..]&, separator: u8 = '\n') {
     var n = 0;
     var start = 0;
     while start < entries.len {
         var end = start;
-        while end < entries.len && entries[end] != '\n' { end += 1; }
+        while end < entries.len && entries[end] != separator { end += 1; }
         let reserve = if end < entries.len { 1+TRUNCATED_DIRECTORY_PREVIEW.len } else { 0 };
         if (n+1 >= MAX_DIRECTORY_PREVIEW_ROWS && end < entries.len) ||
            out.len+end-start+reserve > MAX_DIRECTORY_PREVIEW_BYTES {
             out.append(TRUNCATED_DIRECTORY_PREVIEW);
             break;
         }
-        out.append(entries[start..end]);
+        let before = out.len;
+        let _ = encoding::path_label(entries[start..end],out);
+        if out.len+reserve > MAX_DIRECTORY_PREVIEW_BYTES {
+            out.pop_n(out.len-before);
+            out.append(TRUNCATED_DIRECTORY_PREVIEW);
+            break;
+        }
         if end < entries.len { out.push('\n'); }
         start = end+1;
         n += 1;

@@ -4,6 +4,7 @@ import os;
 import json;
 import core.syntax;
 import view.document;
+import view.encoding;
 import view.editor;
 
 // JSON escaping can increase the output size sixfold. The writer
@@ -27,13 +28,17 @@ fn snapshot_json(e: const Editor&, out: u8[>..]&, stream: bool = false) {
     format(out,"],\"index\":",e.primary,",\"mode\":");
     json::format_string(out,mode_name(e.mode));
     out.append(",\"file\":");
-    json::format_string(out,e.docs[e.doc].path);
+    var label: u8[>..] = [];
+    encoding::append_lossy(e.docs[e.doc].path,label);
+    json::format_string(out,label);
     out.append(",\"language\":");
     json::format_string(out,syntax::language_name(e.docs[e.doc].language));
     out.append(",\"modified\":");
     json::format_bool(out,dirty(e));
     out.append(",\"status\":");
-    json::format_string(out,e.status);
+    label.clear();
+    encoding::append_lossy(e.status,label);
+    json::format_string(out,label);
     out.append(",\"error\":");
     json::format_bool(out,e.error);
     var buffers = 0;

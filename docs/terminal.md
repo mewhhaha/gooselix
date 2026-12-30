@@ -190,6 +190,13 @@ a key reference. Keys with the same description share a row. Custom bindings
 replace the matching entries and `no_op` hides a key. Press `"` to preview
 registers or `mi` to see the available text objects.
 
+The file picker, explorer and global search keep the original path
+behind each display label. Names containing tabs, line breaks or invalid
+UTF-8 can be opened and saved, even when two labels look alike.
+`python3 -B tests/picker_paths.py` checks 27 saves and three pairs
+of identical labels. Add `--reference ../helix/target/debug/hx` to
+compare the same saves in both interactive editors.
+
 The workspace trust prompt and language server action dialogs display
 their choices under a centered message. Use the arrow keys to select an
 action, Enter to confirm, or Escape to dismiss the prompt.

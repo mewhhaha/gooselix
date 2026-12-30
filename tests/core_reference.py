@@ -631,6 +631,20 @@ fn main() {
     let args = env::args().collect::<Vec<_>>();
     let root = PathBuf::from(&args[1]);
     let mode = args[2].as_str();
+    let raw = args.get(3).is_some_and(|s| s == "raw");
+    let mut emitted = false;
+    let mut show = |path: &std::path::Path, dir: bool| {
+        if raw {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            if emitted { out.write_all(b"\0").unwrap(); }
+            out.write_all(path.as_os_str().as_encoded_bytes()).unwrap();
+            if dir { out.write_all(b"/").unwrap(); }
+            emitted = true;
+        } else {
+            println!("{}{}", path.to_string_lossy(), if dir { "/" } else { "" });
+        }
+    };
     let explorer = mode == "entries";
     let search = mode == "search";
     let hidden = !explorer && mode != "noignore" && mode != "show";
@@ -714,18 +728,14 @@ fn main() {
         } else if e.file_type().is_some_and(|k| k.is_file())
             || (e.path_is_symlink() && path.is_file())
         {
-            println!("{}", path.strip_prefix(&root).unwrap().to_string_lossy());
+            show(path.strip_prefix(&root).unwrap(), false);
         }
     }
     if explorer {
         rows.sort();
-        println!("../");
+        show(std::path::Path::new(".."), true);
         for (file, p) in rows {
-            println!(
-                "{}{}",
-                p.strip_prefix(&root).unwrap().to_string_lossy(),
-                if file { "" } else { "/" }
-            );
+            show(p.strip_prefix(&root).unwrap(), !file);
         }
     }
 }

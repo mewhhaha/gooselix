@@ -68,6 +68,8 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_anchor_byte = -1;
     e.candidates.clear();
     e.choice_data.clear();
+    e.raw_paths.clear();
+    e.file_rows = 0;
     e.picker_ranges.clear();
     e.targets.clear();
     e.choice = 0;
@@ -178,6 +180,34 @@ fn refilter(e: Editor&, paste: bool = false) {
     publish_rows(e,true);
 }
 
+fn file_rows(e: Editor&, deadline: i64) -> bool {
+    var names: u8[>..] = [];
+    let pending = walk::next_files(names,deadline);
+    for name in split(names,0) {
+        if name.len == 0 { continue; }
+        if e.choices.len > 0 { e.choices.push('\n'); }
+        if encoding::path_label(name,e.choices) {
+            let from = e.choice_data.len;
+            e.choice_data.append(name);
+            e.raw_paths.push(RawPath { index:e.file_rows,first:from,past:e.choice_data.len });
+        }
+        e.file_rows += 1;
+    }
+    pending
+}
+
+fn raw_path(e: const Editor&, index: i64) -> const u8[:] {
+    var first = 0;
+    var past = e.raw_paths.len;
+    while first < past {
+        let middle = (first+past)/2;
+        let item = e.raw_paths[middle];
+        if item.index == index { return e.choice_data[item.first..item.past]; }
+        if item.index < index { first = middle+1; } else { past = middle; }
+    }
+    ""
+}
+
 fn advance_picker(e: Editor&, drain: bool) -> bool {
     if !e.picker_busy { return false; }
     let now = clock_ns();
@@ -205,7 +235,7 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
         if !drain { return true; }
     }
     if e.picker == "file_picker" || e.picker == "file_explorer" {
-        e.picker_busy = walk::next_files(e.choices,if drain { -1 } else { now+4000000 });
+        e.picker_busy = file_rows(e,if drain { -1 } else { now+4000000 });
     } else if e.picker == "global_search" {
         if e.picker_due >= 0 && !start_scan(e) { e.picker_busy = false; return true; }
         e.picker_due = -1;
@@ -240,6 +270,8 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
         if c.doc >= 0 { out.append(e.docs[c.doc].path); }
         else { out.append(e.choice_data[c.a..c.b]); }
     } else if e.picker == "file_picker" || e.picker == "file_explorer" {
+        let original = raw_path(e,index);
+        if original.len > 0 { path::join(e.picker_root,original,out); return; }
         // The visible rank is usually near the beginning, even if a
         // fuzzy match came from the end of a large directory walk.
         if index == picker_index(e) {

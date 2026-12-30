@@ -228,6 +228,40 @@ def matrix(work):
         yield f"archives:{mode}", archives, mode, env
 
 
+def raw_paths(work, reference):
+    home = work / "opaque"
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / "config")}
+    names = (b"a", b"a\nb", b"b", b"a\n", b"\na", b"one/two\nthree/four", b"one/two\nthree/five",
+             b"\x7f", b"\xfe.txt", b"\xff.txt", b"dir\xff/a", b"dir\xfe/b", b"a\tb", b"a\rb",
+             b"multi\xe2\x82/path", b"many\nrows/a\nb/c\nd", b"hide.zip", b"archive\nfile.zip",
+             b"single/leaf.txt", b".hidden", b"one/alpha", b"a\nb.zip", b"0", b"z", b"new\nline")
+    for name in names:
+        file = repo / os.fsdecode(name)
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.touch()
+    (repo / "linked\noutside").symlink_to(home / "real", target_is_directory=True)
+    (home / "real/sub\nfolder").mkdir(parents=True)
+    (home / "real/sub\nfolder/payload").touch()
+    (repo / "link\nfile").symlink_to(repo / "a\nb")
+    digest = hashlib.sha256()
+    count = 0
+    for mode in ("files", "entries", "incremental", "search", "links", "nofollow", "show", "depth"):
+        actual = subprocess.check_output(
+            [REPO / "build/test_core_walk", "--allow-files", "/", "--allow-env", "*", "--", repo, mode, "raw"],
+            env=env, cwd=work, timeout=10)
+        if reference:
+            expected = subprocess.check_output([reference, repo, mode, "raw"], env=env, cwd=work, timeout=10)
+            assert actual == expected, (mode, actual, expected)
+        assert b"a\nb" in actual.split(b"\0") and b"\xff.txt" in actual.split(b"\0"), mode
+        count += len(actual.split(b"\0"))
+        digest.update(len(actual).to_bytes(8, "little"))
+        digest.update(actual)
+    assert digest.hexdigest() == "427dcb9ff0c748de9a744a5dd26e6c9f96804becc36d039dd2b6df938b3ad5a9", digest.hexdigest()
+    print(f"{count} byte-exact paths matched in 8 directory walks")
+
+
 def compare(reference_dir):
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
@@ -238,6 +272,7 @@ def compare(reference_dir):
             reference = compile_adapter(
                 reference_dir.resolve(), work, "walk", WALK, ["ignore"]
             )
+        raw_paths(work, reference)
         records = []
         for key, base, mode, env in matrix(work):
 

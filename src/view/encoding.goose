@@ -12,6 +12,24 @@ import view.detect_encoding;
 
 fn valid_utf8(text: const u8[:]) -> bool { hx::valid_utf8(text) }
 
+// One display row per path, even for names containing line breaks or
+// columns. The caller retains the original byte string for file access.
+// Return whether the display label differs from the original path.
+fn path_label(src: const u8[:], out: u8[>..]&) -> bool {
+    let start = out.len;
+    for b in src {
+        if b < 32 || b >= 127 {
+            append_lossy(src,out);
+            for &ch in out[start..] {
+                if ch < 32 || ch == 127 { ch = ' '; }
+            }
+            return out[start..] != src;
+        }
+    }
+    out.append(src);
+    false
+}
+
 // String::from_utf8_lossy replaces each maximal incomplete prefix with
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges
 // or JSON responses. Preserve contiguous valid spans without re-encoding.

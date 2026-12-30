@@ -60,7 +60,7 @@ fn advance_tag_walk(until: i64) -> bool {
             if !scan_tags(stored(doc.file), stored(doc.text), stored(doc.language), true) { return true; }
         } else if scan.pos < scan.files.len {
             var end = scan.pos;
-            while end < scan.files.len && scan.files[end] != '\n' { end++; }
+            while end < scan.files.len && scan.files[end] != 0 { end++; }
             if !scan_tag_file(scan.files[scan.pos..end]) { return true; }
             scan.pos = end + 1;
         } else if scan.done { return true; }

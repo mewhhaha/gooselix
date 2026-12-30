@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.tags.worker;
+import view.encoding;
 
 fn tag_menu(workspace: bool, refresh: bool) {
     begin_menu(if workspace { "Syntax workspace symbols" } else { "Syntax symbols" }, buffer.version);
@@ -12,6 +13,7 @@ fn tag_menu(workspace: bool, refresh: bool) {
     menu.dynamic_symbols = workspace;
     menu.syntax_search = workspace;
     let limit = unix::document_limit();
+    var label: u8[>..] = [];
     for row in scan.rows {
         let kind = TAG_KINDS[row.kind];
         let name = scan.data[row.name.a..row.name.b];
@@ -20,12 +22,14 @@ fn tag_menu(workspace: bool, refresh: bool) {
                           row: row.row, last_row: row.last_row, .. };
         let relative = if !workspace { "" } else if file.len == 0 { "[scratch]" }
                        else if file == scan.workspace { "" } else { path::relative(file, scan.workspace) };
+        label.clear();
+        let _ = encoding::path_label(relative,label);
         if file.len > limit - menu.data.len || menu.items.len >= limit / 128 ||
-           kind.len + name.len + relative.len + 3 > limit - result.menu.len {
+           kind.len + name.len + label.len + 3 > limit - result.menu.len {
             scan.truncated = true;
             break;
         }
-        if workspace { add_row([kind, name, relative], item, file); }
+        if workspace { add_row([kind, name, label], item, file); }
         else { add_row([kind, name], item); }
     }
     if menu.items.len == 0 { result.empty_menu = true; }

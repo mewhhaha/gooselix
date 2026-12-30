@@ -38,6 +38,10 @@ struct PickerRange {
     revision: i64 = -1,
 }
 
+// Most file picker rows are already valid filenames. Keep the original
+// path only for labels that needed a display substitution.
+struct RawPath { index: i64, first: i64, past: i64 }
+
 struct Choice {
     doc: i64 = -1,
     jump: i64 = -1,
@@ -230,6 +234,8 @@ root struct Editor {
     preview_doc: i64 = -1,
     preview_revision: i64 = -1,
     choice_data: u8[>..] = [],
+    raw_paths: RawPath[>..] = [],
+    file_rows: i64 = 0,
     picker_ranges: PickerRange[>..] = [],
     targets: Choice[>..] = [],
     picker_split: i64 = 0,
