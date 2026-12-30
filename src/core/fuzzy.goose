@@ -483,15 +483,62 @@ inline fn weight(label: const u8[:], at: i64, paths: bool) -> i64 {
     return ascii_weights[base/2+8*ascii_classes[base+left]+ascii_classes[base+label[at]]];
 }
 
+// Set just the high bit of each zero byte after XOR with a repeated
+// target byte. Masking the low seven bits avoids inter-byte carries.
+inline fn equal_bytes(x: u64) -> u64 {
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    ~(((x & LOW)+LOW) | x | LOW)
+}
+
+inline fn plain_chunk(bytes: u64) -> bool {
+    (bytes & 0x8080808080808080) == 0 && equal_bytes(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0
+}
+
+fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool) -> i64 {
+    if c > 127 { return -2; }
+    let threshold = if m.paths { 8 } else { 10 };
+    let needle = (c as u64)*0x0101010101010101;
+    // OR with 0x20 has exactly two ASCII preimages for a lowercase
+    // letter. Leave digits, delimiters and punctuation unchanged.
+    let flag: u8 = if fold && c >= 'a' && c <= 'z' { 0x20 } else { 0 };
+    let case_flag = (flag as u64)*0x0101010101010101;
+    var p = 0;
+    var best = -1;
+    while p+8 <= label.len {
+        let bytes = binary::u64le(label,p);
+        if !plain_chunk(bytes) { return -2; }
+        var hits = equal_bytes((bytes | case_flag)^needle);
+        while hits != 0 && best < threshold {
+            let at = p+ctz(hits)/8;
+            best = max(best,weight(label,at,m.paths));
+            hits &= hits-1;
+        }
+        p += 8;
+        if best >= threshold {
+            if !plain_suffix(label,p) { return -2; }
+            p = label.len;
+        }
+    }
+    while p < label.len {
+        let b = label[p];
+        if b >= 128 || b == '\r' { return -2; }
+        if (b | flag) == c && best < threshold {
+            best = max(best,weight(label,p,m.paths));
+        }
+        p++;
+    }
+    m.length = label.len;
+    if best < 0 { return -1; }
+    16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1)
+}
+
 // Once a prefix has reached the maximum score the suffix can only
 // affect the choice of Unicode matcher and the label's grapheme count.
 fn plain_suffix(label: const u8[:], start: i64) -> bool {
     var p = start;
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
     while p+8 <= label.len {
         let bytes = binary::u64le(label,p);
-        let x = bytes ^ 0x0d0d0d0d0d0d0d0d;
-        if (bytes & ~LOW) != 0 || ~(((x & LOW)+LOW) | x | LOW) != 0 { return false; }
+        if !plain_chunk(bytes) { return false; }
         p += 8;
     }
     while p < label.len {
@@ -508,7 +555,7 @@ fn plain_suffix(label: const u8[:], start: i64) -> bool {
 fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
     let needle = m.needle[..];
     if needle.len > label.len { return -1; }
-    let threshold = if m.paths { 8 } else { 10 };
+    if needle.len == 1 { return ascii_single(m,label,needle[0],fold); }
     var first = -1;
     var past = 0;
     var earliest_end = 0;
@@ -517,15 +564,7 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
     for byte,i in label {
         if byte >= 128 || byte == '\r' { return -2; }
         let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
-        if needle.len == 1 {
-            if c == needle[0] && best < threshold {
-                best = max(best,weight(label,i,m.paths));
-                if best >= threshold {
-                    if !plain_suffix(label,i+1) { return -2; }
-                    break;
-                }
-            }
-        } else if at < needle.len {
+        if at < needle.len {
             if c != needle[at] { continue; }
             if at == 0 { first = i; }
             at += 1;
@@ -546,9 +585,6 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
         } else if c == needle[needle.len-1] { past = i + 1; }
     }
     m.length = label.len;
-    if needle.len == 1 {
-        return if best < 0 { -1 } else { 16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1) };
-    }
     if at != needle.len { return -1; }
     if past-first == needle.len {
         var cell = Score { 16+2*best,best };

@@ -53,6 +53,31 @@ fn score_inputs() {
     }
 }
 
+// Compare the single-character path with traceback for every starting
+// lane and a high-bit byte or CR on either side of an eight-byte boundary.
+fn single_tests() {
+    var m = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    for needle in ["a","A","_",".","/","0","á","é","猫"] {
+        for mode in 4 {
+            m.prefer_prefix = mode%2 == 0;
+            fuzzy::parse(m,needle,mode >= 2,false);
+            for offset in 24 {
+                for tail in ["xyzA","xz.a","abc\r\n","α猫","́a","🎨","é",""] {
+                    label.clear();
+                    label.resize(offset,'f');
+                    label.append(needle);
+                    label.append(tail);
+                    label.append("AA_xa.9988273/abb");
+                    let fast = fuzzy::score(m,label);
+                    let n = m.length;
+                    assert(fuzzy::score(m,label,true) == fast && (fast < 0 || m.length == n));
+                }
+            }
+        }
+    }
+}
+
 // The display scorer records a full traceback. Compare it with the
 // sparse scorer used to filter off-screen labels, reusing one matcher
 // through query, prefix and path changes.
@@ -88,6 +113,7 @@ fn sparse_tests() {
 
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
+    single_tests();
     sparse_tests();
     stream_tests();
     rank_tests();
