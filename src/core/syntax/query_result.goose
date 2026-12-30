@@ -2,6 +2,7 @@
 // of the editor. Returned slices are valid until the next parser operation.
 namespace ts;
 import std;
+import platform.linux;
 import core.syntax.transport;
 import core.syntax.predicates;
 
@@ -33,6 +34,11 @@ struct Capture {
     parent_subtree: i64 = -1,
 }
 
+fn capture_limit() -> i64 {
+    let exemplar = [Capture { .. }];
+    unix::document_limit()/bytes_of(exemplar).len
+}
+
 fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
                   group: i64, id: i64, pattern: const Pattern&,
                   child_first: i64 = 0, child_end: i64 = 0, subtree: i64 = 1,
@@ -59,6 +65,10 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
     var order: i64[>..] = [];
     if !matches(text,names,patterns,raw,groups,order,kind == "injections",base,newline-base,
                 kind == "highlights" && subtree_sizes,kind == "rainbows" && rainbow_parents) { return false; }
+    // A caller can accumulate several layers in one array. Keep all
+    // earlier layers intact when a new one exceeds the reserve.
+    let saved = out.len;
+    let limit = capture_limit();
     let ordered = order.len > 0;
     let count = if ordered { order.len } else { groups.len };
     for n in count {
@@ -71,10 +81,12 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
         for j in begin..end {
             let c = raw[j];
             if c.omit { continue; }
+            if out.len >= limit { out.pop_n(out.len-saved); return false; }
             append_capture(out,names[c.id],base+c.start,base+c.end,n,group.pattern,pattern,
                            c.child_first,c.child_end,c.subtree,c.parent_start,c.parent_subtree);
         }
         if group.range_start >= 0 && group.range_end >= group.range_start {
+            if out.len >= limit { out.pop_n(out.len-saved); return false; }
             append_capture(out,pattern.range,base+group.range_start,base+group.range_end,n,group.pattern,pattern);
         }
     }

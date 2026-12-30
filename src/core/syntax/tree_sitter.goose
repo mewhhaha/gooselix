@@ -2,6 +2,7 @@
 // target. Rendering other documents always passes an explicit language.
 namespace ts;
 import std;
+import platform.linux;
 import core.syntax.query_result;
 import core.syntax.transport;
 import core.syntax.layers;
@@ -41,8 +42,16 @@ fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[
     }
 }
 
+// A compact wire record expands into a node with inline kind and
+// field names. Check the decoded array against this build's reserve.
+fn node_limit() -> i64 {
+    let exemplar = [Node { .. }];
+    min(300000,unix::document_limit()/bytes_of(exemplar).len)
+}
+
 fn decode_nodes(layer: Layer, out: Node[>..]&) -> bool {
     var r = Read {};
+    let limit = node_limit();
     while r.at < reply.len {
         var node = Node { start: layer.start + number(r), end: layer.start + number(r),
                           parent: number(r)-1, named: false, .. };
@@ -52,7 +61,7 @@ fn decode_nodes(layer: Layer, out: Node[>..]&) -> bool {
         let kind = bytes(r);
         let field = bytes(r);
         if r.failed || node.end > layer.end || node.start > node.end || node.parent >= out.len ||
-           out.len >= 300000 || (node.parent < 0 && out.len > 0) {
+           out.len >= limit || (node.parent < 0 && out.len > 0) {
             out.clear();
             return false;
         }
@@ -81,7 +90,7 @@ fn merge_tree(layer: Layer, host: Node[>..]&, child: const Node[:]) {
         if node.start == layer.start && node.end == layer.end &&
            (i+1 == host.len || host[i+1].parent != i) { at = i; break; }
     }
-    if at < 0 || child.len == 0 || host.len + child.len > 300000 { return; }
+    if at < 0 || child.len == 0 || host.len + child.len > node_limit() { return; }
     let old = host[at];
     let len = host.len;
     for _ in 1..child.len { host.push(old); }

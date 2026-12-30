@@ -245,6 +245,39 @@ fn injection_coordinates() {
     assert(scope_count(text,marks,"function","adder") == 1);
 }
 
+// In a small build this 160 KiB file fits in the document and wire
+// buffers, but its full tree and its highlight list both exceed the
+// decoded record budget. Narrower queries must still work on the tree.
+fn decoded_limits() {
+    var text: u8[>..] = [];
+    text.append("data = [");
+    for _ in 80000 { text.append("1,"); }
+    text.append("]\n");
+    ts::activate("python");
+    ts::bind_document(21,341);
+    var nodes: ts::Node[>..] = [];
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    assert(ts::layers("python",text,0,20,341,layers,spans));
+    assert(!ts::layer_nodes(layers[0],spans,text,nodes,0,text.len,341));
+    assert(nodes.len == 0 && ts::last_error.len == 0);
+    assert(ts::layer_branch(layers[0],spans,text,nodes,8,341));
+    assert(nodes.len > 0 && nodes.len < 256);
+    var caps: ts::Capture[>..] = [];
+    assert(ts::query("python",text,"highlights",0,16,caps,341));
+    let before = caps.len;
+    assert(before > 0 && before < 32);
+    assert(!ts::query("python",text,"highlights",0,text.len,caps,341));
+    assert(caps.len == before && ts::last_error.len == 0);
+    assert(ts::query("python",text,"highlights",0,16,caps,341));
+    assert(caps.len == before*2);
+    var marks: ts::Mark[>..] = [];
+    assert(ts::highlights("python",text,0,16,341,3,marks));
+    assert(scope_count(text,marks,"constant.numeric.integer","1") == 4);
+    ts::shutdown();
+    print("Tree-sitter record limits passed");
+}
+
 fn main() {
     bounded_ranges();
     scope_precedence();
@@ -257,6 +290,9 @@ fn main() {
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
     assert(ts::installed());
+    var mode: u8[>..] = [];
+    arg(1,mode);
+    if mode == "limits" { decoded_limits(); return; }
     let macros = "macro_rules! current { ($editor:expr) => {{ let view = $crate::view_mut!($editor); }}; }";
     var macro_marks: ts::Mark[>..] = [];
     assert(ts::highlights("rust",macros,0,macros.len,-1,0,macro_marks));
@@ -489,7 +525,7 @@ fn scope_precedence() {
     ts::mark(candidates,4,5,"function",21,1);
     ts::mark(candidates,4,5,"variable.other.member",17,2);
     var out: ts::Mark[>..] = [];
-    ts::resolve_marks(candidates,ts::no_ranges,out);
+    assert(ts::resolve_marks(candidates,ts::no_ranges,out));
     assert(out.len == 3 && out[0].name == "keyword.operator");
     assert(out[1].name == "namespace" && out[2].name == "function");
 
@@ -532,9 +568,11 @@ fn bounded_ranges() {
     assert(ranges[3].start == 17 && ranges[3].end == 20);
     var out: ts::Mark[>..] = [];
     let m = ts::Mark { start: 5, end: 22, name: "string", pattern: 3, .. };
-    ts::include_mark(out,ranges[2..],m);
+    assert(ts::include_mark(out,ranges[2..],m,ts::mark_limit()));
     assert(out.len == 2 && out[0].start == 5 && out[0].end == 10);
     assert(out[1].start == 17 && out[1].end == 20);
+    assert(!ts::include_mark(out,ranges[2..],m,out.len));
+    assert(out.len == 2);
     ts::mark(out,5,10,"outside",1,1);
     ts::mark(out,3,11,"outer",2,4);
     ts::mark(out,5,10,"inner",2,1);

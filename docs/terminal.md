@@ -652,7 +652,10 @@ to use the latest helper.
 - `make test-grammars` builds Rust, Python, JavaScript, and HTML parsers in
   `build/ts_check`. `make test-grammars-extended` adds TypeScript, TSX,
   Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, Lua, and regex.
-  Both targets require network access on the first run.
+  The extended target also exercises a 16 MiB build with a dense Python
+  array. It checks that an oversized tree or capture list leaves the
+  parsed document usable for smaller viewport queries. Both targets
+  require network access on the first run.
 - After building the grammars, run
   `python3 -B tests/latency.py --grammar-runtime build/ts_check/runtime --size-mib 8 24`.
   This measures inserts inside Python comments near both ends of a file and

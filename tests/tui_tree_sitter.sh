@@ -18,6 +18,8 @@ if [ "${1-}" = extended ]; then
     run_test grammar fetch "$extra"
     run_test grammar build "$extra"
     run_test tree_sitter integration extended
+    make BUILD=build/small STACK_RESERVE=16M build/small/test_tree_sitter
+    build/small/test_tree_sitter --allow-files / --allow-env '*' -- limits
 else
     run_test tree_sitter integration
 fi

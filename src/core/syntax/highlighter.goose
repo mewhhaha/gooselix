@@ -3,6 +3,7 @@
 // Expose scope names to the renderer so theme changes need no reparse.
 namespace ts;
 import std;
+import platform.linux;
 import core.syntax.layers;
 import core.syntax.query_result;
 
@@ -32,6 +33,11 @@ fn source_order(caps: const Capture[:], order: Ordered[>..]&) {
         }
     }
     sort(order) { a,b => ordered(a,b) };
+}
+
+fn mark_limit() -> i64 {
+    let exemplar = [Mark { .. }];
+    unix::document_limit()/bytes_of(exemplar).len
 }
 
 fn mark(out: Mark[>..]&, start: i64, end: i64, name: const u8[:], pattern: i64, subtree: i64 = 0) {
@@ -145,6 +151,7 @@ fn rainbow_before(a: const RainbowCapture&, b: const RainbowCapture&) -> bool {
 
 fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
     sort(captures) { a,b => rainbow_before(a,b) };
+    let limit = mark_limit();
     var stack: i64[>..] = [];
     var name: u8[>..] = [];
     for &cap,i in captures {
@@ -160,6 +167,7 @@ fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
             cap.parent_subtree != scope.subtree) { continue; }
         name.clear();
         format(name,"rainbow.",(stack.len-1) % colors);
+        if out.len >= limit { return; }
         mark(out,cap.start,cap.end,name,2000000);
     }
 }
@@ -215,7 +223,8 @@ fn evict_prefix() {
 // those scopes to test visibility, but retain each declaration only in
 // the window containing its first byte.
 fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
-                       definitions: Capture[>..]&, scopes: i64[>..]&) {
+                       definitions: Capture[>..]&, scopes: i64[>..]&) -> bool {
+    let limit = min(300000,capture_limit());
     var order: Ordered[>..] = [];
     for &c,i in caps {
         if c.start < c.end && c.start < until &&
@@ -230,23 +239,29 @@ fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
         while ends.len > 0 && ends[ends.len-1] <= c.start { ends.pop_n(1); }
         if c.name == "local.scope" {
             ends.push(c.end);
-            if c.start >= from && c.end > edge { scopes.push(c.start); }
+            if c.start >= from && c.end > edge {
+                if definitions.len+scopes.len >= limit { return false; }
+                scopes.push(c.start);
+            }
         } else if c.start >= from && c.end <= edge && starts_with(c.name,"local.definition.") &&
                   (ends.len == 0 || ends[ends.len-1] > edge) {
+            if definitions.len+scopes.len >= limit { return false; }
             definitions.push(c);
         }
     }
+    true
 }
 
 fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i64,
                definitions: const Capture[:], scopes: const i64[:], remember_text: bool = true) {
     let metadata = bytes_of(definitions).len+bytes_of(scopes).len;
-    if metadata > PREFIX_BYTES { return; }
+    let limit = min(PREFIX_BYTES,unix::document_limit());
+    if metadata > limit { return; }
     // Keep an exact-revision entry even if the source cannot be retained
     // for a byte-for-byte comparison across edits.
-    let stored = if remember_text && edge+metadata <= PREFIX_BYTES { edge } else { 0 };
+    let stored = if remember_text && edge+metadata <= limit { edge } else { 0 };
     let n = stored+metadata;
-    while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > PREFIX_BYTES { evict_prefix(); }
+    while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > limit { evict_prefix(); }
     prefix_clock += 1;
     var entry = Prefix { revision: revision, start: prefix_source.len, edge: edge, stored: stored,
                          defs: prefix_definitions.len, count: definitions.len,
@@ -301,8 +316,9 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
                 count += 1;
             }
             page.pop_n(page.len-count);
+            if page.len+entry.count > capture_limit() { return false; }
             page.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
-            prefix_declarations(page,0,edge,edge,definitions,scopes);
+            if !prefix_declarations(page,0,edge,edge,definitions,scopes) { return false; }
             prefix_clock += 1;
             prefixes[slot].used = prefix_clock;
             return true;
@@ -313,8 +329,7 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
         while until < edge && (text[until]&192) == 128 { until += 1; }
         page.clear();
         if !layer_query(layer,spans,text,"locals",from,until,revision,page) { return false; }
-        prefix_declarations(page,from,until,edge,definitions,scopes);
-        if definitions.len+scopes.len > 300000 { return false; }
+        if !prefix_declarations(page,from,until,edge,definitions,scopes) { return false; }
         from = until;
     }
     true
@@ -336,6 +351,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     if slot >= 0 {
         let entry = prefixes[slot];
         if layer_query(layer,spans,text,"locals",entry.edge,past,revision,caps) &&
+           caps.len+entry.count <= capture_limit() &&
            scopes_match(caps,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
             caps.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
             prefix_clock += 1;
@@ -367,8 +383,9 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     var definitions: Capture[>..] = [];
     var scopes: i64[>..] = [];
     if edge <= PREFIX_PAGE && layer_query(layer,spans,text,"locals",0,past,revision,caps) {
-        prefix_declarations(caps,0,edge,edge,definitions,scopes);
-        save_prefix(layer.language,text,edge,revision,definitions,scopes);
+        if prefix_declarations(caps,0,edge,edge,definitions,scopes) {
+            save_prefix(layer.language,text,edge,revision,definitions,scopes);
+        }
         let _ = references(text,caps,first,past,marks,locals);
         return;
     }
@@ -398,7 +415,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     }
     if !gather_prefix(layer,spans,text,edge,revision,nearby,definitions,scopes) { return; }
     save_prefix(layer.language,text,edge,revision,definitions,scopes);
-    if definitions.len > 0 {
+    if definitions.len > 0 && caps.len+definitions.len <= capture_limit() {
         marks.pop_n(marks.len-before);
         locals.clear();
         caps.append(definitions);
@@ -422,8 +439,12 @@ fn local_identifier(locals: const Span[:], start: i64, end: i64) -> bool {
 
 // A token may span several included ranges. Highlight only the included
 // source bytes, leaving host-language holes to the outer highlighter.
-fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
-    if ranges.len == 0 { out.push(m); return; }
+fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&, capacity: i64) -> bool {
+    if ranges.len == 0 {
+        if out.len >= capacity { return false; }
+        out.push(m);
+        return true;
+    }
     var low = 0;
     var high = ranges.len;
     while low < high {
@@ -434,9 +455,13 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
         var clipped = m;
         clipped.start = max(m.start,ranges[low].start);
         clipped.end = min(m.end,ranges[low].end);
-        if clipped.start < clipped.end { out.push(clipped); }
+        if clipped.start < clipped.end {
+            if out.len >= capacity { return false; }
+            out.push(clipped);
+        }
         low += 1;
     }
+    true
 }
 
 // A parent and its only child can cover identical source bytes (for
@@ -460,18 +485,21 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
     local_marks(layer,spans,text,first,past,revision,marks,locals,dump,edges);
+    let limit = mark_limit();
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
         if dump && starts_with(c.name,"_") { edges.push(c.start); }
+        if marks.len >= limit { return false; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
-    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans);
-    true
+    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans)
 }
 
 fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
-                 child_spans: const Span[:] = no_ranges) {
+                 child_spans: const Span[:] = no_ranges) -> bool {
+    let before = out.len;
+    let capacity = mark_limit();
     var child = 0;
     var limit = 0;
     sort(marks) { a,b => mark_before(a,b) };
@@ -508,8 +536,13 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
             limit = max(limit,child_spans[child].end);
             child += 1;
         }
-        if end > limit && !starts_with(marks[best].name,"_") { include_mark(out,ranges,marks[best]); }
+        if end > limit && !starts_with(marks[best].name,"_") &&
+           !include_mark(out,ranges,marks[best],capacity) {
+            out.pop_n(out.len-before);
+            return false;
+        }
     }
+    true
 }
 
 // A language injection can capture exactly the same bytes as its
@@ -553,6 +586,9 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
                    dump: bool, edges: i64[>..]&) -> bool {
     var parsed = false;
     let begin = out.len;
+    let budget = unix::document_limit();
+    let event = [RainbowCapture { .. }];
+    let event_limit = budget/bytes_of(event).len;
     var events: RainbowCapture[>..] = [];
     var captures: Capture[>..] = [];
     var children: Span[>..] = [];
@@ -568,11 +604,14 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
         }
         sort(children) { a,b => a.start < b.start };
         if dump {
+            if (layer.past-layer.first)*2 > budget/8-edges.len { return false; }
             for span in spans[layer.first..layer.past] {
                 edges.push(span.start);
                 edges.push(span.end);
             }
         }
+        // A dump may add one event per local or highlight capture.
+        if dump && 2*capture_limit() > budget/8-edges.len { return false; }
         if layer_marks(layer,spans,text,first,past,revision,out,dump,edges,children) { parsed = true; }
         if colors <= 0 { continue; }
         captures.clear();
@@ -581,6 +620,7 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
                 if c.start >= c.end || c.start >= past || c.end <= first { continue; }
                 let scope = c.name == "rainbow.scope";
                 if !scope && c.name != "rainbow.bracket" { continue; }
+                if events.len >= event_limit { break; }
                 events.push(RainbowCapture {
                     start: c.start, end: c.end, layer: i, pattern: c.pattern,
                     scope: scope, include_children: c.include_children, subtree: c.subtree,

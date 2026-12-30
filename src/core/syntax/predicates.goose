@@ -3,6 +3,7 @@
 // compiled only once per query, independent of how many nodes it matches.
 namespace ts;
 import std;
+import platform.linux;
 import core.syntax.transport;
 import core.search.matcher;
 import core.search.compiler;
@@ -151,6 +152,7 @@ fn apply_predicates(text: const u8[:], raw: RawCapture[:], groups: Group[:],
 }
 
 fn metadata(r: Read&, names: const u8[:][>..]&, patterns: Pattern[>..]&, steps: Step[>..]&) -> bool {
+    let step_limit = unix::document_limit()/32;
     let count = number(r);
     if count > 65536 { return false; }
     for _ in count {
@@ -162,7 +164,7 @@ fn metadata(r: Read&, names: const u8[:][>..]&, patterns: Pattern[>..]&, steps: 
     for _ in total {
         let first = steps.len;
         let n = number(r);
-        if n > 65536 { return false; }
+        if n > 65536 || n > step_limit-steps.len { return false; }
         for _ in n {
             let kind = number(r);
             if kind == 2 { steps.push(Step { kind: kind, text: bytes(r), .. }); }
@@ -184,6 +186,13 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
     var steps: Step[>..] = [];
     var r = Read {};
     if !metadata(r,names,patterns,steps) { return false; }
+    // RawCapture contains a borrowed kind slice, so bytes_of cannot be
+    // applied to it. Budget thirteen 64-bit words per raw record.
+    let budget = unix::document_limit();
+    let raw_limit = min(300000,budget/104);
+    let group_limit = min(300000,budget/56);
+    let span = [Span { .. }];
+    let child_limit = budget/bytes_of(span).len;
     while r.at < reply.len {
         let id = number(r);
         let descriptor = number(r);
@@ -205,7 +214,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
             if selected >= count { return false; }
             order.push((groups.len << 16) | selected);
         }
-        if id >= patterns.len || count > 65535 || groups.len >= 300000 || raw.len+count > 300000 { return false; }
+        if id >= patterns.len || count > 65535 || groups.len >= group_limit || raw.len+count > raw_limit { return false; }
         let first = raw.len;
         for _ in count {
             var item = RawCapture { id: number(r), start: number(r), end: number(r),
@@ -224,7 +233,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
             }
             if injection {
                 let length = number(r);
-                if length > 1000000 { return false; }
+                if length > 1000000 || length > child_limit-children.len { return false; }
                 for _ in length {
                     let child = Span { start: number(r) + base, end: number(r) + base, named: number(r) != 0 };
                     if r.failed || child.start > child.end || child.end > base + text.len { return false; }

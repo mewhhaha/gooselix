@@ -356,13 +356,14 @@ fn bytes(r: Read&) -> const u8[:] {
 fn receive(handle: i64) -> bool {
     reply.clear();
     let deadline = clock_ns() + 2000000000;
+    let limit = min(MAX_PAYLOAD+8,unix::document_limit());
     var size = -1;
     while clock_ns() < deadline {
-        let n = proc::receive(handle,reply);
+        let n = proc::receive(handle,reply,limit);
         if n < 0 { return false; }
         if size < 0 && reply.len >= 8 {
             size = 8 + path::number(reply,4,4);
-            if size > MAX_PAYLOAD + 8 { return false; }
+            if size > limit { return false; }
         }
         if size >= 0 && reply.len >= size { return size == reply.len; }
         if n == 0 {
