@@ -123,6 +123,27 @@ def insert_edges():
                keys="O*(é<A-del><backspace>'<esc>.")
     yield dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[0, 2], [8, 6]], primary=1,
                keys="O*中<A-d><S-backspace><down><A-backspace><C-s><esc>")
+    yield dict(input="one\r\ntwo\r\nthree\r\n", ranges=[[2, 0], [3, 6]], primary=1,
+               keys="2wr-3ei<backspace><esc>")
+    yield dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[36, 36]], primary=0,
+               keys="O<esc><A-,><A-C><lt>ghmawCXi<backspace><esc>")
+    yield dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[17, 17]], primary=0,
+               keys="a<A-d><backspace><C-s>[<esc>2.")
+    for prefix in ["one\n", "α\r\n", "end ", "中文👩‍💻", "é\n"]:
+        for body in ["--", "x", "中文", "👩‍💻x", "é", "é\u0301x", "a\r\nx", "a\n"]:
+            start = len(prefix.encode())
+            end = start + len(body.encode())
+            for primary in [0, 1]:
+                for tail in ["<esc>", "x<esc>", "<esc>u", "<esc>uU"]:
+                    yield dict(input=prefix + body, ranges=[[start, end], [end, end]], primary=primary,
+                               keys="i<backspace>" + tail)
+    for before in ["abcde", "αβγ", "foo 👩‍💻", "hi 中"]:
+        for pair in ["()", "{}", "[]", '""']:
+            for marks in ["\u0301", "\u0301\u0301", "\ufe0f"]:
+                for tail in ["<esc>", "z<esc>", "[<esc>", "<esc>uU"]:
+                    start = len(before.encode())
+                    yield dict(input=before + pair + marks + "\n", ranges=[[start, start + 1]],
+                               primary=0, keys="a<backspace>" + tail)
     for text in ["αβγ abcd\n中。\né\n", "abcdef 中\r\nhi\r\n",
                  "123456  👩‍💻\n", "abcde é中\n", "aabbcc ✈️\n", "abcdef é́́\n"]:
         starts = [len(text[:i].encode()) for i in range(6)]

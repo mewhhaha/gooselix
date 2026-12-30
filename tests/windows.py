@@ -22,7 +22,7 @@ from registers import register_cases
 from transforms import command_previews, encoding_commands, insert_edges, shell_filters, transforms
 
 EXPECTED = {
-    "insert_edges": "83f6aa848ad8ee6d1bf7654e625a2456b08756e7b746e95da45ff5597b64a169",
+    "insert_edges": "d239e6e7ecfa2c958b561535e7438b1ee57caa3c83e59414901aa905eedb0da0",
     "encoding_commands": "548c78ffcda419281b5f10cf752b60fed7a845cdd1b8d20ba52f6028fb9be7de",
     "transforms": "a156c611ba0370a5f75d6a4e636d07bc2462d1be3d0ef929d07e0e11688a76ef",
     "command_previews": "1208709cf561e0a17640c7832d681fd404910110e77424c85dfb9477f36c6f3b",
@@ -85,6 +85,40 @@ def check(work, name, cases, oracle, fields):
     print(f"{len(rows)} {name} sessions passed", flush=True)
 
 
+def check_boundaries(work):
+    # The reference editor hits the grapheme boundary assertion on these
+    # inputs. Keep them separate from the Helix result digests and check
+    # only editor invariants and basic undo behavior.
+    text = "one\r\ntwo\r\nthree\r\n"
+    cases = []
+    for ranges, keys in [
+        ([[17, 17]], "2o<down>u<C-u><C-h>}<home><esc>uuU"),
+        ([[17, 17]], "2o<right><C-h><C-u><backspace><C-s><esc>"),
+        ([[8, 8]], "wn<C-x><A-;>o<esc>Ci<backspace><esc>,y<esc>"),
+        ([[17, 0]], "2ou<S-tab><down>]@<C-h><end><A-backspace><backspace><esc>uU"),
+        ([[2, 0], [3, 6]], "2o<A-d><down><C-h><C-j>é<A-del>*<esc>uuU"),
+        ([[2, 0], [3, 6]], "2o<A-d>é<down><backspace>X<C-w><esc>u"),
+    ]:
+        cases.append(dict(input=text, ranges=ranges, primary=len(ranges) - 1, keys=keys))
+    cases.append(dict(input="one\n👩‍💻", ranges=[[4, 15], [15, 15]], primary=0, keys="i<backspace><esc>"))
+    output = subprocess.check_output(
+        [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
+        cwd=work, input=d.wire(cases),
+    )
+    for case, line in zip(cases, output.splitlines(), strict=True):
+        result = json.loads(line)
+        assert result["mode"] == "normal" and not result["error"], (case, result)
+        assert 0 <= result["index"] < len(result["selections"]), (case, result)
+        data = result["text"].encode()
+        for pair in result["selections"]:
+            for offset in pair:
+                assert 0 <= offset <= len(data), (case, result)
+                data[:offset].decode()
+        if case["keys"].endswith("<esc>u"):
+            assert result["text"] == case["input"] and result["selections"] == case["ranges"]
+    print(f"{len(cases)} grapheme boundary recovery checks passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
@@ -100,6 +134,7 @@ def main():
         # providers, user grammars or a caller's workspace configuration.
         os.environ.clear()
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
+        check_boundaries(work)
         check(work, "options", list(d.commands()), oracle, (*d.FIELDS, "status"))
         fields = (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index")
         check(work, "windows", list(d.window_sequences()), oracle, fields)

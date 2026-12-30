@@ -216,7 +216,9 @@ fn scalar_offset(text: const u8[:], base: i64, delta: i64) -> i64 {
     var n = delta;
     while n > 0 && at < text.len { at = hx::next_char(text,at); n -= 1; }
     while n < 0 && at > 0 { at = hx::prev_char(text,at); n += 1; }
-    return at;
+    // Selection::new merges overlaps in the unbounded coordinates.
+    // Only ensure_invariants clips the resulting ranges to the file.
+    return at+max(n,0);
 }
 
 fn backspace(e: Editor&) {

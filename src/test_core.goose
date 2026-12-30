@@ -197,6 +197,8 @@ fn pair_tests() {
     assert(ok1 && out.len == 0 && r1 == hx::range(5,7));
     let del, r2, ok2 = hx::auto_pair_delete("foo()\r\n", r);
     assert(ok2 && del == hx::range(3,5) && r2 == hx::range(3,5));
+    let joined, wide, deleted = hx::auto_pair_delete("α[]́\n",hx::range(3,6));
+    assert(deleted && joined == hx::range(2,6) && wide == hx::range(0,3));
     let r3, ok3 = hx::auto_pair_insert("foo()\r\n", r, ' ', out);
     assert(ok3 && out == "  " && r3 == hx::range(5,6));
     let del1, r4, ok4 = hx::auto_pair_delete("foo(  )\r\n", r3);

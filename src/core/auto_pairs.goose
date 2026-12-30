@@ -102,8 +102,19 @@ fn handle_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
     let next_head = max(0, next_grapheme(text, r.head) - removed);
     var next_anchor = r.anchor;
     if single {
-        if r.head >= r.anchor { next_anchor = start; }
-        else { next_anchor = next_grapheme(text, end) - removed; }
+        // Helix subtracts the number of scalars on the *opposite* side
+        // of the cursor. A combining mark can make the two widths differ.
+        var left = 0;
+        var right = 0;
+        var q = start;
+        while q < p { q = next_char(text,q); left += 1; }
+        while q < end { q = next_char(text,q); right += 1; }
+        var delta = if r.head >= r.anchor { left-right } else { right };
+        next_anchor = start;
+        while delta < 0 && next_anchor > 0 { next_anchor = prev_char(text,next_anchor); delta += 1; }
+        q = end;
+        while delta > 0 && q < text.len { q = next_char(text,q); delta -= 1; }
+        next_anchor += q-end;
     } else if r.head < r.anchor { next_anchor = max(0, r.anchor - removed); }
     return range(start, end), range(next_anchor, next_head), true;
 }
