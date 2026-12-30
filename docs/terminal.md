@@ -184,6 +184,10 @@ pickers fill the terminal and can preview the selected source location.
 The command prompt shows matching names in columns above the input row.
 Type `:w` to see the write command's description, aliases and available
 flags. The completion grid pages when the selection crosses a screenful.
+Path suggestions in `:open` and `:cd` use the theme's `ui.text.directory`
+and `ui.text.symlink` styles. Links to directories keep the link color.
+The `:open` prompt adds a trailing slash so you can keep completing a path.
+
 Set `editor.bufferline` to `"multiple"` to show file names above the
 views when more than one document is open. The other modes are `"always"`
 and the default `"never"`. Modified tabs show `[+]`.

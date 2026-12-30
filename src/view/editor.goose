@@ -16,6 +16,7 @@ import core.syntax;
 import core.syntax.transport;
 import core.syntax.config;
 import core.auto_pairs;
+import loader.walk;
 import term.settings;
 import view.document;
 import view.graphics;
@@ -186,6 +187,7 @@ root struct Editor {
     prompt_register: bool = false,
     prompt_original: u8[>..] = [],
     prompt_offsets: i64[>..] = [],
+    prompt_styles: walk::EntryKind[>..] = [],
     prompt_matches: reg::Span[>..] = [],
     prompt_dirty: bool = true,
     prompt_goto: bool = false,

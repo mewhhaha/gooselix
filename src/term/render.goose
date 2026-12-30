@@ -169,11 +169,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
             let name = prompt_register_id(e);
             if name >= 0 { read_register(e,name,history,1); }
         }
-        tui::prompt(f,e.prompt_label,e.prompt,e.prompt_pos,reg::get(history,0),
-                    is_regex_prompt(e.prompt_kind),e.config.view.cursor_insert);
         var docs: u8[>..] = [];
         if e.prompt_kind == "command_mode" { command_documentation(e.prompt,docs); }
-        tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs);
+        tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs,e.prompt_styles);
+        tui::prompt(f,e.prompt_label,e.prompt,e.prompt_pos,reg::get(history,0),
+                    is_regex_prompt(e.prompt_kind),e.config.view.cursor_insert);
     } else {
         var pending: u8[>..] = [];
         let callback = e.pending.len > 0 || e.labels.len > 0;

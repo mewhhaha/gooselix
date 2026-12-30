@@ -1,4 +1,5 @@
 import os;
+import loader.walk;
 import tui.queries;
 import tui.layout;
 import tui.widgets.table;
@@ -2591,6 +2592,25 @@ fn test_command_suggestions() {
     tui::prompt_suggestions(f,"aa\nbb\ncc\ndd\nee\nff",4);
     tui::snapshot(f,f.bounds,out);
     assert(starts_with(out,"dd") && find(out,"ee") >= 0 && find(out,"aa") < 0);
+
+    tui::begin_frame(f,96,8,"default");
+    tui::set_style(f.theme,"ui.menu.selected",tui::Style { fg:0xab01cd, .. });
+    tui::set_style(f.theme,"ui.text.directory",tui::Style { fg:0xfee100, .. });
+    tui::set_style(f.theme,"ui.text.symlink",tui::Style { fg:0x00eeff, .. });
+    let kinds = [walk::EntryKind.Directory,walk::EntryKind.Symlink,walk::EntryKind.Directory];
+    tui::prompt_suggestions(f,"src/\nlink/\nselected/",2,"",kinds);
+    assert(tui::cell_at(f,0,6).style.fg == 0xfee100);
+    assert(tui::cell_at(f,32,6).style.fg == 0x00eeff);
+    assert(tui::cell_at(f,64,6).style.fg == 0xab01cd);
+
+    // On a very short terminal the prompt overwrites the documentation
+    // border, leaving the last description line visible directly above it.
+    tui::begin_frame(f,28,4,"default");
+    tui::prompt_suggestions(f,"write",0,"Write to disk\nAliases: w");
+    tui::prompt(f,":","w",1);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Aliases: w") >= 0 && find(out,":w") >= 0);
 }
 
 fn test_bufferline() {

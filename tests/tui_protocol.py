@@ -1,5 +1,6 @@
 """Exercise terminal negotiation and interactive layers in a real PTY."""
 import fcntl
+import os
 from pathlib import Path
 import re
 import struct
@@ -376,6 +377,40 @@ render = true
         self.assertIn("write-quit-all", visible)
         self.assertIn("Aliases: w", visible)
         self.assertIn("--no-format", visible)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
+    def test_command_file_styles(self):
+        self.file("config/helix/config.toml", b'theme = "paths"\n[editor]\ntrue-color = true\n')
+        self.file("config/helix/themes/paths.toml", b"""
+inherits = "default"
+"ui.text.directory" = "#123456"
+"ui.text.symlink" = "#456789"
+""")
+        self.file("sample.txt", b"sample\n")
+        self.file("path folder/file.txt", b"")
+        (self.root / "pathlink").symlink_to("path folder")
+        self.start("sample.txt")
+        self.send(b":open path")
+        until = time.monotonic() + 5
+        while not any(line.startswith(b":open path") for line in self.frames.rendered):
+            self.read(until - time.monotonic())
+        self.assertIn(b"38;2;18;52;86", self.data)
+        self.assertIn(b"38;2;69;103;137", self.data)
+        self.assertIn(b"'path folder/'", terminal.CSI.sub(b"", self.data))
+        self.data = b""
+        # Equally scored prefixes follow read_dir. The link still points
+        # at a directory and can be completed further in :open.
+        first = next(p for p in os.listdir(self.root) if p.startswith("path"))
+        first = "'path folder/'" if first == "path folder" else "pathlink/"
+        self.send(b"\t")
+        terminal.Terminal.expect(self, b":open " + first.encode())
+        self.send(b"\x1b[27u:cd path")
+        terminal.Terminal.expect(self, b":cd path")
+        visible = "\n".join("".join(row) for row in self.frames.rows.values())
+        self.assertIn("'path folder'", visible)
+        self.assertIn("pathlink", visible)
+        self.assertNotIn("pathlink/", visible)
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 

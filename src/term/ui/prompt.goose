@@ -5,6 +5,7 @@ import std;
 import core.chars;
 import core.graphemes;
 import core.syntax.highlighter;
+import loader.walk;
 import term.ui.text_decorations;
 import tui.text;
 import tui.buffer;
@@ -178,7 +179,7 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
 // Command completion is column-major. Selecting past the last visible
 // entry replaces the whole grid, preserving the prompt and its caret.
 fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
-                      documentation: const u8[:] = "") {
+                      documentation: const u8[:] = "", styles: const walk::EntryKind[:] = []) {
     let a = clip_bottom(f.bounds,1);
     if area(a) == 0 { return; }
     var rows: TextLine[>..] = [];
@@ -194,22 +195,28 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
         let offset = max(0,selected) / page * page;
         let normal = cleared(f,"ui.menu");
         let active = patch(normal,get_style(f.theme,"ui.menu.selected"));
+        let directory = patch(normal,get_style(f.theme,"ui.text.directory"));
+        let symlink = patch(normal,get_style(f.theme,"ui.text.symlink"));
         fill(f,rect(a.x,top,a.width,height),normal);
         for i in offset..min(rows.len,offset+page) {
             let row = rows[i];
             let x = a.x + (i-offset) / height * (1+col_width);
             let y = top + (i-offset) % height;
-            let _ = set_string(f,x,y,items[row.start..row.end],max(0,col_width-1),
-                               if i == selected { active } else { normal });
+            let style = if i == selected { active }
+                        else if i >= styles.len { normal }
+                        else if styles[i] == walk::EntryKind.Directory { directory }
+                        else if styles[i] == walk::EntryKind.Symlink { symlink }
+                        else { normal };
+            let _ = set_string(f,x,y,items[row.start..row.end],max(0,col_width-1),style);
         }
     }
-    if documentation.len == 0 || a.height < 2 || a.width < 5 { return; }
+    if documentation.len == 0 || f.bounds.height < 2 || a.width < 5 { return; }
     // Text::required_size measures at three completion columns before
     // intersecting with the terminal. The box may overlap the grid on
-    // short screens. Reflow the actual text at the resulting inner width.
+    // short screens. Prompt::render paints the input over the final row.
     let width = min(90,a.width);
     let _,required = text_required_size(documentation,86);
-    let h = min(a.height,required+2);
+    let h = min(f.bounds.height,required+2);
     let style = cleared(f,"ui.help");
     let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
     let _ = plain_layout(documentation,width-4,rows);
