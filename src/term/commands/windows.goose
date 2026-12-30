@@ -24,7 +24,8 @@ fn report_unsaved(e: Editor&, ids: const i64[:], cmd: const u8[:]) {
     for id,i in ids {
         if i > 0 { msg.append(", "); }
         let name = e.docs[id].path;
-        json::format_string(msg,if name.len > 0 { path::relative(name,e.cwd) } else { "[scratch]" });
+        var short: u8[>..] = [];
+        json::format_string(msg,if name.len > 0 { path::display(name,e.cwd,short) } else { "[scratch]" });
     }
     msg.push(']');
     fail(e,msg);

@@ -3,7 +3,6 @@
 namespace tui;
 import std;
 import stdx.path;
-import platform.linux;
 import tui.text;
 import view.gutter;
 import term.ui.spinner;
@@ -130,7 +129,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
             }
         } else if name == "current-working-directory" {
             var cwd: u8[>..] = [];
-            if unix::cwd(cwd) { parts.text.append(path::basename(cwd)); }
+            if path::working_dir(cwd) { parts.text.append(path::basename(cwd)); }
         } else if name == "code-action-hint" && opts.code_action_hint { parts.text.append(" ⋮ "); }
         let _ = status_span(parts,start,style);
     }

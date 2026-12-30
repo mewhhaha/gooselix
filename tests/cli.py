@@ -47,6 +47,55 @@ class Sandbox(unittest.TestCase):
 
 
 class CLI(Sandbox):
+    def test_logical_working_directory(self):
+        real = self.root / "physical"
+        real.mkdir()
+        (self.root / "link").symlink_to(real, target_is_directory=True)
+        self.file("physical/data.txt", b"from link\n")
+        self.file("outside.txt", b"outer\n")
+        self.env["PWD"] = str(self.root / "link")
+        def in_link(keys):
+            return json.loads(subprocess.check_output(
+                [EXE, "--json", "--keys", keys, "data.txt"], cwd=real, env=self.env, timeout=10))
+        result = in_link(":echo %{current_working_directory} %{file_path_absolute}<ret>")
+        self.assertEqual(result["status"], f"{self.root}/link {self.root}/link/data.txt")
+        self.assertEqual(result["file"], str(self.root / "link/data.txt"))
+        self.env["PWD"] = str(self.root)
+        self.assertEqual(in_link(":pwd<ret>")["status"], f"Current working directory is {real}")
+        for initial in [("-w", "link"), ("link",)]:
+            result = self.snapshot("<esc>:pwd<ret>", *initial)
+            self.assertEqual(result["status"], f"Current working directory is {self.root}/link")
+        result = self.snapshot(":cd link<ret>:echo %{buffer_name} %reg{%}<ret>", "outside.txt")
+        self.assertEqual(result["status"], "~/outside.txt ~/outside.txt")
+        result = self.snapshot(":cd link<ret>:w<ret>", "outside.txt")
+        self.assertEqual(result["status"], "'~/outside.txt' written, 2L 6B")
+        self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", "link/data.txt")["status"],
+                         "link/data.txt")
+
+    def test_directory_commands(self):
+        self.file("a/file.txt", b"hello\n")
+        (self.root / "b").mkdir()
+        for keys, expected in [
+            ("pwd", f"Current working directory is {self.root}"),
+            ("cd a", f"Current working directory is now {self.root}/a"),
+            ("cd a<ret>:cd -- -", f"Current working directory is now {self.root}"),
+            ("cd -- -", "'change-current-directory': No previous working directory"),
+            ("popd", "Stack is empty"),
+            ("show-directory-stack", "Stack is empty"),
+            ("pushd missing<ret>:show-directory-stack", str(self.root)),
+            ("pushd a<ret>:pushd ../b<ret>:show-directory-stack", f"{self.root}/a {self.root}"),
+            ("pushd a<ret>:pushd ../b<ret>:popd", f"Current working directory is now {self.root}/a"),
+            ("cd bad", "'change-current-directory': Could not change working directory to 'bad': "
+                       "No such file or directory (os error 2)"),
+            ("cd a/file.txt", "'change-current-directory': Could not change working directory to "
+                              "'a/file.txt': Not a directory (os error 20)"),
+            ("pushd a<ret>:" + "pushd .<ret>:"*10 + "show-directory-stack",
+             " ".join([str(self.root / "a")] * 10)),
+        ]:
+            with self.subTest(keys=keys):
+                result = self.snapshot(":" + keys + "<ret>", "a/file.txt")
+                self.assertEqual(result["status"], expected)
+
     def test_bounded_reads(self):
         too_large = self.file("large.txt")
         with too_large.open("wb") as stream:

@@ -67,7 +67,7 @@ fn flatten_dir(full: u8[>..]&) {
         let len = full.len;
         full.push('/');
         full.append(entry);
-        if !is_dir(full) { full.pop_n(full.len - len); break; }
+        if !path::directory(full) { full.pop_n(full.len - len); break; }
     }
 }
 
@@ -94,7 +94,7 @@ root struct Walker {
 }
 
 fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
-    if !path::canonicalize(root,w.original) || !is_dir(w.original) {
+    if !path::canonicalize(root,w.original) || !path::directory(w.original) {
         format(err,"Not a directory: ",root);
         return false;
     }

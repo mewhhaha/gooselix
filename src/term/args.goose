@@ -27,7 +27,7 @@ root struct Args {
 }
 
 fn parse_file(spec: const u8[:]) -> const u8[:], hx::Position {
-    if !file_exists(spec) && !is_dir(spec) {
+    if !path::metadata(spec).exists {
         var end = spec.len;
         while end > 0 && spec[end-1] == ':' { end -= 1; }
         let last = path::last_separator(spec[..end],':');
@@ -84,7 +84,7 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
                     }
                     a.grammar.append(value);
                 } else if item == "-w" || item == "--working-dir" {
-                    if !is_dir(value) || !path::canonicalize(value,a.working_dir) {
+                    if !path::directory(value) || !path::canonicalize(value,a.working_dir) {
                         a.error.append("--working-dir specified does not exist or is not a directory");
                         return false;
                     }

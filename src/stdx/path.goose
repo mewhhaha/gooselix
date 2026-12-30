@@ -58,6 +58,37 @@ fn expand_tilde(name: const u8[:], out: u8[>..]&) {
     } else { out.append(name); }
 }
 
+// helix-stdx/src/env.rs::current_working_dir. A shell may have entered
+// a symlinked workspace. Accept its logical spelling only if it resolves
+// to the actual cwd. Cache it so :pwd also works after directory removal.
+var logical_cwd: u8[..4096] = "";
+
+fn working_dir(out: u8[>..]&) -> bool {
+    if logical_cwd.len == 0 {
+        var physical: u8[>..] = [];
+        if !unix::cwd(physical) { return false; }
+        var pwd: u8[>..] = [];
+        if env("PWD",pwd) && starts_with(pwd,"/") && pwd.len < 4096 &&
+           same_file(metadata(pwd),metadata(".")) {
+            while pwd.len > 1 && pwd[pwd.len-1] == '/' { let _ = pwd.pop(); }
+            logical_cwd.append(pwd);
+        } else { logical_cwd.append(physical); }
+    }
+    out.append(logical_cwd);
+    return true;
+}
+
+// The command and argument parsers pass normalized absolute paths.
+fn set_working_dir(dir: const u8[:]) -> i64 {
+    if dir.len >= 4096 { return -36; }
+    if !starts_with(dir,"/") { return -22; }
+    let status = unix::hx_chdir(dir);
+    if status < 0 { return status; }
+    logical_cwd.clear();
+    logical_cwd.append(dir);
+    return 0;
+}
+
 // Preserve symlink identity when normalizing file arguments. The last
 // component need not exist yet, for example when using :open on a new file.
 fn canonicalize(name: const u8[:], out: u8[>..]&) -> bool {
@@ -66,7 +97,7 @@ fn canonicalize(name: const u8[:], out: u8[>..]&) -> bool {
     expand_tilde(name,expanded);
     var full: u8[>..] = [];
     if expanded.len == 0 || expanded[0] != '/' {
-        if !unix::cwd(full) { return false; }
+        if !working_dir(full) { return false; }
         full.push('/');
     }
     full.append(expanded);
@@ -96,22 +127,41 @@ fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
     return name;
 }
 
+// helix-stdx/src/path.rs::get_relative_path. Fold HOME only for display.
+// Workspace checks, globs and LSP paths continue to use absolute paths
+// or a plain relative suffix.
+fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
+    if !starts_with(name,"/") { return name; }
+    if name == cwd { return ""; }
+    let local = relative(name,cwd);
+    if local.len < name.len { return local; }
+    var home: u8[>..] = [];
+    if !env("HOME",home) || !starts_with(home,"/") { return name; }
+    while home.len > 1 && home[home.len-1] == '/' { let _ = home.pop(); }
+    let rest = relative(name,home);
+    if rest.len >= name.len && name != home { return name; }
+    buf.clear();
+    buf.append("~/");
+    if name != home { buf.append(rest); }
+    return buf[..];
+}
+
 fn mkdir_all(dir: const u8[:]) -> bool {
-    if dir.len == 0 || is_dir(dir) { return true; }
+    if dir.len == 0 || directory(dir) { return true; }
     for i in 1..dir.len {
-        if dir[i] == '/' && !is_dir(dir[..i]) && !make_dir(dir[..i]) { return false; }
+        if dir[i] == '/' && !directory(dir[..i]) && !make_dir(dir[..i]) { return false; }
     }
-    return is_dir(dir) || make_dir(dir);
+    return directory(dir) || make_dir(dir);
 }
 
 fn workspace(start: const u8[:], out: u8[>..]&) {
     var dir = start;
     var candidate: u8[>..] = [];
     loop {
-        for marker in [".git",".helix",".hg",".jj",".svn"] {
+        for marker in [".git",".svn",".jj",".helix"] {
             candidate.clear();
             join(dir,marker,candidate);
-            if is_dir(candidate) || file_exists(candidate) { out.append(dir); return; }
+            if metadata(candidate).exists { out.append(dir); return; }
         }
         let up = parent(dir);
         if up == dir || up == "." { break; }
@@ -161,6 +211,12 @@ fn stat_fields(data: const u8[:]) -> Metadata {
 
 fn same_file(a: Metadata, b: Metadata) -> bool {
     return a.exists && b.exists && a.device == b.device && a.inode == b.inode;
+}
+
+// statx follows a directory symlink just like Path::is_dir.
+fn directory(name: const u8[:]) -> bool {
+    let m = metadata(name);
+    m.exists && (m.mode & 0xf000) == 0x4000
 }
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }

@@ -145,7 +145,7 @@ fn read_rules_file(file: const u8[:], out: u8[>..]&) -> bool {
     if starts_with(file,"/") && find(file,"/../") < 0 { return read_file(file,out); }
     var absolute: u8[>..] = [];
     if !starts_with(file,"/") {
-        if !unix::cwd(absolute) { return false; }
+        if !path::working_dir(absolute) { return false; }
         absolute.push('/');
     }
     absolute.append(file);
@@ -307,7 +307,7 @@ fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
             if !configured_excludes(file,home,excluded) { path::join(xdg,"git/ignore",excluded); }
         }
         var cwd: u8[>..] = [];
-        if unix::cwd(cwd) {
+        if path::working_dir(cwd) {
             let prefix = if starts_with(original,cwd) { cwd.len } else { -1 };
             load_rules(r,excluded,prefix,GLOBAL);
         }

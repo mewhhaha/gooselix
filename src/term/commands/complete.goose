@@ -205,7 +205,8 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
         paths = true;
         for &doc in e.docs {
             if !doc.active { continue; }
-            line::add(names,if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) });
+            var short: u8[>..] = [];
+            line::add(names,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
         }
     } else if name == "register" { register_options(e,names,false,true); }
     else if name == "program" { program_names(names); }

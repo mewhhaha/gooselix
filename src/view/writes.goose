@@ -62,7 +62,8 @@ fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
     e.saved_docs.push(id);
     hxlog::record(hxlog::INFO,"helix_view::document","Saved ",job.name);
     clear_status(e);
-    format(e.status,"'",path::relative(job.name,e.cwd),"' written, ",job.lines,"L ");
+    var short: u8[>..] = [];
+    format(e.status,"'",path::display(job.name,e.cwd,short),"' written, ",job.lines,"L ");
     written_size(e.status,job.bytes);
 }
 

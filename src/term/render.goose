@@ -82,7 +82,8 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         let name = syntax::language_name(doc.language);
         if name.len <= opts.language.cap { opts.language.append(name); }
     }
-    let file = path::relative(doc.path,e.cwd);
+    var short: u8[>..] = [];
+    let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);
     svc::decorate(f,doc.path,view,node.vp.top,max(1,node.area.height-1));
     if focused {

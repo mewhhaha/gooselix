@@ -6,7 +6,6 @@ import core.history;
 import core.position;
 import core.selection;
 import core.transaction;
-import platform.linux;
 import stdx.path;
 import view.document;
 import view.editor;
@@ -20,23 +19,44 @@ import term.commands.movement;
 
 let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
 
+// helix-view/src/editor.rs::DIR_STACK_CAP. pushd records the old
+// directory even if the subsequent change fails. Keep the newest ten.
 fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
-    var name: u8[>..] = [];
-    var last = -1;
-    if cmd == "pop-directory" {
-        if e.dirs.len == 0 { fail(e,"Directory stack is empty"); return; }
-        last = path::last_separator(e.dirs,0);
-        name.append(e.dirs[last+1..]);
-    } else if !path::canonicalize(dest,name) { fail(e,"Invalid directory"); return; }
-    if unix::hx_chdir(name) != 0 { fail(e,"Could not change directory"); return; }
     if cmd == "push-directory" {
-        if e.dirs.len > 0 { e.dirs.push(0); }
-        e.dirs.append(e.cwd);
+        if e.dirs.len == 10 { remove_at(e.dirs,0); }
+        let entry .= e.dirs.push(Directory {});
+        entry.name.append(e.cwd);
     }
-    if cmd == "pop-directory" { e.dirs.pop_n(e.dirs.len-max(0,last)); }
+    var supplied: u8[>..] = [];
+    if cmd == "pop-directory" {
+        if e.dirs.len == 0 { fail(e,"Stack is empty"); return; }
+        let previous = e.dirs.pop();
+        supplied.append(previous.name);
+    } else if dest == "-" {
+        if e.last_cwd.len == 0 { command_error(e,cmd,"No previous working directory"); return; }
+        supplied.append(e.last_cwd);
+    } else { path::expand_tilde(dest,supplied); }
+    var name: u8[>..] = [];
+    if supplied.len == 0 { name.append(e.cwd); }
+    else if !path::canonicalize(supplied,name) { command_error(e,cmd,"Invalid directory"); return; }
+    let rc = path::set_working_dir(name);
+    var message: u8[>..] = [];
+    if rc < 0 {
+        format(message,"Could not change working directory to '",supplied,"': ");
+        if rc == -2 { message.append("No such file or directory "); }
+        if rc == -13 { message.append("Permission denied "); }
+        if rc == -20 { message.append("Not a directory "); }
+        if rc == -36 { message.append("File name too long "); }
+        if rc == -40 { message.append("Too many levels of symbolic links "); }
+        format(message,"(os error ",-rc,")");
+        command_error(e,cmd,message);
+        return;
+    }
     e.config_changed = true;
+    e.last_cwd.clear();
+    e.last_cwd.append(e.cwd);
     e.cwd.clear();
-    let _ = unix::cwd(e.cwd);
+    e.cwd.append(name);
     var root: u8[>..] = [];
     path::workspace(e.cwd,root);
     if e.root != root {
@@ -46,13 +66,31 @@ fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
         e.local_trust = false;
         e.server_trust = false;
     }
-    message(e,e.cwd);
+    clear_status(e);
+    format(e.status,"Current working directory is now ",e.cwd);
+}
+
+fn show_directory(e: Editor&) {
+    var msg: u8[>..] = [];
+    format(msg,"Current working directory is ",e.cwd);
+    if path::metadata(e.cwd).exists { message(e,msg); }
+    else { msg.append(" (deleted)"); fail(e,msg); }
+}
+
+fn show_directories(e: Editor&) {
+    if e.dirs.len == 0 { fail(e,"Stack is empty"); return; }
+    clear_status(e);
+    for back in e.dirs.len {
+        if back > 0 { e.status.push(' '); }
+        e.status.append(e.dirs[e.dirs.len-1-back].name);
+    }
 }
 
 fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
     for doc,i in e.docs {
         if !doc.active || doc.path.len == 0 { continue; }
-        if doc.path == name || path::relative(doc.path,e.cwd) == name { return i; }
+        var short: u8[>..] = [];
+        if doc.path == name || path::display(doc.path,e.cwd,short) == name { return i; }
     }
     return -1;
 }
@@ -142,7 +180,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             let file,pos = cli::parse_file(reg::get(args,i));
             var path_name: u8[>..] = [];
             if !path::canonicalize(file,path_name) { fail(e,"Invalid path"); break; }
-            if is_dir(path_name) {
+            if path::directory(path_name) {
                 // In Helix directory callbacks are pushed on the compositor
                 // after the other files have opened. Retain the split action.
                 e.pending_directories.push(0);
@@ -174,11 +212,9 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         if e.doc != current { switch(e,current,0,false); }
     } else if cmd == "encoding" {
         if !set_encoding(e,arg,args.items.len > 0) { command_error(e,cmd,"unknown encoding"); }
-    } else if cmd == "show-directory" { message(e,e.cwd); }
-    else if cmd == "show-directory-stack" {
-        message(e,e.cwd);
-        for dir in split(e.dirs,0) { if dir.len > 0 { format(e.status," ",dir); } }
-    } else if cmd == "change-current-directory" || cmd == "push-directory" || cmd == "pop-directory" {
+    } else if cmd == "show-directory" { show_directory(e); }
+    else if cmd == "show-directory-stack" { show_directories(e); }
+    else if cmd == "change-current-directory" || cmd == "push-directory" || cmd == "pop-directory" {
         change_directory(e,cmd,arg);
     } else if cmd == "config-open" || cmd == "log-open" || cmd == "config-open-workspace" {
         var file: u8[>..] = [];

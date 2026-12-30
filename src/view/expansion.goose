@@ -34,7 +34,7 @@ fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, e
     else if name == "workspace_directory" { out.append(e.root); }
     else if name == "buffer_name" {
         if e.docs[e.doc].path.len == 0 { out.append("[scratch]"); }
-        else { out.append(path::relative(e.docs[e.doc].path,e.cwd)); }
+        else { var short: u8[>..] = []; out.append(path::display(e.docs[e.doc].path,e.cwd,short)); }
     } else if name == "file_path_absolute" {
         if e.docs[e.doc].path.len == 0 { out.append(e.cwd); }
         else { out.append(e.docs[e.doc].path); }

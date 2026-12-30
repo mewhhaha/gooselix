@@ -125,7 +125,9 @@ fn app_key(e: Editor&, key: const u8[:]) {
     if editing { ensure_cursor(e); }
     if e.root_changed {
         e.root_changed = false;
-        let _ = configure(e,!e.headless);
+        var status: u8[>..] = [];
+        status.append(e.status);
+        if configure(e,!e.headless) && e.status.len == 0 { message(e,status); }
     }
     if e.request.len > 0 { handle_request(e); }
     if e.pending_directories.len > 0 { next_directory(e); }

@@ -5,7 +5,6 @@ import os;
 import term.ui.preview;
 import core.history;
 import loader.grammar;
-import platform.linux;
 import term.application;
 import term.args;
 import term.config;
@@ -40,9 +39,9 @@ fn edit(a: const cli::Args&) -> i32 {
     }
     defer { hxlog::close(); }
     if a.working_dir.len > 0 {
-        if unix::hx_chdir(a.working_dir) < 0 { return report("Could not change working directory"); }
-    } else if a.files.len > 0 && is_dir(a.files[0].path) {
-        if unix::hx_chdir(a.files[0].path) < 0 { return report("Could not enter directory"); }
+        if path::set_working_dir(a.working_dir) < 0 { return report("Could not change working directory"); }
+    } else if a.files.len > 0 && path::directory(a.files[0].path) {
+        if path::set_working_dir(a.files[0].path) < 0 { return report("Could not enter directory"); }
     }
     var history = hx::History {};
     var registers = reg::Registers {};

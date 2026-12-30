@@ -42,7 +42,7 @@ fn selection_path(text: const u8[:], r: hx::Range, single: bool) -> const u8[:] 
 }
 
 fn goto_path(e: Editor&, file: const u8[:], layout: i64) {
-    if is_dir(file) {
+    if path::directory(file) {
         e.pending_directories.push(0);
         e.pending_directories.append(file);
         e.directory_split = 0;

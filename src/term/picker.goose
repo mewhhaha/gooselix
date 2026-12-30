@@ -250,7 +250,7 @@ fn picker_preview(e: Editor&) {
         if kind < -1 { e.preview_line = kind; }
     }
     if file.len == 0 { e.preview_name.append("[scratch]"); }
-    else { e.preview_name.append(path::relative(file,e.cwd)); }
+    else { var short: u8[>..] = []; e.preview_name.append(path::display(file,e.cwd,short)); }
 }
 
 fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
@@ -319,7 +319,7 @@ fn picker_buffers(e: Editor&) {
         if i == e.doc { e.choices.push('*'); }
         e.choices.push('\t');
         if d.path.len == 0 { e.choices.append("[scratch]"); }
-        else { picker_field(e.choices,path::relative(d.path,e.cwd)); }
+        else { var short: u8[>..] = []; picker_field(e.choices,path::display(d.path,e.cwd,short)); }
         let row = buffer_line(e,i);
         e.targets.push(Choice { doc:i, row:row, last_row:row, .. });
     }
@@ -343,7 +343,8 @@ fn picker_jumps(e: Editor&) {
             let row = hx::line_number(data,hx::cursor(data,ranges[j.primary]));
             if e.choices.len > 0 { e.choices.push('\n'); }
             format(e.choices,j.doc+1,"\t");
-            picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::relative(doc.path,e.cwd) });
+            var short: u8[>..] = [];
+            picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
             format(e.choices,":",row+1,"\t",if node.doc == j.doc { " (*)" } else { "" },"\t");
             for r,i in ranges {
                 if i > 0 { e.choices.push(' '); }
@@ -431,7 +432,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     let layout = if split == 3 || split == 0 { e.picker_default } else { split };
     var file: u8[>..] = [];
     picker_file(e,index,file);
-    if e.picker == "file_explorer" && is_dir(file) { file_picker(e,file,true); return; }
+    if e.picker == "file_explorer" && path::directory(file) { file_picker(e,file,true); return; }
     if e.picker == "command_palette" {
         e.count = e.picker_count;
         e.register = e.picker_reg;

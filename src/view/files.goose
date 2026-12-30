@@ -530,12 +530,12 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if doc.path.len == 0 { fail(e,"Cannot move a scratch buffer"); return false; }
     var target: u8[>..] = [];
     if !path::canonicalize(dest,target) { fail(e,"Invalid path"); return false; }
-    if is_dir(target) {
+    if path::directory(target) {
         if !ends_with(target,"/") { target.push('/'); }
         target.append(path::basename(doc.path));
     }
     if target == doc.path { return true; }
-    if path::metadata(doc.path,false).exists && !is_dir(path::parent(target)) {
+    if path::metadata(doc.path,false).exists && !path::directory(path::parent(target)) {
         if !force || !path::mkdir_all(path::parent(target)) {
             fail(e,"can't move file, parent directory does not exist (use :mv! to create it)");
             return false;

@@ -41,6 +41,8 @@ struct FileEvent {
     deleted: bool, overwritten: bool,
 }
 
+struct Directory { name: u8[..4096] = "" }
+
 struct Visit { view: i64, doc: i64 }
 
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
@@ -97,7 +99,8 @@ root struct Editor {
     serial: i64 = 0,
     cwd: u8[>..] = [],
     root: u8[>..] = [],
-    dirs: u8[>..] = [],
+    dirs: Directory[>..] = [],
+    last_cwd: u8[>..] = [],
     pairs: hx::Pair[>..] = [],
     jumps: JumpList[>..] = [],
     visits: Visit[>..] = [],
@@ -234,7 +237,7 @@ fn advance_revision(e: Editor&) {
 }
 
 fn init(e: Editor&) {
-    let _ = unix::cwd(e.cwd);
+    let _ = path::working_dir(e.cwd);
     path::workspace(e.cwd,e.root);
     // Match the fork's TestBackend for commands run without a terminal.
     // The first real frame replaces this rectangle with the tty dimensions.
@@ -272,7 +275,9 @@ fn selected_register(e: const Editor&, fallback: i64) -> i64 {
 fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
 
 fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1) {
-    reg::read(e.registers,name,e.text,e.ranges,path::relative(e.docs[e.doc].path,e.cwd),out,limit);
+    var short: u8[>..] = [];
+    let file = if name == '%' { path::display(e.docs[e.doc].path,e.cwd,short) } else { "" };
+    reg::read(e.registers,name,e.text,e.ranges,file,out,limit);
 }
 
 fn register_write_error(name: i64, out: u8[>..]&) {

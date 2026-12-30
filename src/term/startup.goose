@@ -43,11 +43,11 @@ fn place(e: Editor&, id: i64, pos: hx::Position, split: i64, first: bool) {
 
 fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     if opts.tutor { switch(e,new_buffer(e,"",TUTOR)); return true; }
-    let directory = opts.files.len > 0 && is_dir(opts.files[0].path);
+    let directory = opts.files.len > 0 && path::directory(opts.files[0].path);
     var n = 0;
     for file,i in opts.files {
         if i == 0 && directory { continue; }
-        if is_dir(file.path) { fail(e,"To open a directory pass it as the first argument"); return false; }
+        if path::directory(file.path) { fail(e,"To open a directory pass it as the first argument"); return false; }
         let meta = path::metadata(file.path);
         if meta.exists && !path::regular(meta) { continue; }
         let size = e.docs.len;

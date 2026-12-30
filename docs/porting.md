@@ -93,6 +93,12 @@ For the review protocol, build a matching Rust `hx` and pass its location to the
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 ```
 
+## Working directories
+
+Gooselix keeps the shell’s logical working directory when the absolute path in PWD identifies the same directory as the process. This retains a symlinked workspace name for command arguments, configuration lookup and file names. It keeps the last known path after a directory is removed. File names inside the working directory are shown relative to it. Names elsewhere under HOME use the tilde prefix.
+
+The directory stack holds ten entries, newest first. As in the pinned fork, a push records the previous directory even if the change fails. Use the command `:cd -- -` to return to the last directory. The option parser treats a lone dash as a flag until the double dash.
+
 ## File writes
 
 The Linux host reports the device, inode, modification time and size used to detect external changes. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.

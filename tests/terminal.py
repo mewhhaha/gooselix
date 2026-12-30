@@ -496,6 +496,17 @@ sys.stdout.buffer.write(data.upper())
         self.finish()
         self.assertEqual(path.read_bytes(), b"Xbefore\n")
 
+    def test_removed_working_directory(self):
+        (self.root / "sub").mkdir()
+        self.start("-w", "sub")
+        (self.root / "sub").rmdir()
+        self.send(b":pwd\r")
+        self.expect(b"sub (deleted)")
+        self.send(b":cd ..\r")
+        self.expect(b"Current working directory is now")
+        self.send(b":qa!\r")
+        self.finish()
+
     def test_signal_restores_terminal(self):
         self.start()
         self.app.send_signal(signal.SIGTERM)
