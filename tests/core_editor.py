@@ -357,7 +357,11 @@ def check(name, cases, adapter, oracle, work, expected_digest=None):
     states = [project(json.loads(line)) for line in actual.splitlines()]
     assert len(states) == len(cases)
     if oracle:
-        groups = [cases[i : i + 100] for i in range(0, len(cases), 100)]
+        # Fresh Application instances install global hooks. Keep each
+        # Rust process below the event queue capacity, especially for
+        # a counted dot which can replay dozens of deletion events.
+        size = {"multi_delete_dot": 16, "multi_plain_delete_dot": 4}.get(name, 32)
+        groups = [cases[i : i + size] for i in range(0, len(cases), size)]
         with ThreadPoolExecutor(2) as pool:
             batches = pool.map(lambda g: adapter.reference(oracle, g, work), groups)
             reference = [state for batch in batches for state in batch]

@@ -78,23 +78,29 @@ fn delete_selection(e: Editor&, edit: bool, save: bool) {
 
 enum Paste { Before, After, Cursor, Replace }
 
+// commands.rs::LINE_ENDING_REGEX also normalizes a bare carriage
+// return. It is not a linewise marker in the default LF/CRLF mode.
+inline fn paste_ending(src: const u8[:], i: i64) -> i64 {
+    if src[i] == '\n' { return if i > 0 && src[i-1] == '\r' { 2 } else { 1 }; }
+    if src[i] == '\r' && (i+1 == src.len || src[i+1] != '\n') { return 1; }
+    return 0;
+}
+
 fn normalized_length(src: const u8[:], newline: const u8[:]) -> i64 {
     var size = src.len;
-    for b,i in src {
-        if b == '\n' {
-            let removed = if i > 0 && src[i-1] == '\r' { 2 } else { 1 };
-            size += newline.len-removed;
-        }
+    for i in src.len {
+        let width = paste_ending(src,i);
+        if width > 0 { size += newline.len-width; }
     }
     return size;
 }
 
 fn normalize_endings(src: const u8[:], newline: const u8[:], out: u8[>..]&) {
     var start = 0;
-    for b,i in src {
-        if b == '\n' {
-            let end = if i > start && src[i-1] == '\r' { i-1 } else { i };
-            out.append(src[start..end]);
+    for i in src.len {
+        let width = paste_ending(src,i);
+        if width > 0 {
+            out.append(src[start..i+1-width]);
             out.append(newline);
             start = i+1;
         }

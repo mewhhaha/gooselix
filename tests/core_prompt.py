@@ -18,6 +18,9 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_delete_dot": "01164a3136efebc4fc5f9307491979b0facd9de2c86bd3326b783c5f084e4f7e",
+    "multi_plain_delete_dot": "cff6f03ddc70a3711c29c55e4dad27dd872029b5f0f81f2631951ef2aa16283d",
+    "multi_mixed_endings": "7dd3390ec942c332f99d5df2b845efcfef3ba51439ec7c71d9b33e3cf73dc31d",
     "multi_dot_register": "70aa257d4c30f8a4c264723360616b58915e71f618a1f9e9cbc403dd956de416",
     "multi_mapped_register": "44170be453aba4a878490ed6099a865d7f5abcbf56739c8ff815d81f81331d63",
     "multi_register_macro": "444b36d8ae492a21eeb07fe4b455487d57ff6862bd5ad106d53c2cfecf50072e",
@@ -543,6 +546,85 @@ def multi_register_macro():
             "primary": rng.randrange(len(ranges)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def delete_dot_inputs():
+    rng = random.Random(463825)
+    texts = [
+        "", "abc def\n\n  A\n\nB C\n", "a\r\n\r\nb\r\n\r\nabc\r\n", "a\r",
+        "a(a(a)a)a [a] a\n\na b a\n", "αβγ έ ", "🙂🌿",
+        "ábáábábác\t\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+        "))))))\r\n", "(((\n", "((((()))))", '"""""', "}}}}}}", "]]]()", "'''''", "'' '''''",
+        "{} () [[]]\n(( ))", "()", ")", "\"", "[]", " «» ", "\r\n\n", "  \t\t   \n🙂🌿",
+    ]
+    events = ["backspace", "del", "C-h", "C-d", "C-k", "C-u", "C-w", "A-d"]
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        keys = rng.choice(["i","a","i","a","i","a","I","A"]) + "<" + rng.choice(events) + "><esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "."
+        if i % 3 == 2:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+
+# Repeated Backspace across adjacent selections can reach an invalid
+# grapheme offset in the reference editor. Preserve those inputs too.
+DELETE_RECOVERY = {
+    7, 108, 147, 184, 347, 585, 612, 639, 1122, 1365, 1797, 1896, 1914,
+    2142, 2148, 2598, 2862, 3147, 3228, 3642, 3819, 3921, 3960, 3999, 4053,
+}
+
+
+def multi_delete_dot():
+    return (case for i, case in enumerate(delete_dot_inputs()) if i not in DELETE_RECOVERY)
+
+
+def multi_plain_delete_dot():
+    rng = random.Random(8014235)
+    for i in range(1024):
+        text = "".join(rng.choices("abcdefgABCDEG0987   ) \n(\r\t", k=rng.randint(8,80))) + "\n"
+        a = rng.randrange(len(text)-1)
+        b = rng.randint(a+1,len(text))
+        ranges = [[a,b]] if i%2 else [[b,a]]
+        keys = rng.choice(["i","a"]) + rng.choice(["<backspace>", "<del>"]) + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "gg","ge","gl","u","uU"])
+        keys += rng.choice(["2","5","11","50"]) + "."
+        keys += rng.choice(["u","u","uU","uu","","","2.","a!<esc>","v","yP"])
+        yield {"input":text,"ranges":ranges,"primary":0,"keys":keys}
+
+
+def multi_mixed_endings():
+    rng = random.Random(958217)
+    examples = [
+        "\r", "\r\r", "a\rb", "a\r\nb\rc\r\rd", "a\r\rb\nc\rd\n",
+        "🙂\rΣ\u2028🌿\r\n", "a\r\r\nb\r\r\nc\r", "a\nb\rc\u0085d\r\n",
+        "x\u000by\u000cz\r\u2029x\ry\r\n", "  \rαβγ έ \r\n\r\n\r", "\r \r\n\r\n",
+    ]
+    for i in range(1536):
+        text = rng.choice(examples)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8))
+        if not ranges:
+            ranges = [[0,len(text.encode())]]
+        keys = rng.choice(["y", "xy", "y%", "y,", "yC", "y;", "y2l", "y2k", "%y"])
+        if i%4 == 2:
+            keys += ":line-ending<space>crlf<ret>"
+        keys += rng.choice(["p", "P", "R", "4p", "3P", "4R", "vp", "v4P", "i<C-r>\"<esc>", "a<C-r>\"<esc>"])
+        if i%3 == 2:
+            keys += rng.choice(["yP", "u", "uU", "x", ";", "i!<esc>"])
+        yield {
+            "input":text,
+            "ranges":ranges,
+            "primary":rng.randrange(len(ranges)),
+            "keys":keys,
         }
 
 
@@ -1616,6 +1698,7 @@ def registers():
 def backspace_recovery(adapter, work):
     cases = [case for i, case in enumerate(flag_cases(True)) if i in FLAG_RECOVERY]
     cases.extend(case for i, case in enumerate(mapped_callback_inputs()) if i in CALLBACK_RECOVERY)
+    cases.extend(case for i, case in enumerate(delete_dot_inputs()) if i in DELETE_RECOVERY)
     # Two flips restore the direction and also re-run grapheme alignment.
     flips = [dict(case, keys=case["keys"] + "<A-;><A-;>") for case in cases]
     data = subprocess.check_output(
@@ -1625,7 +1708,7 @@ def backspace_recovery(adapter, work):
     )
     states = [json.loads(line) for line in data.splitlines()]
     for case, state, flipped in zip(cases, states[: len(cases)], states[len(cases) :], strict=True):
-        assert "<backspace>" in case["keys"] or "<backspace>" in case.get("keymap", "")
+        assert any(token in case["keys"] + case.get("keymap", "") for token in ("<backspace>", "<C-h>"))
         assert state["mode"] == "normal" and not state["error"], (case, state)
         for field in ("text", "selections", "index"):
             assert state[field] == flipped[field], (case, state, flipped)
@@ -1683,6 +1766,9 @@ def main():
             multi_dot_register,
             multi_mapped_register,
             multi_register_macro,
+            multi_delete_dot,
+            multi_plain_delete_dot,
+            multi_mixed_endings,
             multi_dot,
             multi_movement_macro,
             multi_history,

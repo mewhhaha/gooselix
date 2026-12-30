@@ -32,6 +32,24 @@ def macro_limits(root):
     print("Nested macro replay limits passed")
 
 
+def repeat_delete_limits(root):
+    count = "1000000000."
+    data = b"a\n"
+    for event in ["backspace", "C-w", "C-u"]:
+        check(root, f"i<{event}><esc>"+count, data=data, expected=data)
+        check(root, f"a<{event}><esc>"+count, data=data, expected=b"\n")
+    for event in ["del", "A-d", "C-k"]:
+        check(root, f"i<{event}><esc>"+count, data=data, expected=b"")
+        check(root, f"a<{event}><esc>"+count, data=data, expected=data)
+    many = b"a"*1000000+b"\n"
+    for keys, expected in [("i<del>", b""), ("a<del>", data), ("gli<backspace>", data)]:
+        check(root, keys+"<esc>"+count, data=many, expected=expected)
+        check(root, keys+"<esc>"+count+"u", data=many, expected=many[1:])
+    check(root, "%sa<ret>i<del><esc>"+count, data=data*4096, expected=b"")
+    check(root, "%sa<ret>a<backspace><esc>"+count, data=data*4096, expected=b"\n")
+    print("Repeated deletions, final line endings and undo limits passed")
+
+
 def repeat_pair_limits(root):
     data = b"a\n"
     check(root, "a(<esc>1000000000.", data=data, message=b"document size limit", expected=b"a()\n")
@@ -111,6 +129,10 @@ def counted_edits(root):
     crlf = b"a\r\nb\r\n"
     check(root, "8000000]<space>", data=crlf, expected=b"a\r\n" + b"\r\n"*8000000 + b"b\r\n")
     check(root, "9000000]<space>", data=crlf, message=b"document size limit", expected=crlf)
+    bare = b"\r"*MIB
+    transfer = '%"ay:line-ending<space>crlf<ret>"a'
+    check(root, transfer+"3p", data=bare, expected=bare+b"\r\n"*(3*MIB))
+    check(root, transfer+"8p", data=bare, message=b"document size limit", expected=bare)
     many = original * 4096
     check(root, "%sa<ret>y5000p", data=many, message=b"document size limit", expected=many)
     for direction in ["C", "<A-C>"]:
@@ -427,6 +449,7 @@ if __name__ == "__main__":
         interactive_edits(Path(work))
         repeat_limits(Path(work))
         repeat_pair_limits(Path(work))
+        repeat_delete_limits(Path(work))
         macro_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))

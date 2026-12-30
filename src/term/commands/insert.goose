@@ -430,7 +430,7 @@ fn backspace(e: Editor&) {
     normalize(e);
 }
 
-fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
+fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
     var t = hx::Transaction {};
     let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
     let word = cmd == "delete_word_backward" || cmd == "delete_word_forward";
@@ -471,6 +471,12 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
         else { right = hx::offset_graphemes(e.text,pos,count,true); }
         hx::delete(t,left,right);
         if forward && r.head > r.anchor {
+            // A grouped append-mode Delete reaches the character after
+            // the entire run. Keep the one-key extension in e.ranges
+            // so undo restores the same selection as the first key.
+            if repeated {
+                t.selection.push(hx::range(r.anchor,hx::next_grapheme(e.text,right,true)-(right-pos)));
+            }
             newline = newline || right == e.text.len;
             r.head = if r.head == e.text.len { r.head+1 } else { hx::next_grapheme(e.text,r.head,true) };
         }

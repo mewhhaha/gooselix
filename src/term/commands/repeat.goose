@@ -8,6 +8,7 @@ import core.graphemes;
 import core.selection;
 import core.unicode_tables;
 import term.keymap;
+import term.keymap.default;
 import term.commands.insert;
 import core.chars;
 import platform.linux;
@@ -67,6 +68,77 @@ fn repeat_delimiter(e: Editor&, append: bool, ch: i64, n: i64) {
     }
 }
 
+// For a single cursor inside ordinary text, repeated Delete and
+// Backspace remove a contiguous run. Leave indentation, automatic pair
+// removal, grapheme joins, and the final character to the ordinary key.
+fn delete_run(e: const Editor&, cmd: const u8[:], remaining: i64) -> i64 {
+    if remaining < 2 || e.ranges.len != 1 { return 1; }
+    let r = e.ranges[0];
+    let pos = hx::cursor(e.text,r,true);
+    if cmd == "delete_char_forward" {
+        var end = pos;
+        while end+1 < e.text.len && end-pos < remaining &&
+              e.text[end] >= 32 && e.text[end] < 127 &&
+              e.text[end+1] >= 32 && e.text[end+1] < 127 { end += 1; }
+        return max(1,end-pos);
+    }
+    if cmd != "delete_char_backward" || (pos < e.text.len && e.text[pos] >= 128) { return 1; }
+    let last = if e.restore_cursor { max(r.anchor,pos-remaining) } else { max(0,pos-remaining) };
+    let pairs = e.config.auto_pairs && hx::pair_key(hx::char_at(e.text,pos),e.config.pairs);
+    var start = pos;
+    while start > last {
+        let c = e.text[start-1];
+        if c < 33 || c >= 127 || (pairs && hx::pair_key(c,e.config.pairs)) { break; }
+        start -= 1;
+    }
+    return max(1,pos-start);
+}
+
+fn repeat_delete(e: Editor&, append: bool, n: i64) -> bool {
+    if !starts_with(e.last_insert,"<") || keys::override_index(e.config,"insert","","esc") >= 0 {
+        return false;
+    }
+    var key: u8[>..] = [];
+    let p = keys::parse_macro(e.last_insert,0,key);
+    if p < 0 || e.last_insert[p..] != "<esc>" || keys::override_index(e.config,"insert","",key) >= 0 {
+        return false;
+    }
+    let id = keys::lookup("insert","",key);
+    if id < 0 { return false; }
+    let cmd = keys::BINDINGS[id].command;
+    let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
+    if !forward && cmd != "delete_char_backward" && cmd != "delete_word_backward" && cmd != "kill_to_line_start" {
+        return false;
+    }
+    var before: hx::Range[>..] = [];
+    var remaining = n;
+    while remaining > 0 {
+        let primary = e.primary;
+        let size = e.text.len;
+        let revision = e.docs[e.doc].revision;
+        let last = e.ranges[e.ranges.len-1];
+        let eager = append && hx::hi(last) == size && last.anchor != last.head;
+        let final_line = append && (forward != eager) && ends_with(e.text,eol(e.docs[e.doc]));
+        before.clear();
+        before.append(e.ranges);
+        insert_mode(e,append);
+        if e.error { normal_mode(e); return true; }
+        let run = delete_run(e,cmd,remaining);
+        e.count = run;
+        if run > 1 && append && forward { delete_in_insert(e,cmd,true); }
+        else { let _ = insert_command(e,cmd); }
+        e.count = 0;
+        normal_mode(e,false);
+        remaining -= run;
+        // Deleting the final line ending in Append can immediately put
+        // it back. The next iteration has the same selection and text.
+        if e.error || (size == e.text.len && primary == e.primary && before[..] == e.ranges[..] &&
+                       (revision == e.docs[e.doc].revision || final_line)) { break; }
+    }
+    checkpoint(e);
+    return true;
+}
+
 fn repeat_plain(e: Editor&, n: i64) -> bool {
     if n <= 1 || e.sticky.len > 0 || e.insert_changes.len > 0 || repeating_insert(e) { return false; }
     if e.insert_command == "normal_mode" && e.last_insert.len == 0 {
@@ -76,6 +148,7 @@ fn repeat_plain(e: Editor&, n: i64) -> bool {
     let append = e.insert_command == "append_mode";
     if !append && e.insert_command != "insert_mode" { return false; }
     if !append && e.restore_cursor { return false; }
+    if repeat_delete(e,append,n) { return true; }
     var unit: u8[>..] = [];
     if !plain_insert(e,unit) { return false; }
     let last = e.ranges[e.ranges.len-1];
