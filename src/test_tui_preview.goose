@@ -284,6 +284,26 @@ fn filter_tables() {
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"id path") >= 0 && find(out,"flags contents") >= 0);
     assert(find(out,"src/main.rs:42") >= 0 && find(out,"search(cat)") >= 0);
+    let threads = "Main\tpaused\nWorker\trunning";
+    pick::filter_columns("Threads",threads,"Wor %st run",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 1);
+    out.clear();
+    tui::begin_frame(f,96,16,"default");
+    tui::picker(f,"Threads","%st run",threads,1);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"name   state") >= 0 && find(out," > Worker running") >= 0);
+    let with_header = f.list_area;
+    for title,i in ["Debug configuration","Stack frames","Workspace commands","Locations"] {
+        let labels = ["%template rust","%frame rust","%command rust","%location rust"];
+        pick::filter_columns(title,"rust\nother",labels[i],candidates,filtered);
+        assert(candidates.len == 1 && candidates[0] == 0);
+        out.clear();
+        tui::begin_frame(f,96,16,"default");
+        tui::picker(f,title,labels[i],filtered,0);
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,title) < 0 && find(out," > rust") >= 0);
+        assert(f.list_area.y+1 == with_header.y);
+    }
     for width in 1..36 {
         tui::begin_frame(f,width,10,"default");
         tui::picker(f,"Jumps","%c search",jumps,1);

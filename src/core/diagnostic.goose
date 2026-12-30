@@ -51,10 +51,16 @@ fn store(d: Diagnostics&, value: const u8[:]) -> Field {
 
 fn clear(d: Diagnostics&) { d.entries.clear(); d.data.clear(); }
 
+fn includes(sources: const u8[:], source: const u8[:]) -> bool {
+    if sources.len == 0 || source.len == 0 { return false; }
+    for name in split(sources, 0) { if name == source { return true; } }
+    false
+}
+
 // Push and pull diagnostics must not clear one another. Keep the provider
 // (server and optional identifier) and document as separate namespaces.
 fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
-                    fresh: const Diagnostics&) {
+                    fresh: const Diagnostics&, unchanged: const u8[:] = "") {
     var retained = Diagnostics {};
     fn copy(src: const Diagnostics&, entry: Diagnostic) {
         var next = entry;
@@ -68,7 +74,7 @@ fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier:
     }
     for entry in d.entries {
         if entry.server == server && field(d, entry.identifier) == identifier &&
-           field(d, entry.path) == path { continue; }
+           field(d, entry.path) == path && !includes(unchanged, field(d, entry.source)) { continue; }
         copy(d, entry);
     }
     for entry in fresh.entries { copy(fresh, entry); }

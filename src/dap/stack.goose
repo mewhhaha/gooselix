@@ -1,4 +1,4 @@
-// Thread picker, stack selection and lazy variable expansion.
+// Thread picker, stack selection and scoped variable display.
 namespace dap;
 
 import dap.breakpoints;
@@ -27,10 +27,10 @@ fn receive_threads(body: json::Node?, context: i64) {
         return;
     }
     svc::begin_menu("Threads");
+    svc::result.preview = true;
     while thread {
         let id = rpc::integer(thread, "id", -1);
-        var label: u8[>..] = [];
-        format(label, rpc::string(thread, "name"), "  ", thread_state(id));
+
         var source: u8[>..] = [];
         var row = 0;
         var last = 0;
@@ -42,8 +42,9 @@ fn receive_threads(body: json::Node?, context: i64) {
             last = frame.last_line;
             break;
         }
-        svc::add_item(label, svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last, index: id,
-                                         provider: session().stop_generation, .. }, source);
+        let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
+                               index: id, provider: session().stop_generation, .. };
+        svc::add_row([rpc::string(thread, "name"), thread_state(id)], item, source);
         thread .= thread.next;
     }
 }
@@ -123,6 +124,7 @@ fn frame_picker() {
     if session().thread < 0 { svc::status("No thread is currently active", event::Severity.Error); return; }
     if session().frames.len == 0 { svc::status("Stack frames are still loading."); return; }
     svc::begin_menu("Stack frames");
+    svc::result.preview = true;
     for frame, i in session().frames {
         var label: u8[>..] = [];
         format(label, field(session().frame_data, frame.name), " (", thread_state(session().thread), ")");
@@ -133,8 +135,12 @@ fn frame_picker() {
 }
 
 fn request_variables() {
-    if !stopped() || session().selected < 0 {
-        svc::status("Cannot access variables while target is running");
+    if !stopped() || session().thread < 0 {
+        svc::status("Cannot access variables while target is running.");
+        return;
+    }
+    if session().selected < 0 {
+        svc::status("Cannot find current stack frame to access variables.");
         return;
     }
     invalidate();
@@ -143,26 +149,18 @@ fn request_variables() {
     let _ = guarded(msg::Scopes, params);
 }
 
-fn variable_row(label: const u8[:], ref_id: i64) {
-    let text = store(session().vars, label);
-    session().var_rows.push(text);
-    session().references.push(ref_id);
-}
-
-fn append_rows(first: i64, past: i64) {
-    for i in first..past {
-        let row = session().var_rows[i];
-        svc::add_item(field(session().vars, row), svc::Item {
-            kind: svc::ItemKind.Variables, index: session().references[i], provider: session().generation, ..
-        }, field(session().vars, row));
+fn variable_popup() {
+    var text: u8[>..] = [];
+    for rows, i in session().scope_rows {
+        if i > 0 { text.push('\n'); }
+        format(text, "▸ ", field(session().vars, session().scope_names[i]));
+        for j in rows.start..rows.end {
+            text.push('\n');
+            text.append(field(session().vars, session().var_rows[j]));
+        }
     }
-}
-
-fn variable_menu() {
-    if session().var_rows.len == 0 { svc::status("No variables available"); return; }
-    svc::begin_menu("Variables");
-    if session().scope_rows.len == 0 { append_rows(0, session().var_rows.len); }
-    else { for rows in session().scope_rows { append_rows(rows.start, rows.end); } }
+    if text.len == 0 { svc::status("No variables available"); return; }
+    svc::show("Variables", text);
 }
 
 fn fetch_variables(reference: i64, scope: i64) -> bool {
@@ -173,7 +171,7 @@ fn fetch_variables(reference: i64, scope: i64) -> bool {
 
 // Match helix-dap's buffered(4) window. Hold rows by scope, advancing the
 // window past the longest completed prefix so late replies cannot reorder
-// the picker or create an unbounded queue of outstanding variables requests.
+// the popup or create an unbounded queue of outstanding variables requests.
 fn pump_variables() {
     while session().scope_first < session().scopes.len {
         if session().scope_rows[session().scope_first].start >= 0 {
@@ -185,7 +183,7 @@ fn pump_variables() {
         session().scope_sent++;
         if !fetch_variables(session().scopes[next], next) { session().scope_rows[next] = Field {}; }
     }
-    variable_menu();
+    variable_popup();
 }
 
 fn receive_scopes(body: json::Node?) {
@@ -204,24 +202,19 @@ fn receive_scopes(body: json::Node?) {
 }
 
 fn receive_variables(body: json::Node?, scope: i64) {
-    if scope >= session().scope_rows.len { return; }
+    if scope < 0 || scope >= session().scope_rows.len { return; }
     let from = session().var_rows.len;
     var item .= rpc::first(json::member(body, "variables"));
     while item {
         var label: u8[>..] = [];
-        let reference = rpc::integer(item, "variablesReference");
-        if reference != 0 { label.append("▸ "); }
-        if scope >= 0 && session().scopes.len > 1 {
-            format(label, field(session().vars, session().scope_names[scope]), "  ");
-        }
         label.append(rpc::string(item, "name"));
         let typ = rpc::string(item, "type");
         if typ.len > 0 { format(label, ": ", typ); }
         format(label, " = ", rpc::string(item, "value"));
-        variable_row(label, reference);
+        let row = store(session().vars, label);
+        session().var_rows.push(row);
         item .= item.next;
     }
-    if scope < 0 { variable_menu(); return; }
     session().scope_rows[scope] = Field { from, session().var_rows.len };
     pump_variables();
 }
@@ -236,8 +229,4 @@ fn accept(item: svc::Item, payload: const u8[:]) {
     }
     if item.provider != session().generation { svc::status("The debug context has changed"); return; }
     if item.kind == svc::ItemKind.Frame { select_frame(item.index); }
-    else if item.kind == svc::ItemKind.Variables {
-        if item.index <= 0 { svc::show("Variable", payload); }
-        else { invalidate(); let _ = fetch_variables(item.index, -1); }
-    }
 }

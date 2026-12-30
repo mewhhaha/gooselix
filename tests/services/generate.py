@@ -64,7 +64,7 @@ def registry(root):
         "    id: const u8[:],",
         '    servers: const u8[:] = "", roots: const u8[:] = "",',
         '    tab_width: i64 = 4, spaces: bool = true, word_trigger: i64 = 0,',
-        '    save_actions: const u8[:] = "",',
+        '    save_actions: const u8[:] = "", persistent_diagnostics: const u8[:] = "",',
         "}",
         "",
         "fn language(name: const u8[:]) -> Language {",
@@ -103,7 +103,8 @@ def registry(root):
                 excluded = goose("\0".join(entry.get("except-features", [])))
                 filters.append(f'    if lang == {name} && server == {goose(entry["name"])} '
                                + "{ " + f"return {only}, {excluded};" + " }")
-        if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent", "word-completion")):
+        if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent", "word-completion",
+                                            "code-actions-on-save", "persistent-diagnostic-sources")):
             continue
         servers = [entry["name"] if isinstance(entry, dict) else entry
                    for entry in lang.get("language-servers", [])]
@@ -115,6 +116,8 @@ def registry(root):
             fields.append("roots: " + goose("\0".join(roots)))
         if lang.get("code-actions-on-save"):
             fields.append("save_actions: " + goose("\0".join(lang["code-actions-on-save"])))
+        if lang.get("persistent-diagnostic-sources"):
+            fields.append("persistent_diagnostics: " + goose("\0".join(lang["persistent-diagnostic-sources"])))
         words = lang.get("word-completion", {})
         if words.get("trigger-length"):
             fields.append(f'word_trigger: {words["trigger-length"]}')

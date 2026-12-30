@@ -7,6 +7,7 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+import lsp.reports;
 import lsp.filter;
 import lsp.path;
 import lsp.save;
@@ -725,6 +726,12 @@ fn test_client() {
 }
 
 fn test_file_events() {
+    assert(lsp::glob("*.rs", "src/main.rs", false));
+    assert(!lsp::glob("*.rs", "src/main.rs", false, true));
+    assert(lsp::glob("**/*.{rs,{toml,txt}}", "src/Cargo.toml", false, true));
+    assert(lsp::glob("src/??.rs", "src/π.rs", false, true));
+    assert(!lsp::glob("src/?.rs", "src/π.rs", false, true));
+    assert(!lsp::glob("[broken", "[broken", false));
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"watchers\":[{\"globPattern\":{\"baseUri\":\"file:///src\",\"pattern\":\"**/*.{rs,toml}\"},\"kind\":3}],\"filters\":[{\"scheme\":\"file\",\"pattern\":{\"glob\":\"**/*.rs\",\"matches\":\"file\",\"options\":{\"ignoreCase\":true}}}]}", doc, decoded);
@@ -851,6 +858,18 @@ fn test_language_server(root: const u8[:]) {
     wait_service("diagnostics");
     assert(svc::diagnostic_at(6) == "Check pr");
     assert(svc::diagnostic_at(9) == "Pull diagnostic");
+    svc::focus(5, 5, 7);
+    assert(!svc::action_hint(true));
+    let hint_timeout = rpc::now() + 2000;
+    while !svc::action_hint(true) && rpc::now() < hint_timeout {
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(svc::action_hint(true) && !svc::busy());
+    svc::focus(8, 8, 9);
+    assert(!svc::action_hint(true));
+    let _ = svc::poll();
+    assert(!svc::action_hint(false));
     assert(svc::hints.items[0].pos == 7 && svc::hints.labels == ": u32");
     svc::clear_result();
     assert(!svc::document_link(7, 7));
@@ -993,6 +1012,20 @@ fn test_adapter_config() {
     assert(user.params == "{\"cwd\":\"/project\",\"commands\":[\"load main\",\"run\"]}");
 }
 
+fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
+    svc::clear_result();
+    assert(svc::command("debug-eval", expression, 0, 0, 0));
+    let deadline = rpc::now() + 3000;
+    while rpc::now() < deadline {
+        let _ = svc::poll();
+        assert(!svc::busy());
+        if svc::result.status == expected { return; }
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(false);
+}
+
 fn test_adapter(root: const u8[:]) {
     var terminal: u8[>..] = [];
     if env("GOOSELIX_TEST_TERMINAL", terminal) {
@@ -1025,33 +1058,27 @@ fn test_adapter(root: const u8[:]) {
     assert(dap::points.entries[0].verified && dap::points.entries[0].id == 99);
     assert(dap::session().progress.len == 0);
     issue("dap_switch_stack_frame");
-    assert(svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
+    assert(svc::result.preview && svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
     svc::clear_result();
     svc::accept(1);
     assert(svc::result.selections[0] == hx::range(5, 6) && dap::current_line(file) == 0);
     issue("dap_switch_thread");
-    assert(svc::menu.items.len == 2 && svc::result.menu == "main  breakpoint\nsecond  unknown");
+    assert(svc::result.preview && svc::menu.items.len == 2 && svc::result.menu == "main\tbreakpoint\nsecond\tunknown");
     svc::clear_result();
     svc::accept(1);
     wait_service("response");
     assert(dap::session().thread == 12 && dap::session().selected == 0);
     issue("dap_variables");
-    assert(svc::result.menu == "▸ values: list = [42]");
-    svc::clear_result();
-    svc::accept(0);
-    wait_service("response");
-    assert(svc::result.menu == "0: int = 42");
+    assert(svc::result.title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
     issue("dap_variables");
-    assert(svc::menu.items.len == 8);
     var expected: u8[>..] = [];
     for i in 20..29 {
-        if i == 22 { continue; }
         if i > 20 { expected.push('\n'); }
-        format(expected, "group", i, "  n = ", i);
+        format(expected, "▸ group", i);
+        if i != 22 { format(expected, "\nn = ", i); }
     }
-    assert(svc::result.menu == expected);
-    issue("debug-eval", "x * 2");
-    assert(svc::result.popup == "84");
+    assert(svc::result.popup == expected);
+    check_evaluation("x * 2", "84");
     svc::clear_result();
     assert(svc::command("dap_enable_exceptions", "", 8, 8, 9));
     assert(svc::command("dap_disable_exceptions", "", 8, 8, 9));
@@ -1105,8 +1132,7 @@ fn test_debugpy(arg: const u8[:]) {
     issue("debug-remote", arg, 5, 10000);
     assert(dap::stopped() && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified);
-    issue("debug-eval", "x + 1");
-    assert(svc::result.popup == "42");
+    check_evaluation("x + 1", "42");
     svc::clear_result();
     assert(svc::command("dap_continue", "", at, at, at + 1));
     let until = rpc::now() + 5000;
@@ -1194,8 +1220,7 @@ fn test_reverse_dap(arg: const u8[:]) {
         sleep_ms(1);
     }
     assert(dap::stopped() && dap::active_adapter == 1 && dap::session().thread == 11);
-    issue("debug-eval", "counter");
-    assert(svc::result.popup == "42");
+    check_evaluation("counter", "42");
     svc::clear_result();
     assert(svc::command("dap_terminate", "", 0, 0, 0));
     while rpc::now() < until && dap::active_adapter == 1 {
@@ -2123,6 +2148,93 @@ fn hunk_cases(chars: bool) {
     }
 }
 
+fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = -1) {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let items, err = json::parse(json_text, nodes, decoded);
+    assert(err.len == 0);
+    svc::receive_diagnostics(svc::connections[0], file, version, id, items);
+}
+
+fn test_persistent_diagnostics() {
+    var config: u8[>..] = [];
+    assert(svc::diagnostic_options("", "rust", config) == 4 && config == "rustc\x00clippy");
+    config.clear();
+    assert(svc::diagnostic_options("", "haxe", config) == 4 && config == "haxe");
+    config.clear();
+    let user = "[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n";
+    assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check");
+    config.clear();
+    assert(svc::diagnostic_options("[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n", "rust", config) == 4);
+    assert(config.len == 0);
+
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::sync("/file.rs", "abc xyz\n", "rust", "/");
+    let file = "file:///file.rs";
+    let stale = svc::buffer.version;
+    svc::documents[svc::foreground].severity = 2;
+    let a = "{\"line\":0,\"character\":0}";
+    let b = "{\"line\":0,\"character\":3}";
+    let c = "{\"line\":0,\"character\":4}";
+    let d = "{\"line\":0,\"character\":7}";
+    var first: u8[>..] = [];
+    var again: u8[>..] = [];
+    var hint: u8[>..] = [];
+    format(first, "{\"range\":{\"start\":", a, ",\"end\":", b, "},\"severity\":1,\"message\":\"old\",\"source\":\"rustc\"}");
+    format(again, "{\"source\":\"rustc\",\"message\":\"old\",\"severity\":1,\"range\":{\"end\":", b, ",\"start\":", a, "}}");
+    format(hint, "{\"range\":{\"start\":", c, ",\"end\":", d, "},\"severity\":4,\"message\":\"hidden\",\"source\":\"lint\"}");
+    var items: u8[>..] = [];
+    format(items, "[", first, ",", hint, "]");
+    publish_fixture(file, items);
+    assert(svc::diagnostic_at(0) == "old" && svc::diagnostic_at(4) == "");
+    assert(svc::diagnostics.entries.len == 1 && svc::reports.len == 1);
+    assert(svc::workspace_diagnostics() == [1, 0, 0, 1]);
+    // Mapped diagnostics track the existing word. Repeating an unchanged
+    // persistent report must not shift it back onto the newly inserted line.
+    svc::sync("/file.rs", "new\nabc xyz\n", "rust", "/");
+    assert(svc::diagnostic_at(4) == "old");
+    publish_fixture(file, "[]", "", stale);
+    assert(svc::diagnostic_at(4) == "old");
+    publish_fixture(file, items);
+    assert(svc::diagnostic_at(4) == "old" && svc::diagnostic_at(0) == "");
+    items.clear();
+    format(items, "[", hint, ",", again, "]");
+    publish_fixture(file, items);
+    assert(svc::diagnostic_at(4) == "old" && svc::diagnostic_at(0) == "");
+    // Both pickers use the complete report in the server's coordinates.
+    svc::diagnostic_picker(false);
+    assert(svc::result.menu == "ERROR\trustc\t\told\nHINT\tlint\t\thidden");
+    assert(svc::menu.items[0].row == 0 && svc::menu.items[1].col == 4);
+    svc::clear_result();
+    svc::dismiss();
+    publish_fixture("file:///src/βeta/missing.rs", items);
+    assert(svc::reports.len == 2 && svc::diagnostics.entries.len == 1);
+    assert(svc::workspace_diagnostics() == [2, 0, 0, 2]);
+    svc::diagnostic_picker(true);
+    assert(find(svc::result.menu, "s/β/missing.rs\thidden") > 0);
+    svc::clear_result();
+    svc::dismiss();
+    svc::sync_hidden("/src/βeta/missing.rs", "one two\n", "rust", "/");
+    assert(svc::diagnostics.entries.len == 3);
+    svc::closed("/src/βeta/missing.rs");
+    assert(svc::diagnostics.entries.len == 1 && svc::reports.len == 2);
+    // A changed persistent source replaces the entire previous group.
+    items.clear();
+    format(items, "[", first, ",", first, "]");
+    publish_fixture(file, items);
+    assert(svc::diagnostics.entries.len == 2 && svc::diagnostic_at(0) == "old");
+    publish_fixture(file, items, "independent");
+    publish_fixture(file, "[]");
+    assert(svc::diagnostics.entries.len == 2 && svc::reports.len == 2);
+    publish_fixture(file, "[]", "independent");
+    assert(svc::diagnostics.entries.len == 0 && svc::reports.len == 1);
+    svc::stop();
+    assert(svc::reports.len == 0 && svc::workspace_diagnostics() == [0; 4]);
+    svc::set_enabled(true);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2195,5 +2307,6 @@ fn main() {
     test_refilter_completion();
     test_thread_cache();
     test_dynamic_symbols();
+    test_persistent_diagnostics();
     print("Service tests passed");
 }

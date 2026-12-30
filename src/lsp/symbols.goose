@@ -43,6 +43,15 @@ fn location_item(c: Connection, loc: lsp::Location, file: const u8[:]) -> Item {
 fn open_location(item: Item, path: const u8[:]) {
     if item.start >= 0 {
         if path.len != 0 && path != buffer.path {
+            if item.kind == ItemKind.Symbol {
+                var text: u8[>..] = [];
+                if !read_target(path, text) || item.start >= text.len || item.end > text.len ||
+                   (text[item.start] & 0xc0) == 0x80 || (item.end < text.len && (text[item.end] & 0xc0) == 0x80) {
+                    status("The location you jumped to does not exist anymore because the file has changed.",
+                           event::Severity.Error);
+                    return;
+                }
+            }
             jump(path, item.row, item.col);
             select(hx::range(item.start, item.end));
         } else { open_item(item, path); }

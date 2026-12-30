@@ -13,6 +13,10 @@ const CRLF = 8;
 const UNGREEDY = 16;
 const EXTENDED = 32;
 const ASCII = 64;
+// Workspace smart case is resolved from parsed literals. An explicit
+// (?i) or (?-i) inside the expression overrides that inferred default.
+const AUTO_CASE = 128;
+const BYTE_MATCH = 256;
 
 const MAX_NODES = 32768;
 const MAX_DEPTH = 96;
@@ -59,6 +63,7 @@ struct Member {
     a: i64,
     b: i64 = 0,
     invert: bool = false,
+    raw_byte: bool = false,
     next: i64 = -1,
 }
 
@@ -79,6 +84,8 @@ root struct Program {
     ascii_fold: bool = false,
     extended_fold: bool = false,
     filter_start: bool = false,
+    workspace: bool = false,
+    byte_mode: bool = false,
     leading: bool[256] = [false;256],
     anchored: bool = false,
     multiline: bool = false,

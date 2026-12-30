@@ -1,0 +1,642 @@
+"""Check workspace regex matches and path filters against the Helix fork.
+
+The default mode compares SHA-256 digests of the reference responses to
+each complete batch. --reference-dir reruns the original Rust libraries.
+"""
+
+import argparse
+import hashlib
+import random
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED = {
+    "workspace": "16ba138be68a0a405e7b5910f8daa2f2013a8712adf20f1c6dc628089960d031",
+    "greedy": "dc7b9be135c163a21d4aa68fa2bf837fff84b9cb249d8c274e2436ab470e3f2c",
+    "byte_workspace": "5776193c1506ec7ca6dc55a125e5a1e23f9c99db278bc9d802a5ff459958956c",
+    "multi": "52efe48c24d4c6c37da383792399d20c757e0103a38cf22929df61906cee9deb",
+    "gitignore": "03d5690d4f85b7f0f86cead2a40bfaab434a1b06e58d60caece3fa61d90cc8b1",
+    "editorconfig": "56b68479cb22f6ca43b3bdf5240b551106e2ae17055bf9948f0a8b571cec6f73",
+    "language": "ebe5020723c48d11ef27f87a7cc0da32d886f62ea580a88b19de8fd37b215fae",
+}
+
+texts = [
+    "",
+    "x",
+    "\n",
+    "\n\n",
+    "aa\n\nb\nc\n",
+    "a\nb\nc\n",
+    "A\nb\nc\n",
+    "a\nA\nc\n",
+    "a\r\nb\r\nA\r\n",
+    "foo1\nfoo2\n\nfoo\nfoo\n",
+    "a\nx\nA\n",
+    "\ra\r\n\r\nA\r",
+    "abc",
+    "abc\n\ndef\n\nabc",
+    "ΑΒΓ\nαβγ\nΣςσ\n",
+    "ſ\nS\ns\nK\nK\nk\n",
+    "aβ\nbβ\ncβ\n",
+    "AAa\nΩaΩ\n_a\n.aa\n_123",
+    "好\n好\n壹２\n好\n好",
+    "🏃🏼‍♂️\n人\n👩‍👩‍👦\n\n©",
+    "\n\n\n\n",
+    "b\nb",
+    "\ufeffx\nx\n",
+    "Aİ\nIı\nΙι\nİx\n",
+    "fn add(a: i32) {\n  if a > 0 {\n    out(a);\n  }\n}\nfn sub(b: i32) {\n  out(b);\n}\n",
+]
+patterns = [
+    "a",
+    "A",
+    ".",
+    r"\b",
+    r"\B",
+    r"\w",
+    r"\W",
+    "^",
+    "$",
+    "^a",
+    "a$",
+    "^.*$",
+    "^$",
+    "^|$",
+    "(?:^|$)+",
+    "(?-m)^",
+    "(?-m)$",
+    r"\A",
+    r"\z",
+    r"\A.*",
+    r".*\z",
+    r"\r",
+    r"\n",
+    r"\r?\n",
+    r"\n+",
+    r"[^\n]+",
+    r"\s+",
+    r"[^\r\n]*",
+    r"^\w",
+    r"^\w+",
+    r"[[:lower:]]",
+    r"[[:upper:]]",
+    r"(?i)ABC",
+    r"a.*",
+    r"A.*",
+    r"\w*",
+    r"\w+",
+    r"(?s).*",
+    r"(?s).+",
+    r"(?s).+?",
+    r"(?s).?",
+    r"(?s).*?",
+    r"(?s).*\n",
+    r"(?s)\n.",
+    r".*?\n",
+    r"\n\w",
+    r"(a\nb)+",
+    r"(?m)^a$",
+    r"(?R)^.*$",
+    r"(?R)^",
+    r"(?R)$",
+    r"(?R)\r?\n",
+    r"(?R)^a$",
+    r"\A|^a",
+    r"(a|b)",
+    r"(?:)",
+    r"a?",
+    r"a*",
+    r"a+",
+    r"a{0,2}",
+    r"a|",
+    r"|a",
+    r"\b{start}",
+    r"\b{end}",
+    r"(?i:k)",
+    r"(?i:s)",
+    r"(?i)α",
+    r"(?i)σ",
+    r"(?i)ß",
+    r"(?P<N>x)",
+    r"(?P<Word>a)",
+    r"\p{Greek}",
+    r"\pL+",
+    r"\p{Ll}",
+    r"\p{Lu}",
+    r"\p{Lowercase}",
+    r"\p{Greek}+a",
+    r"\p{Letter}*a",
+    r"\P{ASCII}*a",
+    r"a\W",
+    r"\W?a",
+    r"\Aa",
+    r"a\z",
+    r"a\B",
+    r"\Ba",
+    r"\x41",
+    r"\x61",
+    r"\u{0041}",
+    r"\x{212a}",
+    r"\x{017f}",
+    r"[\x61-\x7A]",
+    r"[\x41-\x5a]",
+    r"(?x) a # UPPER",
+    r"(?-u:\b)",
+    r"(?-u:\B)",
+    r"(?-u:\w)",
+    r"(?-u:\W)",
+    r"(?-u:.)",
+    r"(?-u:[^a])",
+    r"(?-u:\xF0)",
+    r"(?-u:\xFF)",
+    r"a\n.*?",
+    r".*\n.*?",
+    r".*\n.*",
+    r"\n.*",
+    r"\n.*?",
+    r"[\s\S]+?",
+    r"(?:\n)?",
+    r"(?:\n)*",
+    r"(?s)^.*?$",
+    r"(?s)fn\s+(\w+)\([^)]*\)\s*\{.*?\n\}",
+    r"\bfn\s+\w+\(.*\) \{\n(?:  .*\n)+\}",
+    r"\bfn\b",
+    r"\s*$",
+    r"\n$",
+    r"\w+",
+    r"\p{Emoji}",
+    r"\p{Number}+",
+    r"\p{Alphabetic}",
+    r"\p{gc=ll}",
+    r"\p{script=latin}",
+    r"(?x)a # A" + "\n" + r" .*",
+    r"(?<X>a)|b",
+    r"S|s",
+    r"S|\n",
+    r"[\nA-Z]",
+    r"[\na-z]",
+    r"a|[\W]",
+    r"\d+|a",
+    r"\D|a",
+    r"\d|a",
+    r"\s|A",
+    "(",
+    "[",
+    "(?=a)",
+    r"(\w+)\1",
+    r"\p{NoSuchProperty}",
+    r"\R",
+    r"(?-u:\x00-\xff)",
+    r"(?-u:\xC3\xA9)",
+]
+
+
+def cases():
+    for pat in patterns:
+        for t in texts:
+            for mode in [0, 1]:
+                yield f"{mode}\t{pat}\t{t}"
+
+
+def random_cases(count=2500):
+    rng = random.Random(9217)
+    terms = [
+        r"\A",
+        r"\z",
+        r"^",
+        r"$",
+        r"(?m)^",
+        r"\b",
+        r"\B",
+        r"\w",
+        r"\W",
+        ".",
+        r"\s",
+        r"\d",
+        r"\p{Ll}",
+        r"\p{ASCII}",
+        r"(?R:.)",
+        r"[A-Z]",
+        r"[a-z]",
+        r"(?s:.)",
+        "a",
+        "A",
+        "x",
+        "β",
+        r"\n",
+        r"\r?\n",
+        r"[\nA-Z]",
+        r"[^\n]",
+        r"(?i:α)",
+        r"(?P<Upper>a)",
+        r"(?:a|)",
+        r"(?:\n|b)",
+    ]
+    suffix = ["", "", "+", "*", "?", "*?", "+?", "{1,2}", "{0,2}"]
+    for i in range(count):
+        pat = "".join(
+            rng.choice(terms) + rng.choice(suffix) for _ in range(rng.randint(1, 4))
+        )
+        t = rng.choice(texts)
+        yield f"{i % 2}\t{pat}\t{t}"
+
+
+byte_texts = [
+    "é",
+    "😀",
+    "xé\nxé\n🚀\nxx🚀🎉\n",
+    "a\na\nb\n\n",
+    "好é👩🏻‍💻\nCabc\nē\n",
+    ".Σβ,\n👩🏻‍💻\n👩\nΣΣ",
+    "I\nα\nKk\nſs\nÅÅ\n",
+    "x￿\nÉê\n\x7f\nñ\n",
+    "éé\néé\n",
+    "a\nb\nc\n",
+    "a\nb\n",
+    "[\n]\n",
+    "\ufeffÉ\n",
+    "💡🏃\nFΩ\n",
+    "\r\na\r\n\r\n",
+]
+byte_terms = [
+    r"\xC3",
+    r"\xA9",
+    r"\xF0",
+    r"[\x80-\xbf]",
+    r"[\x00-\xff]",
+    r"[^\xC0-\xFF]",
+    r".",
+    r"\w",
+    r"\W",
+    r"\d",
+    r"\D",
+    r"\S",
+    r"\s",
+    r"\b",
+    r"\B",
+    r"[^a]",
+    r"(?:\xC3\xA9)",
+    r"\pL",
+    r"[é]",
+    r"é",
+    r"α",
+    r"\x{e9}",
+    r"\u00E9",
+    r"\xc3\xa9",
+    r"\x80",
+    r"\x{80}",
+    r"\x{C2}",
+    r"\x{ff}",
+    r"\xff",
+    r"[\x{FF}-\xFF]",
+    r"[\xC0-\x{ff}]",
+    r"[\x00-\u00FF]",
+    r"[\x00-\x{ff}]",
+    r"[\x{61}]",
+    r"[\xFF]",
+    r"[\x{ff}]",
+    r"[\xff-\xff]",
+    r"[\x80-\xFF]",
+    r"[\x01-\x80]",
+    r"[\x7F-ÿ]",
+    r"[\x80&&\w]",
+    r"[[:^ascii:]]",
+    r"[[:alpha:]]",
+]
+
+
+def byte_cases():
+    scopes = [
+        "(?-u:{})",
+        "^(?-u:{})$",
+        "(?-u:{})+",
+        "(?-u:{})\n",
+        "(?-u:{})" + "a",
+        "(?-u:{})" + "é",
+        "(?-u:{})" + "\\w*",
+        "(?-u:{})" + "\\b",
+        "(?i-u:{})",
+    ]
+    for i, term in enumerate(byte_terms):
+        for j, s in enumerate(scopes):
+            for k, t in enumerate(byte_texts):
+                yield f"{(i + j + k) % 2}\t{s.format(term)}\t{t}"
+
+
+paths = [
+    "main.rs",
+    "src/main.rs",
+    "a/src/main.rs",
+    "src/foo/lib.rs",
+    "lib.rs",
+    "x.js",
+    "x.txt",
+    "a.txt",
+    "a.b",
+    "a",
+    "ba",
+    "foo/.a",
+    ".env",
+    "src/.env",
+    ".config/x.toml",
+    "a.go",
+    "x.css",
+    "test.rs",
+    "t/α.rs",
+    "λ.rs",
+    "x/λ.rs",
+    "s/文.rs",
+    "文.rs",
+    "x/😀.rs",
+    "a/é.rs",
+    "foo.py",
+    "lib.js",
+    "test/unit/widget.spec.ts",
+    "src/a/b/c/d",
+    "src",
+    "src/a",
+    "src/α",
+    ".gitignore",
+    "fo/o",
+    "foo",
+    "a/b",
+    "abc",
+    "A",
+    "A/B",
+    "#foo",
+    "!foo",
+    "a ",
+    "a  ",
+    "a/bc",
+    "a/b/c",
+    "abcde",
+    "a[1]",
+    "dir/a[1]",
+    "unclosed[",
+    "unclosed[/dir",
+    "[]",
+    "α",
+    "é",
+    "界",
+    "🎉",
+    "foo,bar",
+    "{foo}",
+    "1",
+    "3",
+    "100",
+    "test1.md",
+    "main.rs.bk",
+]
+specs = [
+    "*",
+    "**",
+    "***",
+    "/*",
+    "?",
+    "??",
+    "???",
+    "????",
+    "?.rs",
+    "??.rs",
+    "???.rs",
+    "????.rs",
+    "*.rs",
+    "**.rs",
+    "**/*.rs",
+    "*/*.rs",
+    "**/*/*.rs",
+    "src/*.rs",
+    "src/**.rs",
+    "src/**/*.rs",
+    "src/**",
+    "src/***",
+    "src/***/main.rs",
+    "src/*",
+    "/src/",
+    "src/",
+    "src/**/",
+    "src",
+    "**/src",
+    "**/src/",
+    "**/src/**",
+    "src/**/a",
+    "**/main.rs",
+    "a**b",
+    "a/**/b",
+    "a/**/b/**/c",
+    "a/b/*",
+    "a/*/*",
+    "a?b",
+    "a[/]b",
+    "a[!/]b",
+    "[a-z]",
+    "[[:digit:]]",
+    "[!0-9]",
+    "[!a]/b",
+    "[a-z].rs",
+    "[α-ω].rs",
+    "[α].rs",
+    "[!α].rs",
+    "a[[]1]",
+    "a\\[1\\]",
+    "unclosed[",
+    "unclosed[/**",
+    "[]]",
+    "[[]]",
+    "[a-zA-Z]",
+    "[^a-z]",
+    "[a-z-]",
+    "[--a]",
+    "[z-a]",
+    "[a/b].rs",
+    "{src,lib}/**",
+    "{a,b}",
+    "*.{rs,go}",
+    "*.{rs,js,}",
+    "*.{rs,js}{,.bk}",
+    "{,main}.rs",
+    "{a,{b,c}}",
+    "test{1..4}.md",
+    "*.{rs,go,py,js}",
+    "src/{main,lib}.rs",
+    "{src/**,lib/**}",
+    "{*,**/*}.rs",
+    "{foo}",
+    "{foo,bar}",
+    "foo\\,bar",
+    "\\{foo\\}",
+    "\\#foo",
+    "\\!foo",
+    "#foo",
+    "!foo",
+    "a ",
+    "a  ",
+    "a\\ ",
+    "a\\  ",
+    "*.RS",
+    "*.rs/",
+    "!*.rs",
+    "foo\\/",
+    "/foo/",
+    "/foo",
+    "**/foo",
+    "**/foo/**",
+    "a/**",
+    "a/**/",
+    "a/**b",
+    "**/*a",
+    "**/**.rs",
+    "*.*",
+    "[!.]*",
+    "*.?",
+    "*.??",
+    "*/.env",
+    ".*/**",
+    "**/.env",
+    "*/**/a",
+    "a/b/**",
+    "*/**",
+    "**/**",
+    "**/**/src",
+    "**/src/**/main.rs",
+    "**/**/**",
+    "/main.rs",
+    "*.rs\\",
+]
+
+
+def loaders(editor):
+    modes = ["E"] if editor else ["G", "D"]
+    extra = (
+        []
+        if editor
+        else [
+            "*\n!*.rs",
+            "*.rs\n!src/**",
+            "*.rs\n!src/*.rs",
+            "*.rs\n!**/main.rs",
+            "!foo\n*",
+            "!a\nb",
+            "**\n!/src/**",
+            "src\n!src/",
+            "!/.env\n.*",
+            "*.rs\n!lib.rs\nsrc/lib.rs",
+        ]
+    )
+    for spec in specs + extra:
+        for path in paths:
+            for mode in modes:
+                yield f"{mode}\t{spec}\t{path}"
+
+
+def languages():
+    extra = [
+        "*/main.rs",
+        "/tmp/main.rs",
+        "/tmp/*",
+        "/tmp/src/**/*",
+        "/tmp/src/**/main.rs",
+        "/tmp/*/main.rs",
+        "src/*/main.rs",
+        "*/src/*",
+        "/",
+        "*/",
+        "**/*/lib.*",
+        "**/{src,lib}/**",
+    ]
+    for spec in specs + extra:
+        for path in paths:
+            for prefix in ["", "/tmp/", "/home/me/tmp/"]:
+                yield f"L\t{spec}\t{prefix}{path}"
+
+
+def multiline():
+    for i, data in enumerate([*cases(), *random_cases(10_000)]):
+        yield f"R\t{i % 2}\t{data.split(chr(9), 1)[1]}"
+
+
+def batch(name, source, reference, tmp):
+    cases = list(source)
+    raw = b"\0".join(case.encode() for case in cases) + b"\0"
+    binary = "test_core_parity" if name == "multi" else "test_core_workspace"
+    actual = subprocess.check_output(
+        [ROOT / "build" / binary, "--allow-files", "/", "--allow-env", "*", "--"],
+        input=raw,
+        cwd=tmp,
+    )
+    assert actual.count(b"\0") == len(cases), f"{name} returned a partial batch"
+    if reference:
+        # Keep EditorConfig::find's fixture and all native build products
+        # inside the temporary directory.
+        output = subprocess.check_output(
+            [reference[name == "multi"]], input=raw, cwd=tmp
+        )
+        assert output.count(b"\0") == len(cases), (
+            f"{name} reference batch was truncated"
+        )
+        for i, (case, expected, received) in enumerate(
+            zip(cases, output.split(b"\0"), actual.split(b"\0"))
+        ):
+            assert expected == received, (
+                f"{name} case {i} {case!r}\nHelix {expected!r}\nGoose {received!r}"
+            )
+    digest = hashlib.sha256(actual).hexdigest()
+    assert digest == EXPECTED[name], (
+        f"{name} produced {digest}, expected {EXPECTED[name]}. "
+        "Run with --reference-dir to compare individual cases."
+    )
+    print(f"{len(cases)} {name} cases passed", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--reference-dir",
+        type=Path,
+        help="Cargo deps directory of a built Helix checkout",
+    )
+    args = parser.parse_args()
+    subprocess.run(
+        ["make", "build/test_core_parity", "build/test_core_workspace"],
+        cwd=ROOT,
+        check=True,
+    )
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        reference = None
+        if args.reference_dir:
+            from core_reference import CORE, WORKSPACE, compile_adapter
+
+            deps = args.reference_dir.resolve()
+            reference = (
+                compile_adapter(
+                    deps,
+                    tmp,
+                    "workspace",
+                    WORKSPACE,
+                    [
+                        "helix_core",
+                        "grep_regex",
+                        "grep_searcher",
+                        "ignore",
+                        "serde_json",
+                    ],
+                ),
+                compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
+            )
+        for name, source in [
+            ("workspace", cases()),
+            ("greedy", random_cases()),
+            ("byte_workspace", byte_cases()),
+            ("multi", multiline()),
+            ("gitignore", loaders(False)),
+            ("editorconfig", loaders(True)),
+            ("language", languages()),
+        ]:
+            batch(name, source, reference, tmp)
+
+
+if __name__ == "__main__":
+    main()

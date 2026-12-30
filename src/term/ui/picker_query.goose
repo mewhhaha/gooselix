@@ -17,14 +17,25 @@ const SEVERITY = 7;
 const SOURCE = 8;
 const CODE = 9;
 const MESSAGE = 10;
-const FIELD_COUNT = 11;
+const STATE = 11;
+const FRAME = 12;
+const TEMPLATE = 13;
+const COMMAND = 14;
+const LOCATION = 15;
+const FIELD_COUNT = 16;
 const MAX_COLUMNS = 5;
 let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","kind","name","container",
-                                            "severity","source","code","message"];
+                                            "severity","source","code","message","state","frame",
+                                            "template","command","location"];
 let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
 let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
 let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
 let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
+let THREAD_COLUMNS: i64[2] = [NAME,STATE];
+let FRAME_COLUMNS: i64[1] = [FRAME];
+let TEMPLATE_COLUMNS: i64[1] = [TEMPLATE];
+let COMMAND_COLUMNS: i64[1] = [COMMAND];
+let LOCATION_COLUMNS: i64[1] = [LOCATION];
 let SYNTAX_COLUMNS: i64[3] = [KIND,NAME,PATH];
 let DIAGNOSTIC_COLUMNS: i64[4] = [SEVERITY,SOURCE,CODE,MESSAGE];
 let WORKSPACE_DIAGNOSTIC_COLUMNS: i64[5] = [SEVERITY,SOURCE,CODE,PATH,MESSAGE];
@@ -46,16 +57,25 @@ fn columns(title: const u8[:]) -> const i64[:] {
     if title == "Syntax workspace symbols" { return SYNTAX_COLUMNS[..]; }
     if title == "Diagnostics" { return DIAGNOSTIC_COLUMNS[..]; }
     if title == "Workspace diagnostics" { return WORKSPACE_DIAGNOSTIC_COLUMNS[..]; }
+    if title == "Threads" { return THREAD_COLUMNS[..]; }
+    if title == "Stack frames" { return FRAME_COLUMNS[..]; }
+    if title == "Debug configuration" { return TEMPLATE_COLUMNS[..]; }
+    if title == "Workspace commands" { return COMMAND_COLUMNS[..]; }
+    if title == "Locations" { return LOCATION_COLUMNS[..]; }
     SEARCH_COLUMNS[..]
 }
 
 fn service_columns(title: const u8[:]) -> bool {
     let first = columns(title)[0];
-    first == KIND || first == SEVERITY
+    first != ID && first != PATH
+}
+
+fn column_paths(title: const u8[:]) -> bool {
+    title != "Debug configuration" && title != "Workspace commands"
 }
 
 fn primary_column(fields: const i64[:]) -> i64 {
-    match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, _ => CONTENTS }
+    match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, PATH => CONTENTS, _ => fields[0] }
 }
 
 fn column_pattern(c: const Columns&, field: i64) -> const u8[:] {
@@ -176,7 +196,7 @@ fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
     for field,i in fields {
         let pattern = local_pattern(c,title,field);
         if pattern.len == 0 { continue; }
-        fuzzy::parse(matcher,pattern,true);
+        fuzzy::parse(matcher,pattern,column_paths(title));
         if matcher.atoms.len == 0 { continue; }
         any = true;
         var count = 0;

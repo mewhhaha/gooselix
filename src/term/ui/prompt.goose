@@ -174,7 +174,9 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
             if width > 15 { break; }
             first = prev;
         }
-        let _ = set_string(f,max(0,edge-15),line.y,pending[first..],min(edge,15),f.base);
+        let x = max(0,edge-15);
+        let keys = patch(cell_at(f,x,line.y).style,get_style(f.theme,"ui.text"));
+        let _ = set_string(f,x,line.y,pending[first..],min(edge,15),keys);
     }
 }
 
@@ -206,11 +208,20 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
                                if i == selected { active } else { normal });
         }
     }
-    if documentation.len == 0 || top < 3 || a.width < 5 { return; }
+    if documentation.len == 0 || a.height < 2 || a.width < 5 { return; }
+    // Text::required_size measures at three completion columns before
+    // intersecting with the terminal. The box may overlap the grid on
+    // short screens. Reflow the actual text at the resulting inner width.
     let width = min(90,a.width);
-    let _ = plain_layout(documentation,width-4,rows);
-    let h = min(top,rows.len+2);
+    item_lines(documentation,rows);
+    var required = rows.len+2;
+    for row in rows {
+        let n = text_width(documentation[row.start..row.end]);
+        if n > 86 { required += n/86; }
+    }
+    let h = min(a.height,required);
     let style = themed(f,"ui.help");
-    let box = bordered(f,rect(a.x,top-h,width,h),"",style,style);
+    let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
+    let _ = plain_layout(documentation,width-4,rows);
     plain_text(f,clip_right(clip_left(box,1),1),documentation,rows,style);
 }

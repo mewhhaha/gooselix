@@ -13,7 +13,6 @@ import platform.linux;
 import stdx.path;
 import view.document;
 import view.editor;
-import view.encoding;
 import view.files;
 
 root struct WorkspaceScan {
@@ -24,7 +23,7 @@ root struct WorkspaceScan {
     name: u8[>..] = [],
     text: u8[>..] = [],
     fd: i64 = -1,
-    checked: i64 = 0,
+    decoder: hgrep::Decoder = hgrep::Decoder {},
     multiline: bool = false,
     ref_start: i64 = -1,
     cursor: hgrep::Scan = hgrep::Scan {},
@@ -69,7 +68,7 @@ fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
     s.next += 1;
     path::join(e.picker_root,s.name,s.file);
     s.ref_start = -1;
-    s.checked = 0;
+    s.decoder = hgrep::Decoder {};
     s.cursor = hgrep::Scan {};
     let id = document_id(e,s.file);
     if id == e.doc { s.text.append(e.text); }
@@ -80,26 +79,25 @@ fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
         if s.fd < 0 { end_search_file(s); }
         return;
     }
-    if find(s.text,"\0") >= 0 { end_search_file(s); }
+    s.decoder.endian = 2;
+    if !hgrep::check_binary(s.decoder,s.text,0,s.multiline) { end_search_file(s); }
+    s.cursor.invalid = s.decoder.invalid;
 }
 
-// Preserve a partial UTF-8 scalar for the next chunk. Binary files are
-// rejected as soon as the first NUL is encountered.
+// Decode at most one block between cancellation checks. NUL detection
+// occurs after UTF-16 decoding, as in grep-searcher's reader.
 fn read_search_chunk(s: WorkspaceScan&) {
     var data: u8[65536] = [0;65536];
     let n = unix::hx_read(data[..],s.fd);
-    if n == 0 {
-        let _ = unix::hx_close(s.fd);
-        s.fd = -1;
-        if !encoding::valid_utf8(s.text[s.checked..]) { end_search_file(s); }
+    if n < 0 || !hgrep::feed(s.decoder,data[..n],s.text,s.multiline,n == 0) {
+        end_search_file(s);
         return;
     }
-    if n < 0 || find(data[..n],"\0") >= 0 { end_search_file(s); return; }
-    s.text.append(data[..n]);
-    var end = s.text.len-1;
-    while end > s.checked && (s.text[end]&192) == 128 && end+4 > s.text.len { end -= 1; }
-    if !encoding::valid_utf8(s.text[s.checked..end]) { end_search_file(s); return; }
-    s.checked = end;
+    if s.decoder.done {
+        let _ = unix::hx_close(s.fd);
+        s.fd = -1;
+        s.cursor.invalid = s.decoder.invalid;
+    }
 }
 
 fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {

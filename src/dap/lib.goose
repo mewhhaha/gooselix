@@ -55,13 +55,12 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
         return true;
     }
     if !starts_with(name, "dap_") && name != "debug-eval" { return false; }
-    if !running() { svc::status("No active debug session"); return true; }
-    if name == "dap_terminate" { terminate(); return true; }
-    if name == "dap_restart" {
-        if !session().can_restart { svc::status("Debug adapter does not support restart"); }
-        else { invalidate_stop(); let _ = guarded(msg::Restart, ""); }
+    if !running() {
+        if name == "dap_restart" { svc::status("Debugger is not running", event::Severity.Error); }
         return true;
     }
+    if name == "dap_terminate" { terminate(); return true; }
+    if name == "dap_restart" { restart(); return true; }
     if name == "debug-eval" { evaluate(arg); }
     else if name == "dap_continue" { step(msg::Continue); }
     else if name == "dap_pause" { step(msg::Pause); }

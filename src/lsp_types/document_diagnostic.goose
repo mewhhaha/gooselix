@@ -5,10 +5,16 @@ import lsp.lib;
 import core.diagnostic;
 
 fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64, identifier: const u8[:],
-               out: diagnostic::Diagnostics&) {
+               out: diagnostic::Diagnostics&, maximum: i64 = 4, unchanged: const u8[:] = "") {
     var fresh = diagnostic::Diagnostics {};
     var item .= rpc::first(items);
     while item {
+        let level = rpc::integer(item, "severity");
+        let source = rpc::string(item, "source");
+        if (level > maximum && level <= 4) || diagnostic::includes(unchanged, source) {
+            item .= item.next;
+            continue;
+        }
         let range = read_range(json::member(item, "range"));
         let selected = lsp_range_to_range(doc, range);
         if selected.anchor >= 0 {
@@ -19,12 +25,12 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
                 starts_at_word: a != b && hx::char_is_word(hx::char_at(doc.text, a)),
                 ends_at_word: a != b && hx::char_is_word(hx::char_before(doc.text, b)),
                 zero_width: a == b,
-                level: clamp(rpc::integer(item, "severity", 2), 1, 4),
-                level_present: rpc::nonnull(json::member(item, "severity")),
+                level: if level >= 1 && level <= 4 { level } else { 2 },
+                level_present: level >= 1 && level <= 4,
                 server: server, identifier: diagnostic::store(fresh, identifier),
                 path: diagnostic::store(fresh, path),
                 message: diagnostic::store(fresh, rpc::string(item, "message")),
-                source: diagnostic::store(fresh, rpc::string(item, "source")),
+                source: diagnostic::store(fresh, source),
                 ..
             };
             var tag .= rpc::first(json::member(item, "tags"));
@@ -49,7 +55,7 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
         }
         item .= item.next;
     }
-    diagnostic::replace_provider(out, path, server, identifier, fresh);
+    diagnostic::replace_provider(out, path, server, identifier, fresh, unchanged);
 }
 
 fn diagnostic_to_lsp_diagnostic(out: u8[>..]&, doc: Document,

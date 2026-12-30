@@ -43,7 +43,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
     let label = if paths || tabular { "" } else { title };
     let list = if a.width >= 6 && a.height >= 5 { bordered(f,a,label,f.base,border) } else { a };
-    let body = clip_top(list,if global_search || tabular { 3 } else { 2 });
+    let body = clip_top(list,if global_search || (tabular && pick::columns(title).len > 1) { 3 } else { 2 });
     let n = if matched >= 0 { matched } else if items.len == 0 { 0 }
             else { hx::line_count(items) - (if ends_with(items,"\n") { 1 } else { 0 }) };
     var count: u8[>..] = [];
@@ -54,7 +54,10 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     let count_width = if input.width > count.len+2 { count.len+1 } else { 0 };
     prompt_line(f,clip_right(input,count_width),"",query,if cursor < 0 { query.len } else { cursor },f.base);
     if count_width > 0 { let _ = set_right(f,input,count,f.base); }
-    if list.height > 1 { horizontal_rule(f,list.x,list.y+1,list.width,themed(f,"ui.background.separator")); }
+    if list.height > 1 {
+        let bar = patch(border,get_style(f.theme,"ui.background.separator"));
+        horizontal_rule(f,list.x,list.y+1,list.width,bar);
+    }
     if global_search { path_header(f,clip_top(list,2),query,cursor); }
     if area(body) == 0 { return; }
     // Page matching remains O(visible rows) even with a very large file
@@ -202,7 +205,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
     let fields = pick::columns(title);
     let header = rect(body.x,body.y-1,body.width,1);
     let heading = themed(f,"ui.picker.header");
-    fill(f,header,heading);
+    if fields.len > 1 { fill(f,header,heading); }
     let overlay = get_style(f.theme,"ui.text.focus");
     let focus = patch(f.base,overlay);
     let service = pick::service_columns(title);
@@ -252,8 +255,10 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         let name = pick::COLUMN_NAMES[field];
         let scope = if columns.active == field { "ui.picker.header.column.active" }
                     else { "ui.picker.header.column" };
-        let _ = set_string(f,x,header.y,name,width,patch(heading,get_style(f.theme,scope)));
-        fuzzy::parse(matcher,pick::local_pattern(columns,title,field),true);
+        if fields.len > 1 {
+            let _ = set_string(f,x,header.y,name,width,patch(heading,get_style(f.theme,scope)));
+        }
+        fuzzy::parse(matcher,pick::local_pattern(columns,title,field),pick::column_paths(title));
         for row,i in rows {
             let start = offsets[i];
             let end = pick::column_end(items[..row.end],start,j == fields.len-1);

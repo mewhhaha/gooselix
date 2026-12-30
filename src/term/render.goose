@@ -9,6 +9,8 @@ import core.line_ending;
 import core.selection;
 import core.syntax;
 import lsp.connections;
+import lsp.action_hint;
+import lsp.reports;
 import lsp.completion;
 import lsp.result;
 import term.ui.completion_preview;
@@ -51,6 +53,13 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let focused = view == e.tree.focus;
     var opts = display_options(e.config,doc);
     opts.diagnostic_view = (view << 32) | id;
+    opts.workspace_diagnostics = svc::workspace_diagnostics();
+    if focused {
+        let status = opts.status;
+        let hint = tui::STATUS_CODE_ACTION_HINT;
+        opts.code_action_hint = svc::action_hint(contains(opts.gutters, tui::GUTTER_CODE_ACTION_HINT) ||
+            contains(status.left, hint) || contains(status.right, hint) || contains(status.center, hint));
+    }
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
     opts.tabs = doc.indent == 0;

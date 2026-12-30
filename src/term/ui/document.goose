@@ -5,7 +5,6 @@ namespace tui;
 import term.ui.color;
 import term.ui.cursor_graphics;
 import std;
-import os;
 import core.chars;
 import core.graphemes;
 import core.selection;
@@ -36,18 +35,50 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
     if selected && opts.cursorline {
         let key: const u8[:] = if row.line == v.current_row { "ui.cursorline.primary" }
             else { "ui.cursorline.secondary" };
-        set_style(f, line, get_style(f.theme, key));
+        set_style(f,rect(line.x-v.gutter,y,line.width+v.gutter,1),get_style(f.theme,key));
     }
     for bp in f.breakpoints {
         if !v.preview && bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
     }
-    if opts.cursorcolumn && v.focused {
-        let x = line.x + v.current_col - v.left;
-        if inside(line, x, y) { set_style(f, rect(x,y,1,1), get_style(f.theme, "ui.cursorcolumn.primary")); }
-    }
     if row.part > 0 && opts.wrap_indicator.len > 0 {
         let width = min(row.prefix,text_width(opts.wrap_indicator));
-        let _ = set_string(f,line.x+row.prefix-width,y,opts.wrap_indicator,width,themed(f,"ui.virtual.wrap"));
+        let x = line.x+row.prefix-width;
+        draw_virtual(f,opts.wrap_indicator,x,y,rect(x,y,width,1),row.start,
+                     get_style(f.theme,"ui.virtual.wrap"),v.paint.whitespace);
+    }
+}
+
+// Cursor columns use an explicit fallback to the corresponding cursor
+// line style. All ranges participate, even those above the visible rows.
+fn column_style(f: const Frame&, primary: bool) -> Style {
+    let name = if primary { "ui.cursorcolumn.primary" } else { "ui.cursorcolumn.secondary" };
+    if scope_exact(f.theme,name) >= 0 || scope_exact(f.theme,"ui.cursorcolumn") >= 0 {
+        return get_style(f.theme,name);
+    }
+    get_style(f.theme,if primary { "ui.cursorline.primary" } else { "ui.cursorline.secondary" })
+}
+
+fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
+                       ranges: const hx::Range[:], opts: const Options&) {
+    let primary = column_style(f,true);
+    let secondary = column_style(f,false);
+    let wrapped = wraps(v.body.width,opts);
+    for r,i in ranges {
+        let pos = hx::cursor(text,r);
+        var col = v.current_col;
+        if wrapped || f.inlays.len > 0 {
+            let line = hx::line_number(text,pos,opts.revision);
+            let start = hx::line_pos(text,line,opts.revision);
+            let end = visible_line_end(text,line,start,opts.revision);
+            let row = seek_part(text,line,start,end,v.body.width,opts,f.inlays,-1,pos);
+            col = column_in_row(text,row,pos,opts.tab_width,f.inlays);
+        } else if i != v.primary {
+            col = hx::visual_col(text,pos,opts.tab_width,opts.revision);
+        }
+        let x = v.body.x+col-v.left;
+        if x >= v.body.x && x < right(v.body) {
+            set_style(f,rect(x,v.body.y,1,v.body.height),if i == v.primary { primary } else { secondary });
+        }
     }
 }
 
@@ -62,16 +93,23 @@ fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
     }
 }
 
-fn draw_hint(f: Frame&, hint: Inlay, x: i64, y: i64, line: Rect, style: Style) {
-    // The label belongs to this frame's arena. Copy only the visible label
-    // while drawing, keeping terminal text and decoration storage distinct.
-    var p = hint.start;
+// Virtual text patches each underlying cell. A cursor column may cross
+// the wrap arrow without also crossing its padding.
+fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source: i64,
+                style: Style, whitespace: Style, color: i64 = INHERIT) {
+    var p = 0;
     var at = x;
-    while p < hint.end && at < right(line) {
-        let end = hx::next_grapheme(f.labels[..hint.end],p,true);
-        let width = hx::grapheme_width(f.labels[..hint.end], p, at - x, 4,end);
+    while p < text.len && at < right(line) {
+        let end = hx::next_grapheme(text,p,true);
+        let width = hx::grapheme_width(text,p,at-x,4,end);
         if at >= line.x && at + width <= right(line) {
-            put(f, at, y, f.labels[p..end], width, style, hint.pos);
+            let base = patch(cell_at(f,at,y).style,style);
+            let paint = if color >= 0 { color_swatch(base,color) }
+                        else if hx::char_is_whitespace(hx::char_at(text,p)) { patch(base,whitespace) }
+                        else { base };
+            if text[p] == '\t' {
+                for j in width { put(f,at+j,y," ",1,paint,source); }
+            } else { put(f,at,y,text[p..end],width,paint,source); }
         }
         at += width;
         p = end;
@@ -98,7 +136,7 @@ fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, style: St
     for at in max(view.body.x, x)..min(right(view.body), x + width) {
         if markers {
             let id = if at == x { 3 } else { 5 };
-            put(f,at,y,opts.whitespace_characters[id],1,patch(style,view.paint.whitespace),pos);
+            put(f,at,y,opts.whitespace_characters[id],1,style,pos);
         } else { put(f,at,y," ",1,style,pos); }
     }
 }
@@ -131,15 +169,16 @@ fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i
 }
 
 fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
-                 rows: const VisualLine[:], v: const ViewContext&, opts: const Options&) {
+                 rows: const VisualLine[:], v: const ViewContext&, opts: const Options&,
+                 expanded: bool = true) {
     var selection = 0;
     var overlay = OverlayCursor {};
     var syntax_cursor = OverlayCursor {};
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
     var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
+    if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,ranges,opts); }
     if !v.preview {
-        let expanded = !v.focused || cursor_diagnostics(f,opts.diagnostic_view,v.current_row,clock_ns());
         measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts,expanded);
     }
     var next_y = v.body.y-diagnostics.skip;
@@ -153,12 +192,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
             continue;
         }
         let selected = v.focused && line_has_cursor(text, ranges, row.line_start, row.line_end);
+        decorate_line(f, v, opts, row, y, selected);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
                 selected && f.terminal_focused,row.part == 0 || y == v.body.y,row.line_start == text.len,
                 opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
         }
-        decorate_line(f, v, opts, row, y, selected);
         var col = row.prefix;
         var p = row.start;
         var leading = opts.indent_guides && row.leading;
@@ -188,10 +227,20 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                         leading = false;
                     }
                     let hint_x = v.body.x + col - v.left;
-                    let hint_style = if h.color >= 0 {
-                        color_swatch(cell_at(f,max(v.body.x,hint_x),y).style,h.color)
-                    } else { patch(f.base,v.paint.inlay) };
-                    draw_hint(f,h,hint_x,y,v.body,hint_style);
+                    var hint_style = v.paint.inlay;
+                    if h.color >= 0 {
+                        // Swatches and padding inherit the style at their
+                        // reference byte, including selections and overlays.
+                        hint_style = overlay_at(syntax_cursor,f.syntax_spans,p);
+                        hint_style = patch(hint_style,overlay_at(overlay,f.highlights,p));
+                        if v.focused {
+                            hint_style = patch(hint_style,selection_at(text,ranges,v.primary,
+                                selection,p,v.insert,f.terminal_focused,v.paint));
+                            if p == v.matching { hint_style = patch(hint_style,v.paint.match_bracket); }
+                        }
+                    }
+                    draw_virtual(f,f.labels[h.start..h.end],hint_x,y,v.body,h.pos,
+                                 hint_style,v.paint.whitespace,h.color);
                     col += h.columns;
                 }
                 hint += 1;
@@ -208,6 +257,9 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 let base = cell_at(f, max(v.body.x, x), y).style;
                 var style = base;
                 if f.syntax_spans.len != 0 { style = patch(style, overlay_at(syntax_cursor, f.syntax_spans, p)); }
+                if newline || hx::char_is_whitespace(hx::char_at(text,p)) {
+                    style = patch(style,v.paint.whitespace);
+                }
                 if !v.preview && f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
                 if v.focused {
                     let original = style;
@@ -227,7 +279,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 }
                 if newline {
                     if show_whitespace(opts,4) && p < text.len {
-                        put(f,x,y,opts.whitespace_characters[4],1,patch(style,v.paint.whitespace),p);
+                        put(f,x,y,opts.whitespace_characters[4],1,style,p);
                     } else { put(f, x, y, " ", 1, style, p); }
                 } else if text[p] == '\t' {
                     draw_tab(f,v,opts,style,x,y,width,p);
@@ -238,7 +290,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 } else if text[p..next] == " " || text[p..next] == " " || text[p..next] == " " {
                     let id = if text[p] == ' ' { 0 } else if text[p] == 0xc2 { 1 } else { 2 };
                     if show_whitespace(opts,id) {
-                        put(f,x,y,opts.whitespace_characters[id],1,patch(style,v.paint.whitespace),p);
+                        put(f,x,y,opts.whitespace_characters[id],1,style,p);
                     } else { put(f,x,y," ",1,style,p); }
                 } else {
                     put(f, x, y, text[p..next], width, style, p);

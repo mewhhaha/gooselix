@@ -64,7 +64,7 @@ fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
         let pattern = w.bytes[watcher.pattern..watcher.end];
         let relative = path::relative(file, base);
         if base.len > 0 && relative.len == file.len { continue; }
-        if glob(pattern, relative, false) { return true; }
+        if glob(pattern, relative, false, true) { return true; }
     }
     false
 }

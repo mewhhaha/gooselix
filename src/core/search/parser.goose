@@ -40,7 +40,7 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
         let id = if c == 'w' || c == 'W' { WORD } else if c == 'd' || c == 'D' { DIGIT } else { SPACE };
         var m = property(id);
         m.invert = c >= 'A' && c <= 'Z';
-        if m.invert && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
+        if m.invert && !p.workspace && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
         return m;
     }
     if c == 'p' || c == 'P' {
@@ -77,7 +77,10 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
         skip_extended(p,src,flags);
         let byte = c == 'x' && peek(p,src) != '{';
         ch = hex_escape(p, src, c, flags);
-        if byte && ch > 127 && (flags & ASCII) != 0 { fail(p,"escape can match invalid UTF-8"); }
+        if byte && ch > 127 && (flags & ASCII) != 0 {
+            if !p.workspace { fail(p,"escape can match invalid UTF-8"); }
+            return Member { kind:Test.Range,a:ch,b:ch,raw_byte:true, .. };
+        }
     }
     else if c >= '0' && c <= '9' { fail(p,"backreferences are unsupported"); }
     else if c > 127 || c == '<' || c == '>' || hx::char_is_alphabetic(c) { fail(p,"unrecognized escape"); }
@@ -121,7 +124,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
     if depth > MAX_DEPTH { fail(p,"too many nested character classes"); return -1; }
     skip_extended(p,src,flags);
     let inverse = eat(p,src,'^');
-    if inverse && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
+    if inverse && !p.workspace && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
     var chain = -1;
     var left = -1;
     var op = Test.Union;
@@ -155,7 +158,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
         if peek_two(p,src,'[',':') {
             let item, ok = posix_class(p,src);
             if ok {
-                if item.invert && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
+                if item.invert && !p.workspace && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
                 idx = member(p,item);
             }
         }
@@ -178,9 +181,13 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
                     if item.kind != Test.Range || end.kind != Test.Range || end.a < item.a {
                         fail(p,"invalid character class range");
                     }
+                    if (flags & ASCII) != 0 && item.a >= 128 && !item.raw_byte {
+                        fail(p,"non-ASCII range in byte mode");
+                    }
                     item.b = end.a;
+                    item.raw_byte = end.raw_byte;
                 }
-                if item.kind == Test.Range && item.b >= 128 && (flags & ASCII) != 0 {
+                if item.kind == Test.Range && item.b >= 128 && !item.raw_byte && (flags & ASCII) != 0 {
                     fail(p,"non-ASCII range in byte mode");
                 }
                 idx = member(p,item);
@@ -224,7 +231,10 @@ fn escaped_node(p: Program&, src: const u8[:], flags: i64) -> Node {
         return Node { kind: Kind.Look, value: assertion, flags: flags, .. };
     }
     let m = escaped_member(p,src,flags);
-    if m.kind == Test.Range { return Node { kind: Kind.Literal, value: m.a, flags: flags, .. }; }
+    if m.kind == Test.Range {
+        let mode = if m.raw_byte { flags|BYTE_MATCH } else { flags };
+        return Node { kind: Kind.Literal, value: m.a, flags: mode, .. };
+    }
     return Node { kind: Kind.Class, value: member(p,m), flags: flags, .. };
 }
 
@@ -277,6 +287,7 @@ fn group_start(p: Program&, src: const u8[:], flags: i64) -> i64, i64, bool {
         if bit == 0 { fail(p,"unrecognized flag or unsupported assertion"); break; }
         if (seen & bit) != 0 { fail(p,"duplicate flag"); break; }
         seen |= bit;
+        if bit == IGNORE_CASE { mode &= ~AUTO_CASE; }
         trailing_minus = false;
         if enable != (bit == ASCII) { mode |= bit; } else { mode &= ~bit; }
     }
@@ -351,7 +362,7 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
         } else if c == '\\' {
             atom = escaped_node(p,src,flags);
         } else if c == '.' {
-            if (flags & ASCII) != 0 { fail(p,"dot can match invalid UTF-8"); }
+            if !p.workspace && (flags & ASCII) != 0 { fail(p,"dot can match invalid UTF-8"); }
             atom.kind = Kind.Dot;
         }
         else if c == '^' || c == '$' {
@@ -362,6 +373,11 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             break;
         }
         if p.error.len != 0 { break; }
+        if p.workspace && (flags & ASCII) != 0 &&
+           (atom.kind == Kind.Dot || atom.kind == Kind.Class ||
+            (atom.kind == Kind.Literal && atom.value <= 127)) {
+            atom.flags |= BYTE_MATCH;
+        }
         var node = add_node(p,atom);
         var count = 0;
         while node >= 0 && p.error.len == 0 {

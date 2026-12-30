@@ -9,23 +9,31 @@ var colors: lsp::DocumentColor[>..] = [];
 
 var hints = lsp::Inlays {};
 
-fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, identifier: const u8[:],
+fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
                        items: json::Node?) {
     if !rpc::array(items) { return; }
     var file: u8[>..] = [];
     if !lsp::decode_uri(uri, file) { return; }
-    if file == buffer.path {
-        if version >= 0 && version != buffer.version { return; }
-        lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics);
-    } else {
-        let index = document_index(file);
-        if index >= 0 && version >= 0 && version != documents[index].version { return; }
-        var text: u8[>..] = [];
-        if rpc::first(items) != null && !read_target(file, text) { return; }
+    var identifier: u8[>..] = [];
+    identifier.append(namespace_id);
+    let index = document_index(file);
+    let active = file == buffer.path;
+    if version >= 0 {
+        if active && version != buffer.version { return; }
+        if index >= 0 && !active && version != documents[index].version { return; }
+    }
+    let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
+    let maximum = if index >= 0 { documents[index].severity } else { 4 };
+    var unchanged: u8[>..] = [];
+    update_report(file, c.client.id, identifier, c.client.encoding, items, persistent, unchanged);
+    if active {
+        lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics, maximum, unchanged);
+    } else if index >= 0 {
+        let text = stored(documents[index].text);
         var starts: i64[>..] = [];
         lsp::index_document(text, starts);
         lsp::diagnostics(items, lsp::Document { text, starts, c.client.encoding },
-                         file, c.client.id, identifier, diagnostics);
+                         file, c.client.id, identifier, diagnostics, maximum, unchanged);
     }
     event::request_redraw(redraw);
 }
@@ -43,36 +51,90 @@ fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {
     }
 }
 
-fn diagnostic_row(d: diagnostic::Diagnostic, file: const u8[:], workspace: bool) {
-    let source = diagnostic::field(diagnostics, d.source);
-    let message = diagnostic::field(diagnostics, d.message);
-    let severity = if !d.level_present { "" } else if d.level == 1 { "ERROR" }
-        else if d.level == 2 { "WARN" } else if d.level == 3 { "INFO" } else { "HINT" };
-    let raw = diagnostic::field(diagnostics, d.code);
+struct DiagnosticRow {
+    item: Item, report: i64, sequence: i64, level: i64,
+    source: i64, code: i64, message: i64, end: i64,
+}
+
+fn diagnostic_rows(report: i64, rows: DiagnosticRow[>..]&, data: u8[>..]&) {
+    let d = reports[report];
+    let encoding = if d.encoding == lsp::OffsetEncoding.Utf8 { 8 }
+                   else if d.encoding == lsp::OffsetEncoding.Utf16 { 16 } else { 32 };
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    var code: u8[>..] = [];
-    if raw.len > 0 && raw[0] == '"' {
-        let value, _ = json::parse(raw, nodes, decoded);
-        code.append(rpc::text(value));
-    } else { code.append(raw); }
-    let item = Item { start: d.end, end: d.start, row: d.line, last_row: d.last_line, .. };
-    if workspace {
-        add_row([severity, source, code[..], path::relative(file, buffer.cwd), message], item, file);
-    } else { add_row([severity, source, code[..], message], item, file); }
+    let root, err = json::parse(report_body(d), nodes, decoded);
+    if err.len > 0 { return; }
+    var node .= rpc::first(root);
+    while node {
+        let r = lsp::read_range(json::member(node, "range"));
+        if r.start.line >= 0 && r.start.character >= 0 && r.end.line >= 0 && r.end.character >= 0 {
+            let item = Item { row: r.start.line, col: r.start.character,
+                              last_row: r.end.line, last_col: r.end.character, index: encoding, .. };
+            let source = data.len;
+            data.append(rpc::string(node, "source"));
+            let code = data.len;
+            let number .= json::member(node, "code");
+            if rpc::nonnull(number) {
+                let name, string = json::as_string(number);
+                if string { data.append(name); } else { format(data, rpc::number(number)); }
+            }
+            let message = data.len;
+            data.append(rpc::string(node, "message"));
+            let level = rpc::integer(node, "severity");
+            rows.push(DiagnosticRow { item, report, rows.len, level, source, code, message, data.len });
+        }
+        node .= node.next;
+    }
+}
+
+// get_truncated_path abbreviates each directory to its first scalar.
+fn diagnostic_path(file: const u8[:], out: u8[>..]&) {
+    let name = path::relative(file, buffer.cwd);
+    var a = 0;
+    for ch, i in name {
+        if ch != '/' { continue; }
+        if i > a { out.append(name[a..hx::next_char(name, a)]); }
+        out.push('/');
+        a = i + 1;
+    }
+    out.append(name[a..]);
 }
 
 fn diagnostic_picker(workspace: bool) {
     begin_menu(if workspace { "Workspace diagnostics" } else { "Diagnostics" }, buffer.version);
     result.preview = true;
-    // The Rust menu uses a stable severity sort. Keep same-level entries
-    // in the document order used by diagnostic motions.
-    for level in 1..5 {
-        for d in diagnostics.entries {
-            if (if d.level_present { d.level } else { 4 }) != level { continue; }
-            let file = diagnostic::field(diagnostics, d.path);
-            if workspace || file == buffer.path { diagnostic_row(d, file, workspace); }
+    var rows: DiagnosticRow[>..] = [];
+    var data: u8[>..] = [];
+    for d, i in reports {
+        if workspace || report_file(d) == buffer.path { diagnostic_rows(i, rows, data); }
+    }
+    sort(rows) { a, b =>
+        let la = if a.level == 0 { 4 } else { a.level };
+        let lb = if b.level == 0 { 4 } else { b.level };
+        if la != lb { la < lb }
+        else if report_file(reports[a.report]) != report_file(reports[b.report]) {
+            compare(report_file(reports[a.report]), report_file(reports[b.report])) < 0
         }
+        else if a.level != b.level { a.level < b.level }
+        else if a.item.row != b.item.row { a.item.row < b.item.row }
+        else if a.item.col != b.item.col { a.item.col < b.item.col }
+        else if reports[a.report].server != reports[b.report].server {
+            reports[a.report].server < reports[b.report].server
+        }
+        else { a.sequence < b.sequence }
+    };
+    var short: u8[>..] = [];
+    for d in rows {
+        let file = report_file(reports[d.report]);
+        let severity = match d.level { 1 => "ERROR", 2 => "WARN", 3 => "INFO", 4 => "HINT", _ => "", };
+        let source = data[d.source..d.code];
+        let code = data[d.code..d.message];
+        let message = data[d.message..d.end];
+        if workspace {
+            short.clear();
+            diagnostic_path(file, short);
+            add_row([severity, source, code, short[..], message], d.item, file);
+        } else { add_row([severity, source, code, message], d.item, file); }
     }
     if menu.items.len == 0 { result.empty_menu = true; }
 }

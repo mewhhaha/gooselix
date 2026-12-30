@@ -85,6 +85,19 @@ def run(log):
             target = uri if "DELETE_ACTIVE" in os.environ else other
             assert p["files"] == [dict(uri=target)]
             continue
+        elif method == "textDocument/codeAction" and "CHECK_HINTS" in os.environ:
+            start = p["range"]["start"]["character"]
+            assert p["context"]["diagnostics"][0]["code"] == 73
+            if p["context"]["triggerKind"] == 2:
+                print("AUTO" + str(start), file=log, flush=True)
+                if start == 0:
+                    result = [dict(title="Automatic only", command="example")]
+                else:
+                    result = [dict(title="Disabled", disabled=dict(reason="fixture"))]
+                    write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="NOHINT")))
+            else:
+                print("MANUAL" + str(start), file=log, flush=True)
+                result = [dict(title="Manual action", command="manual")]
         elif method == "textDocument/codeAction":
             def edit(file, name):
                 return dict(textDocument=dict(uri=file, version=versions.get(file)),
@@ -184,6 +197,11 @@ def run(log):
             assert doc["version"] > versions[file]
             versions[file] = doc["version"]
             texts[file] = p["contentChanges"][0]["text"]
+            if "REPEAT_DIAGNOSTICS" in os.environ and texts[file] == "head\npr\n":
+                hint = dict(range=span(), severity=4, message="Hidden Hint", source="other")
+                write(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",
+                           params=dict(uri=uri, version=doc["version"], diagnostics=[hint, *reports])))
+                write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="REPORTED")))
             continue
         elif method == "textDocument/didClose":
             del versions[file]

@@ -102,10 +102,11 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     else if method == msg::StackTrace { receive_stack(body, meta.context); }
     else if method == msg::Scopes { receive_scopes(body); }
     else if method == msg::Variables { receive_variables(body, meta.context); }
-    else if method == msg::Evaluate { svc::show("Evaluation", rpc::string(body, "result")); }
+    else if method == msg::Evaluate && active() { svc::status(rpc::string(body, "result")); }
     else if method == msg::Continue || method == msg::StepIn || method == msg::StepOut ||
             method == msg::Next || method == msg::Restart {
         resume();
+        if method == msg::Restart { svc::status("Debugging session restarted"); }
     } else if method == msg::Terminate {
         let _ = request(wire(), msg::Disconnect, "");
     } else if method == msg::Disconnect {

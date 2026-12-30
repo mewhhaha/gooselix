@@ -39,7 +39,7 @@ root struct Session {
     stacks: ThreadStack[>..] = [], cached_frames: Frame[>..] = [],
     frames: Frame[>..] = [], frame_data: u8[>..] = [],
     progress: rpc::Progress[>..] = [],
-    vars: u8[>..] = [], var_rows: Field[>..] = [], references: i64[>..] = [],
+    vars: u8[>..] = [], var_rows: Field[>..] = [],
     scopes: i64[>..] = [], scope_names: Field[>..] = [],
     scope_rows: Field[>..] = [], scope_first: i64 = 0, scope_sent: i64 = 0,
     pending_configuration: i64 = 0,
@@ -141,7 +141,6 @@ fn invalidate() {
     next_generation++;
     session().vars.clear();
     session().var_rows.clear();
-    session().references.clear();
     session().scopes.clear();
     session().scope_names.clear();
     session().scope_rows.clear();
@@ -418,7 +417,7 @@ fn pause_thread(thread: i64) {
 
 fn step(command: const u8[:]) {
     if command != msg::Pause && !stopped() {
-        svc::status("Target is not stopped");
+        svc::status("Currently active thread is not stopped. Switch the thread.", event::Severity.Error);
         return;
     }
     if command == msg::Pause && session().stage != Stage.Running {
@@ -435,6 +434,33 @@ fn step(command: const u8[:]) {
     if guarded(command, params) { session().stage = Stage.Resuming; }
 }
 
+// helix-dap/src/client.rs restart reuses the fully resolved launch or
+// attach arguments. A prior configuration round cannot acknowledge or
+// overwrite breakpoints in the restarted target.
+fn restart() {
+    if !session().can_restart {
+        svc::status("Debugger does not support session restarts", event::Severity.Error);
+        return;
+    }
+    if session().params.len == 0 || session().stage == Stage.Initializing || session().stage == Stage.Connecting {
+        svc::status("No arguments found with which to restart the sessions", event::Severity.Error);
+        return;
+    }
+    var i = 0;
+    while i < wire().pending.len {
+        let r = wire().pending[i];
+        if r.method == msg::SetBreakpoints || r.method == msg::ConfigurationDone {
+            let _ = rpc::cancel(wire(), r.id, false);
+        } else { i++; }
+    }
+    for &source in points.sources { source.sync[current_adapter] = Sync {}; }
+    session().pending_configuration = 0;
+    invalidate_stop();
+    var args: u8[>..] = [];
+    args.append(session().params);
+    if guarded(msg::Restart, args) && stopped() { session().stage = Stage.Resuming; }
+}
+
 fn set_exceptions(enabled: bool) {
     var params: u8[>..] = [];
     params.append("{\"filters\":[");
@@ -444,13 +470,15 @@ fn set_exceptions(enabled: bool) {
 }
 
 fn evaluate(expression: const u8[:]) {
-    if expression.len == 0 { svc::status("Expected an expression"); return; }
+    if expression.len == 0 { svc::status("Expected an expression", event::Severity.Error); return; }
+    if !stopped() || session().thread < 0 || session().selected < 0 {
+        svc::status("Cannot find current stack frame to access variables", event::Severity.Error);
+        return;
+    }
     var params: u8[>..] = [];
     params.append("{\"context\":\"repl\",\"expression\":");
     json::format_string(params, expression);
-    if session().selected >= 0 && stopped() {
-        format(params, ",\"frameId\":", session().frames[session().selected].id);
-    }
+    format(params, ",\"frameId\":", session().frames[session().selected].id);
     params.push('}');
     let _ = guarded(msg::Evaluate, params);
 }
@@ -464,7 +492,9 @@ fn terminate() {
     if session().stage == Stage.Ending { return; }
     session().stage = Stage.Ending;
     invalidate_stop();
-    if session().can_terminate && session().request == msg::Launch { let _ = request(wire(), msg::Terminate, ""); }
+    if session().can_terminate && session().request == msg::Launch {
+        let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
+    }
     else {
         let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {
             "{\"terminateDebuggee\":true}"

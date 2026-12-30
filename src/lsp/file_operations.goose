@@ -1,33 +1,24 @@
 // helix-lsp/src/file_operations.rs
 namespace lsp;
 
-import core.syntax;
+import loader.glob;
 import lsp.lib;
 
-fn glob(pattern: const u8[:], name: const u8[:], ignore_case: bool) -> bool {
+// File operations use GlobBuilder defaults. Dynamic file watchers use
+// literal_separator(true), so their single stars cannot span directories.
+fn glob(pattern: const u8[:], name: const u8[:], ignore_case: bool, watcher: bool = false) -> bool {
     var p: u8[>..] = [];
     var s: u8[>..] = [];
-    p.append(pattern);
-    s.append(name);
     if ignore_case {
+        p.append(pattern);
+        s.append(name);
         for &c in p { if c >= 'A' && c <= 'Z' { c += 32; } }
         for &c in s { if c >= 'A' && c <= 'Z' { c += 32; } }
     }
-    fn matches(candidate: const u8[:]) -> bool {
-        return syntax::glob_matches(candidate, s) ||
-               (starts_with(candidate, "**/") && syntax::glob_matches(candidate[3..], s));
-    }
-    let open = find(p, "{");
-    let close = find(p, "}");
-    if open < 0 || close <= open { return matches(p); }
-    for option in split(p[open + 1..close], ',') {
-        var expanded: u8[>..] = [];
-        expanded.append(p[..open]);
-        expanded.append(option);
-        expanded.append(p[close + 1..]);
-        if matches(expanded) { return true; }
-    }
-    false
+    var set = glob::Set {};
+    let mode = if watcher { glob::Mode.Lsp } else { glob::Mode.Language };
+    let code, ok = glob::compile_set(set, if ignore_case { p[..] } else { pattern }, mode);
+    ok && glob::matches(set, code, if ignore_case { s[..] } else { name })
 }
 
 fn has_interest(options: json::Node?, file: const u8[:], directory: bool) -> bool {

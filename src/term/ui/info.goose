@@ -16,7 +16,7 @@ fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     let h = min(f.bounds.height,rows.len+2);
     if w < 4 || h < 3 { return; }
     let a = rect(right(f.bounds)-w,max(0,bottom(f.bounds)-h-2),w,h);
-    let base = themed(f,"ui.popup.info");
+    let base = patch(base_style(),get_style(f.theme,"ui.popup.info"));
     let content = bordered(f,a,"",base,base);
     let _ = set_string(f,a.x+1,a.y,title,a.width-2,base);
     let spans: Highlight[0] = [];

@@ -7,6 +7,7 @@ import slice_pool;
 import lsp.client;
 import lsp.state;
 import lsp.word_index;
+import core.diagnostic;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
 struct PullState {
@@ -21,6 +22,7 @@ struct OpenDocument {
     providers: i64[5] = [0; 5],
     pulls: PullState[5] = [PullState {}; 5],
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
+    severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
 }
 
 var document_bytes = slice_pool<u8> {};
@@ -64,6 +66,16 @@ fn completion_options(user: const u8[:], lang: const u8[:]) -> i64, i64, i64 {
     return words, path, minimum;
 }
 
+fn diagnostic_options(user: const u8[:], lang: const u8[:], persistent: u8[>..]&) -> i64 {
+    if !toml::array(lsp::language_option(user, lang, "persistent-diagnostic-sources"), persistent, 0) {
+        persistent.append(lsp::language(lang).persistent_diagnostics);
+    }
+    var severity: u8[>..] = [];
+    let _ = toml::decode(lsp::language_option(user, lang, "diagnostic-severity"), severity);
+    for level in 1..5 { if severity == diagnostic::label(level) { return level; } }
+    4
+}
+
 fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
@@ -72,10 +84,13 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
         language_id.append(lsp::language(lang).id);
     }
     let words, paths, trigger = completion_options(user, lang);
+    var persistent: u8[>..] = [];
+    let severity = diagnostic_options(user, lang, persistent);
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),
-        version: version, words: words, paths: paths, trigger: trigger, ..
+        version: version, words: words, paths: paths, trigger: trigger,
+        severity: severity, persistent: retain_bytes(persistent), ..
     };
     for existing, i in documents {
         if existing.version < 0 { documents[i] = doc; return i; }
@@ -103,6 +118,7 @@ fn release_document(index: i64) {
     release_bytes(doc.language_id);
     release_bytes(doc.text);
     release_bytes(doc.blocked);
+    release_bytes(doc.persistent);
     for state in doc.pulls { release_bytes(state.previous); }
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }

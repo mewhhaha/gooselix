@@ -114,6 +114,36 @@ struct LexicalCheckpoint { byte: i64, state: LexicalState }
 struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64 }
 struct Inlay { pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT }
 
+// Editor panes own their saved cells and UTF-8 bytes separately from both
+// live back buffers. See term/ui/editor/render_cache.goose for replay.
+struct RenderKey {
+    bounds: Rect,
+    top: i64,
+    left: i64,
+    part: i64,
+    gutter: i64,
+    primary: i64,
+    size: i64,
+    generation: i64,
+    focused: bool,
+    terminal_focused: bool,
+    expanded: bool,
+    options: Options,
+}
+
+struct RenderEntry {
+    key: RenderKey,
+    used: i64,
+    cells: i64,
+    start: i64,
+    split: i64,
+    end: i64,
+    origin: i64,
+    cursor: Cursor,
+    target: CursorTarget,
+    wake: bool,
+}
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
@@ -143,6 +173,11 @@ root struct Frame {
     syntax_spans: Highlight[>..] = [],
     syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},
+    render_clock: i64 = 0,
+    render_hits: i64 = 0,
+    render_entries: RenderEntry[>..] = [],
+    render_cells: Cell[>..] = [],
+    render_bytes: u8[>..] = [],
     lexical_language: u8[..64] = "",
     lexical_revision: i64 = -1,
     lexical_source: u8[>..] = [],
@@ -254,6 +289,9 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         f.force_clear = true;
         f.protocol_epoch = protocol.epoch;
         clear_cache(f.native_cache);
+        f.render_entries.clear();
+        f.render_cells.clear();
+        f.render_bytes.clear();
         f.popup_source.clear();
         if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
             let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });

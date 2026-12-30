@@ -132,7 +132,7 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
         json::format_bool(p, buffer.spaces);
         p.push('}');
     } else if method == req::CodeActionRequest {
-        p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
+        format(p, ",\"context\":{\"triggerKind\":", if auto { 2 } else { 1 }, ",\"diagnostics\":[");
         diagnostic_context(c, start, end, p);
         p.append("]}");
     } else if method != req::DocumentSymbolRequest && method != req::InlayHintRequest &&
@@ -569,6 +569,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         return true;
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
+        cancel_symbol_query();
         syntax_picker(name == "syntax_workspace_symbol_picker");
         return true;
     }
@@ -630,6 +631,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     else if method == req::RangeFormatting { status("No configured language server supports range formatting", event::Severity.Error); }
     else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
+        cancel_symbol_query();
         syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
     } else if method == req::DocumentSymbolRequest {
         status("No configured language server supports document symbols", event::Severity.Error);

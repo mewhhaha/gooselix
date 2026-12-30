@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.client;
+import lsp.reports;
 import lsp.file_event;
 import lsp.pull;
 import lsp_types.progress;
@@ -55,7 +56,6 @@ var include_declarations = true;
 var auto_highlight = false;
 var show_messages = true;
 var show_progress = false;
-var diagnostics = diagnostic::Diagnostics {};
 var progress: rpc::Progress[>..] = [];
 
 struct Override { a: i64, program: i64, args: i64, b: i64 }
@@ -134,6 +134,7 @@ fn unknown_servers(arg: const u8[:], restart: bool) -> bool {
 }
 
 fn clear_server_state(provider: i64) {
+    remove_reports(provider);
     var count = 0;
     for entry in diagnostics.entries {
         if entry.server == provider { continue; }
@@ -175,6 +176,7 @@ fn close_connection(c: Connection) {
 fn stop_servers() {
     for c in connections { close_connection(c); }
     diagnostic::clear(diagnostics);
+    remove_reports(-1);
     progress.clear();
     event::request_redraw(redraw);
 }
@@ -240,6 +242,7 @@ fn closed(file: const u8[:]) {
         if c.client.initialized { lsp::notify_close(c.wire, stored(doc.uri)); }
         if index == foreground { lsp::detach(c.client); c.client.focused = false; }
     }
+    remove_document_diagnostics(file);
     release_document(index);
 }
 

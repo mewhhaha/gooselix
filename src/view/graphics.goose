@@ -200,6 +200,7 @@ let STATUS_ELEMENTS: const u8[:][24] = [
     "primary-selection-length","position","separator","position-percentage","total-line-numbers",
     "spacer","version-control","register","current-working-directory","code-action-hint",
 ];
+let STATUS_CODE_ACTION_HINT: u8 = 23;
 let STATUS_SEVERITIES: const u8[:][4] = ["error","warning","info","hint"];
 
 struct StatusConfig {
@@ -227,6 +228,7 @@ struct InlineDiagnostics {
 }
 
 let GUTTER_NAMES: const u8[:][5] = ["diagnostics","spacer","line-numbers","diff","code-action-hint"];
+let GUTTER_CODE_ACTION_HINT: u8 = 4;
 let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
 
 struct AdaptiveTheme {

@@ -62,6 +62,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         lsp::language_config(cwd, file, trusted, user);
         index = new_document(file, cwd, language, user, revision());
         documents[index].text = retain_bytes(text);
+        restore_diagnostics(index, text);
         bind_document(index, user, "", true);
         return;
     }
@@ -113,6 +114,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             foreground = document_index(file);
             if foreground < 0 {
                 foreground = new_document(file, cwd, language, user, buffer.version);
+                restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
                 if stored(doc.text) == text { buffer.version = doc.version; }
@@ -164,6 +166,9 @@ fn saved() {
 
 fn stop() {
     stop_git();
+    let _ = action_hint(false);
+    cancel_symbol_query();
+    begin_hover();
     clear_completion_cache();
     cancel_signature();
     clear_highlights();
@@ -218,6 +223,7 @@ fn poll() -> bool {
     }
     send_prepared_command();
     poll_highlights();
+    poll_action_hints();
     poll_symbols();
     for c in connections { poll_connection(c); }
     resume_group();

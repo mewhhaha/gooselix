@@ -167,7 +167,7 @@ exec "$ORIGINAL_GIT" "$@"
                         GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
         self.start(target.name)
         self.send(b" Gl")
-        self.expect(b"Debug configuration")
+        self.expect(b"binary")
         self.send(b"\r")
         self.expect(b"binary:")
         self.send(target.name.encode() + b"\r")
@@ -183,6 +183,38 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertIn("launch", log)
         self.assertIn("stackTrace", log)
         self.assertTrue(log.endswith("disconnect\n"), log)
+
+    def test_debug_variables(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.source.write_text("fn example() {\n    let counter = 42;\n}\n")
+        adapter = Path(__file__).with_name("variables.py").resolve()
+        self.file("config/helix/languages.toml", f"""[[language]]
+name = "rust"
+[language.debugger]
+name = "fixture"
+transport = "stdio"
+command = "{adapter}"
+templates = [{{ name = "variables", request = "launch", args = {{}} }}]
+""".encode())
+        self.start(self.source.name)
+        self.send(b":debug-start variables\r")
+        self.expect("▶".encode())
+        self.send(b" Gv")
+        self.expect(b"Globals")
+        rendered = "\n".join("".join(row) for row in self.frames.rows.values())
+        for token in ("▸ Locals", "counter: i32 = 42", "delta = 4", "▸ Globals", "label: str = hello"):
+            self.assertIn(token, rendered)
+        self.send(b"\x1b[27u\x1b[27u:debug-eval counter\r")
+        self.expect(b"evaluated 84")
+        self.send(b" Gst")
+        self.expect(b"worker")
+        self.send(b"%state break")
+        self.expect(b"2/2")
+        self.send(b"\x1b[27u\x1b[27u:q\r")
+        self.finish()
+        log = (self.root / "variables.log").read_text()
+        self.assertIn("scopes\nvariables\nvariables\nevaluate", log)
+        self.assertTrue(log.endswith("disconnect\n"))
 
     def dialog(self, scenario, key):
         self.env["REQUEST_DIALOG"] = scenario
@@ -238,6 +270,7 @@ exec "$ORIGINAL_GIT" "$@"
     def test_syntax_workspace_symbols(self):
         self.env["GOOSELIX_LSP"] = ""
         self.source.write_text("fn alpha() {}\n")
+        (self.root / ".git").mkdir()
         target = self.file("src/selected.rs", b"fn workspace_hit() {}\n")
         self.file(".ignore", b"ignored.rs\n")
         self.file("ignored.rs", b"fn workspace_hidden() {}\n")
@@ -251,6 +284,73 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertEqual(self.source.read_text(), "fn alpha() {}\n")
         self.assertEqual(target.read_text(), "fn selected() {}\n")
         self.assertEqual((self.root / "ignored.rs").read_text(), "fn workspace_hidden() {}\n")
+
+    def test_syntax_workspace_active_file(self):
+        # Without a project marker Helix searches open documents only.
+        self.env["GOOSELIX_LSP"] = ""
+        self.source.write_text("fn alpha() {}\n")
+        self.other.write_text("fn alphabet() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"\x1b[200~alpha\x1b[201~")
+        self.expect(b"1/1")
+        self.send(b"\r S")
+        self.expect(b"0/0")
+        self.send(b"\r")
+        self.expect(b"1/1")
+        self.send(b"\rcfn selected() {}\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "fn selected() {}\n")
+        self.assertEqual(self.other.read_text(), "fn alphabet() {}\n")
+
+    def test_syntax_workspace_register(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.source.write_text("fn alpha() {}\nfn beta() {}\n")
+        self.start(self.source.name)
+        self.send(b'"z S')
+        self.expect(b"0/0")
+        self.send(b"beta %kind function")
+        self.expect(b"1/1")
+        self.send(b'\r"z S')
+        self.expect(b"0/0")
+        self.send(b"\r")
+        self.expect(b"1/1")
+        self.send(b"\rcfn selected() {}\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "fn alpha() {}\nfn selected() {}\n")
+
+    def test_stale_syntax_workspace_location(self):
+        self.env["GOOSELIX_LSP"] = ""
+        (self.root / ".git").mkdir()
+        target = self.file("src/stale.rs", b"fn to_remove() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"to_remove")
+        self.expect(b"1/1")
+        target.write_text("")
+        self.send(b"\r")
+        self.expect(b"location you jumped to does not exist")
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(target.read_text(), "")
+
+    def test_native_syntax_workspace(self):
+        runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
+        if not (runtime / "grammars/rust.so").exists():
+            self.skipTest("make test-grammars installs the native Rust grammar")
+        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(runtime))
+        (self.root / ".git").mkdir()
+        target = self.file("src/native.rs", b"enum NativeChoice { A, B }\nfn NativeOther() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"Native %kind enum %path native")
+        self.expect(b"1/2")
+        self.send(b"\rcchosen\x1b[27u:wqa\r")
+        self.finish()
+        self.assertEqual(target.read_text(), "chosen\nfn NativeOther() {}\n")
 
     def test_local_syntax_symbols(self):
         self.env["GOOSELIX_LSP"] = ""
@@ -298,6 +398,52 @@ exec "$ORIGINAL_GIT" "$@"
         self.finish()
         self.transcript("didSave")
         self.assertEqual(self.source.read_text(), "fix\n")
+
+    def test_persistent_diagnostic_motion(self):
+        self.env["REPEAT_DIAGNOSTICS"] = "1"
+        self.file("config/helix/languages.toml", b"""[[language]]
+name = "rust"
+diagnostic-severity = "warning"
+persistent-diagnostic-sources = ["lint"]
+""")
+        self.begin()
+        self.send(b"i\x1b[200~head\n\x1b[201~\x1b[27u")
+        self.expect(b"REPORTED")
+        self.send(b" d")
+        self.expect(b"Hidden Hint")
+        self.send(b"\x1b[27u[Dcfix\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("didChange", "didSave")
+        self.assertEqual(self.source.read_text(), "head\nfix\n")
+
+    def test_workspace_diagnostic_statusline(self):
+        self.env["PICKER_COLUMNS"] = "1"
+        self.file("config/helix/config.toml", b"""[editor.statusline]
+left = ["workspace-diagnostics"]
+right = ["diagnostics"]
+workspace-diagnostics = ["error", "warning"]
+""")
+        self.start(self.source.name)
+        self.expect(" W ● 2 ● 1 ".encode())
+        self.send(b":q\r")
+        self.finish()
+        self.transcript("didOpen")
+
+    def test_code_action_hint(self):
+        self.env["CHECK_HINTS"] = "1"
+        self.file("config/helix/config.toml", b"""[editor.statusline]
+left = ["mode", "code-action-hint"]
+""")
+        self.begin()
+        self.expect("⋮".encode())
+        self.send(b"l")
+        self.expect(b"NOHINT")
+        self.assertNotIn("⋮", "".join("".join(row) for row in self.frames.rows.values()))
+        self.send(b" a")
+        self.expect(b"Manual action")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        self.transcript("AUTO0", "AUTO1", "MANUAL1")
 
     def test_workspace_diagnostic_columns(self):
         self.env["PICKER_COLUMNS"] = "1"

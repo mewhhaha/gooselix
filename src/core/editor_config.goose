@@ -4,7 +4,6 @@ namespace ec;
 import std;
 import core.indent;
 import loader.glob;
-import stdx.path;
 
 const STYLE = 0;
 const SIZE = 1;
@@ -72,10 +71,12 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
         if line.len >= 2 && line[0] == '[' && line[line.len - 1] == ']' {
             preamble = false;
             let section = line[1..line.len - 1];
-            let pat,ok = glob::compile(patterns,section,true);
+            data.clear();
+            if !glob::relative(section) { data.append("**/"); }
+            format_replaced(data,section,"**.","**/*.");
+            let pat,ok = glob::compile_set(patterns,data,glob::Mode.EditorConfig);
             if !ok { return Properties {},false; }
-            let candidate = if glob::relative(section) { pathname } else { path::basename(pathname) };
-            active = glob::matches(patterns,pat,candidate);
+            active = glob::matches(patterns,pat,pathname);
             continue;
         }
         if !preamble && !active { continue; }

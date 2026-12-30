@@ -12,7 +12,7 @@ import core.search.classes;
 import core.search.compiler;
 import core.search.program;
 
-struct Thread { pc: i64, start: i64, trail: i64 = -1 }
+struct Thread { pc: i64, start: i64, trail: i64 = -1, until: i64 = -1 }
 struct Capture { slot: i64, pos: i64, prev: i64 }
 struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
 struct Iter {
@@ -39,7 +39,7 @@ root struct Machine {
 fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bool {
     if predicate == BEGIN_TEXT { return at == 0; }
     if predicate == END_TEXT { return at == text.len; }
-    let left = hx::char_before(text, at);
+    let left = hx::char_before(text[..at], at);
     let right = hx::char_at(text, at);
     if predicate == BEGIN_LINE {
         if at == 0 { return true; }
@@ -52,6 +52,15 @@ fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bo
         if (flags & MULTILINE) == 0 { return false; }
         if (flags & CRLF) != 0 { return right == '\r' || (right == '\n' && left != '\r'); }
         return right == '\n';
+    }
+    // A byte expression can stop inside a scalar. A missing UTF-8
+    // character is not a word character, but Unicode negative and
+    // half-boundaries also require valid bytes on the tested side.
+    if (flags & ASCII) == 0 {
+        if (predicate == NOT_BOUNDARY || predicate == BEGIN_HALF) &&
+                left == 0xfffd && hx::prev_char(text[..at],at)+1 == at { return false; }
+        if (predicate == NOT_BOUNDARY || predicate == END_HALF) &&
+                right == 0xfffd && hx::next_char(text,at) == at+1 { return false; }
     }
     let a = word_char(left, (flags & ASCII) != 0);
     let b = word_char(right, (flags & ASCII) != 0);
@@ -84,7 +93,7 @@ fn enqueue(p: const Program&, m: Machine&, text: const u8[:], at: i64,
             let op = p.ops[thread.pc];
             if op.kind == Kind.Split {
                 if m.seen[op.value] != m.epoch {
-                    m.pending.push(Thread { pc: op.value, start: thread.start, trail: thread.trail });
+                    m.pending.push(Thread { pc: op.value, start: thread.start, trail: thread.trail, .. });
                 }
             } else if op.kind == Kind.Look {
                 if !check_assertion(text,at,op.value,op.flags) { break; }
@@ -251,11 +260,20 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             }
             enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
         }
-        let ch, following = hx::decode_char(text, at);
+        let ch, scalar_end = hx::decode_char(text,at);
+        let following = if p.byte_mode { at+1 } else { scalar_end };
         let active = m.queue.len;
         m.epoch += 1;
         for i in active {
             let thread = m.queue[i];
+            // grep-regex accepts byte-mode subexpressions mixed with
+            // Unicode atoms. Keep the Unicode thread in priority order
+            // while its scalar's remaining continuation bytes pass.
+            if p.byte_mode && thread.until > at {
+                if thread.until > following { m.queue.push(thread); }
+                else { enqueue(p,m,text,following,thread,capture); }
+                continue;
+            }
             let op = p.ops[thread.pc];
             if op.kind == Kind.Accept {
                 best = Hit { start: thread.start, end: at, trail: thread.trail };
@@ -263,9 +281,14 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                 // priority and may extend this match. All the rest lose.
                 break;
             }
-            if at < end && following <= end && consumes(p,op,ch) {
-                enqueue(p,m,text,following,
-                        Thread { pc: op.next, start: thread.start, trail: thread.trail }, capture);
+            if at >= end || following > end { continue; }
+            let byte = (op.flags & BYTE_MATCH) != 0;
+            if !byte && text[at] >= 128 && scalar_end == at+1 { continue; }
+            if consumes(p,op,if byte { text[at] as i64 } else { ch }) {
+                let target = if byte { following } else { scalar_end };
+                let next = Thread { pc:op.next,start:thread.start,trail:thread.trail,until:target };
+                if target > following { m.queue.push(next); }
+                else { enqueue(p,m,text,following,next,capture); }
             }
         }
         if at == end || following <= at { break; }

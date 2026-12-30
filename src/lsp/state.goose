@@ -39,9 +39,13 @@ fn focused(cursor: i64, start: i64, end: i64) -> bool {
 }
 
 var focus_cursor: i64 = 0;
+var focus_start: i64 = 0;
+var focus_end: i64 = 0;
 
 fn focus(cursor: i64, start: i64, end: i64) {
     focus_cursor = cursor;
+    focus_start = start;
+    focus_end = end;
     if rename_target.pending && !focused(cursor, start, end) {
         rename_target = RenameTarget {};
     }

@@ -48,20 +48,38 @@ fn insert(index: Index&, word: const u8[:], id: i64) {
     index.heads[bucket] = index.entries.len-1;
 }
 
+// FileType::deserialize prepends "*/" to relative glob patterns.
+// globset's default '*' and '?' may consume path separators, so both
+// the added prefix and the user-supplied pattern see the entire path.
+fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGlob,bool {
+    let relative = !starts_with(pattern,"/") && !starts_with(pattern,"*/");
+    let length = pattern.len+(if relative { 2 } else { 0 });
+    var actual: u8[>..] = [];
+    if relative { actual.append("*/"); }
+    actual.append(pattern);
+    var full = true;
+    // A literal filename or a simple suffix needs only the basename.
+    let suffix = actual[min(2,actual.len)..];
+    if starts_with(actual,"*/") && suffix.len > 0 {
+        full = false;
+        for c,i in suffix {
+            if (i > 0 && c == '*') || c == '?' || c == '[' || c == '{' || c == '}' ||
+                    c == '/' || c == '\\' { full = true; break; }
+        }
+    }
+    let code,ok = glob::compile_set(g,if full { actual } else { suffix },glob::Mode.Language);
+    return FileTypeGlob { pattern:code, full:full, language:id, length:length },ok;
+}
+
 fn index_glob(pattern: const u8[:], id: i64) {
     if pattern.len == 0 { return; }
-    let full = contains(pattern,'/');
-    let relative = !starts_with(pattern,"/") && !starts_with(pattern,"*/");
-    var path: u8[>..] = [];
-    if full && relative { path.append("**/"); }
-    // Helix uses globset without literal_separator, so its leading */
-    // matches any depth of parent directories.
-    if starts_with(pattern,"*/") { path.push('*'); }
-    path.append(pattern);
-    let code,ok = glob::compile(matcher,path,true);
-    if !ok { return; }
-    file_types.push(FileTypeGlob { pattern:code, full:full, language:id,
-                                  length:pattern.len+(if relative { 2 } else { 0 }) });
+    let entry,ok = compile_file_type(matcher,pattern,id);
+    if ok { file_types.push(entry); }
+}
+
+fn file_type_matches(g: glob::Set&, entry: FileTypeGlob, name: const u8[:], file: const u8[:]) -> bool {
+    if !entry.full && file.len == name.len { return false; }
+    return glob::matches(g,entry.pattern,if entry.full { name } else { file });
 }
 
 fn index_languages() {
@@ -97,12 +115,6 @@ fn language_name(id: i64) -> const u8[:] {
     return if id < 0 { "text" } else { language(id).name };
 }
 
-fn glob_matches(pattern: const u8[:], value: const u8[:]) -> bool {
-    var g = glob::Set {};
-    let code,ok = glob::compile(g,pattern,true);
-    return ok && glob::matches(g,code,value);
-}
-
 fn shebang(text: const u8[:]) -> i64 {
     if !starts_with(text,"#!") { return -1; }
     let line,_,_ = split_once(text[2..],'\n');
@@ -131,7 +143,7 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
     var longest = -1;
     if file.len > 0 {
         for entry in file_types {
-            if entry.length >= longest && glob::matches(matcher,entry.pattern,if entry.full { name } else { file }) {
+            if entry.length >= longest && file_type_matches(matcher,entry,name,file) {
                 longest = entry.length;
                 found = entry.language;
             }

@@ -118,7 +118,9 @@ def server():
             assert p["filters"] in (["all"], [])
             reply(message)
         elif command in ("next", "stepIn", "stepOut", "continue", "restart"):
-            if command != "restart":
+            if command == "restart":
+                assert p == launch["arguments"], (p, launch)
+            else:
                 assert p["threadId"] in (11, 12)
             reply(message)
             if delayed:
@@ -132,6 +134,7 @@ def server():
             reply(message)
             event("stopped", reason="pause", threadId=11)
         elif command == "terminate":
+            assert p == {"restart": False}
             reply(message)
         elif command == "disconnect":
             reply(message)

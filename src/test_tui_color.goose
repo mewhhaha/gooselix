@@ -21,7 +21,38 @@ fn main() {
     }
     test_ranges();
     test_display();
+    test_swatch_background();
     print("CSS color tests passed");
+}
+
+// Port of color_swatches_and_padding_follow_selection_and_cursorline_backgrounds.
+fn test_swatch_background() {
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    let text = "color: #f00;\n";
+    for mode in 4 {
+        tui::begin_frame(f,40,5,"default");
+        tui::set_style(f.theme,"ui.cursorline.primary",tui::Style { bg: 0x282828, .. });
+        let selection = if mode == 2 {
+            tui::Style { fg: 0x563412, bg: 0x010203, add: tui::REVERSED | tui::DIM, .. }
+        } else { tui::Style { fg: 0xffffff, bg: 0x223344, .. } };
+        tui::set_style(f.theme,"ui.selection.primary",selection);
+        let selected = mode == 1 || mode == 2;
+        let ranges = [if selected { hx::range(7,11) } else { hx::point(0) }];
+        let opts = tui::Options { line_numbers: false, cursorline: true, color_values: mode == 3, .. };
+        tui::document_color(f,7,11,1.0,0.0,0.0,1.0);
+        tui::draw_view(f,f.bounds,view,text,ranges,0,"","normal",false,true,opts);
+        let value = tui::cell_at(f,9,0);
+        let background = if (value.style.add & tui::REVERSED) != 0 { value.style.fg } else { value.style.bg };
+        assert(value.glyph == '#');
+        assert(background == [0x282828,0x223344,0x563412,0xff0000][mode]);
+        for x in [7,8] {
+            let swatch = tui::cell_at(f,x,0);
+            assert(swatch.style.bg == background && swatch.source == 7);
+            assert((swatch.style.add & (tui::DIM | tui::REVERSED)) == 0);
+        }
+        assert(tui::cell_at(f,7,0).style.fg == 0xff0000);
+    }
 }
 
 fn check_css(source: const u8[:], expected: const u8[:]) {

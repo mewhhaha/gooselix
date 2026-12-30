@@ -258,10 +258,10 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     let retained = if indent <= min(opts.max_indent_retain, available * 2 / 5) { indent } else { 0 };
     let marker = min(text_width(opts.wrap_indicator),available-1-retained);
     let max_wrap = clamp(opts.max_wrap, 0, available / 4);
-    let bounded = radius > 0 && radius <= 65536 && end-start > 4096;
+    let bounded = radius > 0 && radius <= 65536 && end-start > min(4096,max(128,available*radius));
     var index = -1;
     var initial = WrapPoint { byte: start, .. };
-    if bounded && opts.revision >= 0 {
+    if bounded && end-start > 4096 && opts.revision >= 0 {
         let next = first_inlay(hints,start);
         if next >= hints.len || hints[next].pos > end {
             let key_width = if at_text_width { -available } else { available };
@@ -382,6 +382,14 @@ fn visible_line_end(text: const u8[:], row: i64, pos: i64, revision: i64) -> i64
 // scrolloff window, without formatting the rows below the cursor.
 fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
                   cursor: i64, current: i64, hints: const Inlay[:] = []) {
+    var rows: VisualLine[>..] = [];
+    let _ = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,1);
+}
+
+// Retain the top line's breaks for the drawing pass. When the current
+// paragraph covers the entire viewport, this is the only one formatted.
+fn wrapped_anchor(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: const Options&,
+                  cursor: i64, current: i64, hints: const Inlay[:], radius: i64) -> i64 {
     let height = max(1,vp.height);
     let before = clamp(opts.scrolloff,0,(height-1)/2);
     let far = height-1-clamp(opts.scrolloff,0,height/2);
@@ -393,10 +401,9 @@ fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
     var point = cursor;
     var crossed = 0;
     var target = if top > line { before } else { far };
-    var rows: VisualLine[>..] = [];
     loop {
         rows.clear();
-        format_line(rows,text,line,start,end,vp.width,opts,hints,point,-1,1);
+        format_line(rows,text,line,start,end,vp.width,opts,hints,point,-1,radius);
         var part = rows[rows.len-1].part;
         if point < end {
             for row in rows { if in_row(row,point) { part = row.part; break; } }
@@ -409,7 +416,7 @@ fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
             vp.top = line;
             vp.wrap_offset = max(0,crossed+part-target);
             vp.left = 0;
-            return;
+            return max(0,vp.wrap_offset-rows[0].part);
         }
         crossed += part+1;
         line -= 1;
@@ -419,9 +426,9 @@ fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
     }
 }
 
-// Return the index of the first row to draw. Non-wrapped documents format
-// just the visible rows. For wrapping we only need one screenful of logical
-// lines on each side of the cursor to determine the exact scroll anchor.
+// Return the index of the first row to draw. Stop once a screenful of
+// visual rows has been collected. In particular, a very long paragraph
+// does not force any layout of the following off-screen paragraphs.
 fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: const Options&,
                 cursor: i64, current: i64, lines: i64, hints: const Inlay[:],
                 resized: bool = false) -> i64 {
@@ -449,42 +456,34 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
         }
     } else { vp.left = 0; }
 
-    let track = wrapped && follow;
-    let first = if track { max(0, current - height) } else { vp.top };
-    let past = min(lines, if track { current + height } else { first + height });
-    var pos = cached_line_at(text, vp.cache, first, opts.revision);
-    var anchor = if vp.top >= past { -1 } else { 0 };
-    var cursor_row = 0;
+    var anchor = 0;
+    var first = vp.top;
+    var pos = 0;
+    if wrapped && follow {
+        anchor = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,height);
+        if rows.len-anchor >= height { return anchor; }
+        first = vp.top+1;
+        pos = hx::next_grapheme(text,rows[anchor].line_end,true);
+    } else { pos = cached_line_at(text,vp.cache,first,opts.revision); }
+    let past = min(lines,vp.top+height);
     for line in first..past {
         let end = if line == current && vp.cache.size == text.len &&
             vp.cache.start == pos && vp.cache.revision == opts.revision {
             vp.cache.end
         } else { visible_line_end(text,line,pos,opts.revision) };
         let before = rows.len;
-        let target = if !track || line > current { pos }
-            else if line < current { end } else { cursor };
-        let target_part = if !track && line == vp.top { vp.wrap_offset } else { -1 };
-        format_line(rows,text,line,pos,end,vp.width,opts,hints,target,target_part,height);
+        let part = if line == vp.top { vp.wrap_offset } else { -1 };
+        format_line(rows,text,line,pos,end,vp.width,opts,hints,pos,part,height);
         if !wrapped && end-pos > 4096 {
             let h = first_inlay(hints,pos);
             if h >= hints.len || hints[h].pos > end { horizontal_window(rows[before],text,vp,opts.tab_width); }
         }
-        if line == vp.top { anchor = before + clamp(vp.wrap_offset-rows[before].part, 0, rows.len - before - 1); }
-        if line == current {
-            cursor_row = before;
-            while cursor_row + 1 < rows.len && !in_row(rows[cursor_row], cursor) { cursor_row += 1; }
+        if wrapped && line == vp.top {
+            anchor = before+clamp(vp.wrap_offset-rows[before].part,0,rows.len-before-1);
+            vp.wrap_offset = rows[anchor].part;
         }
-        pos = if end < text.len { hx::next_grapheme(text, end) } else { end };
-    }
-    if !wrapped { return 0; }
-    if track {
-        if anchor < 0 { anchor = rows.len; }
-        anchor = scroll_to(anchor, cursor_row, height, opts.scrolloff);
-    }
-    anchor = clamp(anchor, 0, max(0, rows.len - 1));
-    if rows.len > 0 {
-        vp.top = rows[anchor].line;
-        vp.wrap_offset = rows[anchor].part;
+        if rows.len-anchor >= height { break; }
+        pos = hx::next_grapheme(text,end,true);
     }
     anchor
 }

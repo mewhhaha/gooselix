@@ -62,6 +62,7 @@ fn main() {
     test_guides_and_split_resize();
     test_visual_offsets();
     test_document();
+    test_cursor_styles();
     test_widgets();
     test_picker();
     test_popup();
@@ -73,6 +74,7 @@ fn main() {
     test_queries();
     test_highlighting();
     test_highlight_cache();
+    test_render_cache();
     test_long_lines();
     test_markdown_syntax();
     test_markdown_layout();
@@ -81,6 +83,7 @@ fn main() {
     test_diagnostic_delay();
     test_display_options();
     test_wrap_windows();
+    test_wrapped_frame_limits();
     test_disjoint_views();
     print("TUI tests passed");
 }
@@ -422,7 +425,7 @@ fn test_formatter() {
     let text: const u8[:] = "  abcdefgh xx longwordsthatneedwrapping\nz\n";
     var vp = tui::Viewport { width: 12, height: 3, .. };
     let first = tui::visible_rows(rows,text,vp,opts,0,0,3,hints);
-    assert(first == 0 && rows.len > 5);
+    assert(first == 0 && rows.len >= vp.height);
     assert(rows[0].end == 11 && rows[1].prefix == 4 && rows[1].start == 11);
     for row in rows {
         assert(row.end > row.start);
@@ -438,6 +441,7 @@ fn test_formatter() {
     assert(vp.wrap_offset > 0);
     rows.clear();
     let crlf: const u8[:] = "ab\r\ncdefghijklmn\r\n";
+    vp.height = 4;
     let p = tui::visible_rows(rows,crlf,vp,opts,0,0,3,hints);
     assert(p == 0 && rows[0].line_end == 2 && rows[1].start == 4);
     assert(rows[2].start == 16 && rows[2].end == 17 && rows[3].start == 18);
@@ -533,6 +537,33 @@ fn test_document() {
     assert(vp.gutter == 0 && f.cursor.x < 5 && vp.cache.row == 0 && vp.cache.raw_column == 4);
     tui::begin_frame(f,0,0,"default");
     tui::draw_view(f,tui::screen(0,0),vp,text,ranges,0,"","normal",false,true,opts);
+}
+
+fn test_cursor_styles() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    let text = "a bcd\nxwxyz\n12345\n";
+    let ranges = [hx::point(1),hx::point(9)];
+    var opts = tui::Options { cursorline: true, cursorcolumn: true, .. };
+    tui::begin_frame(f,48,9,"default");
+    let custom = "'ui.cursorline.primary' = { bg = '#123456' }\n'ui.cursorline.secondary' = { bg = '#456789' }\n'ui.virtual.whitespace' = '#abcabc'";
+    assert(tui::load_theme_source(f.theme,"cursor-test",custom));
+    tui::draw_view(f,f.bounds,vp,text,ranges,0,"","normal",false,true,opts);
+    // The line reaches the left edge. Without an explicit cursorcolumn
+    // style, primary and secondary columns inherit their line styles.
+    assert(tui::cell_at(f,0,0).style.bg == 0x123456);
+    assert(tui::cell_at(f,0,1).style.bg == 0x456789);
+    assert(tui::cell_at(f,vp.gutter+1,2).style.bg == 0x123456);
+    assert(tui::cell_at(f,vp.gutter+3,2).style.bg == 0x456789);
+    assert(tui::cell_at(f,vp.gutter+1,0).style.fg == 0xabcabc);
+    tui::begin_frame(f,19,9,"default");
+    opts.cursorline = false;
+    opts.soft_wrap = true;
+    let wrapped = "0123456789abCDE\n123456789\n";
+    let single = [hx::point(13)];
+    tui::set_style(f.theme,"ui.cursorcolumn",tui::Style { bg: 0x012345, .. });
+    tui::draw_view(f,f.bounds,vp,wrapped,single,0,"","normal",false,true,opts);
+    assert(f.cursor.x == vp.gutter+3 && tui::cell_at(f,f.cursor.x,2).style.bg == 0x012345);
 }
 
 fn test_widgets() {
@@ -806,19 +837,20 @@ fn test_diagnostic_delay() {
     assert(tui::diagnostic_timeout(f) == -1);
     var out: u8[>..] = [];
     var view = tui::Viewport {};
-    let opts = tui::Options { line_numbers: false, diagnostic_view: 21, .. };
+    let opts = tui::Options { line_numbers: false, diagnostic_view: 21, revision: 621, .. };
     let text = "a\nZ";
     let primary = [hx::point(0)];
-    for pass in 2 {
+    for pass in 4 {
         tui::begin_frame(f,70,12,"default");
         tui::diagnostic(f,0,0,1,2,"warning");
         tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
         out.clear();
         tui::snapshot(f,f.bounds,out);
-        if pass == 0 {
+        assert(f.render_hits == (pass+1)/2);
+        if pass < 2 {
             assert(find(out,"a  warning") == 0 && find(out,"└─") < 0);
             assert(f.diagnostic_tick == f.diagnostic_due && f.diagnostic_due >= 0);
-            f.diagnostic_due = 0;
+            if pass == 1 { f.diagnostic_due = 0; }
         } else {
             assert(find(out,"└─warning") > 0 && tui::diagnostic_timeout(f) == -1);
         }
@@ -998,6 +1030,41 @@ fn test_wrap_windows() {
     let top = tui::visible_rows(nearby,text,view,opts,text.len,0,1,no_hints);
     assert(nearby.len <= 25 && view.wrap_offset == nearby[top].part && view.wrap_offset > 1000);
     assert(tui::in_row(nearby[nearby.len-1],text.len));
+}
+
+// A viewport in a long paragraph must not also lay out every paragraph
+// above and below it. Compare each bounded frame with an unbounded pass.
+fn test_wrapped_frame_limits() {
+    var text: u8[>..] = [];
+    for i in 12 {
+        let n = if i%3 == 0 { 350 } else if i%2 == 0 { 6 } else { 1 };
+        for _ in n { text.append("words \tword 界é "); }
+        text.append(if i%2 == 0 { "\r\n" } else { "\n" });
+    }
+    let opts = tui::Options { scrolloff: 2, soft_wrap: true, revision: 1791, .. };
+    hx::index_lines(text,opts.revision);
+    let count = hx::line_count(text,opts.revision);
+    let hints = [tui::Inlay { pos: 10, start: 0, end: 4, columns: 4, .. }];
+    var all: tui::VisualLine[>..] = [];
+    var rows: tui::VisualLine[>..] = [];
+    for width in [11,39,85] {
+        all.clear();
+        for line in count {
+            let start = hx::line_pos(text,line,opts.revision);
+            tui::format_line(all,text,line,start,hx::line_end(text,start),width,opts,hints);
+        }
+        var view = tui::Viewport { width: width, height: 7, .. };
+        var at = 0;
+        for i in [0,9,all.len/2,all.len-1,all.len/3,all.len/3+1,2,all.len-3,0] {
+            let cursor = all[i];
+            at = tui::scroll_to(at,i,view.height,opts.scrolloff);
+            rows.clear();
+            let first = tui::visible_rows(rows,text,view,opts,cursor.start,cursor.line,count,hints);
+            let visible = min(view.height,all.len-at);
+            assert(rows.len <= view.height*3+1 && rows.len-first >= visible);
+            for j in visible { assert(rows[first+j] == all[at+j]); }
+        }
+    }
 }
 
 fn test_disjoint_views() {
@@ -1199,6 +1266,17 @@ fn test_lsp_popups() {
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"[2/2] analyzer") >= 0 && find(out,"Another response") >= 0);
         assert(find(out,"────────────────") >= 0);
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,3,2,tui::BAR);
+        tui::popup(f,"Variables","▸ Locals\nfoo: text = **literal**\nbar = 42");
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"▸ Locals") >= 0 && find(out,"foo: text = **literal**") >= 0);
+        assert(find(out,"bar = 42") >= 0 && find(out,"Variables") < 0);
+        assert((find(out,"┌") >= 0) == popup);
+        let x0 = if popup { 4 } else { 3 };
+        let scope = tui::cell_at(f,x0,x0).style;
+        assert(scope == tui::patch(tui::themed(f,"ui.popup"),tui::get_style(f.theme,"ui.linenr.selected")));
         out.clear();
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,3,2,tui::BAR);
@@ -1466,4 +1544,92 @@ fn test_visual_offsets() {
     display.clear();
     tui::format_line(display,exact,0,0,exact.len,12,narrow,no_hints);
     assert(display.len == 2 && display[1].start == exact.len);
+}
+
+// Port of ui/editor/render_cache/tests.rs. Repaint the same set of panes
+// from scratch and compare every cell, including wide glyph tails, source
+// offsets and overlays. Change a preceding pane to shift UTF-8 byte offsets.
+fn cache_scene(f: tui::Frame&, vp: tui::Viewport&, step: i64, tick: i64, fresh: bool) {
+    tui::begin_frame(f,114,15,if step < 15 { "default" } else { "gruvbox" });
+    if fresh {
+        f.render_entries.clear();
+        f.render_cells.clear();
+        f.render_bytes.clear();
+    }
+    f.terminal_focused = step != 12;
+    var left = tui::Viewport {};
+    let defaults = tui::Options {};
+    let other = if tick == 0 { "🚦" } else { "新しいテキスト" };
+    tui::draw_view(f,tui::rect(0,0,38,14),left,other,[hx::point(0)],0,
+                   "side","normal",false,false,defaults);
+    let text = if step < 8 { "alpha 界 beta\n\tbar()\nlast\n" }
+               else { "alpha 界 BETA\n\tbar()\nlast\n" };
+    var opts = tui::Options { diagnostic_view: 23, soft_wrap: true,
+                              color_values: true, revision: if step < 8 { 9000 } else { 9001 }, .. };
+    opts.spinner_ms = tick*100;
+    opts.register = if tick == 0 { 0 } else { 'y' };
+    opts.status.right = [21,16];
+    if step >= 1 { tui::inlay(f,6,if step < 2 { "● x" } else { "● y" }); }
+    if step >= 3 { tui::highlight(f,6,9,if step == 3 { "ui.highlight" } else { "ui.selection" }); }
+    if step >= 5 { tui::document_color(f,10,14,1.0,if step < 6 { 0.1 } else { 0.9 },0.2,1.0); }
+    if step >= 7 { tui::hunk(f,0,1,"add"); }
+    if step >= 9 { opts.whitespace = true; }
+    if step >= 10 { opts.cursorcolumn = true; }
+    if step == 14 { tui::breakpoint(f,1,true,true); }
+    if step >= 16 { opts.cursor_smear = true; opts.cell_width = 10; opts.cell_height = 20; }
+    if step >= 17 { opts.follow_cursor = false; vp.top = 1; }
+    if step >= 18 { opts.code_action_hint = true; opts.gutters = [0,4,1,2,1,3]; }
+    if step >= 19 { opts.cursor_normal = tui::BAR; }
+    let ranges = [hx::point(0),hx::range(6,if step < 11 { 9 } else { 14 })];
+    let path = if step == 13 { "file.txt" } else { "file.goose" };
+    tui::draw_view(f,tui::rect(39,0,if step == 20 { 60 } else { 75 },14),
+                   vp,text,ranges,if step >= 21 { 0 } else { 1 },path,
+                   if step == 22 { "insert" } else { "normal" },tick > 0,step != 23,opts);
+}
+
+fn test_render_cache() {
+    var cached = tui::Frame {};
+    var fresh = tui::Frame {};
+    var vp = tui::Viewport {};
+    var plain = tui::Viewport {};
+    for step in 25 {
+        let before = cached.render_hits;
+        for tick in 2 {
+            cache_scene(cached,vp,step,tick,false);
+            cache_scene(fresh,plain,step,tick,true);
+            assert(cached.cells == fresh.cells);
+            assert(cached.glyphs == fresh.glyphs);
+            assert(cached.cursor == fresh.cursor && cached.cursor_target == fresh.cursor_target);
+            assert(vp.top == plain.top && vp.left == plain.left && vp.wrap_offset == plain.wrap_offset);
+            // Simulate overlapping popups, which must not enter the cache.
+            tui::fill(cached,tui::rect(60,0,10,5),cached.base);
+        }
+        if step == 14 { assert(cached.render_hits == before); }
+        else { assert(cached.render_hits > before); }
+        assert(cached.render_entries.len == 1);
+    }
+    // More distinct pane identities than slots, sharing one arena. Touch
+    // the oldest pane before eviction so its next draw is still a hit.
+    for view in [0,1,2,3,4,5,6,7,0,8,0] {
+        let opts = tui::Options { diagnostic_view: view, revision: 9999, .. };
+        tui::begin_frame(cached,42,8,"default");
+        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,opts);
+        assert(cached.render_entries.len <= 8);
+        assert(cached.render_cells.len == cached.render_entries.len*42*7);
+    }
+    assert(cached.render_entries.len == 8);
+    for &entry in cached.render_entries { assert(entry.key.options.diagnostic_view != 1); }
+    // Force eviction by byte cost before the slot limit, then verify that
+    // an oversized window can be drawn without discarding the other panes.
+    for view in 10..14 {
+        let opts = tui::Options { diagnostic_view: view, revision: 9999, .. };
+        tui::begin_frame(cached,320,100,"default");
+        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,opts);
+    }
+    assert(cached.render_entries.len == 3);
+    let oversize = tui::Options { diagnostic_view: 16, revision: 9999, .. };
+    tui::begin_frame(cached,520,210,"default");
+    tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,oversize);
+    assert(cached.render_entries.len == 3);
+    assert(bytes_of(cached.render_cells).len+cached.render_bytes.len <= 8*1024*1024);
 }

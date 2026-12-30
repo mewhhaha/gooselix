@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.blocking;
+import lsp.action_hint;
 import lsp_types.signature_help;
 
 namespace req = lsp_request;
@@ -91,6 +92,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
+    if hint_request(r) { receive_action_hint(r, value); return; }
     let method = r.method;
     if method == req::Initialize {
         if !lsp::initialized(c.client, c.wire, value) { c.wire.failed = true; return; }
@@ -155,6 +157,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
+    if hint_request(r) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
     if r.method == req::WorkspaceSymbolRequest && r.context > 0 {
         symbol_picker(c, null, true, r.context);
@@ -201,7 +204,7 @@ fn poll_connection(c: Connection) {
     if event::due(c.client.refresh, now) { refresh(c); }
     issue_pulls(c.client, c.wire, now);
     let expired = rpc::expire(c.wire, now, true);
-    if expired.id > 0 {
+    if expired.id > 0 && !hint_request(expired) {
         if expired.method == req::Initialize { c.wire.failed = true; }
         if expired.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, expired, null, null); }
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }

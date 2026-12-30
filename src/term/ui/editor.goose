@@ -2,6 +2,9 @@
 // shared terminal buffer. Entry points never write to the terminal directly.
 namespace tui;
 import std;
+import os;
+import term.ui.editor.render_cache;
+import term.ui.text_decorations.diagnostics;
 import core.line_ending;
 import core.selection;
 import core.match_brackets;
@@ -36,23 +39,39 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     vp.width = body.width;
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {
-        decorate_colors(f,text.len,opts);
-        prepare_decorations(f);
-        var rows: VisualLine[>..] = [];
-        let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);
-        draw_rulers(f,body,vp.left,opts);
-        if first < rows.len {
-            let past = min(rows.len,first + body.height);
-            highlight_rows(f,path,text,rows[first..past],vp,opts);
+        let expanded = !focused || cursor_diagnostics(f,opts.diagnostic_view,vp.cache.row,clock_ns());
+        var key = render_key(f,clip_bottom(a,1),vp,index,text.len,focused,expanded,opts);
+        var state: u8[>..] = [];
+        let keep = render_inputs(f,key,ranges,path,mode,state);
+        if keep && !resized && replay_pane(f,key,state) {
+            f.color_swatches = opts.color_swatches;
+            f.color_values = opts.color_values;
+        } else {
+            let origin = f.glyphs.len;
+            decorate_colors(f,text.len,opts);
+            prepare_decorations(f);
+            var rows: VisualLine[>..] = [];
+            let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);
+            draw_rulers(f,body,vp.left,opts);
+            if first < rows.len {
+                let past = min(rows.len,first + body.height);
+                highlight_rows(f,path,text,rows[first..past],vp,opts);
+            }
+            let ctx = ViewContext {
+                body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
+                current_row: vp.cache.row, current_col: vp.cache.visual_column,
+                matching: if focused { hx::find_matching_bracket_plaintext(text, cursor) } else { -1 },
+                focused: focused, primary: index, insert: mode == "insert",
+                paint: document_paint(f, opts, mode), ..
+            };
+            draw_document(f, text, ranges, rows[first..], ctx, opts, expanded);
+            if keep {
+                key.top = vp.top;
+                key.left = vp.left;
+                key.part = vp.wrap_offset;
+                save_pane(f,key,state,origin);
+            }
         }
-        let ctx = ViewContext {
-            body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
-            current_row: vp.cache.row, current_col: vp.cache.visual_column,
-            matching: if focused { hx::find_matching_bracket_plaintext(text, cursor) } else { -1 },
-            focused: focused, primary: index, insert: mode == "insert",
-            paint: document_paint(f, opts, mode), ..
-        };
-        draw_document(f, text, ranges, rows[first..], ctx, opts);
     }
     if right(a) < f.bounds.width {
         let border = themed(f, "ui.window");

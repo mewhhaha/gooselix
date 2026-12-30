@@ -86,11 +86,11 @@ fn gutter(f: Frame&, a: Rect, row: i64, current: i64, selected: bool,
           first: bool, empty_last: bool, relative: bool,
           layout: const u8[:] = DEFAULT_GUTTERS, code_action: bool = false) {
     if a.width < layout.len || layout.len == 0 { return; }
-    let base = themed(f, if first {
+    let base = patch(cell_at(f,a.x,a.y).style,get_style(f.theme,if first {
         if selected { "ui.gutter.selected" } else { "ui.gutter" }
     } else {
         if selected { "ui.gutter.selected.virtual" } else { "ui.gutter.virtual" }
-    });
+    }));
     fill(f, a, base);
     var numbers = 0;
     for id in layout { if id == 2 { numbers += 1; } }

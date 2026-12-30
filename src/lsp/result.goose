@@ -129,7 +129,7 @@ fn apply_edits(doc: lsp::Document, edits: const lsp::TextEdit[:]) {
     for c in changes { edit(c.start, c.end, replacement[c.a..c.b]); }
 }
 
-enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Variables, Exception, Execute, Symbol, ServerMessage, Template }
+enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Exception, Execute, Symbol, ServerMessage, Template }
 
 struct Item {
     kind: ItemKind = ItemKind.Jump,

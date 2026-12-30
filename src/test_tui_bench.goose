@@ -54,6 +54,8 @@ fn main() {
     giant_line(true);
     wrapped_cursor();
     preview_frames();
+    split_frames();
+    picker_frames();
 }
 
 fn wrapped_cursor() {
@@ -119,5 +121,69 @@ fn preview_frames() {
             tui::render_preview(f,tui::rect(60,0,60,38),"large.rs",data,row,opts);
         }
         print("preview ",data.len," bytes ",label," ",(clock_ns()-start)/1000/frames," us/frame");
+    }
+}
+
+// Repaint unchanged views while a popup, selection or cursor moves in
+// front of them. Time through the terminal diff, including the first miss.
+fn split_frames() {
+    var text: u8[>..] = [];
+    let line = "    sample(\"checking columns 界\", values[index + 1], true);\n";
+    for _ in 120 { text.append(line); }
+    let frames = 120;
+    var out: u8[>..] = [];
+    for count in [1,2,4] {
+        var views = [tui::Viewport {};4];
+        var f = tui::Frame {};
+        for moving in [false,true] {
+            let start = clock_ns();
+            var emitted = 0;
+            for step in frames {
+                tui::begin_frame(f,160,50,"default");
+                for i in count {
+                    let opts = tui::Options { diagnostic_view: i, soft_wrap: true,
+                        indent_guides: true, language: "goose", revision: 2020+i, .. };
+                    let at = line.len*30+6+(if moving && i == count-1 { step%12 } else { 0 });
+                    let selection = [hx::point(at)];
+                    let pane = tui::rect(i*(160/count),0,160/count-1,49);
+                    tui::draw_view(f,pane,views[i],text,selection,0,"sample.goose","normal",
+                                   false,i == count-1,opts);
+                }
+                out.clear();
+                tui::end_frame(f,out);
+                emitted += out.len;
+            }
+            print("split ",count,if moving { " moving " } else { " static " },
+                  (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+        }
+    }
+}
+
+fn picker_frames() {
+    let count = 4096;
+    let frames = 120;
+    var items: u8[>..] = [];
+    var out: u8[>..] = [];
+    var f = tui::Frame {};
+    for title in ["Files","Buffers","Diagnostics"] {
+        items.clear();
+        for row in count {
+            if title == "Buffers" { format(items,row,"\t+\t"); }
+            if title == "Diagnostics" {
+                format(items,"WARN\trust-analyzer\tE9876\tunknown field in sample_document_",row," (type 表)\n");
+            } else {
+                format(items,"vendor/source/examples/helix-term/src/commands/interactive/表/sample_document_",row,".rs\n");
+            }
+        }
+        let start = clock_ns();
+        var emitted = 0;
+        for step in frames {
+            tui::begin_frame(f,160,50,"default");
+            tui::picker(f,title,"smdoc",items,step,count,-1,"","",-1,tui::Options {},count);
+            out.clear();
+            tui::end_frame(f,out);
+            emitted += out.len;
+        }
+        print("picker ",title," ",(clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
     }
 }

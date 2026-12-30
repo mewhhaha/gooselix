@@ -5,6 +5,7 @@ namespace walk;
 
 import os;
 import loader.glob;
+import core.chars;
 import stdx.path;
 import term.settings;
 
@@ -60,19 +61,32 @@ fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
     var start = 0;
     var end = raw.len;
     if end > 0 && raw[end - 1] == '\r' { end -= 1; }
-    while end > 0 && raw[end - 1] == ' ' && (end == 1 || raw[end - 2] != '\\') { end -= 1; }
+    if !ends_with(raw[..end],"\\ ") {
+        while end > 0 && hx::char_is_space(hx::char_before(raw,end)) {
+            end = hx::prev_char(raw,end);
+        }
+    }
     if end == 0 || raw[0] == '#' { return; }
     let negate = raw[0] == '!';
     if negate { start += 1; }
-    let directory = raw[end - 1] == '/';
-    if directory { end -= 1; }
-    if start >= end { return; }
-    let leading = raw[start] == '/';
+    let leading = start < end && raw[start] == '/';
     if leading { start += 1; }
+    let directory = start < end && raw[end - 1] == '/';
+    if directory {
+        end -= 1;
+        if start < end && raw[end - 1] == '\\' { end -= 1; }
+    }
     if start >= end { return; }
     let spec = raw[start..end];
-    let anchored = leading || glob::relative(spec);
-    let pattern,ok = glob::compile(r.patterns,spec,false);
+    let relative = !leading && !contains(spec,'/');
+    // GitignoreBuilder prefixes relative globs with "**/". Basename
+    // matching is equivalent unless a character class can consume '/'.
+    let anchored = !relative || contains(spec,'[');
+    var actual: u8[>..] = [];
+    if relative && anchored { actual.append("**/"); }
+    actual.append(spec);
+    if ends_with(actual,"/**") { actual.append("/*"); }
+    let pattern,ok = glob::compile_set(r.patterns,actual,glob::Mode.Ignore);
     if !ok { return; }
     r.list.push(Rule { pattern:pattern,base:base,source:source,directory:directory,
                        anchored:anchored,negate:negate });

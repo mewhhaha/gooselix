@@ -484,3 +484,74 @@ fn main() -> io::Result<()> {
     out.flush()
 }
 """
+
+
+WORKSPACE = r"""
+use grep_regex::{RegexMatcherBuilder, RegexMatcher};
+use grep_searcher::{sinks, BinaryDetection, SearcherBuilder};
+use helix_core::editor_config::EditorConfig;
+use helix_core::syntax::config::{FileType,GlobSet};
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::io::{self, Read, Write};
+fn main() -> io::Result<()> {
+    let mut buffer = String::new();
+    io::stdin().read_to_string(&mut buffer)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    let mut searcher = SearcherBuilder::new().binary_detection(BinaryDetection::quit(b'\x00')).multi_line(true).build();
+    let mut expressions: [Option<(&str,Option<RegexMatcher>)>;2] = [None,None];
+    let mut ignores: Option<(&str,Gitignore)> = None;
+    let mut section: Option<&str> = None;
+    let mut language: Option<(&str,Option<GlobSet>)> = None;
+    let root = std::env::current_dir()?;
+    for row in buffer.split_terminator('\0') {
+        let (mode, rest) = row.split_once('\t').unwrap();
+        let (pattern, text) = rest.split_once('\t').unwrap();
+        if mode == "E" {
+            if section != Some(pattern) {
+                std::fs::write(root.join(".editorconfig"),format!("root = true\n[{pattern}]\ntrim_trailing_whitespace = true\n"))?;
+                section = Some(pattern);
+            }
+            let cfg = EditorConfig::find(&root.join(text));
+            write!(out,"{}",cfg.trim_trailing_whitespace.unwrap_or(false) as u8)?;
+        } else if mode == "L" {
+            if language.as_ref().map(|(p,_)| *p) != Some(pattern) {
+                let t = serde_json::from_value::<FileType>(serde_json::json!({"glob":pattern}));
+                let matcher = match t {
+                    Ok(FileType::Glob(glob)) => serde_json::from_value(serde_json::json!([glob.glob()])).ok(),
+                    _ => None,
+                };
+                language = Some((pattern,matcher));
+            }
+            let matched = language.as_ref().unwrap().1.as_ref().is_some_and(|g| g.is_match(text));
+            write!(out,"{}",matched as u8)?;
+        } else if mode == "G" || mode == "D" {
+            if ignores.as_ref().map(|(p,_)| *p) != Some(pattern) {
+                let mut builder = GitignoreBuilder::new("");
+                for line in pattern.lines() { let _ = builder.add_line(None,line); }
+                ignores = Some((pattern,builder.build().unwrap()));
+            }
+            let matched = ignores.as_ref().unwrap().1.matched(text,mode == "D");
+            write!(out,"{}",matched.is_ignore() as u8)?;
+        } else {
+            let smart = mode == "1";
+            let slot = &mut expressions[smart as usize];
+            if slot.as_ref().map(|(p,_)| *p) != Some(pattern) {
+                *slot = Some((pattern,RegexMatcherBuilder::new().case_smart(smart).multi_line(true).build(pattern).ok()));
+            }
+            if let Some((_,Some(matcher))) = slot {
+                let sink = sinks::UTF8(|start, block| {
+                    let first = start as usize - 1;
+                    let last = first + block.lines().count() - 1;
+                    write!(out,"{first},{last};")?;
+                    Ok(true)
+                });
+                searcher.search_reader(&*matcher,text.as_bytes(),sink)?;
+            } else {
+                write!(out,"!")?;
+            }
+        }
+        write!(out,"\0")?;
+    }
+    out.flush()
+}
+"""

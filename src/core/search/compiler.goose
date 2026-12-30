@@ -119,7 +119,8 @@ fn literal_plan(p: Program&) {
         if insensitive && (flags & ASCII) == 0 && (op.value == 'k' || op.value == 's') {
             p.extended_fold = true;
         }
-        push_utf8(p.literal,op.value);
+        if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
+        else { push_utf8(p.literal,op.value); }
         pc = op.next;
     }
     if p.ops[pc].kind != Kind.Accept || p.literal.len == 0 {
@@ -158,7 +159,8 @@ fn start_plan(p: Program&) {
     }
     if op.kind == Kind.Literal {
         p.leading = [false;256];
-        p.leading[leading_byte(op.value)] = true;
+        let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
+        p.leading[first] = true;
         if (op.flags & IGNORE_CASE) != 0 {
             var other = next_fold(op.value);
             while other != op.value {
@@ -169,7 +171,8 @@ fn start_plan(p: Program&) {
         p.filter_start = true;
     } else if op.kind == Kind.Class && p.members.len <= 64 {
         p.leading = [false;256];
-        for ch in 128 { p.leading[ch] = member_matches(p,op.value,ch,op.flags); }
+        let limit = if (op.flags & BYTE_MATCH) != 0 { 256 } else { 128 };
+        for ch in limit { p.leading[ch] = member_matches(p,op.value,ch,op.flags); }
         // Unicode classes can contain non-ASCII scalars. Leave those
         // candidates to the full evaluator, excluding continuation bytes.
         if (op.flags & ASCII) == 0 {
@@ -179,7 +182,26 @@ fn start_plan(p: Program&) {
     }
 }
 
-fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&) -> bool {
+// grep-regex/src/ast.rs inspects literal scalars and both ends of each
+// character range. Flags, group names, escapes and property names do
+// not contribute uppercase letters. A literal-free query stays sensitive.
+fn smart_literals(p: const Program&) -> bool {
+    var literal = false;
+    for node in p.nodes {
+        if node.kind != Kind.Literal { continue; }
+        if hx::char_is_uppercase(node.value) { return false; }
+        literal = true;
+    }
+    for item in p.members {
+        if item.kind != Test.Range || item.b < item.a { continue; }
+        if hx::char_is_uppercase(item.a) || hx::char_is_uppercase(item.b) { return false; }
+        literal = true;
+    }
+    return literal;
+}
+
+fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&,
+           workspace: bool = false) -> bool {
     p.at = 0;
     p.entry = 0;
     p.work = 0;
@@ -194,13 +216,24 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.ascii_fold = false;
     p.extended_fold = false;
     p.filter_start = false;
+    p.workspace = workspace;
+    p.byte_mode = false;
     p.anchored = false;
     let _ = add_group(p,"");
     var flags = MULTILINE;
-    if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
+    if smart_case && workspace { flags |= AUTO_CASE; }
+    else if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
     if crlf { flags |= CRLF; }
     let expression_id = expression(p,src,flags,0);
     if p.at != src.len { fail(p,"unopened group"); }
+    if p.error.len == 0 && smart_case && workspace {
+        let insensitive = smart_literals(p);
+        for &node in p.nodes {
+            if (node.flags & AUTO_CASE) == 0 { continue; }
+            node.flags &= ~AUTO_CASE;
+            if insensitive { node.flags |= IGNORE_CASE; }
+        }
+    }
     if p.error.len == 0 {
         let accept = emit(p,Op { kind: Kind.Accept, .. });
         p.entry = compile_sequence(p,expression_id,accept);
@@ -212,6 +245,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         var groups = 1;
         for op in p.ops { if op.kind == Kind.Save { groups = max(groups,op.value/2+1); } }
         p.groups.pop_n(p.groups.len-groups);
+    }
+    if workspace {
+        for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
     literal_plan(p);
     if p.literal.len == 0 { start_plan(p); }

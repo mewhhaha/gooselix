@@ -5,6 +5,8 @@ import std;
 import tui.backend.protocol;
 import tui.widgets.borders;
 import tui.widgets.list;
+import tui.widgets.reflow;
+import tui.widgets.paragraph;
 import term.ui.markdown;
 
 fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool) -> Rect {
@@ -39,6 +41,7 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
 }
 
 fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
+    if title == "Variables" { variables_popup(f,body); return; }
     var doc = Markdown {};
     var rows: TextLine[>..] = [];
     let margin = if title.len == 0 { 2 } else { 4 };
@@ -75,4 +78,45 @@ fn popup_scroll(f: Frame&, rows: i64, height: i64, half_pages: i64) -> i64 {
     f.popup_scrollable = rows > height;
     f.popup_pages = (offset+step-1)/step;
     offset
+}
+
+// commands/dap.rs::dap_variables uses Popup<Text>. Debugger values are
+// literal, even if a string contains backticks, links or Markdown syntax.
+fn variables_popup(f: Frame&, body: const u8[:]) {
+    let limit,draw = popup_limits(f,false,popup_border());
+    if area(limit) == 0 { return; }
+    var lines: TextLine[>..] = [];
+    item_lines(body,lines);
+    var spans: Highlight[>..] = [];
+    let heading = get_style(f.theme,"ui.linenr.selected");
+    let text = get_style(f.theme,"ui.text.focus");
+    let kind = get_style(f.theme,"ui.text");
+    var width = 0;
+    for line in lines {
+        let value = body[line.start..line.end];
+        width = max(width,text_width(value));
+        if starts_with(value,"▸ ") {
+            spans.push(Highlight { start: line.start, end: line.end, style: heading, .. });
+            continue;
+        }
+        let equal = find(value," = ");
+        if equal < 0 {
+            spans.push(Highlight { start: line.start, end: line.end, style: text, .. });
+            continue;
+        }
+        let end = line.start+equal;
+        let colon = find(value[..equal],": ");
+        let name_end = if colon < 0 { end } else { line.start+colon };
+        spans.push(Highlight { start: line.start, end: name_end, style: text, .. });
+        if colon >= 0 {
+            spans.push(Highlight { start: name_end+2, end: end, style: kind, .. });
+        }
+        spans.push(Highlight { start: end+3, end: line.end, style: text, .. });
+    }
+    let base = themed(f,"ui.popup");
+    let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base);
+    var rows: TextLine[>..] = [];
+    let _ = wrap_text(body,a.width,false,rows);
+    paragraph(f,a,body,rows,0,base,spans);
+    f.popup_pages = 0;
 }

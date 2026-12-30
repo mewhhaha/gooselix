@@ -166,7 +166,8 @@ fn tag_menu(workspace: bool, refresh: bool) {
         let item = Item { kind: ItemKind.Symbol, start: row.start, end: row.end,
                           row: row.row, last_row: row.last_row, .. };
         if workspace {
-            let relative = if file.len == 0 { "[scratch]" } else { path::relative(file, scan.workspace) };
+            let relative = if file.len == 0 { "[scratch]" } else if file == scan.workspace { "" }
+                           else { path::relative(file, scan.workspace) };
             add_row([kind, name, relative], item, file);
         } else { add_row([kind, name], item); }
     }
@@ -184,10 +185,12 @@ fn start_tags(pattern: const u8[:]) {
         tag_menu(true, true);
         return;
     }
-    let base = if buffer.path.len > 0 { path::parent(buffer.path) } else { buffer.cwd[..] };
+    // find_workspace_in starts at the file itself. With no marker, only
+    // open documents participate and the active file has an empty path.
+    let base = if buffer.path.len > 0 { buffer.path[..] } else { buffer.cwd[..] };
     path::workspace(base, scan.workspace);
     var rules = walk::Rules { patterns: tag_patterns, list: tag_rules, options: syntax_options };
-    scan.done = !walk::begin(tag_walk, rules, scan.workspace, err);
+    scan.done = scan.workspace == buffer.path || !walk::begin(tag_walk, rules, scan.workspace, err);
     if err.len > 0 { status(err, event::Severity.Error); }
     scan.running = true;
 }
