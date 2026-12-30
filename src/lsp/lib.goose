@@ -254,39 +254,6 @@ fn completion_range(text: const u8[:], primary: i64, replacement: hx::Range,
     find_completion_range(text, replace, cursor)
 }
 
-struct OrderedEdit { start: i64, end: i64, order: i64, value: const u8[:] }
-
-fn generate_transaction_from_edits(doc: Document, edits: const TextEdit[:],
-                                   changes: diff::Change[>..]&, data: u8[>..]&) {
-    assert(changes.len == 0 && data.len == 0);
-    var ordered: OrderedEdit[>..] = [];
-    for e, i in edits {
-        let start = lsp_pos_to_pos(doc, e.range.start);
-        let end = lsp_pos_to_pos(doc, e.range.end);
-        if start >= 0 && end >= start {
-            ordered.push(OrderedEdit { start, end, i, e.new_text });
-        }
-    }
-    if ordered.len == 1 && ordered[0].start == 0 && ordered[0].end == doc.text.len {
-        data.append(ordered[0].value);
-        var minimal: diff::Change[>..] = [];
-        diff::compare_ropes(doc.text, data, minimal);
-        changes.append(minimal);
-        return;
-    }
-    // Preserve insertion order for text edits at the same gap. Earlier
-    // ranges win when a server sends overlapping edits (Helix #15514).
-    sort(ordered) { a, b => a.start < b.start || (a.start == b.start && a.order < b.order) };
-    var end = 0;
-    for edit in ordered {
-        if edit.start < end { continue; }
-        let a = data.len;
-        data.append(edit.value);
-        changes.push(diff::Change { edit.start, edit.end, a, data.len });
-        end = edit.end;
-    }
-}
-
 fn encode_uri(path: const u8[:], out: u8[>..]&) {
     let _ = uri::from_file_path(path,out);
 }

@@ -1,4 +1,5 @@
 import lsp.position_cache;
+import lsp.text_edits;
 import dap.stack;
 import dap.breakpoints;
 import dap.client;
@@ -738,6 +739,29 @@ fn test_edits() {
     check_edits("abcdef", [edit(0, 4, 0, 5, "Y"), edit(0, 0, 0, 1, "X")], "XbcdYf");
     check_edits("abcdef", [edit(0, 0, 0, 6, "abc-def")], "abc-def");
     check_edits("x", [edit(0, 0, 0, 0, "a"), edit(0, 0, 0, 0, "b")], "abx");
+    check_edits("x", [], "x");
+    // All coordinates clamp to the same gap. Sort by protocol order,
+    // preserving the wire order within each equal start position.
+    check_edits("x", [edit(7, 0, 7, 0, "e"), edit(0, 9, 0, 9, "c"), edit(0, 9, 0, 9, "d"),
+                      edit(0, 2, 0, 2, "b"), edit(0, 1, 0, 1, "a")], "xabcde");
+    var text: u8[>..] = [];
+    var expected: u8[>..] = [];
+    var edits: lsp::TextEdit[>..] = [];
+    for i in 4096 {
+        text.append("💡abcdef");
+        expected.append("💡xydef");
+        let p = (i * 5417 % 4096) * 8 + 2;
+        edits.push(edit(0, p, 0, p + 3, "xy"));
+    }
+    check_edits(text, edits, expected);
+
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let list, err = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":2},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"discard\"},{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"B\"}]", nodes, decoded);
+    assert(err.len == 0);
+    edits.clear();
+    assert(lsp::read_edits(list, edits));
+    check_edits("abc", edits, "aBc");
 }
 
 fn test_pool_replacement() {

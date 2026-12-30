@@ -85,9 +85,11 @@ fn read_edits(nodes: json::Node?, out: TextEdit[>..]&) -> bool {
     while entry {
         let text, ok = json::as_string(json::member(entry, "newText"));
         let range = read_range(json::member(entry, "range"));
-        if !ok || range.start.line < 0 || range.start.character < 0 || range.end.character < 0 ||
-           range.end.line < range.start.line ||
-           (range.end.line == range.start.line && range.end.character < range.start.character) {
+        // LSP positions use unsigned 32-bit coordinates. A structurally
+        // valid reversed span is handled separately after position mapping.
+        if !ok || range.start.line < 0 || range.start.character < 0 || range.end.line < 0 || range.end.character < 0 ||
+           range.start.line > 4294967295 || range.start.character > 4294967295 ||
+           range.end.line > 4294967295 || range.end.character > 4294967295 {
             valid = false;
         } else { out.push(TextEdit { range, text }); }
         entry .= entry.next;

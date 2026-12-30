@@ -3,6 +3,7 @@ namespace svc;
 
 import stdx.cpu;
 import lsp.documents;
+import lsp.position_cache;
 import lsp.path;
 import lsp.filter;
 import lsp.connections;
@@ -581,10 +582,13 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     for r in ranges { edits.push(Insertion { r.anchor, r.head, true, text }); }
     var additional: lsp::TextEdit[>..] = [];
     let _ = lsp::read_edits(extra, additional);
+    var positions = lsp::PositionCursor {};
+    let offsets = completion_offsets(provider);
+    let doc = document();
     for e in additional {
-        let range = lsp::shifted_completion(e.range, completion_offsets(provider));
-        let a = lsp::lsp_pos_to_pos(document(), range.start);
-        let b = lsp::lsp_pos_to_pos(document(), range.end);
+        let range = lsp::shifted_completion(e.range, offsets);
+        let a = lsp::cached_position(doc, range.start, positions);
+        let b = lsp::cached_position(doc, range.end, positions);
         if a < 0 || b < a || (a < target.head && target.anchor < b) { continue; }
         edits.push(Insertion { a, b, false, e.new_text });
     }

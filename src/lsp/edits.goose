@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.connections;
+import lsp.text_edits;
 import lsp.resources;
 import lsp_types.completion;
 import view.encoding;
