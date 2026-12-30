@@ -45,7 +45,6 @@ fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool 
         var empty: u8[>..] = [];
         return editor::shell_output(h,"","",empty,err);
     }
-    let _ = unix::hx_eof(proc::children[h-1].io);
     jobs.push(Job { handle:h, .. });
     return true;
 }
@@ -113,10 +112,10 @@ fn compact(last: Stream&, growth: i64, limit: i64) -> bool {
     true
 }
 
-fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool) -> i64 {
+fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool, pipe: bool) -> i64 {
     if stream.done { return 0; }
     data.clear();
-    let n = proc::drain(fd,data);
+    let n = proc::drain(fd,data,268435456,pipe);
     if n < 0 { stream.done = true; return 0; }
     if n == 0 || discard { return n; }
     if stream.size+n > stream.capacity {
@@ -176,8 +175,8 @@ fn stop() {
 fn pump(job: Job&, data: u8[>..]&) {
     let child = proc::children[job.handle-1];
     for _ in 8 {
-        let n = read(job.output,child.io,data,job.url.size > 0);
-        let m = read(job.errors,child.err,data,job.url.size > 0);
+        let n = read(job.output,child.io,data,job.url.size > 0,child.pipes);
+        let m = read(job.errors,child.err,data,job.url.size > 0,child.pipes);
         if n < 0 || m < 0 || job.output.size > 268435456 || job.errors.size > 16777216 {
             proc::cancel_group(job.handle);
             job.handle = 0;

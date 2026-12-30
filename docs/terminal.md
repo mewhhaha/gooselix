@@ -229,12 +229,18 @@ views when more than one document is open. The other modes are `"always"`
 and the default `"never"`. Modified tabs show `[+]`.
 
 The `:sh` command starts a background job in the current directory. Each job
-uses the shell and arguments set in `editor.shell`. Its standard input is
-closed. You can edit or start another job while it runs. The result appears
+uses the shell and arguments set in `editor.shell`. You can edit or start
+another job while it runs. The result appears
 in a scrollable popup at the cursor row. Standard error takes precedence
 over standard output. Exiting the editor stops unfinished shell jobs and
 their process groups. In headless mode, `:sh` waits for completion. Filters
 such as `:pipe` always wait so their edits apply to the invoking selections.
+
+Shell filters read each selection through a pipe. Programs can reopen
+`/dev/stdin`, `/dev/stdout` and `/dev/stderr`. The editor drains both
+output pipes as it writes, even when a command produces more than one
+pipe buffer before reading. `:sh`, `:insert-output`, `:append-output`
+and `%sh{…}` read from `/dev/null`.
 
 The shell lookup tries names in `PATH` order. A script with a missing
 interpreter can yield to a later match. If no candidate starts, the

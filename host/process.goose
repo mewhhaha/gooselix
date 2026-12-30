@@ -1,5 +1,5 @@
 // Unix process transport for git, formatters, language servers and shell
-// commands. A separate socket for stderr keeps protocol bytes unambiguous.
+// commands. A separate stderr channel keeps protocol bytes unambiguous.
 fn socket_pair(pair: u8[:]) -> i64 {
     return call(sys::SOCKETPAIR, 1, 0x80001, 0, host_address(pair)); // AF_UNIX, STREAM | CLOEXEC
 }
@@ -7,6 +7,41 @@ fn socket_pair(pair: u8[:]) -> i64 {
 fn pair_close(pair: u8[:]) {
     let _ = hx_close(host_load32(host_address(pair)));
     let _ = hx_close(host_load32(host_address(pair)+4));
+}
+
+// Leave the child's pipe ends blocking so commands can use ordinary stdio
+// and reopen /dev/stdin and /dev/stdout. Only the editor multiplexes I/O.
+fn channel(pair: u8[:], pipe: bool, input: bool = false) -> i64 {
+    if !pipe { return socket_pair(pair); }
+    let rc = call(sys::PIPE2,host_address(pair),0x80000); // O_CLOEXEC
+    if rc < 0 { return rc; }
+    let parent = host_load32(host_address(pair)+(if input { 4 } else { 0 }));
+    let status = call(sys::FCNTL,parent,4,0x800); // F_SETFL O_NONBLOCK
+    if status < 0 { pair_close(pair); }
+    return status;
+}
+
+// Unlike send(MSG_NOSIGNAL), write to a pipe with a closed reader also
+// sends SIGPIPE. Block it for this write and consume it on EPIPE before
+// restoring the caller's signal mask. No change to child dispositions.
+export fn hx_pipe_send(ptr: i64, len: i64, fd: i64) -> i64 {
+    let data = span(ptr,len);
+    var mask: u8[8] = [0;8];
+    var old: u8[8] = [0;8];
+    let bit = 1 << 12;
+    let p = host_address(mask[..]);
+    host_store64(p,bit);
+    let status = call(sys::RT_SIGPROCMASK,0,p,host_address(old[..]),8);
+    if status < 0 { return status; }
+    let rc = call(sys::WRITE,fd,data,len);
+    if (host_load64(host_address(old[..])) & bit) == 0 {
+        if rc == -32 {
+            var now: u8[16] = [0;16];
+            let _ = call(sys::RT_SIGTIMEDWAIT,p,0,host_address(now[..]),8);
+        }
+        let _ = call(sys::RT_SIGPROCMASK,1,p,0,8);
+    }
+    return rc;
 }
 
 // Index NUL-terminated strings. Neither guest offsets nor native addresses
@@ -67,8 +102,8 @@ fn launch_error(fd: i64, pid: i64) -> i64 {
 }
 
 export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64, flags: i64) -> i64 {
-    if len <= 1 || len > 262144 || count != 2 { return -7; }
-    let descriptors = span(fds,8);
+    if len <= 1 || len > 262144 || count != 3 { return -7; }
+    let descriptors = span(fds,12);
     var cwd: u8[4096] = [0;4096];
     if size != 0 && !path_string(dir,size,cwd[..]) { return -22; }
     var command: u8[262144] = [0;262144];
@@ -83,18 +118,27 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     if env_len < 0 { return env_len; }
     if !index_strings(env[..env_len], envp[..]) { return -7; }
 
-    var io: u8[8] = [0;8];
-    var err: u8[8] = [0;8];
-    let rc = socket_pair(io[..]);
-    if rc < 0 { return rc; }
-    let rc2 = socket_pair(err[..]);
-    if rc2 < 0 { pair_close(io[..]); return rc2; }
     let group = (flags & 1) != 0;
     let shell = (flags & 2) != 0;
+    let filter = shell && (flags & 4) != 0;
+    var io: u8[8] = [0;8];
+    var err: u8[8] = [0;8];
+    var input: u8[8] = [0;8];
     var launch: u8[8] = [0;8];
+    let rc = channel(io[..],shell);
+    if rc < 0 { return rc; }
+    let rc2 = channel(err[..],shell);
+    if rc2 < 0 { pair_close(io[..]); return rc2; }
     if shell {
         let rc3 = socket_pair(launch[..]);
         if rc3 < 0 { pair_close(io[..]); pair_close(err[..]); return rc3; }
+    }
+    if filter {
+        let rc4 = channel(input[..],true,true);
+        if rc4 < 0 {
+            pair_close(launch[..]); pair_close(io[..]); pair_close(err[..]);
+            return rc4;
+        }
     }
     let report = if shell { host_load32(host_address(launch[..])+4) } else { -1 };
     let child = host_load32(host_address(io[..])+4);
@@ -102,6 +146,7 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     // SIGCHLD with no shared state is fork on both architectures.
     let pid = call(sys::CLONE,17);
     if pid < 0 {
+        if filter { pair_close(input[..]); }
         if shell { pair_close(launch[..]); }
         pair_close(io[..]); pair_close(err[..]);
         return pid;
@@ -112,7 +157,14 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
         if group { require_launch(call(sys::SETPGID,0,0),report); }
         let _ = signal_mask(false);
         if size != 0 { require_launch(call(sys::CHDIR,host_address(cwd[..])),report); }
-        require_launch(call(sys::DUP3,child,0),report);
+        var source = child;
+        if filter { source = host_load32(host_address(input[..])); }
+        else if shell {
+            let path: u8[10] = "/dev/null\0";
+            source = call(sys::OPENAT,-100,host_address(path[..]),0x80000);
+            require_launch(source,report);
+        }
+        require_launch(call(sys::DUP3,source,0),report);
         require_launch(call(sys::DUP3,child,1),report);
         require_launch(call(sys::DUP3,errors,2),report);
         require_launch(call(sys::EXECVE,host_address(command[..]),host_address(argv[..])+8,
@@ -124,10 +176,16 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     if shell {
         let _ = hx_close(report);
         let error = launch_error(host_load32(host_address(launch[..])),pid);
-        if error < 0 { pair_close(io[..]); pair_close(err[..]); return error; }
+        if error < 0 {
+            if filter { pair_close(input[..]); }
+            pair_close(io[..]); pair_close(err[..]);
+            return error;
+        }
     }
     let _ = hx_close(child);
     let _ = hx_close(errors);
+    if filter { let _ = hx_close(host_load32(host_address(input[..]))); }
+    host_store32(descriptors+8,if filter { host_load32(host_address(input[..])+4) } else { -1 });
     host_store32(descriptors,host_load32(host_address(io[..])));
     host_store32(descriptors+4,host_load32(host_address(err[..])));
     return pid;

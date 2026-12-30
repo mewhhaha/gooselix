@@ -8,7 +8,9 @@ import platform.socket;
 
 enum Mode { Program, Shell, Filter }
 
-struct Child { pid: i64, io: i64, err: i64 }
+// Ordinary protocol processes use one duplex socket plus stderr. Shell
+// commands have independent output pipes. Only filters have a third pipe.
+struct Child { pid: i64, io: i64, err: i64, input: i64 = -1, pipes: bool = false }
 var children: Child[>..] = [];
 
 // Use the same candidate order for discovery and execution. If a candidate
@@ -67,7 +69,8 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
          group: bool = false, mode: Mode = Mode.Program) -> i64 {
-    let flags = (if group { 1 } else { 0 }) | (if mode == Mode.Program { 0 } else { 2 });
+    let streams = if mode == Mode.Program { 0 } else if mode == Mode.Filter { 6 } else { 2 };
+    let flags = streams | (if group { 1 } else { 0 });
     let launched = search(program,mode != Mode.Program) { path =>
         spawn_at(path,program,arguments,cwd,flags)
     };
@@ -88,10 +91,10 @@ fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
         cmd.append(arguments);
         if arguments[arguments.len-1] != 0 { cmd.push(0); }
     }
-    var fds: i32[2] = [-1,-1];
+    var fds: i32[3] = [-1,-1,-1];
     let pid = unix::hx_spawn(cmd,cwd,fds[..],flags);
     if pid <= 0 { return pid; }
-    let child = Child { pid:pid, io:fds[0], err:fds[1] };
+    let child = Child { pid:pid, io:fds[0], err:fds[1], input:fds[2], pipes:(flags & 2) != 0 };
     return track(child);
 }
 
@@ -110,9 +113,9 @@ fn alive(handle: i64) -> bool {
 // At most one packet per call to keep the UI responsive to keystrokes.
 // Zero means "try later", -1 is EOF, -27 is an oversized response.
 // Validate the next packet before extending the caller's sparse stack.
-fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
+fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456, pipe: bool = false) -> i64 {
     var buf: u8[32768] = [0;32768];
-    let n = unix::hx_receive(buf[..],fd);
+    let n = if pipe { unix::hx_read(buf[..],fd) } else { unix::hx_receive(buf[..],fd) };
     if n > 0 {
         if n > min(limit,unix::document_limit())-out.len { return -27; }
         out.append(buf[..n]);
@@ -148,8 +151,17 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
     return true;
 }
 
+fn close_input(handle: i64) {
+    let c = children[handle-1];
+    if c.input >= 0 {
+        let _ = unix::hx_close(c.input);
+        children[handle-1].input = -1;
+    } else if !c.pipes { let _ = unix::hx_eof(c.io); }
+}
+
 fn release(handle: i64) {
     let c = children[handle-1];
+    if c.input >= 0 { let _ = unix::hx_close(c.input); }
     let _ = unix::hx_close(c.io);
     if c.err >= 0 { let _ = unix::hx_close(c.err); }
     children[handle-1].pid = 0;
@@ -197,7 +209,7 @@ fn cancel_group(h: i64) {
 }
 
 // Multiplex writes, stdout and stderr. Waiting for all input to be consumed
-// before reading output would deadlock on a filter larger than a socket buffer.
+// before reading output would deadlock on a filter larger than a pipe buffer.
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
        input: const u8[:], out: u8[>..]&, errors: u8[>..]&,
        mode: Mode = Mode.Program) -> i64 {
@@ -205,20 +217,23 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
     if h <= 0 { return h; }
     let c = children[h-1];
     var pos = 0;
-    var eof = false;
+    var eof = mode == Mode.Shell;
     var done = false;
     var err_done = false;
     let first = out.len;
     let error_first = errors.len;
-    while !done || !err_done {
-        if !eof && pos == input.len { let _ = unix::hx_eof(c.io); eof = true; }
+    loop {
         if !eof {
-            let n = unix::hx_send(input[pos..],c.io);
-            if n > 0 { pos += n; }
-            else if n != -11 { eof = true; }
+            if pos < input.len {
+                let n = if c.pipes { unix::hx_pipe_send(input[pos..],c.input) }
+                        else { unix::hx_send(input[pos..],c.io) };
+                if n > 0 { pos += n; }
+                else if n != -11 { pos = input.len; }
+            }
+            if pos == input.len { close_input(h); eof = true; }
         }
-        let stdout = if done { -1 } else { drain(c.io,out) };
-        let stderr = if err_done { -1 } else { drain(c.err,errors,16777216) };
+        let stdout = if done { -1 } else { drain(c.io,out,268435456,c.pipes) };
+        let stderr = if err_done { -1 } else { drain(c.err,errors,16777216,c.pipes) };
         if stdout == -27 || stderr == -27 {
             out.pop_n(out.len-first);
             errors.pop_n(errors.len-error_first);
@@ -227,10 +242,12 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
         }
         done = stdout < 0;
         err_done = stderr < 0;
-        if done && err_done { break; }
-        if !eof && pos == input.len { continue; }
-        let ready = unix::hx_poll(if done { -1 } else { c.io }, if err_done { -1 } else { c.err },
-                                  if eof { 1 } else { 5 }, -1);
+        // A filter can close its output early and still consume all input.
+        if done && err_done && (eof || !c.pipes) { break; }
+        let output = if done { -1 } else { c.io };
+        let error = if err_done { -1 } else { c.err };
+        let ready = if c.pipes { unix::hx_poll3(if eof { -1 } else { c.input },output,error,4,-1) }
+                    else { unix::hx_poll(if eof { output } else { c.io },error,if eof { 1 } else { 5 },-1) };
         if ready < 0 { close(h); return ready; }
     }
     release(h);
@@ -259,7 +276,7 @@ fn tcp_begin(host: const u8[:], port: i64) -> i64 {
     if scope < 0 { return -22; }
     let fd = unix::hx_tcp_begin(address,port,scope);
     if fd < 0 { return fd; }
-    return track(Child { pid:-1, io:fd, err:-1 });
+    return track(Child { pid:-1, io:fd, err:-1, .. });
 }
 
 // Return zero when connected or -EINPROGRESS while waiting. After any

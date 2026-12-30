@@ -59,12 +59,47 @@ def cases():
     yield None, ":echo %sh{printf kept; kill -TERM $$}", "kept"
 
 
-def check(path, env, command, status, reference):
+def streams():
+    for leader in ("|", ":pipe "):
+        for command in ["cat /dev/stdin", "cat /dev/stdin >/dev/stdout", "cat /dev/stdin >/dev/stderr"]:
+            yield f"{leader}{command}\r:echo %{{selection}}", "s", "sample\n"
+        yield leader + "test -p /dev/stdin && printf fifo\r:echo %{selection}", "fifo", "fifoample\n"
+    for leader in ("!", ":insert-output ", ":append-output "):
+        text = "snullample\n" if leader == ":append-output " else "nullsample\n"
+        yield leader + "test -c /dev/stdin && printf null\r:echo %{selection}", "null", text
+    check = "test -c /dev/stdin && test -p /dev/stdout && test -p /dev/stderr"
+    yield f":sh {check} || exit 14", "Command run", "sample\n"
+    yield f":echo %sh{{{check} && printf ok}}", "ok", "sample\n"
+
+
+def large_filters(path, env, reference):
+    # More than each pipe's capacity. A filter may stop reading early,
+    # write both output pipes first, or close them before reading input.
+    data = b"abc def\n" * 100000
+    for command, expected in [
+            ("head -c 1", b"a"),
+            ("cat /dev/stdin >/dev/stderr", data),
+            ("cat example.txt; cat /dev/stdin >/dev/stderr", data),
+            ("exec 1>&- 2>&-; cat > saved", b"")]:
+        for exe in (EXE, reference):
+            if not exe:
+                continue
+            path.write_bytes(data)
+            saved = path.parent / "saved"
+            saved.unlink(missing_ok=True)
+            steps = [(f"%|{command}\r:wq!\r".encode(), 15, None)]
+            assert terminal_exit(exe, path, env, steps) == 0, (exe, command)
+            assert path.read_bytes() == expected, (exe, command, path.stat().st_size)
+            if not expected:
+                assert saved.read_bytes() == data, (exe, command, saved.stat().st_size)
+
+
+def check(path, env, command, status, reference, text="sample\n"):
     keys = command.replace(">", "<gt>").replace("\r", "<ret>") + "<ret>"
     result = subprocess.run([EXE, "--json", "--keys", keys, path.name], cwd=path.parent, env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=8)
     state = json.loads(result.stdout)
-    assert state["status"] == status and state["text"] == "sample\n", (command, status, state)
+    assert state["status"] == status and state["text"] == text, (command, status, state)
     steps = [(command.encode() + b"\r", 5, status.encode()), (b":qa!\r", 5, None)]
     for exe in (EXE, reference):
         if exe:
@@ -87,10 +122,18 @@ def main():
                    XDG_CONFIG_HOME=f"{root}/config", XDG_CACHE_HOME=f"{root}/cache", XDG_DATA_HOME=f"{root}/data")
         if "HELIX_RUNTIME" in os.environ:
             env["HELIX_RUNTIME"] = os.environ["HELIX_RUNTIME"]
+        reference = args.reference and args.reference.resolve()
         for count, (shell, command, status) in enumerate(cases(), 1):
             config.write_text("" if shell is None else f"editor.shell = {json.dumps(shell)}\n")
-            check(path, env, command, status, args.reference and args.reference.resolve())
-    print(f"{count} shell command results matched in headless and interactive sessions")
+            check(path, env, command, status, reference)
+        config.write_text("")
+        for command, status, text in streams():
+            check(path, env, command, status, reference, text)
+            count += 1
+        # Compare the filter's raw bytes independently of save-time formatting.
+        config.write_text("editor.insert-final-newline = false\n")
+        large_filters(path, env, reference)
+    print(f"{count} shell command results matched in headless and interactive sessions plus 4 large filters")
 
 
 if __name__ == "__main__":
