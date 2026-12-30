@@ -118,22 +118,48 @@ fn class_union(p: Program&, chain: i64) -> i64 {
     return member(p, Member { kind: Test.Union, a: chain, .. });
 }
 
+// regex-syntax checks the height of the parsed tree. Our parser stores
+// concatenation, class unions and alternatives as linked sequences, so
+// account for their implicit parent when there is more than one child.
+struct Shape { parts: i64 = 0, depth: i64 = 0, consumes: bool = false }
+
+fn add_part(s: Shape&, depth: i64, consumes: bool = false) {
+    s.parts += 1;
+    s.depth = max(s.depth,depth);
+    s.consumes = s.consumes || consumes;
+}
+
+fn tree_height(s: Shape) -> i64 {
+    if s.parts > 1 { return s.depth+1; }
+    return s.depth;
+}
+
+fn set_height(left: i64, right: Shape) -> i64 {
+    if left < 0 { return tree_height(right); }
+    return max(left,tree_height(right))+1;
+}
+
 // Each nested class is a union of ranges and predicates. Binary set
 // operators act on complete unions, in left-to-right order.
-recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) -> i64 {
-    if depth > MAX_DEPTH { fail(p,"too many nested character classes"); return -1; }
+recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) -> i64, i64 {
+    if depth > MAX_DEPTH { fail(p,"too many nested character classes"); return -1,0; }
     skip_extended(p,src,flags);
     let inverse = eat(p,src,'^');
     if inverse && !p.workspace && (flags & ASCII) != 0 { fail(p,"class can match invalid UTF-8"); }
     var chain = -1;
     var left = -1;
     var op = Test.Union;
-    var combos = 0;
+    var left_depth = -1;
+    var right_depth = Shape {};
     // Only the leading dashes and the very first closing bracket
     // are literals before range or set-operator parsing starts.
     skip_extended(p,src,flags);
-    while eat(p,src,'-') { chain = member(p,char_range('-','-')); skip_extended(p,src,flags); }
-    if chain < 0 && eat(p,src,']') { chain = member(p,char_range(']',']')); }
+    while eat(p,src,'-') {
+        chain = member(p,char_range('-','-'));
+        add_part(right_depth,0);
+        skip_extended(p,src,flags);
+    }
+    if chain < 0 && eat(p,src,']') { chain = member(p,char_range(']',']')); add_part(right_depth,0); }
     while p.error.len == 0 {
         skip_extended(p,src,flags);
         if p.at >= src.len { fail(p,"unterminated character class"); break; }
@@ -141,20 +167,22 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
             var result = class_union(p,chain);
             if left >= 0 { result = member(p,Member { kind: op, a: left, b: result, .. }); }
             if inverse && result >= 0 { p.members[result].invert = !p.members[result].invert; }
-            return result;
+            return result,set_height(left_depth,right_depth)+1;
         }
         if peek_two(p,src,'&','&') || peek_two(p,src,'-','-') || peek_two(p,src,'~','~') {
             let right = class_union(p,chain);
             if left >= 0 { left = member(p,Member { kind: op, a: left, b: right, .. }); }
             else { left = right; }
             chain = -1;
-            combos += 1;
-            if combos + depth > MAX_DEPTH { fail(p,"too many set operators"); return -1; }
+            left_depth = set_height(left_depth,right_depth);
+            right_depth = Shape {};
+            if left_depth + depth > MAX_DEPTH { fail(p,"too many set operators"); return -1,0; }
             op = if src[p.at] == '&' { Test.Intersect } else if src[p.at] == '-' { Test.Subtract } else { Test.Xor };
             p.at += 2;
             continue;
         }
         var idx = -1;
+        var height = 0;
         if peek_two(p,src,'[',':') {
             let item, ok = posix_class(p,src);
             if ok {
@@ -164,7 +192,7 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
         }
         if idx < 0 {
             if eat(p,src,'[') {
-                idx = parse_class(p,src,flags,depth + 1);
+                idx,height = parse_class(p,src,flags,depth + 1);
             } else {
                 var item = class_atom(p,src,flags);
                 skip_extended(p,src,flags);
@@ -194,10 +222,11 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
             }
         }
         if idx < 0 { break; }
+        add_part(right_depth,height);
         p.members[idx].next = chain;
         chain = idx;
     }
-    return -1;
+    return -1,0;
 }
 
 fn escaped_node(p: Program&, src: const u8[:], flags: i64) -> Node {
@@ -306,13 +335,12 @@ fn repeat_count(p: Program&, src: const u8[:], flags: i64) -> i64 {
         skip_extended(p,src,flags);
         if count > 0xffffffff { fail(p,"invalid repetition count"); return 0; }
     }
-    if count > MAX_REPEAT { fail_size(p); return 0; }
     if p.at == start { fail(p,"missing repetition count"); }
     while hx::char_is_space(peek(p,src)) { let _ = take_char(p,src); }
     return count;
 }
 
-fn quantify(p: Program&, src: const u8[:], flags: i64, child: i64) -> i64 {
+fn quantify(p: Program&, src: const u8[:], flags: i64, child: i64, consumes: bool) -> i64 {
     skip_extended(p,src,flags);
     let c = peek(p,src);
     if c != '*' && c != '+' && c != '?' && c != '{' { return child; }
@@ -330,36 +358,53 @@ fn quantify(p: Program&, src: const u8[:], flags: i64, child: i64) -> i64 {
         skip_extended(p,src,flags);
     }
     let greedy = eat(p,src,'?') == ((flags & UNGREEDY) != 0);
+    // Hir::repetition caps repetitions of a zero-width operand at one.
+    // Preserve the optional versus required distinction for captures.
+    if !consumes {
+        low = min(low,1);
+        if high != 0 { high = 1; }
+    }
     return add_node(p,Node { kind: Kind.Repeat, value: child, low: low, high: high, greedy: greedy, .. });
 }
 
-recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i64) -> i64 {
-    if depth > MAX_DEPTH { fail(p,"too many nested groups"); return -1; }
+recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i64) -> i64, i64, bool {
+    if depth > MAX_DEPTH { fail(p,"too many nested groups"); return -1,0,false; }
     var flags = inherited;
     var seq = -1;
     var alternatives = -1;
+    var concat = Shape {};
+    var arms = Shape {};
     while p.error.len == 0 {
         skip_extended(p,src,flags);
         let c = peek(p,src);
         if c < 0 || c == ')' || c == '|' {
-            if c != '|' && alternatives < 0 { return seq; }
+            add_part(arms,tree_height(concat),concat.consumes);
+            if c != '|' && alternatives < 0 { return seq,tree_height(arms),arms.consumes; }
             alternatives = add_node(p,Node { kind: Kind.Sequence, value: seq, next: alternatives, .. });
-            if c != '|' { return add_node(p,Node { kind: Kind.Choice, value: alternatives, .. }); }
+            if c != '|' {
+                let choice = add_node(p,Node { kind: Kind.Choice, value: alternatives, .. });
+                return choice,tree_height(arms),arms.consumes;
+            }
             p.at += 1;
             seq = -1;
+            concat = Shape {};
             continue;
         }
         let _ = take_char(p,src);
         var atom = Node { kind: Kind.Literal, value: c, flags: flags, .. };
+        var height = 0;
+        var consumes = true;
         if c == '(' {
             let mode, group, flag_only = group_start(p,src,flags);
-            if flag_only { flags = mode; continue; }
-            let contents = expression(p,src,mode,depth+1);
+            if flag_only { add_part(concat,0); flags = mode; continue; }
+            let contents,nested,can_consume = expression(p,src,mode,depth+1);
             if !eat(p,src,')') { fail(p,"unclosed group"); break; }
+            height = nested+1;
+            consumes = can_consume;
             atom = Node { kind: Kind.Group, value: contents, group: group, .. };
         } else if c == '[' {
             atom.kind = Kind.Class;
-            atom.value = parse_class(p,src,flags,1);
+            atom.value,height = parse_class(p,src,flags,depth+1);
         } else if c == '\\' {
             atom = escaped_node(p,src,flags);
         } else if c == '.' {
@@ -374,23 +419,25 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             break;
         }
         if p.error.len != 0 { break; }
+        if atom.kind == Kind.Look { consumes = false; }
         if p.workspace && (flags & ASCII) != 0 &&
            (atom.kind == Kind.Dot || atom.kind == Kind.Class ||
             (atom.kind == Kind.Literal && atom.value <= 127)) {
             atom.flags |= BYTE_MATCH;
         }
         var node = add_node(p,atom);
-        var count = 0;
         while node >= 0 && p.error.len == 0 {
-            let next = quantify(p,src,flags,node);
+            let next = quantify(p,src,flags,node,consumes);
             if next == node { break; }
             node = next;
-            count += 1;
-            if count > MAX_DEPTH { fail(p,"too many nested repetitions"); }
+            if node >= 0 && p.nodes[node].high == 0 { consumes = false; }
+            height += 1;
+            if height > MAX_DEPTH { fail(p,"too many nested repetitions"); }
         }
         if node < 0 || p.error.len > 0 { break; }
+        add_part(concat,height,consumes);
         p.nodes[node].next = seq;
         seq = node;
     }
-    return seq;
+    return seq,0,false;
 }

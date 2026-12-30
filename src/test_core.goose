@@ -39,6 +39,7 @@ fn main() {
     hx::syntax_symbols("fn foo(x: usize) -> usize { x }\n",symbols);
     assert(symbols.len == 1 && symbols[0].name_start == 3);
     reverse_tests();
+    reverse_window_tests();
     search_tests();
     find_tests();
     pattern_tests();
@@ -772,6 +773,55 @@ fn counted_reverse(text: const u8[:], pattern: const u8[:], n: i64, wrap: bool, 
     let _ = hx::search(text,actual,a,pattern,-n,extend,wrap,true,err);
     assert(err.len == 0);
     assert(expected == actual && e == a);
+}
+
+fn reverse_window_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var cache = hx::ReverseSearchCache { capacity: 8, .. };
+    var text: u8[>..] = [];
+    for _ in 370 { text.append("Alpha beta kKsſ βσς\r\n"); }
+    for pattern in [".","a","\\bAlpha\\b","k","β","(?i)σ","(?i)Kſ","(?i)\\bα\\b",
+                    "absent","[a-z]","\\w","\\b.","^A","ς$","(?-m)^A"] {
+        assert(hxre::compile(p,pattern,true,true,err));
+        let width = hx::disjoint_width(p);
+        assert(width > 0);
+        hx::clear_reverse(cache);
+        var end = text.len;
+        for i in 36 {
+            if i == 19 { end = text.len; }
+            let expected = hx::last_match(p,m,text,0,end);
+            assert(hx::reverse_find(cache,p,m,text,end) == expected);
+            let start = hx::floor_char(text,i*31);
+            let a,b = hx::reverse_window(p,m,text,start,end,width);
+            assert(hx::last_match(p,m,text,a,b) == hx::last_match(p,m,text,start,end));
+            end = hx::floor_char(text,end-(if i%3 == 0 { 1 } else { 511 }));
+        }
+    }
+    for pat in ["aa","abcab","(?i)ſkS","(?i)Σaς","a+","[a-z]?","^$","a|ab"] {
+        assert(hxre::compile(p,pat,false,true,err));
+        assert(hx::disjoint_width(p) == 0);
+    }
+    // A match split across either suffix boundary must remain visible.
+    for pattern in ["α🎁b","(?i)Kσſ","needle","\\bword\\b","(?i)β","\\p{Greek}"] {
+        assert(hxre::compile(p,pattern,false,false,err));
+        for n in [1024,2048,4096] {
+            for i in 24 {
+                text.clear();
+                text.resize(70,'x');
+                text.append(" α🎁b Kσſ needle word β ");
+                text.resize(text.len+n-i,'x');
+                let stop = text.len;
+                hx::clear_reverse(cache);
+                let expected = hx::last_match(p,m,text,0,stop);
+                assert(expected.start >= 0);
+                assert(hx::reverse_find(cache,p,m,text,stop) == expected);
+                assert(hx::reverse_find(cache,p,m,text,expected.start) ==
+                       hx::last_match(p,m,text,0,expected.start));
+            }
+        }
+    }
 }
 
 fn reverse_tests() {

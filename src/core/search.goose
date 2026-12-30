@@ -206,6 +206,35 @@ fn cache_hit(cache: ReverseSearchCache&, hit: hxre::Hit) {
     cache.size += 1;
 }
 
+// A one-scalar match cannot overlap another, nor can a literal with no
+// proper prefix that is also a suffix. The final KMP failure link gives
+// that property in the same byte or folded-scalar alphabet as the scan.
+// All other patterns must preserve forward find_iter's alignment.
+fn disjoint_width(p: const hxre::Program&) -> i64 {
+    if p.run.atom >= 0 && p.run.low == 1 && p.run.high == 1 { return 4; }
+    if p.failures.len == 0 || p.failures[p.failures.len-1] != 0 { return 0; }
+    if p.symbols.len > 0 || p.extended_fold { return p.failures.len*4; }
+    return p.literal.len;
+}
+
+// Locate the final matching window by expanding toward the beginning.
+// A match starting one byte before a failed window can extend at most
+// width-1 bytes into it. Retain that overlap for the next scan.
+fn reverse_window(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
+                  start: i64, end: i64, width: i64) -> i64, i64 {
+    if width == 0 { return start,end; }
+    var span = max(1024,2*width);
+    var past = end;
+    while end-span > start {
+        let at = max(start,floor_char(text,end-span));
+        let hit = hxre::find_match(p,m,text,at,past,false);
+        if hit.start >= 0 { return hit.start,past; }
+        past = at+width-1;
+        span *= 2;
+    }
+    return start,past;
+}
+
 // A smaller end can truncate a greedy match or create an empty one.
 // Replay the latest match ending before that boundary, falling back
 // to the beginning if the seed cannot be reproduced.
@@ -221,15 +250,25 @@ fn reverse_find(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::Ma
             if item.end <= end { seed = item; break; }
         }
     }
+    let width = disjoint_width(p);
+    var past = end;
     var it = hxre::Iter {};
     if seed.start >= 0 {
+        if width > 0 {
+            cache_hit(cache,seed);
+            cache.end = end;
+            return seed;
+        }
         it.at = seed.start;
         let first = hxre::next_match(p,m,text,it,end,false);
         if first.start == seed.start && first.end == seed.end { cache_hit(cache,first); }
         else { clear_reverse(cache); it = hxre::Iter {}; }
-    } else { clear_reverse(cache); }
-    while it.at <= end {
-        let hit = hxre::next_match(p,m,text,it,end,false);
+    } else {
+        clear_reverse(cache);
+        it.at,past = reverse_window(p,m,text,0,end,width);
+    }
+    while it.at <= past {
+        let hit = hxre::next_match(p,m,text,it,past,false);
         if hit.start < 0 { break; }
         cache_hit(cache,hit);
     }
@@ -354,7 +393,10 @@ fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
         if hit.start < 0 && wrap {
             clear_reverse(cache);
             if forward { hit = hxre::find_match(program,machine,text,0,text.len,false); }
-            else { hit = last_match(program,machine,text,start,text.len); }
+            else {
+                let at,past = reverse_window(program,machine,text,start,text.len,disjoint_width(program));
+                hit = last_match(program,machine,text,at,past);
+            }
             if hit.start >= 0 { search_wrapped = true; }
         }
         if hit.start < 0 { search_exhausted = true; }

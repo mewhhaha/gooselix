@@ -61,6 +61,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
             }
             continuation = combined;
         } else if node.kind == Kind.Repeat {
+            if node.low > MAX_REPEAT || node.high > MAX_REPEAT { fail_size(p); return -1; }
             let stop = continuation;
             var required = node.low;
             if node.high < 0 {
@@ -432,8 +433,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     if smart_case && workspace { flags |= AUTO_CASE; }
     else if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
     if crlf { flags |= CRLF; }
-    let expression_id = expression(p,src,flags,0);
+    let expression_id,nesting,_ = expression(p,src,flags,0);
     if p.at != src.len { fail(p,"unopened group"); }
+    if nesting > MAX_DEPTH { fail(p,"pattern too deeply nested"); }
     if p.error.len == 0 && smart_case && workspace {
         let insensitive = smart_literals(p);
         for &node in p.nodes {

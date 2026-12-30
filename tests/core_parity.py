@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "nesting": "e3aafc6eb7f332ff6e9ca34b71e1cadf537dafefc77f2108bab2ffb378f2a9c2",
     "alternatives": "6e6aadf79e2f48f68d92912926802af44ea4c89f891608df372b0a2e7b5c8bdd",
     "grammar": "b79914af478cf9df42f055cbab91ed7103cde1519f5d271781fcd7d4832885c4",
     "increments": "fe2d71662bd83998c80aef26b48a910a07d8d6299e461a4032243605195e32b4",
@@ -607,6 +608,32 @@ def regex_limits():
     return [f"R\t0\t{pat}{{{n + i}}}\tq" for pat, n in limits for i in [0, 1]]
 
 
+def regex_nesting():
+    patterns = []
+    for p in [
+        "", "a", "ab", "(?i)a", "a+", "a+*", "(a)+", "a|b", "ab|cd", "a|b+c",
+        "a?", "a{0}", r"\b", r"\w", r"\pL", "[a]", "[ab]", "[--]", "[a--b]",
+        "[a--bc]", "[ab[cd]]", "[a[b[c[d]]]]", "[a-z&&[a-c]--b]", "a[ab]+",
+        "a{0}(?x)b", "(?x) a* ?", "([a-z]+|xy)+", "(?:)|", "([a-z]?)??",
+    ]:
+        for n in range(242, 252):
+            patterns.append("(?:" * n + p + ")" * n)
+    for n in range(246, 253):
+        patterns.extend([
+            "a" + "+" * n, "(a)" + "+" * n, "[" * n + "ab" + "]" * n,
+            "[a" + "&&a" * n + "]", "[ab" + "&&a" * n + "]",
+            "x" + "[" * n + "a" + "]" * n, "(?i)" + "(?:" * n + "a" + ")" * n,
+        ])
+    for atom in [
+        "^", "$", r"\A", r"\z", r"\b", "()", "(?:(^)|($))", "(?:a{0})",
+        "(b{0})", "(?:^$)", "(?:a?)", "(?:)", "(?:|)", r"(\b)",
+    ]:
+        for n in ["{0}", "{1}", "{0,3}", "{999999}", "{0,4294967295}", "{4294967295,}", "{4294967296}"]:
+            patterns.append(atom + n)
+        patterns.append(atom + "{999999}{0}")
+    return [f"R\t{i % 2}\t{pat}\ta\n" for i,pat in enumerate(patterns)]
+
+
 def grammar():
     rng = random.Random(1376)
     cases = []
@@ -754,6 +781,7 @@ def main():
             ("unicode", unicode_properties),
             ("extended", extended),
             ("grammar", grammar),
+            ("nesting", regex_nesting),
             ("fuzzy", fuzzy),
             ("paths", fuzzy),
             ("ranking", ranking),

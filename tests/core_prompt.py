@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "reverse_windows": "c989c59eb6abd158de93c1adf2ba59ec1c6c185628ba099d50265a50382642be",
     "multi_find": "275bc1a2ff8b1c89e616e2d1525bd41ac7a8d646c2df887f477c6f5402aea06d",
     "find": "a72aab14434776fc3ac850c78a5bcde412eadde445504ec84a22d9fcc99b2d5a",
     "viewport": "abe245151b6c9ba4617aa309270a732a87852ddff6c41f1e68d602d8d517da3e",
@@ -230,6 +231,25 @@ def wrapped_search():
         )
 
 
+def reverse_windows():
+    patterns = [
+        ".", r"\w", r"\bAlpha\b", r"[a-z]", "k", "β", "(?i)σ", "(?i)Kſ",
+        "(?i)Kσſ", "α🎁b", "needle", "absent", "aa", "α..", "ς$", "^A",
+    ]
+    text = "Alpha beta kKsſ βσς\r\n" * 150
+    for i, pattern in enumerate(patterns):
+        for j in range(16):
+            size = 1024 * (1 + j % 4) + (i + j) % 17 - 8
+            searches = text + " α🎁b Kσſ needle " + "x" * size
+            pos = [0, len(text.encode()), len(searches.encode()), 31][j // 4]
+            yield {
+                "input": searches,
+                "ranges": [[pos, pos]],
+                "primary": 0,
+                "keys": "?" + pattern + "<ret>" + ["", "N", "2n", "v2N"][j % 4],
+            }
+
+
 def search():
     rng = random.Random(13714)
     for i in range(5200):
@@ -431,6 +451,7 @@ def main():
             oracle = differential.build(options.reference.resolve(), work)
         for group in (
             search,
+            reverse_windows,
             find,
             multi_find,
             viewport,
