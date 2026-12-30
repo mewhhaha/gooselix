@@ -181,7 +181,7 @@ struct LineCache {
 // ViewPosition.anchor is a source position. Keep the byte even if a
 // temporary change of wrap settings puts it partway through a new row.
 struct WrapGeometry {
-    width: i64 = 0, tab: i64 = 0, retained: i64 = 0, marker: i64 = 0, word: i64 = 0,
+    width: i64 = 0, tab: i64 = 0, retained: i64 = 0, marker: u8[..64] = "", word: i64 = 0,
     hints: i64 = 0,
 }
 struct WrapAnchor {

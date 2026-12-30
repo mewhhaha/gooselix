@@ -15,6 +15,7 @@ struct VisualLine {
     line_start: i64,
     line_end: i64,
     prefix: i64,
+    marker: i64 = 0,
     leading: bool = true,
     // At a split inside virtual text, adjacent rows share a byte gap.
     // These two indices disambiguate their slices of the inline layers.

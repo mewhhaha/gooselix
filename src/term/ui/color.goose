@@ -82,6 +82,7 @@ fn decorate_colors(f: Frame&, size: i64, opts: const Options&) {
         for j in count {
             inlay(f,at," ",f.base.fg);
             f.inlays[f.inlays.len-1].columns = 1;
+            f.inlays[f.inlays.len-1].whitespace = true;
         }
     }
 }

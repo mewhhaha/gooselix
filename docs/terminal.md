@@ -26,8 +26,11 @@ range, and rainbow setting. Changing themes invalidates the cached styles.
 On minified files, the renderer highlights separate visible byte ranges
 instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
-16 line layouts. A checkpoint inside an inlay stores both the source byte
-and its place in the virtual text. A change to the focused view's inlay
+16 line layouts. A checkpoint inside an inlay stores the source byte,
+its place in the virtual text and the retained indentation. Unicode
+whitespace and leading hints contribute to that indentation. A newline
+inside a hint starts a fresh indent, and tabs in the wrap indicator advance
+from the retained column. A change to the focused view's inlay
 layout invalidates those checkpoints, even when the file is unchanged.
 Resizing a split reflows each pane and keeps its cursor visible, including
 panes that do not have keyboard focus. A view remembers the source byte
@@ -515,6 +518,12 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   from the bundled injection expressions and language IDs. Pass
   `--reference-dir /path/to/target/debug/deps` to compare each label
   with the fork's built `helix_core` library.
+- `python3 -B tests/tui_formatter.py` checks screen positions through EOF
+  for 6,600 soft-wrap layouts. The same `--reference-dir` option compares
+  each document grapheme with the fork's formatter. In 109 cases with
+  `max-wrap` set to 0 or 1, the reference stops when a two-cell word
+  grapheme crosses the right edge. Gooselix matches the emitted prefix
+  and continues rendering the remaining text on the next row.
 - `python3 -B tests/tui_markdown.py --reference-dir /path/to/target/debug/deps`
   compares displayed text and emphasis with the fork's Markdown renderer
   for 652 CommonMark examples and seven additional cases. This optional

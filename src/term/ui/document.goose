@@ -42,11 +42,12 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
     for bp in f.breakpoints {
         if !v.preview && bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
     }
-    if row.prefix > 0 && row.part > 0 && opts.wrap_indicator.len > 0 {
-        let width = min(row.prefix,text_width(opts.wrap_indicator));
-        let x = line.x+row.prefix-width;
-        draw_virtual(f,opts.wrap_indicator,x,y,rect(x,y,width,1),row.start,
-                     patch(v.paint.text,get_style(f.theme,"ui.virtual.wrap")),v.paint.whitespace);
+    if row.marker > 0 {
+        let indent = row.prefix-row.marker;
+        let x = line.x+indent;
+        draw_virtual(f,opts.wrap_indicator,x,y,rect(x,y,row.marker,1),row.start,
+                     patch(v.paint.text,get_style(f.theme,"ui.virtual.wrap")),v.paint.whitespace,
+                     INHERIT,indent,opts.tab_width);
     }
 }
 
@@ -229,9 +230,8 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
         var p = row.start;
         var leading = opts.indent_guides && row.leading;
         if !row.leading { indent_level = 0; }
-        if leading && row.part > 0 && opts.wrap_indicator.len > 0 {
-            let width = text_width(opts.wrap_indicator);
-            var col = max(0,row.prefix-width);
+        if leading && row.marker > 0 {
+            var col = row.prefix-row.marker;
             var j = 0;
             while j < opts.wrap_indicator.len {
                 if !hx::char_is_whitespace(hx::char_at(opts.wrap_indicator,j)) {
@@ -253,7 +253,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             while hint < hint_end && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
                 if h.pos == p {
-                    if leading && trim(f.labels[h.start..h.end]).len > 0 {
+                    if leading && !h.newline && !h.whitespace {
                         indent_level = col;
                         leading = false;
                     }

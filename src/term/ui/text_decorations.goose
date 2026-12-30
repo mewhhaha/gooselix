@@ -184,6 +184,7 @@ fn prepare_inlays(f: Frame&, wrapped: bool) {
         var glyph = hint;
         if !wrapped && !contains(label,'\t') && !contains(label,'\n') {
             glyph.columns = text_width(label);
+            glyph.whitespace = trim(label).len == 0;
             glyphs.push(glyph);
             continue;
         }
@@ -194,6 +195,7 @@ fn prepare_inlays(f: Frame&, wrapped: bool) {
             glyph.start = hint.start+p;
             glyph.end = hint.start+next;
             glyph.word = hx::char_is_word(ch);
+            glyph.whitespace = hx::char_is_whitespace(ch);
             glyph.tab = ch == '\t';
             glyph.newline = ch == '\n' || label[p..next] == "\r\n";
             glyph.columns = hx::grapheme_width(label,p,0,4,next);

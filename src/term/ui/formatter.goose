@@ -25,14 +25,17 @@ fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && wrap_widt
 
 fn wrap_geometry(vp: const Viewport&, opts: const Options&) -> WrapGeometry {
     let annotations = view_annotations(vp);
-    let width = vp.width;
     let hints = if has_annotations(vp,opts) && annotations.hints.len > 0 { annotations.hint_layout } else { 0 };
+    wrap_geometry(vp.width,opts,hints)
+}
+
+fn wrap_geometry(width: i64, opts: const Options&, hints: i64) -> WrapGeometry {
     let available = wrap_width(width,opts);
     if !opts.soft_wrap || available <= 10 { return WrapGeometry { hints: hints, .. }; }
     WrapGeometry {
         width: if available < width { -available } else { available }, tab: opts.tab_width,
-        retained: min(opts.max_indent_retain,available*2/5), marker: text_width(opts.wrap_indicator),
-        word: min(opts.max_wrap,available/4), hints: hints
+        retained: min(opts.max_indent_retain,available*2/5), marker: opts.wrap_indicator,
+        word: clamp(opts.max_wrap,0,available/4), hints: hints
     }
 }
 
@@ -74,14 +77,30 @@ fn remember_anchor(text: const u8[:], vp: Viewport&, opts: const Options&, row: 
                               byte: byte, geometry: wrap_geometry(vp,opts) };
 }
 
-fn indent_columns(text: const u8[:], start: i64, end: i64, tab_width: i64, limit: i64 = 65535) -> i64 {
+// Indentation starts at the first non-whitespace grapheme of the merged
+// text and annotation stream. Each hard break inside a hint restarts it.
+fn retained_indent(text: const u8[:], start: i64, end: i64, tab_width: i64, limit: i64,
+                   hints: const Inlay[:], initial: i64) -> i64 {
     var p = start;
+    var i = initial;
     var col = 0;
-    while p < end && col <= limit && (text[p] == ' ' || text[p] == '\t') {
-        col += hx::grapheme_width(text, p, col, tab_width);
-        p += 1;
+    while col <= limit {
+        while i < hints.len && hints[i].pos < p { i += 1; }
+        if i < hints.len && hints[i].pos == p {
+            let h = hints[i];
+            if h.newline { return 0; }
+            if !h.whitespace { return col; }
+            col += hint_width(h,col,tab_width);
+            i += 1;
+        } else {
+            if p >= end { return 0; }
+            if !hx::char_is_whitespace(hx::char_at(text,p)) { return col; }
+            let after = hx::next_grapheme(text,p,true);
+            col += hx::grapheme_width(text,p,col,tab_width,after);
+            p = after;
+        }
     }
-    col
+    0
 }
 
 fn measure_document(text: const u8[:], c: LineCache&, cursor: i64, opts: const Options&) {
@@ -162,32 +181,29 @@ fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64)
 const WRAP_INTERVAL = 1024;
 const WRAP_LINES = 16;
 const WRAP_POINTS = 256;
-struct WrapPoint { byte: i64 = 0, part: i64 = 0, hint: i64 = -1 }
+struct WrapPoint { byte: i64 = 0, part: i64 = 0, hint: i64 = -1, retained: i64 = 0 }
 struct WrapIndex {
     revision: i64 = -1, start: i64 = 0, end: i64 = 0,
-    width: i64 = 0, prefix: i64 = 0, tab: i64 = 0, word: i64 = 0,
-    hint_layout: i64 = 0,
+    geometry: WrapGeometry = WrapGeometry {},
     count: i64 = 0, interval: i64 = WRAP_INTERVAL, used: i64 = 0,
 }
 var wrap_clock = 0;
 var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
 var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
 
-fn wrap_index(revision: i64, start: i64, end: i64, width: i64,
-              prefix: i64, tab: i64, word: i64, layout: i64, hint: i64) -> i64 {
+fn wrap_index(revision: i64, start: i64, end: i64, geometry: WrapGeometry, hint: i64) -> i64 {
     wrap_clock += 1;
     var oldest = 0;
     for &entry,i in wrap_entries {
-        if entry.revision == revision && entry.hint_layout == layout && entry.start == start && entry.end == end &&
-           entry.width == width && entry.prefix == prefix && entry.tab == tab && entry.word == word {
+        if entry.revision == revision && entry.start == start && entry.end == end && entry.geometry == geometry {
             entry.used = wrap_clock;
             return i;
         }
         if entry.used < wrap_entries[oldest].used { oldest = i; }
     }
-    wrap_entries[oldest] = WrapIndex { revision: revision, start: start, end: end, width: width,
-        prefix: prefix, tab: tab, word: word, hint_layout: layout, count: 1, used: wrap_clock, .. };
-    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, hint: if layout > 0 { hint } else { -1 }, .. };
+    wrap_entries[oldest] = WrapIndex { revision: revision, start: start, end: end, geometry: geometry,
+                                       count: 1, used: wrap_clock, .. };
+    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, hint: if geometry.hints > 0 { hint } else { -1 }, .. };
     oldest
 }
 
@@ -207,11 +223,11 @@ fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
     wrap_points[base+at]
 }
 
-fn record_wrap(index: i64, byte: i64, part: i64, hint: i64) {
+fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64) {
     let row .= wrap_entries[index];
     let base = index*WRAP_POINTS;
     let prev = wrap_points[base+row.count-1];
-    let next = if row.hint_layout > 0 { hint } else { -1 };
+    let next = if row.geometry.hints > 0 { hint } else { -1 };
     if byte-prev.byte+next-prev.hint < row.interval { return; }
     if row.count == WRAP_POINTS {
         // Preserve checkpoints all the way back to column zero, increasing
@@ -220,7 +236,7 @@ fn record_wrap(index: i64, byte: i64, part: i64, hint: i64) {
         for i in row.count { wrap_points[base+i] = wrap_points[base+i*2]; }
         row.interval *= 2;
     }
-    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part, hint: next };
+    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part, hint: next, retained: retained };
     row.count += 1;
 }
 
@@ -260,9 +276,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         return;
     }
     let at_text_width = available < width;
-    let indent = indent_columns(text,start,end,opts.tab_width,available);
-    let retained = if indent <= min(opts.max_indent_retain, available * 2 / 5) { indent } else { 0 };
-    let marker = min(text_width(opts.wrap_indicator),available-1-retained);
+    let limit = min(opts.max_indent_retain,available*2/5);
     let max_wrap = clamp(opts.max_wrap, 0, available / 4);
     let next = first_inlay(hints,start);
     let annotated = next < hints.len && hints[next].pos <= end;
@@ -275,8 +289,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     if bounded && span > 4096 && opts.revision >= 0 {
         let layout = if annotated { annotation_layout(opts.revision,hints) } else { 0 };
         if layout >= 0 {
-            let key_width = if at_text_width { -available } else { available };
-            index = wrap_index(opts.revision,start,end,key_width,marker+retained,opts.tab_width,max_wrap,layout,next);
+            index = wrap_index(opts.revision,start,end,wrap_geometry(width,opts,layout),next);
             initial = wrap_start(index,target,target_part,radius);
         }
     }
@@ -287,14 +300,21 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     var first = initial.byte;
     var part = initial.part;
     var hint = if initial.hint >= 0 { initial.hint } else { next };
+    var retained = initial.retained;
+    var marker = 0;
     loop {
-        if index >= 0 { record_wrap(index,first,part,hint); }
         let hard = hint > 0 && hints[hint-1].pos == first && hints[hint-1].newline;
+        if part == initial.part || hard {
+            if part == 0 || hard { retained = retained_indent(text,first,end,opts.tab_width,limit,hints,hint); }
+            marker = min(text_width(opts.wrap_indicator,retained,opts.tab_width),available-1-retained);
+        }
+        if index >= 0 { record_wrap(index,first,part,hint,retained); }
         let prefix = if part == 0 || hard { 0 } else { marker + retained };
         let p,past = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints,hint);
         let row = VisualLine {
             line: line, part: part, start: first, end: p,
             line_start: start, line_end: end, prefix: prefix,
+            marker: if prefix == 0 { 0 } else { marker },
             hint_start: hint, hint_end: past, ..
         };
         if seeking && (p > end || (target_part < 0 && p > target) ||

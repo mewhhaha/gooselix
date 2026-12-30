@@ -1018,6 +1018,22 @@ fn test_status_config() {
     tui::statusline(f,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,2,90,1),out);
     assert(starts_with(out,"[+]main ⣽") && ends_with(out," UTF-16LE 50%"));
+
+    // Visible diagnostics can be a short slice of a much larger report.
+    // The following pane, with no supplied counts, must count its own.
+    out.clear();
+    assert(tui::status_option(opts,"statusline.left","set","diagnostics",out));
+    tui::diagnostic(f,0,0,1,1);
+    tui::diagnostic_counts(f,[416,32,8,2]);
+    tui::statusline(f,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
+    tui::snapshot(f,tui::rect(0,0,90,1),out);
+    assert(starts_with(out,"● 32 ● 416 "));
+    out.clear();
+    tui::clear_decorations(f);
+    tui::diagnostic(f,0,0,1,2);
+    tui::statusline(f,tui::rect(0,0,90,1),"b","normal",false,false,0,0,1,0,opts);
+    tui::snapshot(f,tui::rect(0,0,90,1),out);
+    assert(starts_with(out,"● 1    "));
 }
 
 fn test_highlight_cache() {
@@ -1756,10 +1772,48 @@ fn test_wrap_windows() {
     assert(nearby.len <= 25 && view.wrap_offset == nearby[top].part && view.wrap_offset > 1000);
     assert(tui::in_row(nearby[nearby.len-1],text.len));
     test_annotated_wrap_windows();
+    test_wrap_indentation();
+}
+
+fn test_wrap_indentation() {
+    let text = "　 123456789012345678901234567890";
+    var opts = tui::Options { soft_wrap: true, wrap_indicator: "\t>", .. };
+    var f = tui::Frame {};
+    var rows: tui::VisualLine[>..] = [];
+    // The fullwidth space and plain space take three columns. A tab
+    // from column three takes a single column, followed by the arrow.
+    tui::format_line(rows,text,0,0,text.len,13,opts,f.inlays);
+    assert(rows.len > 2 && rows[1].prefix == 5 && rows[1].marker == 2);
+    var vp = tui::Viewport {};
+    let cursor = [hx::point(0)];
+    tui::begin_frame(f,20,10,"default");
+    tui::draw_view(f,f.bounds,vp,text,cursor,0,"a","normal",false,true,opts);
+    var out: u8[>..] = [];
+    tui::snapshot(f,tui::rect(vp.gutter,1,vp.width,1),out);
+    assert(starts_with(out,"    >"));
+    // Once the hint introduces a hard break, use the new indentation.
+    rows.clear();
+    tui::begin_frame(f,20,10,"default");
+    tui::inlay(f,4,"x\n  z");
+    tui::prepare_annotations(f,true);
+    tui::format_line(rows,text,0,0,text.len,13,opts,f.inlays);
+    assert(rows.len > 2 && rows[1].prefix == 0 && rows[1].marker == 0);
+    assert(rows[2].prefix == 5 && rows[2].marker == 3);
+    // A wide grapheme crossing the right edge must still leave the
+    // rest of the document accessible, even with no word lookahead.
+    let wide = "aaaaaaaaa 漢字 tail";
+    tui::clear_decorations(f);
+    opts.wrap_indicator = "↪ ";
+    for limit in [0,1,2] {
+        rows.clear();
+        opts.max_wrap = limit;
+        tui::format_line(rows,wide,0,0,wide.len,11,opts,f.inlays);
+        assert(rows.len == 3 && rows[1].start == 10 && rows[2].end == wide.len+1);
+    }
 }
 
 fn test_annotated_wrap_windows() {
-    let opts = tui::Options { soft_wrap: true, revision: 1975, .. };
+    var opts = tui::Options { soft_wrap: true, revision: 1975, .. };
     var text: u8[>..] = [];
     for i in 2000 { text.append("alpha+"); }
     var label: u8[>..] = [];
@@ -1771,14 +1825,16 @@ fn test_annotated_wrap_windows() {
     var generation = 0;
     // The source is unchanged. Several successive checkpoints lie inside
     // one virtual label and must retain both its source gap and hint index.
-    for piece,i in ["alpha ","alpha ","a bcd ","b\t\né",""] {
+    for piece,i in ["alpha ","alpha ","a bcd ","b\t\né","\n   b","\n   b","\n   b",""] {
         label.clear();
         for j in 1280 { label.append(piece); }
+        opts.wrap_indicator = if i == 4 { "...." } else if i > 4 { "\t" } else { "↪ " };
+        opts.max_indent_retain = if i == 6 { 0 } else { 40 };
         tui::begin_frame(frame,40,9,"default");
         tui::inlay(frame,byte,label);
         tui::prepare_annotations(frame,true);
         tui::bind_annotations(frame,vp,opts,text.len,true);
-        assert((generation == tui::view_annotations(vp).hint_layout) == (i == 1));
+        assert((generation == tui::view_annotations(vp).hint_layout) == (i == 1 || i == 5 || i == 6));
         generation = tui::view_annotations(vp).hint_layout;
         all.clear();
         tui::format_line(all,text,0,0,text.len,vp.width,opts,frame.inlays);

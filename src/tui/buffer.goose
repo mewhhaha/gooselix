@@ -121,7 +121,7 @@ struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64, order
 struct Inlay {
     pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT,
     kind: i64 = 0, // LSP InlayHintKind, 0 for other hints and -1 for padding.
-    word: bool = false, tab: bool = false, newline: bool = false,
+    word: bool = false, tab: bool = false, newline: bool = false, whitespace: bool = false,
 }
 
 // Editor panes own their saved cells and UTF-8 bytes separately from both
@@ -277,6 +277,7 @@ root struct Frame {
     prev_glyphs: u8[>..] = [],
     // Per-document decorations consumed by the next draw_view.
     diagnostics: Diagnostic[>..] = [],
+    document_diagnostics: i64[4] = [-1;4],
     diagnostic_due: i64 = -1,
     diagnostic_wake: bool = false,
     diagnostic_tick: i64 = -1,
@@ -288,6 +289,12 @@ root struct Frame {
     colors: ColorSample[>..] = [],
     color_swatches: bool = true,
     color_values: bool = false,
+}
+
+// Providers can pass document totals while sending only visible messages.
+// Without totals the statusline counts the diagnostics in this frame.
+fn diagnostic_counts(f: Frame&, counts: i64[4]) {
+    f.document_diagnostics = counts;
 }
 
 fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
@@ -357,6 +364,7 @@ fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT, kind: i6
 fn clear_decorations(f: Frame&) {
     f.syntax_spans.clear();
     f.diagnostics.clear();
+    f.document_diagnostics = [-1;4];
     f.hunks.clear();
     f.breakpoints.clear();
     f.highlights.clear();
