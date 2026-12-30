@@ -14,6 +14,7 @@ import stdx.path;
 import view.document;
 import view.editor;
 import view.register;
+import view.encoding;
 
 let VARIABLES: const u8[:][11] = [
     "cursor_line", "cursor_column", "buffer_name", "file_path_absolute",
@@ -97,12 +98,7 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
         result.pop_n(1);
         if result.len > 0 && result[result.len - 1] == '\r' { result.pop_n(1); }
     }
-    var p = 0;
-    while p < result.len {
-        let ch,q = hx::decode_char(result,p);
-        push_utf8(out,ch);
-        p = q;
-    }
+    encoding::append_lossy(result,out);
     return true;
 }
 

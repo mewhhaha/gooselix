@@ -39,6 +39,11 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:]) -> i64 {
     var cmd: u8[>..] = [];
     if !which(program,cmd) { return -2; }
+    // execve receives the resolved filename separately from argv[0].
+    // Scripts, shell diagnostics and programs with multiple names use
+    // the spelling the editor supplied before the PATH lookup.
+    cmd.push(0);
+    cmd.append(program);
     cmd.push(0);
     if arguments.len > 0 {
         cmd.append(arguments);

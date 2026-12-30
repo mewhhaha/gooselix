@@ -122,9 +122,15 @@ fn parse_name(raw: const u8[:], out: u8[>..]&, err: u8[>..]&, extended: bool = f
         return false;
     }
     if name.len > 1 && name[0] == 'F' {
-        let n,ok = parse_int(name[1..]);
-        if !ok || n < 0 { err.append("invalid digit found in string"); return false; }
-        if n > 255 { err.append("number too large to fit in target type"); return false; }
+        // The fork parses function keys as u8 values before checking
+        // their range. Keep overflow separate from non-numeric input.
+        let skip = if name.len > 2 && name[1] == '+' { 2 } else { 1 };
+        var n = 0;
+        for b in name[skip..] {
+            if b < '0' || b > '9' { err.append("invalid digit found in string"); return false; }
+            n = n*10+b-'0';
+            if n > 255 { err.append("number too large to fit in target type"); return false; }
+        }
         if n <= 0 || n > 24 { format(err,"Invalid function key '",n,"'"); return false; }
         func = n;
     } else if name.len == 0 || (hx::next_char(name,0) != name.len && !contains(NAMED_CODES,name)) {
@@ -164,7 +170,20 @@ fn parse_key(s: const u8[:], at: i64, key: u8[>..]&, err: u8[>..]&, extended: bo
     if s[at] == '<' {
         let stop = find(s[at+1..],">");
         if stop < 0 { err.append("'>' expected"); return -1; }
-        if !parse_name(s[at+1..at+1+stop],key,err,extended) { return -1; }
+        if !parse_name(s[at+1..at+1+stop],key,err,extended) {
+            // Helix checks all delimiters before decoding key names. Scan
+            // the rest only on error to preserve that diagnostic order.
+            var bracket = false;
+            for ch in s[at+stop+2..] {
+                if ch == '<' { bracket = true; }
+                if ch == '>' {
+                    if !bracket { err.clear(); err.append("Unmatched '>'"); return -1; }
+                    bracket = false;
+                }
+            }
+            if bracket { err.clear(); err.append("'>' expected"); }
+            return -1;
+        }
         return at+stop+2;
     }
     if s[at] == '>' { err.append("Unmatched '>'"); return -1; }

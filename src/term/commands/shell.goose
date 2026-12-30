@@ -4,17 +4,32 @@ import std;
 import core.selection;
 import core.transaction;
 import view.editor;
+import view.encoding;
 import platform.process;
 
 fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
-             out: u8[>..]&, err: u8[>..]&) -> i64 {
+             out: u8[>..]&, err: u8[>..]&) -> bool {
+    if e.config.shell.len == 0 { err.append("No shell set"); return false; }
+    if contains(cmd,0) { err.append("nul byte found in provided data"); return false; }
     var argv: u8[>..] = [];
     if e.config.shell_args.len > 0 {
         argv.append(e.config.shell_args);
         argv.push(0);
     }
     argv.append(cmd);
-    return proc::run(e.config.shell,argv,e.cwd,input,out,err);
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let status = proc::run(e.config.shell,argv,e.cwd,input,stdout,stderr);
+    if status < 0 {
+        if status == -2 { err.append("No such file or directory (os error 2)"); }
+        else { format(err,"os error ",-status); }
+        return false;
+    }
+    // Helix treats stderr as the result, even on a nonzero exit status.
+    if stderr.len > 0 { encoding::append_lossy(stderr,out); }
+    else if status != 0 { format(err,"Shell command failed: status ",status); return false; }
+    else { encoding::append_lossy(stdout,out); }
+    return true;
 }
 
 fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
@@ -29,17 +44,16 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
             out.clear();
             err.clear();
             let input = hx::fragment(e.text,r);
-            let code = run_shell(e,cmd,if pipe { input } else { "" },out,err);
+            let ok = run_shell(e,cmd,if pipe { input } else { "" },out,err);
             if filter {
-                if code == 0 { t.selection.push(r); }
+                if ok {
+                    if i >= e.primary && t.primary < 0 { t.primary = t.selection.len; }
+                    t.selection.push(r);
+                }
                 continue;
             }
-            if code != 0 && err.len == 0 {
-                format(err,"Shell command failed: status ",code);
-                fail(e,err);
-                return;
-            }
-            if err.len > 0 { out.clear(); out.append(err); }
+            if !ok { fail(e,err); return; }
+            if kind == "shell_pipe_to" { continue; }
             if !ends_with(input,"\n") && ends_with(out,"\n") {
                 let _ = out.pop();
                 if ends_with(out,"\r") { let _ = out.pop(); }
@@ -52,6 +66,9 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
         hx::change(t,a,b,out);
     }
     if kind == "shell_pipe_to" { return; }
-    if filter && t.selection.len == 0 { fail(e,"No selections remaining"); return; }
-    let _ = apply(e,t);
+    if filter {
+        if t.selection.len == 0 { fail(e,"No selections remaining"); return; }
+        if t.primary < 0 { t.primary = t.selection.len-1; }
+    }
+    if apply(e,t) && !filter { checkpoint(e); }
 }

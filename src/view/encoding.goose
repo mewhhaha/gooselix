@@ -17,6 +17,33 @@ fn valid_utf8(text: const u8[:]) -> bool {
     return true;
 }
 
+// String::from_utf8_lossy replaces each maximal incomplete prefix with
+// one U+FFFD. Never allow malformed subprocess bytes into document ranges
+// or JSON responses. Preserve contiguous valid spans without re-encoding.
+fn append_lossy(src: const u8[:], out: u8[>..]&) {
+    var p = 0;
+    var start = 0;
+    while p < src.len {
+        let b = src[p];
+        if b < 128 { p += 1; continue; }
+        let _,q = hx::decode_char(src,p);
+        if q > p+1 { p = q; continue; }
+        out.append(src[start..p]);
+        push_utf8(out,0xfffd);
+        p += 1;
+        if b >= 224 && b <= 244 && p < src.len {
+            let lo = if b == 224 { 160 } else if b == 240 { 144 } else { 128 };
+            let hi = if b == 237 { 159 } else if b == 244 { 143 } else { 191 };
+            if src[p] >= lo && src[p] <= hi {
+                p += 1;
+                if b >= 240 && p < src.len && (src[p]&192) == 128 { p += 1; }
+            }
+        }
+        start = p;
+    }
+    out.append(src[start..]);
+}
+
 fn utf8(name: const u8[:]) -> bool {
     name == "utf-8" || name == "utf8" || name == "UTF-8" || name == "UTF8"
 }

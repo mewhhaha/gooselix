@@ -142,9 +142,7 @@ fn typed_shell(e: Editor&, cmd: const u8[:], line: const u8[:]) {
     if cmd == "run-shell-command" {
         var output: u8[>..] = [];
         var errors: u8[>..] = [];
-        let code = run_shell(e,line,"",output,errors);
-        if errors.len > 0 { output.clear(); output.append(errors); }
-        if code != 0 && output.len == 0 { fail(e,"Shell command failed"); return; }
+        if !run_shell(e,line,"",output,errors) { fail(e,errors); return; }
         if trim(output).len > 0 { show_popup(e,"shell",trim_end(output)); }
         message(e,"Command run");
     } else if cmd == "insert-output" { shell_selections(e,line,"shell_insert_output"); }

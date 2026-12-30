@@ -427,6 +427,23 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
+    def test_shell_output_and_filters(self):
+        self.assertEqual(self.snapshot("!printf $0<ret>")["text"], "sh")
+        self.assertEqual(self.snapshot("|tr a-z A-Z<ret>", data=b"one\n")["text"], "One\n")
+        self.assertEqual(self.snapshot("|printf '\\377'<ret>", data=b"abc")["text"], "\ufffdbc")
+        self.assertEqual(self.snapshot("!printf '\\342\\202x'<ret>")["text"], "\ufffdx")
+        self.assertEqual(self.snapshot("!printf '\\355\\240\\200'<ret>")["text"], "\ufffd" * 3)
+        self.assertEqual(self.snapshot("!printf warn 1<gt>&2; exit 7<ret>")["text"], "warn")
+        self.assertEqual(self.snapshot("|exit 7<ret>")["status"], "Shell command failed: status 7")
+        self.assertEqual(self.snapshot(":set shell []<ret>|cat<ret>")["status"], "No shell set")
+        data = b"abc def ghi jkl\n"
+        self.assertEqual(self.snapshot("%s\\w+<ret>$false<ret>", data=data)["status"], "No selections remaining")
+        self.assertEqual(self.snapshot("%s\\w+<ret>$printf e 1<gt>&2; exit 5<ret>", data=data)["selections"],
+                         [[0, 3], [4, 7], [8, 11], [12, 15]])
+        # Selecting a subset preserves the active selection where possible.
+        out = self.snapshot("%s\\w+<ret>)$grep -q '[gj]'<ret>", data=data)
+        self.assertEqual((out["index"], out["selections"]), (0, [[8, 11], [12, 15]]))
+
     def test_key_notation(self):
         self.file("config/helix/config.toml", b'[keys.normal]\n'
                   b'C-S-j = ":echo uppercase"\n'

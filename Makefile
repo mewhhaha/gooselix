@@ -25,7 +25,7 @@ SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        runtime/tutor src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) core_walk core_parity cases services)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys core_walk core_parity cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
 .PHONY: all bootstrap clean check run test test-grammars test-grammars-extended install
@@ -73,6 +73,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/windows.py
+	$(PYTHON) -B tests/keys.py
 	$(PYTHON) -B tests/tui_cursor.py
 	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/tui_entities.py

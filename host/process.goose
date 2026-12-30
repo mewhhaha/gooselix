@@ -52,6 +52,8 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     var argv: u8[65536] = [0;65536];
     host_copy(host_address(command[..]),span(ptr,len),len);
     if command[0] == 0 || !index_strings(command[..len],argv[..]) { return -22; }
+    // The first indexed string is the executable path, then argv[0..].
+    if host_load64(host_address(argv[..])+8) == 0 { return -22; }
     var env: u8[262144] = [0;262144];
     var envp: u8[65536] = [0;65536];
     let env_len = environment(env[..]);
@@ -74,7 +76,7 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
         if size != 0 && call(sys::CHDIR,host_address(cwd[..])) < 0 { child_exit(126); }
         if call(sys::DUP3,child,0) < 0 || call(sys::DUP3,child,1) < 0 ||
             call(sys::DUP3,errors,2) < 0 { child_exit(126); }
-        let status = call(sys::EXECVE, host_address(command[..]),host_address(argv[..]),host_address(envp[..]));
+        let status = call(sys::EXECVE, host_address(command[..]),host_address(argv[..])+8,host_address(envp[..]));
         child_exit(if status == -2 { 127 } else { 126 });
         return -1;
     }
