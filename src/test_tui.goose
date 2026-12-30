@@ -15,6 +15,7 @@ import term.ui.lsp.signature_help;
 import term.ui.formatter;
 import term.ui.statusline;
 import term.ui.prompt;
+import core.transaction;
 import core.syntax.layers;
 import core.syntax.languages;
 import core.syntax.transport;
@@ -24,6 +25,7 @@ import tui.backend.termina;
 import tui.text;
 import view.theme;
 import view.input;
+import view.jump;
 import view.tree;
 import view.graphics;
 
@@ -54,6 +56,7 @@ fn main() {
     }
     test_geometry();
     test_tree();
+    test_view_positions();
     test_input();
     test_event_batch();
     test_themes();
@@ -175,6 +178,46 @@ fn check_key(input: const u8[:], expected: const u8[:]) {
         print("Key mismatch: expected ",expected,", got ",key,", consumed ",n," of ",input.len);
     }
     assert(n == input.len && key == expected);
+}
+
+fn test_view_positions() {
+    var tree = tui::Tree {};
+    let left = tui::split(tree,2,true);
+    let active = tui::split(tree,2,true);
+    let hidden = tui::split(tree,3,true);
+    tree.focus = active;
+    tree.nodes[left].vp.top = 3;
+    tree.nodes[active].vp.top = 2;
+    tree.nodes[hidden].vp.top = 18;
+    var views = [
+        editor::ViewState { view:left, doc:2, vp:tree.nodes[left].vp, .. },
+        editor::ViewState { view:hidden, doc:2, vp:tui::Viewport { top: 1, .. }, .. },
+    ];
+    // Two changes in one undo/redo walk. Inserting a complete line at the
+    // active view's first byte must leave that view before the insertion.
+    var edit = hx::Transaction {};
+    hx::change(edit,0,2,"");
+    editor::map_view_positions(tree,views,2,"a\nb\nc\nd\n",edit,751);
+    hx::reset(edit);
+    hx::change(edit,2,2,"X\n");
+    editor::map_view_positions(tree,views,2,"b\nc\nd\n",edit,751);
+    editor::finish_view_positions(tree,views,2,"b\nX\nc\nd\n",752);
+    assert(tree.nodes[active].vp.top == 1 && tree.nodes[left].vp.top == 3);
+    assert(views[1].vp.top == 0 && tree.nodes[hidden].vp.top == 18);
+
+    // A join can place the anchor in the middle of a logical line. Keep
+    // that exact byte for subsequent soft-wrap changes and transactions.
+    hx::reset(edit);
+    hx::change(edit,5,6,"");
+    editor::map_view_positions(tree,views,2,"b\nX\nc\nd\n",edit,752);
+    editor::finish_view_positions(tree,views,2,"b\nX\ncd\n",753);
+    assert(tree.nodes[left].vp.top == 2 && tree.nodes[left].vp.anchor.byte == 5);
+    assert(views[0].vp.anchor == tree.nodes[left].vp.anchor);
+    hx::reset(edit);
+    hx::change(edit,4,4,"\n");
+    editor::map_view_positions(tree,views,2,"b\nX\ncd\n",edit,753);
+    editor::finish_view_positions(tree,views,2,"b\nX\n\ncd\n",754);
+    assert(tree.nodes[left].vp.top == 3 && tree.nodes[left].vp.anchor.byte == 6);
 }
 
 fn test_input() {

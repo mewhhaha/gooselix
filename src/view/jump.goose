@@ -5,7 +5,10 @@ import std;
 import core.selection;
 import core.history;
 import core.transaction;
+import core.line_ending;
 import view.document;
+import view.graphics;
+import view.tree;
 
 struct JumpList {
     entries: ViewState[..30] = [],
@@ -104,6 +107,65 @@ fn map_state(s: ViewState&, text: const u8[:], t: const hx::Transaction&, before
     var primary = s.primary;
     hx::ensure_invariants(text,mapped,primary);
     store_selection(s,mapped,primary);
+}
+
+// Document::map_edit_state keeps a byte anchor for every viewport,
+// including documents that are currently hidden behind another buffer.
+// During history replay keep the mapped byte through all intermediate
+// steps. Convert it back to a logical row once the line index is current.
+fn map_view_position(vp: tui::Viewport&, text: const u8[:], t: const hx::Transaction&, revision: i64) {
+    var pos = vp.pending_anchor;
+    if pos < 0 {
+        let a = vp.anchor;
+        if a.revision == revision && a.line == vp.top && a.part == vp.wrap_offset {
+            pos = a.byte;
+        } else {
+            if vp.top <= 0 { return; }
+            let cache .= vp.cache;
+            pos = if cache.revision == revision && cache.first_line == vp.top { cache.first_byte }
+                  else { hx::line_pos(text,vp.top,revision) };
+            if t.edits[0].start >= pos { return; }
+        }
+    }
+    vp.pending_anchor = hx::map_pos(text,t,pos,hx::Assoc.Before);
+}
+
+fn map_view_positions(tree: tui::Tree&, views: ViewState[:], doc: i64,
+                      text: const u8[:], t: const hx::Transaction&, revision: i64) {
+    if t.edits.len == 0 { return; }
+    if tree.focus > 0 { map_view_position(tree.nodes[tree.focus].vp,text,t,revision); }
+    for &s in views {
+        if s.doc == doc && s.view > 0 && s.view != tree.focus { map_view_position(s.vp,text,t,revision); }
+    }
+}
+
+fn finish_view_position(vp: tui::Viewport&, text: const u8[:], revision: i64) {
+    if vp.pending_anchor < 0 { return; }
+    let pos = min(vp.pending_anchor,text.len);
+    vp.pending_anchor = -1;
+    vp.top = hx::line_number(text,pos,revision);
+    vp.wrap_offset = 0;
+    vp.anchor = tui::WrapAnchor {};
+    if pos > 0 && text[pos-1] != '\n' {
+        // The byte can fall inside a logical line after merging lines.
+        // The formatter resolves its visual row at the current wrap width.
+        vp.anchor = tui::WrapAnchor { revision: revision, line: vp.top, byte: pos, .. };
+    }
+}
+
+fn finish_view_positions(tree: tui::Tree&, views: ViewState[:], doc: i64,
+                         text: const u8[:], revision: i64) {
+    if tree.focus > 0 { finish_view_position(tree.nodes[tree.focus].vp,text,revision); }
+    for &s in views {
+        if s.doc != doc || s.view <= 0 || s.view == tree.focus || s.vp.pending_anchor < 0 { continue; }
+        finish_view_position(s.vp,text,revision);
+        if tui::is_view(tree,s.view) && tree.nodes[s.view].doc == doc {
+            let live .= tree.nodes[s.view].vp;
+            live.top = s.vp.top;
+            live.wrap_offset = s.vp.wrap_offset;
+            live.anchor = s.vp.anchor;
+        }
+    }
 }
 
 fn map_panes(views: ViewState[:], view: i64, doc: i64,

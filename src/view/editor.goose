@@ -637,6 +637,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
+        map_view_positions(e.tree,e.views,e.doc,e.text,t,before);
         map_panes(e.views,e.tree.focus,e.doc,e.text,t,true);
         changed(e);
         if e.service_active && e.doc == e.synced_doc && e.synced_revision == before {
@@ -646,6 +647,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     hx::apply_changes(e.text,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(e.text,t,before,e.docs[e.doc].revision);
+        finish_view_positions(e.tree,e.views,e.doc,e.text,e.docs[e.doc].revision);
         map_panes(e.views,e.tree.focus,e.doc,e.text,t,false);
     }
     return true;
@@ -654,7 +656,9 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
 fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false) {
     checkpoint(e);
     let moved = hx::travel_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
-        src,t,before => map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
+        src,t,before =>
+            if before { map_view_positions(e.tree,e.views,e.doc,src,t,e.docs[e.doc].revision); }
+            map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
     };
     if !moved {
         message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
@@ -662,6 +666,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
     }
     changed(e);
     hx::index_lines(e.text,e.docs[e.doc].revision);
+    finish_view_positions(e.tree,e.views,e.doc,e.text,e.docs[e.doc].revision);
 }
 
 fn push_jump(e: Editor&) {

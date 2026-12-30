@@ -205,6 +205,7 @@ struct Viewport {
     left: i64 = 0,
     wrap_offset: i64 = 0,
     virtual_offset: i64 = 0,
+    pending_anchor: i64 = -1,
     annotation_id: i64 = 0,
     diagnostic: DiagnosticClock = DiagnosticClock {},
     refresh: ViewRefresh = ViewRefresh.Automatic,

@@ -176,6 +176,29 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), data.replace(b"line 011", b"line Z11"))
 
+    def test_inactive_split_tracks_edits_above_viewport(self):
+        data = b"".join(f"line-{i:04d}\n".encode() for i in range(1, 121))
+        self.file("lines.txt", data)
+        self.start("lines.txt:85:1")
+        self.send(b"\x17v")
+        self.expect(b"\x1b[?2026l")
+        self.send(b"gg")
+        self.expect(b"1 sel  1:1")
+
+        def left_first_line():
+            return re.search(r"line-\d+", "".join(self.frames.rows[0][:48]))[0]
+
+        top = left_first_line()
+        self.assertNotEqual(top, "line-0001")
+        # A deletion above the left split changes its line numbers, while
+        # the same text stays at its top through undo and redo.
+        for keys, row in ((b"xd", 84), (b"u", 85), (b"U", 84)):
+            self.send(keys)
+            self.expect(f"1 sel  {row}:1".encode())
+            self.assertEqual(left_first_line(), top)
+        self.send(b":qa!\r")
+        self.finish()
+
     def test_mouse_wheel_inactive_split(self):
         self.file("config/helix/config.toml",
                   b'[editor]\nscroll-lines = 3\nscrolloff = 2\n')

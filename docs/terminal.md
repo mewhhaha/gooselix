@@ -32,11 +32,12 @@ whitespace and leading hints contribute to that indentation. A newline
 inside a hint starts a fresh indent, and tabs in the wrap indicator advance
 from the retained column. A change to the focused view's inlay
 layout invalidates those checkpoints, even when the file is unchanged.
-Resizing a split reflows each pane and keeps its cursor visible, including
-panes that do not have keyboard focus. A view remembers the source byte
-at the top of a wrapped line across changes to width, indentation, and
-wrap settings. Turning wrapping off and back on preserves that position
-if the viewport has not moved.
+Opening or closing a split and resizing the terminal bring each pane's
+cursor into view. Swapping or transposing panes keeps the saved scroll
+offsets of inactive panes. Each view tracks the source byte at the top
+through edits, undo, redo, and changes to width, indentation, or wrapping.
+Turning wrapping off and back on preserves that position if the viewport
+has not moved.
 
 The renderer can replay up to eight unchanged pane bodies using an 8 MiB
 budget for cells, glyphs and annotations. It checks the document revision,
