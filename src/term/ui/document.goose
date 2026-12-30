@@ -62,10 +62,59 @@ fn column_style(f: const Frame&, primary: bool) -> Style {
     get_style(f.theme,if primary { "ui.cursorline.primary" } else { "ui.cursorline.secondary" })
 }
 
+// A primary selection can move among thousands of otherwise unchanged
+// cursors. Keep their clipped visual columns for unwrapped documents
+// with no inline annotations. Signed heads distinguish forward ranges
+// (the previous grapheme) from points and backward ranges.
+const COLUMN_CACHE_LIMIT = 262144;
+
+fn prepare_columns(cache: ColumnCache&, mask: u8[>..]&, text: const u8[:],
+                   ranges: const hx::Range[:], primary: i64, left: i64,
+                   width: i64, opts: const Options&) {
+    let reuse = if cache.revision == opts.revision && cache.size == text.len &&
+                   cache.tab_width == opts.tab_width && cache.left == left && cache.width == width
+                { cache.entries.len } else { 0 };
+    cache.revision = opts.revision;
+    cache.size = text.len;
+    cache.tab_width = opts.tab_width;
+    cache.left = left;
+    cache.width = width;
+    cache.entries.resize(min(ranges.len,COLUMN_CACHE_LIMIT),ColumnEntry { head: 0, col: 0 });
+    mask.clear();
+    mask.resize(width,0);
+    var walk = CursorColumns {};
+    for r,i in ranges {
+        let head = if r.head > r.anchor { -1-r.head } else { r.head };
+        var col = 0;
+        if i < reuse && cache.entries[i].head == head { col = cache.entries[i].col; }
+        else {
+            col = next_cursor_column(walk,text,hx::cursor(text,r,true),width,left,opts,[]);
+            if i < cache.entries.len { cache.entries[i] = ColumnEntry { head: head, col: col }; }
+        }
+        let x = col-left;
+        if x >= 0 && x < width {
+            // Repeated application of a style is idempotent. The
+            // primary can interrupt secondary styles on either side.
+            mask[x] |= if i < primary { 1 } else if i == primary { 2 } else { 4 };
+        }
+    }
+}
+
+
 fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
-                       ranges: const hx::Range[:], opts: const Options&) {
+                       ranges: const hx::Range[:], opts: const Options&, mask: const u8[:]) {
     let primary = column_style(f,true);
     let secondary = column_style(f,false);
+    if mask.len > 0 {
+        for kind,x in mask {
+            if kind == 0 { continue; }
+            let stripe = rect(v.body.x+x,v.body.y,1,v.body.height+1);
+            if (kind&1) != 0 { set_style(f,stripe,secondary); }
+            if (kind&2) != 0 { set_style(f,stripe,primary); }
+            if (kind&4) != 0 { set_style(f,stripe,secondary); }
+        }
+        return;
+    }
     let wrapped = wraps(v.body.width,opts);
     // Applying the same style to a column is idempotent. Remember the
     // last style, since a primary column can interrupt secondary ones.
@@ -239,14 +288,14 @@ fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i
 
 fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                  rows: const VisualLine[:], v: const ViewContext&, opts: const Options&,
-                 expanded: bool = true) {
+                 expanded: bool = true, columns: const u8[:] = "") {
     var selection = 0;
     var overlay = OverlayCursor {};
     var syntax_cursor = OverlayCursor {};
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
     var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
-    if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,selections,opts); }
+    if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,selections,opts,columns); }
     var first = 0;
     var past = selections.len;
     if v.focused && selections.len > 8 && rows.len > 0 {

@@ -52,7 +52,11 @@ Large selection sets use a binary search for ranges crossing the viewport,
 including the cursor at EOF. The cache keeps the primary selection even
 when it is offscreen. With cursor columns enabled, every cursor contributes
 to the visible columns. The renderer walks them in source order and shares
-the current line's wrap points, tab stops and inlay positions.
+the current line's wrap points, tab stops and inlay positions. For large
+unwrapped selections without inline text or color hints it remembers up to
+262,144 cursor positions and their columns. Moving the primary selection
+then needs only a check of the unchanged positions. An exact per-column
+mask preserves overlapping primary and secondary styles.
 The renderer clips diagnostic, link and color highlights to the rows it
 will paint. Swatches remain in the document layout because they change
 line wrapping and cursor motion. Overlapping color values keep the first

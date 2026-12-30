@@ -61,16 +61,18 @@ fn render_inputs(f: const Frame&, key: const RenderKey&, ranges: const hx::Range
     true
 }
 
-// Cursor columns depend on offscreen selections. In all other cases a
-// full physical line per screen row bounds the source interval, including
+// One physical line per screen row bounds the source interval, including
 // wrapping and virtual lines. Keep the primary independently because it
-// can scroll into view even when both its endpoints are outside.
+// can scroll into view even when both endpoints are outside. Visible
+// cursor columns depend on offscreen selections too. Preserve either
+// their exact column mask or, if unavailable, the full selection list.
 fn render_selections(key: const RenderKey&, text: const u8[:], ranges: const hx::Range[:],
-                     state: u8[>..]&) -> bool {
+                     state: u8[>..]&, columns: const u8[:]) -> bool {
     var first = 0;
     var past = ranges.len;
     let opts .= key.options;
-    let narrowed = ranges.len > 128 && !opts.cursorcolumn && hx::lines_indexed(text.len,opts.revision);
+    let narrowed = ranges.len > 128 && (!key.focused || !opts.cursorcolumn || columns.len > 0) &&
+                   hx::lines_indexed(text.len,opts.revision);
     if narrowed {
         let start = hx::line_pos(text,key.top,opts.revision);
         let end = hx::line_pos(text,key.top+key.bounds.height+max(key.virtual_offset,0),opts.revision);
@@ -78,7 +80,10 @@ fn render_selections(key: const RenderKey&, text: const u8[:], ranges: const hx:
     }
     let indices = [first,past,if narrowed { 1 } else { 0 }];
     state.append(bytes_of(indices));
-    if narrowed { state.append(bytes_of(ranges[key.primary..key.primary+1])); }
+    if narrowed {
+        state.append(bytes_of(ranges[key.primary..key.primary+1]));
+        state.append(columns);
+    }
     let selected = bytes_of(ranges[first..past]);
     if state.len + selected.len + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES {
         return false;

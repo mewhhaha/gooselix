@@ -94,6 +94,7 @@ fn main() {
     test_render_cache();
     test_selection_window();
     test_cursor_column_walk();
+    test_cursor_column_cache();
     test_long_lines();
     test_markdown_syntax();
     test_example_pressure();
@@ -1018,6 +1019,65 @@ fn test_selection_window() {
         if step == 1 || step == 2 { assert(f.render_hits == hits+1); }
         else { assert(f.render_hits == hits); }
         if step == 5 { assert(f.cursor.x == vp.gutter+4 && f.cursor.y == 1); }
+    }
+    hx::index_lines("",-1);
+}
+
+// Compare every cursor column against the uncached source-order walk.
+// Forward and backward ranges may share a head but use different cells.
+// Also exercise overlapping primary and secondary style modifiers.
+fn test_cursor_column_cache() {
+    var text: u8[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    for i in 512 {
+        let start = text.len;
+        text.append("\tfoo\t界é wide words: more text and words before the last column\r\n");
+        let p = hx::offset_graphemes(text,start,i%8,true);
+        let q = hx::next_grapheme(text,p,true);
+        ranges.push(if i%3 == 0 { hx::range(q,p) } else { hx::range(p,q) });
+    }
+    var cached = tui::Frame {};
+    var fresh = tui::Frame {};
+    var vp = tui::Viewport {};
+    var plain = tui::Viewport {};
+    var opts = tui::Options { cursorcolumn: true, diagnostic_view: 36, revision: 837026, .. };
+    hx::index_lines(text,opts.revision);
+    for step in 24 {
+        let width = if step < 8 { 48 } else { 23 };
+        let primary = if step < 5 { 3 } else if step < 14 { 508 } else { 256+step%3 };
+        if step == 1 { ranges[0] = hx::point(1); }
+        if step == 2 { ranges[0] = hx::range(0,1); }
+        if step == 3 { ranges[0] = hx::range(2,1); }
+        if step == 4 { ranges[ranges.len-1] = hx::point(text.len); }
+        if step == 6 { opts.tab_width = 8; }
+        if step == 9 { ranges[primary] = hx::point(hx::line_end(text,ranges[primary].head)); }
+        if step == 11 { ranges[primary] = hx::point(hx::line_start(text,ranges[primary].head)); }
+        if step == 12 {
+            text[0] = ' ';
+            opts.revision += 1;
+            hx::index_lines(text,opts.revision);
+        }
+        opts.soft_wrap = step == 18;
+        for tick in 2 {
+            let hits = cached.render_hits;
+            tui::begin_frame(cached,width,9,"default");
+            tui::begin_frame(fresh,width,9,"default");
+            for f in [&cached,&fresh] {
+                tui::set_style(f.theme,"ui.cursorcolumn.primary",tui::Style { bg: 0x123456, add: tui::ITALIC, .. });
+                tui::set_style(f.theme,"ui.cursorcolumn.secondary",tui::Style { bg: 0x456789, add: tui::BOLD, .. });
+                if step == 16 { tui::inlay(f,hx::line_start(text,ranges[primary].head),"hint"); }
+                if step == 17 { tui::document_color(f,1,4,0.3,0.6,1.0,1.0); }
+            }
+            let focused = step != 22;
+            tui::draw_view(cached,cached.bounds,vp,text,ranges,primary,"","normal",false,focused,opts);
+            var baseline = opts;
+            baseline.revision = -1;
+            tui::draw_view(fresh,fresh.bounds,plain,text,ranges,primary,"","normal",false,focused,baseline);
+            assert(cached.cells == fresh.cells && cached.glyphs == fresh.glyphs);
+            assert(cached.cursor == fresh.cursor && vp.left == plain.left && vp.top == plain.top);
+            if tick == 1 { assert(cached.render_hits > hits); }
+        }
+        if step < 16 { assert(cached.render_bytes.len < 4096); }
     }
     hx::index_lines("",-1);
 }

@@ -49,7 +49,12 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         var state: u8[>..] = [];
         let eligible = render_inputs(f,key,ranges,path,mode,state);
         let selection_start = state.len;
-        let keep = eligible && render_selections(key,text,ranges,state);
+        var columns: u8[>..] = [];
+        if focused && opts.cursorcolumn && !opts.soft_wrap && ranges.len > 128 && opts.revision >= 0 &&
+           f.inlays.len == 0 && f.colors.len == 0 {
+            prepare_columns(f.columns,columns,text,ranges,index,vp.left,vp.width,opts);
+        }
+        let keep = eligible && render_selections(key,text,ranges,state,columns);
         if keep && !resized && replay_pane(f,key,state) {
             f.color_swatches = opts.color_swatches;
             f.color_values = opts.color_values;
@@ -87,7 +92,10 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 virtual_offset: if has_annotations(vp,opts) || vp.virtual_offset > 0 { vp.virtual_offset } else { -1 },
                 ..
             };
-            draw_document(f, text, ranges, rows[first..], ctx, opts, expanded);
+            if columns.len > 0 && key.left != vp.left {
+                prepare_columns(f.columns,columns,text,ranges,index,vp.left,vp.width,opts);
+            }
+            draw_document(f, text, ranges, rows[first..], ctx, opts, expanded, columns);
             diagnostic_panel(f,body,cursor,opts.diagnostics);
             if focused && f.cursor_target.rgb >= 0 {
                 f.cursor_target.source = cursor;
@@ -96,7 +104,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 };
             }
             if keep {
-                let moved = key.top != vp.top || key.virtual_offset != vp.virtual_offset;
+                let moved = key.top != vp.top || key.virtual_offset != vp.virtual_offset || key.left != vp.left;
                 key.top = vp.top;
                 key.left = vp.left;
                 key.part = vp.wrap_offset;
@@ -104,7 +112,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 // Follow-cursor can move the viewport during layout.
                 // Store the selections for the actual painted interval.
                 if moved { state.pop_n(state.len-selection_start); }
-                if !moved || render_selections(key,text,ranges,state) { save_pane(f,key,state,origin); }
+                if !moved || render_selections(key,text,ranges,state,columns) { save_pane(f,key,state,origin); }
             }
         }
     }

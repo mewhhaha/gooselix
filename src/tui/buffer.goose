@@ -212,6 +212,16 @@ struct PreviewEdit {
     row: i64, last: i64, shifted: i64, final_row: i64,
 }
 
+struct ColumnEntry { head: i64, col: i64 }
+struct ColumnCache {
+    revision: i64 = -1,
+    size: i64 = 0,
+    tab_width: i64 = 0,
+    left: i64 = 0,
+    width: i64 = 0,
+    entries: ColumnEntry[>..] = [],
+}
+
 root struct Frame {
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
@@ -255,6 +265,7 @@ root struct Frame {
     syntax_spans: Highlight[>..] = [],
     syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},
+    columns: ColumnCache = ColumnCache {},
     render_clock: i64 = 0,
     render_hits: i64 = 0,
     render_entries: RenderEntry[>..] = [],
