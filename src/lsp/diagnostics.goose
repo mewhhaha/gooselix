@@ -71,7 +71,7 @@ fn diagnostic_path(file: const u8[:], out: u8[>..]&) {
 }
 
 // Every server report is already sorted. Merge the head of each run
-// by severity, file, position and server. Equal keys retain report order.
+// by severity, path components, position, server and pull identifier.
 struct DiagnosticRun {
     report: i64, pos: i64, end: i64, offset: i64,
     path: i64, past: i64, short: i64, until: i64, encoding: i64,
@@ -85,12 +85,12 @@ fn run_before(a: DiagnosticRun, b: DiagnosticRun) -> bool {
     if left != right { return left < right; }
     let lr = reports[a.report];
     let rr = reports[b.report];
-    let by_file = compare(report_file(lr), report_file(rr));
+    let by_file = path::component_order(report_file(lr), report_file(rr));
     if by_file != 0 { return by_file < 0; }
     if row_before(x, y) { return true; }
     if row_before(y, x) { return false; }
     if lr.server != rr.server { return lr.server < rr.server; }
-    a.report < b.report
+    compare(report_identifier(lr), report_identifier(rr)) < 0
 }
 
 fn sink_run(heap: DiagnosticRun[:], start: i64) {

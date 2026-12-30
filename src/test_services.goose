@@ -4502,11 +4502,11 @@ fn test_diagnostic_picker_merge() {
     let hint = "\"severity\":4,\"message\":\"hint\"";
     let missing = "\"message\":\"detail\\n\\tsecond\\r\\nlast\"";
     report(file, 8, "", lsp::OffsetEncoding.Utf16, [hint, one, missing, two]);
-    report(file, 3, "a", lsp::OffsetEncoding.Utf8, [first]);
-    report(other, 9, "", lsp::OffsetEncoding.Utf32, [hint, two]);
     report(file, 3, "b", lsp::OffsetEncoding.Utf8, [extra]);
+    report(other, 9, "", lsp::OffsetEncoding.Utf32, [hint, two]);
+    report(file, 3, "a", lsp::OffsetEncoding.Utf8, [first]);
     assert(svc::workspace_diagnostics() == [5, 4, 0, 3]);
-    // Equal locations use provider order, then report and wire order.
+    // Equal locations use provider order, then identifier and wire order.
     svc::diagnostic_picker(false);
     assert(svc::result.menu == "ERROR\ts  \t-1\tfirst\nERROR\t\ta b\textra\nERROR\t\t\tone\nERROR\t\t\ttwo\n\t\t\tdetail\rsecond last\nHINT\t\t\thint");
     assert(svc::menu.items.len == 6 && svc::menu.items[0].index == 8 && svc::menu.items[2].index == 16);
@@ -4514,14 +4514,23 @@ fn test_diagnostic_picker_merge() {
     assert(svc::menu.items.len == 8 && svc::menu.items[0].index == 32);
     assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\ts  \t-1\ttest.rs\tfirst") == 0);
     assert(find(svc::result.menu, "HINT\t\t\tc/new.rs\thint\n\t\t\ttest.rs\tdetail\rsecond last\nHINT\t\t\ttest.rs\thint") > 0);
+    // Path components order code/new.rs before code.rs. A present
+    // severity of zero sorts before errors and has a blank label.
+    report("/work/code.rs", 7, "", lsp::OffsetEncoding.Utf8, [one]);
+    svc::diagnostic_picker(true);
+    assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\t\t\tcode.rs\tone") == 0);
+    report(file, 3, "a", lsp::OffsetEncoding.Utf8, ["\"message\":\"zero\",\"severity\":0", first]);
+    svc::diagnostic_picker(false);
+    assert(find(svc::result.menu, "\t\t\tzero\nERROR\ts  \t-1\tfirst") == 0);
+    svc::diagnostic_picker(true);
     // Retiring a provider while a picker is open must leave its jump intact.
-    let action = svc::menu.items[0];
+    let action = svc::menu.items[1];
     svc::remove_reports(9);
     report("/work/another.rs", 10, "", lsp::OffsetEncoding.Utf16, [first]);
     assert(svc::menu.data[action.a..action.b] == other && action.show_diagnostic);
     assert(action.row == 1 && action.col == 2 && action.last_row == 1 && action.last_col == 3);
     svc::clear_result();
-    svc::accept(0);
+    svc::accept(1);
     assert(svc::result.path == other && svc::result.show_diagnostic);
     svc::clear_result();
     svc::stop();

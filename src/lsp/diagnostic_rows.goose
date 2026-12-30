@@ -60,14 +60,18 @@ fn label_field(out: u8[>..]&, value: const u8[:]) {
     for c in value { out.push(if c < 32 || c == 127 { ' ' } else { c }); }
 }
 
+// DiagnosticSeverity is an open signed 32-bit type. A zero from a
+// server is distinct from an absent severity in the Rust picker.
+const MISSING_LEVEL: i64 = 2147483648;
+
 fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?) -> bool {
-    let r = lsp::read_range(json::member(node,"range"));
+    let r = lsp::read_range(json::member(node, "range"));
     if r.start.line < 0 || r.start.character < 0 || r.end.line < 0 || r.end.character < 0 { return true; }
-    let level = rpc::integer(node,"severity");
-    let source = rpc::string(node,"source");
-    let number .= json::member(node,"code");
+    let level = rpc::integer(node, "severity", MISSING_LEVEL);
+    let source = rpc::string(node, "source");
+    let number .= json::member(node, "code");
     let code, string = json::as_string(number);
-    let value = rpc::string(node,"message");
+    let value = rpc::string(node, "message");
     let first = t.data.len;
     let limit = unix::document_limit();
     if t.rows.len >= limit / 64 || source.len + code.len + value.len + 32 > limit - first { return false; }
@@ -92,13 +96,13 @@ fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?) -> bool {
     true
 }
 
-fn diagnostic_rank(level: i64) -> i64 { if level == 0 { 4 } else { level } }
+fn diagnostic_rank(level: i64) -> i64 { if level == MISSING_LEVEL { 4 } else { level } }
 
 fn row_before(a: DiagnosticRow, b: DiagnosticRow) -> bool {
     let left = diagnostic_rank(a.level);
     let right = diagnostic_rank(b.level);
     if left != right { return left < right; }
-    if a.level != b.level { return a.level < b.level; }
+    if a.level != b.level { return a.level == MISSING_LEVEL; }
     if a.range.start.line != b.range.start.line { return a.range.start.line < b.range.start.line; }
     a.range.start.character < b.range.start.character
 }

@@ -3,6 +3,18 @@ namespace path;
 import os;
 import platform.linux;
 
+// PathBuf's BTreeMap order compares path components. A separator ends
+// the component before any extension or suffix (a/b precedes a-z).
+fn component_order(a: const u8[:], b: const u8[:]) -> i64 {
+    for i in min(a.len, b.len) {
+        if a[i] == b[i] { continue; }
+        if a[i] == '/' { return -1; }
+        if b[i] == '/' { return 1; }
+        return (a[i] as i64) - b[i];
+    }
+    a.len - b.len
+}
+
 fn last_separator(name: const u8[:], sep: u8) -> i64 {
     for n in name.len {
         let i = name.len-1-n;

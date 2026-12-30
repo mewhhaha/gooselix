@@ -337,24 +337,12 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     }
 }
 
-// PathBuf's BTreeMap order compares path components. A separator ends
-// the component before any extension or suffix (a/b precedes a-z).
-fn path_order(a: const u8[:], b: const u8[:]) -> i64 {
-    for i in min(a.len, b.len) {
-        if a[i] == b[i] { continue; }
-        if a[i] == '/' { return -1; }
-        if b[i] == '/' { return 1; }
-        return (a[i] as i64) - b[i];
-    }
-    a.len - b.len
-}
-
 fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
     var start = 0;
     var end = entries.len;
     while start < end {
         let middle = (start + end) / 2;
-        let order = path_order(entries[middle].path, path);
+        let order = path::component_order(entries[middle].path, path);
         if order < 0 { start = middle + 1; }
         else if order > 0 { end = middle; }
         else if entries[middle].staged != ChangeKind.None { return middle; }
@@ -387,8 +375,8 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
     detect_moves(cwd, blobs, working, modes);
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
-    sort(staged) { a, b => path_order(a.path, b.path) < 0 };
-    sort(working) { a, b => path_order(a.path, b.path) < 0 };
+    sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };
+    sort(working) { a, b => path::component_order(a.path, b.path) < 0 };
     for item in working {
         if item.unstaged == ChangeKind.None { continue; }
         var c = item;
