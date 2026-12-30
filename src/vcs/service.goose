@@ -3,6 +3,7 @@ namespace svc;
 
 import vcs.lib;
 import vcs.jobs;
+import vcs.status_task;
 import platform.linux;
 import lsp.state;
 import view.encoding;
@@ -20,12 +21,13 @@ var next_ticket: i64 = 1;
 var git_diff = vcs::DiffWorker {};
 var git_async = true;
 var status_job = vcs::GitJob {};
+var status_task = vcs::StatusTask {};
 var status_version: i64 = -1;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
 fn git_pending() -> bool {
-    if status_job.handle > 0 || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
+    if status_job.step != vcs::Step.Idle || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
     for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
     for &doc in documents { if doc.git.queued >= 0 || doc.git.diff.pending.deadline >= 0 { return true; } }
     false
@@ -54,6 +56,7 @@ fn git_hunks(file: const u8[:]) -> const vcs::Hunk[:] {
 }
 
 fn suspend_git() {
+    vcs::cancel_status(status_task);
     let now = rpc::now();
     vcs::suspend_diff(git_diff, now);
     for &doc in documents { vcs::suspend_diff(doc.git.diff, now); }
@@ -63,6 +66,7 @@ fn suspend_git() {
 fn stop_git() {
     for lookup in lookups { vcs::cancel_job(lookup.job); }
     vcs::cancel_job(status_job);
+    vcs::cancel_status(status_task);
     vcs::reset(git_diff);
     for &doc in documents { vcs::release_cache(doc.git); }
     vcs::reap_jobs(true);
@@ -162,9 +166,12 @@ fn poll_git(flush: bool) {
         }
     }
     if status_job.step == vcs::Step.Idle { return; }
-    if status_version != buffer.version || (git_async && !menu.changed_files) { vcs::cancel_job(status_job); }
-    else if vcs::pump_job(status_job, !git_async) && !busy() {
+    if status_version != buffer.version || (git_async && !menu.changed_files) {
+        vcs::cancel_status(status_task);
+        vcs::cancel_job(status_job);
+    } else if vcs::pump_job(status_job, !git_async) && !busy() && status_ready() {
         show_changed_files();
+        vcs::cancel_status(status_task);
         vcs::cancel_job(status_job);
     }
 }
@@ -276,6 +283,7 @@ fn reset_change(start: i64, end: i64) {
 }
 
 fn changed_file_picker() {
+    vcs::cancel_status(status_task);
     status_version = buffer.version;
     if git_async {
         begin_menu("Changed files", buffer.version);
@@ -284,6 +292,46 @@ fn changed_file_picker() {
         result.preview = true;
     }
     vcs::start_status(status_job, buffer.cwd);
+}
+
+fn status_ready() -> bool {
+    if status_task.pid > 0 { return vcs::collect_status(status_task, status_job.deadline); }
+    if !git_async || !status_job.success || status_task.complete { return true; }
+    // A worktree move can require reading untracked files even if the
+    // status itself is small. A large listing also needs sorting.
+    let combined = status_job.data.len > 0;
+    let raw = if combined { status_job.data[..] } else { status_job.output[..] };
+    let blobs = if combined { status_job.output[..] } else { status_job.output[..0] };
+    if blobs.len == 0 && raw.len < 256 * 1024 { return true; }
+    !vcs::submit_status(status_task, status_job.cwd, raw, blobs)
+}
+
+fn changed_file_row(change: vcs::FileChange) -> bool {
+    var name: u8[>..] = [];
+    path::join(status_job.cwd, change.path, name);
+    var label: u8[>..] = [];
+    let staged = vcs::label(change.staged);
+    let unstaged = vcs::label(change.unstaged);
+    if change.from.len > 0 {
+        var original: u8[>..] = [];
+        path::join(status_job.cwd, change.from, original);
+        format(label, path::relative(original, buffer.cwd), " -> ");
+    }
+    if change.via.len > 0 {
+        var intermediate: u8[>..] = [];
+        path::join(status_job.cwd, change.via, intermediate);
+        format(label, path::relative(intermediate, buffer.cwd), " -> ");
+    }
+    label.append(path::relative(name, buffer.cwd));
+
+    let limit = unix::document_limit();
+    if menu.items.len >= limit / 128 || name.len > limit - menu.data.len ||
+       staged.len + unstaged.len + label.len + 3 > limit - result.menu.len {
+        status("Git file list exceeds the size limit for this build", event::Severity.Warning);
+        return false;
+    }
+    add_row([staged, unstaged, label[..]], Item {}, name);
+    true
 }
 
 fn show_changed_files() {
@@ -297,27 +345,13 @@ fn show_changed_files() {
     result.preview = true;
     let combined = status_job.data.len > 0;
     let raw = if combined { status_job.data[..] } else { status_job.output[..] };
-    let blobs = if combined { status_job.output[..] } else { status_job.output[..0] };
-    let ok = vcs::merged_status(status_job.cwd, raw, blobs) { change =>
-        var name: u8[>..] = [];
-        path::join(status_job.cwd, change.path, name);
-        var label: u8[>..] = [];
-        let staged = vcs::label(change.staged);
-        let unstaged = vcs::label(change.unstaged);
-        if change.from.len > 0 {
-            var original: u8[>..] = [];
-            path::join(status_job.cwd, change.from, original);
-            format(label, path::relative(original, buffer.cwd), " -> ");
-        }
-        if change.via.len > 0 {
-            var intermediate: u8[>..] = [];
-            path::join(status_job.cwd, change.via, intermediate);
-            format(label, path::relative(intermediate, buffer.cwd), " -> ");
-        }
-        label.append(path::relative(name, buffer.cwd));
-        add_row([staged, unstaged, label[..]], Item {}, name);
-        true
-    };
+    let blobs = if combined && !status_task.complete { status_job.output[..] } else { status_job.output[..0] };
+    var ok = false;
+    if status_task.valid {
+        ok = vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
+    } else {
+        ok = vcs::merged_status(status_job.cwd, raw, blobs) { change => changed_file_row(change) };
+    }
     if !ok { status("Unable to read Git status"); }
     else if menu.items.len == 0 { result.empty_menu = true; result.preview = true; }
 }

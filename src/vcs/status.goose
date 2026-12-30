@@ -5,7 +5,8 @@ namespace vcs;
 import std;
 import os;
 import stdx.path;
-import dictionary;
+import stdx.fs;
+import platform.linux;
 import vcs.diff;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
@@ -133,10 +134,11 @@ fn read_candidate(cwd: const u8[:], name: const u8[:], out: u8[>..]&, budget: i6
     var file: u8[>..] = [];
     path::join(cwd, name, file);
     let meta = path::metadata(file, false);
-    if !path::regular(meta) || meta.size > budget { return false; }
-    budget -= meta.size;
+    if !path::regular(meta) || meta.size > budget || meta.size > unix::document_limit() { return false; }
     out.clear();
-    return read_file(file, out);
+    if !disk::read(file, meta, out) || out.len > budget { return false; }
+    budget -= out.len;
+    true
 }
 
 fn similar(old: const u8[:], new: const u8[:], budget: i64&) -> bool {
@@ -160,14 +162,17 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
     if blobs.len == 0 { return; }
     var candidates: Candidate[>..] = [];
     if !index_candidates(entries, blobs, candidates) || candidates.len == 0 { return; }
-    var exact = dictionary<const u8[:], i64> {};
+    // A compact collision chain keeps one slot per deleted blob. Compare
+    // the bytes before accepting a match, including empty binary blobs.
+    var exact: u32[>..] = [];
+    exact.resize(candidates.len + candidates.len / 2 + 1, 0);
     for back in candidates.len {
         let i = candidates.len - back - 1;
         let src = candidates[i];
         let key = blobs[src.a..src.b];
-        let previous .= exact.get(key);
-        if previous { candidates[i].next = previous; }
-        let _ = exact.insert(key, i);
+        let slot = (key.hash() % (exact.len as u64)) as i64;
+        candidates[i].next = (exact[slot] as i64) - 1;
+        exact[slot] = (i + 1) as u32;
     }
     var budget = 64 * 1024 * 1024;
     var data: u8[>..] = [];
@@ -177,13 +182,22 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
         if sources <= 0 { return; }
         if entry.unstaged != ChangeKind.Untracked { continue; }
         if !read_candidate(cwd, entry.path, data, budget) { continue; }
-        let match_id .= exact.get(data);
-        if match_id && match_id >= 0 {
-            let src = candidates[match_id];
-            rename(entries, src.entry, i);
-            match_id = src.next;
-            sources--;
-        } else { targets++; }
+        let slot = (data[..].hash() % (exact.len as u64)) as i64;
+        var id = (exact[slot] as i64) - 1;
+        var prior = -1;
+        while id >= 0 {
+            let src = candidates[id];
+            if blobs[src.a..src.b] == data {
+                rename(entries, src.entry, i);
+                if prior < 0 { exact[slot] = (src.next + 1) as u32; }
+                else { candidates[prior].next = src.next; }
+                sources--;
+                break;
+            }
+            prior = id;
+            id = src.next;
+        }
+        if id < 0 { targets++; }
     }
     // gix's rewrite settings use a 50% line-based similarity threshold
     // and a limit of 1,000 candidate pairs after exact matches.
@@ -203,31 +217,44 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
     }
 }
 
+fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
+    var start = 0;
+    var end = entries.len;
+    while start < end {
+        let middle = (start + end) / 2;
+        let order = compare(entries[middle].path, path);
+        if order < 0 { start = middle + 1; }
+        else if order > 0 { end = middle; }
+        else if entries[middle].staged != ChangeKind.None { return middle; }
+        else { return -1; }
+    }
+    -1
+}
+
 fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:]) -> bool {
     var staged: FileChange[>..] = [];
     var working: FileChange[>..] = [];
+    let limit = unix::document_limit() / 64;
+    var fits = true;
     let valid = parse_status(data) { c =>
-        if c.staged != ChangeKind.None { staged.push(c); }
-        if c.unstaged != ChangeKind.None { working.push(c); }
-        true
+        fits = (c.staged == ChangeKind.None || staged.len < limit) &&
+               (c.unstaged == ChangeKind.None || working.len < limit);
+        if fits && c.staged != ChangeKind.None { staged.push(c); }
+        if fits && c.unstaged != ChangeKind.None { working.push(c); }
+        fits
     };
-    if !valid { return false; }
+    if !valid || !fits { return false; }
     detect_moves(cwd, blobs, working);
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => compare(a.path, b.path) < 0 };
     sort(working) { a, b => compare(a.path, b.path) < 0 };
-    var index = dictionary<const u8[:], i64> {};
-    for item, i in staged { let _ = index.insert(item.path, i); }
     for item in working {
         if item.unstaged == ChangeKind.None { continue; }
         var c = item;
         c.staged = ChangeKind.None;
-        let primary .= index.get(c.path);
-        let source .= index.get(c.from);
-        var at = -1;
-        if primary && staged[primary].staged != ChangeKind.None { at = primary; }
-        else if c.unstaged == ChangeKind.Renamed && source { at = source; }
+        var at = staged_index(staged, c.path);
+        if at < 0 && c.unstaged == ChangeKind.Renamed { at = staged_index(staged, c.from); }
         if at >= 0 {
             let old = staged[at];
             c.staged = old.staged;

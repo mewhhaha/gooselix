@@ -148,7 +148,13 @@ def git_limits(root):
     # Both sides fit in the compact line table despite all lines being distinct.
     (root / "unique").write_bytes(b"".join(b"X%07d\n" % i for i in range(310000)))
     check(root, ":diffget<ret>", "unique", expected=old["unique"])
-    print("Git conversion, baseline cache and dense line index limits passed")
+    # An oversized untracked file must not exhaust the candidate arena
+    # or hide a later exact match for a worktree rename.
+    (root / "small").rename(root / "z-moved")
+    (root / "z-moved").write_bytes(old["small"])
+    (root / "candidate").write_bytes(old["giant"])
+    check(root, "<space>g%unstaged renamed<ret>", "a", expected=old["small"])
+    print("Git conversion, baseline cache, dense line index and rename limits passed")
 
 
 def run(root):

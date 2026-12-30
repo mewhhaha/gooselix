@@ -22,20 +22,6 @@ struct DiffTask {
     count: i64 = WAITING_HEADER, at: i64 = 0, received: i64 = 0,
 }
 
-// The socket is SOCK_SEQPACKET. Each successful send is one complete
-// message. A closed parent socket or cancellation interrupts a full pipe.
-fn send_packet(fd: i64, bytes: const u8[:]) -> bool {
-    while true {
-        let n = unix::hx_send(bytes, fd);
-        if n == bytes.len { return true; }
-        if n == -4 { continue; }
-        if n != -11 { return false; }
-        let ready = unix::hx_poll(fd, -1, 4, 100);
-        if ready < 0 && ready != -4 { return false; }
-    }
-    false
-}
-
 fn compute_diff(fd: i64, base: const u8[:], offsets: const i64[:], doc: const u8[:]) -> bool {
     var hunks: Hunk[>..] = [];
     let ok = perform_diff(base, offsets, doc, hunks);

@@ -28,6 +28,7 @@ import lsp.client;
 import lsp.config;
 import lsp.completion;
 import vcs.service;
+import vcs.status_task;
 import core.snippets;
 import core.snippets.elaborate;
 import lsp.result;
@@ -3074,6 +3075,40 @@ fn test_large_diffs() {
     vcs::reset(other);
 }
 
+fn test_background_status() {
+    // The full listing exceeds the worker socket's capacity. Row separators,
+    // paths with whitespace and both sides of a rename must survive packets.
+    var raw: u8[>..] = [];
+    raw.append("RM moved\nname\x00old\tname\x00UU conflict\x00");
+    for i in 20000 { format(raw, "?? work/", 100000 + i, " new file.rs\x00"); }
+    var task = vcs::StatusTask {};
+    assert(vcs::submit_status(task, "/", raw, ""));
+    let deadline = clock_ns() + 15000000000;
+    while !vcs::collect_status(task, deadline) { sleep_ms(1); }
+    assert(task.complete && task.valid && task.pid < 0 && task.fd < 0);
+    var count = 0;
+    let valid = vcs::status_rows(task.rows) { item =>
+        if count == 0 { assert(item.path == "conflict" && item.unstaged == vcs::ChangeKind.Conflict); }
+        else if count == 1 {
+            assert(item.path == "moved\nname" && item.from == "old\tname");
+            assert(item.staged == vcs::ChangeKind.Renamed && item.unstaged == vcs::ChangeKind.Modified);
+        } else {
+            assert(item.unstaged == vcs::ChangeKind.Untracked);
+            if count == 20001 { assert(item.path == "work/119999 new file.rs"); }
+        }
+        count++;
+        true
+    };
+    assert(valid && count == 20002);
+    vcs::cancel_status(task);
+    assert(vcs::submit_status(task, "/", raw, ""));
+    assert(vcs::collect_status(task, 0) && !task.valid && task.rows.len == 0);
+    assert(vcs::submit_status(svc::status_task, "/", raw, ""));
+    sleep_ms(5);
+    svc::suspend_git();
+    assert(svc::status_task.pid < 0 && svc::status_task.rows.len == 0 && vcs::retiring.len == 0);
+}
+
 fn test_background_diffs() {
     // More changed lines than fit in the worker's socket or a single
     // receive budget. The parent must still accept edits immediately.
@@ -3782,6 +3817,7 @@ fn main() {
     test_breakpoint_prompts();
     test_dap_restarts();
     test_large_diffs();
+    test_background_status();
     test_background_diffs();
     test_index_batches();
     test_link_ranges();
