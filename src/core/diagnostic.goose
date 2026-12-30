@@ -52,6 +52,25 @@ fn store(d: Diagnostics&, value: const u8[:]) -> Field {
     Field { p, d.data.len }
 }
 
+// A partial entry owns the tail of an unpublished arena. Its start
+// stays fixed across polls while data.len records how far we have copied.
+// Revisit fields in order without retaining references to either arena.
+enum Stored { Ready, Pending, Overflow }
+const COPY_BYTES: i64 = 65536;
+
+fn store_until(d: Diagnostics&, value: const u8[:], at: i64&, dest: Field&, deadline_ns: i64) -> bool {
+    let first = at;
+    let last = first + value.len;
+    at = last;
+    while d.data.len < last {
+        let end = min(last, d.data.len + COPY_BYTES);
+        d.data.append(value[d.data.len - first..end - first]);
+        if end < last && deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    dest = Field { first, last };
+    true
+}
+
 fn clear(d: Diagnostics&) { d.entries.clear(); d.data.clear(); }
 
 fn includes(sources: const u8[:], source: const u8[:]) -> bool {
@@ -96,7 +115,7 @@ fn order(d: Diagnostics&) {
 // (server and optional identifier) and document as separate namespaces.
 enum Publication { Pending, Fresh, Combined, Overflow }
 root struct Merge {
-    previous: i64 = 0, incoming: i64 = 0, single: bool = true,
+    previous: i64 = 0, incoming: i64 = 0, single: bool = true, partial: i64 = -1,
     headers: dictionary<u64,i64> = dictionary<u64,i64> {},
 }
 
@@ -104,6 +123,7 @@ fn reset(state: Merge&, combined: Diagnostics&) {
     state.previous = 0;
     state.incoming = 0;
     state.single = true;
+    state.partial = -1;
     if state.headers.count != 0 { ::clear(state.headers); }
     clear(combined);
 }
@@ -116,37 +136,46 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
            deadline_ns: i64) -> Publication {
     let headers .= state.headers;
     let limit = unix::document_limit();
-    fn copy(src: const Diagnostics&, entry: Diagnostic, batch: i64) -> bool {
-        if retained.entries.len >= limit / 192 { return false; }
+    fn copy(src: const Diagnostics&, entry: Diagnostic, batch: i64) -> Stored {
+        if retained.entries.len >= limit / 192 { return Stored.Overflow; }
         let key = (((entry.path.a as u64) << 32) | ((batch as u64) << 63)) | (entry.identifier.a as u64);
         let id = headers.get_or_insert(key, retained.entries.len);
         let shared = id < retained.entries.len;
         let size = entry.message.b - entry.message.a + entry.source.b - entry.source.a +
                    entry.code.b - entry.code.a + entry.data.b - entry.data.a + entry.tags.b - entry.tags.a;
         let extra = if shared { 0 } else { entry.path.b - entry.path.a + entry.identifier.b - entry.identifier.a };
-        if retained.data.len + size + extra > limit { return false; }
+        if state.partial < 0 { state.partial = retained.data.len; }
+        var at = state.partial;
+        if at + size + extra > limit { return Stored.Overflow; }
         var next = entry;
         if shared {
             next.identifier = retained.entries[id].identifier;
             next.path = retained.entries[id].path;
         } else {
-            next.identifier = store(retained, field(src, entry.identifier));
-            next.path = store(retained, field(src, entry.path));
+            if !store_until(retained, field(src, entry.identifier), at, next.identifier, deadline_ns) ||
+               !store_until(retained, field(src, entry.path), at, next.path, deadline_ns) {
+                return Stored.Pending;
+            }
         }
-        next.message = store(retained, field(src, entry.message));
-        next.source = store(retained, field(src, entry.source));
-        next.code = store(retained, field(src, entry.code));
-        next.data = store(retained, field(src, entry.data));
-        next.tags = store(retained, field(src, entry.tags));
+        if !store_until(retained, field(src, entry.message), at, next.message, deadline_ns) ||
+           !store_until(retained, field(src, entry.source), at, next.source, deadline_ns) ||
+           !store_until(retained, field(src, entry.code), at, next.code, deadline_ns) ||
+           !store_until(retained, field(src, entry.data), at, next.data, deadline_ns) ||
+           !store_until(retained, field(src, entry.tags), at, next.tags, deadline_ns) {
+            return Stored.Pending;
+        }
+        state.partial = -1;
         retained.entries.push(next);
-        true
+        Stored.Ready
     }
     state.single = state.single && unchanged.len == 0;
     var steps = 0;
+    var bytes = retained.data.len;
     loop {
-        if deadline_ns >= 0 && steps == 256 {
+        if deadline_ns >= 0 && (steps == 256 || retained.data.len - bytes >= COPY_BYTES) {
             if clock_ns() >= deadline_ns { return Publication.Pending; }
             steps = 0;
+            bytes = retained.data.len;
         }
         steps++;
         let i = state.previous;
@@ -165,13 +194,17 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
             let entry = fresh.entries[j];
             if includes(unchanged, field(fresh, entry.source)) { state.incoming++; continue; }
             if i >= d.entries.len || precedes(entry, d.entries[i], fresh.data, d.data) {
-                if !copy(fresh, entry, 1) { return Publication.Overflow; }
+                let copied = copy(fresh, entry, 1);
+                if copied == Stored.Pending { return Publication.Pending; }
+                if copied == Stored.Overflow { return Publication.Overflow; }
                 state.incoming++;
                 continue;
             }
         }
         if i >= d.entries.len { return Publication.Combined; }
-        if !copy(d, d.entries[i], 0) { return Publication.Overflow; }
+        let copied = copy(d, d.entries[i], 0);
+        if copied == Stored.Pending { return Publication.Pending; }
+        if copied == Stored.Overflow { return Publication.Overflow; }
         state.previous++;
     }
 }

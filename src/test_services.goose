@@ -1257,6 +1257,58 @@ fn test_diagnostic_order() {
     assert(diagnostic::order_until(d, order, -1) && order.width == 0);
 }
 
+fn test_large_diagnostic_merge() {
+    var previous = diagnostic::Diagnostics {};
+    var fresh = diagnostic::Diagnostics {};
+    var retained = diagnostic::Diagnostics {};
+    var state = diagnostic::Merge {};
+    var payload: u8[>..] = [];
+    payload.resize(2 * diagnostic::COPY_BYTES + 5, 'x');
+    payload[diagnostic::COPY_BYTES] = 'y';
+    let header = diagnostic::store(previous, "id");
+    let file = diagnostic::store(previous, "/same");
+    for i in [0, 2] {
+        previous.entries.push(diagnostic::Diagnostic {
+            start: i, end: i + 1, line: 0, server: 41, identifier: header, path: file,
+            message: diagnostic::store(previous, payload),
+            source: diagnostic::store(previous, "lint"),
+            tags: diagnostic::store(previous, payload), ..
+        });
+    }
+    fresh.entries.push(diagnostic::Diagnostic {
+        start: 1, end: 2, line: 0, server: 42, path: diagnostic::store(fresh, "/same"),
+        message: diagnostic::store(fresh, "hello"),
+        code: diagnostic::store(fresh, payload), data: diagnostic::store(fresh, payload), ..
+    });
+    let pending = diagnostic::Publication.Pending;
+    for _ in 2 {
+        assert(diagnostic::combine(previous, "/same", 42, "", fresh, "", state, retained, 0) == pending);
+        assert(state.partial == 0 && retained.entries.len == 0);
+        diagnostic::reset(state, retained);
+        assert(state.partial < 0 && retained.data.len == 0 && state.headers.count == 0);
+    }
+    var turns = 0;
+    var status = pending;
+    while status == pending {
+        status = diagnostic::combine(previous, "/same", 42, "", fresh, "", state, retained, 0);
+        turns++;
+        assert(turns <= 24);
+    }
+    assert(turns >= 12 && status == diagnostic::Publication.Combined && retained.entries.len == 3);
+    for row, i in retained.entries {
+        assert(row.start == i && diagnostic::field(retained, row.path) == "/same");
+        if i == 1 {
+            assert(diagnostic::field(retained, row.message) == "hello");
+            assert(diagnostic::field(retained, row.data) == payload);
+            assert(diagnostic::field(retained, row.code) == payload);
+        } else {
+            assert(row.identifier == retained.entries[0].identifier && row.path == retained.entries[0].path);
+            assert(diagnostic::field(retained, row.source) == "lint");
+            assert(diagnostic::field(retained, row.message) == payload && diagnostic::field(retained, row.tags) == payload);
+        }
+    }
+}
+
 fn test_large_diagnostic_label() {
     svc::stop();
     svc::clear_result();
@@ -1309,6 +1361,17 @@ fn test_large_diagnostic_label() {
         rpc::rewind_decode(c.wire);
         assert(svc::staged_table.label.part == svc::LabelPart.Start && svc::staged_table.data.len == 0);
     }
+    // The full mapped message is separate from the searchable picker
+    // label. Its partial copy must not increment the warning total twice.
+    for _ in 100 {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        if svc::work.ticket == c.wire.decode_ticket && svc::work.partial >= 0 { break; }
+    }
+    assert(svc::work.partial >= 0 && svc::work.counts[1] == 1);
+    assert(svc::pending_diagnostics().entries.len == 0 && svc::staged_table.rows.len == 1);
+    assert(svc::pending_diagnostics().data.len == svc::work.partial + diagnostic::COPY_BYTES);
+    rpc::rewind_decode(c.wire);
     // A canceled partially copied frame must not leak its wire allocation.
     for _ in 100 {
         let _ = svc::next_frame(c, 0);
@@ -5690,6 +5753,7 @@ fn main() {
     test_incoming_transport();
     test_ready_reports();
     test_diagnostic_order();
+    test_large_diagnostic_merge();
     test_large_diagnostic_label();
     test_persistent_batches();
     test_large_provider_lists();

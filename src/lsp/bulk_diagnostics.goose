@@ -15,7 +15,7 @@ struct DiagnosticWork {
     revision: i64 = -1, maximum: i64 = 4,
     path: diagnostic::Field = diagnostic::Field {},
     identifier: diagnostic::Field = diagnostic::Field {},
-    next: i64 = 0, ready: bool = false, compare: bool = false,
+    next: i64 = 0, partial: i64 = -1, ready: bool = false, compare: bool = false,
     failed: bool = false, only_persistent: bool = true, counts: i64[4] = [0; 4],
     previous: i64 = 0, checked: i64 = 0, duplicate: bool = false,
     mapped: i64 = -1, publication: diagnostic::Publication = diagnostic::Publication.Pending,
@@ -89,31 +89,35 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
               else { lsp::Document { if index >= 0 { stored(documents[index].text) } else { "" },
                                      staged_starts, c.client.encoding } };
     var check = 0;
-    var bytes = staged_table.data.len;
+    var bytes = staged_table.data.len + staged_diagnostics.data.len;
     while work.next >= 0 {
         let item .= incoming::node(work.next);
-        if kind == rpc::Kind.Notification && staged_table.label.part == LabelPart.Start &&
-           !diagnostic_batch::valid(item) {
-            work.failed = true;
-            break;
+        if work.partial < 0 {
+            if kind == rpc::Kind.Notification && staged_table.label.part == LabelPart.Start &&
+               !diagnostic_batch::valid(item) {
+                work.failed = true;
+                break;
+            }
+            let row = add_diagnostic_row(staged_table, item, deadline_ns);
+            if row == svc_pool::Copy.Pending { return false; }
+            if row == svc_pool::Copy.NoSpace { work.failed = true; break; }
+            work.counts[report_level(item)]++;
+            if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
+                work.compare = true;
+            } else { work.only_persistent = false; }
         }
-        let row = add_diagnostic_row(staged_table, item, deadline_ns);
-        if row == svc_pool::Copy.Pending { return false; }
-        if row == svc_pool::Copy.NoSpace { work.failed = true; break; }
-        work.counts[report_level(item)]++;
-        if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
-            work.compare = true;
-        } else { work.only_persistent = false; }
-        if (active || index >= 0) && !lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics) {
-            work.failed = true;
-            break;
+        if active || index >= 0 {
+            let copied = lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics,
+                                                work.partial, deadline_ns);
+            if copied == diagnostic::Stored.Pending { return false; }
+            if copied == diagnostic::Stored.Overflow { work.failed = true; break; }
         }
         work.next = incoming::following(work.next);
         check++;
-        if check == 64 || staged_table.data.len - bytes >= incoming::QUANTUM {
+        if check == 64 || staged_table.data.len + staged_diagnostics.data.len - bytes >= incoming::QUANTUM {
             if work.next >= 0 && clock_ns() >= deadline_ns { return false; }
             check = 0;
-            bytes = staged_table.data.len;
+            bytes = staged_table.data.len + staged_diagnostics.data.len;
         }
     }
     var compared = false;

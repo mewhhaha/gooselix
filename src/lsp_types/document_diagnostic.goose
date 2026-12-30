@@ -20,19 +20,22 @@ fn diagnostic_batch(fresh: diagnostic::Diagnostics&, path: const u8[:], identifi
 // Keep one copy of the URI and identifier for each provider, regardless of
 // the number of messages. An oversized provider leaves the previous list intact.
 fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
-                     fresh: diagnostic::Diagnostics&, unchanged: const u8[:] = "") -> bool {
+                     fresh: diagnostic::Diagnostics&, partial: i64&, deadline_ns: i64,
+                     unchanged: const u8[:] = "") -> diagnostic::Stored {
     let level = rpc::integer(item, "severity");
-    if level > batch.maximum && level <= 4 { return true; }
+    if level > batch.maximum && level <= 4 { return diagnostic::Stored.Ready; }
     let source, present = json::as_string(json::member(item, "source"));
-    if diagnostic::includes(unchanged, source) { return true; }
+    if diagnostic::includes(unchanged, source) { return diagnostic::Stored.Ready; }
     let range = read_range(json::member(item, "range"));
     let start = cached_position(doc, range.start, cursor);
     let b = cached_position(doc, range.end, cursor);
-    if start < 0 || b < 0 { return true; }
+    if start < 0 || b < 0 { return diagnostic::Stored.Ready; }
     let a = min(start, b);
     let message = rpc::string(item, "message");
+    if partial < 0 { partial = fresh.data.len; }
+    var at = partial;
     if fresh.entries.len >= unix::document_limit() / 192 ||
-       fresh.data.len + message.len + source.len > unix::document_limit() { return false; }
+       at + message.len + source.len > unix::document_limit() { return diagnostic::Stored.Overflow; }
     var d = diagnostic::Diagnostic {
         start: a, end: b, line: range.start.line, last_line: range.end.line,
         starts_at_word: a != b && hx::char_is_word(hx::char_at(doc.text, a)),
@@ -41,9 +44,13 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
         level: if level >= 1 && level <= 4 { level } else { 2 },
         level_present: level >= 1 && level <= 4,
         server: batch.server, identifier: batch.identifier, source_present: present, path: batch.path,
-        message: diagnostic::store(fresh, message), source: diagnostic::store(fresh, source),
         ..
     };
+    if !diagnostic::store_until(fresh, message, at, d.message, deadline_ns) ||
+       !diagnostic::store_until(fresh, source, at, d.source, deadline_ns) {
+        return diagnostic::Stored.Pending;
+    }
+    partial = -1;
     // Rendering uses the two flags. A code action also needs the
     // recognized tags in their original order, including duplicates.
     let first_tag = fresh.data.len;
@@ -51,7 +58,7 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
     while tag {
         let kind = rpc::number(tag);
         if kind == 1 || kind == 2 {
-            if fresh.data.len == unix::document_limit() { return false; }
+            if fresh.data.len == unix::document_limit() { return diagnostic::Stored.Overflow; }
             fresh.data.push(kind as u8);
             if kind == 1 { d.unnecessary = true; } else { d.deprecated = true; }
         }
@@ -71,7 +78,7 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
         d.data = diagnostic::Field { p, fresh.data.len };
     }
     fresh.entries.push(d);
-    true
+    diagnostic::Stored.Ready
 }
 
 fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64, identifier: const u8[:],
@@ -81,7 +88,10 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
     var cursor = PositionCursor {};
     var item .= rpc::first(items);
     while item {
-        if !append_diagnostic(item, doc, batch, cursor, fresh, unchanged) { return; }
+        var partial = -1;
+        if append_diagnostic(item, doc, batch, cursor, fresh, partial, -1, unchanged) != diagnostic::Stored.Ready {
+            return;
+        }
         item .= item.next;
     }
     diagnostic::replace_provider(out, path, server, identifier, fresh, unchanged);
