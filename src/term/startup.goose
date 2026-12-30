@@ -7,6 +7,7 @@ import core.selection;
 import core.syntax;
 import platform.linux;
 import stdx.path;
+import stdx.fs;
 import view.document;
 import view.editor;
 import view.encoding;
@@ -58,18 +59,20 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     if e.doc < 0 || opts.stdin {
         var data: u8[>..] = [];
         let from_input = opts.stdin || (opts.files.len == 0 && !is_terminal(0));
-        if from_input { read_stdin(data); }
-        var text: u8[>..] = [];
+        if from_input && !disk::read_remaining(0,data) {
+            fail(e,"Could not read stdin within the document size limit");
+            return false;
+        }
         var name: u8[>..] = [];
         var bom = false;
-        if !encoding::decode(data,"",text,name,bom) { fail(e,"Could not decode stdin"); return false; }
+        if !encoding::decode_in_place(data,"",name,bom) { fail(e,"Could not decode stdin"); return false; }
         let id = if from_input { new_buffer(e,"","") } else { new_scratch(e) };
         switch(e,id);
-        if from_input && text.len > 0 {
+        if from_input && data.len > 0 {
             // As in Editor::new_file_from_stdin, the incoming stream is one
             // undoable edit and must not disappear as an unused scratch.
             var t = hx::Transaction {};
-            hx::change(t,0,0,text);
+            hx::change(t,0,0,data);
             t.selection.push(hx::point(0));
             if !apply(e,t) { return false; }
             checkpoint(e);

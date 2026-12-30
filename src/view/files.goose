@@ -32,10 +32,14 @@ import lsp.file_requests;
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
                  text: u8[>..]&, label: u8[>..]&, bom: bool&) -> bool {
     if !path::regular(meta) { fail(e,"Path must be a regular file"); return false; }
-    var data: u8[>..] = [];
-    if !read_file(name,data) { fail(e,"Failed to read file"); return false; }
-    if !encoding::decode(data,preferred,text,label,bom) {
-        fail(e,"Could not decode file with the requested encoding");
+    if meta.size < 0 || meta.size > unix::document_limit() {
+        fail(e,"File exceeds the document size limit for this build");
+        return false;
+    }
+    if !disk::read(name,meta,text) { fail(e,"Failed to read file"); return false; }
+    if !encoding::decode_in_place(text,preferred,label,bom) {
+        fail(e,if text.len > unix::document_limit() { "Decoded text exceeds the document size limit for this build" }
+               else { "Could not decode file with the requested encoding" });
         return false;
     }
     return true;
@@ -54,14 +58,20 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     if e.config.editor_config { props = ec::lookup(name); }
     let charset = props.values[ec::CHARSET];
     let preferred = if charset >= 0 { ec::ENCODINGS[charset] } else { "" };
-    if meta.exists {
+    // At startup the editable array is still empty. Read the first
+    // file directly into it, bypassing the inactive document pool.
+    let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
+    if first {
+        if !read_document(e,name,meta,preferred,e.text,label,bom) { return -1; }
+    } else if meta.exists {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
         let ending = props.values[ec::LINE_ENDING];
         let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
-    let id = new_buffer(e,name,text);
+    let id = if first { new_buffer(e,name,e.text,true) } else { new_buffer(e,name,text) };
+    if id < 0 { return -1; }
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
     doc.last_disk = meta;
@@ -360,14 +370,19 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     if format_on_save && e.config.auto_format { let _ = format_document(e,true); }
     checkpoint(e);
     let doc = e.docs[e.doc];
-    var data: u8[>..] = [];
-    if !encoding::encode(e.text,doc.encoding,doc.bom,data) {
-        fail(e,"Cannot represent text in the selected encoding");
+    var converted: u8[>..] = [];
+    let direct = !doc.bom && encoding::utf8(doc.encoding);
+    if (direct && !encoding::valid_utf8(e.text)) ||
+       (!direct && !encoding::encode(e.text,doc.encoding,doc.bom,converted)) {
+        fail(e,if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
+               else { "Cannot represent text in the selected encoding" });
         return false;
     }
     var err: u8[>..] = [];
     let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
     let created = e.service_active && !path::metadata(name).exists;
+    let data = if direct { e.text[..] } else { converted[..] };
+    let written = data.len;
     if !disk::save(name,data,expected,force,e.config.atomic_save,err) { fail(e,err); return false; }
     if created { queue_file_event(e,"",name); }
     if doc.path != name { unregister_file(e,e.doc); }
@@ -382,7 +397,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     hxlog::record(hxlog::INFO,"helix_view::document","Saved ",name);
     clear_status(e);
     let lines = hx::line_count(e.text,e.docs[e.doc].revision)-(if ends_with(e.text,"\n") { 1 } else { 0 });
-    format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",data.len,"B");
+    format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",written,"B");
     return true;
 }
 

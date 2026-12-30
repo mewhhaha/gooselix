@@ -64,7 +64,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
         if !editor::run_keys(e,a.keys) { e.exit_code = 1; }
         if a.json {
             var out: u8[>..] = [];
-            editor::snapshot_json(e,out);
+            editor::snapshot_json(e,out,true);
             write_stdout(out);
         } else {
             if e.error { let _ = report(e.status); }

@@ -21,7 +21,7 @@ STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
 GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
-SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
+SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
@@ -30,7 +30,7 @@ UNITS := platform encoding transaction history languages core core_lines core_co
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
-.PHONY: all bootstrap clean check run test test-grammars test-grammars-extended install
+.PHONY: FORCE all bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -40,7 +40,13 @@ bootstrap:
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/host.wasm: host/$(HOST).goose host/$(HOST)/sys.goose host/linux.goose host/process.goose Makefile | $(BUILD)
+# Keep the editor's size check in sync with --wasm-stack-reserve. The
+# generator updates the timestamp only if the generated program changed.
+$(BUILD)/host-src/entry.goose: host/$(HOST).goose scripts/host.py Makefile FORCE
+	@$(PYTHON) -B scripts/host.py $< "$(STACK_RESERVE)" $@
+
+$(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/linux.goose host/process.goose Makefile
+	cp -R host/$(HOST) host/linux.goose host/process.goose $(BUILD)/host-src/
 	$(GOOSEW) $< $(HOST_FLAGS) -o $@
 
 $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
@@ -91,6 +97,14 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx
+
+LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)
+test-limits:
+	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all
+	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
+
+test-large: all test-limits
+	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
 
 # Networked, optional tests with pinned native grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent

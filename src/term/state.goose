@@ -6,13 +6,23 @@ import core.syntax;
 import view.document;
 import view.editor;
 
-fn snapshot_json(e: const Editor&, out: u8[>..]&) {
-    out.append("{\"text\":");
-    json::format_string(out,e.text);
+// JSON escaping can increase the output size sixfold. The writer
+// escapes individual bytes, so a UTF-8 scalar can straddle two chunks.
+fn snapshot_json(e: const Editor&, out: u8[>..]&, stream: bool = false) {
+    out.append("{\"text\":\"");
+    var pos = 0;
+    while pos < e.text.len {
+        let end = min(pos+32768,e.text.len);
+        json::format_escaped(out,e.text[pos..end]);
+        if stream && out.len >= 32768 { write_stdout(out); out.clear(); }
+        pos = end;
+    }
+    out.push('"');
     out.append(",\"selections\":[");
     for r,i in e.ranges {
         if i > 0 { out.push(','); }
         format(out,"[",r.anchor,",",r.head,"]");
+        if stream && out.len >= 32768 { write_stdout(out); out.clear(); }
     }
     format(out,"],\"index\":",e.primary,",\"mode\":");
     json::format_string(out,mode_name(e.mode));

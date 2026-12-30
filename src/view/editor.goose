@@ -49,6 +49,7 @@ root struct Editor {
     history: hx::History&,
     registers: reg::Registers&,
     docs: Document[>..] = [],
+    reserved_bytes: i64 = 0,
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
     doc: i64 = -1,
@@ -310,17 +311,25 @@ fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
+fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool = false) -> i64 {
+    if text.len > unix::document_limit()-e.reserved_bytes {
+        fail(e,"Open buffers exceed the document size limit for this build");
+        return -1;
+    }
     e.hidden_changed = true;
+    e.reserved_bytes += text.len;
     let id = e.docs.len;
-    let doc .= e.docs.push(Document {});
+    let doc .= e.docs.push(Document { reserved_bytes:text.len, .. });
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
     advance_revision(e);
     doc.revision = e.revision;
     detect(doc,text);
     if text.len == 0 { doc.crlf = e.config.default_crlf; }
-    store_text(doc,text);
+    if in_editor {
+        assert(id == 0 && e.doc < 0);
+        e.doc = id;
+    } else { store_text(e.docs[..],id,text); }
     return id;
 }
 
@@ -354,7 +363,7 @@ fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
     let old = e.doc;
     let old_view = if source < 0 { e.tree.focus } else { source };
     if old != doc {
-        if old >= 0 && e.docs[old].active { store_text(e.docs[old],e.text); }
+        if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,e.text); }
         e.text.clear();
         e.text.append(stored_text(e.docs[doc]));
         release_text(e.docs[doc]);
@@ -416,6 +425,8 @@ fn retire_document(e: Editor&, id: i64) {
     for &list in e.jumps { forget_jumps(list,id); }
     unregister_file(e,id);
     release_text(e.docs[id]);
+    e.reserved_bytes -= e.docs[id].reserved_bytes;
+    e.docs[id].reserved_bytes = 0;
     e.docs[id].active = false;
     e.hidden_changed = true;
 }
@@ -504,6 +515,18 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         fail(e,"Overlapping or invalid edits");
         return false;
     }
+    let growth = max(0,e.text.len+t.offset-e.docs[e.doc].reserved_bytes);
+    if growth > unix::document_limit()-e.reserved_bytes {
+        fail(e,"Edit exceeds the document size limit for this build");
+        return false;
+    }
+    // Every recorded patch stores both the removed and inserted bytes.
+    if e.history.data.len + 2*t.data.len - t.offset > unix::document_limit() {
+        fail(e,"Edit exceeds the undo history size limit for this build");
+        return false;
+    }
+    e.reserved_bytes += growth;
+    e.docs[e.doc].reserved_bytes += growth;
     let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);

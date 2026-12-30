@@ -45,6 +45,24 @@ class Sandbox(unittest.TestCase):
 
 
 class CLI(Sandbox):
+    def test_bounded_reads(self):
+        too_large = self.file("large.txt")
+        with too_large.open("wb") as stream:
+            stream.truncate(1 << 32)
+        self.assertIn(b"document size limit", self.invoke("--headless", "large.txt", rc=1))
+        self.file("small.txt", b"existing buffer\n")
+        state = self.snapshot(":open large.txt<ret>", "small.txt")
+        self.assertTrue(state["error"])
+        self.assertIn("document size limit", state["status"])
+        self.assertEqual(state["text"], "existing buffer\n")
+        self.assertEqual(state["buffers"], 1)
+        if Path("/proc/self/status").is_file():
+            self.assertIn("Name:", self.snapshot("", "/proc/self/status")["text"])
+
+    def test_json_chunk_boundaries(self):
+        text = ("é" * 16383 + "中👩‍💻\n" + "\x02" * 35000 + "\\\t\"\n")
+        self.assertEqual(self.snapshot("", data=text.encode())["text"], text)
+
     def test_document_initialization(self):
         self.file("empty.txt")
         self.assertEqual(self.snapshot("", "empty.txt")["text"], "")

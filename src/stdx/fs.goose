@@ -13,6 +13,35 @@ fn same(a: path::Metadata, b: path::Metadata) -> bool {
     return a.exists == b.exists && a.inode == b.inode && a.mtime == b.mtime && a.size == b.size;
 }
 
+// Read into the destination region. Some regular files, including
+// procfs entries, report a size of zero even when they have content.
+fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
+    let fd = unix::hx_open(name,0x800,0);
+    if fd < 0 { return false; }
+    defer { let _ = unix::hx_close(fd); }
+    if meta.size < 0 || meta.size > unix::document_limit() { return false; }
+    data.resize(meta.size,0);
+    var pos = 0;
+    while pos < data.len {
+        let n = unix::hx_read(data[pos..],fd);
+        if n < 0 { return false; }
+        if n == 0 { data.pop_n(data.len-pos); return true; }
+        pos += n;
+    }
+    return read_remaining(fd,data);
+}
+
+fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
+    let limit = unix::document_limit();
+    var extra: u8[32768] = [0;32768];
+    loop {
+        let n = unix::hx_read(extra[..],fd);
+        if n <= 0 { return n == 0; }
+        if n > limit-data.len { return false; }
+        data.append(extra[..n]);
+    }
+}
+
 fn write_fd(fd: i64, data: const u8[:]) -> bool {
     if fd < 0 { return false; }
     let complete = unix::write_all(fd,data) && unix::hx_fsync(fd) == 0;

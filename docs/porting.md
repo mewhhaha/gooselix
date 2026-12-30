@@ -65,6 +65,7 @@ python3 scripts/differential.py ../helix
 python3 scripts/differential.py ../helix --random 18000 --seed 4221 --insert 9000
 python3 scripts/differential.py ../helix --commands-only
 python3 scripts/differential.py ../helix --windows-only
+python3 scripts/differential.py ../helix --commands --windows --random 25000 --seed 13447 --insert 16000 --insert-seed 3905
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -77,6 +78,8 @@ The fourth command compares 5,212 sessions that switch buffers, split windows, n
 
 The same test replays 1,048 text transformation and argument-validation cases, 1,668 command previews, 816 encoding commands, 590 shell filters and 578 multi-cursor insert sessions. The insert tests compare Backspace across adjacent selections when deleting a character changes the UTF-8 width under a neighboring cursor. The preview cases compare changes to the selection, jump list and error status after accepting or cancelling a prompt. Shell tests use fixed commands in a temporary directory, including nonzero exits, stderr and malformed UTF-8 output.
 
+The fifth command combines commands, window changes and a second seed for the generated edits. It produced 59,989 matching results, including the two adjacent-cursor regressions that motivated the insert tests. One more input triggered the Rust grapheme assertion described above. On the same CRLF text and starting point, the sequence was `2o<right><C-h><C-u><backspace><C-s><esc>`.
+
 The build also runs 6,415 macro parser cases. These include the 53 named key codes extracted from `helix-view/src/input.rs`, all modifier orders and combinations, and malformed names and function keys. Run `python3 -B tests/keys.py --reference-dir ../helix/target/debug/deps` to check the canonical recordings and parser errors directly against a built copy of `helix-view`.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
@@ -87,7 +90,11 @@ python3 -B tests/services/review.py --editor build/hx --reference ../helix/targe
 
 ## Building and debugging
 
-`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 64 MiB each on AArch64 to fit wtime’s 64 GiB guest address limit there. Physical memory is committed as a stack grows. On x86-64, rebuild with `make clean && make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Clean first when changing compiler flags.
+`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 64 MiB each on AArch64 to fit wtime’s 64 GiB guest address limit there. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.
+
+The editor reads the first file directly into its UTF-8 editing array and writes valid, BOM-free UTF-8 without a second output buffer. JSON snapshots escape the document in chunks. The editor leaves two 64 KiB pages per region for the Wasm guard and temporary values. The combined open-buffer budget counts each document at its largest editable size so undo and redo have room to restore it. Closing a document releases its reservation. The undo byte arena has a separate budget of the same size, shared across documents. Commands that construct large intermediate results, language servers, syntax highlighting, search results and physical memory can impose smaller practical limits.
+
+Use `make test-limits` to exercise a 16 MiB build, including expansion during text decoding and encoding, failed edits, stdin, undo capacity and switching between fragmented buffers. `make test-large LARGE_MIB=256` also creates a 256 MiB file, edits both ends, undoes and redoes changes, and checks the hashes of both stdout and the saved file. It reports elapsed time and peak resident memory for the editor.
 
 For a focused test, build and run a test executable directly. The permissions before the standalone `--` belong to wtime. Editor arguments come after it.
 

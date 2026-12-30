@@ -2,6 +2,11 @@
 // below zero are Linux errors. Slice lengths are in elements.
 namespace unix;
 
+extern fn hx_stack_limit() -> i64;
+
+// Leave one page available for small temporary values in the same region.
+fn document_limit() -> i64 { return max(0,hx_stack_limit()-65536); }
+
 extern fn hx_close(fd: i64) -> i64;
 extern fn hx_read(data: u8[:], fd: i64) -> i64;
 extern fn hx_write(data: const u8[:], fd: i64) -> i64;

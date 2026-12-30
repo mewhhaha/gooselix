@@ -265,7 +265,7 @@ fn check_open_buffers() {
 
     // Both the active buffer and stored documents may change while a
     // picker is processing events. Drop stale results before resuming.
-    editor::store_text(e.docs[1],"hit\nold\n");
+    editor::store_text(e.docs[..],1,"hit\nold\n");
     assert(hgrep::compile(editor::workspace_regex,"hit",false));
     var s = editor::WorkspaceScan {};
     for id in 2 {
@@ -283,7 +283,7 @@ fn check_open_buffers() {
         e.candidates.push(prior);
         e.docs[id].revision += 10;
         if id == e.doc { e.text.clear(); e.text.append("x\nhit\n"); }
-        else { editor::store_text(e.docs[id],"x\ny\nhit\n"); }
+        else { editor::store_text(e.docs[..],id,"x\ny\nhit\n"); }
         editor::refresh_search_source(e,s);
         assert(e.targets.len == prior && e.candidates.len == 0 && e.filtered.len == 0);
         let fresh,reading = editor::next_search_rows(e,s,0);

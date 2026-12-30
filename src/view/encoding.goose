@@ -3,6 +3,8 @@
 // for writing, so failed conversions cannot truncate a user's document.
 namespace encoding;
 import std;
+import platform.linux;
+import binary;
 import core.chars;
 import view.encoding_labels;
 import view.transcode;
@@ -12,7 +14,12 @@ import view.detect_encoding;
 fn valid_utf8(text: const u8[:]) -> bool {
     var p = 0;
     while p < text.len {
-        if text[p] < 128 { p += 1; continue; }
+        if text[p] < 128 {
+            const HIGH: u64 = 0x8080808080808080;
+            while p+8 <= text.len && (binary::u64le(text,p)&HIGH) == 0 { p += 8; }
+            if p < text.len && text[p] < 128 { p += 1; }
+            continue;
+        }
         let _,q = hx::decode_char(text,p);
         if q <= p+1 { return false; }
         p = q;
@@ -24,6 +31,11 @@ fn valid_utf8(text: const u8[:]) -> bool {
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges
 // or JSON responses. Preserve contiguous valid spans without re-encoding.
 fn append_lossy(src: const u8[:], out: u8[>..]&) {
+    let _ = append_lossy_checked(src,out);
+}
+
+fn append_lossy_checked(src: const u8[:], out: u8[>..]&) -> bool {
+    let limit = unix::document_limit();
     var p = 0;
     var start = 0;
     while p < src.len {
@@ -31,6 +43,7 @@ fn append_lossy(src: const u8[:], out: u8[>..]&) {
         if b < 128 { p += 1; continue; }
         let _,q = hx::decode_char(src,p);
         if q > p+1 { p = q; continue; }
+        if p-start+3 > limit-out.len { return false; }
         out.append(src[start..p]);
         push_utf8(out,0xfffd);
         p += 1;
@@ -44,7 +57,9 @@ fn append_lossy(src: const u8[:], out: u8[>..]&) {
         }
         start = p;
     }
+    if src.len-start > limit-out.len { return false; }
     out.append(src[start..]);
+    return true;
 }
 
 fn utf8(name: const u8[:]) -> bool {
@@ -53,8 +68,8 @@ fn utf8(name: const u8[:]) -> bool {
 
 fn decode_text(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool) -> bool {
     if utf8(name) {
-        if replace { append_lossy(src,out); return true; }
-        if !valid_utf8(src) { return false; }
+        if replace { return append_lossy_checked(src,out); }
+        if src.len > unix::document_limit()-out.len || !valid_utf8(src) { return false; }
         out.append(src);
         return true;
     }
@@ -76,12 +91,15 @@ fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) 
     if units != 0 { return encode_units(src,units,out); }
     let index = single_byte_index(to);
     if index >= 0 { return encode_single(src,index,out); }
-    if to == "replacement" { out.append(src); return true; }
+    if to == "replacement" {
+        if src.len > unix::document_limit()-out.len { return false; }
+        out.append(src);
+        return true;
+    }
     return encode_multibyte(src,to,out);
 }
 
-fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
-          name: u8[>..]&, bom: bool&) -> bool {
+fn identify(data: const u8[:], preferred: const u8[:], name: u8[>..]&) -> i64 {
     var offset = 0;
     if starts_with(data,"\xef\xbb\xbf") { name.append("utf-8"); offset = 3; }
     // The UTF-32LE prefix overlaps UTF-16LE.
@@ -91,8 +109,32 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
     else if starts_with(data,"\xfe\xff") { name.append("utf-16be"); offset = 2; }
     else if preferred.len > 0 { name.append(preferred); }
     else { name.append(detect(data)); }
+    return offset;
+}
+
+fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
+          name: u8[>..]&, bom: bool&) -> bool {
+    let offset = identify(data,preferred,name);
     bom = offset > 0;
     return decode_text(data[offset..],name,out,true);
+}
+
+// The file reader can keep a valid UTF-8 buffer. Copy source bytes only
+// when transcoding or replacing malformed input changes their length.
+fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&) -> bool {
+    let offset = identify(data,preferred,name);
+    bom = offset != 0;
+    if utf8(name) && valid_utf8(data[offset..]) {
+        if offset > 0 {
+            data[..data.len-offset].move_from(data[offset..]);
+            data.pop_n(offset);
+        }
+        return true;
+    }
+    var raw: u8[>..] = [];
+    raw.append(data[offset..]);
+    data.clear();
+    return decode_text(raw,name,data,true);
 }
 
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> bool {

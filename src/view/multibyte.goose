@@ -3,6 +3,7 @@
 // sequences. Document reads use the decoder's U+FFFD replacement mode.
 namespace encoding;
 import std;
+import platform.linux;
 import core.chars;
 import view.codec_indexes;
 
@@ -111,10 +112,12 @@ const KANJI = 3;
 // ISO-2022-JP keeps the active set on malformed escapes. Reconsume
 // everything following the ESC in that set, including another ESC.
 fn decode_iso2022(src: const u8[:], out: u8[>..]&, replace: bool) -> bool {
+    let limit = unix::document_limit();
     var state = ASCII_SET;
     var escaped = false;
     var p = 0;
     while p < src.len {
+        if out.len > limit { return false; }
         let b: i64 = src[p];
         p += 1;
         if b == 27 {
@@ -156,7 +159,7 @@ fn decode_iso2022(src: const u8[:], out: u8[>..]&, replace: bool) -> bool {
         if !replace { return false; }
         push_utf8(out,0xfffd);
     }
-    return true;
+    return out.len <= limit;
 }
 
 // Advance across exactly one non-ASCII sequence. A malformed trail
@@ -208,18 +211,20 @@ fn consume_sequence(src: const u8[:], id: i64, p: i64&, out: u8[>..]&) -> bool {
 }
 
 fn decode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool = false) -> bool {
+    let limit = unix::document_limit();
     let id = codec(name);
     if id < 0 { return false; }
     if id == ISO_2022_JP { return decode_iso2022(src,out,replace); }
     var p = 0;
     while p < src.len {
+        if out.len > limit { return false; }
         if src[p] < 128 { out.push(src[p]); p += 1; continue; }
         if !consume_sequence(src,id,p,out) {
             if !replace { return false; }
             push_utf8(out,0xfffd);
         }
     }
-    return true;
+    return out.len <= limit;
 }
 
 fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
@@ -231,11 +236,13 @@ fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
 }
 
 fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
+    let limit = unix::document_limit();
     let id = codec(name);
     if id < 0 { return false; }
     var state = ASCII_SET;
     var p = 0;
     while p < src.len {
+        if out.len > limit { return false; }
         let ch,q = hx::decode_char(src,p);
         if src[p] >= 128 && q == p+1 { return false; }
         p = q;
@@ -278,5 +285,5 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&) -> bool 
         if !mapped_pair(id,ch,out) { return false; }
     }
     if state != ASCII_SET { iso_state(state,ASCII_SET,out); }
-    return true;
+    return out.len <= limit;
 }

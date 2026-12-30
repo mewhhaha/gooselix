@@ -3,6 +3,7 @@
 // aborts the save before any file is opened for writing.
 namespace encoding;
 import std;
+import platform.linux;
 import core.chars;
 import core.utf16;
 import view.encoding_labels;
@@ -32,18 +33,22 @@ fn for_label(input: const u8[:]) -> const u8[:] {
 }
 
 fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = false) -> bool {
+    let limit = unix::document_limit();
     for b in src {
+        if out.len > limit { return false; }
         if b < 128 { out.push(b); continue; }
         let ch = INDEXES[index][b-128];
         if ch == 0 && !replace { return false; }
         push_utf8(out,if ch == 0 { 0xfffd } else { ch });
     }
-    return true;
+    return out.len <= limit;
 }
 
 fn encode_single(src: const u8[:], index: i64, out: u8[>..]&) -> bool {
+    let limit = unix::document_limit();
     var p = 0;
     while p < src.len {
+        if out.len > limit { return false; }
         if src[p] < 128 { out.push(src[p]); p += 1; continue; }
         let ch,q = hx::decode_char(src,p);
         var i = 0;
@@ -52,7 +57,7 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&) -> bool {
         out.push((128+i) as u8);
         p = q;
     }
-    return true;
+    return out.len <= limit;
 }
 
 fn unicode_units(name: const u8[:]) -> i64 {
@@ -64,11 +69,13 @@ fn unicode_units(name: const u8[:]) -> i64 {
 }
 
 fn decode_units(src: const u8[:], units: i64, out: u8[>..]&, replace: bool = false) -> bool {
+    let limit = unix::document_limit();
     let n = abs(units);
     if src.len%n != 0 && !replace { return false; }
     var p = 0;
     var lead = -1;
     while p+n <= src.len {
+        if out.len > limit { return false; }
         var ch = 0;
         for i in n {
             let at = if units > 0 { p+n-1-i } else { p+i };
@@ -91,7 +98,7 @@ fn decode_units(src: const u8[:], units: i64, out: u8[>..]&, replace: bool = fal
         if !replace { return false; }
         push_utf8(out,0xfffd);
     }
-    return true;
+    return out.len <= limit;
 }
 
 fn emit_unit(out: u8[>..]&, units: i64, value: i64) {
@@ -103,8 +110,10 @@ fn emit_unit(out: u8[>..]&, units: i64, value: i64) {
 }
 
 fn encode_units(src: const u8[:], units: i64, out: u8[>..]&) -> bool {
+    let limit = unix::document_limit();
     var p = 0;
     while p < src.len {
+        if out.len > limit { return false; }
         let ch,q = hx::decode_char(src,p);
         if src[p] >= 128 && q == p+1 { return false; }
         if abs(units) == 2 && ch >= 0x10000 {
@@ -113,5 +122,5 @@ fn encode_units(src: const u8[:], units: i64, out: u8[>..]&) -> bool {
         } else { emit_unit(out,units,ch); }
         p = q;
     }
-    return true;
+    return out.len <= limit;
 }

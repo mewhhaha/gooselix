@@ -13,6 +13,7 @@ import core.syntax.config;
 import core.line_ending;
 import core.chars;
 import stdx.path;
+import platform.linux;
 import view.graphics;
 import term.settings;
 
@@ -42,6 +43,8 @@ struct Document {
     last_disk: path::Metadata = path::Metadata {},
     branch: hx::Branch = hx::Branch {},
     revision: i64 = 0,
+    // Keep room for any version still reachable through undo or redo.
+    reserved_bytes: i64 = 0,
     last_access: i64 = 0,
     last_edit: i64 = 0,
     modified_since_accessed: bool = false,
@@ -166,10 +169,32 @@ fn release_text(doc: Document&) {
     doc.end = doc.start;
 }
 
-fn store_text(doc: Document&, text: const u8[:]) {
-    release_text(doc);
+// A fragmented pool can run out of contiguous space even when all live
+// documents fit. Repack only when extending the backing region could
+// overflow. All stored document references are offsets, updated here.
+fn compact_text(docs: Document[:], id: i64, text: const u8[:]) {
+    var packed: u8[>..] = [];
+    for &d,i in docs {
+        let start = packed.len;
+        if i == id { packed.append(text); }
+        else if d.end > d.start { packed.append(stored_text(d)); }
+        d.start = start;
+        d.end = packed.len;
+    }
+    recycle_all(text_pool);
+    let used = min(text_pool.items.len,packed.len);
+    if used > 0 { let _ = alloc_copy(text_pool,packed[..used]); }
+    if used < packed.len { let _ = alloc_copy(text_pool,packed[used..]); }
+}
+
+fn store_text(docs: Document[:], id: i64, text: const u8[:]) {
+    release_text(docs[id]);
     if text.len == 0 { return; }
+    if text.len > unix::document_limit()-text_pool.items.len {
+        compact_text(docs,id,text);
+        return;
+    }
     let span = alloc_copy(text_pool,text);
-    doc.start = text_pool.items.range_index(span);
-    doc.end = doc.start+span.len;
+    docs[id].start = text_pool.items.range_index(span);
+    docs[id].end = docs[id].start+span.len;
 }
