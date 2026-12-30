@@ -26,7 +26,11 @@ range, and rainbow setting. Changing themes invalidates the cached styles.
 On minified files, the renderer highlights separate visible byte ranges
 instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
-16 line layouts. A checkpoint inside an inlay stores the source byte,
+16 line layouts. When a full row contains ordinary single-cell ASCII,
+the formatter checks eight bytes at a time and looks back only far
+enough to find a word that can move to the next row. It checks for a
+combining mark beyond the edge before taking this shortcut.
+A checkpoint inside an inlay stores the source byte,
 its place in the virtual text and the retained indentation. Unicode
 whitespace and leading hints contribute to that indentation. A newline
 inside a hint starts a fresh indent, and tabs in the wrap indicator advance
@@ -610,7 +614,7 @@ to use the latest helper.
   `--reference-dir /path/to/target/debug/deps` to compare each label
   with the fork's built `helix_core` library.
 - `python3 -B tests/tui_formatter.py` checks screen positions through EOF
-  for 6,600 soft-wrap layouts. The same `--reference-dir` option compares
+  for 8,808 soft-wrap layouts. The same `--reference-dir` option compares
   each document grapheme with the fork's formatter. In 109 cases with
   `max-wrap` set to 0 or 1, the reference stops when a two-cell word
   grapheme crosses the right edge. Gooselix matches the emitted prefix

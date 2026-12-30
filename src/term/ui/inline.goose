@@ -2,6 +2,8 @@
 // the source formatter and helix-view's diagnostic line annotations.
 namespace tui;
 import std;
+import binary;
+import core.position;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -83,9 +85,37 @@ fn wrap_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i
     next
 }
 
+// When a row is all single-cell ASCII, only the word touching
+// the right edge can cause a different break. Inspect at most max_wrap
+// letters and the separator before them. Keep the scalar path for tabs,
+// combining marks, inlays and a partially filled final row.
+fn plain_break(text: const u8[:], first: i64, edge: i64, end: i64,
+               at_text_width: bool, max_wrap: i64) -> i64 {
+    if edge < text.len && text[edge] >= 128 { return -1; }
+    var p = first;
+    while p < edge - 8 {
+        if !hx::plain_cells(binary::u64le(text, p)) { return -1; }
+        p += 8;
+    }
+    if !hx::plain_cells(binary::u64le(text, edge - 8)) { return -1; }
+    if edge == end && at_text_width { return end + 1; }
+    let earliest = max(first + 1, edge - max_wrap);
+    var word = edge;
+    while word >= earliest {
+        if !hx::char_is_word(text[word - 1]) { return word; }
+        word--;
+    }
+    edge
+}
+
 fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
             at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:],
             initial: i64) -> i64,i64 {
+    let room = available - prefix;
+    if room >= 8 && room <= end - first && (initial >= hints.len || hints[initial].pos > first + room) {
+        let stop = plain_break(text, first, first + room, end, at_text_width, max_wrap);
+        if stop >= 0 { return stop, initial; }
+    }
     var p = first;
     var col = prefix;
     var hint = initial;

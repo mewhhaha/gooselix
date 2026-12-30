@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = "a0c01509663ec6b4dd379c9e73d2719c621b1840eb9dcaab7407d39dc1251566"
+EXPECTED = "3d6ca3fe9ed95ec4958301b627b30526f95fbc8491e637916697a803787b4a9d"
 REFERENCE = r"""
 use helix_core::{
     doc_formatter::{DocumentFormatter, TextFormat},
@@ -101,6 +101,19 @@ def cases():
                 at -= 1
             byte = len(text[:at].encode())
             yield (width, tab, max_wrap, retain, text_width, marker, byte, hint, text)
+
+    # Cover both sides of full eight-byte runs and the exact limit for
+    # moving a partial word. Exercise the boundary after a row, too, where
+    # a following combining mark, annotation or selectable EOF can matter.
+    for width in (11, 15, 16, 17, 24, 31, 32, 33, 72, 79, 80, 81, 127, 128, 132, 255):
+        for text_width in (0, 1):
+            for maximum in (2, 5, width // 4):
+                for tail in (0, 1, maximum, maximum + 1):
+                    prefix = "A" * (width - tail - 1) + "+" + "b" * tail
+                    for rest in ("", "b.c" * 7, "\u0301 one", "\tmore", "界 after"):
+                        yield (width, 4, maximum, 4, text_width, "↪ ", 0, "", prefix + rest)
+                for pos in (width - 1, width, width + 1):
+                    yield (width, 4, maximum, 4, text_width, "↪ ", pos, "x", "z" * (width * 2))
 
 
 def compare(samples, actual, expected):

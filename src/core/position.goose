@@ -121,6 +121,14 @@ fn lookup_column(slot: i64, target: i64, unit: ColumnUnit) -> Column {
     return prev;
 }
 
+// Eight ordinary one-cell ASCII bytes. A following non-ASCII scalar
+// could join the last byte, so the caller checks the next byte as well.
+inline fn plain_cells(word: u64) -> bool {
+    const HIGH: u64 = 0x8080808080808080;
+    const SPACES: u64 = 0x2020202020202020;
+    (word & HIGH) == 0 && (((word | HIGH) - SPACES) & HIGH) == HIGH
+}
+
 fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
              tab_width: i64, revision: i64) -> Column {
     var col = Column { byte:clamp(start,0,text.len), .. };
@@ -144,10 +152,8 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
         var ascii_run = false;
         if remaining >= 8 && p+8 < text.len && text[p+8] < 128 {
             let word = binary::u64le(text,p);
-            const HIGH: u64 = 0x8080808080808080;
-            const SPACES: u64 = 0x2020202020202020;
-            if (word & HIGH) == 0 && (((word | HIGH) - SPACES) & HIGH) == HIGH {
-                if word != SPACES { col.leading = false; }
+            if plain_cells(word) {
+                if word != 0x2020202020202020 { col.leading = false; }
                 col.byte += 8;
                 col.visual += 8;
                 col.raw += 8;
