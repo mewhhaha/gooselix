@@ -1,0 +1,194 @@
+{
+  "scrolloff": 5,
+  "scroll-lines": 3,
+  "mouse": true,
+  "mouse-yank-register": "*",
+  "shell": [
+    "sh",
+    "-c"
+  ],
+  "line-number": "absolute",
+  "cursorline": false,
+  "cursorcolumn": false,
+  "gutters": {
+    "layout": [
+      "diagnostics",
+      "spacer",
+      "line-numbers",
+      "spacer",
+      "diff"
+    ],
+    "line-numbers": {
+      "min-width": 3
+    }
+  },
+  "middle-click-paste": true,
+  "auto-pairs": true,
+  "auto-completion": true,
+  "path-completion": true,
+  "word-completion": {
+    "enable": true,
+    "trigger-length": 7
+  },
+  "auto-format": true,
+  "default-yank-register": "\"",
+  "auto-save": {
+    "after-delay": {
+      "enable": false,
+      "timeout": 3000
+    },
+    "focus-lost": false
+  },
+  "text-width": 80,
+  "idle-timeout": 250,
+  "completion-timeout": 250,
+  "preview-completion-insert": true,
+  "completion-trigger-len": 2,
+  "completion-replace": false,
+  "continue-comments": true,
+  "auto-info": true,
+  "file-picker": {
+    "hidden": true,
+    "follow-symlinks": true,
+    "deduplicate-links": true,
+    "parents": true,
+    "ignore": true,
+    "git-ignore": true,
+    "git-global": true,
+    "git-exclude": true,
+    "max-depth": null
+  },
+  "file-explorer": {
+    "hidden": false,
+    "follow-symlinks": false,
+    "parents": false,
+    "ignore": false,
+    "git-ignore": false,
+    "git-global": false,
+    "git-exclude": false,
+    "flatten-dirs": true
+  },
+  "statusline": {
+    "left": [
+      "mode",
+      "spinner",
+      "file-name",
+      "read-only-indicator",
+      "file-modification-indicator"
+    ],
+    "center": [],
+    "right": [
+      "diagnostics",
+      "selections",
+      "register",
+      "position",
+      "file-encoding"
+    ],
+    "separator": "│",
+    "mode": {
+      "normal": "NOR",
+      "insert": "INS",
+      "select": "SEL"
+    },
+    "diagnostics": [
+      "warning",
+      "error"
+    ],
+    "workspace-diagnostics": [
+      "warning",
+      "error"
+    ]
+  },
+  "cursor-shape": {
+    "normal": "block",
+    "select": "block",
+    "insert": "block"
+  },
+  "cursor-smear": {
+    "enabled": false,
+    "duration": 120,
+    "frame-rate": 60,
+    "max-distance": 40
+  },
+  "true-color": false,
+  "undercurl": false,
+  "search": {
+    "smart-case": true,
+    "wrap-around": true
+  },
+  "lsp": {
+    "enable": true,
+    "display-progress-messages": false,
+    "display-messages": true,
+    "auto-signature-help": true,
+    "display-signature-help-docs": true,
+    "display-inlay-hints": false,
+    "auto-document-highlight": false,
+    "inlay-hints-length-limit": null,
+    "display-color-swatches": true,
+    "display-color-values": false,
+    "snippets": true,
+    "goto-reference-include-declaration": true
+  },
+  "terminal": null,
+  "rulers": [],
+  "whitespace": {
+    "render": "none",
+    "characters": {
+      "space": "·",
+      "nbsp": "⍽",
+      "nnbsp": "␣",
+      "tab": "→",
+      "tabpad": " ",
+      "newline": "⏎"
+    }
+  },
+  "bufferline": "never",
+  "indent-guides": {
+    "render": false,
+    "character": "│",
+    "skip-levels": 0
+  },
+  "color-modes": false,
+  "soft-wrap": {
+    "enable": false,
+    "max-wrap": null,
+    "max-indent-retain": null,
+    "wrap-indicator": null,
+    "wrap-at-text-width": null
+  },
+  "workspace-lsp-roots": [],
+  "default-line-ending": "native",
+  "insert-final-newline": true,
+  "atomic-save": true,
+  "trim-final-newlines": false,
+  "trim-trailing-whitespace": false,
+  "smart-tab": {
+    "enable": true,
+    "supersede-menu": false
+  },
+  "popup-border": "none",
+  "indent-heuristic": "hybrid",
+  "jump-label-alphabet": "abcdefghijklmnopqrstuvwxyz",
+  "inline-diagnostics": {
+    "cursor-line": "warning",
+    "other-lines": "disable",
+    "min-diagnostic-width": 40,
+    "prefix-len": 1,
+    "max-wrap": 20,
+    "max-diagnostics": 10
+  },
+  "end-of-line-diagnostics": "hint",
+  "clipboard-provider": "termcode",
+  "editor-config": true,
+  "rainbow-brackets": false,
+  "kitty-keyboard-protocol": "auto",
+  "buffer-picker": {
+    "start-position": "current"
+  },
+  "workspace-trust": {
+    "level": "servers",
+    "prompt": true,
+    "trusted": []
+  }
+}

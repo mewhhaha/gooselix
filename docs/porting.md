@@ -165,6 +165,35 @@ For the review protocol, build a matching Rust `hx` and pass its location to the
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 ```
 
+## Startup configuration
+
+`make test` runs `tests/configuration.py` against 7,713 pairs of user and
+optional workspace TOML files. The inputs include each editor option,
+positional and named fields, redefinitions, quoted dotted keys, multiline
+strings, dates, numeric limits, custom clipboards, themes and keymaps.
+The test records whether the files loaded and compares every serialized
+editor field on success. Separate keymap tests check the resulting actions.
+
+For an independent comparison, build the pinned fork's `helix-term` library
+and pass a directory containing a single build of it and of `serde_json`.
+
+```sh
+make build/test_config
+python3 -B tests/configuration.py --reference-dir ../helix/target/debug/deps
+```
+
+The optional adapter invokes `Config::load` for the user file first.
+For a trusted workspace it then reads both files and restores the user's
+workspace trust policy, following `Config::load_default`. The two editor
+tables merge up to depth three. Arrays concatenate within that depth, and
+a matching named table moves to the end of its array after merging.
+A local theme replaces the global one. Both keymaps extend the defaults.
+
+`configuration_defaults.json` contains the reference settings in struct
+field order. The offline digests include both documents and their results.
+The runner clears desktop environment variables and uses an empty search
+path so installed terminal and clipboard programs cannot change defaults.
+
 ## File-backed comparisons
 
 `make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, status and resulting directory tree. The ordinary test suite runs 89 focused cases.

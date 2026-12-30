@@ -27,7 +27,7 @@ SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 't
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services words writer lsp_types)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config services words writer lsp_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
@@ -100,6 +100,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/core_workspace.py
 	$(PYTHON) -B tests/windows.py
+	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
 	$(PYTHON) -B tests/keys.py
 	$(PYTHON) -B tests/codecs.py
 	$(PYTHON) -B tests/detect_encoding.py
