@@ -1,5 +1,6 @@
 """Live TCP tests for the dap_background.rs stop, startup and request races."""
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import os
 from pathlib import Path
 import socket
@@ -85,20 +86,20 @@ def run(listener):
 
 
 def address(sock):
-    host, port = sock.getsockname()
-    return f"{host}:{port}"
+    host, port = sock.getsockname()[:2]
+    return f"[{host}]:{port}" if sock.family == socket.AF_INET6 else f"{host}:{port}"
 
 
-def main():
-    with socket.socket() as listener, socket.socket() as refused, socket.socket() as busy:
+def check(family, host):
+    with socket.socket(family) as listener, socket.socket(family) as refused, socket.socket(family) as busy:
         for sock in (listener, refused, busy):
-            sock.bind(("127.0.0.1", 0))
+            sock.bind((host, 0))
         listener.listen()
         listener.settimeout(4)
         # Fill the Linux loopback accept queue, without reaching any external
         # address. The next nonblocking connect must remain pending.
         busy.listen(0)
-        with socket.create_connection(busy.getsockname(), timeout=1), \
+        with socket.create_connection(busy.getsockname()[:2], timeout=1), \
                 ThreadPoolExecutor(1) as pool, tempfile.TemporaryDirectory() as directory:
             task = pool.submit(run, listener)
             result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--",
@@ -106,6 +107,18 @@ def main():
                                      address(busy)], cwd=directory, timeout=12)
             result.check_returncode()
             task.result(timeout=3)
+        print(f"Debugger loopback passed on {host}")
+
+
+def main():
+    check(socket.AF_INET, "127.0.0.1")
+    if socket.has_ipv6:
+        try:
+            check(socket.AF_INET6, "::1")
+        except OSError as error:
+            if error.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+                raise
+            print(f"IPv6 loopback unavailable: {error}")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 namespace proc;
 import os;
 import platform.linux;
+import platform.socket;
 
 struct Child { pid: i64, io: i64, err: i64 }
 var children: Child[>..] = [];
@@ -214,24 +215,10 @@ fn try_send(handle: i64, data: const u8[:]) -> i64 {
 fn free_port() -> i64 { unix::hx_free_port() }
 
 fn tcp_begin(host: const u8[:], port: i64) -> i64 {
-    var address = 0;
-    if host == "localhost" { address = 0x7f000001; }
-    else {
-        var count = 0;
-        for part in split(host,'.') {
-            if part.len == 0 || part.len > 3 || count > 3 { return -22; }
-            var value = 0;
-            for digit in part {
-                if digit < '0' || digit > '9' { return -22; }
-                value = value*10+digit-'0';
-            }
-            if value > 255 { return -22; }
-            address = (address << 8) | value;
-            count += 1;
-        }
-        if count != 4 { return -22; }
-    }
-    let fd = unix::hx_tcp_begin(address,port);
+    var address: u8[..16] = [];
+    let scope = net::address(host,address);
+    if scope < 0 { return -22; }
+    let fd = unix::hx_tcp_begin(address,port,scope);
     if fd < 0 { return fd; }
     return track(Child { pid:-1, io:fd, err:-1 });
 }

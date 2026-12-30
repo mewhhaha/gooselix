@@ -3,6 +3,7 @@
 namespace dap;
 
 import dap.registry;
+import platform.socket;
 import dap.transport;
 import lsp.config;
 import core.command_line;
@@ -195,9 +196,11 @@ recursive fn map_value(value: json::Node?, args: const Params&, out: u8[>..]&, d
 fn parse_address(c: Config&, address: const u8[:]) -> bool {
     let at = path::last_separator(address, ':');
     if at < 1 { return false; }
-    let port, ok = parse_int(address[at + 1..]);
-    if !ok || port <= 0 || port > 65535 { return false; }
+    let port = net::unsigned(address[at+1..],65535);
+    var bytes: u8[..16] = [];
+    if port <= 0 || net::address(address[..at],bytes) < 0 { return false; }
     c.tcp = true;
+    c.host.clear();
     c.host.append(address[..at]);
     c.port = port;
     true

@@ -1,5 +1,6 @@
 import os;
 import platform.process;
+import platform.socket;
 import platform.linux;
 
 fn worker_isolation(inherited: i64, reader: bool = false) {
@@ -28,7 +29,30 @@ fn worker_isolation(inherited: i64, reader: bool = false) {
     let _ = unix::hx_close(fd[0]);
 }
 
+fn socket_literals() {
+    var bytes: u8[..16] = [];
+    assert(net::address("192.0.2.1",bytes) == 0 && bytes == "\xc0\0\x02\x01");
+    assert(net::address("localhost",bytes) == 0 && bytes == "\x7f\0\0\x01");
+    assert(net::address("[::]",bytes) == 0 && bytes.len == 16);
+    for b in bytes { assert(b == 0); }
+    assert(net::address("[::1]",bytes) == 0 && bytes.len == 16 && bytes[15] == 1);
+    assert(net::address("[fe80::aBcD%4294967295]",bytes) == 4294967295);
+    assert(bytes[..2] == "\xfe\x80" && bytes[14..] == "\xab\xcd");
+    assert(net::address("[::ffff:192.0.2.129]",bytes) == 0);
+    assert(bytes[10..] == "\xff\xff\xc0\0\x02\x81");
+    assert(net::address("[1:2:3:4:5:6:7:8]",bytes) == 0);
+    for i in 8 { assert(bytes[2*i] == 0 && bytes[2*i+1] == i+1); }
+    for host in ["", "127.0.0.01", "0.0.1", "1.2.3.4.", "1111.2.3.4", "1.256.3.4", "1..2.3",
+                 "[0.0.0.0]", "[]", "[:]", "[:::]", "[::1:]", "[::1::]", "[1::2:3::4]",
+                 "[1:2:3:4:5:6:7]", "[1:2:3:4:5:6:7:8::]", "[1:2:3:4:5:6:7:8:9]",
+                 "[1:2:3:4:5:6:7:8:127.0.0.1]", "[::1%]", "[::%eth0]", "[::%4294967296]",
+                 "[::1%4%5]", "[::abcde]", "[::gh]", "[::1", "::1", "[::192.0.2.4:5]"] {
+        assert(net::address(host,bytes) < 0);
+    }
+}
+
 fn main() {
+    socket_literals();
     let port = proc::free_port();
     assert(port > 0 && port < 65536);
     assert(proc::tcp("127.0.0.256",port) < 0);

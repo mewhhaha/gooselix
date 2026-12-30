@@ -137,16 +137,22 @@ export fn hx_free_port() -> i64 {
     return ((addr[2] as i64) << 8) | addr[3];
 }
 
-export fn hx_tcp_begin(address: i64, port: i64) -> i64 {
-    if port < 1 || port > 65535 { return -22; }
-    var addr: u8[16] = [0;16];
-    addr[0] = 2;
+// The guest supplies the parsed address in network byte order. Linux
+// stores family and IPv6 scope ID in native order, port in network order.
+export fn hx_tcp_begin(ptr: i64, len: i64, port: i64, scope: i64) -> i64 {
+    if (len != 4 && len != 16) || port < 1 || port > 65535 ||
+       scope < 0 || scope > 4294967295 || (len == 4 && scope != 0) { return -22; }
+    let family = if len == 4 { 2 } else { 10 };
+    var addr: u8[28] = [0;28];
+    addr[0] = family as u8;
     addr[2] = (port >> 8) as u8;
     addr[3] = (port & 255) as u8;
-    for i in 4 { addr[4+i] = ((address >> ((3-i)*8)) & 255) as u8; }
-    let fd = call(sys::SOCKET,2,0x80801,0);
+    let at = host_address(addr[..]);
+    host_copy(at + (if len == 4 { 4 } else { 8 }),span(ptr,len),len);
+    host_store32(at+24,scope);
+    let fd = call(sys::SOCKET,family,0x80801,0);
     if fd < 0 { return fd; }
-    let rc = call(sys::CONNECT,fd,host_address(addr[..]),16);
+    let rc = call(sys::CONNECT,fd,at,if len == 4 { 16 } else { 28 });
     if rc < 0 && rc != -115 { let _ = hx_close(fd); return rc; }
     return fd;
 }
