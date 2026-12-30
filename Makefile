@@ -24,10 +24,10 @@ LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
 SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
-       runtime/tutor src/view/whatwg.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
+       runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs core_walk core_parity core_workspace cases services)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector core_walk core_parity core_workspace cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
 .PHONY: all bootstrap clean check run test test-grammars test-grammars-extended install
@@ -78,6 +78,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/windows.py
 	$(PYTHON) -B tests/keys.py
 	$(PYTHON) -B tests/codecs.py
+	$(PYTHON) -B tests/detect_encoding.py
 	$(PYTHON) -B tests/tui_cursor.py
 	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/tui_entities.py

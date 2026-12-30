@@ -198,8 +198,9 @@ UTF-8, UTF-16, and UTF-32 byte-order marks before checking for binary data.
 The document loader and disk previews share a Goose decoder that supports
 the WHATWG labels recognized by Helix, including Big5, Shift_JIS, EUC-JP,
 EUC-KR, GBK, gb18030, and ISO-2022-JP. Without a byte-order mark or an
-explicit EditorConfig charset, the loader tries UTF-8, then Windows-1252. It does not yet run the fork's
-statistical language detector. Use `:encoding` to see the current name or
+explicit EditorConfig charset, the loader runs the [encoding detector](core.md)
+on the first 8 KiB. Short samples can be ambiguous. A malformed sequence
+in the chosen encoding displays as U+FFFD (�). Use `:encoding` to see the current name or
 `:encoding LABEL` to set the encoding for the next write. A character
 that cannot be represented causes a save error and leaves the file intact.
 

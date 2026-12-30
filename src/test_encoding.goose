@@ -50,7 +50,8 @@ fn main() {
         text.clear();
         name.clear();
         var bom = false;
-        assert(!encoding::decode(data,"",text,name,bom));
+        assert(encoding::decode(data,"",text,name,bom));
+        assert(starts_with(text,"�") && bom);
     }
     print("228 encoding labels, single-byte mappings and UTF round trips passed");
 }

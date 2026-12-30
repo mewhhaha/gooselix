@@ -7,6 +7,7 @@ import core.chars;
 import view.encoding_labels;
 import view.transcode;
 import view.multibyte;
+import view.detect_encoding;
 
 fn valid_utf8(text: const u8[:]) -> bool {
     var p = 0;
@@ -50,32 +51,33 @@ fn utf8(name: const u8[:]) -> bool {
     name == "utf-8" || name == "utf8" || name == "UTF-8" || name == "UTF8"
 }
 
-fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) -> bool {
-    if utf8(from) && utf8(to) {
+fn decode_text(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool) -> bool {
+    if utf8(name) {
+        if replace { append_lossy(src,out); return true; }
         if !valid_utf8(src) { return false; }
         out.append(src);
         return true;
     }
-    if utf8(from) {
-        let units = unicode_units(to);
-        if units != 0 { return encode_units(src,units,out); }
-        let index = single_byte_index(to);
-        if index >= 0 { return encode_single(src,index,out); }
-        if to == "replacement" { out.append(src); return true; }
+    let units = unicode_units(name);
+    if units != 0 { return decode_units(src,units,out,replace); }
+    let index = single_byte_index(name);
+    if index >= 0 { return decode_single(src,index,out,replace); }
+    if name == "replacement" {
+        if src.len > 0 { push_utf8(out,0xfffd); }
+        return true;
     }
-    if utf8(to) {
-        let units = unicode_units(from);
-        if units != 0 { return decode_units(src,units,out); }
-        let index = single_byte_index(from);
-        if index >= 0 { return decode_single(src,index,out); }
-        if from == "replacement" {
-            if src.len > 0 { push_utf8(out,0xfffd); }
-            return true;
-        }
-    }
-    if utf8(from) { return encode_multibyte(src,to,out); }
-    if utf8(to) { return decode_multibyte(src,from,out); }
-    return false;
+    return decode_multibyte(src,name,out,replace);
+}
+
+fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) -> bool {
+    if utf8(to) { return decode_text(src,from,out,false); }
+    if !utf8(from) { return false; }
+    let units = unicode_units(to);
+    if units != 0 { return encode_units(src,units,out); }
+    let index = single_byte_index(to);
+    if index >= 0 { return encode_single(src,index,out); }
+    if to == "replacement" { out.append(src); return true; }
+    return encode_multibyte(src,to,out);
 }
 
 fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
@@ -88,10 +90,9 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
     else if starts_with(data,"\xff\xfe") { name.append("utf-16le"); offset = 2; }
     else if starts_with(data,"\xfe\xff") { name.append("utf-16be"); offset = 2; }
     else if preferred.len > 0 { name.append(preferred); }
-    else if valid_utf8(data) { name.append("utf-8"); out.append(data); return true; }
-    else { name.append("windows-1252"); }
+    else { name.append(detect(data)); }
     bom = offset > 0;
-    return convert(data[offset..],name,"utf-8",out);
+    return decode_text(data[offset..],name,out,true);
 }
 
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> bool {

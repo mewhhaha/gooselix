@@ -1,24 +1,27 @@
 """Verify the disk codecs against the exact encoding_rs version used by Helix.
 
-The document layer uses strict conversion on both input and output. Compare
-individual records so invalid byte sequences have an explicit error result.
+Compare strict conversions and the document reader’s replacement mode
+separately. Include malformed input at the beginning, middle and end.
 """
 import argparse
 import hashlib
 from pathlib import Path
 import re
+import random
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "96c84f68a029cef79463bd1f9dc6e02d6a6fc22cafb762faba19b19123560764"
+LOSSY = "eb9ecd0f1804f20df9667a684b79e60acb1bc9d93917af85860de7334ca5a74f"
 REFERENCE = r"""
 use encoding_rs::{Encoding, EncoderResult};
 use std::io::{self, Read, Write};
 fn main() {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input).unwrap();
-    let mut it = input.splitn(2, |&b| b == 0);
+    let replace = input[0] != 0;
+    let mut it = input[1..].splitn(2, |&b| b == 0);
     let codec = Encoding::for_label(it.next().unwrap()).unwrap();
     let mut data = it.next().unwrap();
     let mut output = Vec::new();
@@ -26,7 +29,11 @@ fn main() {
     while let Some((&n, rest)) = data.split_first() {
         let (bytes, next) = rest.split_at((n & 127) as usize);
         data = next;
-        if n < 128 {
+        if replace {
+            let (text, _) = codec.decode_without_bom_handling(bytes);
+            output.push(text.len() as u8);
+            output.extend_from_slice(text.as_bytes());
+        } else if n < 128 {
             match codec.decode_without_bom_handling_and_without_replacement(bytes) {
                 Some(text) => {
                     output.push(text.len() as u8);
@@ -83,9 +90,20 @@ def byte_sequences(codec, single):
         yield from map(four, [188999, 189000, 189001, 1237574, 1237575, 1237576])
 
 
-def records(codec, single):
+def records(codec, single, replace):
     for raw in byte_sequences(codec, single):
         yield False, raw
+    if replace:
+        if codec not in single:
+            rng = random.Random(56221)
+            for _ in range(5000):
+                raw = rng.randbytes(rng.randrange(1, 49))
+                if codec == "ISO-2022-JP":
+                    raw = rng.choice([b"\x1b$B", b"\x1b(I", b"\x1b$@", b"\x1b(J"]) + raw
+                elif codec in ("GBK", "gb18030"):
+                    raw = rng.choice([b"\x81\x30", b"\xf0\x39\x88", b""]) + raw
+                yield False, raw
+        return
     # Exhaust the Basic Multilingual Plane. Big5 also has an index for CJK
     # Extension B and gb18030 encodes astral code points arithmetically.
     limit = 0x30000 if codec == "Big5" else 0x10000
@@ -98,10 +116,10 @@ def records(codec, single):
         yield True, text.encode()
 
 
-def data_for(codec, single):
-    data = bytearray(codec.encode() + b"\0")
+def data_for(codec, single, replace):
+    data = bytearray(bytes([replace]) + codec.encode() + b"\0")
     count = 0
-    for encode, record in records(codec, single):
+    for encode, record in records(codec, single, replace):
         count += 1
         data.append(len(record) + 128 * encode)
         data.extend(record)
@@ -120,16 +138,18 @@ def unpack(data):
             pos += length
 
 
-def check(oracle):
+def check(oracle, replace):
     table = (ROOT / "src/view/encoding_labels.goose").read_text()
     single = set(re.findall(r'if name == "([^"]+)"', table))
     codecs = single | {"ISO-2022-JP", "EUC-JP", "EUC-KR", "gb18030", "GBK", "Shift_JIS", "Big5"}
     assert len(codecs) == 36
+    if replace:
+        codecs.update(["UTF-8", "UTF-16LE", "UTF-16BE"])
     total = 0
     digest = hashlib.sha256()
     errors = 0
     for codec in sorted(codecs):
-        data, count = data_for(codec, single)
+        data, count = data_for(codec, single, replace)
         got = subprocess.check_output([ROOT / "build/test_codecs", "--"], input=data)
         digest.update(codec.encode() + b"\0")
         digest.update(got)
@@ -138,7 +158,7 @@ def check(oracle):
             expected = subprocess.check_output([oracle], input=data)
             if got != expected:
                 bad = 0
-                for item, answer, ref in zip(records(codec, single), unpack(got), unpack(expected), strict=True):
+                for item, answer, ref in zip(records(codec, single, replace), unpack(got), unpack(expected), strict=True):
                     if answer != ref:
                         if bad < 4:
                             print(codec, item, "got", answer, "expected", ref, flush=True)
@@ -146,7 +166,8 @@ def check(oracle):
                 print(codec, bad, "differences", flush=True)
                 errors += bad
     assert errors == 0, errors
-    assert digest.hexdigest() == DIGEST, (digest.hexdigest(), "Rerun with --reference-dir to compare records")
+    expected_digest = LOSSY if replace else DIGEST
+    assert digest.hexdigest() == expected_digest, (digest.hexdigest(), "Rerun with --reference-dir to compare records")
     print(f"{total} codec conversions across {len(codecs)} encodings passed")
 
 
@@ -155,7 +176,8 @@ def main():
     parser.add_argument("--reference-dir", type=Path, help="target/debug/deps from the reference editor")
     args = parser.parse_args()
     if not args.reference_dir:
-        check(None)
+        check(None, False)
+        check(None, True)
         return
     deps = args.reference_dir.resolve()
     lib = max(deps.glob("libencoding_rs-*.rlib"), key=lambda f: f.stat().st_mtime)
@@ -163,7 +185,8 @@ def main():
         exe = Path(work) / "reference"
         subprocess.run(["rustc", "--edition=2021", "-O", "-", "-L", f"dependency={deps}",
                         "--extern", f"encoding_rs={lib}", "-o", exe], input=REFERENCE.encode(), check=True)
-        check(exe)
+        check(exe, False)
+        check(exe, True)
 
 
 if __name__ == "__main__":

@@ -31,12 +31,12 @@ fn for_label(input: const u8[:]) -> const u8[:] {
     return "";
 }
 
-fn decode_single(src: const u8[:], index: i64, out: u8[>..]&) -> bool {
+fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = false) -> bool {
     for b in src {
         if b < 128 { out.push(b); continue; }
         let ch = INDEXES[index][b-128];
-        if ch == 0 { return false; }
-        push_utf8(out,ch);
+        if ch == 0 && !replace { return false; }
+        push_utf8(out,if ch == 0 { 0xfffd } else { ch });
     }
     return true;
 }
@@ -63,26 +63,35 @@ fn unicode_units(name: const u8[:]) -> i64 {
     return 0;
 }
 
-fn decode_units(src: const u8[:], units: i64, out: u8[>..]&) -> bool {
+fn decode_units(src: const u8[:], units: i64, out: u8[>..]&, replace: bool = false) -> bool {
     let n = abs(units);
-    if src.len%n != 0 { return false; }
+    if src.len%n != 0 && !replace { return false; }
     var p = 0;
     var lead = -1;
-    while p < src.len {
+    while p+n <= src.len {
         var ch = 0;
         for i in n {
             let at = if units > 0 { p+n-1-i } else { p+i };
             ch = (ch << 8) | src[at];
         }
         if n == 2 {
-            if !hx::utf16_unit(lead,ch,out) { return false; }
+            if !hx::utf16_unit(lead,ch,out) && !replace { return false; }
         } else {
-            if ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) { return false; }
+            if ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) {
+                if !replace { return false; }
+                ch = 0xfffd;
+            }
             push_utf8(out,ch);
         }
         p += n;
     }
-    return lead < 0;
+    // A final high surrogate and any following odd byte form one
+    // incomplete sequence, even when the last unit is truncated.
+    if lead >= 0 || p < src.len {
+        if !replace { return false; }
+        push_utf8(out,0xfffd);
+    }
+    return true;
 }
 
 fn emit_unit(out: u8[>..]&, units: i64, value: i64) {

@@ -429,6 +429,42 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertTrue(self.snapshot("i😀<esc>:w<ret>", path.name)["error"])
         self.assertEqual(path.read_bytes(), b"\xa3\n")
 
+    def test_detect_encoding(self):
+        for codec, canonical, line in [
+            ("cp1251", "windows-1251", "Привет мир! Как хорошо, что я знаю русский язык."),
+            ("cp1253", "windows-1253", "Καλημέρα κόσμε αγαπώ την Ελλάδα."),
+            ("cp1256", "windows-1256", "مرحبا بالعالم هذه جملة باللغة العربية."),
+            ("shift_jis", "Shift_JIS", "これはとても難しいです。日本語の文章です。"),
+            ("euc_jp", "EUC-JP", "日曜日に駅で友達に会いました。"),
+            ("iso2022_jp", "ISO-2022-JP", "日本語の文字です。"),
+            ("big5", "Big5", "今天天氣很好，我們去公園玩。這是真的嗎？"),
+            ("gbk", "GBK", "今天天气不错，我喜欢在公园散步。"),
+            ("euc_kr", "EUC-KR", "안녕하세요 세계 반갑습니다. 코드를 입력합니다."),
+        ]:
+            with self.subTest(codec=codec):
+                data = (line + "\n").encode(codec)
+                path = self.file("legacy.txt", data)
+                result = self.snapshot("I*<esc>:w<ret>:encoding<ret>", path.name)
+                self.assertEqual(result["status"], canonical)
+                self.assertEqual(result["text"], "*" + line + "\n")
+                self.assertEqual(path.read_bytes(), b"*" + data)
+                self.assertEqual(self.snapshot(":encoding<ret>", data=data)["status"], canonical)
+
+    def test_decoder_replacement(self):
+        # Detection uses only the first buffer. Ill-formed bytes beyond
+        # it must not change the selected encoding or eat ASCII delimiters.
+        prefix = b"x" * 8192
+        data = prefix + b"\xe2\x82:hi\xff\n"
+        path = self.file("truncated.txt", data)
+        result = self.snapshot(":encoding<ret>", path.name)
+        self.assertEqual(result["status"], "UTF-8")
+        self.assertEqual(result["text"], prefix.decode() + "�:hi�\n")
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual(self.snapshot(data=b"\xff\xfe\x00\xd8x\0\x93")["text"], "�x�")
+        self.file(".editorconfig", b"root=true\n[*.txt]\ncharset=utf-8\n")
+        path.write_bytes(b"caf\xe9\n")
+        self.assertEqual(self.snapshot("", path.name)["text"], "caf�\n")
+
     def test_encoding_labels(self):
         for label, canonical, value, expected in [
             ("LATIN1", "windows-1252", "€", b"\x80\n"),

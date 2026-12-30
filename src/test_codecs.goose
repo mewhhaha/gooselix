@@ -6,9 +6,10 @@ import view.encoding;
 fn main() {
     var data: u8[>..] = [];
     read_stdin(data);
-    let first = find(data,"\0");
+    let replace = data[0] != 0;
+    let first = 1+find(data[1..],"\0");
     assert(first > 0);
-    let name = data[..first];
+    let name = data[1..first];
     var p = first+1;
     var answer: u8[>..] = [];
     var result: u8[>..] = [];
@@ -20,7 +21,7 @@ fn main() {
         result.clear();
         let item = data[p..end];
         let ok = if encode { encoding::convert(item,"utf-8",name,result) }
-                 else { encoding::convert(item,name,"utf-8",result) };
+                 else { encoding::decode_text(item,name,result,replace) };
         if !ok { answer.push(255); }
         else {
             assert(result.len < 255);
