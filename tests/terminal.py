@@ -761,7 +761,9 @@ formatter = {command="python3", args=["formatter.py"]}
         self.file("src/formatter.py", b"""from pathlib import Path
 import os, sys, time
 data = sys.stdin.buffer.read()
-Path("started").write_text(str(os.getpid()))
+# The test can read the PID as soon as the readiness file exists.
+Path("formatter.pid").write_text(str(os.getpid()))
+Path("formatter.pid").replace("started")
 for i in range(600):
     if Path("release").exists():
         break
