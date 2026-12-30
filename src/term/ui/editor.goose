@@ -34,10 +34,9 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     let last_empty = text.len == 0 || text[text.len - 1] == '\n';
     vp.gutter = gutter_width(lines, last_empty, a.width, opts);
     let body = clip_left(clip_bottom(a, 1), vp.gutter);
-    // Splitting a window changes the old pane's dimensions even though
-    // it loses focus. Keep its saved selection visible on that resize.
-    let resized = !focused && !vp.preserve_offset && (vp.width != body.width || vp.height != body.height);
-    vp.preserve_offset = false;
+    let resized = vp.refresh == ViewRefresh.Ensure ||
+        (!focused && vp.refresh == ViewRefresh.Automatic && (vp.width != body.width || vp.height != body.height));
+    vp.refresh = ViewRefresh.Automatic;
     vp.width = body.width;
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {

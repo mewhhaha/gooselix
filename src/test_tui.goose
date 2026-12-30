@@ -137,6 +137,7 @@ fn test_tree() {
     assert(tui::neighbor(t, "prev") == r0);
     tui::swap_views(t, l1);
     assert(t.focus == l0 && t.nodes[l0].doc == 11);
+    assert(t.nodes[l1].vp.refresh == tui::ViewRefresh.Preserve);
     assert(tui::neighbor(t, "up") == l1);
     assert(tui::neighbor(t, "right") == r0);
     tui::swap_views(t, r0);
@@ -149,10 +150,12 @@ fn test_tree() {
     tui::swap_views(t, l1);
     assert(tui::neighbor(t, "left") == l1);
     tui::remove(t, l1);
+    assert(t.nodes[r0].vp.refresh == tui::ViewRefresh.Ensure);
     tui::remove(t, l2);
     assert(t.count == 2 && t.nodes[r0].area == tui::rect(0,0,90,80));
     tui::transpose(t);
     assert(t.nodes[r0].area == tui::rect(0,0,180,40));
+    assert(t.nodes[r0].vp.refresh == tui::ViewRefresh.Preserve);
     let keep = t.focus;
     tui::only(t);
     assert(t.count == 1 && t.focus == keep && t.nodes[keep].area == t.area);
@@ -672,6 +675,15 @@ fn test_guides_and_split_resize() {
     assert(vp.top == 0);
     tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
     assert(vp.top == 4 && vp.height == 4);
+    // Swapping into a wider inactive split preserves the offset even if
+    // soft wrap becomes available. Closing a sibling refreshes every view.
+    opts.soft_wrap = true;
+    vp = tui::Viewport { top: 0, left: 3, refresh: tui::ViewRefresh.Preserve, width: 7, height: 4, .. };
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    assert(vp.top == 0 && vp.left == 3 && vp.refresh == tui::ViewRefresh.Automatic);
+    vp.refresh = tui::ViewRefresh.Ensure;
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    assert(vp.top == 4 && vp.left == 0);
 }
 
 fn test_document() {

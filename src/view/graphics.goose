@@ -196,6 +196,8 @@ struct DiagnosticClock {
     report: i64 = 0,
 }
 
+enum ViewRefresh { Automatic, Preserve, Ensure }
+
 // top is a logical (zero-based) line, left is a display column.
 // wrap_offset counts extra visual lines skipped within the top line.
 struct Viewport {
@@ -205,7 +207,7 @@ struct Viewport {
     virtual_offset: i64 = 0,
     annotation_id: i64 = 0,
     diagnostic: DiagnosticClock = DiagnosticClock {},
-    preserve_offset: bool = false,
+    refresh: ViewRefresh = ViewRefresh.Automatic,
     width: i64 = 0,
     height: i64 = 0,
     gutter: i64 = 0,

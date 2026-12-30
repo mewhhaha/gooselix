@@ -121,6 +121,9 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,ranges,primary,
                        file,mode_name(e.mode),modified,false,opts,doc.path);
+        // A geometry change can move an inactive viewport. Preserve that
+        // actual offset when the user next focuses this view.
+        if index >= 0 { e.views[index].vp = e.tree.nodes[view].vp; }
     }
 }
 

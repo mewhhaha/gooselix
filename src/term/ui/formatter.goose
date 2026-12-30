@@ -564,7 +564,12 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
             let w = hx::grapheme_width(text, cursor, col, opts.tab_width);
             if w <= vp.width { vp.left = max(vp.left, col + w - vp.width); }
         }
-    } else if wrapped { vp.left = 0; }
+    } else if wrapped && (opts.follow_cursor || resized) {
+        // A narrow split can switch to soft wrap when swapped into a
+        // wider slot. Rust retains its horizontal offset until focus or
+        // a layout refresh explicitly brings its cursor back into view.
+        vp.left = 0;
+    }
 
     var anchor = 0;
     var first = vp.top;

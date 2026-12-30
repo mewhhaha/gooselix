@@ -313,13 +313,27 @@ class Terminal(Sandbox):
         parent = Path(f"/proc/{self.app.pid}")
         def workers_for_editor():
             workers = set()
-            for proc in Path("/proc").glob("[0-9]*"):
+            # Linux lists direct children per thread. Check all editor
+            # threads, including the ones used by qemu-user, and avoid
+            # walking unrelated processes on hosts with a busy /proc.
+            paths = list((parent / "task").glob("*/children"))
+            ids = []
+            for children in paths:
                 try:
-                    if not (proc / "exe").samefile(parent / "exe"):
+                    ids.extend(children.read_text().split())
+                except OSError:
+                    continue
+            if not paths:  # Linux kernels built without CONFIG_PROC_CHILDREN
+                ids = [name for name in os.listdir("/proc") if name.isdecimal()]
+            exe = (parent / "exe").stat()
+            for child in ids:
+                proc = Path("/proc") / child
+                try:
+                    if not os.path.samestat((proc / "exe").stat(), exe):
                         continue
                     status = (proc / "status").read_text().splitlines()
                     if f"PPid:\t{self.app.pid}" in status:
-                        workers.add(int(proc.name))
+                        workers.add(int(child))
                 except OSError:
                     continue
             return workers

@@ -42,10 +42,10 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
     for bp in f.breakpoints {
         if !v.preview && bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
     }
-    if row.marker > 0 {
+    if row.marker > 0 && row.prefix > v.left {
         let indent = row.prefix-row.marker;
-        let x = line.x+indent;
-        draw_virtual(f,opts.wrap_indicator,x,y,rect(x,y,row.marker,1),row.start,
+        let x = line.x+indent-v.left;
+        draw_virtual(f,opts.wrap_indicator,x,y,line,row.start,
                      patch(v.paint.text,get_style(f.theme,"ui.virtual.wrap")),v.paint.whitespace,
                      INHERIT,indent,opts.tab_width);
     }

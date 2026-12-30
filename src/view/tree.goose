@@ -66,7 +66,7 @@ fn detach(t: Tree&, id: i64) {
 
 // Do not recurse on user-supplied split depth. First distribute a container's
 // area among its children, then walk each subtree by following parent links.
-fn recalculate(t: Tree&) {
+fn recalculate(t: Tree&, refresh: ViewRefresh = ViewRefresh.Ensure) {
     if t.count == 0 { t.focus = 0; return; }
     t.nodes[0].area = t.area;
     var id = 0;
@@ -94,6 +94,10 @@ fn recalculate(t: Tree&) {
             }
             id = n.first;
         } else {
+            // Editor::_refresh follows the cursor in every view after a
+            // split, close, or terminal resize, including unchanged areas.
+            // A transpose or swap only moves the views.
+            t.nodes[id].vp.refresh = refresh;
             while id != 0 && t.nodes[id].next == 0 { id = t.nodes[id].parent; }
             if id == 0 { break; }
             id = t.nodes[id].next;
@@ -221,12 +225,7 @@ fn transpose(t: Tree&) {
     if t.count == 0 { return; }
     let parent = t.nodes[t.focus].parent;
     t.nodes[parent].vertical = !t.nodes[parent].vertical;
-    recalculate(t);
-    // Unlike opening a new split, transposing just swaps the geometry.
-    // Inactive panes retain their offsets until the next regular resize.
-    for &node,i in t.nodes {
-        if node.view && i != t.focus { node.vp.preserve_offset = true; }
-    }
+    recalculate(t,ViewRefresh.Preserve);
 }
 
 fn swap_views(t: Tree&, target: i64) {
@@ -246,5 +245,5 @@ fn swap_views(t: Tree&, target: i64) {
         attach(t, target, a.parent, a.prev);
         attach(t, focus, b.parent, b.prev);
     }
-    recalculate(t);
+    recalculate(t,ViewRefresh.Preserve);
 }
