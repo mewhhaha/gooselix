@@ -89,14 +89,14 @@ def terminal_result(exe, path, env, start, typed, accept, tail):
                 drain(.08)
             os.write(master, b"\x0e" + (b"\r" if accept else b"\x03"))
             drain(.06)
-            os.write(master, b"\x1b")
-            drain(.08)
-            os.write(master, tail.encode() + b":wq!\r")
+            # Send an unambiguous Escape even when the editor reads a burst
+            # of queued input in a single frame on a busy machine.
+            os.write(master, b"\x1b[27u" + tail.encode() + b":wq!\r")
             drain(5)
             if process.returncode:
                 raise RuntimeError(f"Helix returned {process.returncode}")
             if process.poll() is None:
-                raise TimeoutError("Helix did not finish writing")
+                raise TimeoutError(f"Helix timed out after {start!r}, {typed!r}, {accept}, {tail!r}")
             return path.read_bytes()
         finally:
             if process.poll() is None:
