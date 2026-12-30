@@ -5,6 +5,7 @@ namespace lsp;
 import os;
 import stdx.path;
 import loader.toml;
+import stdx.string_list;
 import lsp.registry;
 import lsp.lib;
 import lsp.file_operations;
@@ -340,7 +341,7 @@ fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
     // the root of a monorepo. Prefer the outermost marker below that limit.
     var limit: u8[>..] = [];
     for root in split(root_dirs, '\x00') {
-        if root.len == 0 { continue; }
+        if root.len == 0 || !string_list::usable(root) { continue; }
         var joined: u8[>..] = [];
         var normal: u8[>..] = [];
         path::join(workspace, root, joined);

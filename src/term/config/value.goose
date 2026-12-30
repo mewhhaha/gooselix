@@ -77,7 +77,8 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
             c.clipboard.name.append("custom");
             c.clipboard_data.clear();
         } else if starts_with(name,"clipboard-provider.custom.") {
-            if !config::group_option(name) || rpc::string(value,"command").len == 0 { return false; }
+            let _,command = json::as_string(json::member(value,"command"));
+            if !config::group_option(name) || !command { return false; }
             let action = name[26..];
             let i = if action == "yank" { 0 } else if action == "paste" { 1 }
                     else if action == "yank-primary" { 2 } else { 3 };

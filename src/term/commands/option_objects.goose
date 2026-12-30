@@ -2,6 +2,7 @@
 // Keep their serialized shape separate from the renderer's resolved values.
 namespace editor;
 import json;
+import stdx.string_list;
 import core.auto_pairs;
 import core.chars;
 import lsp.jsonrpc;
@@ -10,24 +11,11 @@ import view.clipboard;
 import view.document;
 import view.graphics;
 
-fn argument_json(data: const u8[:], out: u8[>..]&) {
-    out.push('[');
-    if data.len > 0 {
-        var first = true;
-        for arg in split(data,0) {
-            if !first { out.push(','); }
-            json::format_string(out,arg);
-            first = false;
-        }
-    }
-    out.push(']');
-}
-
 fn program_json(command: const u8[:], args: const u8[:], omit_empty: bool, out: u8[>..]&) {
     out.push('{');
     if !omit_empty || args.len > 0 {
         json::format_key(out,"args");
-        argument_json(args,out);
+        string_list::write(args,out);
         out.push(',');
     }
     json::format_key(out,"command");
@@ -42,7 +30,7 @@ fn custom_clipboard_json(c: const Config&, out: u8[>..]&) {
         if i > 0 { out.push(','); }
         json::format_key(out,names[index]);
         let command = clipboard::bytes(c.clipboard_data,c.clipboard.commands[index]);
-        if command.len == 0 { out.append("null"); }
+        if c.clipboard.commands[index].end < 0 { out.append("null"); }
         else { program_json(command,clipboard::bytes(c.clipboard_data,c.clipboard.args[index]),false,out); }
     }
     out.append("}}");

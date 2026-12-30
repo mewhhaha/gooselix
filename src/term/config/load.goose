@@ -175,7 +175,7 @@ fn terminal_defaults(c: editor::Config&) {
     if env("TMUX",value) && value.len > 0 && proc::which("tmux",file) {
         c.has_terminal = true;
         c.terminal_command.append("tmux");
-        c.terminal_args.append("split-window");
+        c.terminal_args.append("split-window\0");
         return;
     }
     value.clear();
@@ -183,7 +183,7 @@ fn terminal_defaults(c: editor::Config&) {
     if env("WEZTERM_UNIX_SOCKET",value) && value.len > 0 && proc::which("wezterm",file) {
         c.has_terminal = true;
         c.terminal_command.append("wezterm");
-        c.terminal_args.append("cli\0split-pane");
+        c.terminal_args.append("cli\0split-pane\0");
     }
 }
 // Config::load_default validates trusted project settings, then pins

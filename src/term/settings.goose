@@ -99,8 +99,9 @@ root struct Config {
     trigger_len: i64 = 2,
     word_completion: bool = true,
     word_trigger: i64 = 7,
+    shell_present: bool = true,
     shell: u8[>..] = "sh",
-    shell_args: u8[>..] = "-c",
+    shell_args: u8[>..] = "-c\0",
     labels: u8[>..] = "abcdefghijklmnopqrstuvwxyz",
     large_numbers: LargeNumber[>..] = [],
 }

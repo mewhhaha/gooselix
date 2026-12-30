@@ -2,6 +2,7 @@
 // Helix. A changed .helix directory invalidates explicit configuration trust.
 namespace trust;
 import os;
+import stdx.string_list;
 import binary;
 import stdx.path;
 import stdx.env;
@@ -137,7 +138,7 @@ fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, 
     var g = glob::Set {};
     var expanded: u8[>..] = [];
     for entry in split(c.trusted,0) {
-        if entry.len == 0 { continue; }
+        if entry.len == 0 || !string_list::usable(entry) { continue; }
         expanded.clear();
         path::expand(entry,expanded);
         let pattern,ok = glob::compile(g,expanded,false);

@@ -1,6 +1,7 @@
 // helix-term/src/commands.rs -- filtering selections through a subprocess.
 namespace editor;
 import std;
+import stdx.string_list;
 import core.selection;
 import core.transaction;
 import view.editor;
@@ -10,11 +11,11 @@ import platform.linux;
 
 fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>..]&) -> bool {
     if e.config.shell.len == 0 { err.append("No shell set"); return false; }
-    if contains(cmd,0) { err.append("nul byte found in provided data"); return false; }
-    if e.config.shell_args.len > 0 {
-        argv.append(e.config.shell_args);
-        argv.push(0);
+    if contains(cmd,0) || !string_list::usable(e.config.shell) || !string_list::usable(e.config.shell_args) {
+        err.append("nul byte found in provided data");
+        return false;
     }
+    argv.append(e.config.shell_args);
     argv.append(cmd);
     return true;
 }

@@ -4,13 +4,12 @@
 namespace clipboard;
 import os;
 import base64;
-import json;
-import loader.toml;
+import stdx.string_list;
 import platform.process;
 import platform.linux;
 import view.encoding;
 
-struct Span { start: i64 = 0, end: i64 = 0 }
+struct Span { start: i64 = 0, end: i64 = -1 }
 struct Options {
     name: u8[..32] = "",
     commands: Span[4] = [Span {};4],
@@ -57,7 +56,10 @@ fn provider() -> const u8[:] {
     return selected.name[..];
 }
 
-fn bytes(data: const u8[:], span: Span) -> const u8[:] { data[span.start..span.end] }
+fn bytes(data: const u8[:], span: Span) -> const u8[:] {
+    if span.end < 0 { return ""; }
+    data[span.start..span.end]
+}
 
 fn describe(out: u8[>..]&) {
     let name = provider();
@@ -92,27 +94,16 @@ fn option(c: Options&, data: u8[>..]&, key: const u8[:], op: const u8[:], value:
     if op == "get" {
         if field == "command" { out.append(bytes(data,c.commands[index])); }
         else {
-            let args = bytes(data,c.args[index]);
-            out.push('[');
-            var first = true;
-            if args.len > 0 {
-                for arg in split(args,0) {
-                    if !first { out.append(", "); }
-                    first = false;
-                    json::format_string(out,arg);
-                }
-            }
-            out.push(']');
+            string_list::write(bytes(data,c.args[index]),out);
         }
         return true;
     }
     if op != "set" { return false; }
     let at = data.len;
     if field == "args" {
-        if !toml::array(value,data,0) { return false; }
+        if !string_list::read(value,data) { return false; }
         c.args[index] = Span { start:at,end:data.len };
     } else {
-        if value.len == 0 || contains(value,0) { return false; }
         data.append(value);
         c.commands[index] = Span { start:at,end:data.len };
     }
@@ -122,7 +113,7 @@ fn option(c: Options&, data: u8[>..]&, key: const u8[:], op: const u8[:], value:
 }
 
 fn valid(c: Options) -> bool {
-    c.name != "custom" || (c.commands[0].end > c.commands[0].start && c.commands[1].end > c.commands[1].start)
+    c.name != "custom" || (c.commands[0].end >= 0 && c.commands[1].end >= 0)
 }
 
 fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool {
@@ -142,7 +133,9 @@ fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool
         let i = (if primary { 2 } else { 0 })+(if write { 1 } else { 0 });
         let program = bytes(storage,selected.commands[i]);
         if program.len == 0 { return write; }
-        return proc::run(program,bytes(storage,selected.args[i]),"",src,out) == 0 && (write || encoding::valid_utf8(out));
+        let args = bytes(storage,selected.args[i]);
+        if !string_list::usable(args) { return false; }
+        return proc::run(program,args,"",src,out) == 0 && (write || encoding::valid_utf8(out));
     }
     if kind == "wayland" {
         if write { return proc::run("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },"",src,out) == 0; }

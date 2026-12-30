@@ -819,6 +819,22 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
+    def test_empty_arguments_and_embedded_nuls(self):
+        path = self.file("config/helix/config.toml", b'editor.shell = ["printf", "<%s>", "", "end", ""]\n')
+        self.assertEqual(self.snapshot("|x<ret>")["text"], "<><end><><x>")
+        for name in ("shell", "workspace-lsp-roots", "workspace-trust.trusted", "terminal.args"):
+            for items in ([], [""], ["a", ""], ["", ""], ["arg\0part"]):
+                with self.subTest(name=name, items=items):
+                    path.write_text(f"editor.{name} = {json.dumps(items)}\n")
+                    value = json.loads(self.snapshot(f":get {name.split('.')[0]}<ret>")["status"])
+                    if "." in name:
+                        value = value.get(name.split(".")[1], [])
+                    self.assertEqual(value, items)
+        path.write_text('editor.shell = ["printf", "foo\\u0000bar"]\n')
+        rejected = self.snapshot("|x<ret>", data=b"original")
+        self.assertEqual(rejected["text"], "original")
+        self.assertIn("nul byte", rejected["status"])
+
     def test_shell_output_and_filters(self):
         self.assertEqual(self.snapshot(":sh printf ok<ret>")["status"], "Command run")
         self.assertEqual(self.snapshot(":sh exit 16<ret>")["status"], "Shell command failed: status 16")

@@ -3,6 +3,7 @@
 namespace dap;
 
 import dap.transport;
+import stdx.string_list;
 import platform.process;
 import platform.linux;
 
@@ -13,7 +14,7 @@ var terminals: i64[>..] = [];
 fn terminal(command: const u8[:], arguments: const u8[:]) {
     terminal_command.clear();
     terminal_args.clear();
-    if command.len == 0 || !proc::which(command, terminal_command) { return; }
+    if command.len == 0 || !string_list::usable(arguments) || !proc::which(command, terminal_command) { return; }
     terminal_args.append(arguments);
     if arguments.len > 0 && arguments[arguments.len - 1] != 0 { terminal_args.push(0); }
 }

@@ -1,8 +1,8 @@
 // Port of helix-view/src/expansion.rs. Expansion produces owned argument
 // bytes so typed commands can subsequently modify the editor safely.
 namespace cmdline;
-
 import std;
+import stdx.string_list;
 import core.command_line;
 import core.chars;
 import core.position;
@@ -79,10 +79,12 @@ fn expand_unicode(content: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 }
 
 fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
-    if contains(command,0) { err.append("Failed to start shell: nul byte found in provided data"); return false; }
+    if contains(command,0) || !string_list::usable(e.config.shell) || !string_list::usable(e.config.shell_args) {
+        err.append("Failed to start shell: nul byte found in provided data");
+        return false;
+    }
     var args: u8[>..] = [];
     args.append(e.config.shell_args);
-    if args.len > 0 { args.push(0); }
     args.append(command);
     args.push(0);
     var result: u8[>..] = [];

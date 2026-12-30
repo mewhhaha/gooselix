@@ -2,7 +2,7 @@
 // the same option handlers at startup and for :set, :toggle and :get.
 namespace config;
 import os;
-import json;
+import stdx.string_list;
 import core.chars;
 import term.settings;
 import term.config.validation;
@@ -78,27 +78,15 @@ fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bo
 
 fn text_field(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" { out.append(target); }
-    else if op == "set" && !contains(value,0) { target.clear(); target.append(value); }
+    else if op == "set" { target.clear(); target.append(value); }
     else { return false; }
     true
 }
 
 fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" {
-        out.push('[');
-        if target.len > 0 {
-            var first = true;
-            for arg in split(target,0) {
-                if !first { out.append(", "); }
-                first = false;
-                json::format_string(out,arg);
-            }
-        }
-        out.push(']');
-        return true;
-    }
+    if op == "get" { string_list::write(target,out); return true; }
     var args: u8[>..] = [];
-    if op != "set" || !toml::array(value,args,0) { return false; }
+    if op != "set" || !string_list::read(value,args) { return false; }
     target.clear();
     target.append(args);
     true
@@ -231,11 +219,12 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if name == "shell" {
         var shell: u8[>..] = [];
         if op == "get" {
-            shell.append(c.shell);
-            if c.shell_args.len > 0 { shell.push(0); shell.append(c.shell_args); }
+            if c.shell_present { shell.append(c.shell); shell.push(0); }
+            shell.append(c.shell_args);
             return arguments(shell,op,value,out);
         }
         if !arguments(shell,op,value,out) { return false; }
+        c.shell_present = shell.len > 0;
         let program,rest,_ = split_once(shell,0);
         c.shell.clear(); c.shell.append(program);
         c.shell_args.clear(); c.shell_args.append(rest);
@@ -462,6 +451,7 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.trigger_len = src.trigger_len;
     c.word_completion = src.word_completion;
     c.word_trigger = src.word_trigger;
+    c.shell_present = src.shell_present;
     c.shell.clear(); c.shell.append(src.shell);
     c.shell_args.clear(); c.shell_args.append(src.shell_args);
     c.labels.clear(); c.labels.append(src.labels);
