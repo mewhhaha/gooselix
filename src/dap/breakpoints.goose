@@ -130,8 +130,8 @@ fn configure_breakpoints() {
 }
 
 fn apply_breakpoint(index: i64, body: json::Node?, changed: bool = false) {
-    let line = rpc::integer(body, "line");
-    if line > 0 { points.entries[index].line = line - 1; }
+    let line = rpc::integer(body, "line", -1);
+    if line >= 0 { points.entries[index].line = max(0, line - 1); }
     points.entries[index].id = rpc::integer(body, "id", -1);
     points.entries[index].verified = rpc::boolean(body, "verified");
     if !changed || json::member(body, "column") { points.entries[index].column = rpc::integer(body, "column", -1); }
@@ -140,13 +140,10 @@ fn apply_breakpoint(index: i64, body: json::Node?, changed: bool = false) {
         let span = store(points.data, message);
         points.entries[index].message = span;
     }
-    if message.len > 0 {
-        svc::status(message, if points.entries[index].verified { event::Severity.Info } else { event::Severity.Warning });
-    }
     event::request_redraw(svc::redraw);
 }
 
-fn receive_breakpoints(meta: rpc::Request, body: json::Node?) {
+fn receive_breakpoints(meta: rpc::Request, body: json::Node?, error: const u8[:] = "") {
     let source = meta.context;
     if source < 0 || source >= points.sources.len || !source_sync(source).pending { return; }
     source_sync(source).pending = false;
@@ -155,6 +152,13 @@ fn receive_breakpoints(meta: rpc::Request, body: json::Node?) {
         send_breakpoints(source);
     } else if active() && source_sync(source).generation == meta.generation &&
               source_sync(source).requested_revision == points.sources[source].revision {
+        // A superseded or inactive response cannot replace the status
+        // of the current list, even when the adapter rejected the old one.
+        if error.len > 0 {
+            var line: u8[>..] = [];
+            format(line, "Failed to set breakpoints: ", error);
+            svc::status(line, event::Severity.Error);
+        }
         var item .= rpc::first(json::member(body, "breakpoints"));
         for i in points.entries.len {
             if points.entries[i].source != source { continue; }
@@ -182,7 +186,8 @@ fn breakpoint_event(body: json::Node?) {
     let id = rpc::integer(value, "id", -1);
     let reason = rpc::string(body, "reason");
     let path = rpc::string(json::member(value, "source"), "path");
-    let line = rpc::integer(value, "line") - 1;
+    let row = rpc::integer(value, "line", -1);
+    let line = if row >= 0 { max(0, row - 1) } else { -1 };
     var index = -1;
     if id >= 0 {
         for point, i in points.entries {
@@ -199,6 +204,12 @@ fn breakpoint_event(body: json::Node?) {
     if reason == "removed" { remove_point(index); }
     else if reason == "new" || reason == "changed" {
         apply_breakpoint(index, value, reason == "changed");
+        let text = rpc::string(value, "message");
+        if text.len > 0 {
+            var message: u8[>..] = [];
+            format(message, "Breakpoint: ", text);
+            svc::status(message);
+        }
         // A verified flag alone is not part of the requested breakpoint list.
         let current = points.entries[index];
         if reason == "changed" && point.line == current.line && point.column == current.column { return; }

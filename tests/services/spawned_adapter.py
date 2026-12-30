@@ -15,13 +15,13 @@ def main():
     host, port = address.split(":")
     assert host == "127.0.0.1" and option == "--listen"
     if mode == "exit":
-        return
+        sys.exit(9)
     assert mode == "slow"
     # Redirect both ends of the process socket while the listener starts.
     # EOF on process I/O alone does not mean the debugger has exited.
     os.close(0)
     os.close(1)
-    time.sleep(0.1)
+    time.sleep(0.65)
     with socket.socket() as listener:
         listener.bind((host, int(port)))
         listener.listen()

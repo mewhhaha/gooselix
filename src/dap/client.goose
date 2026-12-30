@@ -36,7 +36,7 @@ struct Session {
     parent: i64 = -1, reverse_seq: i64 = -1,
     name: svc_pool::Span = svc_pool::Span {}, cwd: svc_pool::Span = svc_pool::Span {},
     host: svc_pool::Span = svc_pool::Span {}, port: i64 = 0,
-    launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0,
+    launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0, delay: i64 = 10,
     request: svc_pool::Span = svc_pool::Span {}, params: svc_pool::Span = svc_pool::Span {},
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
@@ -143,6 +143,7 @@ fn start_child(incoming: json::Node?) {
     svc_pool::set(child.params, params);
     child.stage = Stage.Connecting;
     child.retry = 0;
+    child.delay = 10;
     child.deadline = rpc::now() + 5000;
 }
 
@@ -291,7 +292,7 @@ fn shutdown() {
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
         if !running() { continue; }
-        if wire().handle > 0 && !wire().failed && !wire().eof && session().stage != Stage.Ending {
+        if wire().handle > 0 && !wire().failed && !wire().eof && ready(session().stage) {
             let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
                 "{\"terminateDebuggee\":true}"
             } else { "{\"terminateDebuggee\":false}" });
@@ -352,6 +353,7 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
     }
     session().stage = Stage.Connecting;
     session().retry = 0;
+    session().delay = 10;
     session().deadline = rpc::now() + 5000;
     true
 }
@@ -386,17 +388,51 @@ fn start_adapter(config: const Config&, directory: const u8[:]) {
     bind_adapter(active_adapter);
 }
 
+fn fail_startup(message: const u8[:]) {
+    var line: u8[>..] = [];
+    format(line, "Failed to start debug adapter: ", message);
+    svc::status(line, event::Severity.Error);
+    answer_parent(false, message);
+    reset();
+}
+
+fn socket_error(code: i64) -> const u8[:] {
+    if code == -111 { return "Connection refused"; }
+    if code == -110 { return "Connection timed out"; }
+    if code == -113 { return "No route to host"; }
+    if code == -101 { return "Network is unreachable"; }
+    if code == -22 { return "Invalid argument"; }
+    if code == -13 { return "Permission denied"; }
+    "Could not connect to debug adapter"
+}
+
+// helix-dap::Client::tcp_process. Poll the connecting descriptor once per
+// editor tick. Only a spawned adapter can still be bringing its listener
+// up after a refused connection. Explicit remote addresses fail directly.
 fn try_connect() {
     let time = rpc::now();
     if session().retry > time { return; }
-    wire().handle = proc::tcp(svc_pool::bytes(session().host), session().port);
-    if wire().handle > 0 {
+    if wire().handle <= 0 {
+        wire().handle = proc::tcp_begin(svc_pool::bytes(session().host), session().port);
+    }
+    let code = if wire().handle > 0 { proc::tcp_status(wire().handle) } else { wire().handle };
+    if code == 0 {
         if !initialize() { wire().failed = true; }
-    } else if time >= session().deadline {
-        answer_parent(false, "Could not connect to debug adapter");
-        svc::status("Could not connect to debug adapter", event::Severity.Error);
-        reset();
-    } else { session().retry = time + 50; }
+        return;
+    }
+    if code == -115 && time < session().deadline { return; }
+    if wire().handle > 0 { proc::close(wire().handle); }
+    wire().handle = 0;
+    var message: u8[>..] = [];
+    if code == -115 || (code == -111 && session().launcher > 0) {
+        if time < session().deadline {
+            session().retry = min(time + session().delay, session().deadline);
+            session().delay = min(session().delay * 2, 100);
+            return;
+        }
+        format(message, "Timed out waiting for debug adapter at ", svc_pool::bytes(session().host), ":", session().port);
+    } else { format(message, "IO Error: ", socket_error(code), " (os error ", -code, ")"); }
+    fail_startup(message);
 }
 
 fn capabilities(body: json::Node?) {

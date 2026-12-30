@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import async_save
+import background
 import child_adapter
 import diagnostics
 import documents
@@ -137,6 +138,7 @@ def main():
         assert (root / ".git" / "spawned.log").read_text() == "disconnected"
         argv = json.loads((root / ".git" / "terminal.json").read_text())
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
+    background.main()
     multiple.main()
     documents.main()
     workspaces.main()

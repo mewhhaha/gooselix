@@ -137,6 +137,25 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{encoding}
     def test_utf32(self):
         self.delete("utf-32-le", 1, 1)
 
+    def test_reload_all_with_split_jumplist(self):
+        # helix-term/tests/test/splits.rs. A jump saved in one split can
+        # point past EOF after the other split reloads a shorter snapshot.
+        self.begin("utf-16-le")
+        self.send(b"\x17s] ")
+        self.expect(b"TX1")
+        self.send(b"%2Gms/")
+        self.expect(b"TX2")
+        self.send(b":rla\r")
+        self.expect(b"TX3")
+        self.send(b"%J\x17q")
+        self.expect(b"TX4")
+        final = " ".join(self.original.splitlines()) + "\r\n"
+        first, second, reload, joined = self.end(final)
+        self.assertIn("\r\n\r\n", first["text"])
+        self.assertIn("/\r\n/", second["text"])
+        self.assertEqual(reload["text"], self.original)
+        self.assertEqual(joined["text"], final)
+
     def test_history(self):
         self.begin("utf-16-le")
         self.send(b"%sfoo\riX")

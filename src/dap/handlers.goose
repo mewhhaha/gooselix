@@ -100,9 +100,13 @@ fn current(meta: rpc::Request) -> bool {
 
 fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     if !current(meta) { return; }
+    if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null, message); return; }
+    if meta.method == msg::Initialize { fail_startup(message); return; }
     var line: u8[>..] = [];
-    if meta.method == msg::Initialize { format(line, "Failed to start debug adapter: ", message); }
-    else if meta.method == msg::Launch || meta.method == msg::Attach {
+    if meta.method == msg::ConfigurationDone {
+        if !active() { return; }
+        format(line, "Debugger configuration failed: ", message);
+    } else if meta.method == msg::Launch || meta.method == msg::Attach {
         format(line, "Failed to start debugging session: ", message);
     } else if meta.method == msg::StackTrace { format(line, "Failed to get stack frames: ", message); }
     else if meta.method == msg::Threads { format(line, "Failed to get threads: ", message); }
@@ -111,10 +115,8 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
         format(line, "Failed to resume debugger: ", message);
     } else { format(line, "Debug adapter ", meta.method, ": ", message); }
     svc::status(line, event::Severity.Error);
-    if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null); }
-    else if meta.method == msg::Variables && meta.context >= 0 { receive_variables(null, meta.context); }
-    else if meta.method == msg::Initialize || meta.method == msg::Launch || meta.method == msg::Attach ||
-            meta.method == msg::Disconnect {
+    if meta.method == msg::Variables && meta.context >= 0 { receive_variables(null, meta.context); }
+    else if meta.method == msg::Launch || meta.method == msg::Attach || meta.method == msg::Disconnect {
         answer_parent(false, message);
         reset();
     } else if meta.method == msg::Terminate {
@@ -169,7 +171,10 @@ fn dispatch(bytes: const u8[:]) {
     if kind == "response" {
         let meta = rpc::take_request(wire(), rpc::integer(root, "request_seq"));
         if rpc::boolean(root, "success") { dispatch_response(meta, json::member(root, "body")); }
-        else { dispatch_error(meta, rpc::string(root, "message")); }
+        else {
+            let error = rpc::string(root, "message");
+            dispatch_error(meta, if error.len > 0 { error } else { "DAP request failed" });
+        }
     } else if kind == "event" {
         dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     } else if kind == "request" {
@@ -181,8 +186,9 @@ fn dispatch(bytes: const u8[:]) {
 
 fn poll() {
     poll_terminals();
-    for &slot, i in adapters {
-        if slot.state.stage == Stage.Offline { continue; }
+    // A reverse startDebugging request can grow the adapter list.
+    for i in adapters.len {
+        if adapters[i].state.stage == Stage.Offline { continue; }
         bind_adapter(i);
         poll_adapter();
     }
@@ -194,15 +200,19 @@ fn poll_adapter() {
     if session().launcher > 0 {
         var log: u8[>..] = [];
         let launcher = session().launcher;
-        if proc::receive(launcher, log) < 0 && proc::alive(launcher) {
-            // A TCP launcher can redirect its output and continue startup.
-            // Treat EOF as a failure only once the process has itself exited.
-            if unix::hx_wait(proc::children[launcher - 1].pid, 0) != -11 {
+        let _ = proc::receive(launcher, log);
+        // A launcher can redirect output before listening, or exit while
+        // another process still holds a copy of the output descriptor.
+        if proc::alive(launcher) {
+            let code = unix::hx_wait(proc::children[launcher - 1].pid, 0);
+            if code >= 0 || code == -10 {
                 proc::release(launcher);
                 session().launcher = 0;
                 if session().stage == Stage.Connecting {
-                    svc::status("Debug adapter exited before accepting a connection", event::Severity.Error);
-                    reset();
+                    var error: u8[>..] = [];
+                    error.append("Debug adapter exited before accepting a connection");
+                    if code >= 0 { format(error, ": exit status: ", code); }
+                    fail_startup(error);
                     return;
                 }
             }
@@ -211,7 +221,9 @@ fn poll_adapter() {
     if session().stage == Stage.Connecting { try_connect(); return; }
     let expired = rpc::expire(wire(), rpc::now(), false);
     if expired.id > 0 {
-        dispatch_error(expired, "request timed out");
+        var message: u8[>..] = [];
+        format(message, "request ", expired.id, " timed out");
+        dispatch_error(expired, message);
         if !running() { return; }
     }
     let _ = rpc::flush(wire());
@@ -226,6 +238,10 @@ fn poll_adapter() {
         if active() && session().stage != Stage.Ending { svc::status("Debugged application started"); }
     }
     if wire().failed || wire().eof {
+        if session().stage == Stage.Initializing {
+            fail_startup("server closed the stream");
+            return;
+        }
         if !session().manual_termination {
             svc::status(if session().stage == Stage.Ending { "Terminated debugging session and disconnected debugger." }
                         else { "Debug adapter disconnected" });

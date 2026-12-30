@@ -1201,13 +1201,25 @@ fn test_breakpoint_revisions() {
     assert(dap::points.entries[0].column == 8 && dap::points.entries[0].line == 3);
     assert(dap::points.entries[0].id == 25 && dap::points.entries[0].verified);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 1);
+    while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
+    svc::clear_result();
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":false,\"message\":\"Unavailable\"}");
+    let _ = svc::present();
+    assert(svc::result.error && svc::result.status == "Failed to set breakpoints: Unavailable");
+    svc::clear_result();
     assert(dap::wire().seq == 4 && dap::session().pending_configuration == 0);
     assert(rpc::pending(dap::wire())[0].method == "configurationDone");
     assert(dap::session().stage == dap::Stage.Running);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":false}");
+    let _ = svc::present();
+    assert(svc::result.error && svc::result.status == "Debugger configuration failed: DAP request failed");
+    svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":25,\"message\":\"Moved\",\"verified\":false}}}");
     let point = dap::points.entries[0];
     assert(!point.verified && point.column == 8 && dap::field(dap::points.data, point.message) == "Moved");
+    let _ = svc::present();
+    assert(!svc::result.error && svc::result.status == "Breakpoint: Moved");
+    svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25}}}");
     assert(dap::points.entries.len == 1);
     dap::wire().handle = 0;
@@ -1234,6 +1246,115 @@ fn test_dap_generation() {
     dap::session().stage = dap::Stage.Initializing;
     dap::terminate();
     assert(!dap::running() && dap::wire().pending.len == 0 && dap::session().frames.len == 0);
+}
+
+fn adapter_stage(stage: dap::Stage) {
+    let deadline = rpc::now() + 3000;
+    while dap::session().stage != stage && rpc::now() < deadline {
+        dap::poll();
+        sleep_ms(1);
+    }
+    assert(dap::session().stage == stage);
+}
+
+// Real TCP tests mirror helix-term/tests/test/dap_background.rs. The server
+// is tests/services/background.py, where each expected request acts as a
+// barrier instead of using a sleep to race the receive loop.
+fn test_background_dap(address: const u8[:], refused: const u8[:], busy: const u8[:]) {
+    var unavailable = dap::Config {};
+    assert(dap::parse_address(unavailable, refused));
+    assert(dap::connect(unavailable, "."));
+    let start = rpc::now();
+    adapter_stage(dap::Stage.Offline);
+    assert(rpc::now() - start < 1000);
+    var error: u8[>..] = [];
+    let level, found = event::receive(svc::messages, error);
+    assert(found && level == event::Severity.Error);
+    assert(error == "Failed to start debug adapter: IO Error: Connection refused (os error 111)");
+
+    var blocked = dap::Config {};
+    assert(dap::parse_address(blocked, busy));
+    assert(dap::connect(blocked, "."));
+    let before = rpc::now();
+    dap::poll();
+    assert(rpc::now() - before < 500 && dap::session().stage == dap::Stage.Connecting);
+    let handle = dap::wire().handle;
+    assert(proc::alive(handle));
+    dap::terminate();
+    assert(!dap::running() && !proc::alive(handle));
+
+    var config = dap::Config {};
+    assert(dap::parse_address(config, address));
+    config.name.append("background");
+    config.request.append("launch");
+    config.params.append("{\"program\":\"test program\"}");
+    for prepared in 2 {
+        dap::start_adapter(config, ".");
+        adapter_stage(dap::Stage.Initializing);
+        let connection = dap::wire().handle;
+        assert(proc::alive(connection));
+        if prepared == 1 { assert(unix::hx_poll(proc::children[connection - 1].io, -1, 1, 2000) > 0); }
+        dap::terminate();
+        assert(!dap::running() && !proc::alive(connection) && dap::wire().pending.len == 0);
+    }
+
+    let a = dap::ensure_source("/tmp/one.rs");
+    let b = dap::ensure_source("/tmp/two.rs");
+    dap::points.entries.push(dap::Breakpoint { source: a, line: 0, .. });
+    dap::points.entries.push(dap::Breakpoint { source: b, line: 1, .. });
+    dap::start_adapter(config, ".");
+    adapter_stage(dap::Stage.Configuring);
+    assert(dap::session().pending_configuration == 2);
+    dap::remove_point(0);
+    dap::set_breakpoints(a);
+    dap::points.entries.push(dap::Breakpoint { source: a, line: 2, .. });
+    dap::set_breakpoints(a);
+    dap::set_exceptions(false);
+    let deadline = rpc::now() + 3000;
+    while dap::session().pending_configuration != 1 && rpc::now() < deadline {
+        dap::poll();
+        sleep_ms(1);
+    }
+    let ack = dap::points.entries[1];
+    assert(dap::session().stage == dap::Stage.Configuring);
+    assert(ack.id == 20 && ack.line == 4 && ack.verified && dap::field(dap::points.data, ack.message) == "Relocated");
+    dap::set_exceptions(false);
+    adapter_stage(dap::Stage.Paused);
+    assert(dap::points.entries[0].id == 21 && dap::points.entries[0].verified);
+    while event::pending(svc::messages) > 0 {
+        var message: u8[>..] = [];
+        let severity, ok = event::receive(svc::messages, message);
+        assert(ok && severity != event::Severity.Error && message != "Relocated");
+    }
+    assert(dap::session().thread == 7 && dap::wire().pending.len == 2);
+    dap::select_thread(7);
+    assert(dap::wire().pending.len == 2);
+    dap::step(dap_types::Next);
+    assert(dap::session().stage == dap::Stage.Resuming);
+    let limit = rpc::now() + 3000;
+    while dap::session().selected < 0 && rpc::now() < limit {
+        dap::poll();
+        sleep_ms(1);
+    }
+    assert(dap::stopped() && dap::session().thread == 9 && dap::session().selected == 0);
+    assert(dap::session().stacks.len == 1 && dap::session().cached_frames.len == 1);
+    let frame = svc_pool::view(dap::frame_pool, dap::session().frames)[0];
+    assert(frame.id == 2 && dap::field(svc_pool::bytes(dap::session().frame_data), frame.name) == "current");
+
+    dap::start_adapter(config, ".");
+    let until = rpc::now() + 2000;
+    while dap::adapters[1].state.stage == dap::Stage.Connecting && rpc::now() < until {
+        dap::poll();
+        sleep_ms(1);
+    }
+    assert(dap::active_adapter == 0 && dap::adapters[1].state.stage == dap::Stage.Initializing);
+    dap::terminate();
+    assert(dap::stopped() && dap::session().thread == 9 && dap::adapters[1].state.stage == dap::Stage.Offline);
+    check_evaluation("counter", "in frame nine");
+    dap::terminate();
+    adapter_stage(dap::Stage.Offline);
+    for child in proc::children { assert(child.pid == 0); }
+    print("Debugger background launch, cancellation, breakpoint coalescing and stop races passed");
 }
 
 fn test_reverse_dap(arg: const u8[:]) {
@@ -1709,12 +1830,17 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     config.arguments.append("exit");
     assert(dap::connect(config, root));
     let deadline = rpc::now() + 2000;
+    var exited = false;
     while dap::running() && rpc::now() < deadline {
         let _ = svc::poll();
+        if svc::result.error {
+            assert(svc::result.status == "Failed to start debug adapter: Debug adapter exited before accepting a connection: exit status: 9");
+            exited = true;
+        }
         svc::clear_result();
         sleep_ms(1);
     }
-    assert(!dap::running() && dap::session().launcher == 0);
+    assert(!dap::running() && dap::session().launcher == 0 && exited);
     config.arguments.clear();
     config.arguments.append("slow");
     assert(dap::connect(config, root));
@@ -3111,6 +3237,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
