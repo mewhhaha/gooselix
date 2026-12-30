@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.pull;
+import lsp_types.progress;
 import lsp.result;
 import platform.linux;
 
@@ -22,9 +23,8 @@ var prompting = false;
 fn prompt_active(active: bool) { prompting = active; }
 
 fn work_index(provider: i64, token: json::WireNode?, create: bool) -> i64 {
-    let name, string = json::as_string(token);
-    let id, numeric = json::as_i64(token);
-    if !string && (!numeric || id < -2147483648 || id > 2147483647) { return -1; }
+    let name,id,numeric,valid = lsp::progress_token(token);
+    if !valid { return -1; }
     var start = -1;
     for work, i in progress {
         if work.provider != provider { continue; }
@@ -35,7 +35,7 @@ fn work_index(provider: i64, token: json::WireNode?, create: bool) -> i64 {
     }
     if !create || progress.len >= unix::document_limit() / 96 { return -1; }
     var entry = Work { provider: provider, number: id, numeric: numeric, started: start, .. };
-    if string {
+    if !numeric {
         if !svc_pool::reserve(work_bytes, entry.token, name.len, unix::document_limit()) { return -1; }
         svc_pool::replace(work_bytes, entry.token, name);
     }

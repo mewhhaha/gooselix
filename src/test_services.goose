@@ -31,7 +31,7 @@ import lsp_types.signature_help;
 import lsp.connections;
 import lsp.file_event;
 import lsp.file_requests;
-import lsp_types.progress;
+import dap.progress;
 import lsp.client;
 import lsp.config;
 import lsp.completion;
@@ -2812,16 +2812,18 @@ fn test_file_events() {
 }
 
 fn test_progress() {
-    var tasks: rpc::Progress[>..] = [];
+    var tasks = svc_pool::Span {};
     var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root, _ = json::parse("{\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
+    let root, _ = json::parse("{\"progressId\":\"1\",\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
     var message: u8[>..] = [];
-    rpc::update_progress(tasks, "1", "begin", root, message);
-    assert(tasks.len == 1 && message == "Compile - file (40%)");
+    dap::update_progress(tasks,"progressStart",root,message,1024);
+    assert(tasks.len == 1 && message == "Debug: Compile - file (40%)");
     message.clear();
-    rpc::update_progress(tasks, "1", "end", null, message, true);
+    let end,_ = json::parse("{\"progressId\":\"1\"}",doc,decoded);
+    dap::update_progress(tasks,"progressEnd",end,message,1024);
     assert(tasks.len == 0 && message == "Debug: Compile - file");
+    dap::reset_progress(tasks);
 }
 
 fn notify_work(client: lsp::Client&, data: const u8[:]) {
@@ -6505,6 +6507,25 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn progress_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        dap::dispatch(line);
+        var status: u8[>..] = [];
+        let _,present = event::receive(svc::messages,status);
+        var row: u8[>..] = [];
+        format(row,"[",dap::session().progress.len,",");
+        if present { json::format_string(row,status); } else { row.append("null"); }
+        row.push(']');
+        print(row);
+    }
+    dap::reset();
+    assert_reusable(dap::progress_pool);
+    assert_reusable(dap::progress_bytes);
+}
+
 fn file_interest_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6561,6 +6582,7 @@ fn workspace_argument_cases() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }
         if av[1] == "--workspace-arguments" { workspace_argument_cases(); return; }
         if av[1] == "--debug-templates" { debug_template_cases(); return; }

@@ -52,12 +52,8 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
             svc::status(line);
         }
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
-        let phase = if name == msg::ProgressStart { "begin" } else if name == msg::ProgressEnd { "end" } else { "report" };
         var line: u8[>..] = [];
-        var tasks: rpc::Progress[>..] = [];
-        tasks.append(svc_pool::view(progress_pool, session().progress));
-        rpc::update_progress(tasks, rpc::string(body, "progressId"), phase, body, line, true);
-        svc_pool::replace(progress_pool, session().progress, tasks);
+        update_progress(session().progress,name,body,line,unix::document_limit()-svc::messages.bytes.len);
         svc::status(line);
     } else if name == msg::Capabilities {
         capabilities(json::member(body, "capabilities"));

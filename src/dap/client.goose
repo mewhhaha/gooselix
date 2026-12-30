@@ -5,7 +5,7 @@ namespace dap;
 import dap.config;
 import dap.terminal;
 import lsp.state;
-import lsp_types.progress;
+import dap.progress;
 
 namespace msg = dap_types;
 
@@ -27,7 +27,6 @@ var thread_pool = slice_pool<ThreadState> {};
 var stack_pool = slice_pool<ThreadStack> {};
 var frame_pool = slice_pool<Frame> {};
 var field_pool = slice_pool<Field> {};
-var progress_pool = slice_pool<rpc::Progress> {};
 var sync_pool = slice_pool<Sync> {};
 
 struct Session {
@@ -273,7 +272,7 @@ fn reset() {
     session().thread = -1;
     svc_pool::release(thread_pool, session().thread_states);
     session().stop_reason.clear();
-    svc_pool::release(progress_pool, session().progress);
+    reset_progress(session().progress);
     session().pending_configuration = 0;
     session().configured_notice = false;
     session().manual_termination = false;
