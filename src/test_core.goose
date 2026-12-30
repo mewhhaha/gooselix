@@ -40,6 +40,7 @@ fn main() {
     assert(symbols.len == 1 && symbols[0].name_start == 3);
     reverse_tests();
     search_tests();
+    find_tests();
     pattern_tests();
     literal_tests();
     character_class_tests();
@@ -608,6 +609,59 @@ fn search_tests() {
     assert(hx::find_nth_char(watch,'a',7,2) == 12);
     assert(hx::find_nth_char(watch,'a',7,-1) == 6);
     assert(hx::find_nth_char(watch,'a',7,-3) == 0);
+}
+
+fn scalar_find(text: const u8[:], ch: i64, pos: i64, count: i64) -> i64 {
+    var n = count;
+    var at = pos;
+    while n > 0 && at < text.len {
+        let c,next = hx::decode_char(text,at);
+        if c == ch { n -= 1; }
+        if n == 0 { return at; }
+        at = next;
+    }
+    while n < 0 && at > 0 {
+        at = hx::prev_char(text,at);
+        if hx::char_at(text,at) == ch { n += 1; }
+        if n == 0 { return at; }
+    }
+    return -1;
+}
+
+fn find_tests() {
+    let codes = ['a' as i64,'b','z',0,0x3b2,0x5b57,0x1f381,0x301,0xfffd,'\r','\n'];
+    let data = "aaaaaaaaa\0β🎁a\nαβββ\r\n字áa\na😀á🎁bβ\r\n\n\naaaaaaaaaab\xff\x80�";
+    for pos in data.len+1 {
+        for ch in codes {
+            for n in [-20,-5,-3,-1,0,1,2,4,9,15,20] {
+                assert(hx::find_nth_char(data,ch,pos,n) == scalar_find(data,ch,pos,n));
+            }
+        }
+    }
+    let text = data[..data.len-5];
+    hx::index_lines(text,573);
+    var original: hx::Range[>..] = [];
+    var result: hx::Range[>..] = [];
+    var at = 0;
+    while at < text.len {
+        let next = hx::next_grapheme(text,at);
+        original.push(if at%2 == 0 { hx::range(at,next) } else { hx::range(next,at) });
+        at = next;
+    }
+    original.push(hx::point(text.len));
+    for ch in codes {
+        for n in [-100,-20,-6,-2,-1,0,1,2,3,7,17,100] {
+            for inclusive in [false,true] {
+                for extend in [false,true] {
+                    result.clear();
+                    result.append(original);
+                    hx::find_chars(text,result,ch,n,inclusive,extend,573);
+                    for r,i in original { assert(result[i] == hx::find_char(text,r,ch,n,inclusive,extend)); }
+                }
+            }
+        }
+    }
+    hx::invalidate_lines();
 }
 
 // Deadline 1 has already elapsed. Each pass is forced through one polling

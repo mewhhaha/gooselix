@@ -108,7 +108,7 @@ fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
     let delta = if find(cmd,"prev") < 0 { n } else { -n };
     let extend = starts_with(cmd,"extend");
     let inclusive = find(cmd,"till") < 0;
-    for &r in e.ranges { r = hx::find_char(e.text,r,ch,delta,inclusive,extend); }
+    hx::find_chars(e.text,e.ranges,ch,delta,inclusive,extend,e.docs[e.doc].revision);
     normalize(e);
 }
 

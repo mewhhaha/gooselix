@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_find": "275bc1a2ff8b1c89e616e2d1525bd41ac7a8d646c2df887f477c6f5402aea06d",
     "find": "a72aab14434776fc3ac850c78a5bcde412eadde445504ec84a22d9fcc99b2d5a",
     "viewport": "abe245151b6c9ba4617aa309270a732a87852ddff6c41f1e68d602d8d517da3e",
     "wrapped_search": "297ffe6f2ca4e3f4de0da5daf8016da81e55eb1eb4ae9faf4073d4f50384136a",
@@ -131,6 +132,36 @@ def find():
             "input": text,
             "ranges": pairs,
             "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
+def multi_find():
+    rng = random.Random(49013)
+    atoms = ["a", "b", "ab", "a" * 12, "🎁", "β", "α", "好", "é", "\t", "\r\n", "\n"]
+    targets = ["a", "b", "z", "🎁", "β", "好", "\u0301", "<tab>", "<ret>", "<ret>"]
+    for i in range(1024):
+        text = "".join(rng.choices(atoms, k=120 if i % 4 == 0 else 56))
+        points = positions(text)
+        count = rng.choice([8, 24, 48, 96])
+        indices = sorted(rng.sample(range(len(points) - 1), min(count, len(points) - 1)))
+        ranges = [[points[j], points[j + 1]] for j in indices]
+        for pair in ranges:
+            if rng.randrange(2):
+                pair.reverse()
+        if i % 3 == 0:
+            ranges.append([points[-1], points[-1]])
+        keys = (
+            rng.choice(["", "v"])
+            + rng.choice(["", "2", "3", "7", "12", "101"])
+            + rng.choice(["f", "F", "t", "T"])
+            + rng.choice(targets)
+            + rng.choice(["", "", "<A-.>"])
+        )
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
             "keys": keys,
         }
 
@@ -401,6 +432,7 @@ def main():
         for group in (
             search,
             find,
+            multi_find,
             viewport,
             wrapped_search,
             history,

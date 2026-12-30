@@ -3,6 +3,7 @@
 namespace hx;
 
 import std;
+import binary;
 import dictionary;
 import core.chars;
 import core.graphemes;
@@ -13,28 +14,63 @@ import core.search.compiler;
 import core.search.matcher;
 import core.search.program;
 
+// Return the matching byte and the still-unfilled signed count. Looking for
+// the leading UTF-8 byte in eight-byte words skips unrelated scalar values.
+// U+FFFD needs the decoder because malformed input also maps to that value.
+fn scan_char(text: const u8[:], ch: i64, start: i64, end: i64, delta: i64) -> i64, i64 {
+    let forward = delta > 0;
+    let step = if forward { 1 } else { -1 };
+    var n = delta;
+    var a = start;
+    var b = end;
+    if ch != 0xfffd && b-a >= 8 {
+        let lead = if ch < 128 { ch } else if ch < 2048 { 0xc0 | (ch >> 6) }
+                   else if ch < 65536 { 0xe0 | (ch >> 12) } else { 0xf0 | (ch >> 18) };
+        let needle = (lead as u64)*0x0101010101010101;
+        while a+8 <= b {
+            let at = if forward { a } else { b-8 };
+            if forward { a += 8; } else { b -= 8; }
+            var bits = hxre::equal_byte_mask(binary::u64le(text,at)^needle);
+            if bits == 0 { continue; }
+            if ch < 128 {
+                let hits = popcount(bits);
+                if n > hits || n < -hits { n -= hits*step; continue; }
+            }
+            while bits != 0 {
+                let lane = if forward { ctz(bits)/8 } else { 7-clz(bits)/8 };
+                if ch < 128 || char_at(text,at+lane) == ch {
+                    n -= step;
+                    if n == 0 { return at+lane,0; }
+                }
+                bits ^= (128 as u64) << (lane*8);
+            }
+        }
+    }
+    while a < b {
+        if forward {
+            let c,next = decode_char(text,a);
+            if c == ch {
+                n -= 1;
+                if n == 0 { return a,0; }
+            }
+            a = next;
+        } else {
+            b = prev_char(text,b);
+            if b >= a && char_at(text,b) == ch {
+                n += 1;
+                if n == 0 { return b,0; }
+            }
+        }
+    }
+    return -1,n;
+}
+
 // Forward searches include the character at pos. Backward searches
 // start with the one immediately before pos.
 fn find_nth_char(text: const u8[:], ch: i64, pos: i64, delta: i64) -> i64 {
-    if pos < 0 || pos > text.len || ch < 0 { return -1; }
-    var n = delta;
-    var p = pos;
-    while n > 0 && p < text.len {
-        let c, next = decode_char(text, p);
-        if c == ch {
-            n -= 1;
-            if n == 0 { return p; }
-        }
-        p = next;
-    }
-    while n < 0 && p > 0 {
-        p = prev_char(text, p);
-        if char_at(text, p) == ch {
-            n += 1;
-            if n == 0 { return p; }
-        }
-    }
-    return -1;
+    if pos < 0 || pos > text.len || ch < 0 || ch > 0x10ffff || delta == 0 { return -1; }
+    let at,_ = scan_char(text,ch,if delta > 0 { pos } else { 0 },if delta > 0 { text.len } else { pos },delta);
+    return at;
 }
 
 fn find_line_ending(text: const u8[:], pos: i64, delta: i64, inclusive: bool) -> i64 {
@@ -62,26 +98,77 @@ fn find_line_ending(text: const u8[:], pos: i64, delta: i64, inclusive: bool) ->
     return p;
 }
 
-fn find_char(text: const u8[:], r: Range, ch: i64, delta: i64, inclusive: bool, extend: bool) -> Range {
-    if delta == 0 { return r; }
-    let pos = cursor(text, r);
-    var dest = -1;
-    if ch == '\n' || ch == '\r' {
-        dest = find_line_ending(text, pos, delta, inclusive);
-    } else {
-        var start = if delta > 0 { next_grapheme(text, pos) } else { pos };
-        // t and T must skip a target adjacent to the cursor, otherwise
-        // repeating the command would remain at the same position.
-        if !inclusive {
-            start = if delta > 0 { next_char(text, start) } else { prev_char(text, start) };
-        }
-        dest = find_nth_char(text, ch, start, delta);
-        if !inclusive && dest >= 0 {
-            dest = if delta > 0 { prev_char(text, dest) } else { next_char(text, dest) };
-        }
+fn indexed_line_ending(text: const u8[:], pos: i64, delta: i64, inclusive: bool, revision: i64) -> i64 {
+    let lines = line_count(text,revision);
+    if delta >= lines || delta <= -lines { return -1; }
+    let row = line_number(text,pos,revision);
+    var target = row+delta;
+    if delta > 0 {
+        if target >= lines { return -1; }
+        let first = prev_grapheme(text,line_pos(text,row+1,revision));
+        if first == pos || (!inclusive && first == next_grapheme(text,pos)) { target += 1; }
+        if target >= lines { return -1; }
+        let at = if target == row+1 { first } else { prev_grapheme(text,line_pos(text,target,revision)) };
+        return if inclusive { at } else { prev_grapheme(text,at) };
     }
-    if dest < 0 { return r; }
-    return put_cursor(text, if extend { r } else { point(pos) }, floor_grapheme(text, dest), true);
+    if inclusive || (pos > 0 && text[pos-1] != '\n') { target += 1; }
+    if target <= 0 { return -1; }
+    let start = line_pos(text,target,revision);
+    return if inclusive { prev_grapheme(text,start) } else { start };
+}
+
+// t and T must skip a target adjacent to the cursor, otherwise repeating
+// the command would remain at the same position.
+fn find_origin(text: const u8[:], pos: i64, delta: i64, inclusive: bool) -> i64 {
+    let start = if delta > 0 { next_grapheme(text,pos) } else { pos };
+    if inclusive { return start; }
+    return if delta > 0 { next_char(text,start) } else { prev_char(text,start) };
+}
+
+fn find_char(text: const u8[:], r: Range, ch: i64, delta: i64, inclusive: bool, extend: bool) -> Range {
+    var one: Range[1] = [r];
+    find_chars(text,one,ch,delta,inclusive,extend);
+    return one[0];
+}
+
+// Ranges are ordered. Move both ends of a counted search in the same
+// direction, replacing only the matches lost between consecutive origins.
+// A failed search is also final for all later origins in that direction.
+fn find_chars(text: const u8[:], ranges: Range[:], ch: i64, delta: i64, inclusive: bool, extend: bool,
+              revision: i64 = -1) {
+    if delta == 0 || ch < 0 || ch > 0x10ffff { return; }
+    if ch == '\n' || ch == '\r' {
+        let indexed = lines_indexed(text.len,revision);
+        for &r in ranges {
+            let pos = cursor(text,r);
+            let dest = if indexed { indexed_line_ending(text,pos,delta,inclusive,revision) }
+                       else { find_line_ending(text,pos,delta,inclusive) };
+            if dest >= 0 { r = put_cursor(text,if extend { r } else { point(pos) },dest,true); }
+        }
+        return;
+    }
+    let forward = delta > 0;
+    var previous = -1;
+    var hit = -1;
+    for i in ranges.len {
+        let index = if forward { i } else { ranges.len-1-i };
+        let r = ranges[index];
+        let pos = cursor(text,r);
+        let start = find_origin(text,pos,delta,inclusive);
+        if previous < 0 || (if forward { start < previous } else { start > previous }) ||
+            (hit >= 0 && (if forward { start > hit } else { start <= hit })) {
+            hit = find_nth_char(text,ch,start,delta);
+        } else if hit >= 0 && start != previous && delta != 1 && delta != -1 {
+            let _,left = scan_char(text,ch,min(previous,start),max(previous,start),delta);
+            if left != delta {
+                hit = find_nth_char(text,ch,if forward { next_char(text,hit) } else { hit },delta-left);
+            }
+        }
+        previous = start;
+        if hit < 0 { continue; }
+        let dest = if inclusive { hit } else if forward { prev_char(text,hit) } else { next_char(text,hit) };
+        ranges[index] = put_cursor(text,if extend { r } else { point(pos) },floor_grapheme(text,dest),true);
+    }
 }
 
 const MAX_REVERSE_MATCHES = 4096;
