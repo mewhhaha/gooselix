@@ -4,6 +4,7 @@ import os;
 import std;
 import core.completion;
 import core.diff;
+import core.fuzzy;
 import lsp.word_index;
 import lsp.word_worker;
 import platform.linux;
@@ -118,7 +119,52 @@ fn test_word_worker() {
     assert(word_index::distinct == 0);
 }
 
+// Compare the bounded ranking to a full sort, including frequency and
+// byte-order ties, case-sensitive provider scores and Unicode labels.
+fn test_word_ranking() {
+    var words: u8[>..] = [];
+    for i in 4099 {
+        let n = (i*313) % 4099;
+        let prefix = ["candidate","Candidate","candidateβ","βcandidate","Candidate_"][i%5];
+        format(words,prefix,n,"Word ");
+        if i%7 == 0 { format(words,prefix,n,"Word "); }
+    }
+    word_index::adjust(words,1);
+    assert(word_index::distinct == 4099);
+    for query in ["can","cand","C","CW","cw","β","βc","ab","Word","12","none"] {
+        for divisor in [2,3] {
+            var ranked: word_index::Candidate[>..] = [];
+            var matcher = fuzzy::Matcher {};
+            var menu = fuzzy::Matcher {};
+            fuzzy::parse(matcher,query,false,false);
+            completion::prepare_filter(menu,query);
+            for count,i in word_index::occurrences {
+                if count == 0 { continue; }
+                let word = word_index::label(i);
+                let raw = fuzzy::score(matcher,word);
+                let score = fuzzy::score(menu,word);
+                if raw >= 0 && score >= 0 && word != query {
+                    ranked.push(word_index::Candidate { i,score/divisor,raw });
+                }
+            }
+            sort(ranked) { a,b =>
+                if a.score != b.score { a.score > b.score }
+                else if a.provider_score != b.provider_score { a.provider_score < b.provider_score }
+                else { word_index::tie(a.slot,b.slot) }
+            };
+            var position = 0;
+            word_index::suggestions(query,divisor) { word =>
+                assert(position < ranked.len && word == word_index::label(ranked[position].slot));
+                position++;
+            };
+            assert(position == min(512,ranked.len));
+        }
+    }
+    word_index::clear();
+}
+
 fn main() {
+    test_word_ranking();
     test_word_worker();
     test_word_windows();
     var input: u8[>..] = [];

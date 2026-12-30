@@ -257,13 +257,40 @@ fn matches<F>(query: const u8[:]) {
 
 struct Candidate { slot: i64, score: i64, provider_score: i64 }
 
-fn rank(entries: Candidate[>..]&) {
-    sort(entries) { a, b =>
-        if a.score != b.score { a.score > b.score }
-        else if a.provider_score != b.provider_score { a.provider_score < b.provider_score }
-        else { tie(a.slot,b.slot) }
-    };
-    if entries.len > 512 { entries.pop_n(entries.len-512); }
+let PAGE: i64 = 512;
+
+fn precedes(a: Candidate, b: Candidate) -> bool {
+    if a.score != b.score { return a.score > b.score; }
+    if a.provider_score != b.provider_score { return a.provider_score < b.provider_score; }
+    tie(a.slot,b.slot)
+}
+
+// A bounded heap keeps the worst visible entry at the root. When a
+// common prefix matches most of the dictionary, discarded entries need
+// only one comparison. Sorting once at the end preserves the full order.
+fn offer(entries: Candidate[>..]&, item: Candidate) {
+    if entries.len < PAGE {
+        var index = entries.len;
+        entries.push(item);
+        while index > 0 {
+            let parent = (index-1)/2;
+            if !precedes(entries[parent],item) { break; }
+            entries[index] = entries[parent];
+            index = parent;
+        }
+        entries[index] = item;
+        return;
+    }
+    if !precedes(item,entries[0]) { return; }
+    var index = 0;
+    while index*2+1 < PAGE {
+        var child = index*2+1;
+        if child+1 < PAGE && precedes(entries[child],entries[child+1]) { child++; }
+        if !precedes(item,entries[child]) { break; }
+        entries[index] = entries[child];
+        index = child;
+    }
+    entries[index] = item;
 }
 
 // Apply both scores before limiting visible entries. A strong match near
@@ -277,11 +304,10 @@ fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
         if value != query {
             let score = fuzzy::score(matcher,value);
             if score >= 0 {
-                entries.push(Candidate {id,score/divisor,raw});
-                if entries.len == 1024 { rank(entries); }
+                offer(entries,Candidate {id,score/divisor,raw});
             }
         }
     };
-    rank(entries);
+    sort(entries) { a, b => precedes(a,b) };
     for item in entries { F(label(item.slot)); }
 }
