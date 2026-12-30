@@ -12,43 +12,48 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         svc::status("Debugger initialized...");
         configure_breakpoints();
     } else if name == msg::Stopped {
-        let thread = rpc::integer(body, "threadId", -1);
-        let all = rpc::boolean(body, "allThreadsStopped");
-        let reason = rpc::string(body, "reason");
+        if !msg::stopped_body(body) { return; }
+        let thread,present = json::as_i64(msg::field(body,"threadId",2));
+        let all,_ = json::as_bool(msg::field(body,"allThreadsStopped",5));
+        let reason = rpc::text(msg::field(body,"reason",0));
         var message: u8[>..] = [];
-        if thread >= 0 { format(message, "Thread ", thread); }
+        if present { format(message, "Thread ", thread); }
         else { message.append("Target"); }
         format(message, " stopped because of ", reason);
-        for key in ["description", "text"] {
-            let text = rpc::string(body, key);
-            if text.len > 0 { format(message, " ", text); }
-        }
+        let description,has_description = json::as_string(msg::field(body,"description",1));
+        let text,has_text = json::as_string(msg::field(body,"text",4));
+        if has_description { format(message," ",description); }
+        if has_text { format(message," ",text); }
         if all { message.append(" (all threads stopped)"); }
         svc::status(message);
-        begin_stop(thread, all, reason);
+        begin_stop(thread,all,reason,present);
     } else if name == msg::Continued {
-        let thread = rpc::integer(body, "threadId", -1);
-        remember_thread(thread, "running");
+        let thread,present = json::as_i64(msg::field(body,"threadId",0));
+        let flag .= msg::field(body,"allThreadsContinued",1);
+        if !msg::layout(body,2) || !present || !msg::bool_field(flag) { return; }
+        let all,specified = json::as_bool(flag);
+        remember_thread(thread,RUNNING);
         forget_stack(thread);
-        if rpc::boolean(body, "allThreadsContinued", true) || thread == session().thread { resume(); }
+        if !specified || all || selected_thread(thread) { resume(); }
     } else if name == msg::Thread {
-        let thread = rpc::integer(body, "threadId", -1);
-        let reason = rpc::string(body, "reason");
+        let thread,present = json::as_i64(msg::field(body,"threadId",1));
+        let reason,valid = json::as_string(msg::field(body,"reason",0));
+        if !msg::layout(body,2) || !present || !valid { return; }
         var message: u8[>..] = [];
         format(message, "Thread ", thread, ": ", reason);
         svc::status(message);
         if reason == "exited" {
             forget_stack(thread);
-            remember_thread(thread, reason);
-            if thread == session().thread { resume(); }
+            if selected_thread(thread) { resume(); }
         }
     } else if name == msg::Output {
-        let category = rpc::string(body, "category");
+        if !msg::output_body(body) { return; }
+        let category,present = json::as_string(msg::field(body,"category",1));
         if category != "telemetry" {
             var line: u8[>..] = [];
-            if category.len > 0 { format(line, "Debug (", category, "): "); }
+            if present { format(line, "Debug (", category, "): "); }
             else { line.append("Debug: "); }
-            line.append(trim(rpc::string(body, "output")));
+            line.append(rpc::text(msg::field(body,"output",0)));
             svc::status(line);
         }
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
@@ -141,8 +146,8 @@ fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
     } else if method == msg::Disconnect {
         if session().relaunch.len > 0 {
             clear_stack();
-            session().thread = -1;
-            svc_pool::release(thread_pool, session().thread_states);
+            session().has_thread = false;
+            reset_threads(current_adapter,session().thread_states);
             session().pending_configuration = 0;
             svc_pool::release(sync_pool, session().sync);
             svc_pool::release(svc_pool::byte_pool, session().params);

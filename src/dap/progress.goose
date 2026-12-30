@@ -4,6 +4,7 @@
 namespace dap;
 
 import dap.transport;
+import dap_types.events;
 import platform.linux;
 
 namespace msg = dap_types;
@@ -39,37 +40,27 @@ struct ProgressEvent {
     percentage: i64 = -1,
 }
 
-// The typed DAP event can be a map or an exact sequence of its fields.
-fn progress_field(body: json::WireNode?, name: const u8[:], pos: i64) -> json::WireNode? {
-    if rpc::array(body) { return rpc::nth(body,pos); }
-    json::member(body,name)
-}
-
 fn parse_progress(body: json::WireNode?, start: bool, end: bool, e: ProgressEvent&) -> bool {
     let count = if start { 6 } else if end { 2 } else { 3 };
-    if rpc::array(body) && (rpc::nth(body,count-1) == null || rpc::nth(body,count) != null) { return false; }
-    let id,ok = json::as_string(progress_field(body,"progressId",0));
+    if !msg::layout(body,count) { return false; }
+    let id,ok = json::as_string(msg::field(body,"progressId",0));
     if !ok { return false; }
     e.id = id;
     if start {
-        let title,valid = json::as_string(progress_field(body,"title",1));
+        let title,valid = json::as_string(msg::field(body,"title",1));
         if !valid { return false; }
         e.title = title;
-        let request .= progress_field(body,"requestId",2);
-        let _,number = json::as_u64(request);
-        if !number && rpc::nonnull(request) { return false; }
-        let cancel .= progress_field(body,"cancellable",3);
-        let _,boolean = json::as_bool(cancel);
-        if !boolean && rpc::nonnull(cancel) { return false; }
+        if !msg::unsigned_field(msg::field(body,"requestId",2)) ||
+           !msg::bool_field(msg::field(body,"cancellable",3)) { return false; }
     }
     let pos = if start { 4 } else { 1 };
-    let message .= progress_field(body,"message",pos);
+    let message .= msg::field(body,"message",pos);
     let text,present = json::as_string(message);
     if !present && rpc::nonnull(message) { return false; }
     e.message = text;
     e.present = present;
     if !end {
-        let value .= progress_field(body,"percentage",pos+1);
+        let value .= msg::field(body,"percentage",pos+1);
         if rpc::nonnull(value) {
             let percent,numeric = json::as_i64(value);
             if !numeric || percent < 0 || percent > 255 { return false; }

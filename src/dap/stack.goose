@@ -8,16 +8,29 @@ import lsp.symbols;
 namespace msg = dap_types;
 
 fn receive_threads(body: json::WireNode?, context: i64) {
-    var thread .= rpc::first(json::member(body, "threads"));
-    guard thread else { svc::status("No debug threads"); return; }
-    let first = rpc::integer(thread, "id", -1);
+    let items .= msg::field(body,"threads",0);
+    var thread .= rpc::first(items);
+    guard thread else {
+        if context != 3 { svc::status("No debug threads"); }
+        return;
+    }
+    // A missing ID cannot stand in for -1. Validate the response
+    // before recording any of the stopped threads.
+    if !rpc::array(items) { return; }
+    var row .= rpc::first(items);
+    while row {
+        let _,valid = json::as_i64(msg::field(row,"id",0));
+        if !valid || !msg::layout(row,2) || !msg::string_field(msg::field(row,"name",1),true) { return; }
+        row .= row.next;
+    }
+    let first = rpc::number(msg::field(thread,"id",0));
     if context == 3 {
         let reason = session().stop_reason;
         while thread {
-            remember_thread(rpc::integer(thread, "id", -1), reason);
+            remember_thread(rpc::number(msg::field(thread,"id",0)), reason);
             thread .= thread.next;
         }
-        if active() && session().thread < 0 { select_thread(first); }
+        if active() && !session().has_thread { select_thread(first); }
         return;
     }
     if !active() { return; }
@@ -29,13 +42,13 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     svc::begin_menu("Threads");
     svc::result.preview = true;
     while thread {
-        let id = rpc::integer(thread, "id", -1);
+        let id = rpc::number(msg::field(thread,"id",0));
 
         var source: u8[>..] = [];
         var row = 0;
         var last = 0;
         for stack in svc_pool::view(stack_pool, session().stacks) {
-            if stack.thread != id || stack.first == stack.past { continue; }
+            if !stack.valid || stack.thread != id || stack.first == stack.past { continue; }
             let frame = svc_pool::view(frame_pool, session().cached_frames)[stack.first];
             source.append(field(svc_pool::bytes(session().frame_data), frame.path));
             row = frame.line;
@@ -44,7 +57,10 @@ fn receive_threads(body: json::WireNode?, context: i64) {
         }
         let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
                                index: id, provider: session().stop_generation, .. };
-        svc::add_row([rpc::string(thread, "name"), thread_state(id)], item, source);
+        let name = rpc::text(msg::field(thread,"name",1));
+        let state = thread_state(id);
+        if name.len + state.len + 2 > unix::document_limit() - svc::result.menu.len { break; }
+        svc::add_row([name,state],item,source);
         thread .= thread.next;
     }
 }
@@ -104,13 +120,13 @@ fn show_stack(stack: ThreadStack) {
 }
 
 fn select_thread(id: i64) {
-    if id < 0 { return; }
     invalidate();
     session().thread = id;
+    session().has_thread = true;
     session().selected = -1;
     svc_pool::release(frame_pool, session().frames);
     for stack in svc_pool::view(stack_pool, session().stacks) {
-        if stack.thread == id { show_stack(stack); return; }
+        if stack.valid && stack.thread == id { show_stack(stack); return; }
     }
     stack_trace(id);
 }
@@ -133,19 +149,22 @@ fn receive_stack(body: json::WireNode?, thread: i64) {
         });
         item .= item.next;
     }
-    let stack = ThreadStack { thread, first, session().cached_frames.len };
+    let stack = ThreadStack { thread, first, session().cached_frames.len, true };
     svc_pool::push(stack_pool, session().stacks, stack);
-    if session().thread == thread && session().selected < 0 { show_stack(stack); }
+    if selected_thread(thread) && session().selected < 0 { show_stack(stack); }
 }
 
 fn frame_picker() {
-    if session().thread < 0 { svc::status("No thread is currently active", event::Severity.Error); return; }
+    if !session().has_thread { svc::status("No thread is currently active", event::Severity.Error); return; }
     if session().frames.len == 0 { svc::status("Stack frames are still loading."); return; }
     svc::begin_menu("Stack frames");
     svc::result.preview = true;
+    let reason = thread_state(session().thread);
     for frame, i in svc_pool::view(frame_pool, session().frames) {
+        let name = field(svc_pool::bytes(session().frame_data),frame.name);
+        if name.len + reason.len + 4 > unix::document_limit() - svc::result.menu.len { break; }
         var label: u8[>..] = [];
-        format(label, field(svc_pool::bytes(session().frame_data), frame.name), " (", thread_state(session().thread), ")");
+        format(label,name," (",reason,")");
         svc::add_item(label, svc::Item { kind: svc::ItemKind.Frame, row: frame.line,
                                          last_row: frame.last_line, index: i, provider: session().generation, .. },
                       field(svc_pool::bytes(session().frame_data), frame.path));
@@ -153,7 +172,7 @@ fn frame_picker() {
 }
 
 fn request_variables() {
-    if !stopped() || session().thread < 0 {
+    if !stopped() || !session().has_thread {
         svc::status("Cannot access variables while target is running.");
         return;
     }

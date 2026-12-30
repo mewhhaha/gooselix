@@ -6,6 +6,7 @@ import dap.config;
 import dap.terminal;
 import lsp.state;
 import dap.progress;
+import dap.threads;
 
 namespace msg = dap_types;
 
@@ -13,8 +14,7 @@ enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running,
 
 struct Field { start: i64 = 0, end: i64 = 0 }
 struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1, last_col: i64 = 0 }
-struct ThreadState { thread: i64, reason: u8[..256] = [] }
-struct ThreadStack { thread: i64, first: i64, past: i64 }
+struct ThreadStack { thread: i64, first: i64, past: i64, valid: bool = true }
 struct Sync { generation: i64 = 0, requested_revision: i64 = 0, pending: bool = false, queued: bool = false }
 struct Source { path: Field, revision: i64 = 0 }
 struct Breakpoint {
@@ -23,7 +23,6 @@ struct Breakpoint {
     condition: Field = Field {}, log: Field = Field {},
 }
 
-var thread_pool = slice_pool<ThreadState> {};
 var stack_pool = slice_pool<ThreadStack> {};
 var frame_pool = slice_pool<Frame> {};
 var field_pool = slice_pool<Field> {};
@@ -40,8 +39,8 @@ struct Session {
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
     exceptions: svc_pool::Span = svc_pool::Span {},
-    generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
-    thread_states: svc_pool::Span = svc_pool::Span {}, stop_reason: u8[..256] = [],
+    generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = 0, has_thread: bool = false, selected: i64 = -1,
+    thread_states: svc_pool::Span = svc_pool::Span {}, stop_reason: i64 = UNKNOWN,
     stacks: svc_pool::Span = svc_pool::Span {}, cached_frames: svc_pool::Span = svc_pool::Span {},
     frames: svc_pool::Span = svc_pool::Span {}, frame_data: svc_pool::Span = svc_pool::Span {},
     progress: svc_pool::Span = svc_pool::Span {},
@@ -189,29 +188,17 @@ fn invalidate_stop() {
     invalidate();
 }
 
-fn thread_state(thread: i64) -> const u8[:] {
-    for &entry in svc_pool::view(thread_pool, session().thread_states) {
-        if entry.thread == thread { return entry.reason[..]; }
-    }
-    "unknown"
+fn thread_state(thread: i64) -> const u8[:] { lookup_thread(current_adapter,thread) }
+
+fn remember_thread(thread: i64, reason: i64) {
+    record_thread(current_adapter,session().thread_states,thread,reason);
 }
 
-fn remember_thread(thread: i64, reason: const u8[:]) {
-    if thread < 0 { return; }
-    var state = ThreadState { thread: thread, .. };
-    state.reason.append(reason[..hx::floor_char(reason, min(256, reason.len))]);
-    for i in session().thread_states.len {
-        if svc_pool::view(thread_pool, session().thread_states)[i].thread == thread {
-            svc_pool::view(thread_pool, session().thread_states)[i] = state;
-            return;
-        }
-    }
-    svc_pool::push(thread_pool, session().thread_states, state);
-}
+fn selected_thread(thread: i64) -> bool { session().has_thread && session().thread == thread }
 
 fn forget_stack(thread: i64) {
     for i in session().stacks.len {
-        if svc_pool::view(stack_pool, session().stacks)[i].thread == thread { svc_pool::view(stack_pool, session().stacks)[i].thread = -1; }
+        if svc_pool::view(stack_pool, session().stacks)[i].thread == thread { svc_pool::view(stack_pool, session().stacks)[i].valid = false; }
     }
     var index = 0;
     while index < wire().pending.len {
@@ -223,6 +210,8 @@ fn forget_stack(thread: i64) {
 
 fn clear_stack() {
     invalidate_stop();
+    release_reason(session().stop_reason);
+    session().stop_reason = UNKNOWN;
     svc_pool::release(stack_pool, session().stacks);
     svc_pool::release(frame_pool, session().cached_frames);
     svc_pool::release(frame_pool, session().frames);
@@ -269,9 +258,8 @@ fn reset() {
     session().can_terminate = false;
     session().can_restart = false;
     svc_pool::release(svc_pool::byte_pool, session().exceptions);
-    session().thread = -1;
-    svc_pool::release(thread_pool, session().thread_states);
-    session().stop_reason.clear();
+    session().has_thread = false;
+    reset_threads(current_adapter,session().thread_states);
     reset_progress(session().progress);
     session().pending_configuration = 0;
     session().configured_notice = false;
@@ -467,8 +455,8 @@ fn resume() {
     // The second one must not invalidate requests issued after the first.
     if session().stage == Stage.Running { return; }
     session().stage = Stage.Running;
-    remember_thread(session().thread, "running");
-    session().thread = -1;
+    if session().has_thread { remember_thread(session().thread,RUNNING); }
+    session().has_thread = false;
     clear_stack();
 }
 
@@ -503,21 +491,19 @@ fn stack_trace(thread: i64) {
     let _ = guarded(msg::StackTrace, params, thread);
 }
 
-fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unknown") {
+fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unknown", present: bool = true) {
     // When a breakpoint stops a second thread, keep the current selection.
     // A new stop during resume takes precedence over the pending response.
-    let selected = if session().thread >= 0 && (session().stage != Stage.Resuming || thread < 0) {
-        session().thread
-    } else { thread };
+    if present && (!session().has_thread || session().stage == Stage.Resuming) {
+        session().thread = thread;
+        session().has_thread = true;
+    }
     clear_stack();
     session().stage = Stage.Paused;
-    session().thread = selected;
-    session().stop_reason.clear();
-    session().stop_reason.append(reason[..hx::floor_char(reason, min(256, reason.len))]);
-    remember_thread(thread, reason);
-    if selected >= 0 { stack_trace(selected); }
+    session().stop_reason = stop_reason(reason);
+    if present { remember_thread(thread,session().stop_reason); }
+    if session().has_thread { stack_trace(session().thread); }
     if all_stopped { let _ = guarded(msg::Threads, "", 3); }
-    else if selected < 0 { threads(false); }
 }
 
 fn pause_thread(thread: i64) {
@@ -527,7 +513,7 @@ fn pause_thread(thread: i64) {
 }
 
 fn step(command: const u8[:]) {
-    if command != msg::Pause && (!stopped() || session().thread < 0) {
+    if command != msg::Pause && (!stopped() || !session().has_thread) {
         svc::status("Currently active thread is not stopped. Switch the thread.", event::Severity.Error);
         return;
     }
@@ -579,7 +565,7 @@ fn set_exceptions(enabled: bool) {
 
 fn evaluate(expression: const u8[:]) {
     if expression.len == 0 { svc::status("Expected an expression", event::Severity.Error); return; }
-    if !stopped() || session().thread < 0 || session().selected < 0 {
+    if !stopped() || !session().has_thread || session().selected < 0 {
         svc::status("'debug-eval': Cannot find current stack frame to access variables", event::Severity.Error);
         return;
     }

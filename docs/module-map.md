@@ -4,8 +4,8 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 
 | Route | Files | Meaning |
 | --- | ---: | --- |
-| Same path | 107 | The crate-relative name is preserved in Goose |
-| Split | 25 | The matching module shares behavior with additional files |
+| Same path | 106 | The crate-relative name is preserved in Goose |
+| Split | 26 | The matching module shares behavior with additional files |
 | Adapted | 79 | The implementation moved or uses a different abstraction |
 | Generated | 16 | A converter reads the original declarations or data |
 | Build | 2 | The Goose CLI and build handle versioning and grammar installation |
@@ -76,13 +76,13 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 
 | Source | Route | Destination or reason |
 | --- | --- | --- |
-| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap-types/src/lib.rs) | Same path | [`dap_types/lib.goose`](../src/dap_types/lib.goose) |
+| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap-types/src/lib.rs) | Split | [`dap_types/lib.goose`](../src/dap_types/lib.goose), [`dap_types/events.goose`](../src/dap_types/events.goose) |
 
 ## helix-dap
 
 | Source | Route | Destination or reason |
 | --- | --- | --- |
-| [`src/client.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap/src/client.rs) | Split | [`dap/client.goose`](../src/dap/client.goose), [`dap/handlers.goose`](../src/dap/handlers.goose), [`dap/registry.goose`](../src/dap/registry.goose), [`dap/progress.goose`](../src/dap/progress.goose) |
+| [`src/client.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap/src/client.rs) | Split | [`dap/client.goose`](../src/dap/client.goose), [`dap/handlers.goose`](../src/dap/handlers.goose), [`dap/registry.goose`](../src/dap/registry.goose), [`dap/progress.goose`](../src/dap/progress.goose), [`dap/threads.goose`](../src/dap/threads.goose), [`dap/stack.goose`](../src/dap/stack.goose), [`tests/dap_threads.py`](../tests/dap_threads.py) |
 | [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap/src/lib.rs) | Split | [`dap/lib.goose`](../src/dap/lib.goose), [`dap/progress.goose`](../src/dap/progress.goose), [`tests/dap_progress.py`](../tests/dap_progress.py) |
 | [`src/registry.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap/src/registry.rs) | Same path | [`dap/registry.goose`](../src/dap/registry.goose) |
 | [`src/transport.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap/src/transport.rs) | Same path | [`dap/transport.goose`](../src/dap/transport.goose) |

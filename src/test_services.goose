@@ -5306,6 +5306,57 @@ fn test_refilter_completion() {
     assert(lsp::completion_position(lsp::Position { 1, 0 }, shifts, true).character == 0);
 }
 
+fn test_signed_threads() {
+    svc::clear_result();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"reason\":\"pause\"}}");
+    assert(!dap::session().has_thread && dap::wire().pending.len == 0);
+    dap::begin_stop(-1,true,"breakpoint");
+    assert(dap::selected_thread(-1) && dap::wire().pending.len == 2);
+    assert(queued_contains(dap::wire(),"\"threadId\":-1"));
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
+    assert(dap::thread_state(7) == "breakpoint" && dap::thread_state(-1) == "breakpoint");
+    dap::select_thread(7);
+    dap::select_thread(-1);
+    assert(dap::session().frames.len == 1 && dap::wire().pending.len == 1);
+    dap::select_thread(7);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"continued\",\"body\":{\"threadId\":-1,\"allThreadsContinued\":false}}");
+    assert(dap::selected_thread(7) && dap::thread_state(-1) == "running");
+    dap::select_thread(-1);
+    assert(dap::session().frames.len == 0 && dap::wire().pending.len == 2);
+    dap::wire().handle = 0;
+    dap::reset();
+
+    // A long shared reason must cost one copy, including when a second
+    // adapter reports a stop for a thread with the same signed ID.
+    var reason: u8[>..] = [];
+    reason.resize(32768,'a');
+    reason.append("🦀");
+    dap::begin_stop(-1,true,reason);
+    let at = dap::session().stop_reason;
+    for i in 16384 { dap::remember_thread(i-8192,at); }
+    assert(dap::session().thread_states.len == 16384 && dap::reason_pool.items[at].refs == 16385);
+    for i in 8192 { dap::remember_thread(i*2-8192,dap::RUNNING); }
+    assert(dap::reason_pool.items[at].refs == 8193);
+    assert(dap::thread_state(-1) == reason && dap::thread_state(0) == "running");
+    let parent = dap::current_adapter;
+    dap::bind_adapter(dap::reserve_adapter());
+    assert(dap::thread_state(-1) == "unknown");
+    dap::begin_stop(-1,false,"entry");
+    assert(dap::thread_state(-1) == "entry");
+    dap::reset();
+    dap::bind_adapter(parent);
+    assert(dap::thread_state(-1) == reason);
+    dap::reset();
+    assert(dap::thread_reasons.count == 0);
+    assert_reusable(dap::thread_pool);
+    assert_reusable(dap::reason_pool);
+    assert_reusable(dap::reason_bytes);
+    svc::clear_result();
+}
+
 fn test_thread_cache() {
     svc::clear_result();
     dap::wire().handle = 1;
@@ -5320,7 +5371,7 @@ fn test_thread_cache() {
     assert(dap::session().frames.len == 0);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\"}]}}");
     assert(svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 60);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5},{\"id\":6}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5,\"name\":\"a\"},{\"id\":6,\"name\":\"b\"}]}}");
     assert(dap::thread_state(5) == "breakpoint" && dap::thread_state(6) == "breakpoint");
     dap::select_thread(5);
     assert(dap::wire().pending.len == 0 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 50);
@@ -5331,7 +5382,7 @@ fn test_thread_cache() {
     dap::dispatch("{\"type\":\"event\",\"event\":\"thread\",\"body\":{\"threadId\":6,\"reason\":\"exited\"}}");
     assert(!dap::stopped() && dap::wire().pending.len == 0 && dap::session().stacks.len == 0);
     dap::step(dap_types::Pause);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10,\"name\":\"main\"}]}}");
     assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "pause");
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
@@ -6065,6 +6116,9 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(svc::completion_items);
     assert_reusable(svc::completion_shifts);
     assert_reusable(dap::thread_pool);
+    assert_reusable(dap::reason_pool);
+    assert_reusable(dap::reason_bytes);
+    assert(dap::thread_reasons.count == 0);
     assert_reusable(dap::frame_pool);
     assert_reusable(dap::stack_pool);
     assert_reusable(dap::field_pool);
@@ -6507,6 +6561,46 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn thread_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    dap::session().stage = dap::Stage.Running;
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        let name = rpc::string(root,"event");
+        let body .= json::member(root,"body");
+        if rpc::boolean(root,"resume") { dap::session().stage = dap::Stage.Resuming; }
+        dap::dispatch_event(name,body);
+        if json::member(root,"threads") { dap::receive_threads(root,3); }
+        var status: u8[>..] = [];
+        let _,present = event::receive(svc::messages,status);
+        assert(event::pending(svc::messages) == 0);
+        var row: u8[>..] = [];
+        row.push('[');
+        if present { json::format_string(row,status); } else { row.append("null"); }
+        row.push(',');
+        if dap::session().has_thread { format(row,dap::session().thread); } else { row.append("null"); }
+        format(row,",",dap::session().thread_states.len,",[");
+        var key .= rpc::first(json::member(root,"ids"));
+        while key {
+            json::format_string(row,dap::thread_state(rpc::number(key)));
+            key .= key.next;
+            if key { row.push(','); }
+        }
+        row.append("]]");
+        print(row);
+    }
+    dap::reset();
+    assert_reusable(dap::thread_pool);
+    assert_reusable(dap::reason_pool);
+    assert_reusable(dap::reason_bytes);
+    assert(dap::thread_reasons.count == 0);
+}
+
 fn progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6515,6 +6609,7 @@ fn progress_cases() {
         dap::dispatch(line);
         var status: u8[>..] = [];
         let _,present = event::receive(svc::messages,status);
+        assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
         format(row,"[",dap::session().progress.len,",");
         if present { json::format_string(row,status); } else { row.append("null"); }
@@ -6582,6 +6677,7 @@ fn workspace_argument_cases() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }
         if av[1] == "--workspace-arguments" { workspace_argument_cases(); return; }
@@ -6681,6 +6777,7 @@ fn main() {
     test_completion_shifts();
     test_refilter_completion();
     test_thread_cache();
+    test_signed_threads();
     test_dynamic_symbols();
     test_tag_queries();
     test_tag_worker();
