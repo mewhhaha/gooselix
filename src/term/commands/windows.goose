@@ -7,6 +7,7 @@ import core.selection;
 import core.position;
 import view.editor;
 import view.files;
+import view.writes;
 import view.graphics;
 import view.document;
 import view.jump;
@@ -43,6 +44,7 @@ fn discard_view(e: Editor&, view: i64) {
 }
 
 fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
+    if !collect_writes(e,true) && !force { return; }
     if all || e.tree.count <= 1 {
         if !force && unsaved(e,cmd) { return; }
         e.quit = true;
@@ -59,6 +61,7 @@ fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
 // has previously held another document returns to it. Otherwise close it.
 fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
     if id < 0 || id >= e.docs.len || !e.docs[id].active { return true; }
+    if !collect_writes(e,true,id) && !force { return false; }
     if !force && hx::modified(e.docs[id].branch) { return false; }
     if id == e.doc { save_view(e); }
     retire_document(e,id);

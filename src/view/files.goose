@@ -23,6 +23,7 @@ import view.editor;
 import view.encoding;
 import view.transcode;
 import view.sync;
+import view.writes;
 import lsp.save;
 import lsp.services;
 import lsp.state;
@@ -49,6 +50,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
 fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     var name: u8[>..] = [];
     if !path::canonicalize(file,name) { fail(e,"Invalid path"); return -1; }
+    if !collect_writes(e,true,-1,name) { return -1; }
     let existing = document_id(e,name);
     if existing >= 0 { return existing; }
     let meta = path::metadata(name);
@@ -103,6 +105,7 @@ fn replace_document(e: Editor&, text: const u8[:]) -> bool {
 }
 
 fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
+    if !collect_writes(e,true,e.doc) { return false; }
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { fail(e,"Cannot reload a scratch buffer"); return false; }
     let meta = path::metadata(doc.path);
@@ -202,19 +205,6 @@ fn format_document(e: Editor&, auto: bool) -> bool {
     return true;
 }
 
-fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
-    let doc .= e.docs[id];
-    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
-    doc.path.clear();
-    doc.path.append(target);
-    doc.trim_trailing = -1;
-    doc.insert_final_newline = -1;
-    detect(doc,contents);
-    if e.config.editor_config { ec::apply(doc); }
-    if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }
-    else { e.hidden_changed = true; }
-}
-
 // Resource edits and :move share path bookkeeping. A document can have
 // unsaved edits or have been opened before its file existed on disk.
 fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool) -> bool {
@@ -241,6 +231,7 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
 // Validate the server's base text before changing any buffer. Keep all
 // edits undoable and unsaved just as if the user had typed them.
 fn service_edits(e: Editor&) -> bool {
+    if !collect_writes(e,true) { return false; }
     svc::will_resources();
     var ids: i64[>..] = [];
     let original = e.doc;
@@ -355,28 +346,15 @@ fn save_services(e: Editor&, format_on_save: bool, code_actions: bool) -> bool {
     return true;
 }
 
-// helix-term/src/application.rs::handle_document_write. Report the
-// UTF-8 snapshot size, including a final empty line, before transcoding.
-fn written_size(out: u8[>..]&, bytes: i64) {
-    if bytes < 1024 { format(out,bytes,"B"); return; }
-    let suffix = ["KiB","MiB","GiB"];
-    let size = (bytes as f32) as i64;
-    var unit = 1024;
-    var i = 0;
-    while i < 2 && size >= 1024*unit { unit *= 1024; i += 1; }
-    // A one-decimal Rust Display rounds ties to even.
-    var tenths = size*10/unit;
-    let rest = size*10%unit;
-    if rest*2 > unit || (rest*2 == unit && tenths%2 == 1) { tenths += 1; }
-    format(out,tenths/10,".",tenths%10,suffix[i]);
-}
-
-fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true) -> bool {
+fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
+        background: bool = false) -> bool {
+    if !collect_writes(e,true,e.doc) && !force { return false; }
     var name: u8[>..] = [];
     if file.len == 0 {
         name.append(e.docs[e.doc].path);
         if name.len == 0 { fail(e,"Can't save with no path set!"); return false; }
     } else if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
+    if !collect_writes(e,true,-1,name) && !force { return false; }
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
     normalize_write(e);
@@ -386,41 +364,11 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
         name.append(e.docs[e.doc].path);
     }
     if format_on_save && e.config.auto_format { let _ = format_document(e,true); }
-    checkpoint(e);
-    let doc = e.docs[e.doc];
-    var converted: u8[>..] = [];
-    let direct = !doc.bom && encoding::utf8(doc.encoding);
-    if (direct && !encoding::valid_utf8(e.text)) ||
-       (!direct && !encoding::encode(e.text,doc.encoding,doc.bom,converted)) {
-        fail(e,if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
-               else { "Cannot represent text in the selected encoding" });
-        return false;
-    }
-    var err: u8[>..] = [];
-    let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
-    let created = e.service_active && !path::metadata(name).exists;
-    let data = if direct { e.text[..] } else { converted[..] };
-    if !disk::save(name,data,expected,force,e.config.atomic_save,err) { fail(e,err); return false; }
-    if created { queue_file_event(e,"",name); }
-    if doc.path != name { unregister_file(e,e.doc); }
-    let saved .= e.docs[e.doc];
-    saved.last_disk = path::metadata(name);
-    saved.branch.saved = saved.branch.current;
-    saved.readonly = false;
-    if saved.path != name {
-        assign_path(e,e.doc,name);
-    }
-    e.saved_docs.push(e.doc);
-    hxlog::record(hxlog::INFO,"helix_view::document","Saved ",name);
-    clear_status(e);
-    let lines = hx::line_count(e.text,e.docs[e.doc].revision);
-    format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ");
-    written_size(e.status,e.text.len);
-    return true;
+    return write_snapshot(e,name,force,background);
 }
 
 fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true,
-            code_actions: bool = true) -> bool {
+            code_actions: bool = true, background: bool = false) -> bool {
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
@@ -433,7 +381,7 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
         if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
         if !scratch && e.docs[i].path.len == 0 { continue; }
         if e.doc != i { switch(e,i,0,false); }
-        if !save(e,"",force,format_on_save,code_actions) {
+        if !save(e,"",force,format_on_save,code_actions,background) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;
@@ -449,6 +397,7 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
 }
 
 fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
+    if !collect_writes(e,true) { return false; }
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { fail(e,"Cannot move a scratch buffer"); return false; }
     var target: u8[>..] = [];

@@ -22,6 +22,7 @@ import view.jump;
 import view.register;
 import view.tree;
 import stdx.path;
+import stdx.write_job;
 import platform.linux;
 
 struct Choice {
@@ -44,6 +45,16 @@ struct Visit { view: i64, doc: i64 }
 
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
+struct SaveJob {
+    doc: i64,
+    branch: i64,
+    lines: i64,
+    bytes: i64,
+    created: bool,
+    name: u8[..4096] = "",
+    writer: disk::Writer = disk::Writer {},
+}
+
 root struct Editor {
     config: Config&,
     history: hx::History&,
@@ -54,6 +65,8 @@ root struct Editor {
     views: ViewState[>..] = [],
     doc: i64 = -1,
     saved_docs: i64[>..] = [],
+    async_writes: bool = false,
+    writes: SaveJob[>..] = [],
     hidden_changed: bool = false,
     file_events: FileEvent[>..] = [],
     event_paths: u8[>..] = [],

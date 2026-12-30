@@ -159,3 +159,28 @@ export fn hx_tcp(address: i64, port: i64) -> i64 {
     if rc < 0 { let _ = hx_close(fd); return rc; }
     return fd;
 }
+
+// A disk writer needs a snapshot of the editor's bytes and no shared
+// mutable state. A Linux fork keeps the snapshot copy-on-write. Only one
+// small metadata packet or error travels back over the socket.
+export fn hx_writer_start(fd: i64, count: i64) -> i64 {
+    if count != 1 { return -22; }
+    let out = span(fd,4);
+    var pair: u8[8] = [0;8];
+    let rc = call(sys::SOCKETPAIR,1,0x80005,0,host_address(pair[..])); // SEQPACKET | CLOEXEC
+    if rc < 0 { return rc; }
+    let reader = host_load32(host_address(pair[..]));
+    let writer = host_load32(host_address(pair[..])+4);
+    let pid = call(sys::CLONE,17);
+    if pid < 0 { pair_close(pair[..]); return pid; }
+    if pid == 0 {
+        let _ = hx_close(reader);
+        host_store32(out,writer);
+    } else {
+        let _ = hx_close(writer);
+        host_store32(out,reader);
+    }
+    return pid;
+}
+
+export fn hx_writer_exit(code: i64) { child_exit(code); }

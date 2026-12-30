@@ -27,7 +27,7 @@ SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 't
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services writer)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
 .PHONY: FORCE all bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended install
@@ -91,6 +91,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
+	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
 	$(PYTHON) -B tests/services/hunks.py

@@ -13,6 +13,7 @@ import view.clipboard;
 import view.editor;
 import view.sync;
 import view.files;
+import view.writes;
 import vcs.service;
 import view.graphics;
 import view.input;
@@ -283,6 +284,8 @@ fn interactive(e: Editor&) -> bool {
     var frame = tui::Frame {};
     clipboard::tty = tty.output;
     defer {
+        e.async_writes = false;
+        let _ = collect_writes(e,true);
         clipboard::tty = -1;
         restore(tty,frame);
         if tty.input != 0 { let _ = unix::hx_close(tty.input); }
@@ -295,6 +298,7 @@ fn interactive(e: Editor&) -> bool {
     tty.signals = unix::hx_signals(1);
     if tty.signals < 0 || !raw(tty) { fail(e,"Unable to initialize terminal"); return false; }
     geometry(e,tty);
+    e.async_writes = true;
     sync_services(e);
     var out: u8[>..] = [];
     var input: u8[>..] = [];
@@ -312,6 +316,7 @@ fn interactive(e: Editor&) -> bool {
             e.suspended = false;
             dirty = true;
         }
+        if write_tick(e) { sync_services(e); dirty = true; }
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
         if picker_tick(e) { sync_services(e); dirty = true; }
@@ -336,7 +341,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
-        if svc::git_pending() || shell::running() { timeout = min(timeout,5); }
+        if e.writes.len > 0 || svc::git_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let diagnostics = tui::diagnostic_timeout(frame);
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }

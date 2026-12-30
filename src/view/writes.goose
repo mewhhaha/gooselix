@@ -1,0 +1,127 @@
+// helix-view/src/editor.rs and helix-term/src/application.rs. Apply a
+// DocumentSavedEvent to the document that scheduled it, even after focus
+// has moved elsewhere.
+namespace editor;
+import os;
+import core.position;
+import core.line_ending;
+import loader.editorconfig;
+import platform.linux;
+import stdx.path;
+import stdx.fs;
+import stdx.write_job;
+import term.logging;
+import view.document;
+import view.editor;
+import view.encoding;
+
+fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
+    let doc .= e.docs[id];
+    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
+    doc.path.clear();
+    doc.path.append(target);
+    doc.trim_trailing = -1;
+    doc.insert_final_newline = -1;
+    detect(doc,contents);
+    if e.config.editor_config { ec::apply(doc); }
+    if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }
+    else { e.hidden_changed = true; }
+}
+
+// helix-term/src/application.rs::handle_document_write. Report the
+// UTF-8 snapshot size, including a final empty line, before transcoding.
+fn written_size(out: u8[>..]&, bytes: i64) {
+    if bytes < 1024 { format(out,bytes,"B"); return; }
+    let suffix = ["KiB","MiB","GiB"];
+    let size = (bytes as f32) as i64;
+    var unit = 1024;
+    var i = 0;
+    while i < 2 && size >= 1024*unit { unit *= 1024; i += 1; }
+    // A one-decimal Rust Display rounds ties to even.
+    var tenths = size*10/unit;
+    let rest = size*10%unit;
+    if rest*2 > unit || (rest*2 == unit && tenths%2 == 1) { tenths += 1; }
+    format(out,tenths/10,".",tenths%10,suffix[i]);
+}
+
+fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
+    let id = job.doc;
+    if !e.docs[id].active { return; }
+    if job.created { queue_file_event(e,"",job.name); }
+    let renamed = e.docs[id].path != job.name;
+    if renamed { unregister_file(e,id); }
+    e.docs[id].last_disk = meta;
+    // Edits made while the writer was active must remain dirty. Undoing
+    // them returns to the exact checkpoint that reached the filesystem.
+    e.docs[id].branch.saved = job.branch;
+    e.docs[id].readonly = false;
+    if renamed { assign_path(e,id,job.name); }
+    e.saved_docs.push(id);
+    hxlog::record(hxlog::INFO,"helix_view::document","Saved ",job.name);
+    clear_status(e);
+    format(e.status,"'",path::relative(job.name,e.cwd),"' written, ",job.lines,"L ");
+    written_size(e.status,job.bytes);
+}
+
+// A path change, close or subsequent write needs the earlier result.
+// Unrelated documents can continue saving in the background.
+fn collect_writes(e: Editor&, wait: bool, doc: i64 = -1, target: const u8[:] = "") -> bool {
+    if e.writes.len == 0 { return true; }
+    var errors: u8[>..] = [];
+    var err: u8[>..] = [];
+    var i = 0;
+    while i < e.writes.len {
+        let job = e.writes[i];
+        if (doc >= 0 || target.len > 0) && job.doc != doc && job.name != target { i += 1; continue; }
+        var meta = path::Metadata {};
+        err.clear();
+        if !disk::finish(job.writer,wait,meta,err) { i += 1; continue; }
+        for j in i+1..e.writes.len { e.writes[j-1] = e.writes[j]; }
+        e.writes.pop_n(1);
+        if err.len == 0 { complete_write(e,job,meta); }
+        else {
+            if errors.len > 0 { errors.append(", "); }
+            errors.append(err);
+        }
+    }
+    if errors.len == 0 { return true; }
+    fail(e,errors);
+    return false;
+}
+
+fn write_tick(e: Editor&) -> bool {
+    let count = e.writes.len;
+    if count == 0 { return false; }
+    let _ = collect_writes(e,false);
+    return e.writes.len != count;
+}
+
+fn write_snapshot(e: Editor&, name: const u8[:], force: bool, background: bool) -> bool {
+    checkpoint(e);
+    let doc = e.docs[e.doc];
+    var converted: u8[>..] = [];
+    let direct = !doc.bom && encoding::utf8(doc.encoding);
+    if (direct && !encoding::valid_utf8(e.text)) ||
+       (!direct && !encoding::encode(e.text,doc.encoding,doc.bom,converted)) {
+        fail(e,if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
+               else { "Cannot represent text in the selected encoding" });
+        return false;
+    }
+    let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
+    var job = SaveJob { doc:e.doc, branch:doc.branch.current,
+                        lines:hx::line_count(e.text,doc.revision), bytes:e.text.len,
+                        created:e.service_active && !path::metadata(name).exists, .. };
+    job.name.append(name);
+    let data = if direct { e.text[..] } else { converted[..] };
+    let atomic = e.config.atomic_save;
+    // Limit simultaneous forks for a large :write-all. A synchronous
+    // fallback also keeps saving available if the OS cannot fork.
+    if background && e.async_writes && e.writes.len < 4 {
+        job.writer = disk::submit(name,data,expected,force,atomic);
+        if job.writer.pid > 0 { e.writes.push(job); return true; }
+    }
+    var err: u8[>..] = [];
+    if !disk::save(name,data,expected,force,atomic,err) { fail(e,err); return false; }
+    complete_write(e,job,path::metadata(name));
+    return true;
+}

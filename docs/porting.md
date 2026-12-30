@@ -94,7 +94,7 @@ python3 -B tests/services/review.py --editor build/hx --reference ../helix/targe
 
 The Linux host reports the device, inode, modification time and size used to detect external changes. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
 
-The CLI tests use a process file-size limit to induce short writes and verify both hard-link names, file contents and cleanup. They also cover repeated save-as and write-quit in a split. The current write path completes each disk operation synchronously. Helix can queue them in the background.
+The CLI tests use a process file-size limit to induce short writes and verify both hard-link names, file contents and cleanup. They also cover repeated save-as and write-quit in a split. In an interactive session, `:write`, `:update`, `:write-all` and auto-save can run disk writes in the background. Each writer receives a copy-on-write snapshot and returns filesystem metadata to the editor. Edits made during the write remain dirty. A second save of the same file waits for its predecessor. Operations such as reload, move and quit collect the relevant results first. Up to four writers can run concurrently. Excess jobs, headless sessions and combined write-and-close commands use the synchronous path.
 
 ## Building and debugging
 

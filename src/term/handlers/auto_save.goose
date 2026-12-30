@@ -14,7 +14,7 @@ fn auto_save(e: Editor&, focus_lost: bool) -> bool {
            clock_ns() < e.save_due { return false; }
     }
     // Never force an overwrite, format on a timer or assign scratch paths.
-    let ok = save_all(e,false,false,false,false);
+    let ok = save_all(e,false,false,false,false,true);
     e.save_due = -1;
     return !ok || e.saved_docs.len > 0;
 }

@@ -382,6 +382,20 @@ exit 9
         self.finish()
         self.assertEqual((self.root / "source.txt").read_bytes(), b"OKoriginal\n")
 
+    def test_save_while_editing_and_closing(self):
+        path = self.file("original.txt", b"body\n")
+        self.start(path.name)
+        # One terminal read can contain edits, a save-as, and another edit
+        # before the first completion has been collected.
+        self.send(b"iA\x1b[27u:w changed.txt\riB\x1b[27u:q\r")
+        self.expect(b"unsaved buffer")
+        self.assertEqual((self.root / "changed.txt").read_bytes(), b"Abody\n")
+        self.assertEqual(path.read_bytes(), b"body\n")
+        self.send(b":w\riC\x1b[27u:w\r:q\r")
+        self.finish()
+        self.assertEqual((self.root / "changed.txt").read_bytes(), b"ABCbody\n")
+        self.assertEqual(path.read_bytes(), b"body\n")
+
     def test_conflict_and_force(self):
         path = self.file("edit.txt", b"before\n")
         self.start(path.name)

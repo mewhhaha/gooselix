@@ -11,6 +11,7 @@ import stdx.path;
 import view.document;
 import view.editor;
 import view.files;
+import view.writes;
 import view.register;
 import term.args;
 import term.commands.windows;
@@ -57,6 +58,7 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
 }
 
 fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
+    if !collect_writes(e,true) && !force { return; }
     var targets: i64[>..] = [];
     if cmd == "buffer-close" {
         if args.items.len == 0 { targets.push(e.doc); }
@@ -91,6 +93,7 @@ fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: 
 fn read_into_selection(e: Editor&, file: const u8[:]) {
     var name: u8[>..] = [];
     if !path::canonicalize(file,name) { fail(e,"Invalid path"); return; }
+    if !collect_writes(e,true,-1,name) { return; }
     var text: u8[>..] = [];
     var enc: u8[>..] = [];
     var bom = false;
@@ -121,11 +124,12 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
               cmd == "exit" || cmd == "update" {
         let needed = (cmd != "exit" && cmd != "update") || dirty(e) || arg.len > 0;
-        if needed && !save(e,arg,force,format_on_save,code_actions) { return true; }
+        let background = cmd == "write" || cmd == "update";
+        if needed && !save(e,arg,force,format_on_save,code_actions,background) { return true; }
         if cmd == "write-quit" || cmd == "exit" { close(e,false,force,cmd); }
         if cmd == "write-buffer-close" { let _ = close_buffer(e,e.doc,force); }
     } else if cmd == "write-all" || cmd == "write-quit-all" {
-        if save_all(e,force,format_on_save,true,code_actions) && cmd == "write-quit-all" { close(e,true,force,cmd); }
+        if save_all(e,force,format_on_save,true,code_actions,cmd == "write-all") && cmd == "write-quit-all" { close(e,true,force,cmd); }
     } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {
         let split = if cmd == "new" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
         switch(e,new_scratch(e),split);
