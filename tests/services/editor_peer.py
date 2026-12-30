@@ -56,6 +56,8 @@ def run(log):
                                                                     dict(triggerCharacters=["(", ","])),
                                              renameProvider=dict(prepareProvider=True),
                                              completionProvider=dict(resolveProvider="RESOLVE_ITEM" in os.environ)))
+            if os.environ.get("HOLD_COMPLETION") == "first":
+                result["capabilities"]["positionEncoding"] = "utf-8"
         elif tree and method in ("workspace/willRenameFiles", "workspace/didRenameFiles",
                                  "workspace/willDeleteFiles", "workspace/didDeleteFiles"):
             print(method, json.dumps(p["files"]), file=log, flush=True)
@@ -315,6 +317,14 @@ def run(log):
             else:
                 result = dict(changes={uri: [edit], other: [edit]})
         elif method == "textDocument/completion":
+            held = os.environ.get("HOLD_COMPLETION")
+            if held and held != "first":
+                if held != "second":
+                    write({"jsonrpc": "2.0", "method": "window/showMessage",
+                           "params": {"type": 3, "message": "WAITING"}})
+                until = time.monotonic() + 6
+                while not Path("release").is_file() and time.monotonic() < until:
+                    time.sleep(0.005)
             case = os.environ.get("FILTER_ITEMS")
             if case and p["context"]["triggerKind"] == 3:
                 assert case == "incomplete" and texts[uri] == "pri\n", (case, texts)
@@ -343,6 +353,8 @@ def run(log):
             else:
                 assert p["position"] == span()["end"], p
                 snippet = os.environ.get("TEST_SNIPPET", "print(${1:input})$0")
+                if held in ("first", "second"):
+                    snippet = "print" + held.title()
                 result = [dict(label="print", kind=3, insertTextFormat=2,
                                textEdit=dict(range=span(), newText=snippet))]
         elif method == "completionItem/resolve":
@@ -358,6 +370,10 @@ def run(log):
         elif "id" not in message:
             continue
         write(dict(jsonrpc="2.0", id=message["id"], result=result))
+        if method == "textDocument/completion" and "HOLD_COMPLETION" in os.environ:
+            marker = "FIRSTREADY" if held == "first" else "DONE"
+            write({"jsonrpc": "2.0", "method": "window/showMessage",
+                   "params": {"type": 3, "message": marker}})
         if method == "textDocument/hover" and "SHOW_DOCUMENT" in os.environ:
             mode = os.environ["SHOW_DOCUMENT"]
             params = dict(uri=other, takeFocus=mode == "focus",

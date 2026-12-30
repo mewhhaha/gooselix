@@ -2101,6 +2101,88 @@ enable = {str(enabled).lower()}
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("didChange main.rs"), 1, log)
 
+    def held_completion(self, keys, expected, cancelled):
+        self.env["HOLD_COMPLETION"] = "1"
+        self.env["TEST_SNIPPET"] = "print()"
+        self.file("config/helix/config.toml", b'[editor]\nauto-completion=false\n'
+                  b'[keys.insert]\nz=["normal_mode","insert_mode"]\n')
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"WAITING")
+        self.send(keys)
+        self.expect(b"\x1b[?2026l")
+        # Release only after a frame containing the intervening keypress.
+        # The peer deliberately replies even to a cancelled request.
+        self.file("release")
+        self.expect(b"DONE")
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), expected)
+        self.transcript("textDocument/completion")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("textDocument/completion"), 1, log)
+        self.assertEqual("$/cancelRequest" in log, cancelled, log)
+
+    def test_completion_after_motion(self):
+        self.held_completion(b"\x1b[D", "pn\nr\n", True)
+
+    def test_completion_after_round_trip(self):
+        self.held_completion(b"\x1b[D\x1b[C", "prn\n\n", True)
+
+    def test_completion_after_reentry(self):
+        self.held_completion(b"z", "prn\n\n", True)
+
+    def test_completion_removed_trigger(self):
+        self.held_completion(b"\x7f", "pn\n\n", True)
+
+    def test_completion_before_response(self):
+        self.held_completion(b"in", "print()\n", False)
+
+    def test_completion_before_response_backspace(self):
+        self.held_completion(b"i\x7f", "print()\n", False)
+
+    def test_completion_before_response_utf16(self):
+        self.held_completion("🙂".encode(), "print()\n", False)
+
+    def held_completion_group(self, select, expected):
+        self.env.pop("GOOSELIX_LSP", None)
+        self.source.write_text("pr\npr\n")
+        peer = Path(__file__).with_name("editor_peer.py").resolve()
+        definitions = "".join(f"""
+[language-server.{provider}]
+command = "{sys.executable}"
+args = ["-B", "{peer}"]
+environment = {{ HOLD_COMPLETION = "{provider}" }}
+""" for provider in ("first", "second"))
+        config = '[[language]]\nname="rust"\nlanguage-servers=["first","second"]\n'
+        self.file("config/helix/languages.toml", (config + definitions).encode())
+        self.file("config/helix/config.toml", b'[editor]\nauto-completion=false\n')
+        self.begin()
+        log = self.root / "peer.log"
+        deadline = time.monotonic() + 5
+        while log.read_text().count("textDocument/didOpen main.rs") < 2:
+            self.assertLess(time.monotonic(), deadline, log.read_text())
+            time.sleep(0.005)
+        self.send(b"%spr\ra\x18")
+        self.expect(b"FIRSTREADY")
+        # A UTF-8 response has arrived. Keep it while editing both
+        # cursors and waiting for the UTF-16 response in the same group.
+        self.send("🙂".encode())
+        self.expect(b"\x1b[?2026l")
+        self.file("release")
+        self.expect(b"DONE")
+        self.send(select + b"\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), (expected + "\n") * 2)
+        self.transcript("textDocument/completion")
+        self.assertEqual(log.read_text().count("textDocument/completion"), 2)
+
+    def test_completion_between_providers_first(self):
+        self.held_completion_group(b"\x0e\x0e", "printFirst")
+
+    def test_completion_between_providers_second(self):
+        self.held_completion_group(b"\x0e", "printSecond")
+
     def test_completion_insert(self):
         self.insert_replace(False, True)
 

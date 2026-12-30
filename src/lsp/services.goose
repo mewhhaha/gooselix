@@ -163,8 +163,11 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         track_words(word_document(),buffer.text,text,current_changes);
         map_diagnostics(text);
     }
-    clear_groups();
+    let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
+    if !keep { cancel_completion(); }
+    clear_groups(keep);
     update_buffer(file, text, language, cwd, switched, current_changes);
+    if keep { continue_completion(); }
     changed_to = buffer.version;
     deferred.version = -1;
     if switched {
@@ -226,6 +229,7 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 }
 
 fn stop() {
+    cancel_completion();
     begin_transaction("", true);
     cancel_save();
     discard_notices();

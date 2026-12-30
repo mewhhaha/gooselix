@@ -32,9 +32,16 @@ fn multiple(method: const u8[:]) -> bool {
     method == req::WorkspaceSymbolRequest
 }
 
-fn clear_groups() {
-    for &entry in answers { reset_queue(entry.queue); release_rows(entry.stored); }
-    answers.clear();
+fn clear_groups(keep_completion: bool = false) {
+    var count = 0;
+    for i in answers.len {
+        var entry = answers[i];
+        if keep_completion && entry.meta.method == req::Completion {
+            answers[count] = entry;
+            count++;
+        } else { reset_queue(entry.queue); release_rows(entry.stored); }
+    }
+    answers.pop_n(answers.len - count);
     waiting_hover.clear();
     waiting_actions.entries.clear();
     waiting_actions.bytes.clear();

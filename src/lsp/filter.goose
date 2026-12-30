@@ -31,6 +31,9 @@ struct CompletionQueue {
 }
 
 var completion_queues: CompletionQueue[>..] = [];
+// The first keystroke after a request saves each provider's positions
+// before the editor replaces the snapshot. No response payload is copied.
+var pending_positions: CompletionQueue[>..] = [];
 var completion_options_revision: i64 = 0;
 var completion_data = slice_pool<u8> {};
 var completion_rows = slice_pool<u8> {};
@@ -98,6 +101,11 @@ fn reset_queue(queue: CompletionQueue&) {
     queue.incomplete = false;
     queue.score_version = -1;
     queue.score_cursor = -1;
+}
+
+fn clear_positions() {
+    for &queue in pending_positions { reset_queue(queue); }
+    pending_positions.clear();
 }
 
 fn clear_completion_cache() {
@@ -245,7 +253,16 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     for c in connections {
         if c.client.id == queue.provider && c.client.initialized { queue.encoding = c.client.encoding; break; }
     }
-    if !cursor_shifts(queue, cursor, true) { return false; }
+    for &pending in pending_positions {
+        if pending.provider == source.provider && pending.shifts.len > 0 {
+            if pending.encoding != queue.encoding { return false; }
+            svc_pool::release(completion_shifts, queue.shifts);
+            queue.shifts = pending.shifts;
+            pending.shifts = svc_pool::Span {};
+            break;
+        }
+    }
+    if queue.shifts.len == 0 && !cursor_shifts(queue, cursor, true) { return false; }
     if completion_batch.ready && completion_batch.provider == source.provider &&
        completion_batch.ticket == incoming::reader.ticket {
         completion_batch.ready = false;

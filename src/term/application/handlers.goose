@@ -149,6 +149,7 @@ fn service_result(e: Editor&) {
                 return;
             }
             if !e.completion { completion_point(e); }
+            e.completion_due = -1;
             e.completion = true;
             e.completion_items.clear();
             e.completion_items.append(svc::result.menu);
@@ -180,6 +181,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
     svc::focus(cursor(e),hx::lo(primary),hx::hi(primary),e.tree.focus);
+    svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
@@ -191,6 +193,7 @@ fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
         let r = e.ranges[e.primary];
         svc::focus(cursor(e),hx::lo(r),hx::hi(r),e.tree.focus);
+        svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
         let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
                        e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");
         let visible = e.popup.len > 0 && e.popup_title == "Signature help";
@@ -198,7 +201,7 @@ fn service_tick(e: Editor&) -> bool {
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
-        if e.mode == Mode.Insert && e.prompt_kind.len == 0 && e.picker.len == 0 &&
+        if e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 &&
            svc::completion_trigger(cursor(e),e.config.trigger_len) {
             let _ = invoke_service(e,"auto_completion","");
             return true;
@@ -212,6 +215,7 @@ fn service_tick(e: Editor&) -> bool {
 }
 
 fn dismiss_completion(e: Editor&) {
+    svc::cancel_completion();
     e.completion = false;
     e.completion_due = -1;
     e.completion_items.clear();

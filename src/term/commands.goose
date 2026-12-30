@@ -6,6 +6,7 @@ import core.chars;
 import core.selection;
 import core.snippets.active;
 import lsp.state;
+import lsp.commands;
 import core.syntax;
 import core.syntax.tree_sitter;
 import view.document;
@@ -192,6 +193,13 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
 }
 
 fn execute(e: Editor&, cmd: const u8[:]) {
+    // Stay attached to plain Insert text and deletions until the
+    // triggering prefix is removed. Other commands invalidate the request.
+    if e.mode == Mode.Insert && cmd != "completion" && cmd != "insert_mode" && cmd != "append_mode" &&
+       cmd != "delete_char_backward" && cmd != "delete_word_forward" && cmd != "delete_char_forward" {
+        svc::cancel_completion();
+        if e.request == "completion" { e.request.clear(); }
+    }
     if cmd.len == 0 || cmd == "no_op" { return; }
     if cmd[0] == ':' { typed(e,cmd[1..]); return; }
     if cmd[0] == '@' { queue_macro(e,-2,cmd[1..],1); return; }

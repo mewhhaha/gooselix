@@ -14,6 +14,117 @@ root struct Deferred {
 
 var deferred = Deferred {};
 
+// helix-term/src/handlers/completion.rs. A request outlives the key that
+// issued it. A mode switch or motion cancels the request even if it ends
+// at the same cursor and the language server ignores cancellation.
+struct CompletionTrigger {
+    version: i64 = -1, view: i64 = -1, cursor: i64 = -1, trigger: i64 = -1,
+}
+var completion_request = CompletionTrigger {};
+
+root struct CompletionEdit {
+    ranges: hx::Range[>..] = [], primary: i64 = 0, cursor: i64 = 0,
+}
+var completion_edit = CompletionEdit {};
+
+fn cancel_completion() {
+    if completion_request.version < 0 { return; }
+    completion_request = CompletionTrigger {};
+    completion_edit.ranges.clear();
+    clear_positions();
+    if deferred.name == "completion" || deferred.name == "auto_completion" { deferred.version = -1; }
+    discard_group(req::Completion);
+    cancel_word_request();
+    for c in connections {
+        var i = 0;
+        while i < c.wire.pending.len {
+            let r = rpc::pending(c.wire)[i];
+            if r.method == req::Completion || (r.method == req::ResolveCompletionItem && r.context > 0) {
+                let _ = rpc::cancel(c.wire, r.id);
+            } else { i++; }
+        }
+    }
+}
+
+fn initial_request(r: rpc::Request) -> bool {
+    r.method == req::Completion && r.context != 2
+}
+
+fn awaiting_completion() -> bool {
+    if completion_request.version != buffer.version { return false; }
+    for c in connections {
+        for r in rpc::pending(c.wire) { if initial_request(r) { return true; } }
+    }
+    false
+}
+
+// Preserve the positions the server saw when Insert text changes while
+// a response is pending. Deleting the trigger itself cancels the request.
+// Each provider may use a different LSP character encoding.
+fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view: i64) {
+    if !awaiting_completion() { return; }
+    if cursor < completion_request.trigger || view != completion_request.view ||
+       ranges.len != buffer.ranges.len || primary != buffer.primary {
+        cancel_completion();
+        return;
+    }
+    if pending_positions.len == 0 {
+        for c in connections {
+            for r in rpc::pending(c.wire) {
+                if !initial_request(r) { continue; }
+                var queue = CompletionQueue { provider: c.client.id, encoding: c.client.encoding, .. };
+                if !cursor_shifts(queue, r.cursor, true) { cancel_completion(); return; }
+                pending_positions.push(queue);
+                break;
+            }
+        }
+    }
+    completion_edit.ranges.clear();
+    completion_edit.ranges.append(ranges);
+    completion_edit.primary = primary;
+    completion_edit.cursor = cursor;
+}
+
+// Run after the service snapshot changes, before stale requests are
+// discarded. Recheck every cursor line. A query already answered by one
+// provider still has to wait for the other providers in the same group.
+fn continue_completion() {
+    let cursor = completion_edit.cursor;
+    selections(completion_edit.ranges, completion_edit.primary, false, 1);
+    completion_edit.ranges.clear();
+    for &queue in pending_positions {
+        if queue.shifts.len > 0 && !cursor_shifts(queue, cursor, false) { cancel_completion(); return; }
+    }
+    for &answer in answers {
+        if !initial_request(answer.meta) { continue; }
+        if answer.queue.shifts.len > 0 && !cursor_shifts(answer.queue, cursor, false) {
+            cancel_completion();
+            return;
+        }
+        answer.meta.version = buffer.version;
+        answer.meta.cursor = cursor;
+    }
+    for c in connections {
+        for &r in rpc::pending(c.wire) {
+            if !initial_request(r) { continue; }
+            r.version = buffer.version;
+            r.cursor = cursor;
+        }
+    }
+    // A partially scored response belongs to the preceding prefix.
+    completion_batch = CompletionBatch {};
+    completion_request.version = buffer.version;
+    completion_request.cursor = cursor;
+}
+
+fn completion_context(enabled: bool) {
+    if completion_request.version >= 0 && (!enabled || completion_request.version != buffer.version ||
+       completion_request.view != focus_view || completion_request.cursor != focus_cursor) {
+        cancel_completion();
+    }
+}
+
+
 // helix-term/src/handlers/signature_help.rs. Entering insert mode or
 // typing a trigger starts a 120ms debounce. Ordinary edits and movements
 // retrigger only while an earlier request is pending or open.
@@ -97,6 +208,7 @@ fn completion_trigger(cursor: i64, min_length: i64) -> bool {
         if trigger_character(c, cursor).len > 0 { return true; }
         if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
+    if awaiting_completion() { return false; }
     if paths_enabled() && find(completion::path_prefix(buffer.text, cursor), "/") >= 0 { return true; }
     if !server && !words_enabled() { return false; }
     let needed = if server { min_length } else { max(min_length, word_threshold()) };
@@ -200,6 +312,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 // remain local. Only servers returning isIncomplete receive a new request.
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     if !change_filter(cursor,waiting) { return false; }
+    completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
     let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     render_completions(cursor, fresh.len > filter_text.len);
     if menu.items.len == 0 && !awaiting_words() { return false; }
@@ -563,6 +676,10 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     }
     let method = method_for(name);
     if method.len == 0 { return false; }
+    if method == req::Completion {
+        cancel_completion();
+        completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
+    }
     if method == req::Rename && rename_target.provider > 0 {
         submit_rename(arg, cursor, start, end);
         return true;
