@@ -86,8 +86,14 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     opts.text_width = if doc.text_width > 0 { doc.text_width } else { c.text_width };
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.revision = doc.revision;
-    if doc.language >= 0 {
-        let lang = syntax::language(doc.language);
+    language_options(opts,doc.language);
+    return opts;
+}
+
+// Editor panes and picker previews use the same per-language overrides.
+fn language_options(opts: tui::Options&, id: i64) {
+    if id >= 0 {
+        let lang = syntax::language(id);
         if lang.soft_wrap >= 0 { opts.soft_wrap = lang.soft_wrap == 1; }
         if lang.wrap_at_text_width >= 0 { opts.wrap_at_text_width = lang.wrap_at_text_width == 1; }
         if lang.max_wrap >= 0 { opts.max_wrap = lang.max_wrap; }
@@ -101,7 +107,6 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
             let _ = tui::display_rulers(opts,"set",lang.rulers,ignored);
         }
     }
-    return opts;
 }
 
 fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {

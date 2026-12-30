@@ -14,7 +14,9 @@ import term.ui.picker_query;
 import term.ui.picker.row_cache;
 import term.ui.document;
 import term.ui.syntax;
+import view.document;
 import core.syntax;
+import core.indent;
 import core.syntax.transport;
 import core.chars;
 import core.fuzzy;
@@ -161,7 +163,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     if area(content) == 0 { return; }
     if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }
     if line == pick::PREVIEW_PLACEHOLDER { preview_message(f,content,text); return; }
-    if text.len == 0 { return; }
+    if text.len == 0 && (line < 0 || pick::preview_timeout() >= 0) { return; }
     var opts = options;
     opts.language.clear();
     opts.cursor_smear = false;
@@ -169,8 +171,17 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     opts.ruler = 0;
     let language = syntax::detect(path,text);
     if language >= 0 {
+        let lang = syntax::language(language);
         opts.language.append(syntax::language_name(language));
-        opts.tab_width = max(1,syntax::language(language).tab_width);
+        opts.tab_width = max(1,lang.tab_width);
+        opts.indent_width = if lang.unit == "\t" { opts.tab_width } else { clamp(lang.unit.len,1,16) };
+        if lang.text_width > 0 { opts.text_width = lang.text_width; }
+        editor::language_options(opts,language);
+    }
+    if opts.indent_guides {
+        let sample = hx::floor_char(text,min(text.len,pick::PREVIEW_PREFIX));
+        let indent = hx::auto_detect_indent_style(text[..sample]);
+        if indent >= 0 { opts.indent_width = if indent == 0 { opts.tab_width } else { indent }; }
     }
     let partial = line < 0 && text.len >= pick::PREVIEW_PREFIX-4;
     let prepared = pick::prepared_preview(path,text);
@@ -187,7 +198,14 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     var center = 0;
     let budget = if wraps(content.width,opts) { content.width*content.height*4 } else { content.width*8 };
     let limit = clamp(budget,1024,65536);
-    while pos < text.len {
+    // A final newline leaves an editable empty line. Buffer and jump
+    // pickers can target it just like any other logical source row.
+    if (pos == text.len && row > 0 && row >= hx::line_count(text)) ||
+       (last_line >= 0 && last_line < line) {
+        preview_message(f,content,"<Invalid file location>");
+        return;
+    }
+    loop {
         // Use the word-at-a-time newline scan for large minified rows.
         let next = pos + hx::line_pos(text[pos..],1);
         let end = pos + hx::end_without_line_ending(text[pos..next]);
@@ -195,14 +213,17 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         if row == center_line { center = rows.len; }
         let clipped = if end-pos > limit { hx::floor_grapheme(text,pos+limit) } else { end };
         format_line(rows,text,row,pos,clipped,content.width,opts,no_hints);
-        if row >= center_line && rows.len >= center+content.height { break; }
+        if end == text.len || (row >= center_line && rows.len >= center+content.height) { break; }
         pos = next;
         row += 1;
     }
-    if rows.len == 0 || target > rows[rows.len-1].line {
+    if stop > row && stop > hx::line_count(text) {
         preview_message(f,content,"<Invalid file location>");
         return;
     }
+    // Rope allows the gap just beyond the final line as a range bound.
+    if center_line > row { center = rows.len-1; }
+    if target > row { start_index = rows.len-1; }
     let first = min(start_index,max(0,center-content.height/2));
     let last = min(rows.len,first+content.height);
     var cache = LineCache {};

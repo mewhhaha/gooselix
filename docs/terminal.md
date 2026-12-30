@@ -221,7 +221,9 @@ open. `Ctrl-s` and `Ctrl-v` open horizontal and vertical splits.
 
 A pane wider than 72 columns can show the selected file, directory, or a
 message for missing, binary, and oversized files. Open documents use their
-unsaved text. An uncached disk preview waits for 75 ms of stable selection,
+unsaved text. Previews respect the detected language's tab width, text width,
+and soft-wrap settings. A buffer or jump can target the empty line after a
+final newline. An uncached disk preview waits for 75 ms of stable selection,
 then runs in a separate instance of the same Goose executable. The editor
 keeps processing keys while that worker reads the file or directory, decodes
 the text and queries optional native grammars. A new selection cancels the

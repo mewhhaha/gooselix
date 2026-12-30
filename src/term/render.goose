@@ -195,8 +195,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         else { pick::cancel_preview(); e.preview_index = -1; }
         var history = reg::Values {};
         if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
+        var options = e.config.view;
+        options.text_width = e.config.text_width;
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
-                    e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len,
+                    e.preview,e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
                     e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
                     reg::get(history,0));

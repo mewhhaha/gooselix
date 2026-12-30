@@ -155,10 +155,24 @@ fn render_preview() {
     tui::render_preview(f,area,"a.rs",sample,40,opts);
     tui::snapshot(f,area,out);
     assert(find(out,"<Invalid file location>") >= 0);
+    // The buffer picker can target the empty line after a trailing LF.
+    // The neighboring rows and the target's full-width highlight remain.
+    tui::render_preview(f,area,"a.rs",sample,4,opts);
+    assert(tui::source_byte(f,2,4) == find(sample,"}"));
+    assert(tui::source_byte(f,2,5) == sample.len);
+    assert(tui::cell_at(f,40,5).style.bg != f.base.bg);
+    tui::render_preview(f,area,"a.rs","one\r\n",1,opts);
+    assert(tui::source_byte(f,2,2) == 5 && tui::cell_at(f,40,2).style.bg != f.base.bg);
+    tui::render_preview(f,area,"a.rs","",0,opts);
+    assert(tui::source_byte(f,2,1) == 0 && tui::cell_at(f,40,1).style.bg != f.base.bg);
     var long: u8[>..] = [];
     long.resize(1048577,'A');
     tui::render_preview(f,area,"long.txt",long,-1,opts);
     assert(tui::source_byte(f,47,1) == 45);
+    // Ink enables soft wrapping in languages.toml, independently of
+    // the editor-wide setting used by the plain-text preview above.
+    tui::render_preview(f,area,"story.ink",long[..120],-1,opts);
+    assert(tui::source_byte(f,4,2) == 46);
 }
 
 fn render_page() {
