@@ -1089,6 +1089,109 @@ fn test_persistent_batches() {
     svc::set_enabled(true);
 }
 
+fn test_large_provider_lists() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::set_completion(false, false);
+    svc::sync("/work/item.rs", "ab\n", "rust", "/work");
+    while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
+    for i in 2 {
+        let c = svc::connections[i];
+        c.wire.handle = i + 1;
+        c.client.id = i + 2000;
+        c.client.initialized = true;
+    }
+    let count = 768;
+    fn answer(i: i64, method: const u8[:], generation: i64) {
+        let c = svc::connections[i];
+        let meta = rpc::Request { version: svc::buffer.version, cursor: 2, generation: generation, .. };
+        let request = rpc::request(c.wire, method, "{}", meta);
+        assert(request > 0);
+        let completion = method == lsp_request::Completion;
+        let object = completion && i == 1;
+        var body: u8[>..] = [];
+        format(body, "{\"jsonrpc\":\"2.0\",\"id\":", request, ",\"result\":");
+        if object { body.append("{\"isIncomplete\":true,\"items\":"); }
+        body.append("[\n");
+        for j in count {
+            if j > 0 { body.append(" , \n"); }
+            if completion {
+                format(body, "{\"label\":\"ab\\u00e9", j, "\",\"kind\":3,\"detail\":\"test\",",
+                       "\"data\": [", i, ",", j, ",\"retained \\\\ opaque payload\"],\"documentation\":\"Doc\"}");
+            } else if method == lsp_request::DocumentSymbolRequest {
+                format(body, "{\"name\":\"P", j, "\",\"kind\":5,\"selectionRange\":{\"start\":{\"line\":0,\"character\":0},",
+                       "\"end\":{\"line\":0,\"character\":1}},\"children\":[{\"name\":\"C", j, "\",\"kind\":6,",
+                       "\"selectionRange\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}}}]}");
+            } else {
+                format(body, "{\"uri\":\"file:///work/src/", i, "/", j, ".rs\",",
+                       "\"range\":{\"start\":{\"line\":", j, ",\"character\":1},",
+                       "\"end\":{\"line\":", j, ",\"character\":4}}}");
+            }
+        }
+        body.append(" \n]");
+        if object { body.push('}'); }
+        body.push('}');
+        assert(body.len > incoming::THRESHOLD);
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+        finish_large(c);
+    }
+    // CompletionList and CompletionItem[] may arrive in the opposite order
+    // to the configured providers. The opaque data must survive unchanged.
+    answer(1, lsp_request::Completion, 1);
+    assert(svc::menu.items.len == 0 && svc::answers.len == 1);
+    answer(0, lsp_request::Completion, 1);
+    svc::resume_group();
+    assert(svc::menu.items.len == count * 2 && svc::completion_queues.len == 2);
+    assert(!svc::completion_queues[0].incomplete && svc::completion_queues[1].incomplete);
+    for item in svc::menu.items {
+        let bytes = svc::completion_payload(item);
+        assert(bytes[0] == '{' && bytes[bytes.len-1] == '}');
+        assert(find(bytes, "ab\\u00e9") > 0 && find(bytes, "retained \\\\ opaque payload") > 0);
+        assert(find(bytes, if item.provider == 2001 { "\"data\": [1," } else { "\"data\": [0," }) > 0);
+    }
+    svc::dismiss();
+    svc::clear_result();
+    svc::clear_completion_cache();
+    answer(1, lsp_request::Completion, 2);
+    svc::discard_group(lsp_request::Completion);
+    assert_reusable(svc::completion_items);
+    assert_reusable(svc::completion_data);
+    assert_reusable(svc::completion_shifts);
+
+    answer(1, lsp_request::References, 3);
+    answer(0, lsp_request::References, 3);
+    svc::resume_group();
+    assert(svc::menu.items.len == 2 * count && svc::result.preview);
+    for entry, i in svc::menu.items {
+        var path: u8[>..] = [];
+        format(path, "/work/src/", i / count, "/", i % count, ".rs");
+        assert(svc::menu.data[entry.a..entry.b] == path && entry.row == i % count);
+    }
+    assert_reusable(svc::waiting_items);
+    assert_reusable(svc::waiting_paths);
+    assert_reusable(svc::waiting_labels);
+    svc::dismiss();
+    svc::clear_result();
+
+    answer(0, lsp_request::DocumentSymbolRequest, 0);
+    assert(svc::menu.items.len == 2 * count && svc::menu.items[1].end == 1);
+    assert(starts_with(svc::result.menu, "class\tP0\t\nmethod\tC0\t\nclass\tP1\t\n"));
+    for i in 2 {
+        let c = svc::connections[i];
+        c.wire.handle = 0;
+        rpc::disconnect(c.wire);
+        lsp::reset(c.client);
+    }
+    svc::dismiss();
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+    svc::set_completion(true);
+}
+
 fn test_diagnostic_positions() {
     var text: u8[>..] = [];
     // Long UTF-16 ranges, out-of-order rows and offsets in the middle of
@@ -4526,6 +4629,7 @@ fn main() {
     test_incoming_transport();
     test_diagnostic_order();
     test_persistent_batches();
+    test_large_provider_lists();
     test_dap_locations();
     test_breakpoint_prompts();
     test_dap_restarts();

@@ -222,10 +222,14 @@ fn better_completion(a: Ranked, b: Ranked) -> bool {
 }
 
 fn completions(sources: const Response[:], cursor: i64, auto: bool) {
+    cache_completions(sources, cursor, auto);
+    show_completions(cursor, auto);
+}
+
+fn show_completions(cursor: i64, auto: bool) {
     cancel_word_request();
     have_word_options = false;
     word_options.clear();
-    cache_completions(sources, cursor, auto);
     render_completions(cursor, false);
     if menu.items.len == 0 && !auto && !awaiting_words() { status("No completions available"); }
 }
@@ -292,7 +296,7 @@ fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
     for &queue in completion_queues {
         if queue.provider != provider || !queue.incomplete { continue; }
         reset_queue(queue);
-        cache_response(queue, Response { provider, value }, cursor);
+        if !cache_response(queue, Response { provider, value }, cursor) { reset_queue(queue); }
         render_completions(cursor, false);
         result.empty_menu = menu.items.len == 0 && !awaiting_words();
         return;
@@ -343,6 +347,7 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
     let next = cache_option(data,value,label,queue.data.len,true);
     let changed = next.kind != option.kind || cached_field(queue,option.label) != label;
     if changed || (next.style >= 0) != (option.style >= 0) { completion_options_revision += 1; }
+    if !svc_pool::reserve(completion_data, queue.data, queue.data.len + data.len, unix::document_limit()) { return; }
     svc_pool::append(completion_data,queue.data,data);
     option = next;
     menu.styles[index] = next.style;

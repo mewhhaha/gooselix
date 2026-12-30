@@ -5,6 +5,8 @@
 namespace svc;
 
 import lsp.connections;
+import lsp.incoming;
+import stdx.pool;
 import lsp_types.completion;
 
 struct Response { provider: i64, value: json::Node? }
@@ -40,14 +42,14 @@ fn retain_field(data: u8[>..]&, text: const u8[:], base: i64) -> CompletionSpan 
 }
 
 fn cache_option(data: u8[>..]&, item: json::Node?, label: const u8[:],
-                base: i64 = 0, resolved: bool = false) -> CachedCompletion {
+                base: i64 = 0, resolved: bool = false, raw: const u8[:] = "") -> CachedCompletion {
     let name = retain_field(data,label,base);
     let custom,has_filter = json::as_string(json::member(item,"filterText"));
     let filter = if has_filter { retain_field(data,custom,base) } else { name };
     let key,ordered = json::as_string(json::member(item,"sortText"));
     let sort_key = if ordered { retain_field(data,key,base) } else { name };
     let a = data.len;
-    rpc::value(data,item);
+    if raw.len > 0 { data.append(raw); } else { rpc::value(data,item); }
     let kind = rpc::integer(item,"kind");
     CachedCompletion { name,filter,sort_key,kind,rpc::boolean(item,"preselect"),
                        lsp::completion_style(item,kind),CompletionSpan { base+a,base+data.len },resolved }
@@ -98,7 +100,10 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
     doc.encoding = queue.encoding;
     let count = max(1, buffer.ranges.len);
     if !reset && queue.shifts.len != count { return false; }
-    if reset { svc_pool::resize(completion_shifts, queue.shifts, count); }
+    if reset {
+        if !svc_pool::reserve(completion_shifts, queue.shifts, count, unix::document_limit() / 24) { return false; }
+        svc_pool::resize(completion_shifts, queue.shifts, count);
+    }
     let shifts = svc_pool::view(completion_shifts, queue.shifts);
     for i in count {
         let at = if i == buffer.primary { cursor } else { hx::cursor(buffer.text, buffer.ranges[i]) };
@@ -113,7 +118,58 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
     true
 }
 
-fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) {
+// The complete frame stays at the head of the transport. Keep only offsets
+// and copied values across polls. Cancellation or an intervening blocking
+// request invalidates the ticket without touching the old completion menu.
+struct CompletionBatch {
+    ticket: i64 = 0, provider: i64 = 0, next: i64 = -1, ordinal: i64 = 0,
+    ready: bool = false, overflow: bool = false,
+}
+var completion_batch = CompletionBatch {};
+var staged_options: CachedCompletion[>..] = [];
+var staged_data: u8[>..] = [];
+
+fn prepare_options(c: Connection, array: i64, payload: const u8[:], deadline_ns: i64) -> bool {
+    if completion_batch.ticket != c.wire.decode_ticket {
+        staged_options.clear();
+        staged_data.clear();
+        completion_batch = CompletionBatch {
+            ticket: c.wire.decode_ticket, provider: c.client.id,
+            next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
+        };
+    }
+    let limit = unix::document_limit();
+    while completion_batch.next >= 0 {
+        let item .= incoming::node(completion_batch.next);
+        let label = rpc::string(item, "label");
+        if label.len > 0 {
+            let wire = incoming::array_item(payload, completion_batch.ordinal);
+            let room = label.len + rpc::string(item, "filterText").len + rpc::string(item, "sortText").len;
+            if staged_options.len >= limit / 128 || staged_data.len + wire.len + room > limit {
+                completion_batch.overflow = true;
+                break;
+            }
+            staged_options.push(cache_option(staged_data, item, label, 0, false, wire));
+        }
+        completion_batch.next = incoming::following(completion_batch.next);
+        completion_batch.ordinal++;
+        if (completion_batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    completion_batch.ready = true;
+    true
+}
+
+fn commit_queue(queue: CompletionQueue&, items: const CachedCompletion[:], data: const u8[:]) -> bool {
+    let limit = unix::document_limit();
+    if !pooled::fits(completion_items, items.len, limit / 128) || !pooled::fits(completion_data, data.len, limit) {
+        return false;
+    }
+    svc_pool::replace(completion_data, queue.data, data);
+    svc_pool::replace(completion_items, queue.items, items);
+    true
+}
+
+fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> bool {
     completion_options_revision += 1;
     queue.provider = source.provider;
     queue.incomplete = rpc::boolean(source.value, "isIncomplete");
@@ -121,7 +177,16 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) {
     for c in connections {
         if c.client.id == queue.provider && c.client.initialized { queue.encoding = c.client.encoding; break; }
     }
-    let _ = cursor_shifts(queue, cursor, true);
+    if !cursor_shifts(queue, cursor, true) { return false; }
+    if completion_batch.ready && completion_batch.provider == source.provider &&
+       completion_batch.ticket == incoming::reader.ticket {
+        completion_batch.ready = false;
+        if completion_batch.overflow || !commit_queue(queue, staged_options, staged_data) {
+            status("Completion list exceeds memory limit", event::Severity.Error);
+            return false;
+        }
+        return true;
+    }
     let list .= if rpc::array(source.value) { source.value } else { json::member(source.value, "items") };
     var data: u8[>..] = [];
     var items: CachedCompletion[>..] = [];
@@ -131,8 +196,7 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) {
         if label.len > 0 { items.push(cache_option(data,item,label)); }
         item .= item.next;
     }
-    svc_pool::replace(completion_data, queue.data, data);
-    svc_pool::replace(completion_items, queue.items, items);
+    commit_queue(queue, items, data)
 }
 
 fn cache_completions(sources: const Response[:], cursor: i64, auto: bool) {
@@ -141,7 +205,10 @@ fn cache_completions(sources: const Response[:], cursor: i64, auto: bool) {
     for source in sources {
         if !rpc::nonnull(source.value) { continue; }
         completion_queues.push(CompletionQueue {});
-        cache_response(completion_queues[completion_queues.len - 1], source, cursor);
+        if !cache_response(completion_queues[completion_queues.len - 1], source, cursor) {
+            reset_queue(completion_queues[completion_queues.len - 1]);
+            completion_queues.pop_n(1);
+        }
     }
 }
 

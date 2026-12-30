@@ -30,10 +30,17 @@ fn picker_target(index: i64, file: u8[>..]&) -> i64, i64 {
 }
 
 fn location_item(c: Connection, loc: lsp::Location, file: const u8[:]) -> Item {
+    var cursor = lsp::DiagnosticCursor {};
+    location_item(c, loc, file, cursor)
+}
+
+fn location_item(c: Connection, loc: lsp::Location, file: const u8[:], cursor: lsp::DiagnosticCursor&) -> Item {
     if file == buffer.path {
-        let r = lsp::lsp_range_to_range(current_document(c), loc.range);
+        let doc = current_document(c);
+        let start = lsp::diagnostic_position(doc, loc.range.start, cursor);
+        let end = lsp::diagnostic_position(doc, loc.range.end, cursor);
         // Keep the cursor at the start of the selected symbol.
-        if r.anchor >= 0 { return Item { start: r.head, end: r.anchor, .. }; }
+        if start >= 0 && end >= 0 { return Item { start: end, end: min(start, end), .. }; }
     }
     Item { row: max(0, loc.range.start.line), col: max(0, loc.range.start.character),
            last_row: loc.range.end.line, last_col: loc.range.end.character,
@@ -88,6 +95,7 @@ fn goto_locations(c: Connection, items: json::Node?, method: const u8[:] = "") {
 }
 
 fn append_locations(c: Connection, items: json::Node?) {
+    var cursor = lsp::DiagnosticCursor {};
     let is_array = rpc::array(items);
     var node .= if is_array { rpc::first(items) } else { items };
     while node {
@@ -96,7 +104,7 @@ fn append_locations(c: Connection, items: json::Node?) {
         if lsp::decode_uri(location.uri, file) {
             var label: u8[>..] = [];
             format(label, path::relative(file, buffer.cwd), ":", location.range.start.line + 1);
-            add_item(label, location_item(c, location, file), file);
+            add_item(label, location_item(c, location, file, cursor), file);
         }
         if !is_array { break; }
         node .= node.next;
@@ -169,10 +177,11 @@ fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i6
 }
 
 fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
+    var cursor = lsp::DiagnosticCursor {};
     lsp::each_symbol(items, buffer.uri) { name, kind, container, loc =>
         var file: u8[>..] = [];
         if lsp::decode_uri(if workspace { loc.uri } else { buffer.uri[..] }, file) {
-            let item = location_item(c, loc, file);
+            let item = location_item(c, loc, file, cursor);
             if workspace { add_row([kind, name, container, path::relative(file, buffer.cwd)], item, file); }
             else { add_row([kind, name, container], item, file); }
         }

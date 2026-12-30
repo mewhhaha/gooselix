@@ -38,8 +38,8 @@ var buffer: u8[>..] = [];
 var scratch: u8[>..] = [];
 var frames: Container[>..] = [];
 var nodes: json::Node[>..] = [];
-// Array-relative byte starts allow comparing unchanged diagnostics directly
-// against the preceding publication without reparsing either JSON tree.
+// Array-relative byte starts allow direct comparison with prior diagnostics
+// and retain completion payloads verbatim without re-encoding JSON.
 var report_offsets: u32[>..] = [];
 
 fn claim(length: i64) -> i64 {
@@ -172,8 +172,21 @@ fn literal(word: const u8[:], value: json::Value) -> bool {
     true
 }
 
+fn array_item(payload: const u8[:], ordinal: i64) -> const u8[:] {
+    let a = reader.report_start + report_offsets[ordinal];
+    let last = ordinal + 1 == report_offsets.len;
+    var b = if last { reader.report_end - 1 }
+            else { reader.report_start + report_offsets[ordinal + 1] };
+    while a < b && json::is_space(payload[b - 1]) { b--; }
+    if !last {
+        b--;
+        while a < b && json::is_space(payload[b - 1]) { b--; }
+    }
+    payload[a..b]
+}
+
 fn value_token(c: u8) -> bool {
-    if frames.len == 3 && frames[2].at == reader.report {
+    if reader.report >= 0 && frames.len > 0 && frames[frames.len - 1].at == reader.report {
         report_offsets.push((reader.pos - reader.report_start) as u32);
     }
     if c == '"' { open_string(false); return string_part(); }
@@ -181,13 +194,14 @@ fn value_token(c: u8) -> bool {
         let index = nodes.len;
         append_value(json::Value.Null);
         if reader.status == Result.Overflow { return true; }
-        // Keep the original JSON of a top-level diagnostics array. It
-        // already lives in the wire buffer, so publication can copy it
-        // directly without re-encoding every value on the UI thread.
-        if c == '[' && frames.len == 2 && reader.report < 0 {
-            let outer = nodes[frames[1].at].key;
+        // Both CompletionItem[] and CompletionList.items are valid wire
+        // shapes. Pull diagnostics use the latter and push notifications
+        // use params.diagnostics.
+        if c == '[' && frames.len <= 2 && reader.report < 0 {
+            let outer = if frames.len == 2 { nodes[frames[1].at].key } else { "" };
             let name = nodes[index].key;
-            if (outer == "params" && name == "diagnostics") || (outer == "result" && name == "items") {
+            if (outer == "params" && name == "diagnostics") || (outer == "result" && name == "items") ||
+               (frames.len == 1 && name == "result") {
                 reader.report = index;
                 reader.report_start = reader.pos;
             }

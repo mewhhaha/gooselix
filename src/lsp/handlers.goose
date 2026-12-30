@@ -103,6 +103,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.method == req::InlayHintRequest { receive_inlays(c.client, r, value); return; }
     if r.id == 0 || stale_request(r) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
+    if has_rows(c, r) { display_rows(r); return; }
     if hint_request(r) { receive_action_hint(r, value); return; }
     let method = r.method;
     if method == req::Initialize {
@@ -251,6 +252,23 @@ fn large_predecessor(c: Connection, root: json::Node?) -> bool {
     true
 }
 
+fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
+    let list = incoming::reader.report;
+    if list < 0 { return true; }
+    let root .= incoming::node(0);
+    if rpc::classify(root) != rpc::Kind.Success { return true; }
+    let result_index = incoming::member(0, "result");
+    if result_index != list && incoming::member(result_index, "items") != list { return true; }
+    let id = rpc::integer(root, "id");
+    for r in rpc::pending(c.wire) {
+        if r.id != id || r.save || stale_request(r) { continue; }
+        if r.method == req::Completion { return prepare_options(c, list, payload, deadline_ns); }
+        if result_index == list { return project_rows(c, r, list, deadline_ns); }
+        break;
+    }
+    true
+}
+
 fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     let at, len = rpc::frame_range(c.wire);
     if at < 0 { return false; }
@@ -274,7 +292,8 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     }
     let state = incoming::step(payload, deadline_ns);
     if state == incoming::Result.Pending { return false; }
-    if state == incoming::Result.Ready && !prepare_diagnostics(c, payload, deadline_ns) { return false; }
+    if state == incoming::Result.Ready && (!prepare_diagnostics(c, payload, deadline_ns) ||
+       !prepare_rows(c, payload, deadline_ns)) { return false; }
     c.wire.consumed = at + len;
     if state == incoming::Result.Ready { dispatch_parsed(c, incoming::node(0)); }
     else if state == incoming::Result.Overflow { c.wire.failed = true; }
