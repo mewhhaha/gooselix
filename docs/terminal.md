@@ -720,6 +720,11 @@ to use the latest helper.
   array. It checks that an oversized tree or capture list leaves the
   parsed document usable for smaller viewport queries. Both targets
   require network access on the first run.
+- Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
+  time selecting a whole file and moving the head of the selection.
+  The benchmark checks the scalar count on every status line for both
+  ASCII and mixed UTF-8 documents. It reports the first selection and
+  subsequent endpoint motions separately.
 - After building the grammars, run
   `python3 -B tests/latency.py --grammar-runtime build/ts_check/runtime --size-mib 8 24`.
   This measures inserts inside Python comments near both ends of a file and

@@ -1,4 +1,4 @@
-"""Measure interactive insert latency. This is a local benchmark, not a time limit."""
+"""Measure interactive insert and selection latency using synchronized terminal frames."""
 
 import argparse
 import fcntl
@@ -13,14 +13,18 @@ import tempfile
 import termios
 import time
 
+from terminal import Frames
+
 ROOT = Path(__file__).resolve().parents[1]
 FRAME_END = b"\x1b[?2026l"
 MIB = (b"x" * 63 + b"\n") * 16384
+MIXED_MIB = ("红色α🙂a" * 4 + "abcdefghijk\n").encode() * 16384
+assert len(MIXED_MIB) == len(MIB) == 1 << 20
 # Edit inside comments to preserve the grammar's structure at both ends.
 PYTHON_MIB = (b"# " + b"x" * 2045 + b"\n") * 512
 
 
-def frame(master, keys=b""):
+def frame(master, keys=b"", screen=None):
     start = time.monotonic()
     if keys:
         os.write(master, keys)
@@ -30,7 +34,10 @@ def frame(master, keys=b""):
         if not select.select([master], [], [], remaining)[0]:
             raise TimeoutError(f"Missing frame after {keys!r}, last output {data[-160:]!r}")
         data.extend(os.read(master, 65536))
-    return 1000 * (time.monotonic() - start)
+    elapsed = 1000 * (time.monotonic() - start)
+    if screen is not None:
+        screen.feed(data)
+    return elapsed
 
 
 def python_parsers(pid):
@@ -51,7 +58,23 @@ def python_parsers(pid):
     return helpers
 
 
-def bench(editor, root, size, place, count, runtime=None, lexical=False):
+def measure_selection(master, screen, length, count):
+    """Select the entire file, then move one edge between the last two scalars."""
+    def sample(keys, expected):
+        elapsed = frame(master, keys, screen)
+        # The status line is one row above the command bar.
+        status = "".join(screen.rows[26])
+        assert status.startswith(f" {expected} chars "), (keys, status, expected)
+        return elapsed
+
+    first = sample(b"%", length)
+    sample(b"v", length)
+    samples = [sample(b"h", length - 1) if i % 2 == 0 else sample(b"l", length)
+               for i in range(count)]
+    return first, samples
+
+
+def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None):
     python = runtime is not None or lexical
     filename = "large.py" if python else "large.txt"
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8", HOME=str(root),
@@ -64,8 +87,18 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False):
         start = time.monotonic()
         process = subprocess.Popen([editor, "-c", root / "config.toml", filename],
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
-        frame(master)
+        screen = Frames() if length is not None else None
+        frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
+        if length is not None:
+            first, samples = measure_selection(master, screen, length, count)
+            os.write(master, b"\x1b[27u:q!\r")
+            if process.wait(timeout=30):
+                raise RuntimeError(f"Editor failed with exit status {process.returncode}")
+            print(f"{editor}  {size:3d} MiB {place:5}  select {first:6.2f} ms  "
+                  f"move median {statistics.median(samples):7.2f} ms  "
+                  f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
+            return True
         enter = b"li" if python else b"i"
         frame(master, enter if place == "start" else b"geA")
         before = python_parsers(process.pid) if runtime else set()
@@ -107,6 +140,8 @@ def main():
                         help="Measure incremental parsing with an installed Python grammar")
     syntax.add_argument("--lexical", action="store_true",
                         help="Measure the same Python edits without an installed grammar")
+    syntax.add_argument("--selection", action="store_true",
+                        help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
     runtime = args.grammar_runtime.resolve() if args.grammar_runtime else None
     if runtime and not (runtime / "grammars/python.so").is_file():
@@ -119,15 +154,22 @@ def main():
         parser.error("sample count and file sizes must be positive")
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        (root / "config.toml").write_text(
-            "[editor]\nauto-completion=false\n[editor.lsp]\nenable=false\n")
+        config = "[editor]\nauto-completion=false\n[editor.lsp]\nenable=false\n"
+        if args.selection:
+            config += '[editor.statusline]\nleft=["primary-selection-length","mode","position"]\nright=[]\n'
+        (root / "config.toml").write_text(config)
         ok = True
+        block = PYTHON_MIB if python else MIB
+        scenarios = [("end", block), ("start", block)]
+        if args.selection:
+            scenarios = [("ascii", MIB), ("mixed", MIXED_MIB)]
         for size in args.size_mib:
-            for place in ["end", "start"]:
+            for place, data in scenarios:
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
-                        file.write(PYTHON_MIB if python else MIB)
-                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical)
+                        file.write(data)
+                length = len(data.decode()) * size if args.selection else None
+                ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical, length)
         if not ok:
             raise SystemExit("Some runs lost the Python parser. Check the installed helper and "
                              "the 500 ms parse deadline before comparing native timings.")
