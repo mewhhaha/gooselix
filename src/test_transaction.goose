@@ -34,6 +34,32 @@ fn editing() {
     assert(!hx::prepare(t,text.len));
 }
 
+fn arena_edits() {
+    var text: u8[>..] = "abc🌿 xyz";
+    var t = hx::Transaction {};
+    hx::change(t,0,1,"ABC");
+    let start = t.data.len;
+    t.data.append("β");
+    hx::change_from(t,1,3,start);
+    hx::change_from(t,7,7,t.data.len);
+    assert(t.edits.len == 2 && t.offset == 2);
+    hx::change_from(t,8,11,t.data.len);
+    assert(t.edits.len == 3 && t.offset == -1);
+    assert(hx::prepare(t,text.len) && t.edits.len == 2 && t.offset == -1);
+    var inverse = hx::Transaction {};
+    hx::invert(text,t,inverse);
+    hx::apply_text(text,t);
+    assert(text == "ABCβ🌿 ");
+    hx::apply_text(text,inverse);
+    assert(text == "abc🌿 xyz");
+
+    hx::reset(t);
+    t.data.append("bad");
+    hx::change_from(t,1,3,0);
+    hx::change_from(t,2,4,t.data.len);
+    assert(!hx::prepare(t,text.len));
+}
+
 fn branching() {
     var text: u8[>..] = "x";
     var ranges: hx::Range[>..] = [hx::range(1,0)];
@@ -72,6 +98,7 @@ fn branching() {
 
 fn main() {
     editing();
+    arena_edits();
     branching();
     print("transaction and history tests passed");
 }

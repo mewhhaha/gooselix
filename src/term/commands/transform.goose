@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import core.chars;
+import core.case_conversion;
 import core.command_line;
 import core.graphemes;
 import core.increment;
@@ -14,47 +15,45 @@ import view.editor;
 import view.encoding;
 import view.transcode;
 import term.commands.options;
-import view.register;
 
 fn increment(e: Editor&, sign: i64) {
     var t = hx::Transaction {};
     var amount = count(e)*sign;
-    var out: u8[>..] = [];
     for r in e.ranges {
         let start = hx::lo(r)+t.offset;
-        out.clear();
-        if hx::increment(hx::fragment(e.text,r),amount,out) {
-            hx::change(t,hx::lo(r),hx::hi(r),out);
-            t.selection.push(hx::range(start,start+out.len));
-        } else { t.selection.push(hx::range(start,hx::hi(r)+t.offset)); }
+        let a = t.data.len;
+        if hx::increment(hx::fragment(e.text,r),amount,t.data) {
+            hx::change_from(t,hx::lo(r),hx::hi(r),a);
+        }
+        t.selection.push(hx::range(start,hx::hi(r)+t.offset));
         if e.register == '#' { amount += sign; }
     }
     if t.edits.len > 0 && apply(e,t) && e.mode == Mode.Select { e.mode = Mode.Normal; }
 }
 
-fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
-    if e.ranges.len < 2 { fail(e,"'sort': Sorting requires multiple selections. Hint: split selection first"); return; }
-    var keys = reg::Values {};
-    var order: i64[>..] = [];
-    var lowered: u8[>..] = [];
-    for r,i in e.ranges {
-        let part = hx::fragment(e.text,r);
-        if insensitive {
-            lowered.clear();
-            var pos = 0;
-            while pos < part.len {
-                let ch,end = hx::decode_char(part,pos);
-                hx::append_lowercase(lowered,ch);
-                pos = end;
-            }
-            reg::add(keys,lowered);
-        } else { reg::add(keys,part); }
-        order.push(i);
-    }
-    sort(order[..]) { a,b =>
-        let cmp = compare(reg::get(keys,a),reg::get(keys,b));
+fn sort_indices(text: const u8[:], keys: const hx::Range[:], order: i64[:], reverse: bool) {
+    sort(order) { a,b =>
+        let cmp = compare(hx::fragment(text,keys[a]),hx::fragment(text,keys[b]));
         if cmp == 0 { a < b } else if reverse { cmp > 0 } else { cmp < 0 }
     }
+}
+
+fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
+    if e.ranges.len < 2 { fail(e,"'sort': Sorting requires multiple selections. Hint: split selection first"); return; }
+    var order: i64[>..] = [];
+    for i in e.ranges.len { order.push(i); }
+    // Sort references to the original slices or their full lowercase
+    // mappings. Equal keys retain selection order in either direction.
+    if insensitive {
+        var lowered: u8[>..] = [];
+        var keys: hx::Range[>..] = [];
+        for r in e.ranges {
+            let start = lowered.len;
+            hx::to_lower_case(hx::fragment(e.text,r),lowered);
+            keys.push(hx::range(start,lowered.len));
+        }
+        sort_indices(lowered,keys,order,reverse);
+    } else { sort_indices(e.text,e.ranges,order,reverse); }
     var t = hx::Transaction {};
     for r,i in e.ranges { hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(e.text,e.ranges[order[i]])); }
     let _ = apply(e,t);

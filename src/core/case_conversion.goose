@@ -61,26 +61,27 @@ fn to_lower_case_with(text: const u8[:], out: u8[>..]&) {
 
 // String lowercasing handles Greek final sigma using the surrounding
 // cased scalars. switch_case instead maps individual characters.
-fn cased_after(text: const u8[:], pos: i64) -> bool {
+fn cased_neighbor(text: const u8[:], pos: i64, before: bool) -> bool {
     var p = pos;
-    while p < text.len {
-        let ch, next = decode_char(text, p);
+    while (before && p > 0) || (!before && p < text.len) {
+        if before { p = prev_char(text,p); }
+        let ch,next = decode_char(text,p);
         let attr = unicode_attrs(ch);
         if (attr & 4096) == 0 { return (attr & 2048) != 0; }
-        p = next;
+        if !before { p = next; }
     }
     return false;
 }
 
 fn to_lower_case(text: const u8[:], out: u8[>..]&) {
+    // Sigma itself is cased, so scanning adjacent case-ignorable runs
+    // visits each run at most twice. Other letters need no context.
     var p = 0;
-    var cased = false;
     while p < text.len {
-        let ch, next = decode_char(text, p);
-        if ch == 0x3A3 && cased && !cased_after(text, next) { push_utf8(out, 0x3C2); }
-        else { append_lowercase(out, ch); }
-        let attr = unicode_attrs(ch);
-        if (attr & 4096) == 0 { cased = (attr & 2048) != 0; }
+        let ch,next = decode_char(text,p);
+        if ch == 0x3A3 && cased_neighbor(text,p,true) && !cased_neighbor(text,next,false) {
+            push_utf8(out,0x3C2);
+        } else { append_lowercase(out,ch); }
         p = next;
     }
 }

@@ -28,6 +28,7 @@ EXPECTED = {
     "nesting": "e3aafc6eb7f332ff6e9ca34b71e1cadf537dafefc77f2108bab2ffb378f2a9c2",
     "alternatives": "6e6aadf79e2f48f68d92912926802af44ea4c89f891608df372b0a2e7b5c8bdd",
     "grammar": "b79914af478cf9df42f055cbab91ed7103cde1519f5d271781fcd7d4832885c4",
+    "boundaries": "801eaa6bd46999fd7e5fd4e45a2869834db2e4134aec51b6874fd57db7a6f40d",
     "increments": "fe2d71662bd83998c80aef26b48a910a07d8d6299e461a4032243605195e32b4",
     "casing": "7ef6a5c626bdbb2df4ae1bc887ffebe72c8e1a57457b56963c834cd91b44f779",
     "indent": "4c7f5fae01a1096252b2f8587646c4f90925f7c2da5ddeff078c5516a98c925f",
@@ -507,6 +508,48 @@ def pairs():
     return cases
 
 
+def increment_boundaries():
+    # Keep asymmetric limits of the signed decimal and unsigned radix paths.
+    # Repeated separators can survive a carry, borrow, or change of sign.
+    rng = random.Random(4809)
+    amounts = [
+        -(2**63), -(2**63) + 1, -(2**32) - 1, -(2**32), -10001, -999, -12, -2, -1,
+        0, 1, 2, 13, 999, 10001, 2**32, 2**32 + 1, 2**63 - 2, 2**63 - 1,
+    ]
+    edges = [2**n + d for n in (0, 31, 32, 63, 64, 95, 96, 127, 128) for d in (-1, 0, 1)]
+    cases = []
+    for i in range(22528):
+        radix = rng.choice(["x", "X", "b", "o", "d", "d"])
+        value = rng.choice(edges) if i % 2 else 10 ** rng.randrange(1, 39) + rng.randrange(-5, 6)
+        digits = format(value, radix).zfill(rng.randrange(1, 84))
+        size = rng.randint(1, 12)
+        width = rng.randint(1, 5)
+        groups = [digits[j : j + size] for j in range(0, len(digits), size)]
+        number = groups[0]
+        for group in groups[1:]:
+            number += "_" * (width if i % 3 else rng.randrange(7)) + group
+        sign = rng.choice(["+", "-", "", "", ""]) if radix == "d" else rng.choice(["", "", "+"])
+        prefix = "" if radix == "d" else "0" + radix.lower()
+        number = prefix + sign + rng.choice(["", "", "_", "___"]) + number
+        cases.append(f"I\t{rng.choice(amounts)}\t{number}")
+    # Midnight and the minimum/maximum chrono time delta for each unit.
+    formats = [
+        "0000-01-01", "0000/02/29", "9999-12-31", "Sat Jan 01 2000", "Fri Jan 01 2000",
+        "01-Jan-2000", "1999 Dec 31", "Feb 29, 2000", "Feb 29, 1900", "11:59 AM",
+        "11:59:59 pm", "12:00 am", "12:00:00 PM", "00:00", "23:59", "23:59:59",
+        "23:59:60", "00:01 am", "00:59:59 pm", "24:00", "0000/01/01 00:01",
+        "9999-12-31 23:59:59", "2000-02-29 12:00", "2024/01/01 00:01:02",
+    ]
+    limits = [
+        1440, 365, 366, 36524, 146097, 100000000,
+        (2**63 - 1) // 60000, (2**63 - 1) // 86400000,
+    ]
+    amounts += [s * n + d for n in limits for d in (-1, 0, 1) for s in (-1, 1)]
+    for text in formats:
+        cases.extend(f"I\t{amount}\t{text}" for amount in amounts)
+    return cases
+
+
 def increments():
     rng = random.Random(935)
     cases = []
@@ -956,6 +999,7 @@ def main():
             ("comments", comments),
             ("pairs", pairs),
             ("increments", increments),
+            ("boundaries", increment_boundaries),
             ("casing", casing),
             ("indent", indent),
             ("regex", regex),

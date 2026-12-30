@@ -239,6 +239,12 @@ fn pair_tests() {
     out.clear();
     hx::to_lower_case("ΟΣ ΣΟ", out);
     assert(out == "ος σο");
+    out.clear();
+    hx::to_lower_case_with("ΟΣ ΣΟ",out);
+    assert(out == "οσ σο");
+    out.clear();
+    hx::to_lower_case("Ο'Σ ΆΣ ΒΣ:Κ",out);
+    assert(out == "ο'ς άς βσ:κ");
 }
 
 fn check_comment(original: const u8[:], token: const u8[:], expected: const u8[:]) {
@@ -1172,6 +1178,18 @@ fn check_increment(text: const u8[:], amount: i64, expected: const u8[:]) {
 }
 
 fn increment_tests() {
+    // The formatting arena can already hold earlier edits. A carry
+    // repeats full separator runs even when a group is very wide.
+    var digits: u8[>..] = "9";
+    for _ in 500000 { digits.push('_'); }
+    digits.push('9');
+    var values: u8[>..] = "prefix";
+    assert(!hx::increment("0b2",1,values) && values == "prefix");
+    assert(hx::increment(digits,1,values));
+    assert(values.len == 1000009 && values[..7] == "prefix1");
+    assert(values[7..500007] == digits[1..500001]);
+    assert(values[500007] == '0' && values[1000008] == '0');
+    assert(values[500008..1000008] == digits[1..500001]);
     check_increment("170141183460469231731687303715884105727",1,"170141183460469231731687303715884105727");
     check_increment("-170141183460469231731687303715884105728",-1,"-170141183460469231731687303715884105728");
     check_increment("0xffffffffffffffffffffffffffffffff",1,"0x00000000000000000000000000000000");

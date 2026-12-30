@@ -55,33 +55,52 @@ fn pop_digit(v: Integer&, base: i64) -> i64 {
     return remainder;
 }
 
-// Count separator positions in digits from the right. Repeated underscores
-// share a position, so growth repeats the complete leftmost group.
-fn format_integer(text: const u8[:], digits: const u8[:], prefix: i64, out: u8[>..]&) {
-    var separators: i64[>..] = [];
-    var from_right = 0;
-    for i in text.len {
-        if text[text.len - 1 - i] == '_' {
-            if from_right < digits.len { separators.push(from_right); }
-        } else { from_right += 1; }
-    }
-    if digits.len + separators.len > text.len && separators.len > 0 {
-        let last = separators.len - 1;
-        var start = last;
-        while start > 0 && separators[start - 1] == separators[last] { start -= 1; }
-        let spacing = separators[last] - (if start > 0 { separators[start - 1] } else { 0 });
-        var idx = separators[last] + spacing;
-        while spacing > 0 && idx < digits.len - prefix {
-            for _ in last - start + 1 { separators.push(idx); }
-            idx += spacing;
+// Copy [start,end) of the formatted number, excluding separators. Only
+// the significant digits are buffered. Prefixes and zero padding can
+// change length independently when the result crosses zero.
+fn write_digits(digits: const u8[:], prefix: const u8[:], total: i64,
+                start: i64, end: i64, out: u8[>..]&) {
+    if start < prefix.len { out.append(prefix[start..min(end,prefix.len)]); }
+    let first = total-digits.len;
+    for _ in max(start,prefix.len)..min(end,first) { out.push('0'); }
+    for i in max(start,first)..end { out.push(digits[total-1-i]); }
+}
+
+// The Rust implementation stores each separator's distance from the
+// right. Equivalently, shift each run by the change in digit count. Walk
+// the input left-to-right so a million underscores still take one append.
+fn format_integer(text: const u8[:], digits: const u8[:], prefix: const u8[:],
+                  original: i64, width: i64, first: i64, out: u8[>..]&) {
+    let total = prefix.len+max(width,digits.len);
+    var written = 0;
+    var at = first+total-original;
+    var p = first;
+    while p < text.len {
+        let start = p;
+        while p < text.len && text[p] == '_' { p += 1; }
+        let end = p;
+        while p < text.len && text[p] != '_' { p += 1; }
+        let spacing = p-end;
+        // A carry can add whole groups. Repeat the leftmost run only
+        // between digits, never between the prefix and its first digit.
+        if start == first && total > original {
+            var next = at;
+            while next > prefix.len+spacing { next -= spacing; }
+            while next < at {
+                write_digits(digits,prefix,total,written,next,out);
+                out.append(text[start..end]);
+                written = next;
+                next += spacing;
+            }
         }
+        if at > 0 {
+            write_digits(digits,prefix,total,written,at,out);
+            out.append(text[start..end]);
+            written = at;
+        }
+        at += spacing;
     }
-    var n = separators.len;
-    for i in digits.len {
-        let idx = digits.len - 1 - i;
-        out.push(digits[idx]);
-        while n > 0 && separators[n - 1] == idx { out.push('_'); n -= 1; }
-    }
+    write_digits(digits,prefix,total,written,total,out);
 }
 
 fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
@@ -96,9 +115,10 @@ fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
     var width = 0;
     var zero_fill = base != 10;
     var upper = 0;
+    var first = text.len;
     for i in start..text.len {
         let ch = text[i];
-        if ch == '_' { continue; }
+        if ch == '_' { first = min(first,i); continue; }
         if width == 0 && (ch == '+' || (ch == '-' && base == 10)) {
             sign = ch == '-';
             width += 1;
@@ -112,6 +132,7 @@ fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
         width += 1;
     }
     if width == 0 || text[text.len - 1] == '+' || text[text.len - 1] == '-' { return false; }
+    let original = start+width;
     if base == 10 {
         if negative(value) && (!sign || value.words != [0,0,0,SIGN]) { return false; }
         if sign { negate(value); }
@@ -122,14 +143,12 @@ fn integer(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
     let minus = negative(value);
     if minus { negate(value); }
     let alphabet = if upper > 0 { "0123456789ABCDEF" } else { "0123456789abcdef" };
-    var digits: u8[>..] = [];
+    var digits: u8[..128] = [];
     while true {
         digits.push(alphabet[pop_digit(value,base)]);
         if zero(value) { break; }
     }
-    while zero_fill && digits.len < width { digits.push('0'); }
-    if minus { digits.push('-'); }
-    if base != 10 { digits.push(text[1]); digits.push('0'); }
-    format_integer(text,digits,if minus { 1 } else { start },out);
+    let prefix = if minus { "-" } else { text[..start] };
+    format_integer(text,digits,prefix,original,if zero_fill { width } else { 0 },first,out);
     return true;
 }

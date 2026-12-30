@@ -21,12 +21,21 @@ root struct Transaction {
     offset: i64 = 0,
 }
 
+// A formatter can append its output directly to the insertion arena.
+// The span a..data.len belongs to this edit. Empty insertions at an
+// empty range are no-ops, just as when using change().
+fn change_from(t: Transaction&, start: i64, end: i64, a: i64) {
+    let b = t.data.len;
+    assert(a >= 0 && a <= b);
+    if start == end && a == b { return; }
+    t.edits.push(Edit { start:start, end:end, a:a, b:b });
+    t.offset += b-a-(end-start);
+}
+
 fn change(t: Transaction&, start: i64, end: i64, insert: const u8[:]) {
-    if start == end && insert.len == 0 { return; }
     let a = t.data.len;
     t.data.append(insert);
-    t.edits.push(Edit { start:start, end:end, a:a, b:t.data.len });
-    t.offset += insert.len - (end-start);
+    change_from(t,start,end,a);
 }
 
 fn delete(t: Transaction&, start: i64, end: i64) {

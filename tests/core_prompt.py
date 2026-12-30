@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_transform": "7d0ae524586d9c6f571747d877a2206a1348b08b0e1bfebebe585484c424105e",
     "multi_objects": "56d58c9e35eb4cd024605bbed779f896efc3246a188b0fdf11daafa415f6dc58",
     "multi_delete": "1c602aad527bd302bfed0b569d3859b2f5b2d9af9e6997e7910dc7e7d426fdd2",
     "multi_motion": "63edd88075202fc727fbbf512fe7e2fc67c12a92bc58c306fadc3847cb991b6c",
@@ -297,6 +298,50 @@ def multi_motion():
 
 
 # fmt: off
+def multi_transform():
+    # Sorting uses str::to_lowercase, including contextual final sigma.
+    # Preserve the input order for ties even when the sort is reversed.
+    rng = random.Random(9843)
+    orders = [
+        ["οσ", "ΟΣ"], ["ΟΣ", "ος", "οσ"], ["Ο'Σ", "ο'σ", "ο'ς"],
+        ["AΣ:B", "AΣ:\u0301", "Aς:b", "aσ:b"], ["K", "K", "k", "ß", "ẞ", "ss"],
+        ["alpha", "Alpha", "ALPHA", "z", "z"], ["Σ", "σ", "ς", "ΣΣ"],
+        ["α\nβ", "α\r\nβ", "γδ", "1", "🇬🇧"], ["👨‍👨‍👦‍👧", "👨", "👩‍🔬"],
+        ["İ", "i\u0307", "I", "ı"], ["AΣ", "AΣ️", "AΣ️B", "aς", "aσ"],
+    ]
+    values = [
+        "1", "9", "10", "9__9", "000", "-001", "+008", "-000", "0x0B_AF", "0xff", "0x_00",
+        "0x_Ff_ff", "0o0777", "0b0111", "0b1111", "0x+ff", "0f", "0o9", str(2**127 - 1),
+        str(-(2**127)), "23:59", "11:59:01 am", "12:01 PM", "2024-02-28", "2000/02/29 12:29:23",
+        "2023-02-29", "Sat Jan 01 2000", "Feb 29, 2000", "0000-01-01", "9999-12-31",
+        "-", "９", "NaN", "e\u0301", "🌿", "⏰ 23:59",
+    ]
+    corpus = [part for order in orders for part in order] + values
+    for i in range(2048):
+        if i < 1024:
+            parts = (orders[i // 8] if i // 8 < len(orders)
+                     else rng.choices(corpus, k=rng.randrange(1, 25)))
+            flags = ["", " -i", " -r", " -r -i", " --insensitive", " --reverse",
+                     " --insensitive --reverse", " -i --reverse"][i % 8]
+            keys = ":sort" + flags.replace(" ", "<space>") + "<ret>"
+        else:
+            parts = rng.choices(values, k=rng.randrange(1, 21))
+            keys = (rng.choice(["", "", '"#', '"#', '"a']) + rng.choice(["", "2", "7", "100", "12345"])
+                    + rng.choice(["<C-a>", "<C-x>"]))
+        gap = rng.choice([" ", " ", "\n", "\r\n", "—", "🐚\t"])
+        ranges = []
+        p = 0
+        for part in parts:
+            end = p + len(part.encode())
+            ranges.append([p, end] if rng.randrange(2) else [end, p])
+            p = end + len(gap.encode())
+        if rng.randrange(5) == 0:
+            keys = "v" + keys
+        keys += rng.choice(["", "", "", "", "u", "uU", ";"])
+        yield {"input": gap.join(parts) + rng.choice(["", "\n"]), "ranges": ranges,
+               "primary": rng.randrange(len(ranges)), "keys": keys, "commands": True}
+
+
 def multi_objects():
     rng = random.Random(78812)
     operators = [
@@ -780,6 +825,7 @@ def main():
             multi_indent,
             multi_motion,
             multi_objects,
+            multi_transform,
             multi_delete,
             viewport,
             wrapped_search,
