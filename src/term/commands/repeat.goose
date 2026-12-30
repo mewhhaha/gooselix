@@ -2,6 +2,13 @@
 // A completion may come from disk or a server, so replay the accepted
 // transaction at the new cursor instead of requesting the item again.
 namespace editor;
+import std;
+import core.auto_pairs;
+import core.graphemes;
+import core.selection;
+import core.unicode_tables;
+import term.keymap;
+import term.commands.insert;
 import core.chars;
 import platform.linux;
 import core.comment;
@@ -16,6 +23,95 @@ import lsp.result;
 fn repeating_insert(e: const Editor&) -> bool {
     for frame in e.replaying { if frame.name == -3 { return true; } }
     return false;
+}
+
+// Dot repeats the command which entered Insert and its recorded keys.
+// An unbound run of printable scalars followed by Escape can be applied
+// as one transaction when none of the keys can trigger another command,
+// an auto-pair or a change to the original grapheme under the cursor.
+fn plain_insert(e: const Editor&, out: u8[>..]&) -> bool {
+    var key: u8[>..] = [];
+    var p = 0;
+    while p < e.last_insert.len {
+        p = keys::parse_macro(e.last_insert,p,key);
+        if p < 0 || keys::override_index(e.config,"insert","",key) >= 0 { return false; }
+        if key == "esc" { return p == e.last_insert.len; }
+        if keys::lookup("insert","",key) >= 0 { return false; }
+        let ch = keys::printable(key);
+        if ch < 0 || (hx::grapheme_attrs(ch)&15) != ucd::GCB_OTHER ||
+           (e.config.auto_pairs && hx::pair_key(ch,e.config.pairs)) { return false; }
+        push_utf8(out,ch);
+    }
+    false
+}
+
+fn repeat_plain(e: Editor&, n: i64) -> bool {
+    if n <= 1 || e.sticky.len > 0 || e.insert_changes.len > 0 || repeating_insert(e) { return false; }
+    if e.insert_command == "normal_mode" && e.last_insert.len == 0 {
+        normal_mode(e);
+        return true;
+    }
+    let append = e.insert_command == "append_mode";
+    if !append && e.insert_command != "insert_mode" { return false; }
+    if !append && e.restore_cursor { return false; }
+    var unit: u8[>..] = [];
+    if !plain_insert(e,unit) { return false; }
+    let last = e.ranges[e.ranges.len-1];
+    let newline = append && hx::hi(last) == e.text.len && last.anchor != last.head;
+    // An empty cursor at EOF suppresses the extra newline. A selection
+    // ending at that cursor then changes its target after the first pass.
+    if append && last.anchor == last.head && e.ranges.len > 1 &&
+       hx::hi(e.ranges[e.ranges.len-2]) == last.head { return false; }
+    // At EOF append can create a CRLF from an existing lone carriage
+    // return. That changes the initial selection before the first key.
+    if newline && e.text[e.text.len-1] == '\r' { return false; }
+    if unit.len > 0 {
+        let first = hx::char_at(unit,0);
+        let attrs = hx::grapheme_attrs(first);
+        let space = e.config.auto_pairs && hx::char_is_space(first);
+        for r in e.ranges {
+            let at = if append { hx::hi(r) } else { hx::lo(r) };
+            if !stable_target(e.text,at,attrs,hx::char_at(e.text,at)) ||
+               (space && hx::possible_pair(e.text,at,first,e.config.pairs)) { return false; }
+        }
+    }
+    let bytes = unit.len*n;
+    let budget = edit_budget(e,true);
+    let extra = if newline { eol(e.docs[e.doc]).len } else { 0 };
+    var targets = e.ranges.len;
+    if append && targets > 1 && bytes > (min(budget.bytes,budget.history)-extra)/targets {
+        // Append merges adjacent selections before typing. Count the
+        // merged ranges before rejecting a large but valid operation.
+        var extended: hx::Range[>..] = [];
+        for r in e.ranges { extended.push(hx::range(hx::lo(r),hx::next_grapheme(e.text,hx::hi(r),true))); }
+        var primary = e.primary;
+        hx::normalize(extended,primary);
+        targets = extended.len;
+    }
+    if extra > budget.bytes || bytes > (budget.bytes-extra)/targets {
+        let _ = edit_failure(e,hx::EditFailure.Document);
+        return true;
+    }
+    if extra > budget.history || bytes > (budget.history-extra)/targets {
+        let _ = edit_failure(e,hx::EditFailure.History);
+        return true;
+    }
+    insert_mode(e,append);
+    if unit.len > 0 && !e.error {
+        var t = hx::Transaction {};
+        t.budget = edit_budget(e,true);
+        for r in e.ranges {
+            let at = hx::cursor(e.text,r,true);
+            if !hx::edit_fits(t,bytes,1) { break; }
+            let start = t.data.len;
+            hx::repeat_bytes(t.data,unit,n);
+            t.selection.push(shifted(ordinary_insert(r,at,bytes),t.offset));
+            hx::change_from(t,at,at,start);
+        }
+        let _ = apply(e,t);
+    }
+    normal_mode(e);
+    return true;
 }
 
 fn completion_point(e: Editor&) {

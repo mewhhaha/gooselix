@@ -156,6 +156,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             return;
         }
         if key == "." && e.prefix.len == e.sticky.len {
+            if repeat_plain(e,count(e)) { finish_action(e); return; }
             var repeat: u8[>..] = [];
             repeat.append(e.last_insert);
             queue_macro(e,-3,repeat,count(e));

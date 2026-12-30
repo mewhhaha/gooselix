@@ -186,9 +186,17 @@ fn app_key(e: Editor&, key: const u8[:]) {
 fn dispatch(e: Editor&, key: const u8[:]) {
     app_key(e,key);
     var replay: u8[>..] = [];
-    while !e.quit && next_replay(e,replay) {
-        let frame = e.replaying[e.replaying.len-1];
+    var before: hx::Range[>..] = [];
+    var check_stable = false;
+    while !e.quit && next_replay(e,replay,check_stable) {
+        let i = e.replaying.len-1;
+        let frame = e.replaying[i];
+        let primary = e.primary;
+        if check_stable { before.clear(); before.append(e.ranges); }
         app_key(e,replay);
+        if check_stable && e.replaying.len == i+1 && e.primary == primary && before[..] == e.ranges[..] {
+            e.replaying[i].remaining = 1;
+        }
         if frame.name == -3 { repeat_completion(e,frame.pos-frame.first); }
     }
 }

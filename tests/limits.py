@@ -22,6 +22,26 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def repeat_limits(root):
+    data = b"a\n"
+    for keys in [
+        "1000000000.", "i<esc>1000000000.", "a<esc>1000000000.",
+        "QlQ1000000000q", "QhQ1000000000q", "QxQ1000000000q",
+        "Q<esc>Q1000000000q", "QjQ1000000000q", "QwQ1000000000q",
+    ]:
+        check(root, keys, data=data, expected=data)
+    check(root, "iX<esc>1000000000.", data=data, message=b"document size limit", expected=b"Xa\n")
+    check(root, "aX<esc>1000000000.", data=data, message=b"document size limit", expected=b"aX\n")
+    check(root, "iabc<esc>3000000.", data=data, expected=b"abc"*3000001+data)
+    check(root, "iabc<esc>3000000.u", data=data, expected=b"abc"+data)
+    check(root, "aX<esc>3000000.uU", data=data, expected=b"a"+b"X"*3000001+b"\n")
+    check(root, "i🙂<esc>100000.", data=data, expected="🙂".encode()*100001+data)
+    many = data*4096
+    check(root, "%sa<ret>iX<esc>5000.", data=many, message=b"document size limit", expected=b"Xa\n"*4096)
+    check(root, "%sa<ret>iX<esc>4000.u", data=many, expected=b"Xa\n"*4096)
+    print("Counted dot, single-key motion macros and undo limits passed")
+
+
 def interactive_edits(root):
     # The insert and append commands are available via custom bindings.
     config = root / "interactive.toml"
@@ -381,6 +401,7 @@ if __name__ == "__main__":
         run(Path(work))
         counted_edits(Path(work))
         interactive_edits(Path(work))
+        repeat_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
         transform_limits(Path(work))

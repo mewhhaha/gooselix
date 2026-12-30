@@ -18,6 +18,8 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_dot": "741aea1be75755f3fd191e7bd02ccd4a23d7867d5d49c38997ddb53f8c3aff8e",
+    "multi_movement_macro": "67403d8f62a1c7200e96f6e7fe7fb867bf60e42ed9bd2ac830eef99154c3f037",
     "multi_history": "0ab81024b7d787dc4a0ed8b7f464ea3629665368209de7d4612b169ff315bda8",
     "multi_interactive": "6fd4e6bd78fa19358755b6bbece4d5ac48b4bf421234928ff7379a53011dc4c8",
     "multi_pending": "d18e3ac94c3c73a589c7dbec58d6a9104639e37011f0457c445c0bc9f8e43559",
@@ -352,6 +354,75 @@ def multi_reorder():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def multi_dot():
+    rng = random.Random(941843)
+    texts = [
+        "", "abc def\n\n  A\n\nB C\n\nD\n\nx\n", "a\r\n\r\nb\r\n\r\nabc\r\n", "a\r",
+        "a(a(a)a)a [a] a\n\na b a\n\nabbbcaade\n", "🇦🇧🇨🇨🇦\n\n🇦🇧🇨🇨🇦\n\n👩‍👩‍👧‍👦\n",
+        "ábáábábác\t\n\n\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+    ]
+    events = [
+        "a", "ζ", "🙂", "<space>", "(", ")", "'", "[", "]", '"', "<tab>", "<ret>",
+        "", "", "xYz", "hello<space>world", "🙂💭", "🙂hi", "bc", "h<minus>y", "x́", "🇦", "क",
+    ]
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        keymap = ""
+        if i%16 == 3:
+            keymap = rng.choice([
+                "[keys.insert]\nx='move_char_left'\n",
+                "[keys.insert]\nx={Y='move_char_right'}\n",
+                "[keys.insert]\nesc=['move_char_left','normal_mode']\n",
+            ])
+        keys = rng.choice(["i","a","i","a","i","a","c","I","A"]) + rng.choice(events) + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "."
+        if i % 3 == 2:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_movement_macro():
+    rng = random.Random(675812)
+    texts = [
+        "", "abc def\n\n  A\n\nB C\n\nD\n\nx\n", "a\r\n\r\nb\r\n\r\nabc\r\n", "a\r",
+        "a(a(a)a)a [a] a\n\na b a\n\nabbbcaade\n", "🇦🇧🇨🇨🇦\n\n🇦🇧🇨🇨🇦\n\n👩‍👩‍👧‍👦\n",
+        "ábáábábác\t\n\n\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+    ]
+    events = ["h","l","j","k","w","b","e","W","B","E","x","X","<esc>","<home>","<end>","<left>","<right>"]
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        keymap = ""
+        if i%16 == 3:
+            keymap = rng.choice([
+                "[keys.normal]\nx='move_char_left'\n",
+                "[keys.normal]\nh='switch_case'\n",
+                "[keys.normal]\nl='move_line_down'\n",
+            ])
+        keys = "Q" + rng.choice(events) + "Q"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "q"
+        if i % 3 == 2:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w","q","2q"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            **({"keymap": keymap} if keymap else {}),
         }
 
 
@@ -1416,6 +1487,8 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_dot,
+            multi_movement_macro,
             multi_history,
             multi_interactive,
             multi_pending,

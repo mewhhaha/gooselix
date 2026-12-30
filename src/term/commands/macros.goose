@@ -3,6 +3,8 @@
 namespace editor;
 import std;
 import view.editor;
+import view.document;
+import term.keymap.default;
 import view.register;
 import term.keymap;
 
@@ -75,7 +77,34 @@ fn replay_macro(e: Editor&) {
     queue_macro(e,name,reg::get(values,0),count(e));
 }
 
-fn next_replay(e: Editor&, key: u8[>..]&) -> bool {
+// A recorded single movement key can run as one counted motion when
+// normalization cannot change an intermediate target. Word motions and
+// vertical movements, for example, can merge cursors along the way and
+// must see the selection produced by every preceding step.
+enum MotionReplay { Other, Counted, UntilStable }
+
+fn motion_replay(e: const Editor&, key: const u8[:]) -> MotionReplay {
+    if e.mode != Mode.Normal || e.prefix.len != 0 || e.pending.len != 0 ||
+       e.picker.len != 0 || e.prompt_kind.len != 0 || e.count > 0 { return MotionReplay.Other; }
+    if keys::override_index(e.config,"normal","",key) >= 0 { return MotionReplay.Other; }
+    let id = keys::lookup("normal","",key);
+    if id < 0 { return MotionReplay.Other; }
+    let cmd = keys::BINDINGS[id].command;
+    if cmd == "normal_mode" || cmd == "move_char_left" || cmd == "move_char_right" ||
+       cmd == "goto_line_start" || cmd == "goto_line_end" || cmd == "extend_to_line_bounds" {
+        return MotionReplay.Counted;
+    }
+    if cmd == "extend_line_below" || cmd == "extend_line_above" ||
+       cmd == "move_visual_line_up" || cmd == "move_visual_line_down" ||
+       cmd == "move_next_word_start" || cmd == "move_prev_word_start" || cmd == "move_next_word_end" ||
+       cmd == "move_next_long_word_start" || cmd == "move_prev_long_word_start" || cmd == "move_next_long_word_end" {
+        return MotionReplay.UntilStable;
+    }
+    MotionReplay.Other
+}
+
+fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
+    check_stable = false;
     while e.replaying.len > 0 {
         let i = e.replaying.len-1;
         let frame = e.replaying[i];
@@ -106,6 +135,13 @@ fn next_replay(e: Editor&, key: u8[>..]&) -> bool {
             e.queued.clear();
             fail(e,"Invalid macro");
             return false;
+        }
+        if frame.name >= 0 && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
+            let strategy = motion_replay(e,key);
+            if strategy == MotionReplay.Counted {
+                e.count = frame.remaining;
+                e.replaying[i].remaining = 1;
+            } else if strategy == MotionReplay.UntilStable { check_stable = true; }
         }
         e.replaying[i].pos = next;
         return true;
