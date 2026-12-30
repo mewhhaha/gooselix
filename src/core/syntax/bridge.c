@@ -58,11 +58,22 @@ static void number(uint32_t n) { put(&n, 4); }
 static void string(const char *s, uint32_t n) { number(n); put(s, n); }
 static void name(const char *s) { string(s, s ? strlen(s) : 0); }
 
-static void emit_node(TSNode node, uint32_t parent, const char *field, bool child_for_byte) {
-    number(ts_node_start_byte(node) - origin);
-    number(ts_node_end_byte(node) - origin);
+/* A hidden production ending at the cursor may contain a visible empty
+ * child. The flat node stream cannot tell whether a zero-length lookup
+ * descends into it. Ask the parser only at empty nodes. Older readers
+ * ignore the extra flag and older helpers leave this bit clear. */
+static void emit_node(TSNode root, TSNode node, uint32_t parent, const char *field, bool child_for_byte) {
+    uint32_t start = ts_node_start_byte(node), end = ts_node_end_byte(node);
+    uint32_t flags = ts_node_is_named(node) | ((uint32_t)child_for_byte << 1);
+    if (start == end) {
+        TSNode point = ts_node_descendant_for_byte_range(root, start, start);
+        if (!ts_node_is_null(point) && ts_node_start_byte(point) == start && ts_node_end_byte(point) == end)
+            flags |= 4;
+    }
+    number(start - origin);
+    number(end - origin);
     number(parent); /* One-based, zero at the root. */
-    number(ts_node_is_named(node) | ((uint32_t)child_for_byte << 1));
+    number(flags);
     name(ts_node_type(node));
     name(field);
 }
@@ -83,7 +94,8 @@ static void branch(TSNode root, uint32_t at, uint32_t limit) {
         TSNode node = ts_tree_cursor_current_node(&cursor);
         uint32_t n = ts_node_child_count(node);
         bool inside = ts_node_start_byte(node) <= at &&
-                      (at < ts_node_end_byte(node) || (eof && at == ts_node_end_byte(node)));
+                      (at == ts_node_start_byte(node) || at < ts_node_end_byte(node) ||
+                       (eof && at == ts_node_end_byte(node)));
         /* Hidden tokens can consume a gap before a visible sibling. The
          * exact seek result cannot be inferred from sibling extents. */
         bool found = false;
@@ -92,7 +104,7 @@ static void branch(TSNode root, uint32_t at, uint32_t limit) {
             found = ts_tree_cursor_goto_first_child_for_byte(&probe, at) >= 0;
             ts_tree_cursor_delete(&probe);
         }
-        emit_node(node, depth ? stack[depth-1].parent : 0,
+        emit_node(root, node, depth ? stack[depth-1].parent : 0,
                   ts_tree_cursor_current_field_name(&cursor), found);
         if (++index > 300000) { full = true; break; }
         if (n && inside) {
@@ -105,7 +117,7 @@ static void branch(TSNode root, uint32_t at, uint32_t limit) {
                     pivot = n-1;
                 }
                 if ((uint32_t)pivot > limit+1) {
-                    emit_node(ts_node_child(node,0), parent, ts_node_field_name_for_child(node,0), false);
+                    emit_node(root, ts_node_child(node,0), parent, ts_node_field_name_for_child(node,0), false);
                     ++index;
                     first = (uint32_t)pivot-limit;
                 }
@@ -175,7 +187,7 @@ static void nodes(TSNode root, uint32_t first, uint32_t past) {
     uint32_t depth = 0, cap = 0, index = 0;
     for (;;) {
         TSNode node = ts_tree_cursor_current_node(&cursor);
-        emit_node(node, depth ? parents[depth - 1] : 0, ts_tree_cursor_current_field_name(&cursor), false);
+        emit_node(root, node, depth ? parents[depth - 1] : 0, ts_tree_cursor_current_field_name(&cursor), false);
         if (full) break;
         ++index;
         if (first_child(&cursor, node, first, past)) {

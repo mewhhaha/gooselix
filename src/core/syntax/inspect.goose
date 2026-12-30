@@ -3,6 +3,7 @@
 // Anonymous symbols are quoted beside the previous token on the same line.
 namespace hx;
 import std;
+import core.syntax.node_range;
 import json;
 import core.syntax.layers;
 import core.syntax.layer_range;
@@ -40,17 +41,6 @@ fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
         if nodes[stack[stack.len-1]].named { out.push(')'); }
         stack.pop_n(1);
     }
-}
-
-// Descendant lookup uses the first byte even for a zero-length range.
-// At the trailing gap, only the root remains.
-fn descendant(nodes: const ts::Node[:], first: i64, past: i64) -> i64 {
-    var selected = 0;
-    for &n,i in nodes {
-        if n.start > first { break; }
-        if n.end > first && n.end >= past { selected = i; }
-    }
-    selected
 }
 
 fn get_scopes(language: const u8[:], text: const u8[:], pos: i64, revision: i64,

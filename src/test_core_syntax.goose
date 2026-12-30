@@ -11,8 +11,34 @@ import core.syntax;
 import core.syntax.textobject_cache;
 import core.selection;
 import core.structure;
+import core.syntax.node_range;
+
+// An incomplete expression can insert empty identifiers in front of a
+// closing delimiter, or leave them inside the preceding expression.
+fn empty_nodes() {
+    var nodes: hx::SyntaxNode[>..] = [];
+    let root = hx::add_node(nodes,-1,hx::NodeKind.Document,0,4);
+    let first = hx::add_node(nodes,root,hx::NodeKind.Scope,0,2);
+    let _ = hx::add_node(nodes,first,hx::NodeKind.Identifier,2,2);
+    let body = hx::add_node(nodes,root,hx::NodeKind.Scope,2,4);
+    let open = hx::add_node(nodes,body,hx::NodeKind.Token,2,3);
+    let missing = hx::add_node(nodes,body,hx::NodeKind.Expression,3,3);
+    let id = hx::add_node(nodes,missing,hx::NodeKind.Identifier,3,3);
+    let close = hx::add_node(nodes,body,hx::NodeKind.Token,3,4);
+    for &node in nodes { node.native = true; node.empty_at_point = node.start == node.end; }
+    assert(hx::descendant(nodes,2,2) == open);
+    assert(hx::descendant(nodes,3,3) == id);
+    assert(hx::descendant(nodes,3,4) == close);
+    assert(hx::descendant(nodes,3,4,true) == body);
+    assert(hx::covering_node(nodes,3,3,false) == close);
+    assert(hx::covering_node(nodes,3,3,true) == id);
+    assert(hx::descendant(nodes,4,4) == root);
+    nodes[missing].empty_at_point = false;
+    assert(hx::descendant(nodes,3,3) == close);
+}
 
 fn main() {
+    empty_nodes();
     if arg_count() > 1 { syntax_cases(); return; }
     ts::activate("rust");
     let rust = "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n";

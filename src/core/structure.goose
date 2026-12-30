@@ -4,6 +4,7 @@
 namespace hx;
 
 import std;
+import core.syntax.node_range;
 import core.chars;
 import core.line_ending;
 import core.match_brackets;
@@ -30,6 +31,7 @@ struct SyntaxNode {
     body: i64 = -1,
     test: bool = false,
     native: bool = false,
+    empty_at_point: bool = false,
     error: bool = false,
     open_at: i64 = -1,
 }
@@ -84,21 +86,7 @@ fn group_nodes(nodes: SyntaxNode[>..]&, first: i64, last: i64, kind: NodeKind) -
 
 fn covering_node(nodes: const SyntaxNode[:], a: i64, b: i64, named: bool) -> i64 {
     if nodes[0].native {
-        // Native nodes arrive in source preorder. The last node beginning
-        // at or before the selection is itself a match or has an ancestor
-        // that spans the selection. This avoids scanning all prior siblings.
-        var left = 0;
-        var right = nodes.len;
-        while left < right {
-            let mid = left+(right-left)/2;
-            if nodes[mid].start <= a { left = mid+1; }
-            else { right = mid; }
-        }
-        var n = max(0,left-1);
-        while n > 0 && (nodes[n].end < b || nodes[n].end <= a || (named && !nodes[n].named)) {
-            n = nodes[n].parent;
-        }
-        return n;
+        return descendant(nodes,a,b,named,!named);
     }
     var idx = 0;
     while true {
@@ -404,6 +392,7 @@ fn native_tree(text: const u8[:], source: const ts::Node[:], nodes: SyntaxNode[>
         let idx = add_node(nodes,parent,kind,entry.start,entry.end);
         nodes[idx].named = entry.named;
         nodes[idx].native = true;
+        nodes[idx].empty_at_point = entry.empty_at_point;
         nodes[idx].error = entry.kind == "ERROR";
         if parent >= 0 {
             if entry.field == "body" { nodes[parent].body = i; }

@@ -3,6 +3,7 @@
 namespace hx;
 
 import std;
+import core.syntax.node_range;
 import dictionary;
 import core.chars;
 import core.graphemes;
@@ -168,7 +169,8 @@ fn scan_siblings(text: const u8[:], nodes: const SyntaxNode[:], from: i64,
 
 fn matching_in_tree(text: const u8[:], nodes: const SyntaxNode[:], pos: i64, fuzzy: bool) -> i64 {
     if pos < 0 || pos >= text.len || (!fuzzy && !is_valid_pair(char_at(text,pos))) { return -1; }
-    var n = covering_node(nodes,pos,next_char(text,pos),false);
+    var n = if nodes[0].native { descendant(nodes,pos,pos) }
+            else { covering_node(nodes,pos,next_char(text,pos),false) };
     while n >= 0 {
         let item = nodes[n];
         let open_at = if item.open_at >= 0 { item.open_at } else { item.start };

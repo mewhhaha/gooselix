@@ -18,7 +18,7 @@ from core_indent import ROOT, corpus
 
 EXPECTED = {
     "opaque": "f451b866d288bb722a06b7f10317c3e173c201bb744ce7973db558332948cbeb",
-    "multilingual": "8d1d7cd9c9b3a8584d8e24d2b15b2496bf10ae91b7afd915edad65ce06a4d93f",
+    "multilingual": "851022379213c20358344a531e310941bc376ca104920826a581584faae7a861",
     "rust": "889301a7584e77f5ed93245d1327c47fc5185340a9fd77e98c414fb5586d2b16",
 }
 
@@ -35,6 +35,10 @@ EXAMPLES = {
         "fn main() {\n    // hello\n    /* a\n       line\n    */\n}\n",
     ],
     "python": [
+        'def msg():\n    return f"{a}{} {b}"\n',
+        'def f():\n    return f"{x:{}} {x!r:>3}"\n',
+        'if value:\n    text = f"{{{}}} {value:}"\n',
+        'class T:\n    def m(self):\n        return f"β{}🐻"\n',
         'if x:\n    txt = """\n     raw\n    next\n    """\n',
         "def add(x,\n        y):\n    if not x:\n        return y\n    return x + y\n",
         "def l(x):\n  if x:\n      y()\n      return\n  else:\n      pass\n",
