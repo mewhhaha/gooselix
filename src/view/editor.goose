@@ -159,6 +159,7 @@ root struct Editor {
     prefix: u8[>..] = [],
     sticky: u8[>..] = [],
     sticky_mode: Mode = Mode.Normal,
+    sticky_help_hidden: bool = false,
     last_motion: u8[>..] = [],
     last_char: i64 = -1,
     last_count: i64 = 1,

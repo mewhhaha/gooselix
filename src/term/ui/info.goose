@@ -23,11 +23,11 @@ fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     pause_cursor(f);
     var rows: TextLine[>..] = [];
     item_lines(body,rows);
-    var width = text_width(title);
+    var width = if rows.len == 0 { title.len } else { 0 };
     for row in rows { width = max(width,text_width(body[row.start..row.end])); }
     if fixed > 0 { width = fixed; }
     let w = min(f.bounds.width,width+4);
-    let h = min(f.bounds.height,rows.len+2);
+    let h = min(f.bounds.height,max(1,rows.len)+2);
     if w < 4 || h < 3 { return; }
     let a = rect(right(f.bounds)-w,max(0,bottom(f.bounds)-h-2),w,h);
     let base = patch(base_style(),get_style(f.theme,"ui.popup.info"));
@@ -206,19 +206,24 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
         let group = if entry.base < 0 { "" } else { keys::BINDINGS[entry.base].title };
         help_action(h,binding_key(entry,config),binding_action(entry,config),group);
     }
-    if h.events.len == 0 { return; }
+    if h.events.len == 0 { info(f,title,""); return; }
     sort(h.events) { a,b => a.group < b.group || (a.group == b.group && a.order < b.order) };
     var body: u8[>..] = [];
     var at = 0;
     for row,i in h.groups {
         let start = at;
+        let keys = body.len;
         while at < h.events.len && h.events[at].group == i {
             if at != start { body.append(", "); }
             let event = h.events[at];
             body.append(h.text[event.start..event.end]);
             at += 1;
         }
-        for _ in h.width+2-row.width { body.push(' '); }
+        // Info::new measures columns for the widest key list. Its
+        // formatting padding counts scalar values in the current list.
+        var chars = 0;
+        for ch in body[keys..] { if (ch & 192) != 128 { chars += 1; } }
+        for _ in max(0,h.width-chars)+2 { body.push(' '); }
         body.append(h.text[row.start..row.end]);
         body.push('\n');
     }
@@ -228,6 +233,12 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
 let OBJECT_HELP: const u8[:] = "w  Word\nW  WORD\np  Paragraph\nt  Type definition (tree-sitter)\nf  Function (tree-sitter)\na  Argument/parameter (tree-sitter)\nc  Comment (tree-sitter)\nT  Test (tree-sitter)\ne  Data structure entry (tree-sitter)\nm  Closest surrounding pair (tree-sitter)\ng  Change\nx  (X)HTML element (tree-sitter)\n   ... or any character acting as a pair";
 let PAIR_HELP: const u8[:] = "( or )  Parentheses\n{ or }  Curly braces\n< or >  Angled brackets\n[ or ]  Square brackets\n        ... or any character";
 let REGISTER_HELP: const u8[:] = "_  <empty>\n#  <selection indices>\n.  <selection contents>\n%  <document path>\n+  <system clipboard>\n*  <primary clipboard>";
+
+fn has_callback_info(command: const u8[:]) -> bool {
+    starts_with(command,"select_textobject_") || command == "surround_add" ||
+    command == "surround_replace" || command == "surround_delete" ||
+    command == "insert_register" || command == "select_register" || command == "copy_between_registers"
+}
 
 fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: const reg::Registers&) {
     if starts_with(command,"select_textobject_") {
@@ -246,6 +257,14 @@ fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: c
                     else if command == "select_register" { "Select register" }
                     else if pending_char < 0 { "Copy from register" } else { "Copy into register" };
         var body: u8[>..] = [];
+        var wide = false;
+        for entry in registers.list {
+            if entry.name < 128 || entry.items.start == entry.items.end { continue; }
+            push_utf8(body,entry.name);
+            wide = text_width(body) > 1;
+            body.clear();
+            if wide { break; }
+        }
         for entry in registers.list {
             if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
             // Rust reverses values on write and previews the last entry.
@@ -255,12 +274,17 @@ fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: c
             let limit = min(data.len,128);
             let stop = hx::floor_grapheme(data,hx::line_end(data[..limit],0));
             push_utf8(body,entry.name);
-            body.append("  ");
+            body.append(if wide { "   " } else { "  " });
             if data.len == 0 { body.append("<empty>"); }
             else { body.append(data[..stop]); }
             body.push('\n');
         }
-        body.append(REGISTER_HELP);
+        if wide {
+            for ch,i in REGISTER_HELP {
+                body.push(ch);
+                if i == 0 || REGISTER_HELP[i-1] == '\n' { body.push(' '); }
+            }
+        } else { body.append(REGISTER_HELP); }
         info(f,title,body,30);
     }
 }

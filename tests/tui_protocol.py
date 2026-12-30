@@ -94,6 +94,31 @@ q = ":e test.md"
         self.finish()
         self.assertEqual(path.read_text(), "start 文本  to go\n")
 
+    def test_counted_callbacks_and_sticky_info(self):
+        self.file("config/helix/config.toml",
+                  b'[keys.normal.Z]\ns = "search"\nr = "select_register"\nf = "find_next_char"\n')
+        path = self.file("sticky.txt", b"alpha bravo charlie\n")
+        self.start(path.name)
+        self.send(b"123f")
+        self.expect(b"\x1b[?2026l")
+        self.assertEqual("".join(self.frames.rows[23]).strip(), "f")
+        self.send(b"\x1b[27uZ")
+        terminal.Terminal.expect(self, "┌View".encode())
+        self.send(b"s")
+        terminal.Terminal.expect(self, b"search:")
+        panel = lambda: "\n".join("".join(row) for row in self.frames.rows.values())
+        self.assertIn("┌View", panel())
+        self.send(b"\x1b[27ur")
+        terminal.Terminal.expect(self, b"Select register")
+        self.send(b"g")
+        self.expect(b"\x1b[?2026l")
+        self.assertNotIn("┌View", panel())
+        self.assertNotIn("Select register", panel())
+        self.send(b"f")
+        terminal.Terminal.expect(self, "┌View".encode())
+        self.send(b"a\x1b[27u:q!\r")
+        self.finish()
+
     def test_console_and_kitty_keybindings(self):
         self.file("config/helix/config.toml", b"""
 [keys.normal]

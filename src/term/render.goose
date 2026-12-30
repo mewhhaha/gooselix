@@ -131,8 +131,12 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if e.pending.len > 0 { tui::pending_info(f,e.pending,e.pending_ch,e.registers); }
-    else if e.prefix.len != 0 { tui::key_info(f,mode_name(e.mode),e.prefix,e.config); }
+    if e.pending.len > 0 && tui::has_callback_info(e.pending) {
+        tui::pending_info(f,e.pending,e.pending_ch,e.registers);
+    } else if e.prefix.len != 0 && !e.sticky_help_hidden {
+        let mode = if e.sticky.len > 0 { e.sticky_mode } else { e.mode };
+        tui::key_info(f,mode_name(mode),e.prefix,e.config);
+    }
 }
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
@@ -157,6 +161,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     }
     render_pane(e,f,e.tree.focus);
     svc::end_views();
+    render_info(e,f);
     if e.prompt_kind.len > 0 {
         option_labels(e);
         var history = reg::Values {};
@@ -171,9 +176,9 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs);
     } else {
         var pending: u8[>..] = [];
-        if e.count > 0 { format(pending,e.count); }
-        tui::pending_keys(pending,if e.pending.len > 0 || e.labels.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
-        render_info(e,f);
+        let callback = e.pending.len > 0 || e.labels.len > 0;
+        if e.count > 0 && !callback { format(pending,e.count); }
+        tui::pending_keys(pending,if callback { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
         else { tui::message(f,"",false,pending,e.restricted,e.recording); }
     }

@@ -508,6 +508,19 @@ fn test_help() {
     assert(find(out,"A-minus") >= 0 && find(out,"@abc") >= 0 && find(out,"[Multiple commands]") >= 0);
     assert(find(out,"A-minus") < find(out,"left, f, h") && find(out,"[Multiple commands]") < find(out,":open"));
 
+    assert(keys::bind(config,"normal","j","界","move_char_left"));
+    tui::begin_frame(f,35,10,"default");
+    tui::key_info(f,"normal","j",config);
+    out.clear();
+    tui::snapshot(f,tui::rect(17,6,18,1),out);
+    assert(out == "│ 界   Move left │");
+    assert(keys::bind(config,"normal","j","界","no_op"));
+    tui::begin_frame(f,35,10,"default");
+    tui::key_info(f,"normal","j",config);
+    out.clear();
+    tui::snapshot(f,tui::rect(31,5,4,3),out);
+    assert(out == "┌──┐\n│  │\n└──┘");
+
     var registers = reg::Registers {};
     var values = reg::Values {};
     reg::add(values,"value\nnext");
@@ -520,6 +533,13 @@ fn test_help() {
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"a  value") >= 0 && find(out,"b  <empty>") >= 0);
     assert(find(out,"next") < 0 && find(out,"second") < 0 && find(out,"<selection contents>") >= 0);
+    assert(reg::set(registers,0x6f22,"wide"));
+    tui::begin_frame(f,96,16,"default");
+    tui::pending_info(f,"select_register",-1,registers);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"漢   wide") >= 0 && find(out,"a   value") >= 0);
+    assert(find(out,"_   <empty>") >= 0);
     reg::clear(registers,-1);
 
     tui::begin_frame(f,96,16,"default");
@@ -567,6 +587,12 @@ fn test_chrome() {
     tui::snapshot(f,tui::rect(0,4,50,1),out);
     assert(starts_with(out,"Loaded") && ends_with(out,"<space><C-w>m  [⚠][q]"));
     assert((tui::cell_at(f,45,4).style.add & tui::BOLD) != 0);
+    tui::fill(f,tui::rect(0,4,50,1),tui::Style { bg: 0x112233, .. });
+    tui::message(f,"",false,"123456789012界x",true,'q');
+    out.clear();
+    tui::snapshot(f,tui::rect(29,4,21,1),out);
+    assert(out == "23456789012界x [⚠][q]");
+    assert(tui::cell_at(f,46,4).style.bg == 0x112233 && tui::cell_at(f,48,4).style.bg == 0x112233);
     tui::prompt(f,":","wq",2);
     assert(f.cursor.x == 3 && f.cursor.y == 4);
     tui::begin_frame(f,5,2,"default");

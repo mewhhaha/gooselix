@@ -152,32 +152,26 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
     let style = get_style(f.theme,if error { "error" } else { "ui.text" });
     let used = set_string(f,line.x,line.y,text,line.width,style,true);
     if line.width-used <= 15 { return; }
-    let badge = patch(f.base,Style { fg: INDEXED+3, add: BOLD, .. });
-    var edge = right(line);
+    let keys = get_style(f.theme,"ui.text");
+    let badge = patch(keys,Style { fg: INDEXED+3, add: BOLD, .. });
+    let after = right(line)-(if recording >= 0 { 3 } else { 0 });
+    let edge = after-(if restricted { 3 } else { 0 });
+    if pending.len > 0 {
+        // EditorView takes the last 15 UTF-8 bytes if that slice starts
+        // at a scalar boundary, otherwise it retains the entire sequence.
+        let first = max(0,pending.len-15);
+        let text = if (pending[first] & 192) == 128 { pending } else { pending[first..] };
+        let _ = set_string(f,max(0,edge-15),line.y,text,line.width,keys,true);
+    }
+    if restricted {
+        let _ = set_string(f,edge,line.y,"[⚠]",3,badge,true);
+    }
     if recording >= 0 {
         var label: u8[>..] = [];
         label.push('[');
         push_utf8(label,recording);
         label.push(']');
-        edge -= 3;
-        let _ = set_string(f,edge,line.y,label,3,badge);
-    }
-    if restricted {
-        edge -= 3;
-        let _ = set_string(f,edge,line.y,"[⚠]",3,badge);
-    }
-    if pending.len > 0 {
-        var first = pending.len;
-        var width = 0;
-        while first > 0 {
-            let prev = hx::prev_grapheme(pending,first,true);
-            width += hx::grapheme_width(pending,prev,0,4,first);
-            if width > 15 { break; }
-            first = prev;
-        }
-        let x = max(0,edge-15);
-        let keys = patch(cell_at(f,x,line.y).style,get_style(f.theme,"ui.text"));
-        let _ = set_string(f,x,line.y,pending[first..],min(edge,15),keys);
+        let _ = set_string(f,after,line.y,label,3,badge,true);
     }
 }
 

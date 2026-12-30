@@ -11,6 +11,7 @@ import term.commands.insert;
 import term.commands.macros;
 import term.commands.repeat;
 import term.commands.word;
+import term.ui.info;
 import term.prompt;
 import term.picker;
 import view.document;
@@ -138,6 +139,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     // Dot replays only the recorded Insert events, leaving callbacks
     // created during replay for the next externally dispatched key.
     if e.labels.len > 0 || (e.pending.len > 0 && !repeating_insert(e)) {
+        // Register, surround, and text-object callbacks drop their help
+        // on completion. The next keymap lookup restores a sticky panel.
+        if e.sticky.len > 0 && tui::has_callback_info(e.pending) { e.sticky_help_hidden = true; }
         if e.labels.len > 0 { label_key(e,key); }
         else if !character_callback(e,key) { finish_action(e); }
         if e.pending.len > 0 || e.labels.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
@@ -176,6 +180,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             return;
         }
     }
+    e.sticky_help_hidden = false;
     if found && action.len == 0 {
         if e.prefix.len > 0 { e.prefix.push(' '); }
         e.prefix.append(key);
