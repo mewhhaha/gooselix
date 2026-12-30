@@ -9,6 +9,7 @@ import term.ui.picker_query;
 import term.settings;
 import platform.process;
 import core.syntax.transport;
+import core.syntax.highlighter;
 import core.line_ending;
 
 fn main() {
@@ -445,6 +446,40 @@ fn large_previews() {
     assert(tui::source_byte(f,2,6) == start && tui::cell_at(f,2,6).style.fg != f.base.fg);
     assert(tui::cell_at(f,40,6).style.bg != f.base.bg);
     assert(tui::cell_at(f,40,7).style.bg == f.base.bg);
+
+    // Open documents have a stable series of revision IDs. Jumping among
+    // nearby matches should preserve the original source bytes both with
+    // the active line index and in a borrowed inactive document.
+    let active = tui::Options { language: "rust", revision: 31002, .. };
+    for indexed in [false,true] {
+        if indexed { hx::index_lines(text,active.revision); }
+        for row in [30000,29996,29999,1,29800] {
+            tui::begin_frame(f,50,12,"default");
+            tui::render_preview(f,f.bounds,"large.rs",text,row,active);
+            assert(tui::source_byte(f,2,1+min(5,row)) == hx::line_pos(text,row));
+            assert(f.preview_lines.revision == active.revision && f.preview_source.len == 0);
+        }
+    }
+
+    if ts::available("rust") {
+        // The entire middle of this file is a block comment. A small
+        // fallback window cannot know that. Reuse the document's tree.
+        text.clear();
+        text.append("/*\n");
+        for i in 30000 { text.append("fn plus_one(x: i32) -> i32 { x + 1 }\n"); }
+        text.append("*/\n");
+        var current = active;
+        current.revision += 1;
+        let at = hx::line_pos(text,27000);
+        var marks: ts::Mark[>..] = [];
+        assert(ts::highlights("rust",text,at,at+30,current.revision,0,marks));
+        assert(marks.len > 0 && starts_with(marks[0].name,"comment"));
+        tui::begin_frame(f,50,12,"default");
+        tui::render_preview(f,f.bounds,"large.rs",text,27000,current);
+        assert(tui::source_byte(f,2,6) == at);
+        assert(tui::cell_at(f,2,6).style.fg == tui::themed(f,marks[0].name).fg);
+        ts::shutdown();
+    }
 }
 
 // picker/row_cache.rs::changed_patterns_keep_formatting_but_refresh_highlights

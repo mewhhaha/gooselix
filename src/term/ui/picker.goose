@@ -156,19 +156,8 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
     true
 }
 
-fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
-                  line: i64, options: const Options&, last_line: i64 = -1) {
-    let inner = bordered(f,a,"",f.base,patch(base_style(),get_style(f.theme,"ui.background")));
-    let content = clip_left(clip_right(inner,1),1);
-    if area(content) == 0 { return; }
-    if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }
-    if line == pick::PREVIEW_PLACEHOLDER { preview_message(f,content,text); return; }
-    if text.len == 0 && (line < 0 || pick::preview_timeout() >= 0) { return; }
-    var opts = options;
+fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:]) {
     opts.language.clear();
-    opts.cursor_smear = false;
-    opts.follow_cursor = false;
-    opts.ruler = 0;
     let language = syntax::detect(path,text);
     if language >= 0 {
         let lang = syntax::language(language);
@@ -183,16 +172,65 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         let indent = hx::auto_detect_indent_style(text[..sample]);
         if indent >= 0 { opts.indent_width = if indent == 0 { opts.tab_width } else { indent }; }
     }
-    let partial = line < 0 && text.len >= pick::PREVIEW_PREFIX-4;
-    let prepared = pick::prepared_preview(path,text);
-    opts.revision = if partial || prepared >= 0 { -1 } else { preview_revision(f,text) };
+}
+
+// Open documents are borrowed in full. Reuse an existing native syntax
+// tree on large buffers, but never start a full parse or walk millions of
+// off-screen bytes merely because an inactive buffer was highlighted.
+fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
+                      rows: const VisualLine[:], opts: const Options&) {
+    if !opts.syntax || rows.len == 0 { return; }
+    let first = rows[0].start;
+    let past = min(text.len,rows[rows.len-1].end);
+    if first >= past { return; }
+    ensure_syntax_generation(f);
+    if past-first <= 131072 && opts.language.len > 0 {
+        if cached_highlights(f.native_cache,opts.revision,opts.language,first,past,
+                             opts.rainbow_brackets,f.syntax_spans) { return; }
+        for &parser in ts::parsers {
+            if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == opts.language &&
+               parser.revision == opts.revision {
+                if native_highlights(f,opts.language,text,first,past,opts,true) { return; }
+                break;
+            }
+        }
+    }
+    highlight_preview(f,path,text,rows,opts);
+}
+
+fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
+                  line: i64, options: const Options&, last_line: i64 = -1) {
+    let inner = bordered(f,a,"",f.base,patch(base_style(),get_style(f.theme,"ui.background")));
+    let content = clip_left(clip_right(inner,1),1);
+    if area(content) == 0 { return; }
+    if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }
+    if line == pick::PREVIEW_PLACEHOLDER { preview_message(f,content,text); return; }
+    if text.len == 0 && (line < 0 || pick::preview_timeout() >= 0) { return; }
+    var opts = options;
+    opts.cursor_smear = false;
+    opts.follow_cursor = false;
+    opts.ruler = 0;
+    let open = options.revision >= 0;
+    var prepared = -1;
+    if !open {
+        disk_preview_options(opts,path,text);
+        let partial = line < 0 && text.len >= pick::PREVIEW_PREFIX-4;
+        prepared = pick::prepared_preview(path,text);
+        if !partial && prepared < 0 { opts.revision = preview_revision(f,text); }
+    }
     let target = max(0,line);
     let stop = max(line,last_line);
     let span = max(0,stop-target);
     let center_line = if span < content.height { target + span/2 } else { target };
     var row = if span < content.height { max(0,center_line-content.height/2) } else { target };
     var start_index = 0;
-    var pos = hx::line_pos(text,row);
+    // The active document already has a line index. For a different
+    // open document retain the previous jump's nearby line checkpoint.
+    let indexed = open && hx::lines_indexed(text.len,opts.revision);
+    if f.preview_lines.revision != opts.revision || f.preview_lines.size != text.len {
+        f.preview_lines = LineCache { revision: opts.revision, size: text.len, .. };
+    }
+    var pos = cached_line_at(text,f.preview_lines,row,opts.revision);
     let no_hints: Inlay[0] = [];
     var rows: VisualLine[>..] = [];
     var center = 0;
@@ -200,14 +238,16 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let limit = clamp(budget,1024,65536);
     // A final newline leaves an editable empty line. Buffer and jump
     // pickers can target it just like any other logical source row.
-    if (pos == text.len && row > 0 && row >= hx::line_count(text)) ||
+    if (pos == text.len && row > 0 && row >= hx::line_count(text,opts.revision)) ||
        (last_line >= 0 && last_line < line) {
+        f.preview_lines = LineCache {};
         preview_message(f,content,"<Invalid file location>");
         return;
     }
     loop {
         // Use the word-at-a-time newline scan for large minified rows.
-        let next = pos + hx::line_pos(text[pos..],1);
+        let next = if indexed { hx::line_pos(text,row+1,opts.revision) }
+                   else { pos + hx::line_pos(text[pos..],1) };
         let end = pos + hx::end_without_line_ending(text[pos..next]);
         if row == target { start_index = rows.len; }
         if row == center_line { center = rows.len; }
@@ -217,7 +257,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         pos = next;
         row += 1;
     }
-    if stop > row && stop > hx::line_count(text) {
+    if stop > row && stop > hx::line_count(text,opts.revision) {
         preview_message(f,content,"<Invalid file location>");
         return;
     }
@@ -229,7 +269,9 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     var cache = LineCache {};
     f.syntax_spans.clear();
     let past = min(text.len,rows[last-1].end);
-    if opts.revision < 0 && (prepared < 0 || !preview_styles(f,prepared,rows[first].start,past,opts)) {
+    if open && text.len > 1048576 {
+        large_open_preview(f,path,text,rows[first..last],opts);
+    } else if opts.revision < 0 && (prepared < 0 || !preview_styles(f,prepared,rows[first].start,past,opts)) {
         highlight_preview(f,path,text,rows[first..last],opts);
     } else if opts.revision >= 0 {
         highlight_document(f,path,text,rows[first].line_start,past,cache,opts);

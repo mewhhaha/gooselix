@@ -284,15 +284,26 @@ fn preview_frames() {
     for _ in 250000 { data.append(line); }
     var f = tui::Frame {};
     var opts = tui::Options {};
-    for label,i in ["top","near EOF","minified","wrapped"] {
-        if i == 2 { for &c in data { if c == '\n' { c = ' '; } } }
-        if i == 3 { opts.soft_wrap = true; }
+    for label,i in ["top","near EOF","inactive","active","minified","wrapped"] {
+        if i == 2 || i == 3 {
+            opts.revision = 27000;
+            if i == 3 { hx::index_lines(data,opts.revision); }
+            // Warm the inactive document's line checkpoint.
+            tui::begin_frame(f,120,40,"default");
+            tui::render_preview(f,tui::rect(60,0,60,38),"large.rs",data,249991,opts);
+        }
+        if i == 4 {
+            opts.revision = -1;
+            for &c in data { if c == '\n' { c = ' '; } }
+        }
+        if i == 5 { opts.soft_wrap = true; }
         let start = clock_ns();
         let frames = 3;
         for j in frames {
             tui::begin_frame(f,120,40,"default");
-            let row = if i == 1 { 249990-j } else { 0 };
+            let row = if i >= 1 && i <= 3 { 249990-j } else { 0 };
             tui::render_preview(f,tui::rect(60,0,60,38),"large.rs",data,row,opts);
+            if row > 0 { assert(tui::source_byte(f,62,19) == row*line.len); }
         }
         print("preview ",data.len," bytes ",label," ",(clock_ns()-start)/1000/frames," us/frame");
     }

@@ -34,6 +34,9 @@ import view.register;
 import term.args;
 import core.syntax;
 import core.history;
+import core.chars;
+import core.transaction;
+import core.selection;
 import os;
 
 fn picker_rescore_tests() {
@@ -125,6 +128,117 @@ fn picker_rescore_tests() {
     editor::hide_picker(e);
 }
 
+fn picker_buffer_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    e.config.buffer_previous = false;
+    let first = editor::new_buffer(e,"first.rs","fn main() {\n    run();\n}\n");
+    editor::switch(e,first);
+    editor::select(e,hx::range(16,19));
+    let other = editor::new_buffer(e,"second.py","def f():\n    pass\n");
+    editor::switch(e,other);
+    e.docs[first].tab_width = 8;
+    editor::picker_buffers(e);
+    assert(e.candidates.len == 2 && e.targets[0].doc == other && e.targets[1].doc == first);
+    editor::picker_preview(e);
+    assert(e.preview_doc == other && e.preview.len == 0 && editor::picker_preview_text(e) == e.text);
+    assert(editor::picker_preview_options(e).language == "python");
+    assert(e.preview_line == 0 && e.preview_last_line == 0);
+    let previous = e.preview_revision;
+    var t = hx::Transaction {};
+    hx::change(t,0,0,"# added\n");
+    assert(editor::apply(e,t));
+    assert(editor::picker_preview_doc(e) < 0);
+    editor::picker_preview(e);
+    assert(e.preview_revision != previous && e.preview_revision == e.docs[other].revision);
+    assert(e.preview_line == 1 && editor::picker_preview_text(e) == "# added\ndef f():\n    pass\n");
+    e.choice = 1;
+    editor::picker_preview(e);
+    assert(e.preview_doc == first && e.preview.len == 0 && e.preview_line == 1);
+    assert(editor::picker_preview_text(e) == "fn main() {\n    run();\n}\n");
+    let opts = editor::picker_preview_options(e);
+    assert(opts.language == "rust" && opts.tab_width == 8 && opts.revision == e.docs[first].revision);
+    var action: u8[>..] = [];
+    editor::picker_key(e,"A-ret",action);
+    assert(e.doc == first && e.picker == "buffer_picker");
+    // The same preview now belongs to the active editor.
+    assert(editor::picker_preview_text(e) == e.text && e.preview.len == 0);
+    editor::hide_picker(e);
+    assert(editor::picker_preview_doc(e) < 0 && editor::picker_preview_options(e).revision == -1);
+    editor::release(e);
+}
+
+fn picker_jump_tests() {
+    // Cover UTF-8 continuation bytes crossing all eight word lanes.
+    var sample: u8[>..] = [];
+    for _ in 31 { sample.append("好🎁a\n\ré"); }
+    var at = 0;
+    var ordinal = 0;
+    var line = 0;
+    while at <= sample.len {
+        var from_byte = editor::JumpPosition {};
+        var from_scalar = editor::JumpPosition {};
+        editor::advance_jump_position(sample,from_byte,at,true);
+        editor::advance_jump_position(sample,from_scalar,ordinal,false);
+        assert(from_byte == from_scalar && from_scalar.byte == at && from_scalar.scalar == ordinal);
+        assert(from_byte.row == line);
+        if at == sample.len { break; }
+        if sample[at] == '\n' { line += 1; }
+        ordinal += 1;
+        at = hx::next_char(sample,at);
+    }
+
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    editor::switch(e,editor::new_buffer(e,"","éa\r\nβð\n文字Q"));
+    editor::select(e,hx::range(0,2));
+    e.ranges.push(hx::range(7,5));
+    e.primary = 1;
+    editor::push_jump(e);
+    editor::select(e,hx::range(2,5));
+    editor::push_jump(e);
+    editor::select(e,hx::range(16,10));
+    editor::push_jump(e);
+    editor::picker_jumps(e);
+    assert(e.candidates.len == 3 && e.targets[0].row == 2 && e.targets[1].row == 0 && e.targets[2].row == 1);
+    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta  \n1\t[scratch]:2\t (*)\té β");
+    editor::hide_picker(e);
+
+    // The label is a snapshot, but the live preview and action resolve
+    // the old selection's scalar coordinates against the new document.
+    var t = hx::Transaction {};
+    hx::change(t,0,3,"🧩\n");
+    assert(editor::apply(e,t));
+    editor::checkpoint(e);
+    assert(editor::picker_command(e,"last_picker"));
+    editor::picker_preview(e);
+    assert(e.preview_line == 3 && e.targets[2].row == 2 && starts_with(e.choices,"1\t[scratch]:3"));
+    e.choice = 2;
+    editor::picker_preview(e);
+    assert(e.preview_line == 2);
+    var action: u8[>..] = [];
+    editor::picker_key(e,"ret",action);
+    assert(e.ranges.len == 2 && e.primary == 1);
+    assert(e.ranges[0] == hx::range(0,4) && e.ranges[1] == hx::range(9,7));
+    hx::reset(t);
+    hx::change(t,0,e.text.len,"x");
+    assert(editor::apply(e,t));
+    assert(editor::picker_command(e,"last_picker"));
+    e.choice = 0;
+    editor::picker_key(e,"ret",action);
+    assert(e.ranges.len == 1 && e.ranges[0] == hx::point(1));
+    editor::picker_jumps(e);
+    for row in e.targets { assert(row.row == 0); }
+    editor::hide_picker(e);
+    editor::release(e);
+}
+
 fn picker_start_tests() {
     var config = editor::Config {};
     var history = hx::History {};
@@ -212,6 +326,8 @@ fn picker_prompt_tests(e: editor::Editor&) {
 fn main() {
     picker_rescore_tests();
     picker_start_tests();
+    picker_buffer_tests();
+    picker_jump_tests();
     // Timestamp vectors from helix-term/src/logging.rs.
     var stamp: u8[>..] = [];
     hxlog::format_timestamp(0,0,stamp);

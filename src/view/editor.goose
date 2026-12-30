@@ -25,6 +25,13 @@ import stdx.path;
 import stdx.write_job;
 import platform.linux;
 
+struct PickerRange {
+    bytes: hx::Range,
+    anchor: i64 = 0,
+    head: i64 = 0,
+    revision: i64 = -1,
+}
+
 struct Choice {
     doc: i64 = -1,
     jump: i64 = -1,
@@ -201,8 +208,10 @@ root struct Editor {
     preview_last_line: i64 = -1,
     preview_name: u8[>..] = [],
     preview_index: i64 = -1,
+    preview_doc: i64 = -1,
+    preview_revision: i64 = -1,
     choice_data: u8[>..] = [],
-    picker_ranges: hx::Range[>..] = [],
+    picker_ranges: PickerRange[>..] = [],
     targets: Choice[>..] = [],
     picker_split: i64 = 0,
     picker_default: i64 = 0,

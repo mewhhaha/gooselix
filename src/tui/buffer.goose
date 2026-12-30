@@ -216,6 +216,7 @@ root struct Frame {
     lexical_source: u8[>..] = [],
     lexical_points: LexicalCheckpoint[>..] = [],
     preview_revision: i64 = -1,
+    preview_lines: LineCache = LineCache {},
     preview_source: u8[>..] = [],
     // Cache one visible documentation page between frames. Narrowing or
     // widening the terminal only invalidates its wrapped row boundaries.

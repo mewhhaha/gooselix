@@ -2,14 +2,17 @@
 // indices across filtering so duplicate labels open the intended object.
 namespace editor;
 import os;
+import binary;
 import core.history;
 import core.line_ending;
 import core.position;
 import core.selection;
+import core.syntax;
 import view.document;
 import view.editor;
 import view.encoding;
 import view.files;
+import view.graphics;
 import view.register;
 import loader.walk;
 import stdx.path;
@@ -68,6 +71,8 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.targets.clear();
     e.choice = 0;
     e.preview_index = -1;
+    e.preview_doc = -1;
+    e.preview_revision = -1;
     e.preview_name.clear();
     e.preview.clear();
     e.preview_line = -1;
@@ -213,14 +218,54 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
     }
 }
 
+fn picker_document(e: const Editor&, id: i64) -> const u8[:] {
+    if id == e.doc { return e.text[..]; }
+    return stored_text(e.docs[id]);
+}
+
+// Keep only the identity and revision across frames. Switching buffers
+// can move a document between the active editor and the storage pool.
+fn picker_preview_doc(e: const Editor&) -> i64 {
+    let id = e.preview_doc;
+    if e.preview_index < 0 || id < 0 || id >= e.docs.len || !e.docs[id].active ||
+       e.docs[id].revision != e.preview_revision { return -1; }
+    return id;
+}
+
+fn picker_preview_text(e: const Editor&) -> const u8[:] {
+    let id = picker_preview_doc(e);
+    if id < 0 { return e.preview[..]; }
+    return picker_document(e,id);
+}
+
+fn picker_preview_options(e: const Editor&) -> tui::Options {
+    let id = picker_preview_doc(e);
+    if id < 0 {
+        var opts = e.config.view;
+        opts.text_width = e.config.text_width;
+        opts.revision = -1;
+        return opts;
+    }
+    var opts = display_options(e.config,e.docs[id]);
+    opts.language.clear();
+    if e.docs[id].language >= 0 {
+        let name = syntax::language_name(e.docs[id].language);
+        if name.len <= opts.language.cap { opts.language.append(name); }
+    }
+    return opts;
+}
+
 fn picker_preview(e: Editor&) {
     let index = picker_index(e);
-    if index >= 0 && index == e.preview_index && e.picker_preview { return; }
+    if index >= 0 && index == e.preview_index && e.picker_preview &&
+       (e.preview_doc < 0 || picker_preview_doc(e) >= 0) { return; }
     e.preview.clear();
     e.preview_name.clear();
     e.preview_line = -1;
     e.preview_last_line = -1;
     e.preview_index = -1;
+    e.preview_doc = -1;
+    e.preview_revision = -1;
     if index < 0 || e.picker == "command_palette" || !e.picker_preview { pick::cancel_preview(); return; }
     e.preview_index = index;
     var file: u8[>..] = [];
@@ -234,6 +279,7 @@ fn picker_preview(e: Editor&) {
         e.preview_last_line = last;
         if file.len == 0 { id = e.doc; }
     } else if index < e.targets.len {
+        refresh_picker_jump(e,index);
         let c = e.targets[index];
         e.preview_line = c.row;
         e.preview_last_line = c.last_row;
@@ -243,8 +289,13 @@ fn picker_preview(e: Editor&) {
     if id < 0 && file.len == 0 { pick::cancel_preview(); return; }
     if id >= 0 {
         pick::cancel_preview();
-        if id == e.doc { pick::copy_preview(e.text,e.preview,e.preview_line); }
-        else { pick::copy_preview(stored_text(e.docs[id]),e.preview,e.preview_line); }
+        if !e.docs[id].active { return; }
+        e.preview_doc = id;
+        e.preview_revision = e.docs[id].revision;
+        if e.picker == "buffer_picker" {
+            e.preview_line = buffer_line(e,id);
+            e.preview_last_line = e.preview_line;
+        }
     } else {
         let kind = if e.headless { pick::load_preview(file,e.preview,e.preview_line,e.config) }
                    else { pick::request_preview(file,e.preview,e.preview_line,e.config) };
@@ -314,40 +365,155 @@ fn picker_buffers(e: Editor&) {
         e.choices.push('\t');
         if d.path.len == 0 { e.choices.append("[scratch]"); }
         else { var short: u8[>..] = []; picker_field(e.choices,path::display(d.path,e.cwd,short)); }
-        let row = buffer_line(e,i);
-        e.targets.push(Choice { doc:i, row:row, last_row:row, .. });
+        e.targets.push(Choice { doc:i, .. });
     }
     refilter(e);
     if e.config.buffer_previous && e.candidates.len > 1 { e.choice = 1; }
 }
 
+// Jumplist rows snapshot scalar offsets in Helix. Keep their byte offsets
+// for the current revision, then resolve the saved scalar offsets again
+// if last_picker opens a changed buffer. A view's selections are sorted,
+// so one cursor per selection suffices to merge all their endpoints.
+struct JumpCursor {
+    doc: i64, target: i64, index: i64, offset: i64,
+    second: bool = false,
+}
+
+struct JumpPosition { byte: i64 = 0, scalar: i64 = 0, row: i64 = 0 }
+
+fn jump_before(a: JumpCursor, b: JumpCursor) -> bool {
+    a.doc < b.doc || (a.doc == b.doc && a.offset < b.offset)
+}
+
+fn advance_jump_position(text: const u8[:], p: JumpPosition&, offset: i64, initial: bool) {
+    // All document text is decoded UTF-8. Count non-continuation bytes
+    // and newlines in the same pass, even across word boundaries.
+    let stop = if initial { min(text.len,offset) } else { text.len };
+    while p.byte+8 <= stop {
+        let word = binary::u64le(text,p.byte);
+        let continuation = word & ~(word << 1) & 0x8080808080808080;
+        let n = 8-popcount(continuation);
+        if !initial && p.scalar+n > offset { break; }
+        p.scalar += n;
+        p.row += popcount(hx::newline_mask(word));
+        p.byte += 8;
+    }
+    while p.byte < stop {
+        let ch = text[p.byte];
+        if (ch & 192) != 128 {
+            if !initial && p.scalar == offset { break; }
+            p.scalar += 1;
+        }
+        if ch == '\n' { p.row += 1; }
+        p.byte += 1;
+    }
+}
+
+// Replace the earliest endpoint with its successor and restore the heap.
+// The scratch allocation depends on the jump count, not the cursor count.
+fn next_jump_endpoint(queue: JumpCursor[>..]&, c: JumpCursor, done: bool) {
+    var next = c;
+    if done {
+        next = queue[queue.len-1];
+        queue.pop_n(1);
+        if queue.len == 0 { return; }
+    }
+    var i = 0;
+    while i*2+1 < queue.len {
+        var child = i*2+1;
+        if child+1 < queue.len && jump_before(queue[child+1],queue[child]) { child += 1; }
+        if !jump_before(queue[child],next) { break; }
+        queue[i] = queue[child];
+        i = child;
+    }
+    queue[i] = next;
+}
+
+fn jump_positions(e: Editor&, initial: bool) {
+    var queue: JumpCursor[>..] = [];
+    for row,i in e.targets {
+        if row.jump < 0 || !e.docs[row.doc].active { continue; }
+        let r = e.picker_ranges[row.a];
+        if !initial && r.revision == e.docs[row.doc].revision { continue; }
+        let offset = if initial { hx::lo(r.bytes) } else { min(r.anchor,r.head) };
+        queue.push(JumpCursor { doc:row.doc,target:i,index:row.a,offset:offset, .. });
+    }
+    sort(queue) { a,b => jump_before(a,b) };
+    var doc = -1;
+    var pos = JumpPosition {};
+    while queue.len > 0 {
+        var c = queue[0];
+        if c.doc != doc { doc = c.doc; pos = JumpPosition {}; }
+        let text = picker_document(e,doc);
+        advance_jump_position(text,pos,c.offset,initial);
+        let saved .= e.picker_ranges[c.index];
+        let reverse = if initial { saved.bytes.anchor > saved.bytes.head } else { saved.anchor > saved.head };
+        let row .= e.targets[c.target];
+        if reverse != c.second {
+            if initial { saved.head = pos.scalar; }
+            else { saved.bytes.head = pos.byte; }
+            if c.index == row.a+row.jump {
+                // A forward selection's cursor is on the grapheme ending
+                // at head. That crosses a row boundary only at LF or CRLF.
+                let newline = !reverse && pos.byte > saved.bytes.anchor && text[pos.byte-1] == '\n';
+                row.row = if newline { pos.row-1 } else { pos.row };
+                row.last_row = row.row;
+            }
+        } else {
+            if initial { saved.anchor = pos.scalar; }
+            else { saved.bytes.anchor = pos.byte; }
+        }
+        saved.revision = e.docs[doc].revision;
+        if c.second { c.index += 1; }
+        c.second = !c.second;
+        if c.index < row.b {
+            let at = e.picker_ranges[c.index];
+            let a = if initial { at.bytes.anchor } else { at.anchor };
+            let b = if initial { at.bytes.head } else { at.head };
+            c.offset = if c.second { max(a,b) } else { min(a,b) };
+        }
+        next_jump_endpoint(queue,c,c.index == row.b);
+    }
+}
+
+fn refresh_picker_jump(e: Editor&, index: i64) {
+    let row = e.targets[index];
+    if row.jump >= 0 && e.picker_ranges[row.a].revision != e.docs[row.doc].revision {
+        jump_positions(e,false);
+    }
+}
+
 // The picker owns a selection snapshot, because a jump can be evicted
 // or a pane closed while the picker is retained for last_picker.
 fn picker_jumps(e: Editor&) {
+    checkpoint(e);
     picker_begin(e,"jumplist_picker","Jumps");
+    var current: bool[>..] = [];
     for node,view in e.tree.nodes {
         if !node.view || view >= e.jumps.len { continue; }
         let list .= e.jumps[view];
         for back in list.entries.len {
             let j = list.entries[list.entries.len-1-back];
             if j.view != view || !e.docs[j.doc].active { continue; }
-            let doc = e.docs[j.doc];
-            let ranges = stored_ranges(j);
-            let data = if j.doc == e.doc { e.text[..] } else { stored_text(doc) };
-            let row = hx::line_number(data,hx::cursor(data,ranges[j.primary]));
-            if e.choices.len > 0 { e.choices.push('\n'); }
-            format(e.choices,j.doc+1,"\t");
-            var short: u8[>..] = [];
-            picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
-            format(e.choices,":",row+1,"\t",if node.doc == j.doc { " (*)" } else { "" },"\t");
-            for r,i in ranges {
-                if i > 0 { e.choices.push(' '); }
-                picker_field(e.choices,hx::fragment(data,r));
-            }
             let a = e.picker_ranges.len;
-            e.picker_ranges.append(ranges);
-            e.targets.push(Choice { doc:j.doc, jump:j.primary, row:row, last_row:row,
-                                   a:a,b:e.picker_ranges.len, .. });
+            for r in stored_ranges(j) { e.picker_ranges.push(PickerRange { bytes:r, .. }); }
+            e.targets.push(Choice { doc:j.doc,jump:j.primary,a:a,b:e.picker_ranges.len, .. });
+            current.push(node.doc == j.doc);
+        }
+    }
+    jump_positions(e,true);
+    for row,i in e.targets {
+        let doc .= e.docs[row.doc];
+        let data = picker_document(e,row.doc);
+        if e.choices.len > 0 { e.choices.push('\n'); }
+        format(e.choices,row.doc+1,"\t");
+        var short: u8[>..] = [];
+        picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
+        format(e.choices,":",row.row+1,"\t",if current[i] { " (*)" } else { "" },"\t");
+        for saved,k in e.picker_ranges[row.a..row.b] {
+            if k > 0 { e.choices.push(' '); }
+            picker_field(e.choices,hx::fragment(data,saved.bytes));
         }
     }
     refilter(e);
@@ -416,6 +582,9 @@ fn hide_picker(e: Editor&) {
         e.last_title.append(e.title);
     }
     e.picker.clear();
+    e.preview_index = -1;
+    e.preview_doc = -1;
+    e.preview_revision = -1;
     e.preview.clear();
     e.preview_name.clear();
 }
@@ -458,7 +627,8 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
             switch(e,row.doc,layout);
             if row.jump >= 0 {
                 e.ranges.clear();
-                e.ranges.append(e.picker_ranges[row.a..row.b]);
+                refresh_picker_jump(e,index);
+                for saved in e.picker_ranges[row.a..row.b] { e.ranges.push(saved.bytes); }
                 e.primary = row.jump;
                 normalize(e);
                 let _ = scroll(e,"align_view_center");
