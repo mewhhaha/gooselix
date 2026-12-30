@@ -9,6 +9,7 @@ import core.movement;
 import core.selection;
 import view.editor;
 import term.keymap;
+import term.ui.annotations;
 
 fn word_jump(e: Editor&, extend: bool) {
     e.alphabet.clear();
@@ -30,13 +31,19 @@ fn word_jump(e: Editor&, extend: bool) {
     e.label_first = -1;
 }
 
+fn clear_labels(e: Editor&) {
+    if e.labels.len == 0 { return; }
+    if e.tree.focus > 0 { tui::remove_jump_labels(e.tree.nodes[e.tree.focus].vp); }
+    e.labels.clear();
+}
+
 fn label_key(e: Editor&, key: const u8[:]) {
     let c = keys::character(key);
     let i = position(e.alphabet,c);
-    if i < 0 { e.labels.clear(); return; }
+    if i < 0 { clear_labels(e); return; }
     if e.label_first < 0 {
         if i*e.alphabet.len <= e.labels.len { e.label_first = i; }
-        else { e.labels.clear(); }
+        else { clear_labels(e); }
         return;
     }
     let index = e.label_first*e.alphabet.len+i;
@@ -49,5 +56,5 @@ fn label_key(e: Editor&, key: const u8[:]) {
         push_jump(e);
         select(e,r);
     }
-    e.labels.clear();
+    clear_labels(e);
 }

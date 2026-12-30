@@ -88,6 +88,39 @@ fn touch_annotations(vp: const Viewport&, cursor: i64, expanded: bool) {
     entry.expanded = expanded;
 }
 
+// On a completed or cancelled jump, ensure_cursor runs before the next
+// frame. Keep the pane's hints and diagnostics, but measure the destination
+// using the original text again. A new layout ID invalidates wrap points.
+fn remove_jump_labels(vp: Viewport&) {
+    let i = annotation_index(vp.annotation_id);
+    if i < 0 { return; }
+    let e = pane_notes.entries[i];
+    let past = e.hint+e.hints;
+    var at = e.hint;
+    for j in e.hint..past {
+        let hint = pane_notes.hints[j];
+        if hint.kind != JUMP_LABEL {
+            if j != at { pane_notes.hints[at] = hint; }
+            at += 1;
+        }
+    }
+    if at == past { return; }
+    if at == e.hint && e.notes == 0 {
+        discard_annotations(i);
+        vp.annotation_id = 0;
+        vp.virtual_offset = 0;
+        return;
+    }
+    let count = past-at;
+    let hints .= pane_notes.hints;
+    hints[at..hints.len-count].move_from(hints[past..]);
+    hints.pop_n(count);
+    for j in i+1..pane_notes.entries.len { pane_notes.entries[j].hint -= count; }
+    pane_notes.clock += 1;
+    pane_notes.entries[i].hint_layout = if at == e.hint { 0 } else { pane_notes.clock };
+    pane_notes.entries[i].hints -= count;
+}
+
 fn discard_annotations(i: i64) {
     let e = pane_notes.entries[i];
     let hints .= pane_notes.hints;

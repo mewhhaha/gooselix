@@ -53,10 +53,24 @@ fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64, column: i64 = 0,
                tab_width: i64 = 4) -> i64 {
     var width = 0;
     while index < hints.len && hints[index].pos <= pos {
-        if hints[index].pos == pos { width += hint_width(hints[index],column+width,tab_width); }
+        if hints[index].pos == pos && hints[index].kind != JUMP_LABEL {
+            width += hint_width(hints[index],column+width,tab_width);
+        }
         index += 1;
     }
     width
+}
+
+// after_hints is immediately past all annotations at this position.
+// A replacement occupies the source grapheme's cells, even when its
+// displayed width differs from the original text's.
+fn source_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, next: i64,
+                hints: const Inlay[:], after_hints: i64) -> i64 {
+    if after_hints > 0 {
+        let last = hints[after_hints-1];
+        if last.pos == pos && last.kind == JUMP_LABEL { return hint_width(last,col,tab_width); }
+    }
+    hx::grapheme_width(text,pos,col,tab_width,next)
 }
 
 // DocumentFormatter's word lookahead is shared by source rows and
@@ -82,7 +96,8 @@ fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64
         while hint < hints.len && hints[hint].pos < p { hint += 1; }
         let virtual = hint < hints.len && hints[hint].pos == p;
         let ending = if virtual { hints[hint].newline } else { p == end };
-        let after = if virtual { p } else if ending { end+1 } else { hx::next_grapheme(text,p,true) };
+        let after = if virtual && hints[hint].kind != JUMP_LABEL { p }
+                    else if ending { end+1 } else { hx::next_grapheme(text,p,true) };
         let width_here = if virtual { hint_width(hints[hint],col,tab_width) }
                          else if ending { 1 } else { hx::grapheme_width(text,p,col,tab_width,after) };
         let boundary = if virtual { !hints[hint].word }

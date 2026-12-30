@@ -97,6 +97,7 @@ fn main() {
     test_markdown_layout();
     test_diagnostic_options();
     test_inline_hints();
+    test_jump_labels();
     test_inline_diagnostics();
     test_diagnostic_tags();
     test_overlay_order();
@@ -1540,6 +1541,57 @@ fn test_annotated_splits() {
     assert(!tui::has_annotations(left,opts) && tui::has_annotations(right,opts));
     assert(tui::viewport_line(text,right,opts,0,3) == 1);
     assert(tui::viewport_line(text,right,opts,3,2,[],false,true) == -1);
+}
+
+fn test_jump_labels() {
+    let text = "os hi 日本 end done";
+    let targets = [hx::range(3,5),hx::range(6,12)];
+    let alphabet: i64[2] = [0x7532,0x4e59];
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    opts.revision = 8161;
+    tui::begin_frame(f,50,5,"default");
+    tui::set_style(f.theme,"ui.virtual.jump-label",tui::Style { fg: 0xaaffdd, .. });
+    tui::set_style(f.theme,"ui.selection.primary",tui::Style { bg: 0x112233, .. });
+    tui::jump_labels(f,text,targets,alphabet);
+    // Both inline hints and labels exist at byte 3. The label replaces
+    // the original grapheme, after all ordinary hints at that byte.
+    tui::inlay(f,3,"+");
+    tui::draw_view(f,f.bounds,vp,text,[hx::range(3,14)],0,"","normal",false,true,opts);
+    tui::snapshot(f,tui::rect(0,0,17,1),out);
+    assert(out == "os +甲甲 甲乙 end");
+    assert(tui::cell_at(f,4,0).style.fg == 0xaaffdd);
+    assert(tui::cell_at(f,4,0).style.bg == 0x112233);
+    assert(tui::source_byte(f,3,0) == 2 && tui::source_byte(f,5,0) == 3);
+    assert(tui::source_byte(f,6,0) == 4 && tui::source_byte(f,12,0) == 9);
+    assert(f.cursor.x == 14 && tui::viewport_line(text,vp,opts,0,14) == 13);
+    assert(tui::viewport_line(text,vp,opts,0,5) == 3);
+    tui::remove_jump_labels(vp);
+    assert(tui::viewport_line(text,vp,opts,0,5) == 4);
+    assert(tui::viewport_line(text,vp,opts,0,12) == 13);
+
+    // Narrow labels shrink the line before soft wrapping. After the
+    // second key the source widths must be restored on the same revision.
+    let wide = "aa 日本 cc dd";
+    opts.revision += 1;
+    opts.soft_wrap = true;
+    vp = tui::Viewport {};
+    for pass in 2 {
+        tui::begin_frame(f,12,6,"default");
+        if pass == 0 { tui::jump_labels(f,wide,[hx::range(3,9)],['q']); }
+        tui::draw_view(f,f.bounds,vp,wide,[hx::point(14)],0,"","normal",false,true,opts);
+        assert(f.cursor.y == pass);
+        if pass == 0 {
+            out.clear();
+            tui::snapshot(f,tui::rect(0,0,11,1),out);
+            assert(out == "aa qq cc dd");
+            assert(f.cursor.x == 10 && tui::source_byte(f,4,0) == 6);
+            tui::remove_jump_labels(vp);
+            assert(!tui::has_annotations(vp,opts));
+        }
+    }
 }
 
 fn test_inline_hints() {

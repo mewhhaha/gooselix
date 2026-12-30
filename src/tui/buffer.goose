@@ -118,9 +118,13 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: const u8[:]
 struct LexicalCheckpoint { byte: i64, state: LexicalState }
 
 struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64, order: i64 }
+// An overlay follows all ordinary inlays at the same byte, replacing
+// one source grapheme instead of moving it to the right.
+const JUMP_LABEL = 3;
+
 struct Inlay {
     pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT,
-    kind: i64 = 0, // LSP InlayHintKind, 0 for other hints and -1 for padding.
+    kind: i64 = 0, // LSP InlayHintKind, 0 for other hints, -1 padding or JUMP_LABEL.
     word: bool = false, tab: bool = false, newline: bool = false, whitespace: bool = false,
 }
 

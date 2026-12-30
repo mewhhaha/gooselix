@@ -250,12 +250,18 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
         // grapheme on the row, or to the first one if there is none yet.
         var previous = p;
         while (p < row.end || hint < row.hint_end) && col < v.left + v.body.width {
+            var replacement = -1;
             while hint < hint_end && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
                 if h.pos == p {
                     if leading && !h.newline && !h.whitespace {
                         indent_level = col;
                         leading = false;
+                    }
+                    if h.kind == JUMP_LABEL {
+                        replacement = hint;
+                        hint += 1;
+                        continue;
                     }
                     let hint_x = v.body.x + col - v.left;
                     var hint_style = if h.kind < 0 { Style {} }
@@ -287,7 +293,9 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                 leading = false;
             }
             let next = if newline { row.end } else { hx::next_grapheme(text,p,true) };
-            let width = if newline { 1 } else { hx::grapheme_width(text,p,col,opts.tab_width,next) };
+            let width = if newline { 1 }
+                        else if replacement >= 0 { hint_width(f.inlays[replacement],col,opts.tab_width) }
+                        else { hx::grapheme_width(text,p,col,opts.tab_width,next) };
             if x + width > v.body.x && x < right(v.body) {
                 let base = cell_at(f, max(v.body.x, x), y).style;
                 // Syntax starts at ui.text. Line and column styles are
@@ -297,6 +305,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                 if newline || hx::char_is_whitespace(hx::char_at(text,p)) {
                     style = patch(style,v.paint.whitespace);
                 }
+                if replacement >= 0 { style = patch(style,v.paint.jump_label); }
                 if !v.preview && f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
                 if v.focused {
                     let original = style;
@@ -333,6 +342,9 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                     for j in max(x,v.body.x)..min(x + width,right(v.body)) {
                         put(f, j, y, " ", 1, patch(cell_at(f,j,y).style,overlay_style), p);
                     }
+                } else if replacement >= 0 {
+                    let h = f.inlays[replacement];
+                    put(f,x,y,f.labels[h.start..h.end],width,style,p);
                 } else if text[p..next] == " " || text[p..next] == " " || text[p..next] == " " {
                     let id = if text[p] == ' ' { 0 } else if text[p] == 0xc2 { 1 } else { 2 };
                     if show_whitespace(opts,id) {

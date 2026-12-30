@@ -39,6 +39,12 @@ through edits, undo, redo, and changes to width, indentation, or wrapping.
 Turning wrapping off and back on preserves that position if the viewport
 has not moved.
 
+Word jumps (`gw`) replace the first two graphemes of each candidate
+with its label until the second key or cancellation. The formatter uses
+the label widths for wrapping, mouse positions and cursor placement.
+The original byte offsets still determine selections and jump targets.
+The pending key display includes the first label character.
+
 The renderer can replay up to eight unchanged pane bodies using an 8 MiB
 budget for cells, glyphs and annotations. It checks the document revision,
 viewport, selections, focus, display settings and annotation contents.

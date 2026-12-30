@@ -91,6 +91,7 @@ fn retained_indent(text: const u8[:], start: i64, end: i64, tab_width: i64, limi
             if h.newline { return 0; }
             if !h.whitespace { return col; }
             col += hint_width(h,col,tab_width);
+            if h.kind == JUMP_LABEL { p = hx::next_grapheme(text,p,true); }
             i += 1;
         } else {
             if p >= end { return 0; }
@@ -343,7 +344,7 @@ fn column_in_row(text: const u8[:], row: VisualLine, pos: i64,
     while p < pos && p < row.line_end {
         col += inlay_width(hints,i,p,col,tab_width);
         let after = hx::next_grapheme(text,p,true);
-        col += hx::grapheme_width(text, p, col, tab_width,after);
+        col += source_width(text,p,col,tab_width,after,hints,i);
         p = after;
     }
     col + inlay_width(hints,i,p,col,tab_width)
@@ -410,7 +411,7 @@ fn next_cursor_column(walk: CursorColumns&, text: const u8[:], pos: i64, width: 
             walk.col += inlay_width(hints,walk.hint,walk.byte,walk.col,opts.tab_width);
         }
         let after = hx::next_grapheme(text,walk.byte,true);
-        walk.col += hx::grapheme_width(text,walk.byte,walk.col,opts.tab_width,after);
+        walk.col += source_width(text,walk.byte,walk.col,opts.tab_width,after,hints,walk.hint);
         walk.byte = after;
     }
     if walk.hint < hints.len && walk.byte == pos {
@@ -1011,7 +1012,7 @@ fn row_position(text: const u8[:], row: VisualLine, col: i64, tab_width: i64,
         if x > col { return previous; }
         if at == row.line_end { return at; }
         let next = hx::next_grapheme(text,at,true);
-        x += hx::grapheme_width(text,at,x,tab_width,next);
+        x += source_width(text,at,x,tab_width,next,hints,index);
         if x > col || next >= row.end { break; }
         previous = at;
         at = next;

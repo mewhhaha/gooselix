@@ -44,6 +44,7 @@ import term.ui.preview;
 import term.prompt;
 import term.commands.search;
 import term.ui.editor;
+import term.ui.text_decorations;
 import term.ui.completion;
 import term.ui.info;
 import term.ui.picker;
@@ -96,6 +97,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     if focused {
         let row = if clip { hx::line_number(e.text,cursor(e),doc.revision) } else { -1 };
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
+        if e.labels.len > 0 { tui::jump_labels(f,e.text,e.labels,e.alphabet); }
         if e.completion && e.completion_selected >= 0 && e.config.preview_completion {
             var edits: svc::Edit[>..] = [];
             var replacement: u8[>..] = [];
@@ -127,39 +129,6 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     }
 }
 
-struct JumpGlyph { pos: i64, ch: i64 }
-
-fn render_labels(e: const Editor&, f: tui::Frame&) {
-    if e.labels.len == 0 { return; }
-    var labels: JumpGlyph[>..] = [];
-    let n = e.alphabet.len;
-    for r,i in e.labels {
-        if e.label_first >= 0 && e.label_first != i/n { continue; }
-        let start = hx::lo(r);
-        labels.push(JumpGlyph { pos:start, ch:e.alphabet[i/n] });
-        labels.push(JumpGlyph { pos:hx::next_grapheme(e.text,start), ch:e.alphabet[i%n] });
-    }
-    sort(labels) { a,b => a.pos < b.pos };
-    let view = e.tree.nodes[e.tree.focus];
-    let style = tui::themed(f,"ui.virtual.jump-label");
-    var i = 0;
-    var glyph: u8[>..] = [];
-    for y in view.area.y..view.area.y+view.area.height-1 {
-        for x in view.area.x+view.vp.gutter..view.area.x+view.area.width {
-            let at = tui::source_byte(f,x,y);
-            if at < 0 { continue; }
-            while i < labels.len && labels[i].pos < at { i += 1; }
-            if i >= labels.len { return; }
-            if at == labels[i].pos {
-                glyph.clear();
-                push_utf8(glyph,labels[i].ch);
-                let _ = tui::set_string(f,x,y,glyph,1,style);
-                i += 1;
-            }
-        }
-    }
-}
-
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
     if e.pending.len > 0 { tui::pending_info(f,e.pending,e.pending_ch,e.registers); }
@@ -188,7 +157,6 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     }
     render_pane(e,f,e.tree.focus);
     svc::end_views();
-    render_labels(e,f);
     if e.prompt_kind.len > 0 {
         option_labels(e);
         var history = reg::Values {};
@@ -204,7 +172,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     } else {
         var pending: u8[>..] = [];
         if e.count > 0 { format(pending,e.count); }
-        tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
+        tui::pending_keys(pending,if e.pending.len > 0 || e.labels.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
         render_info(e,f);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
         else { tui::message(f,"",false,pending,e.restricted,e.recording); }

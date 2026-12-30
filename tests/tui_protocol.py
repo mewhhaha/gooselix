@@ -77,6 +77,23 @@ q = ":e test.md"
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 
+    def test_jump_labels_across_two_keys(self):
+        self.file("config/helix/config.toml",
+                  b'[editor]\njump-label-alphabet = "ab"\ngutters = []\n')
+        path = self.file("jumps.txt", "start 文本 hi to go\n".encode())
+        self.start(path.name)
+        self.send(b"gw")
+        terminal.Terminal.expect(self, b"gw")
+        self.assertIn("start aa ab ba bb", "".join(self.frames.rows[0]))
+        self.send(b"a")
+        terminal.Terminal.expect(self, b"gwa")
+        self.assertIn("start aa ab ba bb", "".join(self.frames.rows[0]))
+        self.send(b"b")
+        terminal.Terminal.expect(self, "start 文本 hi to go".encode())
+        self.send(b"d:wq\r")
+        self.finish()
+        self.assertEqual(path.read_text(), "start 文本  to go\n")
+
     def test_console_and_kitty_keybindings(self):
         self.file("config/helix/config.toml", b"""
 [keys.normal]

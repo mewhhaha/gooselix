@@ -4,6 +4,8 @@
 namespace tui;
 import std;
 import core.selection;
+import core.chars;
+import core.graphemes;
 import view.gutter;
 import tui.buffer;
 import tui.text;
@@ -22,6 +24,7 @@ struct Paint {
     inlay: Style,
     type_hint: Style,
     parameter_hint: Style,
+    jump_label: Style,
 }
 
 // An explicit empty style suppresses the fallback. In particular, primary
@@ -59,7 +62,8 @@ fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> P
         whitespace: whitespace,
         inlay: get_style(f.theme, "ui.virtual.inlay-hint"),
         type_hint: get_style(f.theme, "ui.virtual.inlay-hint.type"),
-        parameter_hint: get_style(f.theme, "ui.virtual.inlay-hint.parameter")
+        parameter_hint: get_style(f.theme, "ui.virtual.inlay-hint.parameter"),
+        jump_label: get_style(f.theme, "ui.virtual.jump-label")
     }
 }
 
@@ -142,6 +146,36 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
     }
 }
 
+// jump_to_label overlays remain active while both keys are read. Merge
+// them with inline annotations before wrapping and cursor placement.
+fn jump_labels(f: Frame&, text: const u8[:], targets: const hx::Range[:], alphabet: const i64[:]) {
+    let n = alphabet.len;
+    if n == 0 { return; }
+    for target,i in targets {
+        if i >= n*n { break; }
+        let at = hx::lo(target);
+        let next = hx::next_grapheme(text,at,true);
+        if next >= text.len { continue; }
+        for j in 2 {
+            let ch = if j == 0 { alphabet[i/n] } else { alphabet[i%n] };
+            let start = f.labels.len;
+            push_utf8(f.labels,ch);
+            f.inlays.push(Inlay {
+                pos: if j == 0 { at } else { next }, start: start, end: f.labels.len,
+                columns: hx::grapheme_width(f.labels,start,0,4,f.labels.len),
+                kind: JUMP_LABEL, word: hx::char_is_word(ch), tab: ch == '\t',
+                whitespace: hx::char_is_whitespace(ch), ..
+            });
+        }
+    }
+}
+
+fn hint_precedes(a: Inlay, b: Inlay) -> bool {
+    if a.pos != b.pos { return a.pos < b.pos; }
+    if (a.kind == JUMP_LABEL) != (b.kind == JUMP_LABEL) { return b.kind == JUMP_LABEL; }
+    a.start < b.start
+}
+
 fn prepare_annotations(f: Frame&, wrapped: bool = false) {
     if f.inlays.len > 0 {
         // Label offsets preserve the order of the annotation layers at
@@ -150,9 +184,9 @@ fn prepare_annotations(f: Frame&, wrapped: bool = false) {
         var ordered = true;
         for &hint,i in f.inlays {
             if hint.columns == 0 { glyphs = false; }
-            if i > 0 && f.inlays[i-1].pos > hint.pos { ordered = false; }
+            if i > 0 && hint_precedes(f.inlays[i],f.inlays[i-1]) { ordered = false; }
         }
-        if !ordered { sort(f.inlays) { a, b => a.pos < b.pos || (a.pos == b.pos && a.start < b.start) }; }
+        if !ordered { sort(f.inlays) { a, b => hint_precedes(a,b) }; }
         if !glyphs { prepare_inlays(f,wrapped); }
     }
     for i in 1..f.diagnostics.len {

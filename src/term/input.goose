@@ -74,7 +74,7 @@ fn cancel_pending(e: Editor&) {
     e.prefix.clear();
     e.sticky.clear();
     e.pending_keys.clear();
-    e.labels.clear();
+    clear_labels(e);
     e.count = 0;
     e.register = -1;
 }
@@ -117,7 +117,6 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         return;
     }
     clear_status(e);
-    if e.labels.len > 0 { label_key(e,key); return; }
     let mode = e.mode;
     defer {
         if mode == Mode.Insert && e.mode != Mode.Insert && e.popup_title == "Signature help" {
@@ -127,9 +126,10 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     // A next-key callback consumes an event before Insert sees it.
     // Dot replays only the recorded Insert events, leaving callbacks
     // created during replay for the next externally dispatched key.
-    if e.pending.len > 0 && !repeating_insert(e) {
-        if !character_callback(e,key) { finish_action(e); }
-        if e.pending.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
+    if e.labels.len > 0 || (e.pending.len > 0 && !repeating_insert(e)) {
+        if e.labels.len > 0 { label_key(e,key); }
+        else if !character_callback(e,key) { finish_action(e); }
+        if e.pending.len > 0 || e.labels.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
         else { e.pending_keys.clear(); }
         return;
     }
@@ -198,7 +198,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             if code >= 0 { insert_char(e,code); }
         }
     }
-    if e.pending.len > 0 {
+    if e.pending.len > 0 || e.labels.len > 0 {
         e.pending_keys.clear();
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
         e.pending_keys.append(key);

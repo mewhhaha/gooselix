@@ -192,7 +192,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         while p < d.start && p < row.line_end && col < left+width {
             col += inlay_width(hints,hint,p,col,opts.tab_width);
             let after = hx::next_grapheme(text,p,true);
-            col += hx::grapheme_width(text,p,col,opts.tab_width,after);
+            col += source_width(text,p,col,opts.tab_width,after,hints,hint);
             p = after;
         }
         col += inlay_width(hints,hint,p,col,opts.tab_width);
