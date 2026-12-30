@@ -61,37 +61,56 @@ fn comment_leader(text: const u8[:], first: i64, end: i64, tokens: const u8[:]) 
     return text[first..first+longest];
 }
 
-struct CommentLine { start: i64, first: i64 }
+fn next_comment_line(text: const u8[:], ranges: const Range[:], lines: SelectedLines&) -> i64, i64, i64 {
+    while true {
+        let start = selected_line(text,ranges,lines);
+        if start < 0 { return -1,-1,-1; }
+        let end = lines.limit-get_line_ending(text[start..lines.limit]).len;
+        let first = skip_space(text,start,end);
+        if first < end { return start,first,end; }
+    }
+}
 
+// The decision and indentation are shared by all ranges. Walk the
+// selected lines twice instead of holding a row table for a whole file.
+// Blank lines affect neither the decision nor the change budget.
 fn toggle_line_comments(text: const u8[:], ranges: const Range[:], token: const u8[:], t: Transaction&) {
     let leader = if token.len == 0 { "#" } else { token };
-    var lines: i64[>..] = [];
-    selected_line_starts(text, ranges, lines);
-    var todo: CommentLine[>..] = [];
+    var lines = SelectedLines {};
     var column = text.len;
     var commented = true;
     var margin = 1;
-    for start in lines {
-        let end = line_end(text, start);
-        let first = skip_space(text, start, end);
-        if first >= end { continue; }
+    var count = 0;
+    while true {
+        let start,first,end = next_comment_line(text,ranges,lines);
+        if start < 0 { break; }
+        count += 1;
+        if t.budget.bytes >= 0 && count > t.budget.edits-t.edits.len {
+            t.failure = EditFailure.Changes;
+            return;
+        }
         column = min(column, scalar_count(text[start..first]));
         let after = first + leader.len;
         if after > end || text[first..after] != leader { commented = false; }
         if after >= end || text[after] != ' ' { margin = 0; }
-        todo.push(CommentLine { start: start, first: first });
     }
-
+    if count == 0 { return; }
     var prefix: u8[>..] = [];
-    prefix.append(leader);
-    prefix.push(' ');
-    for line in todo {
+    if !commented {
+        if !edit_fits(t,count*(leader.len+1)) { return; }
+        prefix.append(leader);
+        prefix.push(' ');
+    }
+    lines = SelectedLines {};
+    while true {
+        let start,first,_ = next_comment_line(text,ranges,lines);
+        if start < 0 { break; }
         if commented {
-            delete(t, line.first, line.first + leader.len + margin);
+            delete(t,first,first+leader.len+margin);
         } else {
-            var p = line.start;
-            for _ in column { p = next_char(text, p); }
-            change(t, p, p, prefix);
+            var p = start;
+            for _ in column { p = next_char(text,p); }
+            change(t,p,p,prefix);
         }
     }
 }
@@ -134,23 +153,62 @@ fn find_block_comment(text: const u8[:], r: Range, left: const u8[:], right: con
     return part;
 }
 
-fn find_block_comments(text: const u8[:], ranges: const Range[:], left: const u8[:], right: const u8[:],
-                       tokens: const u8[:], blocks: BlockComment[>..]&) -> bool {
-    var remove = true;
-    var blank = true;
-    for r in ranges {
-        let part = find_block_comment(text,r,left,right,tokens);
-        if part.start < part.end {
-            blank = false;
-            if part.open_len == 0 { remove = false; }
-        }
-        blocks.push(part);
+// A block command acts either on the original ranges or on their
+// selected lines. RopeSlice::lines yields an empty trailing range at
+// each terminating newline, merged with a following selected line.
+struct CommentRanges {
+    lines: SelectedLines = SelectedLines {},
+    index: i64 = 0,
+    next: i64 = -2,
+    trailing: i64 = -1,
+}
+
+fn next_comment_range(text: const u8[:], ranges: const Range[:], split: bool, it: CommentRanges&) -> Range, bool {
+    if !split {
+        if it.index >= ranges.len { return point(0),false; }
+        it.index += 1;
+        return ranges[it.index-1],true;
     }
-    return remove && !blank;
+    if it.trailing >= 0 {
+        let p = it.trailing;
+        it.trailing = -1;
+        return point(p),true;
+    }
+    if it.next == -2 { it.next = selected_line(text,ranges,it.lines); }
+    let start = it.next;
+    if start < 0 { return point(0),false; }
+    let end = it.lines.limit;
+    it.next = selected_line(text,ranges,it.lines);
+    if end > start && text[end-1] == '\n' && it.next != end { it.trailing = end; }
+    return range(start,end),true;
+}
+
+fn split_lines_of_selection(text: const u8[:], ranges: const Range[:], result: Range[>..]&) {
+    var it = CommentRanges {};
+    while true {
+        let r,ok = next_comment_range(text,ranges,true,it);
+        if !ok { break; }
+        result.push(r);
+    }
+}
+
+fn find_block_comments(text: const u8[:], ranges: const Range[:], left: const u8[:], right: const u8[:],
+                       tokens: const u8[:], split: bool) -> bool {
+    var it = CommentRanges {};
+    var found = false;
+    while true {
+        let r,ok = next_comment_range(text,ranges,split,it);
+        if !ok { break; }
+        let part = find_block_comment(text,r,left,right,tokens);
+        if part.start >= part.end { continue; }
+        if part.open_len == 0 { return false; }
+        found = true;
+    }
+    return found;
 }
 
 fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], left: const u8[:],
-                                     right: const u8[:], blocks: const BlockComment[:], remove: bool,
+                                     right: const u8[:], tokens: const u8[:], split: bool, remove: bool,
                                      select: bool, t: Transaction&) {
     var prefix: u8[>..] = [];
     var suffix: u8[>..] = [];
@@ -158,7 +216,11 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], l
     prefix.push(' ');
     suffix.push(' ');
     suffix.append(right);
-    for b, i in blocks {
+    var it = CommentRanges {};
+    while t.failure == EditFailure.None {
+        let r,ok = next_comment_range(text,ranges,split,it);
+        if !ok { break; }
+        let b = find_block_comment(text,r,left,right,tokens);
         if remove {
             if b.open_len == 0 { continue; }
             var a = b.start + b.open_len;
@@ -168,7 +230,10 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], l
             delete(t, b.start, a);
             delete(t, z, b.end);
         } else {
-            let r = ranges[i];
+            if select && t.budget.bytes >= 0 && t.selection.len >= t.budget.selections {
+                t.failure = EditFailure.Selection;
+                return;
+            }
             let start = lo(r) + t.offset;
             if b.open_len > 0 || b.start == b.end {
                 if select { t.selection.push(range(start, hi(r) + t.offset)); }
@@ -183,27 +248,12 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], l
     }
 }
 
-fn toggle_block_comments(text: const u8[:], ranges: const Range[:],
-                         open: const u8[:], close: const u8[:], t: Transaction&, tokens: const u8[:] = "") {
+fn toggle_block_comments(text: const u8[:], ranges: const Range[:], open: const u8[:], close: const u8[:],
+                         t: Transaction&, tokens: const u8[:] = "", split: bool = false) {
     let left = if open.len == 0 { "/*" } else { open };
     let right = if close.len == 0 { "*/" } else { close };
-    var blocks: BlockComment[>..] = [];
-    let remove = find_block_comments(text,ranges,left,right,tokens,blocks);
-    create_block_comment_transaction(text,ranges,left,right,blocks,remove,true,t);
-}
-
-fn split_lines_of_selection(text: const u8[:], ranges: const Range[:], result: Range[>..]&) {
-    var lines: i64[>..] = [];
-    selected_line_starts(text, ranges, lines);
-    for p,i in lines {
-        let end = next_line(text,p);
-        result.push(range(p,end));
-        // RopeSlice::lines includes an empty trailing line per slice.
-        // Selection normalization merges it with a selected following line.
-        if end > p && text[end-1] == '\n' && (i+1 == lines.len || lines[i+1] != end) {
-            result.push(point(end));
-        }
-    }
+    let remove = find_block_comments(text,ranges,left,right,tokens,split);
+    create_block_comment_transaction(text,ranges,left,right,tokens,split,remove,true,t);
 }
 
 // The automatic command checks existing per-line blocks before looking
@@ -220,23 +270,19 @@ fn comment_command(text: const u8[:], ranges: const Range[:], cmd: const u8[:], 
         toggle_block_comments(text,ranges,open,close,t,tokens);
         return;
     }
-    var lines: Range[>..] = [];
-    split_lines_of_selection(text,ranges,lines);
     if cmd == "toggle_line_comments" {
-        toggle_block_comments(text,lines,open,close,t,tokens);
+        toggle_block_comments(text,ranges,open,close,t,tokens,true);
         if t.selection.len > 0 { t.primary = 0; }
         return;
     }
 
     let left = if has_block { open } else { "/*" };
     let right = if has_block { close } else { "*/" };
-    var each: BlockComment[>..] = [];
-    var whole: BlockComment[>..] = [];
-    if find_block_comments(text,lines,left,right,tokens,each) {
-        create_block_comment_transaction(text,lines,left,right,each,true,false,t);
-    } else if find_block_comments(text,ranges,left,right,tokens,whole) {
-        create_block_comment_transaction(text,ranges,left,right,whole,true,false,t);
+    if find_block_comments(text,ranges,left,right,tokens,true) {
+        create_block_comment_transaction(text,ranges,left,right,tokens,true,true,false,t);
+    } else if find_block_comments(text,ranges,left,right,tokens,false) {
+        create_block_comment_transaction(text,ranges,left,right,tokens,false,true,false,t);
     } else if line.len == 0 && has_block {
-        create_block_comment_transaction(text,lines,left,right,each,false,false,t);
+        create_block_comment_transaction(text,ranges,left,right,tokens,true,false,false,t);
     } else { toggle_line_comments(text,ranges,line,t); }
 }

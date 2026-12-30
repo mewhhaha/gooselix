@@ -293,8 +293,40 @@ fn join_tests() {
     assert(t.edits.len == 0);
 }
 
+fn comment_budget_tests() {
+    var t = hx::Transaction {};
+    t.budget = hx::EditBudget { bytes: 32, history: 32, edits: 2, selections: 2 };
+    let both = "a\nb\n";
+    let whole = [hx::range(0,both.len)];
+    hx::toggle_line_comments(both,whole,"#",t);
+    assert(t.edits.len == 2 && hx::prepare(t,both.len));
+
+    hx::reset(t);
+    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    assert(t.failure == hx::EditFailure.Changes && !hx::prepare(t,both.len));
+
+    hx::reset(t);
+    t.budget.edits = 4;
+    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    // Each line and the trailing empty slice produce a range.
+    assert(t.failure == hx::EditFailure.Selection && !hx::prepare(t,both.len));
+
+    hx::reset(t);
+    t.budget.selections = 3;
+    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    assert(t.edits.len == 4 && t.selection.len == 3 && hx::prepare(t,both.len));
+
+    hx::reset(t);
+    t.budget.edits = 1;
+    let empty = "\r\n \r\n\t\r\n \r\n";
+    hx::join_selections(empty,[hx::range(0,empty.len)],-1,true,t);
+    assert(t.edits.len == 1 && t.selection.len == 0 && hx::prepare(t,empty.len));
+    assert(t.offset == 2-empty.len && t.edits[0].end == empty.len-2);
+}
+
 fn comment_tests() {
     join_tests();
+    comment_budget_tests();
     check_comment_command("/* one */\n/** two */","toggle_comments","//","/*","*/","one\ntwo");
     check_comment_command("/* one\n   two */","toggle_comments","//","/*","*/","one\n   two");
     check_comment_command("one\n   two","toggle_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");

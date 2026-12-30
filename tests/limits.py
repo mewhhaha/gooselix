@@ -65,6 +65,24 @@ def counted_edits(root):
     print("Counted edits, large motions, copied ranges and undo metadata limits passed")
 
 
+def comment_limits(root):
+    # Runs of empty rows need no comment edits and can be joined
+    # with a single contiguous deletion, including undo and redo.
+    blanks = b"\n" * 2200000
+    check(root, "%<C-c>", data=blanks, expected=blanks)
+    check(root, "%Ju", data=blanks, expected=blanks)
+    check(root, "%<A-J>u<U>", data=blanks, expected=b"\n")
+
+    dense = b"a\n" * 530000
+    for keys in ["%J", "%<C-c>"]:
+        check(root, keys, data=dense, message=b"Too many changes", expected=dense)
+    check(root, "%<A-J>", data=dense, message=b"Too many selections", expected=dense)
+    # Both block delimiters have to fit for every uncommented range.
+    half = b"a\n" * 300000
+    check(root, "%sa<ret><space>C", data=half, message=b"Too many changes", expected=half)
+    print("Line and block comments, joins and blank-line edits passed")
+
+
 def process_limits(root):
     original = b"a b c d\n"
     doc = root / "filter.txt"
@@ -246,6 +264,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
         counted_edits(Path(work))
+        comment_limits(Path(work))
         process_limits(Path(work))
         workspace_limits()
         git_limits(Path(work) / "repo")

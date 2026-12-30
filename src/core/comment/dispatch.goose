@@ -93,8 +93,21 @@ fn join_selections(text: const u8[:], ranges: const Range[:], language: i64, sel
             }
             if from > previous {
                 previous = from;
-                if select_space && to < row.end { t.selection.push(point(from+t.offset)); }
-                change(t,from,to,if to < row.end { " " } else { "" });
+                let space = to < row.end;
+                if select_space && space {
+                    if !edit_fits(t,1,1) { return; }
+                    t.selection.push(point(from+t.offset));
+                }
+                // A run of blank rows is one contiguous deletion. Apply
+                // the same merge as prepare() before storing more edits.
+                let last = t.edits.len-1;
+                if !space && last >= 0 && t.edits[last].end == from && t.edits[last].a == t.edits[last].b {
+                    t.edits[last].end = to;
+                    t.offset -= to-from;
+                } else {
+                    change(t,from,to,if space { " " } else { "" });
+                    if t.failure != EditFailure.None { return; }
+                }
             }
             if hi(r) <= row.lf+1 { break; }
         }
