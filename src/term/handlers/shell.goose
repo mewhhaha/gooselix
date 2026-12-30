@@ -40,7 +40,7 @@ fn running() -> bool {
 fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool {
     var argv: u8[>..] = [];
     if !editor::shell_arguments(e,command,argv,err) { return false; }
-    let h = proc::spawn(e.config.shell,argv,e.cwd,true);
+    let h = proc::spawn(e.config.shell,argv,e.cwd,true,proc::Mode.Shell);
     if h <= 0 {
         var empty: u8[>..] = [];
         return editor::shell_output(h,"","",empty,err);

@@ -302,6 +302,11 @@ fn os_error(out: u8[>..]&, status: i64) {
     if status == -1 { out.append("Operation not permitted "); }
     if status == -2 { out.append("No such file or directory "); }
     if status == -5 { out.append("Input/output error "); }
+    if status == -7 { out.append("Argument list too long "); }
+    if status == -8 { out.append("Exec format error "); }
+    if status == -9 { out.append("Bad file descriptor "); }
+    if status == -11 { out.append("Resource temporarily unavailable "); }
+    if status == -12 { out.append("Cannot allocate memory "); }
     if status == -13 { out.append("Permission denied "); }
     if status == -16 { out.append("Device or resource busy "); }
     if status == -17 { out.append("File exists "); }
@@ -309,6 +314,9 @@ fn os_error(out: u8[>..]&, status: i64) {
     if status == -20 { out.append("Not a directory "); }
     if status == -21 { out.append("Is a directory "); }
     if status == -22 { out.append("Invalid argument "); }
+    if status == -23 { out.append("Too many open files in system "); }
+    if status == -24 { out.append("Too many open files "); }
+    if status == -26 { out.append("Text file busy "); }
     if status == -28 { out.append("No space left on device "); }
     if status == -30 { out.append("Read-only file system "); }
     if status == -36 { out.append("File name too long "); }

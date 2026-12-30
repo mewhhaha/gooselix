@@ -43,7 +43,30 @@ fn environment(buf: u8[:]) -> i64 {
 
 fn child_exit(code: i64) { let _ = call(sys::EXIT,code); }
 
-export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64, group: i64) -> i64 {
+// Report a setup or execve error separately from the command's output.
+// A successful execve closes the child's copy of the socket immediately.
+fn require_launch(status: i64, report: i64) {
+    if status >= 0 { return; }
+    if report >= 0 {
+        var message: u8[8] = [0;8];
+        host_store64(host_address(message[..]),status);
+        let _ = call(sys::SENDTO,report,host_address(message[..]),8,0x4000);
+    }
+    child_exit(if status == -2 { 127 } else { 126 });
+}
+
+fn launch_error(fd: i64, pid: i64) -> i64 {
+    var message: u8[8] = [0;8];
+    let rc = call(sys::RECVFROM,fd,host_address(message[..]),8,0x100); // MSG_WAITALL
+    let _ = hx_close(fd);
+    if rc == 0 { return 0; }
+    if rc != 8 { let _ = call(sys::KILL,pid,9); }
+    let _ = call(sys::WAIT4,pid,0,0);
+    if rc == 8 { return host_load64(host_address(message[..])); }
+    return if rc < 0 { rc } else { -5 };
+}
+
+export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64, flags: i64) -> i64 {
     if len <= 1 || len > 262144 || count != 2 { return -7; }
     let descriptors = span(fds,8);
     var cwd: u8[4096] = [0;4096];
@@ -66,25 +89,43 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     if rc < 0 { return rc; }
     let rc2 = socket_pair(err[..]);
     if rc2 < 0 { pair_close(io[..]); return rc2; }
+    let group = (flags & 1) != 0;
+    let shell = (flags & 2) != 0;
+    var launch: u8[8] = [0;8];
+    if shell {
+        let rc3 = socket_pair(launch[..]);
+        if rc3 < 0 { pair_close(io[..]); pair_close(err[..]); return rc3; }
+    }
+    let report = if shell { host_load32(host_address(launch[..])+4) } else { -1 };
     let child = host_load32(host_address(io[..])+4);
     let errors = host_load32(host_address(err[..])+4);
     // SIGCHLD with no shared state is fork on both architectures.
     let pid = call(sys::CLONE,17);
-    if pid < 0 { pair_close(io[..]); pair_close(err[..]); return pid; }
+    if pid < 0 {
+        if shell { pair_close(launch[..]); }
+        pair_close(io[..]); pair_close(err[..]);
+        return pid;
+    }
     if pid == 0 {
         // A background shell has its own process group. Its descendants
         // can be cancelled together without signalling the terminal.
-        if group != 0 && call(sys::SETPGID,0,0) < 0 { child_exit(126); }
+        if group { require_launch(call(sys::SETPGID,0,0),report); }
         let _ = signal_mask(false);
-        if size != 0 && call(sys::CHDIR,host_address(cwd[..])) < 0 { child_exit(126); }
-        if call(sys::DUP3,child,0) < 0 || call(sys::DUP3,child,1) < 0 ||
-            call(sys::DUP3,errors,2) < 0 { child_exit(126); }
-        let status = call(sys::EXECVE, host_address(command[..]),host_address(argv[..])+8,host_address(envp[..]));
-        child_exit(if status == -2 { 127 } else { 126 });
+        if size != 0 { require_launch(call(sys::CHDIR,host_address(cwd[..])),report); }
+        require_launch(call(sys::DUP3,child,0),report);
+        require_launch(call(sys::DUP3,child,1),report);
+        require_launch(call(sys::DUP3,errors,2),report);
+        require_launch(call(sys::EXECVE,host_address(command[..]),host_address(argv[..])+8,
+                            host_address(envp[..])),report);
         return -1;
     }
     // Also set it in the parent to close the race with immediate shutdown.
-    if group != 0 { let _ = call(sys::SETPGID,pid,pid); }
+    if group { let _ = call(sys::SETPGID,pid,pid); }
+    if shell {
+        let _ = hx_close(report);
+        let error = launch_error(host_load32(host_address(launch[..])),pid);
+        if error < 0 { pair_close(io[..]); pair_close(err[..]); return error; }
+    }
     let _ = hx_close(child);
     let _ = hx_close(errors);
     host_store32(descriptors,host_load32(host_address(io[..])));

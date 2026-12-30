@@ -11,7 +11,45 @@ from cli import EXE
 from interactive_reference import terminal_exit
 
 
+def fixture(root):
+    for subdir in ["first", "last", "first/folder"]:
+        (root / subdir).mkdir()
+    for name, body, mode in [
+            ("first/unrunnable", "#!/bin/sh\nexit 42\n", 0o600),
+            ("first/no-header", "printf should-not-run\n", 0o755),
+            ("first/no-interpreter", "#!/no/such/interpreter\n", 0o755),
+            ("first/retry-shell", "#!/no/such/interpreter\n", 0o755),
+            ("first/retry-denied", "#!/bin/sh\nexit 12\n", 0o600),
+            ("last/retry-shell", "#!/bin/sh\nprintf later\n", 0o755),
+            ("last/retry-denied", "#!/bin/sh\nprintf later\n", 0o755)]:
+        path = root / name
+        path.write_text(body)
+        path.chmod(mode)
+    (root / "first/loop").symlink_to("loop")
+
+
+def launches():
+    for program, reason in [
+            ("./first/unrunnable", "Permission denied (os error 13)"),
+            ("unrunnable", "Permission denied (os error 13)"),
+            ("./first/folder", "Permission denied (os error 13)"),
+            ("first/no-interpreter", "No such file or directory (os error 2)"),
+            ("first/no-header", "Exec format error (os error 8)"),
+            ("no-header", "Exec format error (os error 8)"),
+            ("./first/loop", "Too many levels of symbolic links (os error 40)"),
+            ("first/unrunnable/sub", "Not a directory (os error 20)"),
+            ("gooselix-nonexistent-program", "No such file or directory (os error 2)")]:
+        for command in [":sh ignored", "|ignored"]:
+            yield [program], command, reason
+        yield [program], ":echo %sh{ignored}", f"'echo': Failed to start shell: {reason}"
+    for program in ["retry-shell", "retry-denied"]:
+        yield [program], ":echo %sh{ignored}", "later"
+    for status in (126, 127):
+        yield None, f":sh exit {status}", f"Shell command failed: status {status}"
+
+
 def cases():
+    yield from launches()
     for leader in (":sh ", "|", ":insert-output "):
         for signal, code in (("TERM", 143), ("KILL", 137)):
             yield None, f"{leader}kill -{signal} $$", "Shell command failed"
@@ -44,7 +82,8 @@ def main():
         path.write_text("sample\n")
         config = root / "config/helix/config.toml"
         config.parent.mkdir(parents=True)
-        env = dict(PATH=os.environ["PATH"], HOME=tmp, TERM="xterm-256color", LANG="C.UTF-8",
+        fixture(root)
+        env = dict(PATH=f"{root}/first:{root}/last:/bin:/usr/bin", HOME=tmp, TERM="xterm-256color", LANG="C.UTF-8",
                    XDG_CONFIG_HOME=f"{root}/config", XDG_CACHE_HOME=f"{root}/cache", XDG_DATA_HOME=f"{root}/data")
         if "HELIX_RUNTIME" in os.environ:
             env["HELIX_RUNTIME"] = os.environ["HELIX_RUNTIME"]

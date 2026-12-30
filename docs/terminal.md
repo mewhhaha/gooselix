@@ -236,6 +236,9 @@ over standard output. Exiting the editor stops unfinished shell jobs and
 their process groups. In headless mode, `:sh` waits for completion. Filters
 such as `:pipe` always wait so their edits apply to the invoking selections.
 
+The shell lookup tries names in `PATH` order. A script with a missing
+interpreter can yield to a later match. If no candidate starts, the
+editor reports the system error separately from a command's exit code.
 With empty standard error, a failed command reports its exit code. The
 message omits the code if a signal stopped the process. For example,
 an explicit `exit 137` differs from a process killed by `SIGKILL`.

@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import stdx.string_list;
+import stdx.path;
 import core.selection;
 import core.transaction;
 import view.editor;
@@ -25,8 +26,7 @@ fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
                 out: u8[>..]&, err: u8[>..]&) -> bool {
     if status < 0 {
         if status == -27 { err.append("Shell output exceeds size limit"); }
-        else if status == -2 { err.append("No such file or directory (os error 2)"); }
-        else { format(err,"os error ",-status); }
+        else { path::os_error(err,status); }
         return false;
     }
     // Helix treats stderr as the result, even on a nonzero exit status.

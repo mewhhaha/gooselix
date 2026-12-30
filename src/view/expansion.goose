@@ -88,11 +88,11 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
     args.append(command);
     args.push(0);
     var result: u8[>..] = [];
-    let status = proc::run(e.config.shell,args,e.cwd,"",result);
+    var errors: u8[>..] = [];
+    let status = proc::run(e.config.shell,args,e.cwd,"",result,errors,proc::Mode.Shell);
     if status < 0 {
         if status == -27 { err.append("Shell output exceeds size limit"); }
-        else if status == -2 { err.append("Failed to start shell: No such file or directory (os error 2)"); }
-        else { format(err,"Failed to start shell: os error ",-status); }
+        else { err.append("Failed to start shell: "); path::os_error(err,status); }
         return false;
     }
     // A nonzero exit status still supplies its stdout. Strip exactly one

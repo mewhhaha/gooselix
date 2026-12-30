@@ -11,37 +11,73 @@ enum Mode { Program, Shell, Filter }
 struct Child { pid: i64, io: i64, err: i64 }
 var children: Child[>..] = [];
 
-fn which(program: const u8[:], out: u8[>..]&) -> bool {
-    if program.len == 0 { return false; }
+// Use the same candidate order for discovery and execution. If a candidate
+// has a missing script interpreter, execve can fail after access succeeds.
+// A later entry can still start. Remember a permission failure for the case
+// where no candidate starts.
+fn search<F>(program: const u8[:], launch: bool) -> i64 {
+    if program.len == 0 { return -2; }
+    var direct = false;
     for ch in program {
-        if ch == 0 { return false; }
-        if ch == '/' {
-            if unix::hx_access(program,1) != 0 { return false; }
-            out.append(program);
-            return true;
-        }
+        if ch == 0 { return -22; }
+        if ch == '/' { direct = true; }
+    }
+    if direct {
+        if !launch && unix::hx_access(program,1) != 0 { return -2; }
+        return F(program);
     }
     var path: u8[>..] = [];
-    if !env("PATH",path) { path.append("/usr/local/bin:/usr/bin:/bin"); }
+    if !env("PATH",path) {
+        path.append(if launch { "/bin:/usr/bin" } else { "/usr/local/bin:/usr/bin:/bin" });
+    }
     var candidate: u8[>..] = [];
+    var error = -2;
     var start = 0;
     for i in path.len+1 {
         if i < path.len && path[i] != ':' { continue; }
         candidate.clear();
         if start != i { candidate.append(path[start..i]); candidate.push('/'); }
-        candidate.append(program);
-        if unix::hx_access(candidate,1) == 0 && !is_dir(candidate) {
-            out.append(candidate);
-            return true;
-        }
         start = i+1;
+        candidate.append(program);
+        if candidate.len >= 4096 { continue; }
+        var status = unix::hx_access(candidate,1);
+        if status == 0 && is_dir(candidate) { status = -13; }
+        if status == 0 {
+            status = F(candidate[..]);
+            if status > 0 || !launch { return status; }
+        }
+        if !launch { continue; }
+        // Like posix_spawnp, skip missing components and stale mounts,
+        // but surface errors such as ELOOP or ENOEXEC immediately.
+        if status == -13 { error = status; }
+        else if status != -2 && status != -20 && status != -116 && status != -19 && status != -110 {
+            return status;
+        }
     }
-    return false;
+    return error;
 }
 
-fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:], group: bool = false) -> i64 {
+fn which(program: const u8[:], out: u8[>..]&) -> bool {
+    let found = search(program,false) { path =>
+        out.append(path);
+        1
+    };
+    return found == 1;
+}
+
+fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
+         group: bool = false, mode: Mode = Mode.Program) -> i64 {
+    let flags = (if group { 1 } else { 0 }) | (if mode == Mode.Program { 0 } else { 2 });
+    let launched = search(program,mode != Mode.Program) { path =>
+        spawn_at(path,program,arguments,cwd,flags)
+    };
+    return launched;
+}
+
+fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
+            cwd: const u8[:], flags: i64) -> i64 {
     var cmd: u8[>..] = [];
-    if !which(program,cmd) { return -2; }
+    cmd.append(path);
     // execve receives the resolved filename separately from argv[0].
     // Scripts, shell diagnostics and programs with multiple names use
     // the spelling the editor supplied before the PATH lookup.
@@ -53,7 +89,7 @@ fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:], group: 
         if arguments[arguments.len-1] != 0 { cmd.push(0); }
     }
     var fds: i32[2] = [-1,-1];
-    let pid = unix::hx_spawn(cmd,cwd,fds[..],if group { 1 } else { 0 });
+    let pid = unix::hx_spawn(cmd,cwd,fds[..],flags);
     if pid <= 0 { return pid; }
     let child = Child { pid:pid, io:fds[0], err:fds[1] };
     return track(child);
@@ -165,7 +201,7 @@ fn cancel_group(h: i64) {
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
        input: const u8[:], out: u8[>..]&, errors: u8[>..]&,
        mode: Mode = Mode.Program) -> i64 {
-    let h = spawn(program,arguments,cwd);
+    let h = spawn(program,arguments,cwd,false,mode);
     if h <= 0 { return h; }
     let c = children[h-1];
     var pos = 0;
