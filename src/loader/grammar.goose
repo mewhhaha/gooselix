@@ -338,7 +338,7 @@ fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], des
     var cwd: u8[>..] = [];
     if source.local.len > 0 {
         var local: u8[>..] = [];
-        if !path::canonicalize(source.local,local) || !actual_directory(local,cwd) { return false; }
+        if !path::canonicalize(source.local,local) || !path::physical(local,cwd,true) { return false; }
     } else { path::join(sources,source.name,cwd); }
     return if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dest) };
 }

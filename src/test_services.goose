@@ -3155,7 +3155,48 @@ fn debug_address_cases() {
     assert(unix::write_all(1,out));
 }
 
+fn debug_template_cases() {
+    var cwd: u8[>..] = [];
+    assert(path::working_dir(cwd));
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::WireNode[>..] = [];
+        var bytes: u8[>..] = [];
+        let root, err = json::parse(line,nodes,bytes);
+        assert(err.len == 0);
+        var config = dap::Config {};
+        config.configured = true;
+        config.program.append("test");
+        config.transport.append("stdio");
+        config.templates.push('[');
+        rpc::value(config.templates,json::member(root,"template"));
+        config.templates.push(']');
+        var args: u8[>..] = [];
+        cmdline::push_quoted(args,"trial");
+        var item .= rpc::first(json::member(root,"params"));
+        while item {
+            let text, valid = json::as_string(item);
+            assert(valid);
+            cmdline::push_quoted(args,text);
+            item .= item.next;
+        }
+        assert(dap::start_params(config,args,false,"",cwd));
+        print(config.params);
+    }
+}
+
 fn test_adapter_config() {
+    var values = dap::Params {};
+    dap::add_param(values, "{1}{1}");
+    dap::add_param(values, "{2}{2}");
+    dap::add_param(values, "four");
+    var expanded: u8[>..] = [];
+    assert(!dap::substitute("{0}",values,expanded,15));
+    expanded.clear();
+    assert(dap::substitute("{0}",values,expanded,16));
+    assert(expanded == "fourfourfourfour");
     var c = dap::Config {};
     configure_adapter(c, "rust", "");
     assert(dap::start_params(c, "binary '/bin/demo app'", false, "/test.rs", "/project"));
@@ -6371,6 +6412,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--debug-templates" { debug_template_cases(); return; }
         if av[1] == "--debug-addresses" { debug_address_cases(); return; }
         if av[1] == "--diagnostic-sources" { diagnostic_source_cases(); return; }
         if av[1] == "--snippets" { snippet_cases(); return; }

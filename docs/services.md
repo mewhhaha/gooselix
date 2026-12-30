@@ -207,6 +207,8 @@ Starting a debugger checks the workspace of the active file. An explicit workspa
 
 [Debugger command tests](../tests/dap_commands.py) cover endpoint bytes, ports, IPv6 scope IDs and pre-launch errors. Add `--rustc --reference /path/to/helix/hx` to compare directly with `std::net::SocketAddr` and both editors in a pseudo-terminal. These checks do not open network connections.
 
+A debugger argument marked `filename` or `directory` in an advanced completion uses the physical path when the target exists. For other values, including missing files, Helix keeps the argument as entered. Template strings replace `{0}`, then `{1}` and so on. A replacement can introduce a later placeholder. A string that parses as an unsigned 64-bit integer becomes a JSON number. Object keys stay unchanged. Compare the [template cases](../tests/dap_templates.py) with the original Rust functions using `python3 -B tests/dap_templates.py --helix ../helix --reference-dir ../helix/target/debug/deps`.
+
 A typed `:debug-start` or `:debug-remote` supersedes any adapter still initializing. It leaves an active target available until initialization succeeds. The template picker rejects overlapping launches. `Space G t` cancels a pending startup first. Use it again to terminate an active session.
 
 For a listening adapter, supply a numeric IPv4 address or a bracketed IPv6 address and its port. For example, `:debug-remote [::1]:5678 attach` selects the `attach` template on IPv6 loopback. Scoped IPv6 addresses use a numeric interface index inside the brackets. As in Helix, `127.0.0.1` and `[::1]` select loopback. DNS names and `localhost` are rejected before the workspace trust decision. The language still needs a debugger template for a remote session.

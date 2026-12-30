@@ -14,6 +14,7 @@ import loader.toml_tree;
 import loader.toml_json;
 import loader.toml_value;
 import core.command_line;
+import core.chars;
 
 root struct Config {
     name: u8[>..] = [], program: u8[>..] = [], arguments: u8[>..] = [],
@@ -142,7 +143,7 @@ fn prepare_dap_params(choices: json::WireNode?, words: const Params&, start: i64
             var full: u8[>..] = [];
             var normalized: u8[>..] = [];
             path::join(cwd, value, full);
-            if path::canonicalize(full, normalized) && path::metadata(normalized).exists {
+            if path::physical(full, normalized) && hx::valid_utf8(normalized) {
                 add_param(args, normalized);
             } else { add_param(args, value); }
         } else { add_param(args, value); }
@@ -151,49 +152,53 @@ fn prepare_dap_params(choices: json::WireNode?, words: const Params&, start: i64
     }
 }
 
-fn substitute(text: const u8[:], values: const Params&, out: u8[>..]&) {
-    var i = 0;
-    while i < text.len {
-        if text[i] == '{' {
-            var j = i + 1;
-            while j < text.len && ascii::is_digit(text[j]) { j++; }
-            if j < text.len && text[j] == '}' {
-                let index, valid = parse_int(text[i + 1..j]);
-                if valid && index >= 0 && index < values.args.len {
-                    out.append(param(values, index));
-                    i = j + 1;
-                    continue;
-                }
-            }
+// Helix substitutes {0}, then {1}, and so on. Only a later pass can
+// expand a placeholder introduced by a previous argument. Reject excess
+// growth before copying, since one argument can duplicate the next one.
+fn substitute(text: const u8[:], values: const Params&, out: u8[>..]&, limit: i64) -> bool {
+    if text.len > limit { return false; }
+    out.append(text);
+    var pattern: u8[>..] = [];
+    var next: u8[>..] = [];
+    for i in values.args.len {
+        if find(out, "{") < 0 { break; }
+        pattern.clear();
+        format(pattern,"{",i,"}");
+        var offset = find(out,pattern);
+        if offset < 0 { continue; }
+        let value = param(values,i);
+        next.clear();
+        var pos = 0;
+        while offset >= 0 {
+            if next.len + offset + value.len > limit { return false; }
+            next.append(out[pos..pos+offset]);
+            next.append(value);
+            pos += offset + pattern.len;
+            offset = find(out[pos..],pattern);
         }
-        out.push(text[i]);
-        i++;
+        if next.len + out.len - pos > limit { return false; }
+        next.append(out[pos..]);
+        out.clear();
+        out.append(next);
     }
+    true
 }
 
-recursive fn map_value(value: json::WireNode?, args: const Params&, out: u8[>..]&, depth: i64 = 0) {
-    if depth > 64 { out.append("null"); return; }
-    let text, string = json::as_string(value);
-    if string {
-        var bytes: u8[>..] = [];
-        substitute(text, args, bytes);
-        let integer, valid = parse_int(bytes);
-        if valid && integer >= 0 { format(out, integer); }
-        else { json::format_string(out, bytes); }
-    } else if rpc::array(value) || rpc::object(value) {
-        let obj = rpc::object(value);
-        out.push(if obj { '{' } else { '[' });
-        var item .= rpc::first(value);
-        var first = true;
-        while item {
-            if !first { out.push(','); }
-            if obj { json::format_key(out, item.key); }
-            map_value(item, args, out, depth + 1);
-            first = false;
-            item .= item.next;
-        }
-        out.push(if obj { '}' } else { ']' });
-    } else { rpc::value(out, value); }
+fn map_argument(text: const u8[:], args: const Params&, out: u8[>..]&) -> bool {
+    var bytes: u8[>..] = [];
+    let limit = unix::document_limit() - 1024 - out.len;
+    if !substitute(text, args, bytes, limit) { return false; }
+    let integer, valid = parse_uint(bytes);
+    if valid { format_uint(out, integer); }
+    else {
+        if rpc::escaped_len(bytes) + 2 > limit { return false; }
+        rpc::write_string(out, bytes);
+    }
+    true
+}
+
+fn map_value(value: json::WireNode?, args: const Params&, out: u8[>..]&) -> bool {
+    rpc::map_strings(out, value) { text => map_argument(text, args, out) }
 }
 
 fn parse_address(c: Config&, address: const u8[:]) -> bool {
@@ -307,7 +312,10 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
                 if pair.key != "cwd" {
                     c.params.push(',');
                     json::format_key(c.params, pair.key);
-                    map_value(pair, values, c.params);
+                    if !map_value(pair, values, c.params) {
+                        c.error.append("Debug template expansion exceeds memory limit");
+                        return false;
+                    }
                 }
                 pair .= pair.next;
             }

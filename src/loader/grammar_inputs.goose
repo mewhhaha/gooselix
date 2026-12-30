@@ -27,21 +27,6 @@ fn input_name(inputs: Inputs&, name: const u8[:], directory: bool = false) {
     else { inputs.files.push(item); }
 }
 
-// Resolve the actual directory before looking for a local dialect's
-// shared headers. The configured path can itself go through a symlink.
-fn actual_directory(name: const u8[:], out: u8[>..]&) -> bool {
-    let fd = unix::hx_open(name,0x210000,0); // O_PATH | O_DIRECTORY
-    if fd < 0 { return false; }
-    defer { let _ = unix::hx_close(fd); }
-    var link: u8[>..] = [];
-    format(link,"/proc/self/fd/",fd);
-    var dir: u8[4096] = [0;4096];
-    let len = unix::hx_readlink(link,dir[..]);
-    if len <= 0 || len >= dir.len || dir[0] != '/' { return false; }
-    out.append(dir[..len]);
-    return true;
-}
-
 fn shared_headers(inputs: Inputs&, src: const u8[:], root_dir: const u8[:]) {
     input_name(inputs,src,true);
     var dir = path::parent(src);

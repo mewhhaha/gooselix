@@ -454,11 +454,24 @@ os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
         self.assertTrue(log.endswith("disconnect\n"), log)
 
     def test_typed_debug_arguments(self):
+        self.typed_debug_arguments(False)
+
+    def test_linked_debug_arguments(self):
+        self.typed_debug_arguments(True)
+
+    def typed_debug_arguments(self, linked):
         target = self.file("💡 test.rs", "💡 pr\npr\n".encode())
         (self.root / ".git").mkdir()
         self.env.update(GOOSELIX_LSP="", GOOSELIX_TEST_REPOSITORY=str(self.root),
                         GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
         self.start(target.name)
+        if linked:
+            folder = self.root / "folder"
+            folder.mkdir()
+            (folder / "binary link").symlink_to(target)
+            (folder / "sub").mkdir()
+            (self.root / "alias").symlink_to(folder / "sub")
+            target = "alias/../binary link"
         self.send(f":debug-start binary '{target}'\r".encode())
         self.expect("▶".encode())
         self.send(b" Gt")

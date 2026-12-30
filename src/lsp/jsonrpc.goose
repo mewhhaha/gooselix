@@ -82,7 +82,16 @@ fn object(n: json::WireNode?) -> bool {
 // Retain arbitrary server-specific "data" when resolving a completion, action
 // or diagnostic. An explicit stack avoids recursion on nested JSON values.
 fn value(out: u8[>..]&, n: json::WireNode?) {
-    guard n else { out.append("null"); return; }
+    let _ = map_strings(out, n) { text =>
+        write_string(out, text);
+        true
+    };
+}
+
+// DAP template substitution rewrites string values, leaving keys alone.
+// Stop at the first failed rewrite, without traversing the remaining tree.
+fn map_strings<F>(out: u8[>..]&, n: json::WireNode?) -> bool {
+    guard n else { out.append("null"); return true; }
     var parents: json::WireNode?[>..<] = [];
     var cur: json::WireNode? = n;
     while cur {
@@ -92,7 +101,7 @@ fn value(out: u8[>..]&, n: json::WireNode?) {
             UInt i => { format_uint(out, i.v); },
             Num f => { serde::float_value(out, f.v); },
             Bool b => { json::format_bool(out, b.v); },
-            Str t => { write_string(out, t.s); },
+            Str t => { if !F(t.s) { return false; } },
             _ => {
                 let obj = object(cur);
                 out.push(if obj { '{' } else { '[' });
@@ -107,9 +116,9 @@ fn value(out: u8[>..]&, n: json::WireNode?) {
             },
         }
         loop {
-            if parents.len == 0 { return; }
+            if parents.len == 0 { return true; }
             let parent .= parents[parents.len - 1];
-            guard cur else { return; }
+            guard cur else { return false; }
             let next .= cur.next;
             if next {
                 out.push(',');
@@ -121,6 +130,7 @@ fn value(out: u8[>..]&, n: json::WireNode?) {
             cur .= parents.pop();
         }
     }
+    true
 }
 
 enum Kind { Invalid, Request, Notification, Success, Failure }

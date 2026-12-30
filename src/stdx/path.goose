@@ -240,6 +240,23 @@ fn metadata_result(name: const u8[:], follow: bool = true) -> Metadata,i64 {
     return stat_fields(data),0;
 }
 
+// Like std::fs::canonicalize, let the kernel resolve every component
+// of an existing path, including .. after a symlink. O_PATH avoids
+// reading files, opening devices or waiting on named pipes.
+fn physical(name: const u8[:], out: u8[>..]&, directory_only: bool = false) -> bool {
+    let flags = if directory_only { 0x210000 } else { 0x200000 }; // O_PATH, optionally O_DIRECTORY
+    let fd = unix::hx_open(name,flags,0);
+    if fd < 0 { return false; }
+    defer { let _ = unix::hx_close(fd); }
+    var link: u8[>..] = [];
+    format(link,"/proc/self/fd/",fd);
+    var dir: u8[4096] = [0;4096];
+    let len = unix::hx_readlink(link,dir[..]);
+    if len <= 0 || len >= dir.len || dir[0] != '/' { return false; }
+    out.append(dir[..len]);
+    return true;
+}
+
 fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
     let result,_ = metadata_result(name,follow);
     return result;
