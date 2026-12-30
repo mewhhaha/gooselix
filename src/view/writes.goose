@@ -22,10 +22,8 @@ fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     doc.path.clear();
     doc.path.append(target);
-    doc.trim_trailing = -1;
-    doc.insert_final_newline = -1;
+    if e.config.editor_config { doc.editor_config = ec::lookup(doc.path); }
     detect(doc,contents);
-    if e.config.editor_config { ec::apply(doc); }
     if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }
     else { e.hidden_changed = true; }
 }

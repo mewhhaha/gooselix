@@ -48,13 +48,14 @@ fn test_editor_config() {
     let settings = "[*]\nTAB_WIDTH = 23\nindent_style = space\nindent_size = tab\nmax_line_length = 97\ntrim_trailing_whitespace = false\ncharset = latin1\nend_of_line = crlf";
     let opts,parsed = ec::properties("main.rs",settings);
     assert(parsed);
-    var file = editor::Document {};
-    ec::apply_properties(file,opts);
-    assert(file.tab_width == 23 && file.indent == 16 && file.encoding == "windows-1252");
-    assert(file.text_width == 97 && file.trim_trailing == 0 && file.crlf);
+    var file = editor::Document { editor_config:ec::resolve(opts), .. };
+    editor::set_language(file,-1);
+    editor::detect_indent_and_line_ending(file,"x\n");
+    assert(file.tab_width == 23 && file.indent == 16 && ec::charset(file.editor_config) == "windows-1252");
+    assert(file.text_width == 97 && file.editor_config.trim_trailing == 0 && file.crlf);
     let _,bad = ec::properties("x.rs","[*]\nindent_size=9\n[[a]\n");
     assert(!bad);
-    ec::apply(file);
+    assert(ec::lookup("").indent == -1);
 }
 
 fn test_toml_integer() {

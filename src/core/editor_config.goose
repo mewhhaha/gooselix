@@ -125,3 +125,25 @@ fn indent_settings(props: Properties) -> i64,i64 {
     }
     return indent,tabs;
 }
+
+// Each document retains the resolved values. Re-read the files when
+// the path or configuration changes, not when content is reloaded.
+struct Settings {
+    indent: i64 = -1,
+    tab_width: i64 = -1,
+    line_ending: i64 = -1,
+    charset: i64 = -1,
+    trim_trailing: i64 = -1,
+    insert_final_newline: i64 = -1,
+    text_width: i64 = -1,
+}
+
+fn resolve(props: Properties) -> Settings {
+    let indent,tabs = indent_settings(props);
+    return Settings { indent,tabs,props.values[LINE_ENDING],props.values[CHARSET],
+                      props.values[TRIM],props.values[FINAL_NEWLINE],props.values[LINE_LENGTH] };
+}
+
+fn charset(settings: Settings) -> const u8[:] {
+    return if settings.charset < 0 { "" } else { ENCODINGS[settings.charset] };
+}

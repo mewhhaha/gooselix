@@ -43,18 +43,8 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
         // does not re-detect indentation or the current line ending.
         let text = if i == e.doc { active_text(e)[..] } else { stored_text(doc) };
         let id = if doc.path.len == 0 { -1 } else { syntax::detect(doc.path,text) };
-        let indent = doc.indent;
-        let crlf = doc.crlf;
+        if e.config.editor_config && doc.path.len > 0 { doc.editor_config = ec::lookup(doc.path); }
         set_language(doc,id);
-        doc.trim_trailing = -1;
-        doc.insert_final_newline = -1;
-        if e.config.editor_config {
-            let encoding = doc.encoding;
-            ec::apply(doc);
-            doc.encoding = encoding;
-        }
-        doc.indent = indent;
-        doc.crlf = crlf;
     }
     if e.doc >= 0 {
         ts::activate(syntax::language_name(e.docs[e.doc].language));

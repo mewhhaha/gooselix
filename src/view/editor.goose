@@ -5,6 +5,7 @@ namespace editor;
 import term.logging;
 import os;
 import core.selection;
+import core.editor_config;
 import core.graphemes;
 import core.position;
 import core.line_ending;
@@ -395,7 +396,8 @@ fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool = false) -> i64 {
+fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool = false,
+              settings: ec::Settings = ec::Settings {}) -> i64 {
     if text.len > unix::document_limit()-e.reserved_bytes {
         fail(e,"Open buffers exceed the document size limit for this build");
         return -1;
@@ -408,8 +410,9 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     doc.branch = hx::new_history(e.history);
     advance_revision(e);
     doc.revision = e.revision;
+    doc.editor_config = settings;
+    doc.crlf = e.config.default_crlf;
     detect(doc,text);
-    if text.len == 0 { doc.crlf = e.config.default_crlf; }
     if in_editor {
         assert(id == 0 && e.doc < 0);
         e.doc = id;

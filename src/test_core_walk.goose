@@ -4,7 +4,6 @@ import loader.ignore;
 import loader.editorconfig;
 import core.editor_config;
 import term.settings;
-import view.document;
 import stdx.path;
 
 fn settings(out: u8[>..]&) {
@@ -12,13 +11,10 @@ fn settings(out: u8[>..]&) {
     read_stdin(input);
     for filename in split(input,0) {
         if filename.len == 0 { continue; }
-        let props = ec::lookup(filename);
-        let indent,tabs = ec::indent_settings(props);
-        let charset = props.values[ec::CHARSET];
-        let name = if charset < 0 { "-" } else { ec::ENCODINGS[charset] };
-        format(out,indent," ",tabs," ",props.values[ec::LINE_ENDING]," ",name," ",
-               props.values[ec::TRIM]," ",props.values[ec::FINAL_NEWLINE]," ",
-               props.values[ec::LINE_LENGTH],"\n");
+        let s = ec::lookup(filename);
+        let name = if s.charset < 0 { "-" } else { ec::charset(s) };
+        format(out,s.indent," ",s.tab_width," ",s.line_ending," ",name," ",
+               s.trim_trailing," ",s.insert_final_newline," ",s.text_width,"\n");
     }
 }
 
@@ -32,10 +28,9 @@ fn main() {
     var err: u8[>..] = [];
     if mode == "settings" { settings(out); }
     else if mode == "config" {
-        var doc = editor::Document {};
-        doc.path.append(root);
-        ec::apply(doc);
-        format(out,doc.indent,"|",doc.tab_width,"|",max(doc.text_width,0),"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
+        let s = ec::lookup(root);
+        format(out,s.indent,"|",s.tab_width,"|",max(s.text_width,0),"|",s.trim_trailing,"|",
+               s.insert_final_newline,"|",ec::charset(s));
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
         var stream: u8[>..] = [];

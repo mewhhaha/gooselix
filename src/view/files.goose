@@ -66,10 +66,8 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     var text: u8[>..] = [];
     var label: u8[>..] = [];
     var bom = false;
-    var props = ec::Properties {};
-    if e.config.editor_config { props = ec::lookup(name); }
-    let charset = props.values[ec::CHARSET];
-    let preferred = if charset >= 0 { ec::ENCODINGS[charset] } else { "" };
+    let settings = if e.config.editor_config { ec::lookup(name) } else { ec::Settings {} };
+    let preferred = ec::charset(settings);
     // At startup the editable array is still empty. Read the first
     // file directly into it, bypassing the inactive document pool.
     let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
@@ -78,19 +76,22 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     } else if meta.exists {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
-        let ending = props.values[ec::LINE_ENDING];
+        let ending = settings.line_ending;
         let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
-    let id = if first { new_buffer(e,name,active_text(e),true) } else { new_buffer(e,name,text) };
+    let id = if first { new_buffer(e,name,active_text(e),true,settings) }
+             else { new_buffer(e,name,text,false,settings) };
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
     doc.last_disk = meta;
     doc.readonly = disk::readonly(name,meta);
-    doc.bom = bom;
-    if label.len > 0 { doc.encoding.clear(); doc.encoding.append(label); }
-    ec::apply_properties(doc,props);
+    // An explicit charset determines the output encoding and clears
+    // the output BOM flag. The decoder still honors a BOM on input.
+    doc.bom = bom && preferred.len == 0;
+    if preferred.len > 0 { doc.encoding.clear(); doc.encoding.append(preferred); }
+    else if label.len > 0 { doc.encoding.clear(); doc.encoding.append(label); }
     return id;
 }
 
@@ -196,7 +197,6 @@ fn reload(e: Editor&, all: bool = false) -> bool {
     // A BOM can select the decoder for this read. As in reload_text,
     // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));
-    if e.config.editor_config { ec::apply(updated); }
     if e.service_active { svc::reload_git(updated.path,updated.encoding); }
     refresh_pairs(e);
     return true;
@@ -226,7 +226,7 @@ fn set_encoding(e: Editor&, label: const u8[:], specified: bool) -> bool {
 // every selection (including those in other views) stays on a valid gap.
 fn normalize_write(e: Editor&) {
     let doc = e.docs[e.doc];
-    if doc.trim_trailing == 1 || (doc.trim_trailing < 0 && e.config.trim_trailing) {
+    if doc.editor_config.trim_trailing == 1 || (doc.editor_config.trim_trailing < 0 && e.config.trim_trailing) {
         var t = hx::Transaction {};
         var p = 0;
         while p < active_text(e).len {
@@ -253,7 +253,7 @@ fn normalize_write(e: Editor&) {
             let _ = apply(e,t);
         }
     }
-    if (doc.insert_final_newline == 1 || (doc.insert_final_newline < 0 && e.config.insert_final_newline)) &&
+    if (doc.editor_config.insert_final_newline == 1 || (doc.editor_config.insert_final_newline < 0 && e.config.insert_final_newline)) &&
         active_text(e).len > 0 && hx::get_line_ending(active_text(e)).len == 0 {
         var t = hx::Transaction {};
         hx::change(t,active_text(e).len,active_text(e).len,eol(doc));

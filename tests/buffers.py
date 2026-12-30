@@ -113,12 +113,47 @@ ENCODED_FILES = {
 }
 
 
-def prepare(root, files):
+CONFIG = """root = true
+[*.txt]
+indent_style = space
+indent_size = 3
+end_of_line = crlf
+trim_trailing_whitespace = true
+insert_final_newline = false
+max_line_length = 14
+[ec.txt]
+charset = latin1
+[utf.txt]
+charset = utf-16le
+[be.txt]
+charset = utf-16be
+[bom.txt]
+charset = latin1
+[other.txt]
+charset = utf-8
+indent_size = 7
+end_of_line = lf
+"""
+CONFIG_FILES = {
+    ".editorconfig": CONFIG.encode(),
+    "ec.txt": b"a line with caf\xe9   \nanother long line in my file    ",
+    "utf.txt": "a short \n\tβ      \n".encode("utf-16le"),
+    "be.txt": "a short \r\n\tβ      \r\n".encode("utf-16be"),
+    "bom.txt": b"\xef\xbb\xbf" + "Some text α🍎α    \n".encode(),
+    "other.txt": "other line '.   \n        hello!\n".encode(),
+    "nest/.editorconfig": (b"[*]\ncharset = utf-16be\nindent_style = tab\n"
+                           b"insert_final_newline = true\ntrim_trailing_whitespace = false\n"),
+}
+
+
+def prepare(root, files, config=False):
     root.mkdir()
     (root / "nest").mkdir()
     contents = {name: text.encode() for name, text in FILES.items()}
     if any(name in ENCODED_FILES for name in files):
         contents.update(ENCODED_FILES)
+    if config:
+        contents.update(CONFIG_FILES)
     for name, data in contents.items():
         path = root / name
         path.write_bytes(data)
@@ -152,7 +187,7 @@ def reference(oracle, cases, root):
     requests = []
     for i, case in enumerate(cases):
         work = root / str(i)
-        prepare(work, case["files"])
+        prepare(work, case["files"], case.get("config"))
         requests.append(dict(case, root=str(work)))
     # Each session writes real files. A Rust panic must fail the run without
     # retrying earlier sessions in their already modified directories.
@@ -169,7 +204,7 @@ def reference(oracle, cases, root):
 
 
 def goose(case, root):
-    prepare(root, case["files"])
+    prepare(root, case["files"], case.get("config"))
     flags = ["--" + case["split"]] if case["split"] else []
     home = str(root.parent / "home")
     proc = subprocess.run(
@@ -236,6 +271,21 @@ def mixed(count, seed, write=False):
                 # Compare the resulting disk and buffer state at the next key.
                 keys += "<esc>"
         yield dict(files=files, split=split, keys=keys)
+
+
+def settings_commands():
+    """Move and reload while preserving live document choices under EditorConfig."""
+    files = ["ec.txt", "utf.txt", "be.txt", "bom.txt", "other.txt", "a.txt", "b.txt", "nest/new.txt"]
+    for file, prefix, suffix in itertools.product(
+        files,
+        ["", ":rl<ret>", ":lang python<ret>", ":lang text<ret>", ":encoding utf-8<ret>",
+         ":encoding windows-1252<ret>:rl<ret>", ":set editor-config false<ret>", ":set editor-config false<ret>:lang python<ret>",
+         ":indent-style 6<ret>:rl<ret>", ":line-ending lf<ret>:lang rust<ret>", ":w nest/sub.txt<ret>",
+         ":mv! nest/sub.txt<ret>", ":w saved.txt<ret>", ":mv! renamed.txt<ret>"],
+        [":encoding<ret>", ":indent-style<ret>", ":line-ending<ret>", "o<tab>b    <esc>", "i<tab>β<esc>:w<ret>",
+         "A<ret>X  <esc>:w<ret>", ":w<ret>", "%:reflow<ret>", ":encoding utf-8<ret>:rl<ret>:encoding<ret>"],
+    ):
+        yield dict(files=[file], split="", keys=prefix + suffix, config=True)
 
 
 def metadata():
@@ -421,6 +471,8 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "settings_commands": "58efff60c7306967546ad87897d7ada70b049d7f51f9d6f2369f4cd0f1af1742",
+    "layered": "c42682bab25355a8fcf1f20b1782fc52b1346a206154fc04b456af95de690d9b",
     "long_paths": "767b2e015d748c6b6d4907ccf4fffd36a45a8b246fcd438060b6de8254c9f28a",
     "nul_paths": "6acb6a7eb082f8352d3e9238894237ab13dc80bb4b06f1f2b97a37b67c53f29c",
     "read_commands": "9d4d50cdcd58f47abe45bce7015ccdf4b13cd9e63cb2aac1713858190b242f87",
@@ -502,11 +554,13 @@ def main():
             verify("destinations", focus, oracle, work)
             locations = list(read_commands())[::96] + list(open_commands())[::96]
             verify("locations", locations, oracle, work)
+            verify("layered", list(settings_commands())[::41], oracle, work)
         else:
             verify("focused", cases, oracle, work)
             verify("mixed", list(mixed(1800, 42121)), oracle, work)
             verify("saving", list(mixed(450, 56351, True)), oracle, work)
             verify("metadata", list(metadata()), oracle, work)
+            verify("settings_commands", list(settings_commands()), oracle, work)
             verify("encoded", list(encoded()), oracle, work)
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)

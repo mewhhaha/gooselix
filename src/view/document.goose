@@ -5,6 +5,7 @@ namespace editor;
 import os;
 import slice_pool;
 import core.history;
+import core.editor_config;
 import core.auto_pairs;
 import core.indent;
 import core.selection;
@@ -50,8 +51,7 @@ struct Document {
     modified_since_accessed: bool = false,
     start: i64 = 0,
     end: i64 = 0,
-    trim_trailing: i64 = -1,
-    insert_final_newline: i64 = -1,
+    editor_config: ec::Settings = ec::Settings {},
     text_width: i64 = -1, // None inherits the editor width. Zero is explicit.
 }
 
@@ -74,13 +74,14 @@ fn set_language(doc: Document&, id: i64) {
     doc.language = id;
     doc.text_width = -1;
     doc.tab_width = 4;
-    doc.indent = 0;
     if id >= 0 {
         let lang = syntax::language(id);
         doc.text_width = lang.text_width;
         doc.tab_width = lang.tab_width;
-        doc.indent = language_indent(lang.unit);
     }
+    let settings = doc.editor_config;
+    if settings.tab_width > 0 { doc.tab_width = settings.tab_width; }
+    if settings.text_width > 0 { doc.text_width = settings.text_width; }
 }
 
 // Keep visual motion and rendering on exactly the same document format.
@@ -118,9 +119,13 @@ fn language_options(opts: tui::Options&, id: i64, data: const u8[:]) {
 }
 
 fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {
-    let indent = hx::auto_detect_indent_style(text);
+    let settings = doc.editor_config;
+    let indent = if settings.indent >= 0 { settings.indent } else { hx::auto_detect_indent_style(text) };
     if indent >= 0 { doc.indent = indent; }
-    if contains(text,'\n') { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
+    else if doc.language >= 0 { doc.indent = language_indent(syntax::language(doc.language).unit); }
+    else { doc.indent = 0; }
+    if settings.line_ending >= 0 { doc.crlf = settings.line_ending == 1; }
+    else if contains(text,'\n') { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
 }
 
 fn detect(doc: Document&, text: const u8[:]) {

@@ -8,7 +8,6 @@ import core.command_line;
 import core.history;
 import core.syntax;
 import core.line_ending;
-import loader.editorconfig;
 import core.selection;
 import core.transaction;
 import view.editor;
@@ -113,11 +112,6 @@ fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
     }
     set_language(e.docs[e.doc],id);
     detect_indent_and_line_ending(e.docs[e.doc],active_text(e));
-    if e.config.editor_config && e.docs[e.doc].path.len > 0 {
-        let encoding = e.docs[e.doc].encoding;
-        ec::apply(e.docs[e.doc]);
-        e.docs[e.doc].encoding = encoding;
-    }
     refresh_pairs(e);
     changed(e);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);
