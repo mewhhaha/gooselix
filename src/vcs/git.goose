@@ -194,7 +194,7 @@ fn status_arguments(keys: const u8[:], args: u8[>..]&) {
     // Limit automatic submodule inspection to gitlink HEAD changes. The
     // job checks nested dirtiness separately after disabling child drivers.
     disable_drivers(keys, args);
-    args.append("status\x00--porcelain=v2\x00-z\x00--untracked-files=all\x00--ignore-submodules=dirty\x00--find-renames=50%");
+    args.append("status\x00--porcelain=v2\x00-z\x00--untracked-files=all\x00--ignore-submodules=dirty\x00--no-renames");
 }
 
 fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {

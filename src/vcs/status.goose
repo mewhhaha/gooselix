@@ -8,6 +8,7 @@ import stdx.path;
 import stdx.fs;
 import platform.linux;
 import vcs.diff;
+import vcs.rewrites;
 import vcs.attributes;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
@@ -41,14 +42,16 @@ fn change_kind(c: u8) -> ChangeKind {
     }
 }
 
-let REGULAR: u8 = 1;
-let LINK: u8 = 2;
-let NO_REWRITE: u8 = 0;
-let INDEX_CONTENTS: const u8[:] = "cat-file\x00--batch";
+struct StatusMeta {
+    mode: u8 = NO_REWRITE, oid: const u8[:] = "",
+    head_mode: u8 = NO_REWRITE, head_oid: const u8[:] = "",
+    marker: i64 = -1,
+}
 
-fn empty_blob(oid: const u8[:]) -> bool {
-    oid == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" ||
-    oid == "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+fn entry_mode(raw: const u8[:]) -> u8 {
+    if raw == "120000" { return LINK; }
+    if raw == "100644" || raw == "100755" { return REGULAR; }
+    NO_REWRITE
 }
 
 // Porcelain v2 retains the index mode (including symlinks), object ID,
@@ -66,7 +69,7 @@ fn parse_status<F>(data: const u8[:]) -> bool {
         let none = ChangeKind.None;
         if row[0] == '?' {
             if !F(FileChange { path: row[2..], staged: none, unstaged: ChangeKind.Untracked, .. },
-                  REGULAR, row[..0], -1) { break; }
+                  StatusMeta { mode: REGULAR, .. }) { break; }
             continue;
         }
         let count = match row[0] { '1' => 8, '2' => 9, 'u' => 10, _ => 0 };
@@ -86,13 +89,12 @@ fn parse_status<F>(data: const u8[:]) -> bool {
             // entry as untracked when a copy remains in the worktree.
             let untracked = fields[4] == "000000" && fields[6] != "000000";
             let kind = if untracked { ChangeKind.Untracked } else { ChangeKind.Conflict };
-            if !F(FileChange { path: path, staged: none, unstaged: kind, .. }, NO_REWRITE, row[..0], -1) { break; }
+            if !F(FileChange { path: path, staged: none, unstaged: kind, .. }, StatusMeta {}) { break; }
             continue;
         }
         let x = fields[1][0];
         let y = fields[1][1];
-        let mode = if fields[4] == "120000" { LINK }
-                   else if fields[4] == "160000" { NO_REWRITE } else { REGULAR };
+        let mode = entry_mode(fields[4]);
         var original = row[..0];
         var staged = change_kind(x);
         var unstaged = change_kind(y);
@@ -105,13 +107,13 @@ fn parse_status<F>(data: const u8[:]) -> bool {
             // gix keeps the removed index entry and the intent separate.
             if y == 'R' {
                 if !F(FileChange { path: original, staged: none, unstaged: ChangeKind.Deleted, .. },
-                      mode, fields[7], -1) { break; }
+                      StatusMeta { mode: mode, oid: fields[7], .. }) { break; }
                 original = row[..0];
                 unstaged = ChangeKind.Untracked;
             } else if x == 'R' && empty_blob(fields[6]) {
                 // gix::diff::Rewrites excludes empty source blobs.
                 if !F(FileChange { path: original, staged: ChangeKind.Deleted, unstaged: none, .. },
-                      NO_REWRITE, row[..0], -1) { break; }
+                      StatusMeta {}) { break; }
                 original = row[..0];
                 staged = ChangeKind.Added;
             }
@@ -119,34 +121,68 @@ fn parse_status<F>(data: const u8[:]) -> bool {
         if y == 'A' { unstaged = ChangeKind.Untracked; }
         let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged, .. };
         let source_mode = if unstaged == ChangeKind.Untracked { NO_REWRITE } else { mode };
-        if !F(change, source_mode, fields[7], marker) { break; }
+        let meta = StatusMeta { mode: source_mode, oid: fields[7], head_mode: entry_mode(fields[3]),
+                                head_oid: fields[6], marker: marker };
+        if !F(change, meta) { break; }
     }
     true
 }
 
+// An exact move can be resolved without fetching any blob data. Avoid
+// building or sorting either side of the list in the common one-sided case.
+fn possible_stage_moves(data: const u8[:]) -> bool {
+    find(data, "1 D") >= 0 && find(data, "1 A") >= 0
+}
+
+fn stage_pairs(data: const u8[:], sources: Rewrite[>..]&, targets: Rewrite[>..]&) -> bool {
+    if !possible_stage_moves(data) { return false; }
+    var row = 0;
+    var usable = true;
+    let limit = unix::document_limit() / 64;
+    let valid = parse_status(data) { c, meta =>
+        if c.staged == ChangeKind.Deleted && meta.head_mode != NO_REWRITE {
+            usable = valid_oid(meta.head_oid) && sources.len < limit;
+            if usable { sources.push(Rewrite { entry: row, oid: meta.head_oid, mode: meta.head_mode, .. }); }
+        } else if c.staged == ChangeKind.Added && meta.mode != NO_REWRITE {
+            usable = valid_oid(meta.oid) && targets.len < limit;
+            if usable { targets.push(Rewrite { entry: row, oid: meta.oid, mode: meta.mode, .. }); }
+        }
+        if c.staged != ChangeKind.None { row++; }
+        usable
+    };
+    valid && usable && pair_objects(sources, targets)
+}
+
 // Read the exact blobs identified in this status snapshot. An object ID
 // never needs path quoting or Git's newer NUL-delimited cat-file protocol.
+// The staged part of the batch is followed by the index-to-worktree part.
 fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false) -> bool {
     out.clear();
+    if !names {
+        var before: Rewrite[>..] = [];
+        var after: Rewrite[>..] = [];
+        if stage_pairs(data, before, after) {
+            request_blobs(before, out);
+            request_blobs(after, out);
+        }
+    }
+    let stage_len = out.len;
     var destinations = false;
     var sources = false;
     var usable = true;
-    let valid = parse_status(data) { c, mode, oid, marker =>
+    let valid = parse_status(data) { c, meta =>
         if c.unstaged == ChangeKind.Deleted {
             sources = true;
-            usable = oid.len == 40 || oid.len == 64;
-            for digit in oid {
-                if !((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f')) { usable = false; }
-            }
-            if usable && !names { format(out, oid, "\n"); }
+            usable = valid_oid(meta.oid);
+            if usable && !names { format(out, meta.oid, "\n"); }
         }
-        if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
+        if c.unstaged == ChangeKind.Untracked && meta.mode != NO_REWRITE {
             destinations = true;
             if names { format(out, c.path, "\x00"); }
         }
         usable
     };
-    if !valid || !sources || !destinations || !usable { out.clear(); }
+    if !valid || !sources || !destinations || !usable { out.pop_n(out.len - stage_len); }
     out.len > 0
 }
 
@@ -154,21 +190,12 @@ struct Candidate { entry: i64, a: i64, b: i64, next: i64 = -1 }
 
 fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candidate[>..]&) -> bool {
     if blobs.len == 0 { return false; }
-    let delimiter = if blobs[blobs.len - 1] == 0 { "\x00" } else { "\n" };
     var p = 0;
     for entry, i in entries {
         if entry.unstaged != ChangeKind.Deleted { continue; }
-        let length = find(blobs[p..], delimiter);
-        if length < 0 { return false; }
-        let header = blobs[p..p + length];
-        p += length + 1;
-        if ends_with(header, " missing") { continue; }
-        let fields = split(header, ' ');
-        if fields.len != 3 || (fields[0].len != 40 && fields[0].len != 64) { return false; }
-        let size, ok = parse_int(fields[2]);
-        if !ok || size < 0 || size >= blobs.len - p || blobs[p + size] != delimiter[0] { return false; }
-        if fields[1] == "blob" && size > 0 { out.push(Candidate { entry: i, a: p, b: p + size, .. }); }
-        p += size + 1;
+        let blob, ok = next_blob(blobs, p);
+        if !ok { return false; }
+        if blob.a < blob.b { out.push(Candidate { entry: i, a: blob.a, b: blob.b, .. }); }
     }
     p == blobs.len
 }
@@ -312,6 +339,37 @@ fn similar(old: const u8[:], new: const u8[:], budget: i64&, algorithm: diff::Al
     return 2*shared_bytes(old,new,algorithm) >= n;
 }
 
+// Both the query writer and this worker derive the same pairs from the
+// immutable status listing. A failed blob lookup still allows exact moves.
+fn stage_moves(data: const u8[:], blobs: const u8[:], staged: FileChange[:], algorithm: diff::Algorithm) -> i64 {
+    var sources: Rewrite[>..] = [];
+    var targets: Rewrite[>..] = [];
+    var at = 0;
+    if stage_pairs(data, sources, targets) {
+        if read_blobs(sources, blobs, at) && read_blobs(targets, blobs, at) {
+            var budget = 32 * 1024 * 1024;
+            for &dest in targets {
+                if dest.a == dest.b { continue; }
+                for &src in sources {
+                    if src.partner >= 0 || src.a == src.b { continue; }
+                    if similar(blobs[src.a..src.b], blobs[dest.a..dest.b], budget, algorithm) {
+                        src.partner = dest.entry;
+                        dest.partner = src.entry;
+                        break;
+                    }
+                }
+            }
+        } else { at = blobs.len; }
+    }
+    for dest in targets {
+        if dest.partner < 0 { continue; }
+        staged[dest.partner].staged = ChangeKind.None;
+        staged[dest.entry].staged = ChangeKind.Renamed;
+        staged[dest.entry].from = staged[dest.partner].path;
+    }
+    at
+}
+
 fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const u8[:],
                 algorithm: diff::Algorithm) {
     if blobs.len == 0 { return; }
@@ -357,7 +415,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     }
     // gix's rewrite settings use a 50% line-based similarity threshold
     // and a limit of 1,000 candidate pairs after exact matches.
-    if sources * targets > 1000 || sources == 0 || targets == 0 { return; }
+    if sources * targets > RENAME_PAIRS || sources == 0 || targets == 0 { return; }
     var compare_budget = 32 * 1024 * 1024;
     for &entry, i in entries {
         if sources <= 0 { return; }
@@ -396,7 +454,8 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
     var attr_at = 0;
     let limit = unix::document_limit() / 64;
     var fits = true;
-    let valid = parse_status(data) { c, mode, oid, marker =>
+    let valid = parse_status(data) { c, meta =>
+        let mode = meta.mode;
         fits = (c.staged == ChangeKind.None || staged.len < limit) &&
                (c.unstaged == ChangeKind.None || working.len < limit);
         if fits && c.staged != ChangeKind.None { staged.push(c); }
@@ -409,7 +468,8 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
         fits
     };
     if !valid || !fits { return false; }
-    detect_moves(cwd, blobs, working, modes, config.algorithm);
+    let used = stage_moves(data, blobs, staged, config.algorithm);
+    detect_moves(cwd, blobs[used..], working, modes, config.algorithm);
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };

@@ -5,8 +5,10 @@ each fixture with the Rust provider through its public API.
 """
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 
@@ -55,7 +57,32 @@ def compile_reference(root, deps):
     return root / "status"
 
 
-def check(reference_dir=None):
+def move_cases():
+    common = [b"a", b"b", b"left\n", b"a\nb\n", b"\na\nb\n", b"abcdef\n", b"a\nzzzzz", b"\n\n\n",
+              b"a\n\n", b"a\r\nb\r\n", b"a\nb\r\n", b"a\n\nb", b"\x00a\nabc\n", b"foo\nbar\n",
+              b"c" * 140 + b"\nz\n"]
+    for raw in common:
+        for new in [raw, raw + b"\n", raw.rstrip() + b"c", b"\n" + raw, b"x\n" + raw, raw.rstrip(),
+                    raw.replace(b"\n", b"\r\n"), raw.replace(b"b", b"c")]:
+            yield raw, new
+    rng = random.Random(53869)
+    words = [b"\n", b"x\n", b"a\n", b"b\n", b"a\n", b"\n", b"a\n", b"y\n", b"abcdefghij\n",
+             "こんにちは\n".encode(), b"   \r\n", b"b\n", b"c\n", b"abc\x00def\n"]
+    for i in range(216):
+        options = words if i % 7 == 0 else words[:-1]
+        old = rng.choices(options, k=rng.randint(1, 16))
+        new = old.copy()
+        for _ in range(rng.randrange(1, len(old) + 1)):
+            at = rng.randrange(0, len(new))
+            new[at:at + rng.randint(0, 2)] = rng.choices(options, k=rng.randint(0, 2))
+            if not new:
+                new = [b"a\n"]
+        if rng.randrange(3) == 0:
+            rng.shuffle(new)
+        yield b"".join(old), b"".join(new)
+
+
+def check(reference_dir=None, moves=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         root = Path(directory)
         reference = compile_reference(root, reference_dir) if reference_dir else None
@@ -71,12 +98,14 @@ def check(reference_dir=None):
             command = [str(SERVICES), "--allow-files", "/", "--allow-env", "*", "--", "--status"]
             result = repo.invoke(command, [str(repo.root)])
             assert result.returncode == 0, (title, result.stderr)
-            assert result.stdout == expected.encode(), (title, result.stdout, expected)
+            if expected is not None:
+                assert result.stdout == expected.encode(), (title, result.stdout, expected)
             if reference:
                 rust = repo.invoke([str(reference)], [])
                 assert rust.returncode == 0, (title, rust.stderr)
                 assert rust.stdout == result.stdout, (title, rust.stdout, result.stdout)
             checked += 1
+            return result.stdout
 
         # Compare components, then compare the staged-only paths separately.
         repo = create({"a/dir": "file", "a-z": "file"})
@@ -87,6 +116,8 @@ def check(reference_dir=None):
 
         split = "\tdeleted\ta\n\tuntracked\tc\n"
         renamed = "\trenamed\ta -> c\n"
+        removed_added = "deleted\t\ta\nadded\t\tc\n"
+        staged_move = "renamed\t\ta -> c\n"
         for name, content in [("a", b"\x00ABC"), ("a\tb", b"tabs"), ("a\nb", b"LF"),
                               ("a\rb", b"CR"), ("a 日本語", b"Unicode")]:
             repo = create({name: content})
@@ -97,7 +128,46 @@ def check(reference_dir=None):
         (repo.root / "a").rename(repo.root / "c")
         compare(repo, "empty worktree move", split)
         repo.git("add", ".")
-        compare(repo, "empty staged move", "deleted\t\ta\nadded\t\tc\n")
+        compare(repo, "empty staged move", removed_added)
+
+        for before, after, expected in [
+            (b"left\n", b"left\r\n", removed_added),
+            (b"a\r\nb\r\n", b"a\r\nbc", staged_move),
+            (b"a\r\nb\r\n", b"a\r\nc\r\n", staged_move),
+            (b"one\x00two\nthree\n", b"one\x00two\nfour\n", removed_added),
+        ]:
+            repo = create({"a": before})
+            (repo.root / "a").unlink()
+            repo.write("c", after)
+            repo.git("add", "-A")
+            compare(repo, f"staged {before!r} to {after!r}", expected)
+
+        # Both candidates exceed the threshold. Compare object IDs before paths.
+        repo = create({"a": "same\nfoo\n", "b": "same\nbar\n"})
+        (repo.root / "a").unlink()
+        (repo.root / "b").unlink()
+        repo.write("c", "same\nbaz\n")
+        repo.git("add", "-A")
+        compare(repo, "two sources", "deleted\t\ta\nrenamed\t\tb -> c\n")
+        repo.write("d", "same\nz\n")
+        repo.git("add", "d")
+        compare(repo, "two pairs", staged_move + "renamed\t\tb -> d\n")
+        (repo.root / "c").rename(repo.root / "z")
+        (repo.root / "d").rename(repo.root / "y")
+        compare(repo, "two chained moves", "renamed\trenamed\tb -> d -> y\nrenamed\trenamed\ta -> c -> z\n")
+
+        repo = create({"a": "same\nfoo\n"})
+        (repo.root / "a").unlink()
+        repo.write("c", "same\nbaz\n")
+        repo.write("d", "same\nz\n")
+        repo.git("add", "-A")
+        compare(repo, "two targets", "added\t\tc\nrenamed\t\ta -> d\n")
+
+        repo = create({"a": "same", "b": "same", "f": "same"})
+        for old, new in zip("abf", "ced"):
+            (repo.root / old).rename(repo.root / new)
+        repo.git("add", "-A")
+        compare(repo, "duplicate blobs", staged_move + "renamed\t\tb -> d\nrenamed\t\tf -> e\n")
 
         repo = create({"a": "original"})
         repo.write("a", "new content")
@@ -130,6 +200,11 @@ def check(reference_dir=None):
                 repo.git("config", "diff.algorithm", algorithm)
                 expected = standard if algorithm in ("myers", "minimal", "default") else histogram
                 compare(repo, f"{algorithm} {before!r}", expected)
+            repo.git("add", "-A")
+            for algorithm in ("myers", "minimal", "default", "histogram", "HIstoGRAM", "patience"):
+                repo.git("config", "diff.algorithm", algorithm)
+                expected = standard if algorithm in ("myers", "minimal", "default") else histogram
+                compare(repo, f"staged {algorithm} {before!r}", staged_move if expected == renamed else removed_added)
 
         for mode, attr, wanted in [
             ("false", "", split), ("true", "", renamed), ("input", "", renamed),
@@ -190,10 +265,27 @@ def check(reference_dir=None):
                 x = "modified" if stage == "staged" else ""
                 y = "modified" if dirty else ""
                 compare(repo, f"submodule {stage} ignore={ignore}", f"{x}\t{y}\t{path}\n" if x or y else "")
+        if moves:
+            repo = create({"tracked": "baseline"})
+            outputs = []
+            for i, (before, after) in enumerate(move_cases()):
+                (repo.root / "c").unlink(missing_ok=True)
+                repo.write("a", before)
+                repo.git("add", "-A")
+                repo.git("commit", "-qm", "start", "--allow-empty")
+                (repo.root / "a").unlink()
+                repo.write("c", after)
+                outputs.append(compare(repo, f"worktree {i}", None))
+                repo.git("add", "-A")
+                outputs.append(compare(repo, f"staged {i}", None))
+            expected = "c6bea23b5b13f2fc873359a6138effb1f1434f40cf63977d265d7a8081144f22"
+            assert hashlib.sha256(b"\0".join(outputs)).hexdigest() == expected
         print(f"Git status checks passed ({checked} cases)")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-dir", type=Path)
-    check(parser.parse_args().reference_dir)
+    parser.add_argument("--moves", action="store_true", help="compare another 672 staged and worktree changes")
+    args = parser.parse_args()
+    check(args.reference_dir, args.moves)

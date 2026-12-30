@@ -277,9 +277,10 @@ fn test_hunks() {
 
 fn test_status() {
     var count = 0;
-    let ok = vcs::parse_status("2 RM N... 100644 100644 100644 aa bb R100 moved name\x00old\x00? a\nb\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00") { c, mode, oid, marker =>
+    let ok = vcs::parse_status("2 RM N... 100644 100644 100644 aa bb R100 moved name\x00old\x00? a\nb\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00") { c, meta =>
         if count == 0 {
             assert(c.path == "moved name" && c.from == "old");
+            assert(meta.oid == "bb" && meta.head_oid == "aa" && meta.marker == 3);
             assert(c.staged == vcs::ChangeKind.Renamed && c.unstaged == vcs::ChangeKind.Modified);
         } else if count == 1 {
             assert(c.path == "a\nb" && c.staged == vcs::ChangeKind.None);
@@ -6021,6 +6022,37 @@ fn test_index_batches() {
         assert(queries == "0123456789abcdef0123456789abcdef01234567\n");
     }
     assert(!vcs::index_queries("1 .D N... 100644 100644 000000 aa bb file\x00? b\x00", queries));
+    let other = "123456789abcdef0123456789abcdef012345678";
+    let zero = "0000000000000000000000000000000000000000";
+    var listing: u8[>..] = [];
+    format(listing, "1 D. N... 100644 000000 000000 ", oid, " ", zero, " old\x00");
+    let end = listing.len;
+    for target in [oid, other, "123456789abcdef0123456789abcdef01234567\n"] {
+        listing.pop_n(listing.len - end);
+        format(listing, "1 A. N... 000000 100755 100755 ", zero, " ", target, " new\x00");
+        assert(!vcs::index_queries(listing, queries, true));
+        assert(vcs::index_queries(listing, queries) == (target == other));
+        if target == other {
+            assert(queries == "0123456789abcdef0123456789abcdef01234567\n123456789abcdef0123456789abcdef012345678\n");
+        }
+        var batch: u8[>..] = [];
+        format(batch, oid, " blob 4\na\nb\n\n", other, " blob 4\na\nc\n\n");
+        for size in [0, batch.len - 1, batch.len] {
+            var rows = 0;
+            let move = target == oid || (target == other && size == batch.len);
+            let good = vcs::merged_status(".", listing, batch[..size]) { c =>
+                if move {
+                    assert(c.staged == vcs::ChangeKind.Renamed && c.path == "new" && c.from == "old");
+                } else {
+                    assert(c.staged == vcs::ChangeKind.Added || c.staged == vcs::ChangeKind.Deleted);
+                }
+                rows++;
+                true
+            };
+            let expected = if move { 1 } else { 2 };
+            assert(good && rows == expected);
+        }
+    }
     let old = vcs::FileChange { path: "x", staged: vcs::ChangeKind.None, unstaged: vcs::ChangeKind.Deleted, .. };
     for sep in ["\n", "\x00"] {
         var blobs: u8[>..] = [];

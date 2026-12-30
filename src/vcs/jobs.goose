@@ -163,6 +163,8 @@ fn query_renames(job: GitJob&) {
     job.written = 0;
     if index_queries(job.data, job.queries, true) {
         optional_step(job, Step.MoveAttributes, MOVE_ATTRIBUTES);
+    } else if possible_stage_moves(job.data) {
+        optional_step(job, Step.MoveConfig, MOVE_CONFIG);
     } else { finish_job(job, true); }
 }
 
@@ -227,8 +229,12 @@ fn status_response(job: GitJob&, code: i64) {
         optional_step(job, Step.MoveConfig, MOVE_CONFIG);
     } else if job.step == Step.MoveConfig {
         if code == 0 { job.moves = move_config(job.output); }
-        let _ = index_queries(job.data, job.queries);
-        optional_step(job, Step.IndexBlobs, INDEX_CONTENTS);
+        if index_queries(job.data, job.queries) {
+            optional_step(job, Step.IndexBlobs, INDEX_CONTENTS);
+        } else {
+            job.output.clear();
+            finish_job(job, true);
+        }
     } else if job.step == Step.IndexBlobs {
         if code != 0 { job.output.clear(); }
         finish_job(job, true);

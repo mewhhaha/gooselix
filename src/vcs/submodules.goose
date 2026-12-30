@@ -121,12 +121,12 @@ fn module_index(modules: Submodules&, listing: const u8[:], status: u8[:]) {
     }
     // --ignore-submodules=dirty still reports a changed child HEAD.
     // Respect an explicit 'all' for that case, preserving any staged change.
-    let _ = parse_status(status) { change, mode, oid, marker =>
-        if mode == NO_REWRITE && marker >= 0 && change.unstaged != ChangeKind.None {
+    let _ = parse_status(status) { change, meta =>
+        if meta.mode == NO_REWRITE && meta.marker >= 0 && change.unstaged != ChangeKind.None {
             for &entry in modules.entries {
                 if entry.linked && modules.names[entry.path_a..entry.path_b] == change.path {
                     entry.listed = true;
-                    if entry.ignore == Ignore.All { entry.hide_at = marker; }
+                    if entry.ignore == Ignore.All { entry.hide_at = meta.marker; }
                     break;
                 }
             }
