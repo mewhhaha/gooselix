@@ -284,8 +284,15 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                         set_cursor(f, max(v.body.x, x), y, kind);
                         if opts.cursor_smear && f.terminal_focused {
                             let under = if v.paint.cursor_kind == BLOCK { original } else { style };
-                            let cell = graphical_cursor(f,opts,v,max(v.body.x,x),y,width,under);
-                            if f.cursor_target.rgb >= 0 { style = cell; }
+                            // Tabs are drawn as separate cells. A clipped
+                            // wide grapheme is also replaced by spaces.
+                            let cells = if (!newline && text[p] == '\t') || x < v.body.x ||
+                                           x + width > right(v.body) { 1 } else { width };
+                            let cell = graphical_cursor(f,opts,v,max(v.body.x,x),y,cells,under);
+                            if f.cursor_target.rgb >= 0 {
+                                f.cursor_target.ordinary = style;
+                                style = cell;
+                            }
                         }
                     }
                 }

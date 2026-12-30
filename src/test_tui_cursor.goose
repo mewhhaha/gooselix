@@ -3,6 +3,7 @@ import term.ui.editor;
 import tui.backend.kitty;
 import core.selection;
 import term.ui.cursor_graphics;
+import term.ui.info;
 
 fn test_geometry() {
     var g = tui::CursorGraphics {};
@@ -121,11 +122,54 @@ fn frames() {
     assert(find(out,"a=d,d=I") >= 0);
 }
 
+// application/cursor_smear_tests.rs: preserving the origin across prefix
+// help, jumping beyond scrolloff, and scrolling below a stationary cursor.
+fn scrolling() {
+    var f = tui::Frame {};
+    f.graphics.image_id = 100;
+    var opts = tui::Options { cursor_smear: true, cell_width: 10, cell_height: 20, .. };
+    opts.revision = 82;
+    opts.diagnostic_view = 1;
+    opts.scrolloff = 3;
+    var text: u8[>..] = [];
+    for _ in 20 { text.append("word\n"); }
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    for pos,i in [3,3,0,35,35,35] {
+        tui::begin_frame(f,120,10,"default");
+        if i == 4 { vp.top += 1; opts.follow_cursor = false; }
+        tui::draw_view(f,tui::rect(0,0,120,9),vp,text,[hx::point(pos)],0,"a","normal",false,true,opts);
+        assert(f.cursor_target.source == pos);
+        if i == 1 {
+            tui::key_info(f,"normal","g");
+            assert(f.cursor_target.paused && f.render_hits > 0);
+            assert(tui::cell_at(f,f.cursor.x,f.cursor.y).style == f.cursor_target.ordinary);
+        }
+        out.clear();
+        tui::end_frame(f,out);
+        if i == 0 { assert(f.graphics.visible && f.graphics.started < 0); }
+        if i == 1 {
+            assert(!f.graphics.visible && f.graphics.target.source == 3 && f.graphics.next_tick < 0);
+            assert(find(out,"a=d,d=I") >= 0);
+        }
+        if i == 2 || i == 3 {
+            assert(f.graphics.visible && f.graphics.started >= 0 && f.graphics.next_tick >= 0);
+            if i == 3 { assert(vp.top > 0); }
+        }
+        if i == 4 {
+            assert(f.graphics.visible && f.graphics.started < 0 && f.graphics.next_tick < 0);
+            assert(find(out,"a=T,t=d") >= 0);
+        }
+        if i == 5 { assert(out.len == 0); }
+    }
+}
+
 fn main() {
     if arg_count() > 1 { protocol(true); return; }
     test_geometry();
     terminal_versions();
     protocol(false);
     frames();
+    scrolling();
     print("Cursor tests passed");
 }

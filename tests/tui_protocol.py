@@ -1,5 +1,8 @@
 """Exercise terminal negotiation and interactive layers in a real PTY."""
+import fcntl
 from pathlib import Path
+import struct
+import termios
 import time
 import unittest
 
@@ -134,6 +137,51 @@ time.sleep(10)
         terminal.Terminal.expect(self, b"latest selection", timeout=1.5)
         self.assertFalse(parser.exists(), "stale parser was not reaped")
         self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
+    def graphics_terminal(self):
+        def resize(rows, columns):
+            size = struct.pack("HHHH", 10, 120, 1200, 200)
+            fcntl.ioctl(self.slave, termios.TIOCSWINSZ, size)
+
+        self.resize = resize
+        self.file("config/helix/config.toml", b"""
+[editor.cursor-smear]
+enabled = true
+duration = 120
+""")
+        self.file("words.txt", b"word\n" * 24)
+        self.start("words.txt")
+
+    def test_graphics_jump_and_prefix_pause(self):
+        self.env.update(TERM="xterm-ghostty", TERM_PROGRAM="ghostty", TERM_PROGRAM_VERSION="1.4.0")
+        self.graphics_terminal()
+        self.assertIn(b"\x1b_Ga=T,", self.packet)
+        self.send(b"3l")
+        self.expect(b"\x1b[?2026l")
+        self.assertIn(b"\x1b_Ga=f,", self.packet)
+        self.send(b"g")
+        self.expect(b"\x1b[?2026l")
+        self.assertIn(b"\x1b_Ga=d,d=I,", self.packet)
+        self.assertNotIn(b"\x1b_Ga=f,", self.packet)
+        self.send(b"h")
+        self.expect(b"\x1b[?2026l")
+        self.assertIn(b"\x1b_Ga=f,", self.packet)
+        self.send(b"gwag")
+        self.expect(b"\x1b[?2026l")
+        self.assertIn(b"\x1b_Ga=f,", self.packet)
+        self.send(b":q!\r")
+        self.finish()
+
+    def test_graphics_requires_recognized_terminal(self):
+        self.env.update(TERM="custom-kitty-ghostty", TERM_PROGRAM="kitty-compatible",
+                        KITTY_WINDOW_ID="7", GHOSTTY_RESOURCES_DIR="inherited")
+        self.graphics_terminal()
+        self.assertNotIn(b"\x1b_G", self.packet)
+        self.send(b"7j")
+        self.expect(b"\x1b[?2026l")
+        self.assertNotIn(b"\x1b_G", self.packet)
+        self.send(b":q!\r")
         self.finish()
 
     def test_shell_output_popup(self):

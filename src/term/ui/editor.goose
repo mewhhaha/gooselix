@@ -75,6 +75,12 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 ..
             };
             draw_document(f, text, ranges, rows[first..], ctx, opts, expanded);
+            if focused && f.cursor_target.rgb >= 0 {
+                f.cursor_target.source = cursor;
+                f.cursor_target.offset = CursorOffset {
+                    top: vp.top, left: vp.left, part: vp.wrap_offset, virtual_offset: vp.virtual_offset
+                };
+            }
             if keep {
                 key.top = vp.top;
                 key.left = vp.left;

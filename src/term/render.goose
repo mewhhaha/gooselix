@@ -70,10 +70,9 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     opts.crlf = doc.crlf;
     opts.follow_cursor = focused && e.follow;
     opts.cursor_identity = (view << 32) | id;
-    opts.cursor_identity = opts.cursor_identity ^ (node.vp.top << 16) ^ node.vp.left ^ (node.vp.wrap_offset << 48);
     if e.mode == Mode.Insert { opts.cursor_identity = opts.cursor_identity ^ (1 << 60); }
     if e.mode == Mode.Select { opts.cursor_identity = opts.cursor_identity ^ (1 << 61); }
-    if !focused || e.ask_trust || e.picker.len > 0 || e.popup.len > 0 || e.prompt_kind.len > 0 {
+    if !focused || e.ask_trust || e.completion || e.picker.len > 0 || e.popup.len > 0 || e.prompt_kind.len > 0 {
         opts.cursor_smear = false;
     }
     let branch = svc::head(doc.path);

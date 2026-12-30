@@ -26,10 +26,19 @@ struct CursorContext {
     max_distance: i64 = 40,
 }
 
+struct CursorOffset {
+    top: i64 = 0, left: i64 = 0,
+    part: i64 = 0, virtual_offset: i64 = 0,
+}
+
 struct CursorTarget {
     context: CursorContext = CursorContext {},
     pixels: Rect = Rect {},
     rgb: i64 = INHERIT,
+    source: i64 = -1,
+    offset: CursorOffset = CursorOffset {},
+    paused: bool = false,
+    ordinary: Style = Style {},
 }
 
 struct CursorGraphics {
@@ -81,7 +90,7 @@ fn cursor_target(opts: const Options&, bounds: Rect, x: i64, y: i64, kind: i64,
         duration_ms: clamp(opts.smear_duration,16,1000), frame_rate: clamp(opts.smear_frame_rate,30,240),
         max_distance: clamp(opts.smear_max_distance,1,256)
     };
-    CursorTarget { context: context, pixels: pixels, rgb: rgb }
+    CursorTarget { context: context, pixels: pixels, rgb: rgb, .. }
 }
 
 fn pixel_bounds(c: CursorContext) -> Rect {
@@ -201,15 +210,20 @@ fn start_animation(g: CursorGraphics&, source: Quad, now: i64) {
 
 fn observe(g: CursorGraphics&, target: CursorTarget, now: i64) -> bool {
     if g.target == target { return false; }
-    let moved = g.target.context == target.context && g.target.pixels != target.pixels;
+    // Application::render distinguishes moving the document cursor from
+    // scrolling the viewport beneath it. A jump can change both at once.
+    let scroll = g.target.source == target.source && g.target.offset != target.offset;
+    let reset = scroll || g.target.context != target.context;
+    let moved = !reset && g.target.pixels != target.pixels;
+    let changed = reset || moved || g.target.rgb != target.rgb || g.target.paused != target.paused;
     let source = corners(g,now);
-    if g.target.context != target.context {
+    if reset || target.paused {
         g.started = -1;
         g.next_tick = -1;
     }
     g.target = target;
-    if moved { start_animation(g,source,now); }
-    true
+    if moved && !target.paused { start_animation(g,source,now); }
+    changed
 }
 
 fn cross(a: Point, b: Point, c: Point) -> f64 {

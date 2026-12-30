@@ -6,7 +6,21 @@ import term.keymap;
 import tui.widgets.borders;
 import tui.widgets.paragraph;
 
+// Automatic prefix help temporarily restores the ordinary cursor. Retain
+// the observed position so the completed command can animate from it.
+fn pause_cursor(f: Frame&) {
+    if f.cursor_target.rgb < 0 || f.cursor_target.paused { return; }
+    f.cursor_target.paused = true;
+    let kind = f.cursor_target.context.kind;
+    f.cursor.kind = if kind == BLOCK { NO_CURSOR } else { kind };
+    if !inside(f.bounds,f.cursor.x,f.cursor.y) { return; }
+    let index = f.cursor.y*f.bounds.width+f.cursor.x;
+    let past = min(f.cells.len,index+max(1,f.cells[index].width));
+    for i in index..past { f.cells[i].style = f.cursor_target.ordinary; }
+}
+
 fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
+    pause_cursor(f);
     var rows: TextLine[>..] = [];
     item_lines(body,rows);
     var width = text_width(title);

@@ -329,7 +329,11 @@ Cursor smear requires a directly connected Kitty or Ghostty terminal that
 reports cell pixel dimensions. It stays off in tmux, Zellij, and GNU Screen. The
 backend uses Kitty graphics with chunked RGBA frames. Supported Ghostty
 1.4 or newer releases can play a bounded clip in the terminal. Other
-supported terminals receive timed updates from the editor.
+supported terminals receive timed updates from the editor. Automatic key
+help temporarily restores the ordinary cursor. The completed command
+animates from the position before the prefix, including a `gw` jump that
+scrolls the view. Scrolling without moving the document cursor resets the
+animation. So do focus, view and mode changes.
 
 ## Optional native grammars
 

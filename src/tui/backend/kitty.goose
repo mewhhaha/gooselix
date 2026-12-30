@@ -161,6 +161,12 @@ fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> b
 
 fn draw(g: tui::CursorGraphics&, out: u8[>..]&, now: i64) {
     if g.target.rgb < 0 { clear(g,out); return; }
+    if g.target.paused {
+        let origin = g.target;
+        clear(g,out);
+        g.target = origin;
+        return;
+    }
     initialize(g);
     let finish = tui::animation_end(g);
     if g.terminal_playback && now < finish && animation(g,out,now,finish) { return; }

@@ -57,12 +57,8 @@ struct Terminal {
 fn pixel_terminal() -> bool {
     var value: u8[>..] = [];
     if env("TMUX",value) || env("STY",value) || env("ZELLIJ",value) { return false; }
-    for key in ["KITTY_WINDOW_ID","GHOSTTY_RESOURCES_DIR"] {
-        value.clear();
-        if env(key,value) && value.len > 0 { return true; }
-    }
     value.clear();
-    if env("TERM",value) && (find(value,"kitty") >= 0 || find(value,"ghostty") >= 0) { return true; }
+    if env("TERM",value) && (value == "xterm-kitty" || value == "xterm-ghostty") { return true; }
     value.clear();
     return env("TERM_PROGRAM",value) && (value == "ghostty" || value == "kitty");
 }

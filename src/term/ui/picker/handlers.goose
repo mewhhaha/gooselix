@@ -57,7 +57,10 @@ fn enable_preview_worker() {
     // Test harnesses and other embedders don't opt in automatically.
     var name: u8[4096] = [0;4096];
     let n = unix::hx_readlink("/proc/self/exe",name[..]);
-    preview_job.enabled = n > 0 && n < name.len && !starts_with(path::basename(name[..n]),"qemu-");
+    // QEMU may report the guest's path in readlink but expose the host
+    // emulator's inode to execve. Verify the identity before spawning.
+    preview_job.enabled = n > 0 && n < name.len && !starts_with(path::basename(name[..n]),"qemu-") &&
+        path::same_file(path::metadata("/proc/self/exe"),path::metadata(name[..n]));
 }
 
 fn preview_timeout() -> i64 {
