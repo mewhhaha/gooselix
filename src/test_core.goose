@@ -554,6 +554,28 @@ fn branched_search_tests() {
         assert(hxre::compile(p,pattern,false,true,err));
         assert(!p.filter_start);
     }
+    var m = hxre::Machine {};
+    var text: u8[>..] = [];
+    text.resize(100000,'x');
+    text.append("🦆🦆\n");
+    assert(hxre::compile(p,"(\\A.)|((.)\\n\\z)",false,true,err));
+    assert(p.end_window == 8);
+    let at = text.len-5;
+    let first = hxre::find_match(p,m,text,0,text.len,true);
+    assert(first.start == 0 && first.end == 1);
+    // An upper selection boundary is not the document end. The lower
+    // search bound must never move backwards onto a partial scalar.
+    assert(hxre::find_match(p,m,text,1,1000,true).start < 0);
+    assert(hxre::find_match(p,m,text,at+4,text.len,true).start < 0);
+    var it = hxre::Iter { at:1, .. };
+    let paused = hxre::resume_match(p,m,text,it,1);
+    assert(paused.start == -2 && it.resume == text.len-9);
+    let last = hxre::resume_match(p,m,text,it,0);
+    assert(last.start == at && last.end == text.len);
+    for pattern in ["(\\A.)|(.\\n$)", "a|b\\z", ".+\\z", "(?:b?)*\\z", "(?-m:^a|b$)|c"] {
+        assert(hxre::compile(p,pattern,false,false,err));
+        assert(p.end_window < 0);
+    }
     // A longer, higher priority path may fail after the short one has
     // succeeded. Do not lose that match while testing a later position.
     check_match("a私私私a","(?s)(?:a.{0,2})*([ab]+)","a");
@@ -1202,6 +1224,7 @@ fn resume_search_tests() {
     for _ in 3000 { text.append("猫λ"); }
     text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
     for pattern in ["kstar","star","kstar|k|ks","\\bfirst\\b|123|789","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
+                    "\\A.|.\\n\\z","(?-m:^x|.{1,5}\\n$)","(?:1|789)\\n\\z",
                     "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}",
                     "(?-i:猫.*?line)", "(?s-i:(x)(.*?)(789))", "(?s-i)(x)(.{4200,})(猫λ)",
                     "(?s-i)(x)(.*)(猫λ)", "(?i)(K)(.*?)(star)", "(?is)(k)(.{5000,})(line)",

@@ -775,6 +775,17 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         if m.queue.len == 0 && at > last_start { break; }
         if best.start < 0 && at <= last_start && (!replay || at == it.capture_start) {
             if !replay && m.queue.len == 0 && at < end {
+                // Assertions see the entire document, even for a shorter
+                // search range. Never skip over live higher-priority paths.
+                if at > 0 && p.end_window >= 0 && at < text.len-p.end_window {
+                    let bound = text.len-p.end_window;
+                    let first = if p.byte_mode { bound } else { hx::floor_char(text,bound) };
+                    if first > at {
+                        at = first;
+                        m.epoch += 1;
+                        continue;
+                    }
+                }
                 let previous = at;
                 let limit = min(check,last_start);
                 if p.anchored && at > 0 {

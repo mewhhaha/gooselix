@@ -187,7 +187,33 @@ def folded_wildcards():
         yield rng.randrange(2), flags + pattern, "".join(rng.choices(pieces, k=rng.randrange(1, 120)))
 
 
+def document_anchors():
+    # Bound only absolute end assertions. A multiline $, nullable loop
+    # or unanchored alternative can still match in the interior.
+    rng = random.Random(7741321)
+    patterns = [
+        r"\z", r"\A|\z", r"\A.|.\n\z", r"(\A.)|((.)\r?\n\z)", r"(?-m:^.|.$)",
+        r"\A(?s:.*)|.{1,2}\z", r"(?:\A|a)\z", r"(?-m:$)|(?m:^q)",
+        r"(?m:^.|.\z)", r"(?m:\A.|.$)", r"(?:\A|.)*\z", r".{0,8}\z|a",
+        r"(\A)?(?s:.)\z", r"\A(.{1,2})|(.{2,4})\z", r"(?i:\Ak|s\z)",
+        r"((?:\A|b)\w{0,3})\z", r"((?:a?)*|b)\z", r"a\z|(?-m:b$)|\Aq",
+        r"(?-m)(?:^q|(?:.|\n){0,7}$)", r"(?:\z|x\z)\b", r"(?:\Afoo|bar\z)",
+    ]
+    for atom in (".", "(?s:.)", "[abcſ🦆]", r"\w", "(?i:k|σ)", "(a|bb|🦆)", "[^a]", "(?:a?b?)"):
+        for count in ("", "?", "{0,3}", "{2,6}?", "+"):
+            patterns.append(r"(\A.{0,3})|(" + atom + count + r")\z")
+    pieces = ["a", "b", "q", "\n", "\r\n", "a\u0301", "c", "k", "K", "ſ", "σ", "Σ", "私", "🦆"]
+    samples = ["", "a", "K", "🦆", "\n", "\r\n", "\nq\r\n", "foo🦆bar", "x" * 2048 + "\n"]
+    for _ in range(55):
+        samples.append("".join(rng.choices(pieces, k=rng.randrange(1, 150))))
+    for crlf in (0, 1):
+        for pattern in patterns:
+            for sample in samples:
+                yield crlf, pattern, sample
+
+
 SUITES = {
+    "document anchors": (document_anchors, "ac95841f262ecce6ecde40a11cf89746328d1eeb161bb702fccb9906b0ac0bba"),
     "folded wildcards": (folded_wildcards, "089660da0e8bb46652da55dae71c5a208ac614a2990fd535e94a026c910b63b1"),
     "wildcard spans": (wildcard_spans, "f2cb611aa6fe6cc062294b937788fa0699e97a9275ca3b601f8582498d390182"),
     "class runs": (class_runs, "35793ced995e4f990792425ac0b0582e8dac8017793429e36278b13f96841bd4"),

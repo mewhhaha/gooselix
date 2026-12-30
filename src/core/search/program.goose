@@ -146,6 +146,7 @@ root struct Program {
     // instructions jump directly to the target instead.
     exits: i64 = 0,
     min_bytes: i64 = 0,
+    end_window: i64 = -1,
     literal: u8[>..] = [],
     symbols: i64[>..] = [],
     capture_offsets: i64[>..] = [],

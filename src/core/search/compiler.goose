@@ -97,6 +97,9 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
                 continuation = compile_sequence(p,node.value,continuation,depth+1);
             }
         } else {
+            // Only build end-window metadata for patterns that can use it.
+            if node.kind == Kind.Look && (node.value == END_TEXT ||
+                (node.value == END_LINE && (node.flags & MULTILINE) == 0)) { p.end_window = 0; }
             let value = if node.kind == Kind.Literal { fold(node.value,node.flags) } else { node.value };
             continuation = emit(p, Op { kind: node.kind, value: value, next: continuation, flags: node.flags });
         }
@@ -461,6 +464,33 @@ fn minimum_bytes(p: const Program&) -> i64 {
     return widths[p.entry];
 }
 
+// Away from byte zero, an absolute start assertion cannot succeed.
+// An absolute end assertion fixes the current position. Walk the emitted
+// continuations backwards to bound the number of bytes before such an
+// assertion. A loop or any unanchored alternative disables the shortcut.
+fn end_window(p: const Program&) -> i64 {
+    var widths: i32[>..] = [];
+    for op,i in p.ops {
+        var width: i32 = -1;
+        if op.kind == Kind.Look && (op.value == BEGIN_TEXT || op.value == END_TEXT ||
+            ((op.flags & MULTILINE) == 0 && (op.value == BEGIN_LINE || op.value == END_LINE))) {
+            width = 0;
+        } else if op.kind == Kind.Split {
+            if op.next < i && op.value < i && widths[op.next] >= 0 && widths[op.value] >= 0 {
+                width = max(widths[op.next],widths[op.value]);
+            }
+        } else if op.kind != Kind.Accept {
+            width = widths[op.next];
+            if width >= 0 && op.kind != Kind.Save && op.kind != Kind.Look {
+                // Even a folded literal may match a four-byte scalar.
+                width += if (op.flags & BYTE_MATCH) != 0 { 1 } else { 4 };
+            }
+        }
+        widths.push(width);
+    }
+    return widths[p.entry];
+}
+
 // An empty path or a dot can start at any position. A literal and a
 // bracketed class each contribute a finite set of possible initial bytes.
 fn initial_bytes(p: Program&, op: Op) -> bool {
@@ -669,6 +699,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.work = 0;
     p.exits = 0;
     p.min_bytes = 0;
+    p.end_window = -1;
     p.nodes.clear();
     p.members.clear();
     p.ranges.clear();
@@ -736,6 +767,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         if !run_plan(p,expression_id) { fixed_run_plan(p); }
         if !classes_fit(p) { fail_size(p); err.append(p.error); return false; }
         if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
+        if p.end_window == 0 { p.end_window = end_window(p); }
         start_plan(p);
         if p.run.atom < 0 && !p.byte_mode { wildcard_plan(p); }
     }
