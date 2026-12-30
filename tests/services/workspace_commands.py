@@ -15,7 +15,9 @@ from interactive_reference import terminal_exit
 from workspace_sessions import environment
 
 SERVER = "test server"
-COMMANDS = ["refresh", "run fix", "quote's name", "-dash", "β"]
+COMPLETIONS = {"linebreak": "linebreak\nname", "return": "return\rname", "nultest": "nultest\0name",
+               "tabjob": "tabjob\tname", "percent": "percent%name", "talk": "talk's name"}
+COMMANDS = [*COMPLETIONS.values(), "refresh", "run fix", "quote's name", "-dash", "β"]
 
 
 def message(text):
@@ -51,6 +53,8 @@ def serve(log):
 
 
 def invocations():
+    for prefix, command in COMPLETIONS.items():
+        yield prefix + "\t", command, []
     yield "'run fix' 10 true \"hello world\" [1, 2] {\"a\":\"x\"}", "run fix", [10, True, "hello world", [1, 2], {"a": "x"}]
     yield "'quote''s name'", "quote's name", []
     yield "run\\ fix [0]", "run fix", [[0]]
@@ -61,7 +65,7 @@ def invocations():
     yield "refresh -0 1.2e31 18446744073709551615", "refresh", [-0.0, 1.2000000000000001e31, 18446744073709551615]
 
 
-def check(exe):
+def check(exe, server=SERVER):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         file = base / "main.probe"
@@ -75,9 +79,9 @@ name = "probe"
 scope = "source.probe"
 file-types = ["probe"]
 roots = []
-language-servers = ["{SERVER}"]
+language-servers = [{json.dumps(server)}]
 
-[language-server."{SERVER}"]
+[language-server.{json.dumps(server)}]
 command = {json.dumps(sys.executable)}
 args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
 """)
@@ -89,7 +93,8 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
 
         for command in ("lsp-stop", "lsp-restart"):
             send(f"{command} 'invalid server'", f"'{command}': Unknown language server: invalid server")
-            send(f"{command} 'test server' '' 'another name'",
+            valid = "'test server' " if server == SERVER else ""
+            send(f"{command} {valid}'' 'another name'",
                  f"'{command}': Unknown language servers: , another name")
         send("lsp-workspace-command ''", "`` is not supported for any language server")
         send("lsp-workspace-command 'unknown command' 1", "`unknown command` is not supported for any language server")
@@ -107,9 +112,10 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
         for raw, name, args in invocations():
             expected.append({"command": name, "arguments": args})
             send("lsp-workspace-command " + raw, f"RECEIVED{len(expected)}")
-        send("lsp-stop 'test server'\r:lsp-workspace-command refresh", "`refresh` is not supported for any language server")
+        label = "'test server'" if server == SERVER else "special\t"
+        send(f"lsp-stop {label}\r:lsp-workspace-command refresh", "`refresh` is not supported for any language server")
         expected.append("open")
-        send("lsp-restart 'test server'", f"OPENED{len(expected)}")
+        send(f"lsp-restart {label}", f"OPENED{len(expected)}")
         expected.append({"command": "refresh", "arguments": []})
         send("lsp-workspace-command refresh", f"RECEIVED{len(expected)}")
         send("q!", None)
@@ -127,9 +133,10 @@ def main():
     if args.server:
         serve(args.server)
         return
-    if args.reference:
-        check(args.reference.resolve())
-    check(EXE)
+    for server in [SERVER, "special\nserver\rname"]:
+        if args.reference:
+            check(args.reference.resolve(), server)
+        check(EXE, server)
 
 
 if __name__ == "__main__":

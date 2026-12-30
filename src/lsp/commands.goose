@@ -5,6 +5,7 @@ import lsp.groups;
 import lsp.links;
 import core.textobject;
 import core.command_line;
+import stdx.token_list;
 
 namespace req = lsp_request;
 
@@ -503,9 +504,7 @@ fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 // helix-term/src/ui/mod.rs language-server prompt completers. Keep the
 // language's provider order and let the prompt rank names against its query.
 fn prompt_name(name: const u8[:], out: u8[>..]&) {
-    if name.len == 0 || find(name, "\n") >= 0 || find(name, "\r") >= 0 { return; }
-    if out.len > 0 { out.push('\n'); }
-    out.append(name);
+    if name.len > 0 { token_list::add(out,name); }
 }
 
 fn prompt_names(kind: const u8[:], out: u8[>..]&) {

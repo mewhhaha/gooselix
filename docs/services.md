@@ -129,6 +129,8 @@ a refresh.
 
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
 
+Tab completion preserves tabs and line breaks in provider names and workspace commands. A command name can also contain a NUL byte. The prompt tracks each option's byte range through matching, quoting and insertion.
+
 Quote a provider name that contains spaces, as in `:lsp-restart 'test server'`. A workspace command takes one command name followed by a stream of JSON arguments. For example, `:lsp-workspace-command 'run fix' true [1, 2]` passes a boolean and an array. With no arguments after the name the request includes an empty argument list. Run `python3 -B tests/services/workspace_commands.py --reference ../helix/target/debug/hx` to compare the terminal messages and the requests received by a test server.
 
 The JSON stream reader used by `:toggle` and `:lsp-workspace-command` preserves each argument's type, keeps the final occurrence of duplicate object keys and reports errors relative to the whole argument stream. A syntax error stops the request before the server sees any of the arguments. The ordinary suite checks 14,846 inputs. Run `python3 -B tests/lsp_arguments.py --extended --reference-dir ../helix/target/debug/deps` for those inputs and 98,061 more comparisons with the fork's `serde_json` library.

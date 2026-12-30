@@ -179,9 +179,12 @@ The keymap tests pass the same TOML through both editors. They cover command lis
 
 The completion checks cover 181 insert sessions, including filtered word suggestions, Unicode prefixes, directed selections, macro recording, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.
 
-The language editing suite replays 885 sessions with no installed grammars
-and the same 885 with native Rust and Go parsers. It checks insertions, closing
+The language editing suite replays 893 sessions with no installed grammars
+and the same 893 with native Rust and Go parsers. It checks insertions, closing
 delimiters, spaces and backspaces with global and per-language auto-pairs.
+Eight sessions use Tab to complete a language name containing whitespace,
+a quote, punctuation, non-ASCII text or NUL. The resulting comment syntax
+checks which profile was selected.
 The suite uses custom profiles that borrow the Rust grammar. Names include
 spaces, Unicode, shared prefixes and lengths on either side of the Linux
 255-byte filename limit. Even longer names can select the parser and the

@@ -2987,10 +2987,10 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.popup == "💡 help");
     var names: u8[>..] = [];
     svc::prompt_names("lsp_workspace_command", names);
-    assert(names == "fixture.apply");
+    assert(names == "fixture.apply\xff");
     names.clear();
     svc::prompt_names("active_language_servers", names);
-    assert(names == "rust");
+    assert(names == "rust\xff");
     svc::clear_result();
     wait_service("diagnostics");
     assert(svc::diagnostic_at(6) == "Check pr");
@@ -3638,10 +3638,10 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::diagnostic_records().entries.len == 1 && svc::diagnostic_at(6) == "Second");
     var names: u8[>..] = [];
     svc::prompt_names("configured_language_servers", names);
-    assert(names == "first\nsecond");
+    assert(names == "first\xffsecond\xff");
     names.clear();
     svc::prompt_names("active_language_servers", names);
-    assert(names == "first\nsecond");
+    assert(names == "first\xffsecond\xff");
     issue("goto_definition");
     assert(svc::menu.items.len == 2);
     svc::clear_result();

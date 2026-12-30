@@ -14,6 +14,7 @@ import loader.ignore;
 import loader.walk;
 import lsp.commands;
 import stdx.path;
+import stdx.token_list;
 import stdx.directory;
 import stdx.remove;
 import platform.linux;
@@ -131,16 +132,16 @@ fn finish_option(e: Editor&, offset: i64) {
 fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, from: i64,
                kind: cmdline::TokenKind, paths: bool = false, flags: bool = false,
                styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "",
-               filenames: bool = false) {
+               separator: u8 = '\n') {
     let query = if paths && token[from..] == "~" { home_name } else { token[from..] };
     var m = fuzzy::Matcher {};
     fuzzy::parse(m,query,paths,false);
     var matches: Suggestion[>..] = [];
     var a = 0;
     var row = 0;
-    // A filename can contain a newline. Keep path candidates separate
-    // through matching and use prompt_ends for the completed token.
-    let separator: u8 = if paths || filenames { 0 } else { '\n' };
+    // Files can contain newlines. Language and server-supplied names
+    // can also contain NUL. Keep the token boundaries through ranking
+    // and use prompt_ends for the completed argument.
     for name in split(names,separator) {
         let score = if query.len == 0 { 0 } else { fuzzy::score(m,name) };
         if name.len > 0 && score >= 0 {
@@ -218,10 +219,12 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
     var home_name: u8[>..] = [];
     var from = 0;
     var paths = false;
+    var separator: u8 = '\n';
     if name == "theme" { tui::theme_names(names); }
     else if name == "language" {
-        for i in syntax::language_count() { line::add(names,syntax::language_name(i)); }
-        line::add(names,"text");
+        separator = token_list::END;
+        for i in syntax::language_count() { token_list::add(names,syntax::language_name(i)); }
+        token_list::add(names,"text");
     } else if name == "setting" {
         for key in keys::SETTINGS { line::add(names,key); }
     } else if name == "buffer" {
@@ -247,9 +250,11 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
         }
         from += file_names(e,content[from..],name == "directory",names,styles,home_name);
     } else if name == "lsp_workspace_command" || ends_with(name,"language_servers") {
+        separator = token_list::END;
         svc::prompt_names(name,names);
     } else { return; }
-    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name,name == "theme" || name == "program");
+    if paths || name == "theme" || name == "program" { separator = 0; }
+    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name,separator);
 }
 
 fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: i64) {

@@ -22,8 +22,8 @@ end-of-line-diagnostics="disable"
 lsp.enable=false
 """
 DIGESTS = {
-    False: "838b905afbc601b41919478b38999ad3d0c0f5d7b1814f4489be4fe1989151a8",
-    True: "0aba20bff7e7bbddbc4a177beb9c1438d4ec59b30be104049a3f887b0770b9c0",
+    False: "c69acda7d873df982ff9e759a2ded8b1aea0f7c755feea192fe1836a509daf0d",
+    True: "406ce7d356fb02dd96155c39a7f527e78891e568c233a7658114052420625b13",
 }
 
 
@@ -157,7 +157,16 @@ def reloads():
                 yield filename, text, select + before + ":config-reload<ret>" + after, "", profile
 
 
+def completed_names():
+    for tail in ["\nsecond", "\rreturn", "\tcolumn", "\0nul", "%percent", " with'space", "λ", "漢字"]:
+        name = "testdialect" + tail
+        profile = (f"[[language]]\nname={json.dumps(name, ensure_ascii=False)}\n"
+                   "scope='source.example'\nfile-types=['custom']\ncomment-tokens=['!!']\n")
+        yield "plain.txt", "word\n", ":lang testdialect<tab><ret><C-c>", "", profile
+
+
 def cases():
+    yield from completed_names()
     yield from dict.fromkeys(itertools.chain(pairs(), comments(), indentation_and_width()))
     yield from reloads()
     yield from aliases()
