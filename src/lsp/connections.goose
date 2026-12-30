@@ -444,7 +444,11 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
     var dir: u8[>..] = [];
-    let named = lsp::workspace_info(user, lang, stored(doc.file), stored(doc.cwd), dir, root_directories);
+    // A separately approved project file in another workspace can
+    // supply its own server. Keep that process inside its own workspace.
+    let project = stored(doc.project);
+    let base = if project.len > 0 { path::parent(path::parent(project)) } else { stored(doc.cwd) };
+    let named = lsp::workspace_info(user,lang,stored(doc.file),base,dir,root_directories);
     documents[index].named_root = named;
     if stored(doc.root) != dir {
         release_bytes(doc.root);

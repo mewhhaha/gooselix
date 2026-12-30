@@ -192,19 +192,26 @@ fn mkdir_all_result(dir: const u8[:]) -> i64 {
 fn mkdir_all(dir: const u8[:]) -> bool { mkdir_all_result(dir) == 0 }
 
 fn workspace(start: const u8[:], out: u8[>..]&) {
+    let _ = workspace_info(start,out);
+}
+
+// Return whether a marker selected the directory. A project marker
+// in the current directory and a fallback to cwd have different LSP URIs.
+fn workspace_info(start: const u8[:], out: u8[>..]&) -> bool {
     var dir = start;
     var candidate: u8[>..] = [];
     loop {
         for marker in [".git",".svn",".jj",".helix"] {
             candidate.clear();
             join(dir,marker,candidate);
-            if metadata(candidate).exists { out.append(dir); return; }
+            if metadata(candidate).exists { out.append(dir); return true; }
         }
         let up = parent(dir);
         if up == dir || up == "." { break; }
         dir = up;
     }
     out.append(start);
+    false
 }
 
 // statx has the same layout on x64 and arm64.

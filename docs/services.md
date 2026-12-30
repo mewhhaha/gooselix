@@ -25,6 +25,23 @@ required-root-patterns = ["pyproject.toml", "setup.py"]
 
 `required-root-patterns` starts that server only if a name at the selected root matches. In a monorepo, set `workspace-lsp-roots` under `[editor]` to a list of workspace-relative directories to limit the upward marker search. An entry on a language in `languages.toml` replaces that editor list.
 
+The root search starts at the file’s parent. It chooses the outermost
+directory with a matching marker, stopping at the first configured
+ancestor or the editor workspace. Patterns match individual filenames,
+including dangling symlinks and names with embedded line breaks.
+Without a match, the process runs from the workspace. Its `rootUri`
+is null for a document outside the workspace or when the editor only
+has a fallback working directory and no manual boundary applies.
+A server supplied by a separately trusted project uses that project
+as its workspace.
+
+`tests/lsp_roots.py` checks 8,996 combinations of file locations, glob
+patterns and configured ancestors. Pass `--reference-dir ../helix/target/debug/deps`
+to compare with `helix_lsp::find_lsp_workspace`. Run
+`python3 -B tests/services/initialize_roots.py --reference ../helix/target/debug/hx`
+to check the actual working directory, initialization parameters and
+document URI in 30 interactive sessions per editor.
+
 Editor LSP settings are read from `config.toml`. For example, these settings enable symbol highlighting and cap the display width of inlay hints.
 
 ```toml

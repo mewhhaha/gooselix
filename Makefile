@@ -104,6 +104,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/windows.py
 	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
 	$(PYTHON) -B tests/language_config.py --binary $(BUILD)/test_language_config
+	$(PYTHON) -B tests/lsp_roots.py --binary $(BUILD)/test_language_config
 	$(PYTHON) -B tests/language_detection.py --binary $(BUILD)/test_languages
 	$(PYTHON) -B tests/query_inheritance.py --binary $(BUILD)/test_tree_sitter
 	$(PYTHON) -B tests/keys.py
@@ -139,6 +140,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/diagnostic_sources.py
 	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
+	$(PYTHON) -B tests/services/initialize_roots.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/transactions.py
 	$(PYTHON) -B tests/services/bursts.py

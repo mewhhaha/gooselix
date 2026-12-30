@@ -13,7 +13,9 @@ import loader.language_snapshot;
 import stdx.string_list;
 import lsp.registry;
 import lsp.lib;
-import lsp.file_operations;
+import loader.glob;
+import stdx.remove;
+import core.chars;
 import platform.process;
 
 root struct ServerConfig {
@@ -149,73 +151,107 @@ fn configure(t: const toml::Tree&, name: const u8[:], plan: ServerConfig&) {
 // current clock must still fit a signed 64-bit timestamp.
 fn timeout_ms(seconds: i64) -> i64 { min(seconds,0x000fffffffffffff)*1000 }
 
-fn matches_roots(dir: const u8[:], roots: const u8[:]) -> bool {
-    var entries: u8[>..] = [];
-    var candidate: u8[>..] = [];
-    for marker in split(roots, '\x00') {
+// helix-core/src/syntax/config.rs::RootMarkers. Both root markers and
+// required-root-patterns match immediate filenames with Glob::new.
+fn compile_markers(roots: const u8[:], set: glob::Set&, codes: glob::Pattern[>..]&) {
+    for marker in split(roots,0) {
         if marker.len == 0 || !string_list::usable(marker) { continue; }
-        if find(marker, "*") >= 0 || find(marker, "?") >= 0 || find(marker,"{") >= 0 ||
-           find(marker,"[") >= 0 || contains(marker,'\\') {
-            if entries.len == 0 && !list_dir(dir, entries) { continue; }
-            for entry in split(entries, '\n') {
-                if entry.len > 0 && glob(marker, entry, false) { return true; }
-            }
-        } else {
-            candidate.clear();
-            path::join(dir, marker, candidate);
-            if file_exists(candidate) || is_dir(candidate) { return true; }
-        }
+        let code,ok = glob::compile_set(set,marker,glob::Mode.Default);
+        if ok { codes.push(code); }
     }
-    false
+}
+
+fn match_directory(dir: const u8[:], set: glob::Set&, codes: const glob::Pattern[:]) -> bool, bool {
+    let meta = path::metadata(dir);
+    if !path::directory(meta) { return false,false; }
+    var candidate: u8[>..] = [];
+    var wildcard = false;
+    for code in codes {
+        if code.fast != glob::Fast.Exact { wildcard = true; continue; }
+        // A literal marker is a directory entry, even for a dangling
+        // symlink. A slash or a dot component can never be an entry.
+        let name = set.bytes[code.prefix..code.stop];
+        if name.len == 0 || name == "." || name == ".." || contains(name,'/') { continue; }
+        candidate.clear();
+        path::join(dir,name,candidate);
+        if path::metadata(candidate,false).exists { return true,true; }
+    }
+    if !wildcard { return false,true; }
+    var target: u8[>..] = [];
+    if !path::resolve_target(dir,target) { return false,false; }
+    var matched = false;
+    let ok = disk::every_entry(target,meta) { entry =>
+        for code in codes {
+            if code.fast != glob::Fast.Exact && glob::matches(set,code,entry) {
+                matched = true;
+                break;
+            }
+        }
+        !matched
+    };
+    return matched,matched || ok;
+}
+
+fn matches_roots(dir: const u8[:], roots: const u8[:]) -> bool {
+    var set = glob::Set {};
+    var codes: glob::Pattern[>..] = [];
+    compile_markers(roots,set,codes);
+    let matched,_ = match_directory(dir,set,codes);
+    matched
 }
 
 fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                   out: u8[>..]&, root_dirs: const u8[:] = "") {
-    let _ = find_workspace_info(file, cwd, roots, out, root_dirs);
+    let _ = find_workspace_info(file,cwd,roots,out,root_dirs);
 }
 
-// find_lsp_workspace distinguishes the directory used to launch a process
-// from the optional root URI sent to it. Files outside the workspace and
-// projects without any markers leave the root choice to the server.
+// helix-lsp/src/lib.rs::find_lsp_workspace. The process always receives
+// a working directory. rootUri stays null for a file outside the editor
+// workspace and when a markerless workspace has no matching roots.
 fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                        out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
-    let dir = path::parent(file);
     var workspace: u8[>..] = [];
-    path::workspace(dir, workspace);
-    // A nested project has its own markers and permissions. When no such
-    // marker exists keep the working directory as the search boundary for
-    // its descendants, including markerless monorepos with explicit roots.
-    if workspace == dir && dir != cwd && !matches_roots(dir, ".git\x00.jj\x00.svn\x00.hg\x00.helix") {
-        var current: u8[>..] = [];
-        path::workspace(cwd, current);
-        if path::relative(dir, current).len < dir.len {
-            workspace.clear();
-            workspace.append(current);
-        }
+    let marked = path::workspace_info(cwd,workspace);
+    let parent = path::parent(file);
+    var full: u8[>..] = [];
+    path::join(cwd,if hx::valid_utf8(parent) { parent } else { "." },full);
+    var dir: u8[>..] = [];
+    if !path::canonicalize(full,dir) || !path::in_tree(dir,workspace) {
+        out.append(workspace);
+        return false;
     }
-    // A configured subworkspace stops the marker search before it reaches
-    // the root of a monorepo. Prefer the outermost marker below that limit.
-    var limit: u8[>..] = [];
-    for root in split(root_dirs, '\x00') {
-        if root.len == 0 || !string_list::usable(root) { continue; }
+    // A configured subworkspace stops the search at the innermost
+    // matching ancestor. If that subtree has no markers, Helix still
+    // supplies the workspace as the root URI.
+    // Keep every matching ancestor. If a parent does not exist yet
+    // (for example a new document), the next readable limit still applies.
+    var limits: i64[>..] = [];
+    var offset = 0;
+    while offset < root_dirs.len {
+        let start = offset;
+        while offset < root_dirs.len && root_dirs[offset] != 0 { offset++; }
+        let root = root_dirs[start..offset];
+        offset++;
+        if !string_list::usable(root) { continue; }
         var joined: u8[>..] = [];
         var normal: u8[>..] = [];
-        path::join(workspace, root, joined);
-        if path::canonicalize(joined, normal) && normal.len > limit.len &&
-           (normal == dir || path::relative(dir, normal).len < dir.len) {
-            limit.clear();
-            limit.append(normal);
-        }
+        path::join(workspace,root,joined);
+        if path::canonicalize(joined,normal) && path::in_tree(dir,normal) { limits.push(normal.len); }
     }
-    var top = dir;
-    var found = false;
-    var path = dir;
+    var set = glob::Set {};
+    var codes: glob::Pattern[>..] = [];
+    compile_markers(roots,set,codes);
+    var at: const u8[:] = dir[..];
+    var top = 0;
+    var manual = false;
     loop {
-        if matches_roots(path, roots) { top = path; found = true; }
-        if path == limit || path == workspace || path == "." || path == "/" { break; }
-        path = path::parent(path);
+        let matched,readable = match_directory(at,set,codes);
+        if matched { top = at.len; }
+        if readable && contains(limits,at.len) { manual = true; break; }
+        if at == workspace || at == "." || at == "/" { break; }
+        at = path::parent(at);
     }
-    if found { out.append(top); return true; }
+    if top > 0 { out.append(dir[..top]); return true; }
     out.append(workspace);
-    limit.len > 0 || matches_roots(workspace, ".git\x00.jj\x00.svn\x00.hg\x00.helix")
+    marked || manual
 }

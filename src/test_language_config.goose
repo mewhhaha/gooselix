@@ -168,8 +168,45 @@ fn test_language(input: const u8[:]) {
     print(data);
 }
 
+fn workspace_case(input: const u8[:]) {
+    var nodes: json::WireNode[>..] = [];
+    var strings: u8[>..] = [];
+    let request,err = json::parse(input,nodes,strings);
+    assert(err.len == 0);
+    let cwd = rpc::text(rpc::nth(request,0));
+    let file = rpc::text(rpc::nth(request,1));
+    var markers: u8[>..] = [];
+    var dirs: u8[>..] = [];
+    var entry .= rpc::first(rpc::nth(request,2));
+    while entry {
+        string_list::add(markers,rpc::text(entry));
+        entry .= entry.next;
+    }
+    entry .= rpc::first(rpc::nth(request,3));
+    while entry {
+        string_list::add(dirs,rpc::text(entry));
+        entry .= entry.next;
+    }
+    var path: u8[>..] = [];
+    let named = lsp::find_workspace_info(file,cwd,markers,path,dirs);
+    var out: u8[>..] = [];
+    out.push('[');
+    json::format_string(out,path);
+    out.push(',');
+    json::format_bool(out,named);
+    out.push(',');
+    json::format_bool(out,lsp::matches_roots(path,markers));
+    out.push(']');
+    print(out);
+}
+
 fn main() {
+    let av = args();
+    let roots = av.len > 1 && av[1] == "--workspaces";
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') { if line.len > 0 { test_language(line); } }
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        if roots { workspace_case(line); } else { test_language(line); }
+    }
 }
