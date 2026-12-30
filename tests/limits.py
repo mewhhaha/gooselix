@@ -136,6 +136,12 @@ def run(root):
     # Start services too. Hidden snapshots then fragment independently
     # of the editor text pool while we rotate the same near-limit files.
     check(root, "]d" + ":bn<ret>" * 5, a, b, c, expected=three)
+    # Reaching the final word should not depend on fitting a dictionary
+    # of 900,000 copied strings into one Wasm array.
+    text.write_bytes(b"shar\n")
+    words = root / "words.txt"
+    words.write_bytes(b"".join(b"%07d\n" % i for i in range(900000)) + b"sharedword\n")
+    check(root, "A<C-x><C-n><ret><esc>", text, words, expected=b"sharedword\n")
     text.write_bytes(b"another\n" * 500000)
     check(root, ":open text.txt<ret>", a, b, c, message=b"Open buffers exceed", expected=one)
     check(root, ":bc<ret>:open text.txt<ret>", a, b, c, expected=text.read_bytes())

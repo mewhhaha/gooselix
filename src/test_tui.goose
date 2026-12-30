@@ -932,6 +932,13 @@ fn test_status_config() {
     tui::statusline(f,tui::rect(0,1,35,1),"src/lib.rs","normal",false,false,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,1,35,1),out);
     assert(find(out,"2 chars") < 0 && find(out,"NORMAL") < 0 && ends_with(out," UTF-16 50%"));
+    out.clear();
+    assert(tui::status_option(opts,"statusline.left","set","file-modification-indicator,version-control,spacer,spinner",out));
+    opts.encoding = "utf-16le";
+    opts.spinner_ms = 80;
+    tui::statusline(f,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
+    tui::snapshot(f,tui::rect(0,2,90,1),out);
+    assert(starts_with(out,"[+]main ⣽") && ends_with(out," UTF-16LE 50%"));
 }
 
 fn test_highlight_cache() {

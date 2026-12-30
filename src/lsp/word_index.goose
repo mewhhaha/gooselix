@@ -3,29 +3,41 @@
 // live in the pool and removing the last occurrence recycles its storage.
 namespace word_index;
 
-import dictionary;
-import slice_pool;
 import core.completion;
 import core.diff;
+import platform.linux;
 
-struct Entry { start: i64, size: i64, occurrences: i64, next: i64 }
-var counts = dictionary<u64, i64> {};
-var labels = slice_pool<u8> {};
-var entries: Entry[>..] = [];
-var available: i64 = -1;
+// A three-byte word plus its separator can occupy as little as four
+// bytes. Store each index field separately so even the densest supported
+// document fits the same Wasm stack budget as the text. Head and next
+// slots are one-based, with zero terminating a collision chain.
+var labels: u8[>..] = [];
+var starts: u32[>..] = [];
+var sizes: u8[>..] = [];
+var occurrences: u32[>..] = [];
+var links: u32[>..] = [];
+var heads: u32[>..] = [];
+var distinct: i64 = 0;
 
-fn label(entry: Entry) -> const u8[:] { labels.items[entry.start..entry.start + entry.size] }
+// At most fifty Unicode scalar values, up to four bytes each. A free
+// entry can be reused for a word of the same size without moving labels.
+var free: u32[201] = [0; 201];
+
+fn label(i: i64) -> const u8[:] {
+    let a = starts[i] as i64;
+    labels[a..a + sizes[i]]
+}
+
+fn bucket(key: u64) -> i64 { (key & ((heads.len - 1) as u64)) as i64 }
 
 fn find_word(word: const u8[:], key: u64) -> i64, i64 {
-    let head .= counts.get(key);
-    guard head else { return -1, -1; }
+    if heads.len == 0 { return -1, -1; }
     var prior = -1;
-    var at = head;
+    var at = (heads[bucket(key)] as i64) - 1;
     while at >= 0 {
-        let entry = entries[at];
-        if label(entry) == word { return at, prior; }
+        if label(at) == word { return at, prior; }
         prior = at;
-        at = entry.next;
+        at = (links[at] as i64) - 1;
     }
     return -1, prior;
 }
@@ -33,43 +45,94 @@ fn find_word(word: const u8[:], key: u64) -> i64, i64 {
 fn count(word: const u8[:]) -> i64 {
     let at, _ = find_word(word, word.hash());
     if at < 0 { return 0; }
-    entries[at].occurrences
+    occurrences[at]
 }
 
-fn adjust_word(word: const u8[:], delta: i64) {
+fn chain(i: i64, key: u64) {
+    let at = bucket(key);
+    links[i] = heads[at];
+    heads[at] = (i + 1) as u32;
+}
+
+fn rehash(n: i64) {
+    heads.clear();
+    heads.resize(n, 0);
+    for value, i in occurrences {
+        if value > 0 { chain(i, label(i).hash()); }
+    }
+}
+
+// Existing slots are always in ascending label order. Only pack when
+// the incoming word cannot fit in a matching free slot or at the end.
+fn compact_words() {
+    var end = 0;
+    var keep = 0;
+    for value, i in occurrences {
+        if value == 0 { continue; }
+        let length = sizes[i] as i64;
+        if keep != i {
+            labels[end..end + length].move_from(label(i));
+            starts[keep] = end as u32;
+            sizes[keep] = sizes[i];
+            occurrences[keep] = value;
+        }
+        keep++;
+        end += length;
+    }
+    labels.pop_n(labels.len - end);
+    starts.pop_n(starts.len - keep);
+    sizes.pop_n(sizes.len - keep);
+    occurrences.pop_n(occurrences.len - keep);
+    links.pop_n(links.len - keep);
+    free = [0; 201];
+    rehash(if keep == 0 { 0 } else { heads.len });
+}
+
+fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
     let key = word.hash();
     let at, prior = find_word(word, key);
     if at < 0 {
-        if delta <= 0 { return; }
-        let copy = alloc_copy(labels, word);
-        let entry = Entry { labels.items.range_index(copy), word.len, delta, -1 };
-        var i = available;
+        if delta <= 0 || word.len == 0 || word.len >= free.len { return; }
+        if heads.len == 0 { rehash(64); }
+        else if distinct >= heads.len && heads.len * 2 <= limit / 4 { rehash(heads.len * 2); }
+        var i = (free[word.len] as i64) - 1;
         if i >= 0 {
-            available = entries[i].next;
-            entries[i] = entry;
+            free[word.len] = links[i];
+            let start = starts[i] as i64;
+            labels[start..start + word.len].move_from(word);
+            occurrences[i] = delta as u32;
         } else {
-            i = entries.len;
-            entries.push(entry);
+            if labels.len > limit - word.len || starts.len >= limit / 4 {
+                compact_words();
+                if labels.len > limit - word.len || starts.len >= limit / 4 { return; }
+                if heads.len == 0 { rehash(64); }
+            }
+            i = starts.len;
+            starts.push(labels.len as u32);
+            sizes.push(word.len as u8);
+            occurrences.push(delta as u32);
+            links.push(0);
+            labels.append(word);
         }
-        if prior >= 0 { entries[prior].next = i; }
-        else { let _ = counts.insert(key, i); }
+        chain(i, key);
+        distinct++;
         return;
     }
-    entries[at].occurrences += delta;
-    let entry = entries[at];
-    if entry.occurrences <= 0 {
-        if prior >= 0 { entries[prior].next = entry.next; }
-        else if entry.next >= 0 { let _ = counts.insert(key, entry.next); }
-        else { let _ = counts.remove(key); }
-        free_slice(labels, labels.items[entry.start..entry.start + entry.size]);
-        entries[at].next = available;
-        available = at;
-    }
+    let n = occurrences[at] + delta;
+    if n > 0 { occurrences[at] = n as u32; return; }
+    if prior >= 0 { links[prior] = links[at]; }
+    else { heads[bucket(key)] = links[at]; }
+    occurrences[at] = 0;
+    links[at] = free[word.len];
+    free[word.len] = (at + 1) as u32;
+    distinct--;
+    if distinct == 0 { compact_words(); }
 }
 
 // A qualifying word spans at least three grapheme clusters, each beginning
 // with a word character, and at most fifty Unicode scalar values.
 fn adjust(text: const u8[:], delta: i64) {
+    let limit = min(unix::document_limit(), 4294967295);
     var p = 0;
     var start = 0;
     var graphemes = 0;
@@ -84,13 +147,13 @@ fn adjust(text: const u8[:], delta: i64) {
             if ascii { chars++; }
             else { for c in text[p..end] { if (c & 192) != 128 { chars++; } } }
         } else {
-            if graphemes >= 3 && chars <= 50 { adjust_word(text[start..p], delta); }
+            if graphemes >= 3 && chars <= 50 { adjust_word(text[start..p], delta, limit); }
             graphemes = 0;
             chars = 0;
         }
         p = end;
     }
-    if graphemes >= 3 && chars <= 50 { adjust_word(text[start..], delta); }
+    if graphemes >= 3 && chars <= 50 { adjust_word(text[start..], delta, limit); }
 }
 
 fn update(old: const u8[:], text: const u8[:]) {
@@ -108,15 +171,15 @@ struct Candidate { slot: i64, score: i64 }
 
 fn before(a: Candidate, b: Candidate) -> bool {
     if a.score != b.score { return a.score > b.score; }
-    let left = entries[a.slot];
-    let right = entries[b.slot];
-    if left.occurrences != right.occurrences { return left.occurrences > right.occurrences; }
-    for i in min(left.size, right.size) {
-        let x = labels.items[left.start + i];
-        let y = labels.items[right.start + i];
+    if occurrences[a.slot] != occurrences[b.slot] { return occurrences[a.slot] > occurrences[b.slot]; }
+    let left = label(a.slot);
+    let right = label(b.slot);
+    for i in min(left.len, right.len) {
+        let x = left[i];
+        let y = right[i];
         if x != y { return x < y; }
     }
-    left.size < right.size
+    left.len < right.len
 }
 
 fn rank(candidates: Candidate[>..]&) {
@@ -129,14 +192,14 @@ fn matches<F>(query: const u8[:]) {
     var ranked: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};
     completion::prepare_filter(matcher, query);
-    for entry, i in entries {
-        if entry.occurrences <= 0 || label(entry) == query { continue; }
-        let score = fuzzy::score(matcher, label(entry));
+    for count, i in occurrences {
+        if count == 0 || label(i) == query { continue; }
+        let score = fuzzy::score(matcher, label(i));
         if score >= 0 {
             ranked.push(Candidate { i, score });
             if ranked.len == 1024 { rank(ranked); }
         }
     }
     rank(ranked);
-    for candidate in ranked { F(label(entries[candidate.slot])); }
+    for candidate in ranked { F(label(candidate.slot)); }
 }

@@ -988,6 +988,64 @@ fn test_progress() {
     assert(tasks.len == 0 && message == "Debug: Compile - file");
 }
 
+fn notify_work(client: lsp::Client&, data: const u8[:]) {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data, nodes, decoded);
+    assert(err.len == 0);
+    if json::member(root, "value") == null { svc::create_progress(client.id, json::member(root, "token")); }
+    else { svc::work_done(client, root); }
+}
+
+fn test_work_done() {
+    var first = lsp::Client { id: 401, diagnostic: true, .. };
+    var second = lsp::Client { id: 402, .. };
+    svc_pool::set(first.name, "rust");
+    svc_pool::set(second.name, "lint");
+    let file = svc::new_document("/app.rs", "/", "rust", "", 4);
+    let helper = svc::new_document("/lib.rs", "/", "rust", "", 5);
+    svc::associate(file, first.id, 0);
+    svc::associate(file, second.id, 1);
+    svc::associate(helper, second.id, 0);
+    svc::clear_result();
+    while event::pending(svc::messages) > 0 { let _ = svc::present(); svc::clear_result(); }
+    assert(svc::spinner_ms("/app.rs") < 0);
+    notify_work(first, "{\"token\":5}");
+    assert(svc::spinner_ms("/app.rs") >= 0 && svc::spinner_ms("/lib.rs") < 0);
+    let started = svc::progress[0].started;
+    notify_work(first, "{\"token\":\"5\"}");
+    notify_work(second, "{\"token\":5}");
+    assert(svc::progress.len == 3 && svc::progress[1].started == started);
+    assert(svc::spinner_ms("/lib.rs") >= 0);
+    svc::show_progress = true;
+    notify_work(first, "{\"token\":5,\"value\":{\"kind\":\"begin\",\"title\":\"Analysis\",\"message\":\"Checking\",\"percentage\":7}}");
+    assert(svc::present() && svc::result.status == "rust:  7% Analysis ⋅ Checking");
+    svc::clear_result();
+    notify_work(first, "{\"token\":5,\"value\":{\"kind\":\"report\",\"percentage\":40}}");
+    assert(svc::present() && svc::result.status == "rust: 40% Analysis");
+    svc::clear_result();
+    notify_work(first, "{\"token\":5,\"value\":{\"kind\":\"end\",\"message\":\"Done\"}}");
+    assert(svc::present() && svc::result.status == "rust: Analysis ⋅ Done");
+    assert(svc::progress.len == 2 && first.all_pulls.deadline < 0);
+    svc::clear_result();
+    svc::prompt_active(true);
+    notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
+    svc::prompt_active(false);
+    assert(svc::progress.len == 2 && event::pending(svc::messages) == 0);
+    svc::show_progress = false;
+    notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
+    assert(svc::present() && svc::result.clear_status && svc::result.status.len == 0);
+    svc::clear_result();
+    assert(!svc::result.clear_status && event::due(first.all_pulls, rpc::now()));
+    assert(svc::spinner_ms("/app.rs") >= 0 && svc::spinner_ms("/lib.rs") >= 0);
+    svc::clear_progress(second.id);
+    assert(svc::spinner_ms("/app.rs") < 0 && svc::spinner_ms("/lib.rs") < 0);
+    assert_reusable(svc::work_bytes);
+    lsp::reset(first);
+    lsp::reset(second);
+    svc::close_documents();
+}
+
 fn test_connections() {
     svc::update_buffer("", "demo", "text", "/", true);
     svc::set_enabled(false);
@@ -2009,7 +2067,38 @@ fn test_word_index() {
     word_index::matches("al") { word => out.append(word); };
     assert(out == "alpha");
     word_index::adjust(after, -1);
-    assert(word_index::counts.count == 0);
+    assert(word_index::distinct == 0);
+    // Alternating holes require a repack when longer words replace them.
+    var word: u8[>..] = [];
+    for i in 40 {
+        word.clear();
+        format(word, "old", i + 100);
+        word_index::adjust_word(word, 1, 256);
+    }
+    for i in 20 {
+        word.clear();
+        format(word, "old", 2 * i + 100);
+        word_index::adjust_word(word, -1, 256);
+    }
+    for i in 16 {
+        word.clear();
+        format(word, "other", i + 100);
+        word_index::adjust_word(word, 1, 256);
+    }
+    assert(word_index::distinct == 36 && word_index::labels.len == 248);
+    for i in 40 {
+        word.clear();
+        format(word, "old", i + 100);
+        assert(word_index::count(word) == i % 2);
+        word_index::adjust_word(word, -1, 256);
+    }
+    for i in 16 {
+        word.clear();
+        format(word, "other", i + 100);
+        assert(word_index::count(word) == 1);
+        word_index::adjust_word(word, -1, 256);
+    }
+    assert(word_index::distinct == 0 && word_index::labels.len == 0);
 }
 
 fn test_document_words() {
@@ -2036,7 +2125,7 @@ fn test_document_words() {
     assert(svc::result.menu.len == 0 && word_index::count("sharedsecond") == 0);
     svc::stop();
     svc::set_enabled(true);
-    assert(word_index::counts.count == 0);
+    assert(word_index::distinct == 0);
     let config = "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n";
     let w, p, k = svc::completion_options(config, "custom");
     assert(w == 1 && p == 0 && k == 6);
@@ -3626,6 +3715,7 @@ fn main() {
     test_client();
     test_file_events();
     test_progress();
+    test_work_done();
     test_connections();
     test_service_responses();
     test_symbols();

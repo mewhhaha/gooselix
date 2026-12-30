@@ -137,6 +137,25 @@ def run(log):
                 assert p == dict(command="fixture.after", arguments=[777]), p
                 assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
                 result = "AFTERRENAME"
+        elif not method and message["id"] == "progress":
+            assert message["result"] is None, message
+
+            def progress(kind, **fields):
+                write(dict(jsonrpc="2.0", method="$/progress",
+                           params=dict(token="build", value=dict(kind=kind, **fields))))
+
+            def wait_for(phase):
+                until = time.monotonic() + 5
+                while not Path("progress-" + phase).exists():
+                    assert time.monotonic() < until, phase
+                    time.sleep(0.01)
+
+            progress("begin", title="Analysis", message="Checking workspace", percentage=7)
+            wait_for("report")
+            progress("report", percentage=42)
+            wait_for("end")
+            progress("end")
+            continue
         elif not method and message["id"] == "display":
             assert message["result"] == {"success": os.environ["SHOW_DOCUMENT"] != "directory"}, message
             print("DOCUMENT-REPLIED", file=log, flush=True)
@@ -302,7 +321,10 @@ def run(log):
                 params = dict(uri="https://example.invalid/foo?name=a%20b#frag", external=True)
             write(dict(jsonrpc="2.0", id="display", method="window/showDocument", params=params))
         if method == "textDocument/documentLink":
-            if dialog:
+            if "WORK_DONE" in os.environ:
+                write(dict(jsonrpc="2.0", id="progress", method="window/workDoneProgress/create",
+                           params=dict(token="build")))
+            elif dialog:
                 write(dict(jsonrpc="2.0", method="window/showMessageRequest", id="select",
                            params=dict(type=3, message="Select a target", actions=choices)))
             else:

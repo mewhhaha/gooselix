@@ -371,9 +371,15 @@ frame-rate = 60
 max-distance = 40
 
 [editor.statusline]
-left = ["mode", "file-name", "file-modification-indicator", "version-control"]
+left = ["mode", "spinner", "file-name", "file-modification-indicator", "spacer", "version-control"]
 right = ["diagnostics", "selections", "position", "file-encoding"]
 ```
+
+The spinner tracks language server work for each pane's document. Set
+`editor.lsp.display-progress-messages` to `true` for progress titles,
+percentages and messages on the bottom row. The spinner remains active
+when messages are hidden. Use `spacer` between elements when you want a
+gap, for example between the change indicator and the Git branch.
 
 Cursor smear requires a directly connected Kitty or Ghostty terminal that
 reports cell pixel dimensions. It stays off in tmux, Zellij, and GNU Screen. The

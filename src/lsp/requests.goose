@@ -111,10 +111,7 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
     if method == req::WorkspaceConfiguration { lsp::configuration(c.client, params, reply); }
     else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client, reply); }
     else if method == req::WorkDoneProgressCreate {
-        var token: u8[>..] = [];
-        format(token, c.client.id, ":");
-        rpc::value(token, json::member(params, "token"));
-        let _ = rpc::create_progress(progress, token);
+        create_progress(c.client.id, json::member(params, "token"));
     } else if method == req::ShowMessageRequest {
         if show_message(c, id, params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
@@ -153,12 +150,6 @@ fn language_notification(c: Connection, method: const u8[:], params: json::Node?
     } else if method == notify::ShowMessage {
         let _ = show_message(c, null, params);
     } else if method == notify::Progress {
-        let value .= json::member(params, "value");
-        var token: u8[>..] = [];
-        format(token, c.client.id, ":");
-        rpc::value(token, json::member(params, "token"));
-        var message: u8[>..] = [];
-        rpc::update_progress(progress, token, rpc::string(value, "kind"), value, message);
-        if show_progress { status(message); }
+        work_done(c.client, params);
     }
 }

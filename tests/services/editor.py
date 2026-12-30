@@ -602,6 +602,25 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.transcript("reply:select")
         self.assertEqual(self.source.read_text(), "forwardedpr\n" if scenario == "forward" else "pr\n")
 
+    def test_lsp_progress(self):
+        self.env["WORK_DONE"] = "1"
+        self.file("config/helix/config.toml", b'[editor.lsp]\ndisplay-progress-messages=true\n'
+                  b'[editor.statusline]\nleft=["spinner","file-name"]\nright=[]\n')
+        self.start(self.source.name)
+        self.expect("rust:  7% Analysis ⋅ Checking workspace".encode())
+        self.file("progress-report", b"")
+        self.expect(b"rust: 42% Analysis")
+        self.assertIn("main.rs", "".join(self.frames.rows[22]))
+        self.assertTrue("".join(self.frames.rows[22]).split("main.rs")[0].strip())
+        self.file("progress-end", b"")
+        until = time.monotonic() + 5
+        while ("Analysis" in "".join(self.frames.rows[23]) or
+               "".join(self.frames.rows[22]).split("main.rs")[0].strip()):
+            self.read(until - time.monotonic())
+        self.send(b":q\r")
+        self.finish()
+        self.transcript("reply:progress")
+
     def test_accept_dialog(self):
         self.dialog("accept", b"\x0e\r")
 

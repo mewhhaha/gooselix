@@ -13,6 +13,7 @@ import core.syntax;
 import core.transaction;
 import dap.terminal;
 import lsp.services;
+import lsp.progress;
 import lsp.connections;
 import lsp.result;
 import lsp.requests;
@@ -89,6 +90,7 @@ fn service_result(e: Editor&) {
         svc::document_shown(success);
         return;
     }
+    if svc::result.clear_status { clear_status(e); }
     if svc::result.status.len > 0 {
         if svc::result.error { fail(e,svc::result.status); }
         else { message(e,svc::result.status); }
@@ -170,6 +172,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     let primary = e.ranges[e.primary];
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
+    svc::prompt_active(e.prompt_kind.len > 0);
     if svc::poll() { service_result(e); }
     return handled;
 }
@@ -190,6 +193,7 @@ fn service_tick(e: Editor&) -> bool {
             return true;
         }
     }
+    svc::prompt_active(e.prompt_kind.len > 0);
     let changed = svc::poll();
     if changed { service_result(e); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }

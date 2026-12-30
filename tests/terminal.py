@@ -776,6 +776,22 @@ sys.stdout.buffer.write(data.upper())
         self.finish()
         self.assertEqual(path.read_bytes(), "αβabc\n".encode())
 
+    def test_statusline_register_and_inactive_mode_width(self):
+        self.file("config/helix/config.toml",
+                  b'[editor.statusline]\nleft=["mode","file-name","register"]\nright=[]\n'
+                  b'[editor.statusline.mode]\nnormal="N"\ninsert="INSERT"\n')
+        self.file("status.txt", b"abc\n")
+        self.start("status.txt")
+        self.send(b'"a')
+        self.expect(b"reg=a")
+        self.assertNotIn('"a', "".join(self.frames.rows[23]))
+        self.send(b"y\x17vi")
+        self.expect(b"INSERT")
+        # Both views reserve the current label's width, even when hidden.
+        self.assertEqual("".join(self.frames.rows[22]).count(" " * 9 + "status.txt"), 1)
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+
     def test_focus_save(self):
         path = self.file("focus.txt", b"abc\n")
         self.start(path.name)

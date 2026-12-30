@@ -85,6 +85,9 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
         } else if name == "file-encoding" {
             if opts.encoding != "utf-8" && opts.encoding != "UTF-8" && opts.encoding.len > 0 {
                 format(parts.text," ",opts.encoding," ");
+                // BOM detection stores lower-case UTF labels. Display the
+                // canonical spelling used by an explicit :encoding command.
+                if starts_with(opts.encoding,"utf-") { to_upper(parts.text[start..]); }
             }
         } else if name == "file-line-ending" { parts.text.append(if opts.crlf { " CRLF " } else { " LF " }); }
         else if name == "file-indent-style" {
@@ -116,12 +119,8 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
             format(parts.text,(ctx.row+1)*100/max(1,ctx.lines),"%");
         } else if name == "total-line-numbers" { format(parts.text," ",ctx.lines," "); }
         else if name == "spacer" { parts.text.push(' '); }
-        else if name == "version-control" {
-            if opts.branch.len > 0 {
-                if start > 0 && parts.text[start-1] == ']' { parts.text.push(' '); }
-                parts.text.append(opts.branch);
-            }
-        } else if name == "register" {
+        else if name == "version-control" { parts.text.append(opts.branch); }
+        else if name == "register" {
             if opts.register > 0 {
                 parts.text.append(" reg=");
                 push_utf8(parts.text,opts.register);

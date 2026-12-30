@@ -12,6 +12,7 @@ import core.syntax.transport;
 import lsp.connections;
 import lsp.action_hint;
 import lsp.reports;
+import lsp.progress;
 import lsp.completion;
 import lsp.result;
 import term.ui.completion_preview;
@@ -60,6 +61,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     opts.diagnostic_view = (view << 32) | id;
     opts.diagnostic_pause = e.mode == Mode.Insert;
     opts.diagnostic_report = svc::report_revision;
+    opts.spinner_ms = svc::spinner_ms(doc.path);
     opts.workspace_diagnostics = svc::workspace_diagnostics();
     if focused {
         let status = opts.status;
@@ -110,7 +112,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         let primary = if index < 0 { 0 } else { e.views[index].primary };
         let text = if e.doc == id { e.text[..] } else { stored_text(doc) };
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,ranges,primary,
-                       file,"normal",modified,false,opts);
+                       file,mode_name(e.mode),modified,false,opts);
     }
 }
 
@@ -191,7 +193,6 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     } else {
         var pending: u8[>..] = [];
         if e.count > 0 { format(pending,e.count); }
-        if e.register >= 0 { pending.push('"'); push_utf8(pending,e.register); }
         tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
         render_info(e,f);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }

@@ -8,7 +8,7 @@ import lsp.file_event;
 import lsp.pull;
 import lsp.link_cache;
 import lsp.document_colors;
-import lsp_types.progress;
+import lsp.progress;
 import lsp_types.document_diagnostic;
 
 struct Connection {
@@ -52,8 +52,6 @@ var inlay_limit: i64 = 0;
 var include_declarations = true;
 var auto_highlight = false;
 var show_messages = true;
-var show_progress = false;
-var progress: rpc::Progress[>..] = [];
 
 struct Override { a: i64, program: i64, args: i64, b: i64 }
 var overrides: Override[>..] = [];
@@ -165,15 +163,7 @@ fn clear_server_state(provider: i64) {
     }
     diagnostics.entries.pop_n(diagnostics.entries.len - count);
     if count == 0 { diagnostics.data.clear(); }
-    var prefix: u8[>..] = [];
-    format(prefix, provider, ":");
-    count = 0;
-    for task in progress {
-        if starts_with(task.token, prefix) { continue; }
-        progress[count] = task;
-        count++;
-    }
-    progress.pop_n(progress.len - count);
+    clear_progress(provider);
     event::request_redraw(redraw);
 }
 
@@ -215,7 +205,7 @@ fn stop_servers() {
     for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);
     remove_reports(-1);
-    progress.clear();
+    clear_progress();
     event::request_redraw(redraw);
 }
 

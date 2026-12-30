@@ -13,7 +13,7 @@ struct RenameFile { old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: b
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
-    status: u8[>..] = [],
+    status: u8[>..] = [], clear_status: bool = false,
     popup: u8[>..] = [],
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
@@ -42,6 +42,7 @@ var messages = event::Status {};
 
 fn clear_result() {
     result.status.clear();
+    result.clear_status = false;
     result.popup.clear();
     result.prompt.clear();
     result.prompt_kind.clear();
@@ -101,6 +102,7 @@ fn present() -> bool {
     if result.status.len == 0 {
         let severity, ok = event::receive(messages, result.status);
         result.error = ok && severity == event::Severity.Error;
+        result.clear_status = ok && result.status.len == 0;
         if ok { event::request_redraw(redraw); }
     }
     return event::start_frame(redraw) || busy();
