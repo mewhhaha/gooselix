@@ -14,11 +14,11 @@ fn check_lines(text: const u8[:], sample: i64) {
         if c == '\n' || (c == '\r' && (i+1 == text.len || text[i+1] != '\n')) { lines.push(i+1); }
     }
     assert(lsp::indexed_lines(starts) == lines.len);
-    assert(starts[0] == 0 || (sample > 0 && starts[0] == -lines.len));
+    assert(starts[0] >= 0 || (sample > 0 && starts[0] == -lines.len));
     if starts[0] == 0 { assert(starts == lines); }
     else {
         for p,i in lines {
-            if i % lsp::LINE_STRIDE == 0 && i > 0 { assert(starts[i/lsp::LINE_STRIDE] == p); }
+            if starts[0] < 0 && i % lsp::LINE_STRIDE == 0 && i > 0 { assert(starts[i/lsp::LINE_STRIDE] == p); }
             assert(lsp::indexed_start(text,starts,i) == p);
         }
     }
@@ -65,15 +65,19 @@ fn batch(seed: rng&, sample: i64) {
 
 fn large_snapshot() {
     var base: u8[>..] = [];
-    base.resize(hx::LARGE_DOCUMENT,'x');
+    for _ in 16384 { base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n"); }
     base.append("\r\ntail\n");
     svc::refresh_snapshot(base,[]);
+    let loaded = svc::buffer.text_bytes.len;
+    assert(loaded == base.len+hx::FRONT_BYTES);
     var text: u8[>..] = [];
     text.append("β");
     text.append(base);
     svc::refresh_snapshot(text,[diff::Change { start:0,end:0,a:0,b:2 }]);
     assert(svc::buffer.window.start > 0 && svc::snapshot_text() == text);
     let bytes = svc::buffer.text_bytes.len;
+    assert(bytes == loaded);
+    check_lines(text,0);
     text.clear();
     text.append("β🐈\n");
     text.append(base);

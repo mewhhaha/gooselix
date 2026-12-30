@@ -784,6 +784,16 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.invoke("--keys", "iZ<esc>uU:w<ret>", path.name), b"Z" + text)
         self.assertEqual(path.read_bytes(), b"Z" + text)
 
+    def test_large_first_file_decoding_and_save(self):
+        text = ("β🐈x" * 11 + "\r\n") * 15400
+        for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE)]:
+            with self.subTest(codec=codec):
+                path = self.file("large.txt", bom + text.encode(codec))
+                keys = "iXY<esc>uU:w<ret>:reload<ret>"
+                expected = "XY" + text
+                self.assertEqual(self.invoke("--strict", "--keys", keys, path.name), expected.encode())
+                self.assertEqual(path.read_bytes(), bom + expected.encode(codec))
+
     def test_large_edits_survive_view_and_document_changes(self):
         text = b"abc" * 22 + b"\r\n"
         data = text * 16500

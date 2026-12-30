@@ -443,9 +443,7 @@ fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
     let old_view = if source < 0 { e.tree.focus } else { source };
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
-        e.window.start = 0;
-        e.text_bytes.clear();
-        e.text_bytes.append(stored_text(e.docs[doc]));
+        hx::load_window(e.text_bytes,e.window,stored_text(e.docs[doc]),unix::document_limit());
         release_text(e.docs[doc]);
     }
     e.tree.focus = view;

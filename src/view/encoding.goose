@@ -122,18 +122,24 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
 // The file reader can keep a valid UTF-8 buffer. Copy source bytes only
 // when transcoding or replacing malformed input changes their length.
 fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&) -> bool {
-    let offset = identify(data,preferred,name);
-    bom = offset != 0;
-    if utf8(name) && valid_utf8(data[offset..]) {
-        if offset > 0 {
-            data[..data.len-offset].move_from(data[offset..]);
-            data.pop_n(offset);
-        }
-        return true;
+    var start = 0;
+    if !decode_window(data,preferred,name,bom,start) { return false; }
+    if start > 0 {
+        data[..data.len-start].move_from(data[start..]);
+        data.pop_n(start);
     }
+    return true;
+}
+
+fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&, start: i64&) -> bool {
+    let offset = identify(data[start..],preferred,name);
+    bom = offset != 0;
+    start += offset;
+    if utf8(name) && valid_utf8(data[start..]) { return true; }
     var raw: u8[>..] = [];
-    raw.append(data[offset..]);
+    raw.append(data[start..]);
     data.clear();
+    start = 0;
     return decode_text(raw,name,data,true);
 }
 

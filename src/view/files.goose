@@ -37,18 +37,22 @@ import lsp.edits;
 import lsp.file_requests;
 
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
-                 text: u8[>..]&, label: u8[>..]&, bom: bool&) -> bool {
+                 text: u8[>..]&, label: u8[>..]&, bom: bool&, active: bool = false) -> bool {
     if !path::regular(meta) { fail(e,"Path must be a regular file"); return false; }
     if meta.size < 0 || meta.size > unix::document_limit() {
         fail(e,"File exceeds the document size limit for this build");
         return false;
     }
-    if !disk::read(name,meta,text) { fail(e,"Failed to read file"); return false; }
-    if !encoding::decode_in_place(text,preferred,label,bom) {
+    var start = if active { hx::window_prefix(meta.size,unix::document_limit()) } else { 0 };
+    if !disk::read_prefixed(name,meta,text,start) { fail(e,"Failed to read file"); return false; }
+    let decoded = if active { encoding::decode_window(text,preferred,label,bom,start) }
+                  else { encoding::decode_in_place(text,preferred,label,bom) };
+    if !decoded {
         fail(e,if text.len > unix::document_limit() { "Decoded text exceeds the document size limit for this build" }
                else { "Could not decode file with the requested encoding" });
         return false;
     }
+    if active { e.window = hx::TextWindow { start,unix::document_limit() }; }
     return true;
 }
 
@@ -70,7 +74,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     // file directly into it, bypassing the inactive document pool.
     let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
     if first {
-        if !read_document(e,name,meta,preferred,e.text_bytes,label,bom) { return -1; }
+        if !read_document(e,name,meta,preferred,e.text_bytes,label,bom,true) { return -1; }
     } else if meta.exists {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {

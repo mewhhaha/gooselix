@@ -96,9 +96,7 @@ fn unchanged(text: const u8[:], editor_revision: i64) -> bool {
 
 fn refresh_snapshot(text: const u8[:], edits: const diff::Change[:], compact_at: i64 = 0) {
     if edits.len == 0 {
-        buffer.window = hx::TextWindow { limit:unix::document_limit(), .. };
-        buffer.text_bytes.clear();
-        buffer.text_bytes.append(text);
+        hx::load_window(buffer.text_bytes,buffer.window,text,unix::document_limit());
         lsp::index_document(text,buffer.starts,compact_at);
         return;
     }

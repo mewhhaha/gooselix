@@ -305,6 +305,10 @@ fn branching() {
 // Model window changes using an independent assembly of the expected
 // result. Include the transition to zero available space at the limit.
 fn window_spans() {
+    assert(hx::window_prefix(hx::LARGE_DOCUMENT-1,2*hx::LARGE_DOCUMENT) == 0);
+    assert(hx::window_prefix(hx::LARGE_DOCUMENT,2*hx::LARGE_DOCUMENT) == hx::FRONT_BYTES);
+    assert(hx::window_prefix(hx::LARGE_DOCUMENT,hx::LARGE_DOCUMENT+3) == 3);
+    assert(hx::window_prefix(hx::LARGE_DOCUMENT,hx::LARGE_DOCUMENT) == 0);
     var seed = rng { s: 930231 };
     var storage: u8[>..] = [];
     var source: u8[>..] = [];

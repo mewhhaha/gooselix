@@ -16,28 +16,46 @@ fn same(a: path::Metadata, b: path::Metadata) -> bool {
 // Read into the destination region. Some regular files, including
 // procfs entries, report a size of zero even when they have content.
 fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
+    var start = 0;
+    return read_prefixed(name,meta,data,start);
+}
+
+fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> bool {
     let fd = unix::hx_open(name,0x800,0);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
     if meta.size < 0 || meta.size > unix::document_limit() { return false; }
-    data.resize(meta.size,0);
-    var pos = 0;
+    if start < 0 || start > unix::document_limit()-meta.size { return false; }
+    data.resize(start+meta.size,0);
+    var pos: i64 = start;
     while pos < data.len {
         let n = unix::hx_read(data[pos..],fd);
         if n < 0 { return false; }
         if n == 0 { data.pop_n(data.len-pos); return true; }
         pos += n;
     }
-    return read_remaining(fd,data);
+    return read_extra(fd,data,start);
 }
 
 fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
+    var start = 0;
+    return read_extra(fd,data,start);
+}
+
+fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> bool {
     let limit = unix::document_limit();
     var extra: u8[32768] = [0;32768];
     loop {
         let n = unix::hx_read(extra[..],fd);
         if n <= 0 { return n == 0; }
-        if n > limit-data.len { return false; }
+        // A regular file can grow between stat and read. Reclaim
+        // optional front space before rejecting any of the new bytes.
+        if n > limit-data.len {
+            if n > limit-(data.len-start) { return false; }
+            data[..data.len-start].move_from(data[start..]);
+            data.pop_n(start);
+            start = 0;
+        }
         data.append(extra[..n]);
     }
 }

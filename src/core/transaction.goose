@@ -285,6 +285,21 @@ struct TextWindow { start: i64 = 0, limit: i64 = 0 }
 const FRONT_BYTES = 8192;
 const LARGE_DOCUMENT = 1024*1024;
 
+// Reserve room before the first byte as the file or snapshot is
+// loaded. A first insert near the start can then leave the tail in place.
+fn window_prefix(size: i64, limit: i64) -> i64 {
+    if size < LARGE_DOCUMENT { return 0; }
+    min(FRONT_BYTES,max(0,limit-size))
+}
+
+fn load_window(storage: u8[>..]&, w: TextWindow&, text: const u8[:], limit: i64) {
+    w.limit = limit;
+    w.start = window_prefix(text.len,limit);
+    storage.clear();
+    storage.resize(w.start,0);
+    storage.append(text);
+}
+
 fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
     let delta = data.len - (last-first);
     let old = w.start;

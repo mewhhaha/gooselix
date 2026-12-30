@@ -55,7 +55,7 @@ def bench(editor, root, size, place, count):
                 f.seek(-len(keys) - 1, os.SEEK_END)
             assert f.read(len(keys)) == keys, "Timed frames did not contain all expected inserts"
         print(f"{editor}  {size:3d} MiB {place:5}  open {startup:6.1f} ms  "
-              f"key median {statistics.median(samples):7.2f} ms  "
+              f"first key {samples[0]:6.2f} ms  median {statistics.median(samples):7.2f} ms  "
               f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
     finally:
         if process is not None and process.poll() is None:
