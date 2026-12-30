@@ -381,6 +381,7 @@ kitty-keyboard-protocol = "disabled"
 """)
         self.start()
         self.assertNotIn(b"\x1b]11;", self.packet)
+        self.assertNotIn(b"\x1b[?u", self.packet)
         self.assertIn(b"48;2;254;220;186", self.packet)
         self.send(b"\x1b[?0u\x1b[?997;1n")
         self.expect(b"48;2;18;52;86")
@@ -388,6 +389,45 @@ kitty-keyboard-protocol = "disabled"
         self.send(b":q!\r")
         self.finish()
         self.assertNotIn(b"\x1b[<u", self.packet)
+
+    def test_explicit_keyboard_then_auto(self):
+        self.file("config/helix/config.toml", b"""
+[editor]
+mouse = false
+kitty-keyboard-protocol = "enabled"
+""")
+        self.start()
+        self.assertNotIn(b"\x1b[?1000h", self.packet)
+        self.assertNotIn(b"\x1b[?u", self.packet)
+        self.assertIn(b"\x1b[>5u", self.packet)
+        # Switching back to auto first pops the forced flags, then probes
+        # the raw keyboard and verifies the requested flags once more.
+        self.send(b":set kitty-keyboard-protocol auto\r")
+        self.expect(b"\x1b[<u\x1b[?u")
+        self.send(b"\x1b[?0u")
+        self.expect(b"\x1b[>5u\x1b[?u")
+        self.send(b"\x1b[?5u:q!\r")
+        self.finish()
+        self.assertIn(b"\x1b[<u", self.packet)
+        self.assertNotIn(b"\x1b[?1000l", self.packet)
+
+    def test_device_attributes_complete_probes(self):
+        self.env["COLORTERM"] = "truecolor"
+        self.file("config/helix/config.toml", b'theme = "dark"\n')
+        path = self.file("sample.txt", b"\n")
+        self.start(path.name)
+        self.assertIn(b"\x1b[?1003h\x1b[?1015h", self.packet)
+        # Primary device attributes without synchronization or OSC 11.
+        self.send(b"\x1b[?1;2ci")
+        self.expect(b"INS")
+        self.assertNotIn(b"\x1b[?2026h", self.packet)
+        self.assertIn(b"\x1b]11;#123456\x1b\\", self.packet)
+        # Motion without a button leaves the pending 'g' binding intact.
+        self.send(b"text\x1b[27ug\x1b[<35;11;2MhrX:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"Xext\n")
+        self.assertIn(b"\x1b]111\x1b\\", self.packet)
+        self.assertIn(b"\x1b[?1003l\x1b[?1015l", self.packet)
 
     def test_environment_and_partial_kitty_support(self):
         self.env["COLORTERM"] = "truecolor"

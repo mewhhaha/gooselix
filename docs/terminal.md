@@ -144,7 +144,10 @@ larger replies without turning their contents into editor keys. In the default
 disambiguated keys and alternate key codes only after the terminal reports
 support. A second query verifies the active flags. Incomplete support
 restores the original keyboard mode. The `"enabled"` and `"disabled"`
-settings force the corresponding behavior.
+settings skip the probe and force the corresponding behavior. Switching
+back to `"auto"` at runtime starts a fresh probe. The first frame can
+use synchronized output while discovery is pending. A primary device
+attributes reply without mode 2026 support disables synchronization.
 
 ## Prompts and popups
 
@@ -377,9 +380,10 @@ terminal reports for RGB colors and extended underline styles. The options
 `editor.true-color = true` and `editor.undercurl = true` force support if
 detection misses it. A terminal without RGB support uses `base16_default`
 when a theme requires RGB foreground or background colors. Standalone RGB
-swatches are approximated with the xterm indexed palette. The editor sends
-a dynamic background only after receiving a valid OSC 11 color response,
-restores that color on exit, and skips background changes under tmux.
+swatches are approximated with the xterm indexed palette. A terminal
+that answers the OSC 11 query gets its original background restored on
+exit. If discovery completes without a color reply, OSC 111 restores
+the terminal default. The editor skips background changes under tmux.
 
 A short `config.toml` example enables wrapping, rainbow brackets, and the
 fork's optional graphical cursor.

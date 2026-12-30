@@ -2105,6 +2105,24 @@ fn test_protocol() {
     assert(find(out,"\x1b[?2031l") >= 0 && find(out,"\x1b[<u") >= 0);
     assert(find(out,"\x1b]11;rgb:0/f06B/AAAA\x1b\\") >= 0);
     assert(!tui::protocol.active && tui::active_theme(theme) == theme);
+    for keyboard in [1,2] {
+        out.clear();
+        tui::enter(out,false,keyboard);
+        assert(find(out,"\x1b[?u") < 0 && find(out,"\x1b[?1000h") < 0);
+        tui::protocol.dynamic_background = true;
+        out.clear();
+        check_key("\x1b[?1;2c","");
+        assert(tui::protocol.device_reported && !tui::protocol.synchronized_output);
+        check_key("\x1b[?2026;2$y","");
+        assert(tui::protocol.synchronized_output);
+        tui::update_protocol(out,0x896745);
+        assert(find(out,"\x1b]11;#896745\x1b\\") >= 0);
+        assert((find(out,"\x1b[>5u") >= 0) == (keyboard == 2));
+        out.clear();
+        tui::leave(out);
+        assert(find(out,"\x1b]111\x1b\\") >= 0 && find(out,"\x1b[?1000l") < 0);
+        assert((find(out,"\x1b[<u") >= 0) == (keyboard == 2));
+    }
 }
 
 fn test_lsp_popups() {

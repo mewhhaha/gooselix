@@ -85,7 +85,7 @@ fn geometry(e: Editor&, tty: Terminal&) {
     e.redraw = true;
 }
 
-fn raw(tty: Terminal&) -> bool {
+fn raw(tty: Terminal&, keyboard: i64) -> bool {
     var term = tty.original;
     // cfmakeraw using the Linux kernel termios layout, VTIME=0, VMIN=1.
     term[0] = term[0] & 0x04;
@@ -100,7 +100,7 @@ fn raw(tty: Terminal&) -> bool {
     if unix::hx_tty(term[..],tty.input,0x5402) < 0 { return false; }
     tty.active = true;
     var seq: u8[>..] = [];
-    tui::enter(seq,tty.mouse);
+    tui::enter(seq,tty.mouse,keyboard);
     return unix::write_all(tty.output,seq);
 }
 
@@ -382,6 +382,13 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     var events = 0;
     while !e.quit && !e.suspended && next_ready(input,final) {
         let key = input.key[..];
+        // DECSET 1003 reports motion without a pressed button. As in
+        // EditorView, leave pending keymaps, idle work and the frame alone.
+        if starts_with(key,"mouse-move:") {
+            consume_event(input);
+            if !input.pending || clock_ns() >= deadline { break; }
+            continue;
+        }
         let ordinary = batchable_event(key);
         if events > 0 && !ordinary { break; }
         if ordinary && key.len != 0 {
@@ -432,7 +439,10 @@ fn interactive(e: Editor&) -> bool {
     }
     if unix::hx_tty(tty.original[..],tty.input,0x5401) < 0 { fail(e,"Unable to read terminal settings"); return false; }
     tty.signals = unix::hx_signals(1);
-    if tty.signals < 0 || !raw(tty) { fail(e,"Unable to initialize terminal"); return false; }
+    if tty.signals < 0 || !raw(tty,e.config.view.kitty_keyboard_protocol) {
+        fail(e,"Unable to initialize terminal");
+        return false;
+    }
     geometry(e,tty);
     e.async_writes = true;
     sync_services(e);
@@ -448,7 +458,10 @@ fn interactive(e: Editor&) -> bool {
             if e.service_active { svc::suspend_git(); svc::suspend_tags(); svc::stop_word_index(); }
             restore(tty,frame);
             let _ = unix::hx_suspend();
-            if !raw(tty) { fail(e,"Unable to restore terminal"); return false; }
+            if !raw(tty,e.config.view.kitty_keyboard_protocol) {
+                fail(e,"Unable to restore terminal");
+                return false;
+            }
             geometry(e,tty);
             e.suspended = false;
             dirty = true;

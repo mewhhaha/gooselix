@@ -6,21 +6,22 @@ import view.graphics;
 import tui.backend.protocol;
 
 fn mouse_capture(out: u8[>..]&, enable: bool) {
-    if enable { out.append("\x1b[?1000h\x1b[?1002h\x1b[?1006h"); }
-    else { out.append("\x1b[?1006l\x1b[?1002l\x1b[?1000l"); }
+    protocol.mouse_active = enable;
+    if enable { out.append("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h"); }
+    else { out.append("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1015l\x1b[?1006l"); }
 }
 
-fn enter(out: u8[>..]&, mouse: bool) {
+fn enter(out: u8[>..]&, mouse: bool, keyboard: i64 = 0) {
     // Alternate screen, no autowrap, bracketed paste, focus reporting.
     out.append("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J\x1b[H");
-    if mouse { mouse_capture(out, true); }
-    probe_terminal(out);
+    probe_terminal(out,keyboard);
+    if mouse { mouse_capture(out,true); }
 }
 
 fn leave(out: u8[>..]&) {
     if protocol.synchronized_output { out.append("\x1b[?2026l"); }
+    if protocol.mouse_active { mouse_capture(out,false); }
     restore_protocol(out);
-    mouse_capture(out, false);
     out.append("\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");
 }
 

@@ -13,6 +13,9 @@ struct TerminalProtocol {
     underlines: bool = false,
     force_underlines: bool = false,
     synchronized_output: bool = false,
+    sync_reported: bool = false,
+    device_reported: bool = false,
+    mouse_active: bool = false,
     mode: i64 = 0,
     mode_updates: bool = false,
     keyboard: i64 = 0,
@@ -21,6 +24,7 @@ struct TerminalProtocol {
     flags_pushed: bool = false,
     flags_pending: bool = false,
     flags_partial: bool = false,
+    query_keyboard: bool = false,
     dynamic_background: bool = false,
     original_background: u8[..24] = "",
     background: i64 = -1,
@@ -38,7 +42,13 @@ fn terminal_options(v: const Options&) {
     }
     protocol.force_rgb = v.true_color;
     protocol.force_underlines = v.undercurl;
-    protocol.keyboard = v.kitty_keyboard_protocol;
+    if protocol.keyboard != v.kitty_keyboard_protocol {
+        protocol.keyboard = v.kitty_keyboard_protocol;
+        protocol.flags_reported = false;
+        protocol.flags_pending = false;
+        protocol.flags_partial = false;
+        protocol.query_keyboard = protocol.keyboard == 0;
+    }
     protocol.popup_border = v.popup_border;
     protocol.adaptive = v.adaptive;
 }
@@ -131,11 +141,12 @@ fn detect_capabilities() {
     }
 }
 
-fn probe_terminal(out: u8[>..]&) {
+fn probe_terminal(out: u8[>..]&, keyboard: i64) {
     protocol = TerminalProtocol { active: true, synchronized_output: true,
-                                  epoch: protocol.epoch + 1, .. };
+                                  keyboard: keyboard, epoch: protocol.epoch + 1, .. };
     detect_capabilities();
-    out.append("\x1b[?u\x1b[?2026$p\x1b[?996n");
+    if keyboard == 0 { out.append("\x1b[?u"); }
+    out.append("\x1b[?2026$p\x1b[?996n");
     out.append("\x1b[48;2;59;34;76m\x1b[58;2;59;34;76m\x1bP$qm\x1b\\\x1b[0m");
     if protocol.dynamic_background { out.append("\x1b]11;?\x1b\\"); }
     out.append("\x1b[c");
@@ -144,7 +155,7 @@ fn probe_terminal(out: u8[>..]&) {
 // A private CSI response is never a user key, even when unexpected.
 fn private_report(body: const u8[:], last: u8) {
     if !protocol.active { return; }
-    if last == 'u' {
+    if last == 'u' && protocol.keyboard == 0 {
         let flags,ok = parse_int(body);
         if !ok || flags < 0 { return; }
         protocol.flags_reported = true;
@@ -155,7 +166,14 @@ fn private_report(body: const u8[:], last: u8) {
     } else if last == 'n' && (body == "997;1" || body == "997;2") {
         protocol.mode = if body == "997;2" { 2 } else { 1 };
     } else if last == 'y' && starts_with(body,"2026;") {
+        protocol.sync_reported = true;
         protocol.synchronized_output = body == "2026;1$" || body == "2026;2$";
+    } else if last == 'c' && body.len > 0 {
+        // Primary device attributes complete the startup probes. A
+        // terminal that answered only this one lacks synchronized output.
+        for ch in body { if ch != ';' && !ascii::is_digit(ch) { return; } }
+        protocol.device_reported = true;
+        if !protocol.sync_reported { protocol.synchronized_output = false; }
     }
 }
 
@@ -199,7 +217,9 @@ fn string_report(bytes: const u8[:]) {
 
 fn restore_background(out: u8[>..]&) {
     if protocol.background < 0 { return; }
-    format(out,"\x1b]11;",protocol.original_background,"\x1b\\");
+    if protocol.original_background.len > 0 {
+        format(out,"\x1b]11;",protocol.original_background,"\x1b\\");
+    } else { out.append("\x1b]111\x1b\\"); }
     protocol.background = -1;
 }
 
@@ -223,7 +243,12 @@ fn update_protocol(out: u8[>..]&, background: i64) {
         protocol.flags_pushed = false;
         protocol.flags_pending = false;
     }
-    if protocol.original_background.len == 0 || protocol.background == background { return; }
+    if protocol.query_keyboard {
+        out.append("\x1b[?u");
+        protocol.query_keyboard = false;
+    }
+    if !protocol.dynamic_background || protocol.background == background ||
+       (protocol.original_background.len == 0 && !protocol.device_reported) { return; }
     if background < 0 || background >= INDEXED { restore_background(out); return; }
     let hex = "0123456789abcdef";
     out.append("\x1b]11;#");
