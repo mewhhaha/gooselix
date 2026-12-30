@@ -47,7 +47,9 @@ extern fn hx_spawn(command: const u8[:], dir: const u8[:], fds: i32[:], group: i
 extern fn hx_send(data: const u8[:], fd: i64) -> i64;
 extern fn hx_receive(data: u8[:], fd: i64) -> i64;
 extern fn hx_eof(fd: i64) -> i64;
-extern fn hx_wait(pid: i64, blocking: i64) -> i64;
+// Preserve signals as 256+signum instead of 128+signum.
+let WAIT_SIGNAL: i64 = 2;
+extern fn hx_wait(pid: i64, flags: i64) -> i64;
 extern fn hx_stop(pid: i64, force: i64) -> i64;
 extern fn hx_stop_group(pid: i64, force: i64) -> i64;
 

@@ -128,6 +128,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/grammars.py
 	$(PYTHON) -B tests/startup.py
 	$(PYTHON) -B tests/exit_status.py
+	$(PYTHON) -B tests/shell.py
 	$(PYTHON) -B tests/workspace_sessions.py
 	$(PYTHON) -B tests/picker_paths.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/path_completion.py

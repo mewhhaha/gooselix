@@ -187,7 +187,7 @@ fn pump(job: Job&, data: u8[>..]&) {
         if n+m == 0 { break; }
     }
     if !job.output.done || !job.errors.done { return; }
-    let status = unix::hx_wait(child.pid,0);
+    let status = unix::hx_wait(child.pid,unix::WAIT_SIGNAL);
     if status == -11 || status == -4 { return; }
     proc::release(job.handle);
     job.handle = 0;

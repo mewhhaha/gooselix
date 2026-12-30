@@ -100,15 +100,17 @@ export fn hx_receive(ptr: i64, len: i64, fd: i64) -> i64 {
 }
 export fn hx_eof(fd: i64) -> i64 { call(sys::SHUTDOWN,fd,1) }
 
-export fn hx_wait(pid: i64, blocking: i64) -> i64 {
+// Bit 0 waits for completion. Bit 1 distinguishes a signal from an
+// explicit exit(128 + signal) for commands which display the exit code.
+export fn hx_wait(pid: i64, flags: i64) -> i64 {
     if pid <= 0 { return -22; }
     var result: u8[8] = [0;8];
     let p = host_address(result[..]);
-    let rc = call(sys::WAIT4,pid,p,if blocking != 0 { 0 } else { 1 });
+    let rc = call(sys::WAIT4,pid,p,if (flags & 1) != 0 { 0 } else { 1 });
     if rc < 0 { return rc; }
     if rc == 0 { return -11; }
     let status = host_load32(p);
-    if (status & 127) != 0 { return 128 + (status & 127); }
+    if (status & 127) != 0 { return (if (flags & 2) != 0 { 256 } else { 128 }) + (status & 127); }
     return (status >> 8) & 255;
 }
 

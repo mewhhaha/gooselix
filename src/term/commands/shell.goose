@@ -10,13 +10,14 @@ import platform.process;
 import platform.linux;
 
 fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>..]&) -> bool {
-    if e.config.shell.len == 0 { err.append("No shell set"); return false; }
+    if !e.config.shell_present { err.append("No shell set"); return false; }
     if contains(cmd,0) || !string_list::usable(e.config.shell) || !string_list::usable(e.config.shell_args) {
         err.append("nul byte found in provided data");
         return false;
     }
     argv.append(e.config.shell_args);
     argv.append(cmd);
+    argv.push(0);
     return true;
 }
 
@@ -29,7 +30,11 @@ fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
         return false;
     }
     // Helix treats stderr as the result, even on a nonzero exit status.
-    if stderr.len == 0 && status != 0 { format(err,"Shell command failed: status ",status); return false; }
+    if stderr.len == 0 && status != 0 {
+        err.append("Shell command failed");
+        if status <= 255 { format(err,": status ",status); }
+        return false;
+    }
     let first = out.len;
     if !encoding::append_lossy_checked(if stderr.len > 0 { stderr } else { stdout },out) {
         out.pop_n(out.len-first);
@@ -40,12 +45,13 @@ fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
 }
 
 fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
-             out: u8[>..]&, err: u8[>..]&) -> bool {
+             out: u8[>..]&, err: u8[>..]&, pipe: bool = false) -> bool {
     var argv: u8[>..] = [];
     if !shell_arguments(e,cmd,argv,err) { return false; }
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
-    let status = proc::run(e.config.shell,argv,e.cwd,input,stdout,stderr);
+    let status = proc::run(e.config.shell,argv,e.cwd,input,stdout,stderr,
+                             if pipe { proc::Mode.Filter } else { proc::Mode.Shell });
     return shell_output(status,stdout,stderr,out,err);
 }
 
@@ -61,7 +67,7 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
             out.clear();
             err.clear();
             let input = hx::fragment(active_text(e),r);
-            let ok = run_shell(e,cmd,if pipe { input } else { "" },out,err);
+            let ok = run_shell(e,cmd,if pipe { input } else { "" },out,err,pipe);
             if filter {
                 if ok {
                     if i >= e.primary && t.primary < 0 { t.primary = t.selection.len; }

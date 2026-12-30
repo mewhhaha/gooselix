@@ -236,6 +236,12 @@ over standard output. Exiting the editor stops unfinished shell jobs and
 their process groups. In headless mode, `:sh` waits for completion. Filters
 such as `:pipe` always wait so their edits apply to the invoking selections.
 
+With empty standard error, a failed command reports its exit code. The
+message omits the code if a signal stopped the process. For example,
+an explicit `exit 137` differs from a process killed by `SIGKILL`.
+Run `python3 -B tests/shell.py --reference ../helix/target/debug/hx`
+to compare shell behavior in a terminal with the original editor.
+
 Nonempty output appears as a fenced shell code block. It opens at
 column two and shifts left when needed. It follows the cursor when
 the cursor changes screen rows. It uses the same border and

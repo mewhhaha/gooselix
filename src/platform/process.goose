@@ -6,6 +6,8 @@ import os;
 import platform.linux;
 import platform.socket;
 
+enum Mode { Program, Shell, Filter }
+
 struct Child { pid: i64, io: i64, err: i64 }
 var children: Child[>..] = [];
 
@@ -161,7 +163,8 @@ fn cancel_group(h: i64) {
 // Multiplex writes, stdout and stderr. Waiting for all input to be consumed
 // before reading output would deadlock on a filter larger than a socket buffer.
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
-       input: const u8[:], out: u8[>..]&, errors: u8[>..]&) -> i64 {
+       input: const u8[:], out: u8[>..]&, errors: u8[>..]&,
+       mode: Mode = Mode.Program) -> i64 {
     let h = spawn(program,arguments,cwd);
     if h <= 0 { return h; }
     let c = children[h-1];
@@ -195,7 +198,7 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
         if ready < 0 { close(h); return ready; }
     }
     release(h);
-    return unix::hx_wait(c.pid,1);
+    return unix::hx_wait(c.pid,if mode == Mode.Program { 1 } else { 1 | unix::WAIT_SIGNAL });
 }
 
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
