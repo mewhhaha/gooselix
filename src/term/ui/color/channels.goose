@@ -7,6 +7,8 @@ import math;
 import binary;
 import view.graphics;
 
+enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
+
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> Channels {
@@ -37,11 +39,11 @@ fn hue_channel(low: f32, high: f32, angle: f32) -> f32 {
     low
 }
 
-fn hue_color(degrees: f32, second: f32, third: f32, hwb: bool, a: f32) -> Channels {
-    let s = second.clamp(0.0,1.0);
-    let l = third.clamp(0.0,1.0);
+fn hue_color(degrees: f32, second: f32, third: f32, mode: Model, a: f32) -> Channels {
+    var s = second.clamp(0.0,1.0);
+    var l = third.clamp(0.0,1.0);
     let hue = modulo(degrees,360.0)/60.0;
-    if hwb {
+    if mode == Model.Hwb {
         if s+l >= 1.0 {
             let grey = s/(s+l);
             return rgba(grey,grey,grey,a);
@@ -49,6 +51,15 @@ fn hue_color(degrees: f32, second: f32, third: f32, hwb: bool, a: f32) -> Channe
         let scale = 1.0-s-l;
         return rgba(hue_channel(0.0,1.0,hue+2.0)*scale+s,hue_channel(0.0,1.0,hue)*scale+s,
                     hue_channel(0.0,1.0,hue-2.0)*scale+s,a);
+    }
+    if mode == Model.Hsv {
+        let v = l;
+        l = (2.0-s)*v/2.0;
+        if l == 1.0 { s = 0.0; }
+        else if l != 0.0 {
+            let scale = if l < 0.5 { l*2.0 } else { 2.0-l*2.0 };
+            s = s*v/scale;
+        }
     }
     if s == 0.0 { return rgba(l,l,l,a); }
     let high = if l < 0.5 { l*(1.0+s) } else { l+s-l*s };
@@ -58,9 +69,11 @@ fn hue_color(degrees: f32, second: f32, third: f32, hwb: bool, a: f32) -> Channe
 
 // Reduce to [-pi/2, pi/2] and evaluate the sine in f64. The terminal
 // WebAssembly host has no libm sine, cosine or power imports.
-fn sine(radians: f64) -> f32 {
+fn sine(radians: f64, cosine: bool = false) -> f32 {
     let tau = PI*2.0;
     var x = radians%tau;
+    // Shift the phase in double precision after range reduction.
+    if cosine { x += PI/2.0; }
     if x > PI { x -= tau; }
     if x < -PI { x += tau; }
     if x > PI/2.0 { x = PI-x; }
@@ -74,8 +87,8 @@ fn sine(radians: f64) -> f32 {
     result as f32
 }
 
-// The only powers needed for sRGB transfer have positive f32 bases and
-// exponents of 2.4 or its reciprocal. Use a power of two and a mantissa
+// sRGB transfer and Lab cube roots use small fixed exponents of a
+// positive f32 base. Use a power of two and a mantissa
 // near one, so the log series has |z| <= 0.172. Reducing the exponential
 // by ln(2) keeps both series accurate beyond the final f32 rounding.
 fn positive_power(x: f32, power: f64) -> f32 {
@@ -146,7 +159,7 @@ fn lab_color(l: f32, ch1: f32, ch2: f32, ok: bool, alpha: f32) -> Channels {
 
 fn lch_color(l: f32, c: f32, hue: f32, ok: bool, alpha: f32) -> Channels {
     let radians = hue*((PI/180.0) as f32);
-    let x = c*sine(radians+PI/2.0);
+    let x = c*sine(radians,true);
     let y = c*sine(radians);
     lab_color(l,x,y,ok,alpha)
 }

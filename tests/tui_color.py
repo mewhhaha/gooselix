@@ -330,7 +330,129 @@ def ranges():
         yield "r", rng.choice(BACKGROUNDS), sample
 
 
+def relative():
+    rng = random.Random(826022)
+    origins = (
+        "red",
+        "transparent",
+        "rebeccapurple",
+        "gray",
+        "black",
+        "White",
+        "#8888",
+        "#1f40e0bc",
+        "#def",
+        "#446788",
+        "abcdef",
+        "BAD",
+        "redx",
+        "rgb(16 132 227 / 0.6)",
+        "hsl(47.3deg 46% 61%)",
+        "hsv(240 60% 88%)",
+        "hsva(123 65% 80%/.5)",
+        "hwba(-145 70% 8% / .35)",
+        "lab(50% 20 30)",
+        "lch(90 70 -105deg / 40%)",
+        "oklab(.7 -.34 .2)",
+        "oklch(51% .18 200)",
+        "hsl(from red calc(h+90) s l / .4)",
+        "rgb(from #4321 g b r / calc(alpha*2))",
+        "hsv(from lime h s v)",
+        "oklab(from red l b a)",
+    )
+    for name in FUNCTIONS:
+        keys = {"rgba": "rgb", "hsla": "hsl", "oklab": "lab", "oklch": "lch"}.get(name, name)
+        x, y, z = keys
+        for color in origins:
+            for params in (
+                f"{x} {y} {z}",
+                f"{y} {z} {x} / alpha",
+                f"{x} {y} {z}/.5",
+                f"{x} {y} {z} / calc(alpha * .75)",
+                f"calc({x}*0.8) calc({y} - 10) calc({z} + 30)",
+                f"calc(({x}+{y})/2) {y} calc({z}*-1)",
+                "calc((1-0.1)*0.4) 1 1 / .3",
+                "0 0 0 / 1.5",
+            ):
+                value = f"{name}(from {color} {params})"
+                yield "p", rng.choice(BACKGROUNDS), value
+                yield "r", rng.choice(BACKGROUNDS), "🌈 { color: " + value + "; border-color: #120; }"
+        for i in range(650):
+            color = f"#{rng.getrandbits(32):08x}"
+
+            def formula(v):
+                return rng.choice(
+                    [
+                        v,
+                        v,
+                        v,
+                        str(rng.randrange(-50, 310) / 10),
+                        f"calc({v}*{rng.randrange(11, 170) / 100})",
+                        f"calc({v}+{rng.randrange(-45, 46)})",
+                        f"calc(({v} + {v}) / 2)",
+                    ]
+                )
+
+            yield (
+                "p",
+                rng.choice(BACKGROUNDS),
+                f"{name}(from {color} {formula(x)} {formula(y)} {formula(z)} / {formula('alpha')})",
+            )
+    for expr in (
+        "r",
+        "-r",
+        "+2",
+        "2%",
+        "none",
+        "inf",
+        "NaN",
+        "1e60",
+        "r+g",
+        "(r+g)",
+        "calc(r)",
+        "calc()",
+        "calc((r))",
+        "calc(g/0)",
+        "calc(g/-0)",
+        "calc( r + g )",
+        "calc(r+g+b)",
+        "calc(r + +1)",
+        "calc(50% + 50%)",
+        "calc(1e-2+b)",
+        "calc((r+g)*b)",
+        "calc(r+calc(b/2))",
+        "calc(-1--2)",
+        "calc(  (r+g) / (alpha*8) )",
+        "CALC(Alpha*205)",
+        "calc( +r + )",
+        "calc(r*2",
+        "calc(r,2)",
+    ):
+        yield "p", 0, f"rgb(from #f80a {expr} g b)"
+    for params in (
+        "from",
+        "from blue",
+        "from red r g",
+        "from red r g b alpha",
+        "from red r g b/",
+        "from red r g b,1",
+        "from red r,g,b",
+        "from red r g b / alpha,",
+        "from red r g b/alpha",
+        " FROM\tRed R\nG\rB  / Alpha  ",
+        "from #f00 r g b / 50%",
+        "from#f00 r g b",
+        "from red r g b / 0.4 .3",
+        "from var(--color) r g b",
+    ):
+        yield "p", 0x131940, f"rgb({params})"
+    for n in (1, 2, 30, 31, 32, 33, 34, 65, 250):
+        yield "p", 0, "rgb(from " * n + "red" + " g b r)" * n
+        yield "p", 0, "rgb(from #800 calc" + "(" * n + "r" + "+1)" * n + " g b)"
+
+
 SUITES = (
+    (relative, "5e84d0159ad0b28d5aba54decbc4bbd345595ed60752d0ac3d00567e8763bc37"),
     (literals, "d5dce957061b7f6dfffda11a832ddc24538e99cf4dc9f5ede0fb9c3cfc2a46b2"),
     (components, "4666fb423df6f27903054fdee13a1ef525f54f2dbc477d9d6ca0be4f4376ed47"),
     (functional, "cd71bfce6067889c8d8c501adfc539b514e995a4d31958c171956e2b6dc6a30d"),

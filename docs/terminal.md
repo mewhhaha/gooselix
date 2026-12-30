@@ -653,8 +653,9 @@ to use the latest helper.
   keyboard negotiation, adaptive colors, completion preview cancellation
   and acceptance, command and prefix help, CJK soft wrapping, the
   bufferline, and restoration on exit.
-- `python3 -B tests/tui_color.py` checks 44,707 CSS and LSP color cases.
-  These include named colors, Lab, OKLab, polar coordinates, alpha
+- `python3 -B tests/tui_color.py` checks 54,361 CSS and LSP color cases.
+  These include named colors, Lab, OKLab, polar coordinates, relative
+  expressions like `rgb(from red g r b / calc(alpha / 2))`, alpha
   blending on RGB and indexed backgrounds, and byte offsets in CSS
   declarations and Tailwind comments. With a debug build of the fork,
   `python3 -B tests/tui_color.py --helix ../helix` compares every result

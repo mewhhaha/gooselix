@@ -38,6 +38,10 @@ fn samples() {
 fn main() {
     if arg_count() > 1 { samples(); return; }
     assert(tui::parse_css_color("#abc") == 0xaabbcc);
+    assert(tui::parse_css_color("rgb(from red g r b / calc(alpha / 2))",255) == 0x008080);
+    assert(tui::parse_css_color("rgb(from #3030ff calc((r+g)*2) g b)") == 0xc030ff);
+    assert(tui::parse_css_color("lch(from hsl(from red calc(h+90) s l / .4) l c h)") == 0x80ff00);
+    assert(tui::parse_css_color("rgb(from hsv(240 1 1) r g b)") == 0x0000ff);
     assert(tui::parse_css_color(" red　") == 0xff0000);
     assert(tui::parse_css_color("rgb(none none NONE / none)",0xff) == 0xff);
     assert(tui::parse_css_color("rgb(1 2,3)") == 0x010203);
@@ -60,7 +64,7 @@ fn main() {
         assert(tui::parse_css_color(color) >= 0);
     }
     for bad in ["bad","beef","ff0000","currentColor","var(--red)","#abcde","rgb(1 2)",
-                "red blue","hsv(0 1 1)","rgb(1\n2)","#ab\nc"] {
+                "rgb(from red r g calc(b/0))","rgb(from red r/g b)","red blue","hsv(0 1 1)","rgb(1\n2)","#ab\nc"] {
         assert(tui::parse_css_color(bad) == tui::INHERIT);
     }
     test_ranges();

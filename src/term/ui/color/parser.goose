@@ -6,14 +6,15 @@ import std;
 import math;
 import view.graphics;
 import term.ui.color.channels;
+import term.ui.color.coordinates;
+import term.ui.color.expression;
 import term.ui.css_names;
 
-enum Model { Rgb, Hsl, Hwb, Lab, Lch, Oklab, Oklch, Unknown }
-
-fn model(name: const u8[:]) -> Model {
+fn model(name: const u8[:], nested: bool) -> Model {
     if name == "rgb" || name == "rgba" { return Model.Rgb; }
     if name == "hsl" || name == "hsla" { return Model.Hsl; }
-    if name == "hwb" { return Model.Hwb; }
+    if name == "hwb" || nested && name == "hwba" { return Model.Hwb; }
+    if nested && (name == "hsv" || name == "hsva") { return Model.Hsv; }
     if name == "lab" { return Model.Lab; }
     if name == "lch" { return Model.Lch; }
     if name == "oklab" { return Model.Oklab; }
@@ -54,12 +55,6 @@ fn named(name: const u8[:]) -> Channels, bool {
     return invalid();
 }
 
-fn space(s: const u8[:], at: i64&) -> bool {
-    let start = at;
-    while at < s.len && s[at] == ' ' { at += 1; }
-    return start != at;
-}
-
 fn parameter(s: const u8[:], at: i64&) -> const u8[:] {
     let start = at;
     var depth = 0;
@@ -71,12 +66,6 @@ fn parameter(s: const u8[:], at: i64&) -> const u8[:] {
         at += 1;
     }
     return s[start..at];
-}
-
-fn decimal(s: const u8[:]) -> f32, bool {
-    let raw,ok = parse_flt(s);
-    let value = raw as f32;
-    return value,ok && is_finite(value);
 }
 
 fn angle(token: const u8[:]) -> f32, bool {
@@ -98,7 +87,7 @@ fn angle(token: const u8[:]) -> f32, bool {
 
 fn number(mode: Model, index: i64, token: const u8[:]) -> f32, bool {
     if token == "none" { return 0.0,true; }
-    let hue = mode == Model.Hsl || mode == Model.Hwb;
+    let hue = mode == Model.Hsl || mode == Model.Hsv || mode == Model.Hwb;
     let polar = mode == Model.Lch || mode == Model.Oklch;
     if (hue && index == 0) || (polar && index == 2) { return angle(token); }
     let percent = ends_with(token,"%");
@@ -120,7 +109,6 @@ fn number(mode: Model, index: i64, token: const u8[:]) -> f32, bool {
 fn absolute(mode: Model, params: const u8[:]) -> Channels, bool {
     var values: f32[4] = [0.0,0.0,0.0,1.0];
     var at = 0;
-    let _ = space(params,at);
     for i in 4 {
         let token = parameter(params,at);
         if token.len == 0 { return invalid(); }
@@ -138,28 +126,77 @@ fn absolute(mode: Model, params: const u8[:]) -> Channels, bool {
             let _ = space(params,at);
         } else if !separated { return invalid(); }
     }
+    return assemble(mode,values,false),true;
+}
+
+fn assemble(mode: Model, values: const f32[4]&, relative: bool) -> Channels {
     let x = values[0];
     let y = values[1];
     let z = values[2];
-    let a = values[3].clamp(0.0,1.0);
+    let a = if relative { values[3] } else { values[3].clamp(0.0,1.0) };
     if mode == Model.Rgb {
-        return rgba(x.clamp(0.0,1.0),y.clamp(0.0,1.0),z.clamp(0.0,1.0),a),true;
+        if relative { return rgba(x/255.0,y/255.0,z/255.0,a); }
+        return rgba(x.clamp(0.0,1.0),y.clamp(0.0,1.0),z.clamp(0.0,1.0),a);
     }
-    if mode == Model.Hsl || mode == Model.Hwb { return hue_color(x,y,z,mode == Model.Hwb,a),true; }
+    if mode == Model.Hsl || mode == Model.Hsv || mode == Model.Hwb {
+        if relative { return hue_color(x,y/100.0,z/100.0,mode,a); }
+        return hue_color(x,y,z,mode,a);
+    }
     let light = max(x,0.0);
     if mode == Model.Lch || mode == Model.Oklch {
-        return lch_color(light,max(y,0.0),z,mode == Model.Oklch,a),true;
+        return lch_color(light,max(y,0.0),z,mode == Model.Oklch,a);
     }
-    return lab_color(light,y,z,mode == Model.Oklab,a),true;
+    return lab_color(light,y,z,mode == Model.Oklab,a);
 }
 
-fn parse(value: const u8[:]) -> Channels, bool {
-    if value.len == 0 { return invalid(); }
+fn relative_color(mode: Model, origin: Channels, params: const u8[:]) -> Channels, bool {
+    let vars = variables(mode,origin);
+    let names = channel_names(mode);
+    var values: f32[4] = [0.0,0.0,0.0,vars[3]];
+    var at = 0;
+    for i in 4 {
+        let s = parameter(params,at);
+        if s.len == 0 { return invalid(); }
+        let v,ok = evaluate(s,names,vars);
+        if !ok { return invalid(); }
+        values[i] = v;
+        let separated = space(params,at);
+        if i < 2 {
+            if !separated { return invalid(); }
+        } else if at == params.len { break; }
+        else if i == 2 && params[at] == '/' {
+            at += 1;
+            let _ = space(params,at);
+        } else { return invalid(); }
+    }
+    return assemble(mode,values,true),true;
+}
+
+// Only the outermost color passes through Helix's CSS syntax gate.
+// An origin can use the underlying parser's extra HSV and hex forms.
+recursive fn parse(value: const u8[:], depth: i64 = 0) -> Channels, bool {
+    if depth > MAX_DEPTH || value.len == 0 { return invalid(); }
     if value[0] == '#' { return hex_color(value[1..]); }
-    if value[value.len-1] != ')' { return named(value); }
+    if value[value.len-1] != ')' {
+        if depth > 0 {
+            let color,ok = hex_color(value);
+            if ok { return color,true; }
+        }
+        return named(value);
+    }
     let open = find(value,"(");
     if open <= 0 { return invalid(); }
-    let mode = model(value[..open]);
+    let mode = model(value[..open],depth > 0);
     if mode == Model.Unknown { return invalid(); }
-    absolute(mode,value[open+1..value.len-1])
+    let params = value[open+1..value.len-1];
+    var at = 0;
+    let _ = space(params,at);
+    if !starts_with(params[at..],"from ") { return absolute(mode,params[at..]); }
+    at += 4;
+    let _ = space(params,at);
+    let source = parameter(params,at);
+    if !space(params,at) { return invalid(); }
+    let origin,ok = parse(source,depth+1);
+    if !ok { return invalid(); }
+    relative_color(mode,origin,params[at..])
 }
