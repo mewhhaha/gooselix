@@ -84,6 +84,15 @@ struct SavePreparation {
     started: bool = false,
 }
 
+// The destination may be renamed again before the next service tick.
+// Retain the completed write's path in event_paths until then.
+struct SavedDocument {
+    doc: i64,
+    first: i64,
+    end: i64,
+    created: bool,
+}
+
 struct SaveJob {
     doc: i64,
     branch: i64,
@@ -106,7 +115,7 @@ root struct Editor {
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
     doc: i64 = -1,
-    saved_docs: i64[>..] = [],
+    saved_docs: SavedDocument[>..] = [],
     async_writes: bool = false,
     preparing: SavePreparation[>..] = [],
     writes: SaveJob[>..] = [],

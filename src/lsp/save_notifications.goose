@@ -72,4 +72,8 @@ fn discard_notices(index: i64 = -1) {
     save_notices.pop_n(save_notices.len - count);
 }
 
-fn file_written(path: const u8[:]) { file_event(path, 2); }
+// An editor save produces one watcher event. didCreateFiles is
+// reserved for explicit resource operations in the workspace.
+fn file_written(path: const u8[:], created: bool = false) {
+    file_event(path, if created { 1 } else { 2 });
+}

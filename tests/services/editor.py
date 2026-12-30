@@ -1873,10 +1873,10 @@ required-root-patterns = ["no-such-root"]
         self.send(b":q\r")
         self.finish()
         self.assertEqual(self.source.read_text(), "pr(saved)\n")
-        self.transcript("didDeleteFiles", "didCreateFiles", "didSave main.rs")
+        self.transcript("didDeleteFiles", "didSave main.rs")
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("didOpen main.rs"), 1, log)
-        self.assertLess(log.index("didDeleteFiles"), log.index("didCreateFiles"), log)
+        self.assertNotIn("didCreateFiles", log)
         self.assertLess(log.index("didSave main.rs"), log.index("didClose main.rs"), log)
 
     def test_create_and_delete(self):
@@ -1896,7 +1896,8 @@ required-root-patterns = ["no-such-root"]
         self.expect(b"CREATED")
         self.send(b":qa\r")
         self.finish()
-        self.transcript("didRenameFiles", "didCreateFiles", "didOpen created.rs", "didClose moved.rs")
+        self.transcript("didRenameFiles", "didOpen created.rs", "didClose moved.rs")
+        self.assertNotIn("didCreateFiles", (self.root / "peer.log").read_text())
         self.assertFalse(self.source.exists())
         self.assertEqual((self.root / "created.rs").read_text(), "pr\n")
 

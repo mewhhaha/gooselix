@@ -51,7 +51,6 @@ fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
     let id = job.doc;
     svc::wrote(job.notice,e.docs[id].active);
     if !e.docs[id].active { return; }
-    if job.created { queue_file_event(e,"",job.name); }
     let renamed = e.docs[id].path != job.name;
     if renamed { unregister_file(e,id); }
     e.docs[id].last_disk = meta;
@@ -60,7 +59,9 @@ fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
     e.docs[id].branch.saved = job.branch;
     e.docs[id].readonly = false;
     if renamed { assign_path(e,id,job.name); }
-    e.saved_docs.push(id);
+    let first = e.event_paths.len;
+    e.event_paths.append(job.name);
+    e.saved_docs.push(SavedDocument { doc:id,first:first,end:e.event_paths.len,created:job.created });
     hxlog::record(hxlog::INFO,"helix_view::document","Saved ",job.name);
     clear_status(e);
     var short: u8[>..] = [];
@@ -120,7 +121,13 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     let expected = if doc.path == name { doc.last_disk } else { path::Metadata { mtime:doc.last_disk.mtime, .. } };
     var job = SaveJob { doc:id, branch:doc.branch.current,
                         lines:hx::line_count(contents,doc.revision), bytes:contents.len,
-                        created:e.service_active && !path::metadata(name).exists, .. };
+                        created:false, .. };
+    // Editor::save checks symlink_metadata after any earlier save has
+    // finished. Only ENOENT counts as a new directory entry.
+    if e.service_active {
+        let _,status = path::metadata_result(name,false);
+        job.created = status == -2;
+    }
     job.name.append(name);
     if e.service_active && doc.path.len > 0 {
         if id == e.doc { job.notice = svc::writing(doc.path,active_text(e)); }

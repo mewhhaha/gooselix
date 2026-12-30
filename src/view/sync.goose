@@ -43,7 +43,6 @@ fn sync_services(e: Editor&) {
         }
     }
     e.file_events.clear();
-    e.event_paths.clear();
     let doc = e.docs[e.doc];
     let hidden = e.hidden_changed || e.config_changed;
     if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
@@ -87,12 +86,15 @@ fn sync_services(e: Editor&) {
         }
         // didSave is issued at completion against the original URI and
         // text. Notify filesystem watchers after processing any rename.
-        for id in e.saved_docs {
-            if e.docs[id].active { svc::file_written(e.docs[id].path); }
+        for save in e.saved_docs {
+            if e.docs[save.doc].active {
+                svc::file_written(e.event_paths[save.first..save.end],save.created);
+            }
         }
         e.saved_docs.clear();
         e.service_active = true;
     }
+    e.event_paths.clear();
     svc::indentation(doc.tab_width,doc.indent > 0);
     svc::snippet_selection(e.ranges);
 }

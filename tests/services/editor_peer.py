@@ -98,14 +98,7 @@ def run(log):
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="RENAMED")))
             continue
         elif method == "workspace/didCreateFiles":
-            if "DELETE_ACTIVE" in os.environ:
-                assert p["files"] == [dict(uri=uri)]
-                continue
-            if "FILE_RESOURCES" in os.environ:
-                assert p["files"] == [dict(uri=created)], p
-                continue
-            assert p["files"] == [dict(uri=(Path.cwd() / "created.rs").as_uri())]
-            write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="CREATED")))
+            assert "FILE_RESOURCES" in os.environ and p["files"] == [dict(uri=created)], p
             continue
         elif method == "workspace/didDeleteFiles":
             target = uri if "DELETE_ACTIVE" in os.environ else other
@@ -240,6 +233,8 @@ def run(log):
             assert file not in versions
             versions[file] = doc["version"]
             texts[file] = doc["text"]
+            if file == (Path.cwd() / "created.rs").as_uri():
+                write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="CREATED")))
             if file == uri:
                 reports = [dict(range=span(), severity=2, message="Rename this call", source="lint", code=73)]
                 if "MOTION_DIAGNOSTICS" in os.environ:

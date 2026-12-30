@@ -151,6 +151,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/initialize_roots.py
 	$(PYTHON) -B tests/services/save_kinds.py
+	$(PYTHON) -B tests/services/file_watchers.py
 	$(PYTHON) -B tests/services/diagnostic_positions.py
 	$(PYTHON) -B tests/services/yank_diagnostic.py
 	$(PYTHON) -B tests/services/workspace_commands.py
