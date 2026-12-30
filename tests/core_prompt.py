@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_lines": "66fea9c77f0743e5de5ab23c42ec371c56a61ea8bc5ad25f937090c59c101487",
     "multi_reorder": "a7351fed88118a43573bd7430e513a0e543ebce3c53fc585524420084d205b5a",
     "multi_align": "8d0212def6a7e6ac8d11da7b961b27c723ab395d533a6e310f4655c4c0b9e31b",
     "selection_history": "80248382eb007a8a4619da84c8c59a92e250ba408d540d4a4533ec62029a7207",
@@ -339,6 +340,38 @@ def multi_reorder():
             "input": text,
             "ranges": pairs,
             "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_lines():
+    rng = random.Random(165783)
+    commands = [
+        "extend_line", "extend_line_above", "extend_line_below", "extend_to_line_bounds",
+        "shrink_to_line_bounds", "select_line_above", "select_line_below", "select_line_above",
+        "select_line_below",
+    ]
+    examples = [
+        "a\nb\nc\nd\ne\nf\n", "áb\n\t\nx\nác🦉\nxy\nsy\n", "αβγΣ\nλ\nσγ\nΣςσΑβ\n",
+        "💡👨‍👩‍👧‍👦 👨‍👩‍👧‍👦\n\n", "a\r\nb\r\n\r\n\r\naaa\r\n",
+        "a b aa b ab\n \n\nbaa\na b\na\n", "abcde\nxy\n\tdef\na\tbc\n bc\ndef",
+        "\txy\n\tz\n  x\n  x\n   xy\n", "   a\n   b\n\n\n   c\n\n   d\n", " \t\r\n",
+        "X", "", "a\t\r\n   \t\t", "  \t\n__\t\nZ\n", "abc\n" * 24,
+    ]
+    for i in range(4096):
+        text = rng.choice(examples) * rng.randint(1,4)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,17)) if text else [[0,0]]
+        command = rng.choice(commands)
+        keymap = f"[keys.normal]\nz='{command}'\n"
+        count = rng.choice(["", "2", "3", "7", "99", "1000000000"])
+        keys = count + "z"
+        if i % 4:
+            keys += rng.choice(["z", "3z", "x", "X", "j", "k", "d", "<A-x>", "<A-;>z", "xx"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
             "keys": keys,
             "keymap": keymap,
         }
@@ -1091,6 +1124,7 @@ def main():
             multi_objects,
             multi_transform,
             multi_align,
+            multi_lines,
             multi_reorder,
             multi_format,
             multi_delete,

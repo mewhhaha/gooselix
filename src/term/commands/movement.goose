@@ -382,31 +382,74 @@ fn copy_selection(e: Editor&, forward: bool) {
     normalize(e);
 }
 
-fn line_selection(text: const u8[:], r: hx::Range, cmd: const u8[:], n: i64, below: bool) -> hx::Range {
-    let from = hx::lo(r);
-    let to = hx::hi(r);
-    let last = max(from,hx::prev_grapheme(text,to));
-    let start = hx::line_start(text,from);
-    let end = hx::next_line(text,last);
-    let forward = r.head >= r.anchor;
-    if cmd == "extend_to_line_bounds" { return hx::with_direction(hx::range(start,end),forward); }
-    if cmd == "shrink_to_line_bounds" {
-        if hx::line_start(text,last) == start { return r; }
-        let a = if from == start { start } else { hx::next_line(text,start) };
-        let b = if to == end { end } else { hx::line_start(text,last) };
-        return hx::with_direction(hx::range(a,b),forward);
+struct LineBounds { start: i64 = 0, past: i64 = 0 }
+struct LineTarget {
+    source: i64 = -1,
+    delta: i64 = 0,
+    row: i64 = 0,
+    bounds: LineBounds = LineBounds {},
+}
+
+fn shifted_line(text: const u8[:], source: LineBounds, delta: i64, revision: i64,
+                target: LineTarget&) -> LineBounds {
+    if delta == 0 { return source; }
+    if target.source == source.start {
+        if target.delta == delta { return target.bounds; }
+    } else {
+        target.source = source.start;
+        target.row = hx::line_number(text,source.start,revision);
     }
-    let distance = if from == start && to == end { n } else { n-1 };
-    if starts_with(cmd,"select_line_") {
-        let anchor = if forward { start } else { last };
-        let head = if forward { last } else { start };
-        let pos = hx::offset_lines(text,head,if below { distance } else { -distance });
-        let a = hx::line_start(text,anchor);
-        if pos > a || (pos == a && below) { return hx::range(a,hx::next_line(text,pos)); }
-        return hx::range(hx::next_line(text,a),pos);
+    target.delta = delta;
+    let row = max(0,target.row+delta);
+    target.bounds = LineBounds {
+        start:hx::line_pos(text,row,revision),
+        past:hx::line_pos(text,row+1,revision),
+    };
+    return target.bounds;
+}
+
+// All endpoints use the half-open line interval containing the range.
+// A selection ending at the start of a line belongs to the preceding
+// row. Its final byte identifies that row even inside a CRLF or emoji.
+fn select_lines(text: const u8[:], ranges: hx::Range[:], cmd: const u8[:], n: i64,
+                below: bool, revision: i64) {
+    var line = hx::LineCursor {};
+    var target = LineTarget {};
+    let directed = starts_with(cmd,"select_line_");
+    var remaining = n;
+    for &r in ranges {
+        let from = hx::lo(r);
+        let to = hx::hi(r);
+        let _ = hx::seek_line(text,line,from,revision);
+        let first = LineBounds { start:line.start, past:min(line.lf+1,text.len) };
+        if to > first.past { let _ = hx::seek_line(text,line,to-1,revision); }
+        let last = LineBounds { start:line.start, past:min(line.lf+1,text.len) };
+        let forward = r.head >= r.anchor;
+        if cmd == "extend_to_line_bounds" {
+            r = hx::with_direction(hx::range(first.start,last.past),forward);
+            continue;
+        }
+        if cmd == "shrink_to_line_bounds" {
+            if first.start == last.start { continue; }
+            let a = if from == first.start { first.start } else { first.past };
+            let b = if to == last.past { last.past } else { last.start };
+            r = hx::with_direction(hx::range(a,b),forward);
+            continue;
+        }
+        // select_line_impl captures one mutable count across all ranges.
+        // extend_line_impl instead starts each range with the full count.
+        if !directed { remaining = n; }
+        if from != first.start || to != last.past { remaining = max(0,remaining-1); }
+        let down = if directed { forward } else { below };
+        let anchor = if down { first } else { last };
+        let head = if down { last } else { first };
+        let dest = shifted_line(text,head,if below { remaining } else { -remaining },revision,target);
+        if dest.start > anchor.start || (dest.start == anchor.start && below) {
+            r = hx::range(anchor.start,dest.past);
+        } else {
+            r = hx::range(anchor.past,dest.start);
+        }
     }
-    if !below { return hx::range(end,hx::offset_lines(text,start,-distance)); }
-    return hx::range(start,hx::next_line(text,hx::offset_lines(text,last,distance)));
 }
 
 fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
@@ -479,7 +522,7 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
               cmd == "extend_to_line_bounds" || cmd == "shrink_to_line_bounds" {
         let main = e.ranges[e.primary];
         let below = if cmd == "extend_line" { main.head >= main.anchor } else { ends_with(cmd,"below") };
-        for &r in e.ranges { r = line_selection(e.text,r,cmd,n,below); }
+        select_lines(e.text,e.ranges,cmd,n,below,e.docs[e.doc].revision);
     } else { return false; }
     normalize(e);
     return true;

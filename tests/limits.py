@@ -50,6 +50,11 @@ def counted_edits(root):
     check(root, "%sa<ret>Cd", data=wide+short, expected=short[1:])
     check(root, "%sa<ret><A-C>d", data=short+wide, expected=short[1:])
 
+    # Reuse the current row on long lines and index large offsets on
+    # many short lines. All of these selections merge to one range.
+    for lines in [b"a"*65536, b"a\n"*9000]:
+        check(root, "%sa<ret>9000000xd", data=lines, expected=b"")
+
     # Entry counts, undo snapshots and text bytes have separate limits.
     check(root, "600000o", data=original, message=b"Too many selections", expected=original)
     check(root, "300000o<esc>u", data=original, expected=original)
