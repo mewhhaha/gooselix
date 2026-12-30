@@ -137,7 +137,7 @@ fn read_editor(c: editor::Config&, root: json::WireNode?, err: u8[>..]&) -> bool
     var index = 0;
     while field {
         let name = if list { member_at(GROUPS[0].fields,index) } else { field.key };
-        if name.len == 0 || !check_member(0,"",name,err) || !editor::write_setting(c,name,field,err) {
+        if name.len == 0 || !check_member(0,"",name,err) || !editor::write_setting(c,name,field,err,0,true) {
             if err.len == 0 { format(err,"Invalid value for editor.",name); }
             return false;
         }

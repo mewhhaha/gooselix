@@ -156,6 +156,28 @@ def commands(root):
                flags="i64", completer=s, variadic="bool"), typed)
 
 
+def clipboard_fields(root):
+    """The custom variant contains private structs with borrowed strings."""
+    src = (root / "helix-view/src/clipboard.rs").read_text()
+
+    def fields(name):
+        body = re.search(rf"^    pub struct {name} \{{(.*?)^    \}}", src, re.M | re.S)[1]
+        entries = re.findall(r"^        (\w+): (.+),$", body, re.M)
+        assert entries and "deny_unknown_fields" not in body
+        return entries
+
+    commands = fields("CommandProvider")
+    args = fields("Command")
+    assert [ty for _, ty in commands] == ["Command"] * 2 + ["Option<Command>"] * 2
+    assert [ty for _, ty in args] == ["Cow<'static, str>", "Cow<'static, [Cow<'static, str>]>"]
+    prefix = "clipboard-provider.custom"
+    names = [name.replace("_", "-") for name, _ in commands]
+    yield (prefix, "CommandProvider", " ".join(names), " ".join(ty for _, ty in commands), False)
+    for name in names:
+        yield (f"{prefix}.{name}", "Command", " ".join(field for field, _ in args),
+               "String Vec<String>", False)
+
+
 def editor_fields(root):
     """Preserve serde's declaration order for tuple inputs and error messages."""
     path = "helix-view/src/editor.rs"
@@ -188,10 +210,11 @@ def editor_fields(root):
     visit("", "Config")
     # CursorShapeConfig, AutoPairConfig and the untagged enums use custom
     # deserializers. Only types with named struct fields belong here.
-    assert len(rows) == 22, [name for _, name, *_ in rows]
+    rows.extend(clipboard_fields(root))
+    assert len(rows) == 27, [name for _, name, *_ in rows]
     s = "const u8[:]"
     table("src/term/config/field_table.goose",
-          "editor.rs, annotations/diagnostics.rs and syntax/config.rs", "config", "GROUPS",
+          "editor.rs, clipboard.rs, annotations/diagnostics.rs and syntax/config.rs", "config", "GROUPS",
           "Group", dict(path=s, kind=s, fields=s, types=s, strict="bool"), sorted(rows))
 
 

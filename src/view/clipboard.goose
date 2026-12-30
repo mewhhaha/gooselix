@@ -75,6 +75,14 @@ fn describe(out: u8[>..]&) {
     else if name == "pasteboard" { out.append(" (pbpaste+pbcopy)"); }
 }
 
+fn action_index(action: const u8[:]) -> i64 {
+    if action == "yank" { return 0; }
+    if action == "paste" { return 1; }
+    if action == "yank-primary" { return 2; }
+    if action == "paste-primary" { return 3; }
+    -1
+}
+
 fn option(c: Options&, data: u8[>..]&, key: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if key == "clipboard-provider" {
         if op == "get" { out.append(if c.name.len == 0 { detect() } else { c.name[..] }); return true; }
@@ -87,9 +95,7 @@ fn option(c: Options&, data: u8[>..]&, key: const u8[:], op: const u8[:], value:
     let prefix = "clipboard-provider.custom.";
     if !starts_with(key,prefix) { return false; }
     let action,field,_ = split_once(key[prefix.len..],'.');
-    let index = if action == "yank" { 0 } else if action == "paste" { 1 }
-        else if action == "yank-primary" || action == "primary-yank" { 2 }
-        else if action == "paste-primary" || action == "primary-paste" { 3 } else { -1 };
+    let index = action_index(action);
     if index < 0 || (field != "args" && field != "command") { return false; }
     if op == "get" {
         if field == "command" { out.append(bytes(data,c.commands[index])); }

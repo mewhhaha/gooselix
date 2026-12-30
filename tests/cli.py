@@ -1294,13 +1294,36 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         self.assertEqual(run('"aQix<esc>Q2"aq')["text"], "xxone two\n")
         self.assertEqual(run('"aQix<esc>Q"a2q')["text"], "xxxone two\n")
 
+    def test_custom_clipboard_settings(self):
+        path = self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = ["cat", ["one", ""]]
+paste = {command="tee", args=["two"], unknown=true}
+primary-yank = { command = "ignored" }
+primary-paste = { command = "ignored" }
+''')
+        read = ":get clipboard-provider<ret>"
+        expected = {
+            "yank": {"command": "cat", "args": ["one", ""]},
+            "paste": {"command": "tee", "args": ["two"]},
+            "yank-primary": None,
+            "paste-primary": None,
+        }
+        self.assertEqual(json.loads(self.snapshot(read)["status"]), {"custom": expected})
+        update = ':set clipboard-provider.custom.yank ["abc",["x"]]<ret>'
+        expected["yank"] = {"command": "abc", "args": ["x"]}
+        self.assertEqual(json.loads(self.snapshot(update + read)["status"]), {"custom": expected})
+        path.write_text('editor.clipboard-provider={termcode={}}\neditor.line-number={relative=[]}\n')
+        self.assertEqual(self.snapshot(read)["status"], '"termcode"')
+        self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"relative"')
+
     def test_clipboard_provider(self):
         self.file("config/helix/config.toml", b'''
 [editor.clipboard-provider.custom]
 yank = { command = "cat", args = ["clip file"] }
 paste = { command = "tee", args = ["clip file"] }
-primary-yank = { command = "cat", args = ["primary"] }
-primary-paste = { command = "tee", args = ["primary"] }
+yank-primary = { command = "cat", args = ["primary"] }
+paste-primary = { command = "tee", args = ["primary"] }
 ''')
         self.assertIn(b"custom (cat+tee)", self.invoke("--health", "clipboard"))
         self.assertEqual(self.snapshot(":show-clipboard-provider<ret>")["status"], "custom (cat+tee)")

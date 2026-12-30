@@ -13,8 +13,43 @@ import term.settings;
 import view.clipboard;
 import view.graphics;
 
+fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64,
+               sequence: bool, err: u8[>..]&) -> bool {
+    if name == "clipboard-provider.custom" {
+        // Option fields can be omitted from a map. In a positional
+        // CommandProvider all four fields have to be present.
+        if sequence {
+            if !rpc::nth(value,3) { return false; }
+        } else {
+            for field in ["yank","paste"] {
+                if !json::member(value,field) {
+                    format(err,"missing field \x60",field,"\x60");
+                    return false;
+                }
+            }
+        }
+        c.clipboard = clipboard::Options {};
+        c.clipboard.name.append("custom");
+        c.clipboard_data.clear();
+        return true;
+    }
+    if starts_with(name,"clipboard-provider.custom.") {
+        let index = clipboard::action_index(name[26..]);
+        if group < 0 || index < 0 { return false; }
+        let command .= if sequence { rpc::first(value) } else { json::member(value,"command") };
+        if !command { err.append("missing field \x60command\x60"); return false; }
+        c.clipboard.args[index] = clipboard::Span {};
+        return true;
+    }
+    if name == "buffer-picker" {
+        if sequence && !rpc::first(value) { return false; }
+        if !sequence && !json::member(value,"start-position") { return false; }
+    }
+    config::reset_group(c,name)
+}
+
 recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?,
-                           err: u8[>..]&, depth: i64 = 0) -> bool {
+                           err: u8[>..]&, depth: i64 = 0, from_toml: bool = false) -> bool {
     guard value else { return false; }
     if depth > 4 || name.len >= 512 { return false; }
     if value.val == json::WireValue.Null {
@@ -49,18 +84,23 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
             return true;
         }
     }
-    if rpc::object(value) {
+    let object = rpc::object(value);
+    if object {
         let list = config::variants(name);
-        if list.len > 0 && name != "clipboard-provider" && config::field_type(name) != "DiagnosticFilter" {
-            let text,ok = config::unit_variant(value,list,err);
+        if list.len > 0 && config::field_type(name) != "DiagnosticFilter" {
+            let item .= value.first;
+            if name == "clipboard-provider" && item && item.key == "custom" && !item.next {
+                return write_setting(c,"clipboard-provider.custom",item,err,depth+1,from_toml);
+            }
+            let text,ok = config::unit_variant(value,list,err,from_toml);
             if !ok { return false; }
             var ignored: u8[>..] = [];
             return config::option(c,name,"set",text,ignored);
         }
-        var item .= value.first;
         if name == "auto-pairs" {
             c.pairs.clear();
             c.auto_pairs = true;
+            var item .= value.first;
             while item {
                 let v = rpc::text(item);
                 if item.key.len == 0 || v.len == 0 || hx::next_char(item.key,0) != item.key.len ||
@@ -71,60 +111,32 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
             }
             return true;
         }
-        if name == "clipboard-provider" || name == "clipboard-provider.custom" {
-            if name == "clipboard-provider" && !rpc::object(json::member(value,"custom")) { return false; }
-            c.clipboard = clipboard::Options {};
-            c.clipboard.name.append("custom");
-            c.clipboard_data.clear();
-        } else if starts_with(name,"clipboard-provider.custom.") {
-            let _,command = json::as_string(json::member(value,"command"));
-            if !config::group_option(name) || !command { return false; }
-            let action = name[26..];
-            let i = if action == "yank" { 0 } else if action == "paste" { 1 }
-                    else if action == "yank-primary" { 2 } else { 3 };
-            c.clipboard.args[i] = clipboard::Span {};
-        } else if !config::reset_group(c,name) { return false; }
-        let group = config::group_index(name);
-        if name == "buffer-picker" && !json::member(value,"start-position") { return false; }
+    }
+
+    // Derived structs accept both a map and a positional sequence.
+    // The short gutters syntax interprets an array as gutter names.
+    let sequence = rpc::array(value) && name != "gutters";
+    let group = if object || sequence { config::group_index(name) } else { -1 };
+    if object || (sequence && group >= 0) {
+        if !begin_group(c,name,value,group,sequence,err) { return false; }
+        var item .= value.first;
         var child: u8[..512] = "";
+        var i = 0;
         while item {
-            if config::ignored_member(group,name,item.key) { item .= item.next; continue; }
-            if !config::check_member(group,name,item.key,err) { return false; }
-            if item.key.len == 0 || name.len+item.key.len+1 >= child.cap || contains(item.key,'.') { return false; }
+            let key = if sequence { config::member_at(config::GROUPS[group].fields,i) } else { item.key };
+            if !sequence && config::ignored_member(group,name,key) { item .= item.next; continue; }
+            if !config::check_member(group,name,key,err) { return false; }
+            if key.len == 0 || name.len+key.len+1 >= child.cap || contains(key,'.') { return false; }
             child.clear();
-            format(child,name,".",item.key);
-            if !write_setting(c,child,item,err,depth+1) {
+            format(child,name,".",key);
+            if !write_setting(c,child,item,err,depth+1,from_toml) {
                 config::setting_error(child,item,err);
                 return false;
             }
+            i += 1;
             item .= item.next;
         }
         return true;
-    }
-    // Derived struct deserializers also accept a positional sequence.
-    // The gutter visitor treats a sequence as a list of gutter names.
-    if rpc::array(value) && name != "gutters" {
-        let group = config::group_index(name);
-        if group >= 0 {
-            if !config::reset_group(c,name) { return false; }
-            var item .= value.first;
-            if name == "buffer-picker" && !item { return false; }
-            var child: u8[..512] = "";
-            var i = 0;
-            while item {
-                let field = config::member_at(config::GROUPS[group].fields,i);
-                if field.len == 0 { return false; }
-                i += 1;
-                child.clear();
-                format(child,name,".",field);
-                if !write_setting(c,child,item,err,depth+1) {
-                    config::setting_error(child,item,err);
-                    return false;
-                }
-                item .= item.next;
-            }
-            return true;
-        }
     }
     let s,is_text = json::as_string(value);
     if starts_with(name,"auto-pairs.") {
@@ -134,7 +146,7 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
     if name == "whitespace.render" && is_text && s != "all" && s != "none" { return false; }
     var raw: u8[>..] = [];
     if config::array_option(name) {
-        if !config::setting_array(name,value,raw,err) { return false; }
+        if !config::setting_array(name,value,raw,err,from_toml) { return false; }
     } else if is_text { raw.append(s); }
     else { rpc::value(raw,value); }
     if name == "auto-save" || name == "gutters" {

@@ -394,6 +394,29 @@ in the chosen encoding displays as U+FFFD (�). Use `:encoding` to see the curr
 `:encoding LABEL` to set the encoding for the next write. A character
 that cannot be represented causes a save error and leaves the file intact.
 
+## Custom clipboard commands
+
+Helix's `CommandProvider` reads `yank-primary` and `paste-primary` from
+`[editor.clipboard-provider.custom]`. The example in the pinned fork's
+book reverses these names. Its deserializer ignores `primary-yank` and
+`primary-paste`, as does Gooselix.
+
+The yank command reads the clipboard and writes to stdout. The paste
+command receives the selected text on stdin. With Wayland's `wl-clipboard`
+installed, the following configuration also enables the primary selection.
+
+```toml
+[editor.clipboard-provider.custom]
+yank = { command = "wl-paste", args = ["--no-newline"] }
+paste = { command = "wl-copy" }
+yank-primary = { command = "wl-paste", args = ["--primary", "--no-newline"] }
+paste-primary = { command = "wl-copy", args = ["--primary"] }
+```
+
+Use `:get clipboard-provider` to check the resolved settings. Each argument
+is passed literally, including empty strings. A NUL inside an argument
+prevents the command from running.
+
 ## Appearance
 
 Use `:theme` to see the current name and `:theme NAME` to switch. Theme

@@ -55,18 +55,6 @@ fn array_option(name: const u8[:]) -> bool {
     return false;
 }
 
-fn group_option(key: const u8[:]) -> bool {
-    if key.len == 0 || key == "auto-pairs" || key == "terminal" ||
-       key == "clipboard-provider" || key == "clipboard-provider.custom" ||
-       key == "whitespace.render" { return true; }
-    if starts_with(key,"clipboard-provider.custom.") {
-        let name = key[26..];
-        return name == "yank" || name == "paste" || name == "yank-primary" ||
-               name == "paste-primary" || name == "primary-yank" || name == "primary-paste";
-    }
-    return key == "cursor-shape" || group_index(key) >= 0;
-}
-
 fn unique_alphabet(value: const u8[:]) -> bool {
     // De-duplicate Unicode scalar values, including supplementary characters.
     var seen: i64[>..] = [];

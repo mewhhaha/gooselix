@@ -57,7 +57,8 @@ fn check_member(group: i64, name: const u8[:], key: const u8[:], err: u8[>..]&) 
 }
 
 // serde also accepts an externally tagged unit variant, e.g. {"bar":null}.
-fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&) -> const u8[:], bool {
+// TOML encodes a unit as an empty table or array in the tagged form.
+fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&, from_toml: bool) -> const u8[:], bool {
     let text,is_text = json::as_string(node);
     if is_text {
         if member_index(list,text) >= 0 { return text,true; }
@@ -66,6 +67,7 @@ fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&) -> cons
         let field .= rpc::first(node);
         if field && !field.next {
             if member_index(list,field.key) < 0 { unknown("variant",field.key,list,err); }
+            else if from_toml && (rpc::array(field) || rpc::object(field)) && !field.first { return field.key,true; }
             else if rpc::nonnull(field) { serde::unexpected(field,"unit",err); }
             else { return field.key,true; }
         } else { serde::unexpected(node,"map with a single key",err,true); }
@@ -114,7 +116,8 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&) {
 // Decode JSON list elements before converting to the config reader's
 // array form. The detailed gutters.layout field is Vec<GutterType>,
 // whereas the short gutters syntax passes strings through FromStr.
-fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u8[>..]&) -> bool {
+fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u8[>..]&,
+                 from_toml: bool) -> bool {
     if !rpc::array(node) { serde::unexpected(node,"a sequence",err); return false; }
     let ty = field_type(name);
     var list: u8[>..] = [];
@@ -130,7 +133,7 @@ fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u
     while item {
         if raw.len > 1 { raw.push(','); }
         if list.len > 0 {
-            let text,ok = unit_variant(item,list,err);
+            let text,ok = unit_variant(item,list,err,from_toml);
             if !ok { return false; }
             json::format_string(raw,text);
         } else if ty == "Vec<u16>" {
