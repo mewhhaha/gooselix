@@ -3,6 +3,8 @@
 // and declared enum order. :set uses a shorter, command-specific message.
 namespace config;
 import stdx.serde;
+import view.graphics;
+import core.case_conversion;
 import lsp.jsonrpc;
 import term.config.validation;
 
@@ -107,4 +109,52 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&) {
         format(label,"struct ",ty);
         serde::unexpected(node,label,err);
     }
+}
+
+// Decode JSON list elements before converting to the config reader's
+// array form. The detailed gutters.layout field is Vec<GutterType>,
+// whereas the short gutters syntax passes strings through FromStr.
+fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u8[>..]&) -> bool {
+    if !rpc::array(node) { serde::unexpected(node,"a sequence",err); return false; }
+    let ty = field_type(name);
+    var list: u8[>..] = [];
+    if ty == "Vec<StatusLineElement>" {
+        for variant,i in tui::STATUS_ELEMENTS {
+            if i > 0 { list.push(' '); }
+            list.append(variant);
+        }
+    } else if ty == "Vec<Severity>" { list.append("hint info warning error"); }
+    else if ty == "Vec<GutterType>" { list.append("diagnostics line-numbers spacer diff code-action-hint"); }
+    var item .= rpc::first(node);
+    raw.push('[');
+    while item {
+        if raw.len > 1 { raw.push(','); }
+        if list.len > 0 {
+            let text,ok = unit_variant(item,list,err);
+            if !ok { return false; }
+            json::format_string(raw,text);
+        } else if ty == "Vec<u16>" {
+            let n,ok = json::as_u64(item);
+            if !ok || n > 65535 {
+                let integer = match item.val { Int => true, UInt => true, _ => false, };
+                serde::unexpected(item,"u16",err,integer);
+                return false;
+            }
+            format_uint(raw,n);
+        } else {
+            let text,ok = json::as_string(item);
+            if !ok {
+                serde::unexpected(item,if ty == "Vec<PathBuf>" { "path string" } else { "a string" },err);
+                return false;
+            }
+            if name == "gutters" {
+                var lower: u8[>..] = [];
+                hx::to_lower_case(text,lower);
+                json::format_string(raw,lower);
+            } else { json::format_string(raw,text); }
+        }
+        item .= item.next;
+    }
+    raw.push(']');
+    return true;
 }

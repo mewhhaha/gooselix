@@ -931,6 +931,11 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
              "`block`, `bar`, `underline`, `hidden`"),
             ("auto-save.after-delay.timeout -1",
              "data did not match any variant of untagged enum AutoSaveToml"),
+            ('statusline.diagnostics.0 invalid',
+             "unknown variant `invalid`, expected one of `hint`, `info`, `warning`, `error`"),
+            ('gutters.layout [{"line-numbers":2}]', "invalid type: integer `2`, expected unit"),
+            ('rulers [50,66000]', "invalid value: integer `66000`, expected u16"),
+            ('workspace-lsp-roots [null]', "invalid type: null, expected path string"),
             ("buffer-picker {}", "missing field `start-position`"),
         ]:
             with self.subTest(command=command):
@@ -975,6 +980,10 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             ('set whitespace {"render":{"space":"all"}}<ret>:set whitespace.render.tab "none"',
              "whitespace.render", {"space": "all", "tab": "none", "default": None,
                                    "nbsp": None, "nnbsp": None, "newline": None}),
+            ('set gutters ["DIFF","Spacer"]', "gutters.layout", ["diff", "spacer"]),
+            ('set statusline.left [{"mode":null},"spinner"]', "statusline.left", ["mode", "spinner"]),
+            ('set gutters.layout [{"diff":null}]', "gutters.layout", ["diff"]),
+            ('set statusline.diagnostics [{"info":null}]', "statusline.diagnostics", ["info"]),
             ('set shell [1,2]', "shell", ["sh", "-c"]),
             ('set rulers ["80"]', "rulers", []),
             ('set cursor-smear.frame-rate 600', "cursor-smear.frame-rate", 600),

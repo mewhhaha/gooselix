@@ -218,8 +218,10 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
     if is_text != config::text_option(name) { return false; }
     if name == "whitespace.render" && is_text && s != "all" && s != "none" { return false; }
     var raw: u8[>..] = [];
-    if is_text { raw.append(s); } else { rpc::value(raw,value); }
-    if config::array_option(name) && !config::valid_array(name,raw) { return false; }
+    if config::array_option(name) {
+        if !config::setting_array(name,value,raw,err) { return false; }
+    } else if is_text { raw.append(s); }
+    else { rpc::value(raw,value); }
     if name == "auto-save" || name == "gutters" {
         if !config::reset_group(c,name) { return false; }
     }
