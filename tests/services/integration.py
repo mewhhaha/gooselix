@@ -32,6 +32,7 @@ def repository(path):
     git("init", "--initial-branch=main")
     git("config", "user.name", "Gooselix tests")
     git("config", "user.email", "test@example.invalid")
+    git("config", "maintenance.auto", "false")
     git("config", "commit.gpgsign", "false")
     git("config", "core.autocrlf", "false")
     git("config", "core.hooksPath", "/dev/null")

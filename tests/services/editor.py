@@ -18,7 +18,8 @@ from cli import Sandbox
 class Motions(Sandbox):
     def git(self, *args):
         subprocess.run(["git", "-c", "user.email=hx@example.invalid", "-c", "user.name=Tests",
-                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                        "-c", "maintenance.auto=false", *args],
                        env=self.env, cwd=self.root, check=True, stdout=subprocess.PIPE)
 
     def test_change_commands(self):

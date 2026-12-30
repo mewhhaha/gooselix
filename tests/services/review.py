@@ -40,6 +40,7 @@ class Repo:
         self.git("init", "--initial-branch=main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "maintenance.auto", "false")
         self.git("config", "commit.gpgsign", "false")
         self.git("config", "core.autocrlf", "false")
         self.git("config", "core.hooksPath", "/dev/null")

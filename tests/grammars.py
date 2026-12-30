@@ -11,7 +11,10 @@ from cli import EXE, Sandbox
 class GrammarCLI(Sandbox):
     def setUp(self):
         super().setUp()
-        self.env.update(GOOSELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
+        # No detached maintenance process should outlive a disposable
+        # repository, including the shallow clones under the test runtime.
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
+                        GOOSELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
                         GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
         self.sources = self.root / "runtime/grammars/sources"
         # The offline fetch tests need no C runtime or downloads. Build tests
