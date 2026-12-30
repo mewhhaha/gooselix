@@ -215,7 +215,7 @@ fn stop_servers() {
 fn open_document(c: Connection) {
     if foreground < 0 || !c.client.focused { return; }
     let id = stored(documents[foreground].language_id);
-    if lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version) {
+    if lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version, true) {
         schedule_pull(c.client, c.wire, foreground);
         schedule_details(c.client, c.wire, foreground);
     }
@@ -223,7 +223,7 @@ fn open_document(c: Connection) {
 
 fn open_hidden(c: Connection, index: i64) {
     let doc = documents[index];
-    if lsp::notify_open(c.client, c.wire, stored(doc.uri), stored(doc.language_id), stored(doc.text), doc.version) {
+    if lsp::notify_open(c.client, c.wire, stored(doc.uri), stored(doc.language_id), stored(doc.text), doc.version, true) {
         schedule_pull(c.client, c.wire, index);
         schedule_details(c.client, c.wire, index);
     }
@@ -279,7 +279,7 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 fn send_changes(c: Connection) {
     if c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
         let edits = changes_since(c.client.version);
-        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version, edits, buffer.starts);
+        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version, edits, buffer.starts, true);
     }
 }
 

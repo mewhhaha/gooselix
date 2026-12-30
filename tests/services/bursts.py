@@ -23,7 +23,60 @@ def diagnostics(mode, uri, version):
     return dict(jsonrpc="2.0", method="textDocument/publishDiagnostics", params=params)
 
 
+def large_source():
+    return "head\n" + (" " * 116 + 'x"\\🪿abc\\\n') * 16384
+
+
+def save_peer(log):
+    def send(**fields):
+        write(dict(jsonrpc="2.0", **fields))
+
+    original = large_source()
+    expected = ["x", "xy", "xyz"]
+    saved = False
+    version = 0
+    while message := read():
+        method = message.get("method")
+        print(method, file=log, flush=True)
+        if method == "initialize":
+            caps = dict(textDocumentSync=dict(change=1, openClose=True, save=dict(includeText=True)))
+            send(id=message["id"], result=dict(capabilities=caps))
+        elif method == "textDocument/didOpen":
+            doc = message["params"]["textDocument"]
+            assert doc["text"] == original
+            version = doc["version"]
+            send(method="window/showMessage", params=dict(type=3, message="OPENED"))
+            # Stop reading after the first packet has started. The editor
+            # must process more input and finish a save under backpressure.
+            assert sys.stdin.buffer.peek(1)
+            send(method="window/showMessage", params=dict(type=3, message="BLOCKED"))
+            deadline = time.monotonic() + 15
+            while not Path("resume").exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+        elif method == "textDocument/didChange":
+            params = message["params"]
+            assert params["textDocument"]["version"] > version
+            version = params["textDocument"]["version"]
+            assert params["contentChanges"] == [dict(text=expected.pop(0) + original)]
+            if not expected:
+                assert saved
+                send(method="window/showMessage", params=dict(type=3, message="ALLCHANGES"))
+        elif method == "textDocument/didSave":
+            assert not saved and expected == ["xyz"]
+            assert message["params"]["text"] == "xy" + original
+            saved = True
+        elif method == "exit":
+            Path("closed").touch()
+            return
+        elif "id" in message:
+            send(id=message["id"], result=None)
+
+
 def server(mode, log):
+    if mode == "save":
+        return save_peer(log)
+
     def send(**fields):
         write(dict(jsonrpc="2.0", **fields))
 
@@ -98,6 +151,8 @@ import terminal
 class Bursts(terminal.Terminal):
     def begin(self, mode):
         self.original = "head\n" + ("\n" * 34 + "bad " * COUNT + "\n" if mode == "long" else "bad\n" * COUNT)
+        if mode == "save":
+            self.original = large_source()
         self.path = self.file("main.rs", self.original.encode())
         self.file("config/helix/config.toml", b"""[editor]
 auto-completion = false
@@ -116,7 +171,7 @@ command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
 """.encode())
         self.start(self.path.name)
-        self.expect(b"BURSTSTART")
+        self.expect(b"OPENED" if mode == "save" else b"BURSTSTART", 10)
 
     def end(self, keys, *messages):
         self.send(keys)
@@ -127,6 +182,19 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
         self.assertEqual(log.splitlines()[-2:], ["shutdown", "exit"])
         for message in messages:
             self.assertIn(message, log)
+
+    def test_outgoing_snapshots(self):
+        self.begin("save")
+        self.send(b"ix\x1b[27u")
+        self.expect(b"BLOCKED")
+        self.send(b"iy\x1b[27u:w\r")
+        self.expect(b"written", 10)
+        self.send(b"iz\x1b[27u")
+        self.expect(b"xyzhead")
+        self.file("resume")
+        self.expect(b"ALLCHANGES", 15)
+        self.end(b":q!\r", "textDocument/didSave", "textDocument/didClose")
+        self.assertEqual(self.path.read_text(), "xy" + self.original)
 
     def test_edit_before_publication(self):
         self.begin("edit")

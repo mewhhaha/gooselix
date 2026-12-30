@@ -46,7 +46,7 @@ fn wrote(token: i64, success: bool) {
                 if !associated(doc, c.client.id) || !contains(svc_pool::ints(job.providers), c.client.id) { continue; }
                 if c.client.save_text && !job.has_text { continue; }
                 let text = svc_pool::view(rpc::text_pool, job.text);
-                let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), text);
+                let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), text, job.text);
             }
         }
         svc_pool::release(svc_pool::integer_pool, save_notices[i].providers);

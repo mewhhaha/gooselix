@@ -486,6 +486,56 @@ fn test_transport() {
     assert_reusable(rpc::text_pool);
 }
 
+fn test_snapshot_measurement() {
+    var a = rpc::Transport { handle: 1, .. };
+    var b = rpc::Transport { handle: 2, .. };
+    let uri = "file:///shared";
+    var source: u8[>..] = [];
+    for _ in rpc::STREAM_THRESHOLD { source.append("\"\\\tα\n"); }
+    let first = svc::revision();
+    assert(rpc::full_change(a, uri, first, source, first));
+    assert(rpc::full_change(b, uri, first, source, first));
+    let original = rpc::packets(a)[0].text;
+    assert(rpc::packets(b)[0].text == original && rpc::shared_texts.len == 1);
+    // Expired budgets still advance by one chunk. No header has been sent,
+    // so the first provider can replace this revision while the other one
+    // continues measuring the same immutable bytes.
+    assert(rpc::flush(a, 0) && a.more_output && rpc::packets(a)[0].data.len == 0);
+    assert(rpc::shared_texts[0].measured == rpc::STREAM_THRESHOLD);
+    assert(rpc::flush(b, 0) && b.more_output && rpc::packets(b)[0].data.len == 0);
+    assert(rpc::shared_texts[0].measured == 2 * rpc::STREAM_THRESHOLD);
+    source[0] = 'x';
+    let second = svc::revision();
+    assert(rpc::full_change(a, uri, second, source, second));
+    assert(a.packets.len == 1 && rpc::shared_texts.len == 2);
+    assert(svc_pool::view(rpc::text_pool, original)[0] == '"');
+    let encoded = rpc::snapshot_size(original, -1);
+    assert(encoded == rpc::escaped_len(source) + 1);
+    assert(rpc::snapshot_size(original, 0) == encoded);
+    assert(rpc::full_change(b, uri, second, source, second));
+    assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].measured == 0);
+    assert(rpc::shared_texts[0].refs == 2 && rpc::shared_texts[0].stamp == second);
+    let next = rpc::packets(b)[0].text;
+    assert(rpc::snapshot_size(next, -1) == encoded - 1);
+    // An included disk-save snapshot is a separate ordering barrier even
+    // when it shares both its text and measured Content-Length.
+    var client = lsp::Client { initialized: true, send_save: true, save_text: true, .. };
+    assert(lsp::notify_save(client, a, uri, svc_pool::view(rpc::text_pool, next), next));
+    assert(rpc::shared_texts[0].refs == 3 && rpc::packets(a)[1].text == next);
+    source[0] = 'y';
+    let third = svc::revision();
+    assert(rpc::full_change(a, uri, third, source, third));
+    assert(a.packets.len == 3 && rpc::packets(a)[2].version == third);
+    assert(svc_pool::view(rpc::text_pool, rpc::packets(a)[1].text)[0] == 'x');
+    a.handle = 0;
+    rpc::disconnect(a);
+    assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 1);
+    b.handle = 0;
+    rpc::disconnect(b);
+    assert(rpc::shared_texts.len == 0);
+    assert_reusable(rpc::text_pool);
+}
+
 // helix-lsp/src/transport/tests.rs. The loopback peer in transport.py
 // checks the complete JSON frames and intervening barriers on the wire.
 fn flush_transport(wire: rpc::Transport&) {
@@ -4203,6 +4253,7 @@ fn main() {
     test_framing();
     test_jsonrpc();
     test_transport();
+    test_snapshot_measurement();
     test_positions();
     test_compact_indexes();
     test_edits();

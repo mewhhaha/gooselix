@@ -48,7 +48,7 @@ let STREAM_THRESHOLD = 65536;
 
 struct SharedText {
     span: svc_pool::Span, refs: i64,
-    measured: i64 = 0, encoded: i64 = 0,
+    measured: i64 = 0, encoded: i64 = 0, stamp: i64 = 0,
 }
 var shared_texts: SharedText[>..] = [];
 var request_pool = slice_pool<Request> {};
@@ -95,24 +95,41 @@ fn release_text(text: svc_pool::Span&) {
     svc_pool::release(text_pool, text);
 }
 
-// Large immutable revisions are often queued for several providers.
-// Share only after comparing every byte. Small single-provider changes
-// reuse their existing capacity directly.
-fn store_text(dest: svc_pool::Span&, text: const u8[:]) -> bool {
+// Editor revisions are globally unique across documents and retain their
+// identity over focus changes. Only the editor supplies a positive stamp.
+// For callers without one, and when the pool is tight, compare exact bytes.
+// A pending disk write already holds a reference to its immutable span.
+fn store_text(dest: svc_pool::Span&, text: const u8[:], stamp: i64 = 0,
+              retained: svc_pool::Span = svc_pool::Span {}) -> bool {
     if dest.len >= STREAM_THRESHOLD || text.len >= STREAM_THRESHOLD ||
        text.len > dest.capacity || text.len < dest.capacity / 2 { release_text(dest); }
+    let fits = pooled::fits(text_pool, text.len, unix::document_limit(), dest.at, dest.capacity);
     if text.len >= STREAM_THRESHOLD {
-        for &entry in shared_texts {
-            if entry.span.len == text.len && svc_pool::view(text_pool, entry.span) == text {
-                entry.refs++;
-                dest = entry.span;
-                return true;
+        if stamp > 0 || retained.len != 0 {
+            for &entry in shared_texts {
+                if entry.span.len != text.len { continue; }
+                if (stamp > 0 && entry.stamp == stamp) || (retained.len == text.len && retained.at == entry.span.at) {
+                    entry.refs++;
+                    dest = entry.span;
+                    return true;
+                }
             }
         }
+        for &entry in shared_texts {
+            if entry.span.len != text.len || (fits && stamp > 0 && entry.stamp > 0) { continue; }
+            let saved = svc_pool::view(text_pool, entry.span);
+            // Common edits touch the final line. Reject a different tail
+            // before comparing a large equal prefix from the beginning.
+            if saved[saved.len-64..] != text[text.len-64..] || saved != text { continue; }
+            entry.refs++;
+            if stamp > 0 { entry.stamp = stamp; }
+            dest = entry.span;
+            return true;
+        }
     }
-    if !pooled::fits(text_pool, text.len, unix::document_limit(), dest.at, dest.capacity) { return false; }
+    if !fits { return false; }
     svc_pool::replace(text_pool, dest, text);
-    if text.len >= STREAM_THRESHOLD { shared_texts.push(SharedText { span: dest, refs: 1, .. }); }
+    if text.len >= STREAM_THRESHOLD { shared_texts.push(SharedText { span: dest, refs: 1, stamp: stamp, .. }); }
     true
 }
 
@@ -235,7 +252,8 @@ fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
 // and preserve that URI's original position relative to its neighbors.
 // Ordinary messages and already-started frames are ordering barriers.
 fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
-              kind: Snapshot, prefix: const u8[:]) -> bool {
+              kind: Snapshot, prefix: const u8[:], stamp: i64 = 0,
+              retained: svc_pool::Span = svc_pool::Span {}) -> bool {
     if t.handle <= 0 || t.failed || t.eof { return false; }
     if text.len > MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var target = -1;
@@ -260,25 +278,26 @@ fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
     }
     let p .= rpc::packets(t)[target];
     let previous = p.text.len;
-    let ok = store_text(p.text, text);
+    let ok = store_text(p.text, text, stamp, retained);
     t.output_size += p.text.len - previous;
     if !ok { t.failed = true; return false; }
     p.version = version;
     true
 }
 
-fn full_change(t: Transport&, uri: const u8[:], version: i64, text: const u8[:]) -> bool {
-    uri.len > 0 && queue_text(t, uri, version, text, Snapshot.Full, "")
+fn full_change(t: Transport&, uri: const u8[:], version: i64, text: const u8[:], stamp: i64 = 0) -> bool {
+    uri.len > 0 && queue_text(t, uri, version, text, Snapshot.Full, "", stamp)
 }
 
 // The caller supplies the params up to and including the colon before
 // the last text field. The transport writes both quotes around the value.
 fn text_notification(t: Transport&, kind: Snapshot, method: const u8[:], params: const u8[:],
-                     text: const u8[:]) -> bool {
+                     text: const u8[:], stamp: i64 = 0,
+                     retained: svc_pool::Span = svc_pool::Span {}) -> bool {
     var prefix: u8[>..] = [];
     message(prefix, method, params);
     prefix[prefix.len - 1] = '"';
-    queue_text(t, "", -1, text, kind, prefix)
+    queue_text(t, "", -1, text, kind, prefix, stamp, retained)
 }
 
 // Content-Length must precede the first byte of a frame. Measure the JSON
