@@ -19,7 +19,7 @@ import lsp.services;
 
 fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     let doc .= e.docs[id];
-    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
+    let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     doc.path.clear();
     doc.path.append(target);
     doc.trim_trailing = -1;
@@ -105,7 +105,7 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     if id == e.doc { checkpoint(e); }
     if e.service_active { sync_services(e); }
     let doc = e.docs[id];
-    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
+    let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     var converted: u8[>..] = [];
     let direct = !doc.bom && encoding::utf8(doc.encoding);
     if (direct && !encoding::valid_utf8(contents)) ||
@@ -120,10 +120,10 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
                         created:e.service_active && !path::metadata(name).exists, .. };
     job.name.append(name);
     if e.service_active && doc.path.len > 0 {
-        if id == e.doc { job.notice = svc::writing(doc.path,e.text); }
+        if id == e.doc { job.notice = svc::writing(doc.path,active_text(e)); }
         else { job.notice = svc::writing(doc.path,stored_text(doc)); }
     }
-    let data = if !direct { converted[..] } else if id == e.doc { e.text[..] } else { stored_text(doc) };
+    let data = if !direct { converted[..] } else if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     let atomic = e.config.atomic_save;
     // Limit simultaneous forks for a large :write-all. A synchronous
     // fallback also keeps saving available if the OS cannot fork.

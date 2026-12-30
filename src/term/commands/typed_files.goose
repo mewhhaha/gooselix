@@ -214,7 +214,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             let id = load_document(e,path_name);
             if id < 0 { break; }
             switch(e,id,split);
-            select(e,hx::point(hx::pos_at_coords(e.text,pos,true,e.docs[id].revision)));
+            select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true,e.docs[id].revision)));
             let _ = scroll(e,"align_view_center");
         }
     } else if cmd == "buffer-next" || cmd == "buffer-previous" {

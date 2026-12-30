@@ -70,7 +70,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     // file directly into it, bypassing the inactive document pool.
     let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
     if first {
-        if !read_document(e,name,meta,preferred,e.text,label,bom) { return -1; }
+        if !read_document(e,name,meta,preferred,e.text_bytes,label,bom) { return -1; }
     } else if meta.exists {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
@@ -78,7 +78,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
         let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
-    let id = if first { new_buffer(e,name,e.text,true) } else { new_buffer(e,name,text) };
+    let id = if first { new_buffer(e,name,active_text(e),true) } else { new_buffer(e,name,text) };
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
@@ -102,15 +102,15 @@ fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -
     if id < 0 { return false; }
     switch(e,id,split);
     if pos.row > 0 || pos.col > 0 {
-        select(e,hx::point(hx::pos_at_coords(e.text,pos,true)));
+        select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true)));
     }
     return true;
 }
 
 fn replace_document(e: Editor&, text: const u8[:]) -> bool {
-    if e.text == text { return true; }
+    if active_text(e) == text { return true; }
     var changes: diff::Change[>..] = [];
-    diff::compare_ropes(e.text,text,changes);
+    diff::compare_ropes(active_text(e),text,changes);
     var t = hx::Transaction {};
     for c in changes { hx::change(t,c.start,c.end,text[c.a..c.b]); }
     return apply(e,t);
@@ -192,7 +192,7 @@ fn reload(e: Editor&, all: bool = false) -> bool {
     updated.encoding.clear();
     updated.encoding.append(name);
     updated.bom = bom;
-    detect_indent_and_line_ending(updated,e.text);
+    detect_indent_and_line_ending(updated,active_text(e));
     if e.config.editor_config { ec::apply(updated); }
     if e.service_active { svc::reload_git(updated.path,updated.encoding); }
     refresh_pairs(e);
@@ -226,34 +226,34 @@ fn normalize_write(e: Editor&) {
     if doc.trim_trailing == 1 || (doc.trim_trailing < 0 && e.config.trim_trailing) {
         var t = hx::Transaction {};
         var p = 0;
-        while p < e.text.len {
-            let end = hx::line_end(e.text,p);
+        while p < active_text(e).len {
+            let end = hx::line_end(active_text(e),p);
             var q = end;
-            while q > p && hx::char_is_whitespace(hx::char_before(e.text,q)) { q = hx::prev_char(e.text,q); }
+            while q > p && hx::char_is_whitespace(hx::char_before(active_text(e),q)) { q = hx::prev_char(active_text(e),q); }
             hx::delete(t,q,end);
-            p = hx::next_line(e.text,end);
+            p = hx::next_line(active_text(e),end);
         }
         let _ = apply(e,t);
     }
     if e.config.trim_final {
-        var p = e.text.len;
+        var p = active_text(e).len;
         var end = p;
         while p > 0 {
-            let prev = hx::end_without_line_ending(e.text[..p]);
+            let prev = hx::end_without_line_ending(active_text(e)[..p]);
             if prev == p { break; }
             end = p;
             p = prev;
         }
-        if end < e.text.len {
+        if end < active_text(e).len {
             var t = hx::Transaction {};
-            hx::delete(t,end,e.text.len);
+            hx::delete(t,end,active_text(e).len);
             let _ = apply(e,t);
         }
     }
     if (doc.insert_final_newline == 1 || (doc.insert_final_newline < 0 && e.config.insert_final_newline)) &&
-        e.text.len > 0 && hx::get_line_ending(e.text).len == 0 {
+        active_text(e).len > 0 && hx::get_line_ending(active_text(e)).len == 0 {
         var t = hx::Transaction {};
-        hx::change(t,e.text.len,e.text.len,eol(doc));
+        hx::change(t,active_text(e).len,active_text(e).len,eol(doc));
         let _ = apply(e,t);
     }
 }
@@ -378,7 +378,7 @@ fn service_edits(e: Editor&) -> bool {
         let id = load_document(e,path);
         if id < 0 { return false; }
         let old = svc::result.original[file.old_a..file.old_b];
-        let valid = if id == original { e.text == old } else { stored_text(e.docs[id]) == old };
+        let valid = if id == original { active_text(e) == old } else { stored_text(e.docs[id]) == old };
         if !valid { fail(e,"Workspace edit cancelled: a file changed"); return false; }
         ids.push(id);
     }
@@ -386,13 +386,13 @@ fn service_edits(e: Editor&) -> bool {
     for edit in svc::result.edits {
         hx::change(t,edit.start,edit.end,svc::result.data[edit.a..edit.b]);
     }
-    if !hx::prepare(t,e.text.len) { fail(e,"Workspace edit cancelled: invalid changes"); return false; }
+    if !hx::prepare(t,active_text(e).len) { fail(e,"Workspace edit cancelled: invalid changes"); return false; }
     // Reserve room for the entire edit before creating a file or changing
     // any text. History stores both sides of each replacement. Keep the
     // computed diffs for applying hidden documents after this check.
     var changes: diff::Change[>..] = [];
     var boundaries: i64[>..] = [];
-    var growth = max(0,e.text.len+t.offset-e.docs[original].reserved_bytes);
+    var growth = max(0,active_text(e).len+t.offset-e.docs[original].reserved_bytes);
     var undo = 2*t.data.len-t.offset;
     let limit = unix::document_limit();
     for file,i in svc::result.files {
@@ -467,7 +467,7 @@ fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
     let ok = replace_document(e,formatter::current.output);
     if ok {
         checkpoint(e);
-        detect_indent_and_line_ending(e.docs[id],e.text);
+        detect_indent_and_line_ending(e.docs[id],active_text(e));
     }
     if original != id {
         switch(e,original,0,false);

@@ -257,16 +257,16 @@ fn check_open_buffers() {
     e.docs.push(editor::Document { path:"/project/a.rs",revision:1, .. });
     e.docs.push(editor::Document { path:"/project/b.rs",revision:2, .. });
     e.doc = 0;
-    e.text.append("hit\n");
+    e.text_bytes.append("hit\n");
     for i in 12 {
-        e.text.resize((i+1)*hgrep::BLOCK-2,'x');
-        e.text.append("🌱\nhit\n");
+        e.text_bytes.resize((i+1)*hgrep::BLOCK-2,'x');
+        e.text_bytes.append("🌱\nhit\n");
     }
-    for pattern in ["hit", "🌱", "^hit", "hit\\nx+", "(?s)hit.*x"] { check_view(pattern,e.text); }
-    e.text.push(0);
-    e.text.append("hit\n");
-    check_view("hit",e.text);
-    check_view("^hit",e.text);
+    for pattern in ["hit", "🌱", "^hit", "hit\\nx+", "(?s)hit.*x"] { check_view(pattern,editor::active_text(e)); }
+    e.text_bytes.push(0);
+    e.text_bytes.append("hit\n");
+    check_view("hit",editor::active_text(e));
+    check_view("^hit",editor::active_text(e));
 
     // Both the active buffer and stored documents may change while a
     // picker is processing events. Drop stale results before resuming.
@@ -287,7 +287,7 @@ fn check_open_buffers() {
         e.picker_published = e.choices.len;
         e.candidates.push(prior);
         e.docs[id].revision += 10;
-        if id == e.doc { e.text.clear(); e.text.append("x\nhit\n"); }
+        if id == e.doc { e.text_bytes.clear(); e.text_bytes.append("x\nhit\n"); }
         else { editor::store_text(e.docs[..],id,"x\ny\nhit\n"); }
         editor::refresh_search_source(e,s);
         assert(e.targets.len == prior && e.candidates.len == 0 && e.filtered.len == 0);

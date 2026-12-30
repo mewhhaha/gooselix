@@ -784,6 +784,15 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.invoke("--keys", "iZ<esc>uU:w<ret>", path.name), b"Z" + text)
         self.assertEqual(path.read_bytes(), b"Z" + text)
 
+    def test_large_edits_survive_view_and_document_changes(self):
+        text = b"abc" * 22 + b"\r\n"
+        data = text * 16500
+        path = self.file("large.txt", data)
+        keys = "iβ🐈é<esc>uU:vs<ret>:new<ret>:bp<ret>geglAmore<esc>uU:w<ret>"
+        expected = "β🐈é".encode() + data[:-2] + b"more\r\n"
+        self.assertEqual(self.invoke("--strict", "--keys", keys, path.name), expected)
+        self.assertEqual(path.read_bytes(), expected)
+
     def test_config(self):
         self.file("custom.toml", b'[editor]\nline-number = "relative"\n'
                   b'[editor.statusline]\nleft = ["mode", "file-name"]\n'

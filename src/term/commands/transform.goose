@@ -24,7 +24,7 @@ fn increment(e: Editor&, sign: i64) {
     for r in e.ranges {
         let start = hx::lo(r)+t.offset;
         let a = t.data.len;
-        let changed,fits = hx::increment_bounded(hx::fragment(e.text,r),amount,t.data,t.budget.bytes);
+        let changed,fits = hx::increment_bounded(hx::fragment(active_text(e),r),amount,t.data,t.budget.bytes);
         if !fits { t.failure = hx::EditFailure.Document; break; }
         if changed {
             hx::change_from(t,hx::lo(r),hx::hi(r),a);
@@ -57,16 +57,16 @@ fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
         let limit = unix::document_limit();
         for r in e.ranges {
             let start = lowered.len;
-            if !hx::case_bounded(hx::fragment(e.text,r),hx::LetterCase.Lower,lowered,limit) {
+            if !hx::case_bounded(hx::fragment(active_text(e),r),hx::LetterCase.Lower,lowered,limit) {
                 fail(e,"Sort keys exceed the size limit for this build");
                 return;
             }
             keys.push(hx::range(start,lowered.len));
         }
         sort_indices(lowered,keys,order,reverse);
-    } else { sort_indices(e.text,e.ranges,order,reverse); }
+    } else { sort_indices(active_text(e),e.ranges,order,reverse); }
     var t = hx::Transaction {};
-    for r,i in e.ranges { hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(e.text,e.ranges[order[i]])); }
+    for r,i in e.ranges { hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(active_text(e),e.ranges[order[i]])); }
     let _ = apply(e,t);
 }
 
@@ -106,10 +106,10 @@ fn line_ending(e: Editor&, arg: const u8[:], specified: bool) {
     var first = -1;
     var past = -1;
     var count = 0;
-    for b,i in e.text {
+    for b,i in active_text(e) {
         if b != '\n' { continue; }
-        let start = if i > 0 && e.text[i-1] == '\r' { i-1 } else { i };
-        if e.text[start..i+1] == newline { continue; }
+        let start = if i > 0 && active_text(e)[i-1] == '\r' { i-1 } else { i };
+        if active_text(e)[start..i+1] == newline { continue; }
         if start != past {
             convert_endings(t,first,past,count,newline);
             if t.failure != hx::EditFailure.None { break; }
@@ -125,7 +125,7 @@ fn line_ending(e: Editor&, arg: const u8[:], specified: bool) {
 
 fn character_info(e: Editor&) {
     let start = cursor(e);
-    let end = hx::next_grapheme(e.text,start);
+    let end = hx::next_grapheme(active_text(e),start);
     if start == end { return; }
     var description: u8[>..] = [];
     var unicode: u8[>..] = [];
@@ -148,7 +148,7 @@ fn character_info(e: Editor&) {
     description.push('"');
     var p = start;
     while p < end {
-        let ch,q = hx::decode_char(e.text,p);
+        let ch,q = hx::decode_char(active_text(e),p);
         if ch == 0 { description.append("\\0"); }
         else if ch == '\t' { description.append("\\t"); }
         else if ch == '\n' { description.append("\\n"); }
@@ -161,8 +161,8 @@ fn character_info(e: Editor&) {
         }
         if p > start { hex.append(" +"); }
         encoded.clear();
-        if utf8 || fallback_utf8 { encoded.append(e.text[p..q]); }
-        else if !encoding::encode(e.text[p..q],enc,false,encoded) {
+        if utf8 || fallback_utf8 { encoded.append(active_text(e)[p..q]); }
+        else if !encoding::encode(active_text(e)[p..q],enc,false,encoded) {
             var err: u8[>..] = [];
             err.push('\'');
             let category = hx::char_category_id(ch);
@@ -170,7 +170,7 @@ fn character_info(e: Editor&) {
                 err.append("\\u{");
                 format_int(err,ch,16);
                 err.push('}');
-            } else { err.append(e.text[p..q]); }
+            } else { err.append(active_text(e)[p..q]); }
             format(err,"' cannot be mapped to ",enc);
             command_error(e,"character-info",err);
             return;
@@ -185,7 +185,7 @@ fn character_info(e: Editor&) {
     }
     description.push('"');
     if utf8 { format(description," (",unicode,")"); }
-    if ascii_compatible && end == start+1 { format(description," Dec ",e.text[start] as i64); }
+    if ascii_compatible && end == start+1 { format(description," Dec ",active_text(e)[start] as i64); }
     format(description," Hex",hex);
     message(e,description);
 }
@@ -202,7 +202,7 @@ fn reflow(e: Editor&, arg: const u8[:], specified: bool) {
     t.budget = edit_budget(e,false);
     for r in e.ranges {
         let a = t.data.len;
-        if !hx::reflow_bounded(hx::fragment(e.text,r),width,t.data,t.budget.bytes) {
+        if !hx::reflow_bounded(hx::fragment(active_text(e),r),width,t.data,t.budget.bytes) {
             command_error(e,"reflow","result exceeds the size limit for this build");
             return;
         }

@@ -118,7 +118,7 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
              use_frame: bool) -> i64 {
     let node = e.tree.nodes[view];
     let doc = e.docs[node.doc];
-    let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
+    let text = if e.doc == node.doc { active_text(e)[..] } else { stored_text(doc) };
     if use_frame {
         if tui::virtual_row(f,x,y) { return -1; }
         let source = tui::source_byte(f,x,y);
@@ -156,7 +156,7 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
         e.views.push(ViewState { view:view, doc:node.doc, .. });
         store_selection(e.views[index],[hx::point(0)],0);
     }
-    let text = if e.doc == node.doc { e.text[..] } else { stored_text(doc) };
+    let text = if e.doc == node.doc { active_text(e)[..] } else { stored_text(doc) };
     let vp .= e.tree.nodes[view].vp;
     tui::measure_viewport(text,vp,opts,node.area);
     let state .= e.views[index];
@@ -281,7 +281,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     }
     if preview_pointer(e,f,kind,x,y) { return; }
     if kind == "release" || kind == "alt-release" {
-        mouse_release(e,e.text,e.ranges[e.primary]);
+        mouse_release(e,active_text(e),e.ranges[e.primary]);
         return;
     }
     if kind == "alt-release-middle" {
@@ -353,12 +353,12 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
             e.primary = e.ranges.len-1;
             normalize(e);
         } else if e.mode == Mode.Select {
-            select(e,hx::put_cursor(e.text,e.ranges[e.primary],pos,true));
+            select(e,hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true));
         } else { select(e,hx::point(pos)); }
         e.mouse_down = if e.mode == Mode.Select && kind == "left" { e.ranges[e.primary] }
                        else { hx::point(-1) };
     } else if kind == "drag" {
-        e.ranges[e.primary] = hx::put_cursor(e.text,e.ranges[e.primary],pos,true);
+        e.ranges[e.primary] = hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true);
         normalize(e);
     } else if right {
         select(e,hx::point(pos));

@@ -16,19 +16,19 @@ import view.graphics;
 import term.ui.formatter;
 
 fn last_row(e: const Editor&) -> i64 {
-    return hx::line_number(e.text,max(0,e.text.len-1),e.docs[e.doc].revision);
+    return hx::line_number(active_text(e),max(0,active_text(e).len-1),e.docs[e.doc].revision);
 }
 
 fn goto_position(e: Editor&, pos: i64, extend: bool) {
     push_jump(e);
     // Last-modification offsets can fall inside an updated grapheme.
-    let aligned = hx::is_grapheme_boundary(e.text,pos);
-    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,extend,aligned); }
+    let aligned = hx::is_grapheme_boundary(active_text(e),pos);
+    for &r in e.ranges { r = hx::put_cursor(active_text(e),r,pos,extend,aligned); }
     normalize(e);
 }
 
 fn goto_line(e: Editor&, row: i64, extend: bool) {
-    let pos = hx::line_pos(e.text,clamp(row,0,last_row(e)),e.docs[e.doc].revision);
+    let pos = hx::line_pos(active_text(e),clamp(row,0,last_row(e)),e.docs[e.doc].revision);
     goto_position(e,pos,extend);
 }
 
@@ -38,33 +38,33 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
     let op = if ext { cmd[7..] } else if starts_with(cmd,"move_") { cmd[5..] } else { cmd };
     if op == "char_left" || op == "char_right" {
         let delta = if op == "char_left" { -n } else { n };
-        hx::move_ranges_horizontally(e.text,e.ranges,delta,ext);
+        hx::move_ranges_horizontally(active_text(e),e.ranges,delta,ext);
     } else if op == "line_up" || op == "line_down" || op == "visual_line_up" || op == "visual_line_down" {
         let delta = if ends_with(op,"_up") { -n } else { n };
         let opts = display_options(e.config,e.docs[e.doc]);
         let node .= e.tree.nodes[e.tree.focus];
         if node.vp.height == 0 || (e.headless && opts.soft_wrap) {
-            tui::measure_viewport(e.text,node.vp,opts,node.area);
+            tui::measure_viewport(active_text(e),node.vp,opts,node.area);
         }
         let vp = node.vp;
         for &r in e.ranges {
-            if starts_with(op,"visual_") { r = tui::move_visual(e.text,r,delta,ext,vp,opts); }
-            else { r = tui::move_logical(e.text,r,delta,ext,vp,opts); }
+            if starts_with(op,"visual_") { r = tui::move_visual(active_text(e),r,delta,ext,vp,opts); }
+            else { r = tui::move_logical(active_text(e),r,delta,ext,vp,opts); }
         }
     } else if (starts_with(op,"next_") || starts_with(op,"prev_")) &&
               (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
         let kind = if find(op,"_long_") >= 0 { hx::LONG_WORD }
             else if find(op,"_sub_") >= 0 { hx::SUB_WORD } else { hx::WORD };
-        hx::move_words(e.text,e.ranges,n,starts_with(op,"next_"),ends_with(op,"_end"),kind,ext);
+        hx::move_words(active_text(e),e.ranges,n,starts_with(op,"next_"),ends_with(op,"_end"),kind,ext);
     } else if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" {
         let delta = if cmd == "goto_next_paragraph" { n } else { -n };
-        hx::move_paragraphs(e.text,e.ranges,delta,e.mode == Mode.Select,e.docs[e.doc].revision);
+        hx::move_paragraphs(active_text(e),e.ranges,delta,e.mode == Mode.Select,e.docs[e.doc].revision);
     } else if cmd == "goto_line" || cmd == "goto_file_start" || cmd == "extend_to_file_start" {
         if cmd != "goto_line" || e.count > 0 { goto_line(e,n-1,ext); }
     } else if cmd == "goto_last_line" || cmd == "extend_to_last_line" {
-        goto_position(e,hx::line_pos(e.text,last_row(e),e.docs[e.doc].revision),ext);
+        goto_position(e,hx::line_pos(active_text(e),last_row(e),e.docs[e.doc].revision),ext);
     } else if cmd == "goto_file_end" || cmd == "extend_to_file_end" {
-        goto_position(e,e.text.len,ext);
+        goto_position(e,active_text(e).len,ext);
     } else if cmd == "goto_last_modification" {
         let rev = e.history.revisions[e.docs[e.doc].branch.current];
         if rev.parent >= 0 { goto_position(e,rev.last_pos,e.mode == Mode.Select); }
@@ -78,32 +78,32 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         var line = hx::LineCursor {};
         var pos = 0;
         for &r in e.ranges {
-            let at = hx::cursor(e.text,r,true);
-            if hx::seek_line(e.text,line,at,e.docs[e.doc].revision) {
+            let at = hx::cursor(active_text(e),r,true);
+            if hx::seek_line(active_text(e),line,at,e.docs[e.doc].revision) {
                 pos = line.start;
-                if ends_with(cmd,"_line_end") { pos = max(line.start,hx::prev_grapheme(e.text,line.end)); }
+                if ends_with(cmd,"_line_end") { pos = max(line.start,hx::prev_grapheme(active_text(e),line.end)); }
                 else if ends_with(cmd,"_newline") { pos = line.end; }
                 else if ends_with(cmd,"_nonwhitespace") {
                     // RopeSliceExt::first_non_whitespace_char uses Rust's
                     // Unicode whitespace property, including vertical space.
-                    pos = hx::skip_space(e.text,line.start,line.end);
+                    pos = hx::skip_space(active_text(e),line.start,line.end);
                     if pos >= line.end { pos = -1; }
-                } else if column { pos = hx::offset_graphemes(e.text[..line.end],line.start,n-1); }
+                } else if column { pos = hx::offset_graphemes(active_text(e)[..line.end],line.start,n-1); }
             }
             if pos < 0 { continue; }
-            r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select),true);
+            r = hx::put_cursor(active_text(e),r,pos,ext || (!column && e.mode == Mode.Select),true);
         }
     } else if starts_with(cmd,"goto_window_") {
         let opts = display_options(e.config,e.docs[e.doc]);
         let node .= e.tree.nodes[e.tree.focus];
-        tui::measure_viewport(e.text,node.vp,opts,node.area);
+        tui::measure_viewport(active_text(e),node.vp,opts,node.area);
         let vp = node.vp;
         let off = min(opts.scrolloff,max(0,(vp.height-1)/2));
-        let last = tui::last_visual_line(e.text,vp,opts);
+        let last = tui::last_visual_line(active_text(e),vp,opts);
         let row = if ends_with(cmd,"top") { off+n-1 }
             else if ends_with(cmd,"bottom") { last-off-n+1 } else { last/2 };
-        let pos = tui::viewport_line(e.text,vp,opts,min(max(row,off),max(0,last-off)));
-        for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select,true); }
+        let pos = tui::viewport_line(active_text(e),vp,opts,min(max(row,off),max(0,last-off)));
+        for &r in e.ranges { r = hx::put_cursor(active_text(e),r,pos,e.mode == Mode.Select,true); }
     } else { return false; }
     normalize(e);
     return true;
@@ -113,7 +113,7 @@ fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
     let delta = if find(cmd,"prev") < 0 { n } else { -n };
     let extend = starts_with(cmd,"extend");
     let inclusive = find(cmd,"till") < 0;
-    hx::find_chars(e.text,e.ranges,ch,delta,inclusive,extend,e.docs[e.doc].revision);
+    hx::find_chars(active_text(e),e.ranges,ch,delta,inclusive,extend,e.docs[e.doc].revision);
     normalize(e);
 }
 
@@ -124,17 +124,17 @@ fn ensure_cursor(e: Editor&) {
     if !e.follow || e.quit || e.doc < 0 || e.tree.focus == 0 { return; }
     let opts = display_options(e.config,e.docs[e.doc]);
     let node .= e.tree.nodes[e.tree.focus];
-    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    tui::measure_viewport(active_text(e),node.vp,opts,node.area);
     let vp .= node.vp;
     let at = cursor(e);
-    let row = hx::line_number(e.text,at,opts.revision);
-    if tui::follow_annotations(e.text,vp,opts,at,row) { return; }
+    let row = hx::line_number(active_text(e),at,opts.revision);
+    if tui::follow_annotations(active_text(e),vp,opts,at,row) { return; }
     if tui::wraps(vp.width,opts) {
-        tui::follow_wrapped(e.text,vp,opts,at,row);
+        tui::follow_wrapped(active_text(e),vp,opts,at,row);
     } else {
         vp.wrap_offset = 0;
         vp.top = tui::scroll_to(vp.top,row,max(1,vp.height),opts.scrolloff);
-        let col = hx::visual_col(e.text,at,opts.tab_width,opts.revision);
+        let col = hx::visual_col(active_text(e),at,opts.tab_width,opts.revision);
         vp.left = tui::scroll_to(vp.left,col,max(1,vp.width),opts.scrolloff);
     }
 }
@@ -145,35 +145,35 @@ fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
     if !align && !single && !starts_with(cmd,"page_") && !starts_with(cmd,"half_page_") { return false; }
     let opts = display_options(e.config,e.docs[e.doc]);
     let node .= e.tree.nodes[e.tree.focus];
-    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    tui::measure_viewport(active_text(e),node.vp,opts,node.area);
     let vp .= node.vp;
     let height = max(1,vp.height);
     let at = cursor(e);
     if align {
         if cmd == "align_view_middle" {
             if !tui::wraps(vp.width,opts) {
-                vp.left = max(0,hx::visual_col(e.text,at,opts.tab_width,opts.revision)-vp.width/2);
+                vp.left = max(0,hx::visual_col(active_text(e),at,opts.tab_width,opts.revision)-vp.width/2);
             }
         } else {
             let where = if cmd == "align_view_top" { 0 }
                         else if cmd == "align_view_bottom" { height-1 } else { (height-1)/2 };
-            tui::align_view(e.text,vp,opts,at,where);
+            tui::align_view(active_text(e),vp,opts,at,where);
         }
     } else {
         let forward = !ends_with(cmd,"up");
         let amount = if single { count(e) } else if find(cmd,"half") >= 0 { height/2 } else { height };
         let delta = if forward { amount } else { -amount };
-        tui::scroll_rows(e.text,vp,opts,delta);
+        tui::scroll_rows(active_text(e),vp,opts,delta);
         let extend = e.mode == Mode.Select;
         if find(cmd,"cursor") >= 0 {
-            for &r in e.ranges { r = tui::move_visual(e.text,r,delta,extend,vp,opts); }
+            for &r in e.ranges { r = tui::move_visual(active_text(e),r,delta,extend,vp,opts); }
             normalize(e);
         } else {
             // Page scroll keeps existing cursors until the primary crosses
             // the scrolloff boundary. Only that range then moves.
             let off = min(opts.scrolloff,(height-1)/2);
             let row = if forward { off } else { height-off-1 };
-            let head = tui::scroll_boundary(e.text,vp,opts,row,forward);
+            let head = tui::scroll_boundary(active_text(e),vp,opts,row,forward);
             if (forward && head > at) || (!forward && head < at) {
                 let anchor = if extend { e.ranges[e.primary].anchor } else { head };
                 e.ranges[e.primary] = hx::range(anchor,head);
@@ -356,10 +356,10 @@ fn copy_selection(e: Editor&, forward: bool) {
     let revision = e.docs[e.doc].revision;
     var sources: CopySource[>..] = [];
     for r,i in e.ranges {
-        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor,true) };
-        let cursor = hx::cursor(e.text,r,true);
-        let a = hx::visual_coords_at_pos(e.text,anchor,tab,revision);
-        let h = if anchor == cursor { a } else { hx::visual_coords_at_pos(e.text,cursor,tab,revision) };
+        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(active_text(e),r.anchor,true) };
+        let cursor = hx::cursor(active_text(e),r,true);
+        let a = hx::visual_coords_at_pos(active_text(e),anchor,tab,revision);
+        let h = if anchor == cursor { a } else { hx::visual_coords_at_pos(active_text(e),cursor,tab,revision) };
         // Byte offsets in one document are bounded below 1 GiB, so row
         // indices and their differences fit signed 32-bit words.
         sources.push(CopySource { anchor:a.col,head:h.col,row:a.row as i32,
@@ -370,7 +370,7 @@ fn copy_selection(e: Editor&, forward: bool) {
     var copies: hx::Range[>..] = [];
     var result: hx::Range[>..] = [];
     let limit = selection_limit();
-    if !copy_targets(e.text,sources,forward,count(e),tab,revision,selected,limit,copies) ||
+    if !copy_targets(active_text(e),sources,forward,count(e),tab,revision,selected,limit,copies) ||
        !combine_copies(e.ranges,copies,limit,result) {
         let _ = edit_failure(e,hx::EditFailure.Selection);
         return;
@@ -459,15 +459,15 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     let len = e.ranges.len;
     if cmd == "select_mode" {
         for &r in e.ranges {
-            if r.head == r.anchor && r.head == e.text.len {
+            if r.head == r.anchor && r.head == active_text(e).len {
                 // Starting a selection at EOF creates a new one-grapheme
                 // range. Its old vertical column belonged to the EOF gap.
-                r = hx::range(hx::prev_grapheme(e.text,r.head),r.head);
+                r = hx::range(hx::prev_grapheme(active_text(e),r.head),r.head);
             }
         }
         e.mode = Mode.Select;
     } else if cmd == "exit_select_mode" { e.mode = Mode.Normal; }
-    else if cmd == "select_all" { select(e,hx::range(0,e.text.len)); }
+    else if cmd == "select_all" { select(e,hx::range(0,active_text(e).len)); }
     else if cmd == "keep_primary_selection" {
         let r = e.ranges[e.primary];
         select(e,hx::range(r.anchor,r.head));
@@ -487,14 +487,14 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "rotate_selections_first" { e.primary = 0; }
     else if cmd == "rotate_selections_last" { e.primary = len-1; }
     else if cmd == "split_selection_on_newline" {
-        if !hx::split_lines_bounded(e.text,e.ranges,e.primary,selection_limit()) {
+        if !hx::split_lines_bounded(active_text(e),e.ranges,e.primary,selection_limit()) {
             let _ = edit_failure(e,hx::EditFailure.Selection);
         }
     }
     else if cmd == "merge_selections" { hx::merge_ranges(e.ranges,e.primary); }
     else if cmd == "merge_consecutive_selections" { hx::merge_consecutive_ranges(e.ranges,e.primary); }
     else if cmd == "collapse_selection" {
-        for &r in e.ranges { r = hx::point(hx::cursor(e.text,r,true)); }
+        for &r in e.ranges { r = hx::point(hx::cursor(active_text(e),r,true)); }
     } else if cmd == "flip_selections" {
         for &r in e.ranges { r = hx::flip(r); }
     } else if cmd == "ensure_selections_forward" {
@@ -506,8 +506,8 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
         for r in e.ranges {
             // Trim Unicode whitespace scalars before aligning graphemes.
             // A combining mark attached to a space remains selected.
-            let a = hx::skip_space(e.text,hx::lo(r),hx::hi(r));
-            let b = hx::trim_space_end(e.text,a,hx::hi(r));
+            let a = hx::skip_space(active_text(e),hx::lo(r),hx::hi(r));
+            let b = hx::trim_space_end(active_text(e),a,hx::hi(r));
             if a < b { kept.push(hx::with_direction(hx::range(a,b),r.head >= r.anchor)); }
         }
         if kept.len > 0 {
@@ -524,7 +524,7 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
               cmd == "extend_to_line_bounds" || cmd == "shrink_to_line_bounds" {
         let main = e.ranges[e.primary];
         let below = if cmd == "extend_line" { main.head >= main.anchor } else { ends_with(cmd,"below") };
-        select_lines(e.text,e.ranges,cmd,n,below,e.docs[e.doc].revision);
+        select_lines(active_text(e),e.ranges,cmd,n,below,e.docs[e.doc].revision);
     } else { return false; }
     normalize(e);
     return true;

@@ -54,7 +54,7 @@ def run(size):
             for i in range(size):
                 stream.write(block)
                 expected.update(block if i + 1 < size else block[:-1] + b"more\n")
-        exercise(path, expected, "geglAmore<esc>uUggIbegin<esc>:w<ret>", f"{size} MiB")
+        exercise(path, expected, "geglAmore<esc>uUggIbegin<esc>uU:w<ret>", f"{size} MiB")
 
 
 def multi_edit(size):

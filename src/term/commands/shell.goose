@@ -59,7 +59,7 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
         if i == 0 || pipe {
             out.clear();
             err.clear();
-            let input = hx::fragment(e.text,r);
+            let input = hx::fragment(active_text(e),r);
             let ok = run_shell(e,cmd,if pipe { input } else { "" },out,err);
             if filter {
                 if ok {

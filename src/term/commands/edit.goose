@@ -23,8 +23,8 @@ fn exit_select(e: Editor&) {
 
 fn yank(e: Editor&, name: i64, primary_only: bool, joined: bool, sep: const u8[:]) -> bool {
     var values = reg::Values {};
-    if primary_only { reg::add(values,hx::fragment(e.text,e.ranges[e.primary])); }
-    else { for r in e.ranges { reg::add(values,hx::fragment(e.text,r)); } }
+    if primary_only { reg::add(values,hx::fragment(active_text(e),e.ranges[e.primary])); }
+    else { for r in e.ranges { reg::add(values,hx::fragment(active_text(e),r)); } }
     if joined {
         var line: u8[>..] = [];
         let limit = unix::document_limit();
@@ -59,8 +59,8 @@ fn linewise(e: const Editor&) -> bool {
     for r in e.ranges {
         let start = hx::lo(r);
         let end = hx::hi(r);
-        if start != hx::line_start(e.text,start) || !contains(e.text[start..end],'\n') { return false; }
-        if end < e.text.len && e.text[end-1] != '\n' { return false; }
+        if start != hx::line_start(active_text(e),start) || !contains(active_text(e)[start..end],'\n') { return false; }
+        if end < active_text(e).len && active_text(e)[end-1] != '\n' { return false; }
     }
     return true;
 }
@@ -141,13 +141,13 @@ fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
             continue;
         }
         var pos = 0;
-        if action == Paste.Cursor { pos = hx::cursor(e.text,r,true); }
+        if action == Paste.Cursor { pos = hx::cursor(active_text(e),r,true); }
         else {
             pos = if action == Paste.Before { hx::lo(r) } else { hx::hi(r) };
             if lines {
                 let at = if action == Paste.Before { pos } else { max(hx::lo(r),pos-1) };
-                let _ = hx::seek_line(e.text,line,at,e.docs[e.doc].revision);
-                pos = if action == Paste.Before { line.start } else { min(line.lf+1,e.text.len) };
+                let _ = hx::seek_line(active_text(e),line,at,e.docs[e.doc].revision);
+                pos = if action == Paste.Before { line.start } else { min(line.lf+1,active_text(e).len) };
             }
         }
         let start = pos+t.offset;
@@ -181,7 +181,7 @@ fn replace_char(e: Editor&, ch: i64) {
     if ch == '\n' { unit.append(eol(e.docs[e.doc])); }
     else { push_utf8(unit,ch); }
     for r in e.ranges {
-        let text = hx::fragment(e.text,r);
+        let text = hx::fragment(active_text(e),r);
         var pos = 0;
         var count = 0;
         while pos < text.len { pos = hx::next_grapheme(text,pos,true); count += 1; }
@@ -202,7 +202,7 @@ fn transform_case(e: Editor&, cmd: const u8[:]) {
                  else { hx::LetterCase.Lower };
     for r in e.ranges {
         let a = t.data.len;
-        if !hx::case_bounded(hx::fragment(e.text,r),action,t.data,t.budget.bytes) {
+        if !hx::case_bounded(hx::fragment(active_text(e),r),action,t.data,t.budget.bytes) {
             t.failure = hx::EditFailure.Document;
             break;
         }
@@ -222,7 +222,7 @@ fn reorder(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
     for r,i in e.ranges {
         let index = if reverse { len-1-i } else { (i+len-delta)%len };
-        hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(e.text,e.ranges[index]));
+        hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(active_text(e),e.ranges[index]));
     }
     let primary = if reverse { len-1-e.primary } else { (e.primary+len+delta)%len };
     e.primary = primary;
@@ -232,7 +232,7 @@ fn reorder(e: Editor&, cmd: const u8[:]) {
 fn toggle_comments(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
-    hx::toggle_comments(e.text,e.ranges,e.primary,cmd,e.docs[e.doc].language,t,e.docs[e.doc].revision);
+    hx::toggle_comments(active_text(e),e.ranges,e.primary,cmd,e.docs[e.doc].language,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
     exit_select(e);
 }
@@ -240,7 +240,7 @@ fn toggle_comments(e: Editor&, cmd: const u8[:]) {
 fn join_selections(e: Editor&, select_space: bool) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
-    hx::join_selections(e.text,e.ranges,e.docs[e.doc].language,select_space,t,e.docs[e.doc].revision);
+    hx::join_selections(active_text(e),e.ranges,e.docs[e.doc].language,select_space,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
 }
 
@@ -255,10 +255,10 @@ fn align_selections(e: Editor&) {
     var index = 0;
     var offset = 0;
     for r in e.ranges {
-        let first = hx::seek_line(e.text,line,hx::lo(r),revision);
+        let first = hx::seek_line(active_text(e),line,hx::lo(r),revision);
         if hx::hi(r) > line.lf { fail(e,"align cannot work with multi line selections"); return; }
         if first { index = 0; offset = 0; }
-        let column = hx::column_at_byte(e.text,line.start,r.head,tab,revision).visual;
+        let column = hx::column_at_byte(active_text(e),line.start,r.head,tab,revision).visual;
         if widths.len == index { widths.push(0); }
         widths[index] = max(widths[index],column-offset);
         coords.push(Alignment { first:first, column:column });

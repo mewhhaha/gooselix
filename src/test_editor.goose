@@ -86,10 +86,10 @@ fn interactive_insert_tests() {
                     else { for _ in n { editor::insert_char(e,ch); } }
                     assert(!e.error);
                     if grouped {
-                        assert(e.text[..] == text[..]);
+                        assert(editor::active_text(e)[..] == text[..]);
                         assert(e.ranges[..] == expected[..] && e.primary == primary);
                     } else {
-                        text.append(e.text);
+                        text.append(editor::active_text(e));
                         expected.append(e.ranges);
                         primary = e.primary;
                     }
@@ -246,7 +246,7 @@ fn picker_buffer_tests() {
     editor::picker_buffers(e);
     assert(e.candidates.len == 2 && e.targets[0].doc == other && e.targets[1].doc == first);
     editor::picker_preview(e);
-    assert(e.preview_doc == other && e.preview.len == 0 && editor::picker_preview_text(e) == e.text);
+    assert(e.preview_doc == other && e.preview.len == 0 && editor::picker_preview_text(e) == editor::active_text(e));
     assert(editor::picker_preview_options(e).language == "python");
     assert(e.preview_line == 0 && e.preview_last_line == 0);
     let previous = e.preview_revision;
@@ -267,7 +267,7 @@ fn picker_buffer_tests() {
     editor::picker_key(e,"A-ret",action);
     assert(e.doc == first && e.picker == "buffer_picker");
     // The same preview now belongs to the active editor.
-    assert(editor::picker_preview_text(e) == e.text && e.preview.len == 0);
+    assert(editor::picker_preview_text(e) == editor::active_text(e) && e.preview.len == 0);
     editor::hide_picker(e);
     assert(editor::picker_preview_doc(e) < 0 && editor::picker_preview_options(e).revision == -1);
     editor::release(e);
@@ -329,7 +329,7 @@ fn picker_jump_tests() {
     assert(e.ranges.len == 2 && e.primary == 1);
     assert(e.ranges[0] == hx::range(0,4) && e.ranges[1] == hx::range(9,7));
     hx::reset(t);
-    hx::change(t,0,e.text.len,"x");
+    hx::change(t,0,editor::active_text(e).len,"x");
     assert(editor::apply(e,t));
     assert(editor::picker_command(e,"last_picker"));
     e.choice = 0;
@@ -484,7 +484,7 @@ fn completion_capacity_tests() {
     assert(e.error && e.status == "Edit exceeds the document size limit for this build");
     assert(e.ranges.len == 2 && e.ranges[0] == left && e.ranges[1] == right && e.primary == primary);
     assert(e.docs[e.doc].branch == previous && e.history.data.len == size && e.insert_changes.len == 0);
-    assert(editor::run_keys(e,"<esc>u") && e.text == source);
+    assert(editor::run_keys(e,"<esc>u") && editor::active_text(e) == source);
     editor::stop(e);
 
     svc::clear_result();
@@ -567,9 +567,9 @@ fn main() {
     editor::switch(e,editor::new_buffer(e,"test.rs","hello"));
     editor::switch(e,editor::new_buffer(e,"foo.py","world"));
     editor::switch(e,0);
-    assert(e.text=="hello");
+    assert(editor::active_text(e)=="hello");
     picker_prompt_tests(e);
-    assert(editor::run_keys(e,"iabc<esc>") && e.text == "abchello");
+    assert(editor::run_keys(e,"iabc<esc>") && editor::active_text(e) == "abchello");
     e.config.lsp = false;
     editor::sync_services(e);
     let _ = editor::service_tick(e);

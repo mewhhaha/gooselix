@@ -105,7 +105,7 @@ fn prompt_history(e: Editor&, direction: i64) -> bool {
     } else { e.prompt_history = clamp(e.prompt_history+direction,0,length-1); }
     e.prompt.clear();
     if id == '#' { format(e.prompt,e.prompt_history+1); }
-    else if id == '.' { e.prompt.append(hx::fragment(e.text,e.ranges[e.prompt_history])); }
+    else if id == '.' { e.prompt.append(hx::fragment(active_text(e),e.ranges[e.prompt_history])); }
     else if values.items.len > 0 { e.prompt.append(reg::get(values,e.prompt_history)); }
     else { e.prompt.append(reg::stored_value(entry,e.prompt_history)); }
     e.prompt_pos = e.prompt.len;
@@ -221,8 +221,8 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
         return;
     }
     if key == "C-s" {
-        let word = hx::textobject_word(e.text,e.ranges[e.primary],false,false);
-        line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,hx::fragment(e.text,word));
+        let word = hx::textobject_word(active_text(e),e.ranges[e.primary],false,false);
+        line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,hx::fragment(active_text(e),word));
         update_prompt(e);
         return;
     }

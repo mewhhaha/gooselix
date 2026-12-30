@@ -155,7 +155,7 @@ fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {
 
 fn next_search_rows(e: const Editor&, s: WorkspaceScan&, deadline: i64) -> hgrep::Rows, bool {
     if s.document >= 0 {
-        let text = if s.document == e.doc { e.text[..] } else { stored_text(e.docs[s.document]) };
+        let text = if s.document == e.doc { active_text(e)[..] } else { stored_text(e.docs[s.document]) };
         return hgrep::view_rows(workspace_regex,workspace_machine,s.decoder,text,s.cursor,s.multiline,deadline),false;
     }
     return hgrep::scan_block(workspace_regex,workspace_machine,s.decoder,s.text,s.cursor,s.multiline,deadline);

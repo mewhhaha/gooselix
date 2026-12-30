@@ -71,7 +71,7 @@ fn sync_services(e: Editor&) {
         if hidden {
             svc::prune_scratches() { id => id < e.docs.len && e.docs[id].active };
         }
-        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding,doc.revision,e.doc);
+        svc::sync(doc.path,active_text(e),language,e.cwd,doc.encoding,doc.revision,e.doc);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];

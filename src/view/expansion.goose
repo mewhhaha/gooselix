@@ -24,11 +24,11 @@ let VARIABLES: const u8[:][11] = [
 
 fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     let r = e.ranges[e.primary];
-    if name == "cursor_line" { format(out,hx::line_number(e.text,editor::cursor(e),e.docs[e.doc].revision) + 1); }
-    else if name == "cursor_column" { format(out,hx::raw_col(e.text,editor::cursor(e),e.docs[e.doc].revision) + 1); }
-    else if name == "selection" { out.append(hx::fragment(e.text,r)); }
+    if name == "cursor_line" { format(out,hx::line_number(editor::active_text(e),editor::cursor(e),e.docs[e.doc].revision) + 1); }
+    else if name == "cursor_column" { format(out,hx::raw_col(editor::active_text(e),editor::cursor(e),e.docs[e.doc].revision) + 1); }
+    else if name == "selection" { out.append(hx::fragment(editor::active_text(e),r)); }
     else if name == "selection_line_start" || name == "selection_line_end" {
-        let a,b = hx::line_range(e.text,r,e.docs[e.doc].revision);
+        let a,b = hx::line_range(editor::active_text(e),r,e.docs[e.doc].revision);
         format(out,if name == "selection_line_start" { a + 1 } else { b + 1 });
     } else if name == "current_working_directory" { out.append(e.cwd); }
     else if name == "workspace_directory" { out.append(e.root); }

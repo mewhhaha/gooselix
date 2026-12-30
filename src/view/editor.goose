@@ -103,7 +103,8 @@ root struct Editor {
     file_events: FileEvent[>..] = [],
     event_paths: u8[>..] = [],
     save_due: i64 = -1,
-    text: u8[>..] = [],
+    text_bytes: u8[>..] = [],
+    window: hx::TextWindow = hx::TextWindow {},
     ranges: hx::Range[>..] = [],
     primary: i64 = 0,
     mode: Mode = Mode.Normal,
@@ -293,7 +294,13 @@ fn fail(e: Editor&, msg: const u8[:]) {
     if e.strict { e.exit_code = 1; }
 }
 
-fn normalize(e: Editor&) { hx::ensure_invariants(e.text,e.ranges,e.primary); }
+// The first logical byte can move inside the active buffer. Inactive
+// documents, histories and service snapshots store only document bytes.
+inline fn active_text(e: const Editor&) -> const u8[:] {
+    return e.text_bytes[e.window.start..];
+}
+
+fn normalize(e: Editor&) { hx::ensure_invariants(active_text(e),e.ranges,e.primary); }
 
 fn select(e: Editor&, r: hx::Range) {
     e.ranges.clear();
@@ -302,7 +309,7 @@ fn select(e: Editor&, r: hx::Range) {
     normalize(e);
 }
 
-fn cursor(e: const Editor&) -> i64 { hx::cursor(e.text,e.ranges[e.primary]) }
+fn cursor(e: const Editor&) -> i64 { hx::cursor(active_text(e),e.ranges[e.primary]) }
 fn count(e: const Editor&) -> i64 { max(1,e.count) }
 fn selected_register(e: const Editor&, fallback: i64) -> i64 {
     if e.register >= 0 { e.register } else { fallback }
@@ -312,7 +319,7 @@ fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
 fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1) {
     var short: u8[>..] = [];
     let file = if name == '%' { path::display(e.docs[e.doc].path,e.cwd,short) } else { "" };
-    reg::read(e.registers,name,e.text,e.ranges,file,out,limit);
+    reg::read(e.registers,name,active_text(e),e.ranges,file,out,limit);
 }
 
 fn register_write_error(e: const Editor&, name: i64, out: u8[>..]&) {
@@ -338,7 +345,7 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     if !e.config.auto_pairs { return; }
     let doc = e.docs[e.doc];
     let id = if ch == -2 || e.ranges.len == 0 { doc.language }
-             else { hx::pair_language(e.text,e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
+             else { hx::pair_language(active_text(e),e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
     if id >= 0 && syntax::language(id).pairs != "default" {
         load_pairs(syntax::language(id).pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }
@@ -357,7 +364,7 @@ fn checkpoint(e: Editor&) {
     let id = e.docs[e.doc].branch.current;
     hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary);
     if id == e.docs[e.doc].branch.current {
-        map_committed(e.jumps,e.doc,e.history,id,e.text);
+        map_committed(e.jumps,e.doc,e.history,id,active_text(e));
     }
 }
 
@@ -434,15 +441,16 @@ fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
     let old = e.doc;
     let old_view = if source < 0 { e.tree.focus } else { source };
     if old != doc {
-        if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,e.text); }
-        e.text.clear();
-        e.text.append(stored_text(e.docs[doc]));
+        if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
+        e.window.start = 0;
+        e.text_bytes.clear();
+        e.text_bytes.append(stored_text(e.docs[doc]));
         release_text(e.docs[doc]);
     }
     e.tree.focus = view;
     e.tree.nodes[view].doc = doc;
     e.doc = doc;
-    hx::index_lines(e.text,e.docs[doc].revision);
+    hx::index_lines(active_text(e),e.docs[doc].revision);
     e.serial += 1;
     e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
@@ -587,7 +595,7 @@ fn selection_limit() -> i64 { unix::document_limit()/32 }
 
 fn edit_budget(e: const Editor&, insert_only: bool) -> hx::EditBudget {
     let limit = unix::document_limit();
-    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-e.text.len;
+    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-active_text(e).len;
     return hx::EditBudget {
         bytes: if insert_only { max(0,space) } else { limit },
         history: max(0,limit-e.history.data.len),
@@ -618,7 +626,7 @@ fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
     var ranges: hx::Range[>..] = [];
     var primary = e.primary;
     if t.selection.len > 0 { ranges.append(t.selection); }
-    else { ranges.append(e.ranges); hx::map_ranges(e.text,t,ranges[..]); }
+    else { ranges.append(e.ranges); hx::map_ranges(active_text(e),t,ranges[..]); }
     hx::normalize(ranges,primary);
     return ranges.len <= available;
 }
@@ -626,11 +634,11 @@ fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
 fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     if t.failure != hx::EditFailure.None { return edit_failure(e,t.failure); }
     if t.edits.len == 0 && t.selection.len == 0 { return true; }
-    if !hx::prepare(t,e.text.len) {
+    if !hx::prepare(t,active_text(e).len) {
         fail(e,"Overlapping or invalid edits");
         return false;
     }
-    let growth = max(0,e.text.len+t.offset-e.docs[e.doc].reserved_bytes);
+    let growth = max(0,active_text(e).len+t.offset-e.docs[e.doc].reserved_bytes);
     if growth > unix::document_limit()-e.reserved_bytes {
         return edit_failure(e,hx::EditFailure.Document);
     }
@@ -642,20 +650,21 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     e.docs[e.doc].reserved_bytes += growth;
     let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
-        hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
+        hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
-        map_view_positions(e.tree,e.views,e.doc,e.text,t,before);
-        map_panes(e.views,e.tree.focus,e.doc,e.text,t,true);
+        map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
+        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
         changed(e);
         if e.service_active && e.doc == e.synced_doc && e.synced_revision == before {
             svc::record_transaction(e.docs[e.doc].path,t,e.docs[e.doc].revision);
         }
     }
-    hx::apply_changes(e.text,e.ranges,e.primary,t);
+    e.window.limit = unix::document_limit();
+    hx::apply_window(e.text_bytes,e.window,e.ranges,e.primary,t);
     if t.edits.len > 0 {
-        hx::update_lines(e.text,t,before,e.docs[e.doc].revision);
-        finish_view_positions(e.tree,e.views,e.doc,e.text,e.docs[e.doc].revision);
-        map_panes(e.views,e.tree.focus,e.doc,e.text,t,false);
+        hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
+        finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
+        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
     }
     return true;
 }
@@ -667,7 +676,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         return;
     }
     checkpoint(e);
-    let moved,complete = hx::travel_steps_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
+    let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,e.text_bytes,e.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before { map_view_positions(e.tree,e.views,e.doc,src,t,e.docs[e.doc].revision); }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
@@ -677,8 +686,8 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         if !moved { return; }
     }
     changed(e);
-    hx::index_lines(e.text,e.docs[e.doc].revision);
-    finish_view_positions(e.tree,e.views,e.doc,e.text,e.docs[e.doc].revision);
+    hx::index_lines(active_text(e),e.docs[e.doc].revision);
+    finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
 }
 
 fn push_jump(e: Editor&) {

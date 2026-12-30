@@ -68,7 +68,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
             write_stdout(out);
         } else {
             if e.error { let _ = report(e.status); }
-            write_stdout(e.text);
+            write_stdout(editor::active_text(e));
         }
     } else if !editor::interactive(e) { return report(e.status); }
     return e.exit_code;

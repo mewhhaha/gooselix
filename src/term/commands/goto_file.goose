@@ -80,7 +80,7 @@ fn open_selection(e: Editor&, layout: i64) {
     }
     var paths = reg::Values {};
     for r in fallback {
-        let value = selection_path(e.text,r,fallback.len == 1);
+        let value = selection_path(active_text(e),r,fallback.len == 1);
         if value.len > 0 { reg::add(paths,value); }
     }
     for url in split(urls,0) { if url.len > 0 { open_url(e,url,layout); } }

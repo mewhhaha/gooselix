@@ -22,11 +22,11 @@ fn word_jump(e: Editor&, extend: bool) {
     let limit = e.alphabet.len*e.alphabet.len;
     if limit == 0 { return; }
     let vp = e.tree.nodes[e.tree.focus].vp;
-    let start = hx::line_pos(e.text,vp.top,e.docs[e.doc].revision);
+    let start = hx::line_pos(active_text(e),vp.top,e.docs[e.doc].revision);
     let height = if vp.height > 0 { vp.height } else { max(1,e.tree.nodes[e.tree.focus].area.height-1) };
-    let end = hx::line_pos(e.text,vp.top+height,e.docs[e.doc].revision);
+    let end = hx::line_pos(active_text(e),vp.top+height,e.docs[e.doc].revision);
     let pos = cursor(e);
-    hx::jump_words(e.text,start,end,pos,limit,e.labels);
+    hx::jump_words(active_text(e),start,end,pos,limit,e.labels);
     e.label_extend = extend;
     e.label_first = -1;
 }

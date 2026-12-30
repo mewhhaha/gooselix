@@ -37,7 +37,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
     for &doc,i in e.docs {
         if !doc.active { continue; }
         let manual = doc.manual_language;
-        let text = if i == e.doc { e.text[..] } else { stored_text(doc) };
+        let text = if i == e.doc { active_text(e)[..] } else { stored_text(doc) };
         let id = syntax::language_id(manual);
         if manual.len > 0 && (id >= 0 || manual == "text" || manual == "plaintext") {
             set_language(doc,id);
@@ -55,7 +55,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
     }
     if e.doc >= 0 {
         ts::activate(syntax::language_name(e.docs[e.doc].language));
-        hx::index_lines(e.text,e.docs[e.doc].revision);
+        hx::index_lines(active_text(e),e.docs[e.doc].revision);
         refresh_pairs(e);
     }
     e.syntax_stack.clear();

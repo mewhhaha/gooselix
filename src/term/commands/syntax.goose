@@ -17,20 +17,20 @@ import term.commands.insert;
 fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
     let syntax = e.docs[e.doc].language >= 0;
     if ch == 'w' || ch == 'W' {
-        hx::textobject_words(e.text,e.ranges,around,ch == 'W');
+        hx::textobject_words(active_text(e),e.ranges,around,ch == 'W');
     } else if ch == 'p' {
-        hx::textobject_paragraphs(e.text,e.ranges,around,n,e.docs[e.doc].revision);
+        hx::textobject_paragraphs(active_text(e),e.ranges,around,n,e.docs[e.doc].revision);
     } else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
         if syntax {
-            for &r in e.ranges { r = hx::textobject_syntax(e.text,r,ch,around,e.docs[e.doc].revision); }
+            for &r in e.ranges { r = hx::textobject_syntax(active_text(e),r,ch,around,e.docs[e.doc].revision); }
         }
     } else if ch == 'm' || ch >= 128 || !hx::char_is_word(ch) || ch == '_' {
         let code = if ch == 'm' { -1 } else { ch };
         if syntax {
             for &r in e.ranges {
-                r = hx::textobject_pair_syntax(e.text,r,code,around,n,e.docs[e.doc].revision);
+                r = hx::textobject_pair_syntax(active_text(e),r,code,around,n,e.docs[e.doc].revision);
             }
-        } else { hx::textobject_pairs(e.text,e.ranges,code,around,n); }
+        } else { hx::textobject_pairs(active_text(e),e.ranges,code,around,n); }
     }
     normalize(e);
 }
@@ -39,7 +39,7 @@ fn prepare_surround(e: Editor&, ch: i64, preview: bool) -> bool {
     e.surround_positions.clear();
     let code = if ch == 'm' { -1 } else { ch };
     let doc = e.docs[e.doc];
-    let err = hx::surround_positions(e.text,e.ranges,code,count(e),e.surround_positions,doc.language>=0,doc.revision);
+    let err = hx::surround_positions(active_text(e),e.ranges,code,count(e),e.surround_positions,doc.language>=0,doc.revision);
     if err.len > 0 { fail(e,err); return false; }
     if preview {
         e.surround_saved.clear();
@@ -92,7 +92,7 @@ fn surround(e: Editor&, cmd: const u8[:], ch: i64, target: i64 = -1) {
         } else if !prepare_surround(e,ch,false) { return; }
         // Keep each pair's direction until prepare() sorts the transaction.
         for pos,i in e.surround_positions {
-            hx::change(t,pos,hx::next_char(e.text,pos),if i%2 == 0 { open } else { close });
+            hx::change(t,pos,hx::next_char(active_text(e),pos),if i%2 == 0 { open } else { close });
         }
     }
     let _ = apply(e,t);
@@ -127,21 +127,21 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "match_brackets" {
         if syntax {
             for &r in e.ranges {
-                let pos = hx::cursor(e.text,r);
-                let dest = hx::find_matching_bracket_fuzzy(e.text,pos,e.docs[e.doc].revision);
-                if dest >= 0 { r = hx::put_cursor(e.text,r,dest,extend); }
+                let pos = hx::cursor(active_text(e),r);
+                let dest = hx::find_matching_bracket_fuzzy(active_text(e),pos,e.docs[e.doc].revision);
+                if dest >= 0 { r = hx::put_cursor(active_text(e),r,dest,extend); }
             }
-        } else { hx::match_brackets_plaintext(e.text,e.ranges,extend); }
+        } else { hx::match_brackets_plaintext(active_text(e),e.ranges,extend); }
     } else if cmd == "move_parent_node_end" || cmd == "extend_parent_node_end" ||
               cmd == "move_parent_node_start" || cmd == "extend_parent_node_start" ||
               (cmd == "smart_tab" && tab_jumps(e)) {
         if !syntax { return true; }
         for &r in e.ranges {
-            r = hx::move_parent_node_end(e.text,r,!ends_with(cmd,"start"),starts_with(cmd,"extend"),e.docs[e.doc].revision);
+            r = hx::move_parent_node_end(active_text(e),r,!ends_with(cmd,"start"),starts_with(cmd,"extend"),e.docs[e.doc].revision);
         }
     } else if cmd == "select_all_children" || cmd == "select_all_siblings" {
         if !syntax { return true; }
-        hx::select_children(e.text,e.ranges,e.primary,cmd == "select_all_siblings",e.docs[e.doc].revision);
+        hx::select_children(active_text(e),e.ranges,e.primary,cmd == "select_all_siblings",e.docs[e.doc].revision);
     } else if cmd == "expand_selection" || cmd == "shrink_selection" ||
               cmd == "select_next_sibling" || cmd == "select_prev_sibling" {
         if !syntax { return true; }
@@ -149,9 +149,9 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
         var original: hx::Range[>..] = [];
         if cmd == "expand_selection" { original.append(e.ranges); }
         for &r in e.ranges {
-            if cmd == "expand_selection" { r = hx::expand_selection(e.text,r,e.docs[e.doc].revision); }
-            else if cmd == "shrink_selection" { r = hx::shrink_selection(e.text,r,e.docs[e.doc].revision); }
-            else { r = hx::select_sibling(e.text,r,cmd == "select_next_sibling",e.docs[e.doc].revision); }
+            if cmd == "expand_selection" { r = hx::expand_selection(active_text(e),r,e.docs[e.doc].revision); }
+            else if cmd == "shrink_selection" { r = hx::shrink_selection(active_text(e),r,e.docs[e.doc].revision); }
+            else { r = hx::select_sibling(active_text(e),r,cmd == "select_next_sibling",e.docs[e.doc].revision); }
         }
         if original.len > 0 && original[..] != e.ranges[..] {
             e.syntax_stack.push(hx::snapshot(e.history,original,e.primary));
@@ -163,7 +163,7 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
         push_jump(e);
         let delta = if starts_with(cmd,"goto_next_") { count(e) } else { -count(e) };
         for &r in e.ranges {
-            let next = hx::goto_object(e.text,r,code,delta,e.docs[e.doc].revision);
+            let next = hx::goto_object(active_text(e),r,code,delta,e.docs[e.doc].revision);
             if extend { r = hx::range(r.anchor,if next.head < r.anchor { next.anchor } else { next.head }); }
             else { r = hx::with_direction(next,delta > 0); }
         }

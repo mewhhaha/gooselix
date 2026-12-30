@@ -31,7 +31,7 @@ fn placements(text: const u8[:], revision: i64, opts: const cli::Args&, first: i
 fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: i64, first: bool) {
     if first || split != 0 { switch(e,id,split); }
     if id == e.doc {
-        placements(e.text,e.docs[id].revision,opts,start,e.ranges);
+        placements(active_text(e),e.docs[id].revision,opts,start,e.ranges);
         e.primary = 0;
         normalize(e);
         return;
@@ -85,7 +85,7 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
             t.selection.push(hx::point(0));
             if !apply(e,t) { return false; }
             checkpoint(e);
-            detect(e.docs[id],e.text);
+            detect(e.docs[id],active_text(e));
         }
         e.docs[id].bom = bom;
         e.docs[id].encoding.clear();

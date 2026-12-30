@@ -61,15 +61,15 @@ struct SearchLine { bounds: hx::LineCursor = hx::LineCursor {}, row: i64 = -1 }
 fn center_search_hit(e: Editor&, opts: const tui::Options&, line: SearchLine&) {
     if e.tree.focus == 0 { return; }
     let node .= e.tree.nodes[e.tree.focus];
-    if line.row < 0 { tui::measure_viewport(e.text,node.vp,opts,node.area); }
+    if line.row < 0 { tui::measure_viewport(active_text(e),node.vp,opts,node.area); }
     let at = cursor(e);
     // Geometry and document text stay fixed throughout a counted search.
     // Reuse the current line and recognize adjacent rows by their LF gap.
     let before = line.bounds;
-    if hx::seek_line(e.text,line.bounds,at,opts.revision) {
+    if hx::seek_line(active_text(e),line.bounds,at,opts.revision) {
         if line.row >= 0 && before.lf+1 == line.bounds.start { line.row += 1; }
         else if line.row >= 0 && line.bounds.lf+1 == before.start { line.row -= 1; }
-        else { line.row = hx::line_number(e.text,at,opts.revision); }
+        else { line.row = hx::line_number(active_text(e),at,opts.revision); }
     }
     let row = line.row;
     let vp = node.vp;
@@ -77,13 +77,13 @@ fn center_search_hit(e: Editor&, opts: const tui::Options&, line: SearchLine&) {
     let wrapped = tui::wraps(vp.width,opts);
     var outside = row < vp.top || row >= vp.top+height;
     if wrapped && !outside {
-        let start = tui::visual_offset(e.text,vp,opts,0);
-        let past = tui::visual_offset(e.text,vp,opts,height);
+        let start = tui::visual_offset(active_text(e),vp,opts,0);
+        let past = tui::visual_offset(active_text(e),vp,opts,height);
         outside = at < start.byte || (past.moved == height && at >= past.byte);
     }
-    if outside { tui::align_view(e.text,node.vp,opts,at,(height-1)/2); }
+    if outside { tui::align_view(active_text(e),node.vp,opts,at,(height-1)/2); }
     else if !wrapped {
-        let column = hx::column_at_byte(e.text,line.bounds.start,at,opts.tab_width,opts.revision).visual;
+        let column = hx::column_at_byte(active_text(e),line.bounds.start,at,opts.tab_width,opts.revision).visual;
         node.vp.left = tui::scroll_to(vp.left,column,max(1,vp.width),0);
     }
 }
@@ -111,7 +111,7 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
         remaining -= 1;
         let before = e.ranges[e.primary];
         let length = e.ranges.len+displaced.len;
-        if !hx::search_buffered(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search,displaced) { break; }
+        if !hx::search_buffered(active_text(e),e.ranges,e.primary,direction,extend,e.config.wrap_search,displaced) { break; }
         if e.ranges.len+displaced.len > limit {
             e.ranges.clear();
             e.ranges.append(saved);
@@ -151,7 +151,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     if pattern.len == 0 { return; }
     var err: u8[>..] = [];
     let doc .= e.docs[e.doc];
-    if !hx::prepare_query(e.text,pattern,e.config.smart_case,err,eol(doc),doc.revision) {
+    if !hx::prepare_query(active_text(e),pattern,e.config.smart_case,err,eol(doc),doc.revision) {
         restore_prompt_ranges(e);
         restore_prompt_view(e);
         if commit && !e.headless { show_popup(e,"Invalid regex",err); }
@@ -173,7 +173,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
                  else if kind == "remove_selections" { hx::RegexAction.Remove }
                  else { hx::RegexAction.Keep };
     e.primary = e.prompt_primary;
-    let matched,too_many = hx::regex_bounded(e.text,e.prompt_ranges,e.ranges,e.primary,action,selection_limit());
+    let matched,too_many = hx::regex_bounded(active_text(e),e.prompt_ranges,e.ranges,e.primary,action,selection_limit());
     if too_many && commit { fail(e,"Too many selections for this build"); }
     else if !matched && commit {
         fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
@@ -184,7 +184,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
 fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "search_selection" || cmd == "search_selection_detect_word_boundaries" {
         var pattern: u8[>..] = [];
-        if !hx::selection_pattern_bounded(e.text,e.ranges,ends_with(cmd,"boundaries"),pattern,unix::document_limit()) {
+        if !hx::selection_pattern_bounded(active_text(e),e.ranges,ends_with(cmd,"boundaries"),pattern,unix::document_limit()) {
             fail(e,"Search pattern exceeds the size limit for this build");
             return true;
         }
@@ -216,7 +216,7 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else {
         var err: u8[>..] = [];
         let direction = if ends_with(cmd,"next") { 1 } else { -1 };
-        if hx::prepare_query(e.text,query,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision) {
+        if hx::prepare_query(active_text(e),query,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision) {
             if !move_search(e,direction,starts_with(cmd,"extend"),count(e)) { return true; }
         }
         if err.len > 0 {

@@ -76,7 +76,7 @@ fn start(e: const editor::Editor&, id: i64) {
         format(current.message,"Failed to spawn formatter ",exe);
         return;
     }
-    if id == e.doc { current.input.append(e.text); }
+    if id == e.doc { current.input.append(editor::active_text(e)); }
     else { current.input.append(editor::stored_text(doc)); }
 }
 

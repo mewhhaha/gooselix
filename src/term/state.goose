@@ -11,9 +11,9 @@ import view.editor;
 fn snapshot_json(e: const Editor&, out: u8[>..]&, stream: bool = false) {
     out.append("{\"text\":\"");
     var pos = 0;
-    while pos < e.text.len {
-        let end = min(pos+32768,e.text.len);
-        json::format_escaped(out,e.text[pos..end]);
+    while pos < active_text(e).len {
+        let end = min(pos+32768,active_text(e).len);
+        json::format_escaped(out,active_text(e)[pos..end]);
         if stream && out.len >= 32768 { write_stdout(out); out.clear(); }
         pos = end;
     }

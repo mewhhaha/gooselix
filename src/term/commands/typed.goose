@@ -96,8 +96,8 @@ fn command_goto(e: Editor&, number: i64, preview: bool) {
         let _ = remember(e.jumps[view],view,e.doc,e.prompt_ranges,e.prompt_primary);
     } else { push_jump(e); }
     if number == 0 { return; }
-    let pos = hx::line_pos(e.text,min(number-1,last_row(e)),e.docs[e.doc].revision);
-    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select); }
+    let pos = hx::line_pos(active_text(e),min(number-1,last_row(e)),e.docs[e.doc].revision);
+    for &r in e.ranges { r = hx::put_cursor(active_text(e),r,pos,e.mode == Mode.Select); }
     normalize(e);
     e.follow = true;
 }
@@ -112,7 +112,7 @@ fn set_buffer_language(e: Editor&, name: const u8[:]) {
         return;
     }
     set_language(e.docs[e.doc],id);
-    detect_indent_and_line_ending(e.docs[e.doc],e.text);
+    detect_indent_and_line_ending(e.docs[e.doc],active_text(e));
     if e.config.editor_config && e.docs[e.doc].path.len > 0 {
         let encoding = e.docs[e.doc].encoding;
         ec::apply(e.docs[e.doc]);
@@ -121,7 +121,7 @@ fn set_buffer_language(e: Editor&, name: const u8[:]) {
     if name.len <= e.docs[e.doc].manual_language.cap { e.docs[e.doc].manual_language.append(name); }
     refresh_pairs(e);
     changed(e);
-    hx::index_lines(e.text,e.docs[e.doc].revision);
+    hx::index_lines(active_text(e),e.docs[e.doc].revision);
 }
 
 fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:], n: i64) {

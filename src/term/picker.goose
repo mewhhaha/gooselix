@@ -240,7 +240,7 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
 }
 
 fn picker_document(e: const Editor&, id: i64) -> const u8[:] {
-    if id == e.doc { return e.text[..]; }
+    if id == e.doc { return active_text(e)[..]; }
     return stored_text(e.docs[id]);
 }
 
@@ -352,7 +352,7 @@ fn next_directory(e: Editor&) {
 struct BufferItem { id: i64, accessed: i64 }
 
 fn buffer_line(e: const Editor&, id: i64) -> i64 {
-    if id == e.doc { return hx::line_number(e.text,cursor(e),e.docs[id].revision); }
+    if id == e.doc { return hx::line_number(active_text(e),cursor(e),e.docs[id].revision); }
     for view in e.views {
         if view.view >= 0 && view.doc == id && view.end > view.start {
             let text = stored_text(e.docs[id]);
@@ -656,11 +656,11 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
             }
         } else if open_path(e,file,hx::Position {},layout) {
             let rev = e.docs[e.doc].revision;
-            if row.row >= hx::line_count(e.text,rev) {
+            if row.row >= hx::line_count(active_text(e),rev) {
                 fail(e,"The line you jumped to does not exist anymore because the file has changed.");
             } else {
-                let start = hx::line_pos(e.text,row.row,rev);
-                let end = hx::line_pos(e.text,row.last_row+1,rev);
+                let start = hx::line_pos(active_text(e),row.row,rev);
+                let end = hx::line_pos(active_text(e),row.last_row+1,rev);
                 select(e,hx::range(start,end));
                 let _ = scroll(e,"align_view_center");
             }

@@ -42,9 +42,9 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     e.picker_split = 0;
     if file == e.docs[e.doc].path { push_jump(e); }
     if !open_resolved(e,file,hx::Position {},split) { return false; }
-    let start = hx::line_pos(e.text,max(0,row),e.docs[e.doc].revision);
-    let pos = clamp(start+col,start,hx::line_end(e.text,start));
-    select(e,hx::point(hx::floor_grapheme(e.text,pos)));
+    let start = hx::line_pos(active_text(e),max(0,row),e.docs[e.doc].revision);
+    let pos = clamp(start+col,start,hx::line_end(active_text(e),start));
+    select(e,hx::point(hx::floor_grapheme(active_text(e),pos)));
     return true;
 }
 
@@ -116,7 +116,7 @@ fn service_result(e: Editor&) {
     if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
         let view = e.tree.focus;
         let at = cursor(e);
-        let row = hx::line_number(e.text,at,e.docs[e.doc].revision);
+        let row = hx::line_number(active_text(e),at,e.docs[e.doc].revision);
         tui::show_diagnostic_now(e.tree.nodes[view].vp,(view << 32) | e.doc,row,at);
     }
     if svc::result.yank.len > 0 {

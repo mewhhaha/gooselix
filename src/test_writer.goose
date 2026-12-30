@@ -46,11 +46,11 @@ fn main() {
     assert(editor::collect_writes(e,true));
     assert(e.doc == 1 && !editor::dirty(e) && e.docs[1].path == second);
     editor::switch(e,0);
-    assert(editor::dirty(e) && e.docs[0].path == first && e.text == "first later\n");
+    assert(editor::dirty(e) && e.docs[0].path == first && editor::active_text(e) == "first later\n");
     content(first,"first\n");
     content(second,"second\n");
     assert(editor::run_keys(e,"u"));
-    assert(!editor::dirty(e) && e.text == "first\n");
+    assert(!editor::dirty(e) && editor::active_text(e) == "first\n");
     assert(editor::run_keys(e,"U:w<ret>A again<esc>:w<ret>"));
     assert(e.writes.len == 1);
     // End the last write through the nonblocking event path.
