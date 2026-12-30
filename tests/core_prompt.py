@@ -17,6 +17,8 @@ from unittest.mock import patch
 from core_editor import ROOT, check, positions
 
 EXPECTED = {
+    "multi_delete": "1c602aad527bd302bfed0b569d3859b2f5b2d9af9e6997e7910dc7e7d426fdd2",
+    "multi_motion": "63edd88075202fc727fbbf512fe7e2fc67c12a92bc58c306fadc3847cb991b6c",
     "multi_indent": "f798d04d0e15ffa2dfaac66d8259f7a5e3f03209e275273dce7fd64b48b6a9d0",
     "reverse_windows": "c989c59eb6abd158de93c1adf2ba59ec1c6c185628ba099d50265a50382642be",
     "multi_find": "275bc1a2ff8b1c89e616e2d1525bd41ac7a8d646c2df887f477c6f5402aea06d",
@@ -138,6 +140,161 @@ def find():
         }
 
 
+def multi_ranges(rng, text, i, count):
+    points = positions(text)
+    if i % 5 == 0:
+        s = sorted(rng.sample(points, 2 * min(count, len(points) // 2)))
+        ranges = [rng.sample(s[j : j + 2], 2) for j in range(0, len(s), 2)]
+    else:
+        indices = sorted(
+            rng.sample(range(len(points) - 1), min(count, len(points) - 1))
+        )
+        ranges = [[points[j], points[j + 1]] for j in indices]
+        for pair in ranges:
+            if rng.randrange(2):
+                pair.reverse()
+    if i % 3 == 0:
+        ranges.append([points[-1], points[-1]])
+    return ranges
+
+
+MOTION_TEXT = [
+    "a",
+    "fooBar",
+    "foo_bar",
+    "__",
+    "aa",
+    "Z",
+    "漢",
+    "é",
+    "🙂",
+    "α",
+    " ",
+    "   ",
+    "\t",
+    "\u2003",
+    "\u00a0",
+    "\n",
+    "\n\n\n",
+    "\r\n",
+    "\r\n\r\n",
+    "[]",
+    "()",
+    "{}",
+    "\n  ",
+    "\u200b",
+    "\ufeff",
+    "\u0085",
+    "\u180e",
+    "\r",
+    "\u200e",
+    "\u2029",
+    "،",
+    "💻",
+    "πρ",
+    "ςΞ",
+    "_𐐀",
+    "🫠",
+    "φ̂ο",
+    "👨‍👨‍👦",
+]
+
+
+def multi_delete():
+    rng = random.Random(22695)
+    atoms = MOTION_TEXT
+    actions = [
+        "<C-u>",
+        "<C-k>",
+        "<C-w>",
+        "<A-d>",
+        "<C-d>",
+        "<del>",
+        "<C-u><C-u>",
+        "<A-d><C-w>",
+    ]
+    commands = [
+        "kill_to_line_start",
+        "kill_to_line_end",
+        "delete_word_backward",
+        "delete_word_forward",
+        "delete_char_forward",
+    ]
+    for i in range(4096):
+        text = "".join(rng.choices(atoms, k=18 if i % 4 == 0 else 68))
+        ranges = multi_ranges(rng, text, i, rng.choice([1, 2, 5, 15, 23]))
+        text += "\nend\n"
+        if i % 5 == 0:
+            command = rng.choice(commands)
+            keys = rng.choice(["", "3", "7", "1024"]) + "z"
+            keymap = f"[keys.normal]\nz='{command}'\n"
+        else:
+            keymap = ""
+            keys = (
+                rng.choice(["i", "a", "I", "A"])
+                + rng.choice(actions)
+                + rng.choice(["", "<esc>", "X<esc>"])
+            )
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def multi_motion():
+    rng = random.Random(4809)
+    atoms = MOTION_TEXT
+    words = [
+        f"{d}_{kind}word_{side}"
+        for d in ("next", "prev")
+        for kind in ("", "long_", "sub_")
+        for side in ("start", "end")
+    ]
+    custom = [prefix + "_" + word for prefix in ("move", "extend") for word in words]
+    actions = [
+        "w",
+        "W",
+        "e",
+        "E",
+        "b",
+        "B",
+        "]p",
+        "[p",
+        "gh",
+        "gl",
+        "gs",
+        "g|",
+        "gg",
+        "ge",
+        "h",
+        "l",
+        "h",
+        "l",
+    ]
+    for i in range(6144):
+        text = "".join(rng.choices(atoms, k=16 if i % 4 == 0 else 90))
+        ranges = multi_ranges(rng, text, i, rng.choice([1, 2, 5, 15, 23, 45]))
+        prefix = rng.choice(["", "", "2", "3", "7", "18", "1024"])
+        if i % 3 == 0:
+            mode = rng.choice(["normal", "select"])
+            command = rng.choice(custom)
+            keys = ("v" if mode == "select" else "") + prefix + "z"
+            keymap = f"[keys.{mode}]\nz='{command}'\n"
+        else:
+            keymap = ""
+            keys = rng.choice(["", "v"]) + prefix + rng.choice(actions)
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
 def multi_indent():
     rng = random.Random(49091)
     atoms = [
@@ -196,21 +353,7 @@ def multi_indent():
     ]
     for i in range(4096):
         text = "".join(rng.choices(atoms, k=18 if i % 4 == 0 else 47))
-        points = positions(text)
-        count = rng.choice([1, 2, 5, 15, 23])
-        if i % 5 == 0:
-            s = sorted(rng.sample(points, 2 * min(count, len(points) // 2)))
-            ranges = [rng.sample(s[j : j + 2], 2) for j in range(0, len(s), 2)]
-        else:
-            indices = sorted(
-                rng.sample(range(len(points) - 1), min(count, len(points) - 1))
-            )
-            ranges = [[points[j], points[j + 1]] for j in indices]
-            for pair in ranges:
-                if rng.randrange(2):
-                    pair.reverse()
-        if i % 3 == 0:
-            ranges.append([points[-1], points[-1]])
+        ranges = multi_ranges(rng, text, i, rng.choice([1, 2, 5, 15, 23]))
         keys = rng.choice(actions)
         # Leave space for temporary out-of-bounds cursor positions when
         # several selections remove the same run of indentation. The
@@ -241,7 +384,9 @@ def multi_find():
         text = "".join(rng.choices(atoms, k=120 if i % 4 == 0 else 56))
         points = positions(text)
         count = rng.choice([8, 24, 48, 96])
-        indices = sorted(rng.sample(range(len(points) - 1), min(count, len(points) - 1)))
+        indices = sorted(
+            rng.sample(range(len(points) - 1), min(count, len(points) - 1))
+        )
         ranges = [[points[j], points[j + 1]] for j in indices]
         for pair in ranges:
             if rng.randrange(2):
@@ -329,8 +474,22 @@ def wrapped_search():
 
 def reverse_windows():
     patterns = [
-        ".", r"\w", r"\bAlpha\b", r"[a-z]", "k", "β", "(?i)σ", "(?i)Kſ",
-        "(?i)Kσſ", "α🎁b", "needle", "absent", "aa", "α..", "ς$", "^A",
+        ".",
+        r"\w",
+        r"\bAlpha\b",
+        r"[a-z]",
+        "k",
+        "β",
+        "(?i)σ",
+        "(?i)Kſ",
+        "(?i)Kσſ",
+        "α🎁b",
+        "needle",
+        "absent",
+        "aa",
+        "α..",
+        "ς$",
+        "^A",
     ]
     text = "Alpha beta kKsſ βσς\r\n" * 150
     for i, pattern in enumerate(patterns):
@@ -551,6 +710,8 @@ def main():
             find,
             multi_find,
             multi_indent,
+            multi_motion,
+            multi_delete,
             viewport,
             wrapped_search,
             history,

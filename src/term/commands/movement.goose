@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import core.chars;
+import core.comment;
 import core.graphemes;
 import core.position;
 import core.line_ending;
@@ -35,7 +36,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
     let op = if ext { cmd[7..] } else if starts_with(cmd,"move_") { cmd[5..] } else { cmd };
     if op == "char_left" || op == "char_right" {
         let delta = if op == "char_left" { -n } else { n };
-        for &r in e.ranges { r = hx::move_horizontally(e.text,r,delta,ext); }
+        hx::move_ranges_horizontally(e.text,e.ranges,delta,ext);
     } else if op == "line_up" || op == "line_down" || op == "visual_line_up" || op == "visual_line_down" {
         let delta = if ends_with(op,"_up") { -n } else { n };
         let opts = display_options(e.config,e.docs[e.doc]);
@@ -52,16 +53,14 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
               (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
         let kind = if find(op,"_long_") >= 0 { hx::LONG_WORD }
             else if find(op,"_sub_") >= 0 { hx::SUB_WORD } else { hx::WORD };
-        for &r in e.ranges {
-            r = hx::move_word(e.text,r,n,starts_with(op,"next_"),ends_with(op,"_end"),kind,ext);
-        }
+        hx::move_words(e.text,e.ranges,n,starts_with(op,"next_"),ends_with(op,"_end"),kind,ext);
     } else if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" {
         let delta = if cmd == "goto_next_paragraph" { n } else { -n };
-        for &r in e.ranges { r = hx::move_paragraph(e.text,r,delta,e.mode == Mode.Select); }
+        hx::move_paragraphs(e.text,e.ranges,delta,e.mode == Mode.Select,e.docs[e.doc].revision);
     } else if cmd == "goto_line" || cmd == "goto_file_start" || cmd == "extend_to_file_start" {
         if cmd != "goto_line" || e.count > 0 { goto_line(e,n-1,ext); }
     } else if cmd == "goto_last_line" || cmd == "extend_to_last_line" {
-        goto_position(e,hx::line_start(e.text,max(0,e.text.len-1)),ext);
+        goto_position(e,hx::line_pos(e.text,last_row(e),e.docs[e.doc].revision),ext);
     } else if cmd == "goto_file_end" || cmd == "extend_to_file_end" {
         goto_position(e,e.text.len,ext);
     } else if cmd == "goto_last_modification" {
@@ -74,18 +73,22 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
               cmd == "goto_column" || cmd == "extend_to_column" {
         let column = ends_with(cmd,"_column");
         if column { push_jump(e); }
+        var line = hx::LineCursor {};
+        var pos = 0;
         for &r in e.ranges {
             let at = hx::cursor(e.text,r);
-            let start = hx::line_start(e.text,at);
-            let end = hx::line_end(e.text,at);
-            var pos = start;
-            if ends_with(cmd,"_line_end") { pos = max(start,hx::prev_grapheme(e.text,end)); }
-            if ends_with(cmd,"_newline") { pos = end; }
-            if ends_with(cmd,"_nonwhitespace") {
-                pos = hx::first_non_whitespace(e.text,at);
-                if pos >= end { continue; }
+            if hx::seek_line(e.text,line,at,e.docs[e.doc].revision) {
+                pos = line.start;
+                if ends_with(cmd,"_line_end") { pos = max(line.start,hx::prev_grapheme(e.text,line.end)); }
+                else if ends_with(cmd,"_newline") { pos = line.end; }
+                else if ends_with(cmd,"_nonwhitespace") {
+                    // RopeSliceExt::first_non_whitespace_char uses Rust's
+                    // Unicode whitespace property, including vertical space.
+                    pos = hx::skip_space(e.text,line.start,line.end);
+                    if pos >= line.end { pos = -1; }
+                } else if column { pos = hx::offset_graphemes(e.text[..line.end],line.start,n-1); }
             }
-            if column { pos = hx::offset_graphemes(e.text[..end],start,n-1); }
+            if pos < 0 { continue; }
             r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select));
         }
     } else if starts_with(cmd,"goto_window_") {

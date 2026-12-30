@@ -42,6 +42,7 @@ fn main() {
     reverse_window_tests();
     search_tests();
     find_tests();
+    motion_tests();
     pattern_tests();
     literal_tests();
     literal_capture_tests();
@@ -700,6 +701,59 @@ fn search_tests() {
     assert(hx::find_nth_char(watch,'a',7,2) == 12);
     assert(hx::find_nth_char(watch,'a',7,-1) == 6);
     assert(hx::find_nth_char(watch,'a',7,-3) == 0);
+}
+
+// Compare the batched paths against independent motions at every
+// grapheme boundary, before normalization can hide a differing cursor.
+fn motion_tests() {
+    let texts: const u8[:][6] = [
+        "", "abcDEFghiZ__kfoo   bar\n\n\n\n1234\n\n",
+        " fooBar  -! __πΧa\nfoo\n\n\r\n\r\n\n\nx y\n\n     \n\nz",
+        "x\r\nabc\r\n\r\n   \r\n\r\n αéπ . _éÉ_x_ \n\nq\n\n\n",
+        "ab🇺🇸🇨🇦🇬🇧🇦🇺é🇧🇪🇫🇷👨‍👨‍👧‍👦𐐨𐐀𐐨🫠\tßẞ  βσςΣ\r\nz",
+        "\n\n \n \r\n\n\n\nαβββ\n\n\n\r\n\r\n\r\nx\r\ny\r\nz",
+    ];
+    var originals: hx::Range[>..] = [];
+    var batch: hx::Range[>..] = [];
+    for text,revision in texts {
+        hx::index_lines(text,revision);
+        originals.clear();
+        var at = 0;
+        while at < text.len {
+            let next = hx::next_grapheme(text,at);
+            originals.push(if next%2 == 0 { hx::range(at,next) } else { hx::range(next,at) });
+            at = next;
+        }
+        originals.push(hx::point(text.len));
+        for n in [1,2,3,7,10,19,1000000000] {
+            for mode in 4 {
+                let extend = mode%2 == 1;
+                let forward = mode < 2;
+                let delta = if forward { n } else { -n };
+                batch.clear();
+                batch.append(originals);
+                hx::move_ranges_horizontally(text,batch,delta,extend);
+                for r,i in originals {
+                    assert(batch[i] == hx::move_horizontally(text,r,delta,extend));
+                }
+                batch.clear();
+                batch.append(originals);
+                hx::move_paragraphs(text,batch,delta,extend,revision);
+                for r,i in originals {
+                    assert(batch[i] == hx::move_paragraph(text,r,delta,extend));
+                }
+                for op in 6 {
+                    batch.clear();
+                    batch.append(originals);
+                    hx::move_words(text,batch,n,forward,op%2 == 1,op/2,extend);
+                    for r,i in originals {
+                        assert(batch[i] == hx::move_word(text,r,n,forward,op%2 == 1,op/2,extend));
+                    }
+                }
+            }
+        }
+    }
+    hx::invalidate_lines();
 }
 
 fn scalar_find(text: const u8[:], ch: i64, pos: i64, count: i64) -> i64 {

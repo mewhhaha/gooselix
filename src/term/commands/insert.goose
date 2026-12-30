@@ -278,23 +278,42 @@ fn backspace(e: Editor&) {
 fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
     var t = hx::Transaction {};
     let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
+    let word = cmd == "delete_word_backward" || cmd == "delete_word_forward";
+    let count = count(e);
+    // Keep an unnormalized motion for every original cursor. Adjacent
+    // deletions may overlap, but each still moves its own selection.
+    var destinations: hx::Range[>..] = [];
+    if e.ranges.len > 1 {
+        if word {
+            destinations.append(e.ranges);
+            hx::move_words(e.text,destinations,count,forward,forward,hx::WORD,false);
+        } else if cmd == "delete_char_forward" && count > 1 {
+            destinations.append(e.ranges);
+            hx::move_ranges_horizontally(e.text,destinations,count,false);
+        }
+    }
+    var line = hx::LineCursor {};
+    var first = 0;
     var newline = false;
-    for &r in e.ranges {
+    for &r,i in e.ranges {
         let pos = hx::cursor(e.text,r);
         var left = pos;
         var right = pos;
         if cmd == "kill_to_line_start" {
-            let start = hx::line_start(e.text,pos);
-            let first = hx::first_non_whitespace(e.text,pos);
+            if hx::seek_line(e.text,line,pos,e.docs[e.doc].revision) {
+                first = hx::skip_space(e.text,line.start,line.end);
+            }
+            let start = line.start;
             left = if pos == start { hx::prev_grapheme(e.text,start) } else if first < pos { first } else { start };
         } else if cmd == "kill_to_line_end" {
-            let end = hx::line_end(e.text,pos);
-            right = if end == pos { hx::next_grapheme(e.text,end) } else { end };
-        } else if cmd == "delete_word_backward" {
-            left = min(pos,hx::lo(hx::move_word(e.text,r,count(e),false,false,0,false)));
-        } else if cmd == "delete_word_forward" {
-            right = hx::hi(hx::move_word(e.text,r,count(e),true,true,0,false));
-        } else { right = hx::offset_graphemes(e.text,pos,count(e)); }
+            let _ = hx::seek_line(e.text,line,pos,e.docs[e.doc].revision);
+            right = if line.end == pos { min(e.text.len,line.lf+1) } else { line.end };
+        } else if word {
+            let dest = if destinations.len > 0 { destinations[i] }
+                       else { hx::move_word(e.text,r,count,forward,forward,hx::WORD,false) };
+            if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
+        } else if destinations.len > 0 { right = destinations[i].head; }
+        else { right = hx::offset_graphemes(e.text,pos,count); }
         hx::delete(t,left,right);
         if forward && r.head > r.anchor {
             newline = newline || right == e.text.len;

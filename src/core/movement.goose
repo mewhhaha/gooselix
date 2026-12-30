@@ -15,6 +15,35 @@ fn move_horizontally(text: const u8[:], r: Range, delta: i64, extend: bool) -> R
     return put_cursor(text, r, pos, extend);
 }
 
+// If the previous motion crosses the new cursor, its destination is
+// already partway through this motion. Advance by the number of graphemes
+// between the two cursor positions. A clamped destination stays clamped.
+fn move_ranges_horizontally(text: const u8[:], ranges: Range[:], delta: i64, extend: bool) {
+    let forward = delta >= 0;
+    let stop = if forward { text.len } else { 0 };
+    var previous = -1;
+    var dest = 0;
+    for i in ranges.len {
+        let index = if forward { i } else { ranges.len-1-i };
+        let r = ranges[index];
+        let pos = cursor(text,r);
+        if previous >= 0 && ((forward && pos < dest) || (!forward && pos > dest)) {
+            if dest != stop {
+                var p = min(previous,pos);
+                let end = max(previous,pos);
+                var distance = 0;
+                while p < end {
+                    p = next_grapheme(text,p,true);
+                    distance += 1;
+                }
+                dest = offset_graphemes(text,dest,if forward { distance } else { -distance });
+            }
+        } else { dest = offset_graphemes(text,pos,delta); }
+        ranges[index] = put_cursor(text,r,dest,extend);
+        previous = pos;
+    }
+}
+
 // Relative motion visits only the traversed lines. An unterminated last
 // line is still a full line, not a way to move to an imaginary next row.
 fn offset_lines(text: const u8[:], pos: i64, delta: i64) -> i64 {
@@ -89,7 +118,7 @@ fn range_to_target(text: const u8[:], origin: Range, forward: bool, to_end: bool
     while true {
         let ch = if forward { char_at(text, head) } else { char_before(text, head) };
         if ch < 0 { break; }
-        if previous < 0 || reached_target(previous, ch, forward, to_end, kind) {
+        if previous < 0 || (previous != ch && reached_target(previous, ch, forward, to_end, kind)) {
             if head != start { break; }
             anchor = head;
         }
@@ -140,31 +169,104 @@ fn paragraph_forward(text: const u8[:], start: i64) -> i64 {
     return p;
 }
 
-fn move_paragraph(text: const u8[:], r: Range, delta: i64, extend: bool) -> Range {
-    let pos = cursor(text, r);
-    var start = line_start(text, pos);
-    var anchor = r.head;
-    var n = delta;
-    if n < 0 {
-        let boundary = empty_line(text, prev_line(text, start)) && !empty_line(text, start);
-        if boundary && pos != start { start = next_line(text, start); }
-        if boundary && pos == start { anchor = pos; }
-        while n < 0 && start > 0 {
-            start = paragraph_backward(text, start);
-            n += 1;
-        }
+// Cursors are ordered. Move both ends of a counted scan in the direction
+// of travel, discarding boundaries passed by the next cursor. This needs
+// only two ranges even when the count exceeds the size of the document.
+const PARAGRAPH = 3;
+struct MotionWindow {
+    first: Range = Range {},
+    last: Range = Range {},
+    seen: i64 = 0,
+    forward: bool,
+    to_end: bool,
+    kind: i64,
+}
+
+fn boundary_step(text: const u8[:], window: MotionWindow, head: i64) -> Range {
+    if window.kind == PARAGRAPH {
+        let next = if window.forward { paragraph_forward(text,head) } else { paragraph_backward(text,head) };
+        return range(-1,next);
+    }
+    // A negative anchor means the cursor started inside a word. An
+    // explicit anchor marks the boundary after any skipped line breaks.
+    return range_to_target(text,range(-1,head),window.forward,window.to_end,window.kind);
+}
+
+fn scan_motion(text: const u8[:], w: MotionWindow&, origin: Range, count: i64) -> Range {
+    if count <= 0 { return origin; }
+    let head = origin.head;
+    let stop = if w.forward { text.len } else { 0 };
+    if w.seen == 0 || (w.forward && head >= w.last.head) || (!w.forward && head <= w.last.head) {
+        w.first = boundary_step(text,w,head);
+        w.last = w.first;
+        w.seen = 1;
     } else {
-        let following = next_line(text, start);
-        let boundary = empty_line(text, start) && !empty_line(text, following);
-        if boundary && pos == prev_grapheme(text, following) { start = following; }
-        else { anchor = pos; }
-        while n > 0 && start < text.len {
-            start = paragraph_forward(text, start);
-            n -= 1;
+        while w.seen > 1 && ((w.forward && head >= w.first.head) || (!w.forward && head <= w.first.head)) {
+            w.seen -= 1;
+            w.first = if w.seen == 1 { w.last } else { boundary_step(text,w,w.first.head) };
         }
     }
-    if extend { anchor = put_cursor(text, r, start, true).anchor; }
-    return range(anchor, start);
+    while w.seen < count && w.last.head != stop {
+        w.last = boundary_step(text,w,w.last.head);
+        w.seen += 1;
+    }
+    let at_boundary = w.last.anchor >= 0 &&
+                      ((w.forward && head <= w.last.anchor) || (!w.forward && head >= w.last.anchor));
+    let anchor = if at_boundary { w.last.anchor } else { origin.anchor };
+    return range(anchor,w.last.head);
+}
+
+fn move_words(text: const u8[:], ranges: Range[:], count: i64, forward: bool, to_end: bool,
+              kind: i64, extend: bool) {
+    var window = MotionWindow { forward:forward, to_end:to_end, kind:kind, .. };
+    for i in ranges.len {
+        let index = if forward { i } else { ranges.len-1-i };
+        let r = ranges[index];
+        if (forward && r.head >= text.len) || (!forward && r.head <= 0) { continue; }
+        let pos = cursor(text,r);
+        let start = with_direction(range(pos,next_grapheme(text,pos)),forward);
+        let next = scan_motion(text,window,start,count);
+        ranges[index] = if extend { put_cursor(text,r,cursor(text,next),true) } else { next };
+    }
+}
+
+fn move_paragraphs(text: const u8[:], ranges: Range[:], delta: i64, extend: bool,
+                   revision: i64 = -1) {
+    var window = MotionWindow { forward:delta >= 0, to_end:false, kind:PARAGRAPH, .. };
+    var line = LineCursor {};
+    for i in ranges.len {
+        let index = if delta >= 0 { i } else { ranges.len-1-i };
+        let r = ranges[index];
+        let pos = cursor(text,r);
+        let _ = seek_line(text,line,pos,revision);
+        var start = line.start;
+        let following = min(text.len,line.lf+1);
+        var anchor = r.head;
+        if delta < 0 {
+            // Only the two bytes immediately before the previous line
+            // ending are needed to determine whether that line was empty.
+            if start > 0 && !empty_line(text,start) {
+                var previous = start-1;
+                if previous > 0 && text[previous-1] == '\r' { previous -= 1; }
+                if previous == 0 || text[previous-1] == '\n' {
+                    if pos == start { anchor = pos; } else { start = following; }
+                }
+            }
+        } else {
+            if empty_line(text,start) && !empty_line(text,following)
+               && pos == prev_grapheme(text,following) { start = following; }
+            else { anchor = pos; }
+        }
+        let result = scan_motion(text,window,range(anchor,start),abs(delta));
+        if extend { anchor = put_cursor(text,r,result.head,true).anchor; }
+        ranges[index] = range(anchor,result.head);
+    }
+}
+
+fn move_paragraph(text: const u8[:], r: Range, delta: i64, extend: bool) -> Range {
+    var ranges = [r];
+    move_paragraphs(text,ranges,delta,extend);
+    return ranges[0];
 }
 
 // helix-term/src/commands.rs::jump_to_word tests both graphemes under a
