@@ -417,8 +417,11 @@ fn diagnostic_option(v: Options&, name: const u8[:], op: const u8[:],
 
 fn display_character(dst: u8[..16]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" { out.append(dst); return true; }
-    if op != "set" || value.len == 0 || value.len > dst.cap || hx::char_at(value,0) < 32 ||
-       hx::next_grapheme(value,0) != value.len || hx::grapheme_width(value,0,0,4) != 1 { return false; }
+    // Whitespace and indent markers deserialize as a Rust char. A wide
+    // scalar is valid, while a cluster made of several scalars is not.
+    if op != "set" || value.len == 0 || value.len > 4 { return false; }
+    let ch, after = hx::decode_char(value,0);
+    if after != value.len || (ch == 0xfffd && after == 1) { return false; }
     dst.clear();
     dst.append(value);
     true

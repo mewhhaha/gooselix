@@ -2105,9 +2105,10 @@ fn test_display_options() {
     assert(tui::display_option(opts,"rulers","get","",out) && out == "[5, 12]");
     assert(!tui::display_option(opts,"rulers","set","[4, -2]",out));
     assert(tui::display_option(opts,"whitespace.render","set","{default='all', space='none'}",out));
+    assert(tui::display_option(opts,"whitespace.characters.tabpad","set","界",out));
     assert(tui::display_option(opts,"whitespace.characters.tabpad","set","·",out));
     assert(tui::display_option(opts,"whitespace.characters.newline","set","$",out));
-    assert(!tui::display_option(opts,"whitespace.characters.tabpad","set","界",out));
+    assert(!tui::display_option(opts,"whitespace.characters.tabpad","set","é",out));
     assert(tui::display_option(opts,"whitespace.render.nbsp","set","all",out));
     assert(tui::display_option(opts,"indent-guides.character","set",":",out));
     assert(tui::display_option(opts,"indent-guides.skip-levels","set","1",out));
@@ -2124,6 +2125,16 @@ fn test_display_options() {
     let ruler = tui::patch(f.background,tui::get_style(f.theme,"ui.virtual.ruler"));
     assert(tui::cell_at(f,7,5).style == ruler);
     assert(tui::cell_at(f,14,5).style == ruler);
+    for marker in ["界","́"] {
+        assert(tui::display_option(opts,"indent-guides.character","set",marker,out));
+        tui::begin_frame(f,50,12,"default");
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        if marker == "界" {
+            assert(tui::cell_at(f,7,1).width == 2 && tui::cell_at(f,8,1).width == 0);
+        } else {
+            assert(tui::cell_at(f,7,1).glyph == 32 && tui::cell_at(f,8,1).width == 1);
+        }
+    }
     assert(tui::display_option(opts,"gutters","set","[]",out));
     assert(tui::gutter_width(200,false,40,opts) == 0);
     assert(tui::display_option(opts,"soft-wrap.wrap-indicator","set","→",out));

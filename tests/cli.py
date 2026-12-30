@@ -904,6 +904,15 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                              ("scrolloff", -1), ("auto-save.after-delay.timeout", 2**64)]:
             self.assertTrue(self.snapshot(f":set {key} {invalid}<ret>")["error"])
 
+    def test_display_characters(self):
+        for key in ["indent-guides.character", "whitespace.characters.tabpad",
+                    "whitespace.characters.space"]:
+            for marker in ["界", "🪿", "\u0301", "�"]:
+                with self.subTest(key=key, marker=marker):
+                    result = self.snapshot(f":set {key} {marker}<ret>:get {key}<ret>")
+                    self.assertEqual(json.loads(result["status"]), marker)
+            self.assertTrue(self.snapshot(f":set {key} e\u0301<ret>")["error"])
+
     def test_nested_options(self):
         for before, field, expected in [
             ('set soft-wrap {"max-wrap":40}', "soft-wrap.enable", None),

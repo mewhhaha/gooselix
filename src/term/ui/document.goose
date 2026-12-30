@@ -190,10 +190,14 @@ fn draw_indent_guides(f: Frame&, v: const ViewContext&, opts: const Options&,
                       y: i64, level: i64, width: i64) {
     let first = (v.left+width-1)/width + opts.indent_skip_levels;
     let past = min(level/width,(v.left+v.body.width+width-1)/width);
+    if first >= past { return; }
+    let cells = hx::unicode_span_width(opts.indent_character,0,opts.indent_character.len);
+    if cells == 0 { return; }
     for i in first..past {
         let x = v.body.x + i*width-v.left;
+        if x+cells > right(v.body) { break; }
         let cell = cell_at(f,x,y);
-        put(f,x,y,opts.indent_character,1,patch(cell.style,v.paint.guide),cell.source);
+        put(f,x,y,opts.indent_character,cells,patch(cell.style,v.paint.guide),cell.source);
     }
 }
 
