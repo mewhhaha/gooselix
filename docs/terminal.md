@@ -653,6 +653,12 @@ to use the latest helper.
   keyboard negotiation, adaptive colors, completion preview cancellation
   and acceptance, command and prefix help, CJK soft wrapping, the
   bufferline, and restoration on exit.
+- `python3 -B tests/tui_color.py` checks 44,707 CSS and LSP color cases.
+  These include named colors, Lab, OKLab, polar coordinates, alpha
+  blending on RGB and indexed backgrounds, and byte offsets in CSS
+  declarations and Tailwind comments. With a debug build of the fork,
+  `python3 -B tests/tui_color.py --helix ../helix` compares every result
+  directly with its color parser and compositor.
 - `python3 -B tests/tui_cursor_frames.py` checks the pixel bounds and
   complete RGBA contents of 7,488 frames. Two changes of direction per
   movement test the transition between in-flight animations. The suite

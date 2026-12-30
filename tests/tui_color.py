@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Compare normalized CSS colors, LSP composites and source byte spans with Helix."""
+
+import argparse
+import hashlib
+import itertools
+import json
+from pathlib import Path
+import random
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+
+from core_reference import compile_adapter
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE = r"""
+#[path = SOURCE]
+mod color;
+
+use helix_view::graphics::Color;
+use helix_view::document::composite_rgba;
+use std::io::{self, Read, Write};
+
+fn packed(color: Option<Color>) -> i64 {
+    match color {
+        Some(Color::Rgb(r,g,b)) => (r as i64) << 16 | (g as i64) << 8 | b as i64,
+        _ => -2,
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for record in input.split_terminator('\0') {
+        let (mode,rest) = record.split_once(' ').unwrap();
+        let (bg,value) = rest.split_once(' ').unwrap();
+        let bg: i64 = bg.parse().unwrap();
+        let bg = if bg < 0 { None }
+                 else if bg >= 1 << 24 { Some(Color::Indexed(bg as u8)) }
+                 else { Some(Color::Rgb((bg>>16) as u8,(bg>>8) as u8,bg as u8)) };
+        match mode {
+            "p" => write!(out,"{}",packed(color::parse_css_color(value,bg)))?,
+            "r" => for (span,color) in color::css_color_ranges(value,bg) {
+                write!(out,"{},{}:{},",span.start,span.end,packed(Some(color)))?;
+            },
+            "a" => {
+                let v: Vec<f32> = value.split(' ').map(|x|x.parse().unwrap()).collect();
+                let (r,g,b) = composite_rgba(v.try_into().unwrap(),bg);
+                write!(out,"{}",packed(Some(Color::Rgb(r,g,b))))?;
+            }
+            _ => unreachable!(),
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}
+"""
+
+BACKGROUNDS = (-2, 0, 0x0000FF, 0xFFFFFF, 0x123456, 0x101018, 0x100000D)
+FUNCTIONS = ("rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch")
+
+
+def literals():
+    names = re.findall(r'name: "([a-z]+)"', (ROOT / "src/term/ui/css_names.goose").read_text())
+    assert len(names) == 148
+    for name in names + [
+        "transparent",
+        "currentColor",
+        "inherit",
+        "notacolor",
+        "none",
+        "beef",
+        "bad",
+        "abcdef",
+        "café",
+        "--red",
+        "url(red)",
+    ]:
+        for sample in (name, name.upper(), " \t" + name.capitalize() + "\r", "\u2003" + name + "\u3000"):
+            yield "p", 0xABBCCC, sample
+    rng = random.Random(2773)
+    for n in range(12):
+        for i in range(144):
+            v = "".join(rng.choices("0123456789ABCDEFabcdef" if i % 4 else "abcgh! _-123", k=n))
+            yield "p", rng.choice(BACKGROUNDS), "#" + v
+    for n in range(256):
+        for base in BACKGROUNDS:
+            yield "p", base, f"#1f067e{n:02x}"
+
+
+def components():
+    rng = random.Random(63211)
+    fixed = (0, 0.1, 0.25, 0.5, 0.8, 1)
+    for base, r, g, b, a in itertools.product(BACKGROUNDS, fixed, fixed, fixed, fixed):
+        yield "a", base, f"{r} {g} {b} {a}"
+    for i in range(5400):
+        v = [rng.randrange(1001) / 1000 for _ in range(4)]
+        yield "a", rng.randrange(1 << 24), " ".join(map(str, v))
+
+
+def functional():
+    rng = random.Random(73441)
+    for name in FUNCTIONS:
+        for i in range(2100):
+            if name in ("rgb", "rgba"):
+                channels = [
+                    str(rng.randrange(-40, 300)) if rng.randrange(2) else f"{rng.randrange(-5, 131)}%"
+                    for _ in range(3)
+                ]
+            elif name in ("hsl", "hsla", "hwb"):
+                channels = [
+                    rng.choice(
+                        [
+                            str(rng.randrange(-900, 1080)),
+                            f"{rng.randrange(-300, 302) / 100}turn",
+                            f"{rng.randrange(-600, 900)}grad",
+                            f"{rng.randrange(-360, 720)}deg",
+                            f"{rng.randrange(-760, 1761) / 100}rad",
+                        ]
+                    )
+                ]
+                channels += [
+                    rng.choice([f"{rng.randrange(-10, 120)}%", str(rng.randrange(0, 125) / 100)])
+                    for _ in range(2)
+                ]
+            else:
+                ok = name.startswith("ok")
+                channels = [
+                    rng.choice(
+                        [
+                            f"{rng.randrange(-10, 120)}%",
+                            str(rng.randrange(-100, 1234) / (1000 if ok else 10)),
+                        ]
+                    )
+                ]
+                for k in range(2):
+                    if name.endswith("lch") and k:
+                        channels.append(f"{rng.randrange(-4000, 8001) / 10}deg")
+                    else:
+                        channels.append(
+                            rng.choice(
+                                [
+                                    f"{rng.randint(-90, 100)}%",
+                                    str(rng.randint(-400, 401) / (1000 if ok else 4)),
+                                ]
+                            )
+                        )
+            alpha = rng.choice(["", "", "", "0.5", "50%", str(rng.randrange(-5, 120) / 100)])
+            sep = rng.choice([" ", ", ", "\t", "  ", "\r\n"])
+            if sep == ", " and alpha:
+                channels.append(alpha)
+            args = sep.join(channels)
+            if sep != ", " and alpha:
+                args += " / " + alpha
+            yield "p", rng.choice(BACKGROUNDS), name + "(" + args + ")"
+
+
+def syntax():
+    for name in FUNCTIONS + (
+        "hsva",
+        "hsv",
+        "hwba",
+        "cmyk",
+        "color",
+        "RGB",
+        "rGb",
+        "HSL ",
+        "rebeccapurple",
+        "var",
+    ):
+        for args in (
+            "",
+            ",",
+            "1 2",
+            "1 2 3",
+            "1, 2 3",
+            "1 2,3",
+            "1,2, 3 / .5",
+            "1, 2 , 3, .5",
+            "1 2 3 4",
+            "1 2 3,4",
+            "1 2 3,",
+            "1,2,3,4,5",
+            "1 / 2 / 3",
+            "1 2 3//4",
+            "1 2 3/0.1",
+            "1,,2,3",
+            "  0 0 0  ",
+            "0 0 0 1 2",
+            "1 .2 .3 / 100%",
+            "none none NONE / none",
+            "NoNe 0 0",
+            "3e2 +.4 -1.",
+            "inf 0 0",
+            "nan 0 0",
+            "1e40 0 0",
+            "1e38 0 0",
+            "-1e-57 0 0",
+            "10% 20% 30%",
+            "100 100,10 %",
+            "a 0 0",
+            "120deg 1 1",
+            "1\t2\n3",
+            "1\r2\x0c3",
+            "1\u00a02 3",
+            "2 3 4/50% ",
+            "0x11 0 0",
+            "1_000 0 0",
+            "2.1e+3 0.1e-2 -.5",
+            " -0 0 0 / 1e999",
+            "0" * 128 + "1 2 3",
+            "1" + " " * 600 + "2 3",
+        ):
+            yield "p", 0x304050, f"{name}({args})"
+
+
+def ranges():
+    rng = random.Random(22152)
+    names = [
+        "color",
+        "BACKGROUND",
+        "border-color",
+        "box-shadow",
+        "border",
+        "border-bottom",
+        "font",
+        "transition",
+        "outline",
+        "--color",
+        "--other",
+        "color /* note */",
+        "co/**/lor",
+        "text-decoration",
+        "fill",
+        "cursor",
+        "stroke",
+        "stop-color",
+        "caret-color",
+        "width",
+        "content",
+        "🔶",
+        "border-inline",
+        "scrollbar-color",
+    ]
+    values = [
+        "#bbb",
+        "#08a8",
+        "#ff3300",
+        "red",
+        "GREEN",
+        "currentColor",
+        "Black",
+        "transparent",
+        "auto",
+        "red blue",
+        "rgb(255 0 0 / 50%)",
+        "hsl(32 65% 45%)",
+        "oklch(63.7% .237 25.331)",
+        "lab(52% 12 70)",
+        "rgb(1 2 3 4)",
+        "var(--c, red)",
+        "var(--color-red-500) /* oklch(63.7% .237 25.331) */",
+        "/* red #abc rgb(1 2 3) */",
+        "url(red#abc)",
+        "url('#fff') red",
+        "linear-gradient(red,blue)",
+        "linear-gradient(#abc, rgb(1,2,3))",
+        "red!important",
+        r"'red\'#000'",
+        "/*#abc*/ #ff00ff",
+        "calc(var(--color) /* #abc */)",
+        "###abc",
+        "#fe0z",
+        "##abcd",
+        "💠#fff",
+        "中文red",
+        "redβ",
+        "red-white",
+        "rgb(1 2 3",
+        "(red)",
+        "[red]",
+        '"red #000"',
+        "rgb(0 0 0 / none)",
+        "HWB(1 .1 .9)",
+    ]
+    for i in range(6400):
+        name = rng.choice(names)
+        candidates = rng.choices(values, k=rng.randint(1, 4))
+        declaration = name + rng.choice([":", ": ", ":\n", " /**/ : "]) + " ".join(candidates)
+        sample = (
+            rng.choice(
+                [
+                    "%s",
+                    "%s;",
+                    "p { %s }",
+                    ".red:hover { %s; color:#123; }",
+                    "/* #fff */ .x:y { %s; }",
+                    "🌈 .x { %s; color: red }",
+                    "/* %s */",
+                    "\t%s\n",
+                ]
+            )
+            % declaration
+        )
+        yield "r", rng.choice(BACKGROUNDS), sample
+
+
+SUITES = (
+    (literals, "d5dce957061b7f6dfffda11a832ddc24538e99cf4dc9f5ede0fb9c3cfc2a46b2"),
+    (components, "4666fb423df6f27903054fdee13a1ef525f54f2dbc477d9d6ca0be4f4376ed47"),
+    (functional, "cd71bfce6067889c8d8c501adfc539b514e995a4d31958c171956e2b6dc6a30d"),
+    (syntax, "9e1078e1823c5248de6d992728fa54294423fa549ee2923dfbae7fbfdf3d7405"),
+    (ranges, "940f0cf00ce0d69e46f45817098f3d9abf9f19d6d72dac10dd119e9f2926633a"),
+)
+
+
+def verify(binary, reference, samples, digest):
+    rows = list(samples())
+    data = b"".join((mode + " " + str(bg) + " " + text + "\0").encode() for mode, bg, text in rows)
+    actual = subprocess.check_output([binary, "--", "rows"], input=data)
+    if reference:
+        expected = subprocess.check_output([reference], input=data)
+        for row, want, got in zip(rows, expected.splitlines(), actual.splitlines(), strict=True):
+            if want != got:
+                raise AssertionError(f"{row!r} produced {got!r}, expected {want!r}")
+    checksum = hashlib.sha256(data + b"\1" + actual).hexdigest()
+    assert checksum == digest, (
+        f"Unexpected {samples.__name__} results ({checksum}). Recheck with --helix."
+    )
+    return len(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--helix", type=Path, help="Helix checkout with a debug build of hx")
+    parser.add_argument("--reference-dir", type=Path, help="override the debug/deps directory")
+    args = parser.parse_args()
+    binary = ROOT / "build/test_tui_color"
+    subprocess.run(["make", "-s", "build/test_tui_color"], cwd=ROOT, check=True)
+    with TemporaryDirectory() as work:
+        reference = None
+        if args.helix:
+            path = (args.helix / "helix-term/src/ui/color.rs").resolve()
+            deps = (args.reference_dir or args.helix / "target/debug/deps").resolve()
+            source = REFERENCE.replace("SOURCE", json.dumps(str(path), ensure_ascii=False))
+            reference = compile_adapter(
+                deps, Path(work), "color_reference", source, ["helix_view", "csscolorparser"]
+            )
+        count = sum(verify(binary, reference, *suite) for suite in SUITES)
+    print(f"{count} CSS and LSP color comparisons matched")
+
+
+if __name__ == "__main__":
+    main()
