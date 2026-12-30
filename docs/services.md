@@ -112,7 +112,11 @@ File creation, renaming and deletion affect the filesystem immediately. Followin
 
 ### Debugging and Git
 
-The debugger keeps stack frames for each stopped thread. `Space G s t` opens the thread picker and `Space G s f` lists stack frames. Both preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. When more than one thread can be paused, select a thread in the picker.
+Starting a debugger checks the workspace of the active file. An explicit workspace exclusion takes precedence over implicit trust. With `workspace-trust.level = "none"`, a changed `.helix` directory invalidates the grant for debugging. Language servers may continue running. Review the changes before renewing the grant with `:workspace-trust`.
+
+A typed `:debug-start` or `:debug-remote` supersedes any adapter still initializing. It leaves an active target available until initialization succeeds. The template picker rejects overlapping launches. `Space G t` cancels a pending startup first. Use it again to terminate an active session.
+
+The debugger keeps stack frames for each stopped thread. `Space G s t` opens the thread picker and `Space G s f` lists stack frames. Both preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. Switching adapters invalidates outstanding variable and evaluation requests while preserving each adapter's stack. A background stop cannot take over the visible source location. When more than one thread can be paused, select a thread in the picker.
 
 Use `Space G v` to show variables grouped by scope and `:debug-eval` to evaluate an expression in the current stack frame. The debugger fetches up to four scopes concurrently and displays them in their original order. `Space G r` restarts the last launch or attach request with the same arguments when the adapter supports restart. A pending edit to a breakpoint follows its adapter ID if the debugger moves it and fails if that breakpoint disappears.
 
@@ -153,7 +157,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, debugger variables, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py

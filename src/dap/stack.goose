@@ -97,15 +97,10 @@ fn select_frame(index: i64) {
 
 fn show_stack(stack: ThreadStack) {
     session().frames.clear();
-    var first = -1;
-    for i in stack.first..stack.past {
-        let frame = session().cached_frames[i];
-        if first < 0 && frame.path.start != frame.path.end { first = session().frames.len; }
-        session().frames.push(frame);
-    }
+    for i in stack.first..stack.past { session().frames.push(session().cached_frames[i]); }
     if session().frames.len == 0 { svc::status("No frames in thread"); return; }
-    if active() { select_frame(max(0, first)); }
-    else { session().selected = max(0, first); }
+    if active() { select_frame(0); }
+    else { session().selected = 0; }
 }
 
 fn select_thread(id: i64) {

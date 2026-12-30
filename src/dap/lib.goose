@@ -9,10 +9,13 @@ namespace msg = dap_types;
 
 fn launch_picker() {
     cancel_parameters();
-    if running() { svc::status("Debugger is already running"); return; }
+    if ready(session().stage) { svc::status("Debugger is already running", event::Severity.Error); return; }
     var config = Config {};
     read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
-    if config.program.len == 0 { svc::status("No debug adapter available for language"); return; }
+    if config.program.len == 0 && config.name.len == 0 {
+        svc::status("No debug adapter available for language", event::Severity.Error);
+        return;
+    }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let list, _ = json::parse(config.templates, parsed, decoded);
@@ -36,10 +39,10 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
     if name == "dap_parameter" { submit_parameter(arg); return true; }
     if name == "dap_launch" && arg.len == 0 { launch_picker(); return true; }
     if name == "debug-start" || name == "dbg" || name == "dap_launch" {
-        launch(arg, false);
+        launch(arg, false, if name == "dap_launch" { "" } else { "debug-start" });
         return true;
     }
-    if name == "debug-remote" || name == "dbg-tcp" { launch(arg, true); return true; }
+    if name == "debug-remote" || name == "dbg-tcp" { launch(arg, true, "debug-remote"); return true; }
     if name == "prepare_condition" || name == "prepare_log" {
         prepare_breakpoint(name == "prepare_condition", cursor);
         return true;
@@ -49,11 +52,11 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
         return true;
     }
     if !starts_with(name, "dap_") && name != "debug-eval" { return false; }
-    if !running() {
+    if name == "dap_terminate" { terminate(); return true; }
+    if !ready(session().stage) {
         if name == "dap_restart" { svc::status("Debugger is not running", event::Severity.Error); }
         return true;
     }
-    if name == "dap_terminate" { terminate(); return true; }
     if name == "dap_restart" { restart(); return true; }
     if name == "debug-eval" { evaluate(arg); }
     else if name == "dap_continue" { step(msg::Continue); }

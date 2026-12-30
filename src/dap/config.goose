@@ -11,6 +11,7 @@ root struct Config {
     name: u8[>..] = [], program: u8[>..] = [], arguments: u8[>..] = [],
     port_arg: u8[>..] = [], templates: u8[>..] = [],
     tcp: bool = false,
+    transport: u8[>..] = [], error: u8[>..] = [],
     host: u8[>..] = [], port: i64 = 0,
     request: u8[>..] = [], params: u8[>..] = [],
 }
@@ -19,8 +20,9 @@ fn option(c: Config&, key: const u8[:], raw: const u8[:]) {
     if key == "name" { c.name.clear(); let _ = toml::decode(raw, c.name); }
     else if key == "command" { c.program.clear(); let _ = toml::decode(raw, c.program); }
     else if key == "transport" {
-        var mode: u8[>..] = [];
-        c.tcp = toml::decode(raw, mode) && mode == "tcp";
+        c.transport.clear();
+        let _ = toml::decode(raw, c.transport);
+        c.tcp = c.transport == "tcp";
     } else if key == "args" {
         c.arguments.clear();
         let _ = toml::array(raw, c.arguments, 0);
@@ -50,6 +52,7 @@ fn configure(c: Config&, language: const u8[:], user: const u8[:]) {
     c.templates.append(builtin.templates);
     c.port_arg.append(builtin.port_arg);
     c.tcp = builtin.transport == "tcp";
+    c.transport.append(builtin.transport);
     var reader = toml::Reader {};
     var name: u8[>..] = [];
     var templates: u8[>..] = [];
@@ -99,8 +102,10 @@ fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const 
         c.program.append(override);
         c.arguments.clear();
         c.tcp = false;
+        c.transport.clear();
+        c.transport.append("stdio");
     }
-    if c.name.len == 0 { c.name.append(language); }
+    if c.name.len == 0 && c.program.len > 0 { c.name.append(language); }
 }
 
 struct Param { a: i64, b: i64 }
@@ -122,16 +127,13 @@ fn param(args: const Params&, i: i64) -> const u8[:] {
 }
 
 fn prepare_dap_params(choices: json::Node?, words: const Params&, start: i64,
-                      file: const u8[:], cwd: const u8[:], args: Params&) {
+                      cwd: const u8[:], args: Params&) {
     var option .= rpc::first(choices);
     var i = start;
-    while i < words.args.len || option != null {
+    while i < words.args.len {
         var value: u8[>..] = [];
-        let mode = if rpc::object(option) { rpc::string(option, "completion") } else { rpc::text(option) };
-        if i >= words.args.len {
-            value.append(rpc::string(option, "default"));
-            if value.len == 0 && mode == "filename" { value.append(file); }
-        } else { value.append(param(words, i)); }
+        let mode = rpc::string(option, "completion");
+        value.append(param(words, i));
         if value.len > 0 && (mode == "filename" || mode == "directory") {
             var full: u8[>..] = [];
             var normalized: u8[>..] = [];
@@ -205,9 +207,23 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
     var token: u8[>..] = [];
     var error: u8[>..] = [];
     var pos = 0;
-    if remote {
+    if remote && trim(input).len > 0 {
         let _ = cmdline::next_token(input, pos, false, true, token, error);
-        if !parse_address(c, token) { return false; }
+        if !parse_address(c, token) { c.error.append("invalid socket address syntax"); return false; }
+    } else {
+        if c.program.len == 0 {
+            if c.name.len > 0 { format(c.error, "No command configured for debug adapter '", c.name, "'"); }
+            else { c.error.append("No debug adapter available for language"); }
+            return false;
+        }
+        if c.tcp && c.port_arg.len == 0 {
+            c.error.append("TCP debug adapter requires a port-arg");
+            return false;
+        }
+        if !c.tcp && c.transport.len > 0 && c.transport != "stdio" {
+            format(c.error, "Unsupported debug adapter transport '", c.transport, "'");
+            return false;
+        }
     }
     let raw = trim(input[pos..]);
     var parsed: json::Node[>..] = [];
@@ -249,7 +265,7 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
             c.request.append(rpc::string(selected, "request"));
             var values = Params {};
             prepare_dap_params(json::member(selected, "completion"), words, if name.len > 0 { 1 } else { 0 },
-                               file, cwd, values);
+                               cwd, values);
             var pair .= rpc::first(json::member(selected, "args"));
             while pair {
                 if pair.key != "cwd" {
@@ -259,6 +275,9 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
                 }
                 pair .= pair.next;
             }
+        } else if rpc::first(templates) {
+            c.error.append("No debug config with given name");
+            return false;
         } else {
             // An explicit executable also works with a custom stdio adapter.
             c.request.append("launch");
@@ -275,7 +294,9 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
         }
     }
     c.params.push('}');
-    return c.request == "launch" || c.request == "attach";
+    if c.request == "launch" || c.request == "attach" { return true; }
+    format(c.error, "Unsupported request '", c.request, "'");
+    false
 }
 
 fn tcp_args(config: const Config&, port: i64, out: u8[>..]&) {

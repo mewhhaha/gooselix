@@ -15,6 +15,9 @@ root struct Parameters {
 }
 
 var parameters = Parameters {};
+var permitted = true;
+
+fn allow_launch(allowed: bool) { permitted = allowed; }
 
 fn parameter_completion() -> const u8[:] { parameters.completion[..] }
 
@@ -27,24 +30,25 @@ fn cancel_parameters() {
     parameters.version = -1;
 }
 
-fn launch(arg: const u8[:], remote: bool) {
-    if running() { svc::status("Debugger is already running"); return; }
+fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
+    if !permitted {
+        var denied: u8[>..] = [];
+        if command.len > 0 { format(denied, "'", command, "': "); }
+        denied.append("Workspace is not trusted. Run \x60:workspace-trust\x60 to enable the debug adapter.");
+        svc::status(denied, event::Severity.Error);
+        return;
+    }
     var config = Config {};
     read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
-    if !remote && config.program.len == 0 {
-        svc::status("No debug adapter available for language", event::Severity.Error);
-        return;
-    }
     if !start_params(config, arg, remote, svc::buffer.path, svc::buffer.cwd) {
-        svc::status("Invalid debug configuration", event::Severity.Error);
+        var message: u8[>..] = [];
+        if command.len > 0 { format(message, "'", command, "': "); }
+        if config.error.len > 0 { message.append(config.error); }
+        else { message.append("Invalid debug configuration"); }
+        svc::status(message, event::Severity.Error);
         return;
     }
-    if !connect(config, svc::buffer.cwd) {
-        var message: u8[>..] = [];
-        format(message, "Failed to start debug adapter ", config.program);
-        svc::status(message, event::Severity.Error);
-        reset();
-    }
+    start_adapter(config, svc::buffer.cwd);
 }
 
 fn next_parameter() {

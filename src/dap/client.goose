@@ -32,7 +32,7 @@ root struct Session {
     launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0,
     request: u8[>..] = [], params: u8[>..] = [],
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
-    can_condition: bool = false, can_log: bool = false,
+    can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
     exceptions: u8[>..] = [],
     generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
     thread_states: ThreadState[>..] = [], stop_reason: u8[..256] = [],
@@ -45,6 +45,7 @@ root struct Session {
     pending_configuration: i64 = 0,
     configured_notice: bool = false, manual_termination: bool = false,
     relaunch: u8[>..] = [],
+    before_terminate: Stage = Stage.Offline,
 }
 
 root struct Breakpoints {
@@ -84,6 +85,23 @@ fn bind_adapter(index: i64) {
 }
 
 fn active() -> bool { current_adapter == active_adapter }
+
+fn starting(stage: Stage) -> bool { stage == Stage.Connecting || stage == Stage.Initializing }
+
+fn ready(stage: Stage) -> bool { stage != Stage.Offline && !starting(stage) && stage != Stage.Ending }
+
+// A selection belongs to a particular adapter. Returning to the original
+// session may reuse its stack, but must never revive a pending variables
+// popup, evaluation or frame picker from a previous selection.
+fn activate(index: i64) {
+    if index == active_adapter { return; }
+    let previous = current_adapter;
+    bind_adapter(active_adapter);
+    invalidate();
+    bind_adapter(previous);
+    active_adapter = index;
+    event::request_redraw(svc::redraw);
+}
 
 fn answer_parent(success: bool, reason: const u8[:]) {
     if session().parent < 0 || session().reverse_seq < 0 { return; }
@@ -211,13 +229,13 @@ fn reset() {
         }
         slot.state.parent = -1;
     }
-    if active() {
-        active_adapter = max(session().parent, 0);
-        if adapters[active_adapter].state.stage == Stage.Offline {
-            for slot, i in adapters {
-                if slot.state.stage != Stage.Offline && i != current_adapter { active_adapter = i; break; }
-            }
-        }
+    let cleared = active();
+    if cleared {
+        var next = session().parent;
+        // A child can return control to its parent. An unrelated older
+        // session must not become the target of later editor commands.
+        if next < 0 || !ready(adapters[next].state.stage) { next = current_adapter; }
+        activate(next);
     }
     session().parent = -1;
     session().reverse_seq = -1;
@@ -233,6 +251,7 @@ fn reset() {
     session().params.clear();
     session().can_condition = false;
     session().can_log = false;
+    session().can_exceptions = false;
     session().can_configure = false;
     session().can_terminate = false;
     session().can_restart = false;
@@ -244,10 +263,11 @@ fn reset() {
     session().pending_configuration = 0;
     session().configured_notice = false;
     session().manual_termination = false;
+    session().before_terminate = Stage.Offline;
     session().relaunch.clear();
     clear_stack();
     for &src in points.sources { src.sync[current_adapter] = Sync {}; }
-    if active() {
+    if cleared {
         for &entry in points.entries { entry.verified = false; entry.id = -1; entry.message = Field {}; }
     }
 }
@@ -327,6 +347,41 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
     true
 }
 
+// Like helix-dap::Registry::cancel_startup, discard only reservations.
+// A new typed :debug-start may run while an existing target is stopped.
+// Keep that client active until the replacement finishes initializing.
+fn cancel_startup() -> bool {
+    var canceled = false;
+    for slot, i in adapters {
+        if !starting(slot.state.stage) { continue; }
+        bind_adapter(i);
+        reset();
+        canceled = true;
+    }
+    bind_adapter(active_adapter);
+    canceled
+}
+
+fn start_adapter(config: const Config&, directory: const u8[:]) {
+    var cwd: u8[>..] = [];
+    cwd.append(directory);
+    let _ = cancel_startup();
+    for slot, i in adapters {
+        if slot.state.stage != Stage.Offline { continue; }
+        bind_adapter(i);
+        svc::status("Starting debug adapter...");
+        if !connect(config, cwd) {
+            var message: u8[>..] = [];
+            format(message, "Failed to start debug adapter ", config.program);
+            svc::status(message, event::Severity.Error);
+            reset();
+        }
+        bind_adapter(active_adapter);
+        return;
+    }
+    svc::status("Too many debug sessions", event::Severity.Error);
+}
+
 fn try_connect() {
     let time = rpc::now();
     if session().retry > time { return; }
@@ -348,6 +403,7 @@ fn capabilities(body: json::Node?) {
     session().can_restart = rpc::boolean(body, "supportsRestartRequest", session().can_restart);
     let list .= json::member(body, "exceptionBreakpointFilters");
     if rpc::array(list) {
+        session().can_exceptions = true;
         session().exceptions.clear();
         var entry .= rpc::first(list);
         while entry {
@@ -360,6 +416,7 @@ fn capabilities(body: json::Node?) {
 
 fn initialized(body: json::Node?) {
     capabilities(body);
+    if session().parent < 0 { activate(current_adapter); }
     session().stage = Stage.Launching;
     let command = if session().request == msg::Attach { msg::Attach } else { msg::Launch };
     let _ = request(wire(), command, session().params);
@@ -375,8 +432,17 @@ fn resume() {
     clear_stack();
 }
 
+fn resumes(command: const u8[:]) -> bool {
+    command == msg::StepIn || command == msg::StepOut || command == msg::Next ||
+    command == msg::Continue || command == msg::Restart
+}
+
+fn stop_scoped(command: const u8[:]) -> bool {
+    command == msg::StackTrace || command == msg::Threads || resumes(command)
+}
+
 fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
-    let generation = if command == msg::StackTrace || command == msg::Threads {
+    let generation = if stop_scoped(command) {
         session().stop_generation
     } else { session().generation };
     let meta = rpc::Request { context: context, generation: generation, .. };
@@ -421,12 +487,8 @@ fn pause_thread(thread: i64) {
 }
 
 fn step(command: const u8[:]) {
-    if command != msg::Pause && !stopped() {
+    if command != msg::Pause && (!stopped() || session().thread < 0) {
         svc::status("Currently active thread is not stopped. Switch the thread.", event::Severity.Error);
-        return;
-    }
-    if command == msg::Pause && session().stage != Stage.Running {
-        svc::status("Target is not running");
         return;
     }
     if command == msg::Pause {
@@ -467,6 +529,7 @@ fn restart() {
 }
 
 fn set_exceptions(enabled: bool) {
+    if enabled && !session().can_exceptions { return; }
     var params: u8[>..] = [];
     params.append("{\"filters\":[");
     if enabled { params.append(session().exceptions); }
@@ -477,7 +540,7 @@ fn set_exceptions(enabled: bool) {
 fn evaluate(expression: const u8[:]) {
     if expression.len == 0 { svc::status("Expected an expression", event::Severity.Error); return; }
     if !stopped() || session().thread < 0 || session().selected < 0 {
-        svc::status("Cannot find current stack frame to access variables", event::Severity.Error);
+        svc::status("'debug-eval': Cannot find current stack frame to access variables", event::Severity.Error);
         return;
     }
     var params: u8[>..] = [];
@@ -489,17 +552,17 @@ fn evaluate(expression: const u8[:]) {
 }
 
 fn terminate() {
-    if session().stage == Stage.Connecting || session().stage == Stage.Initializing {
-        reset();
+    if cancel_startup() {
         svc::status("Canceled debugger startup");
         return;
     }
-    if session().stage == Stage.Ending { return; }
     svc::status("Terminating debug session...");
+    if !ready(session().stage) { return; }
     session().manual_termination = true;
+    session().before_terminate = session().stage;
     session().stage = Stage.Ending;
     invalidate_stop();
-    if session().can_terminate && session().request == msg::Launch {
+    if session().can_terminate {
         let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
     }
     else {

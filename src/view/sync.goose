@@ -4,6 +4,8 @@ namespace editor;
 import os;
 import core.syntax;
 import dap.terminal;
+import dap.parameters;
+import loader.workspace_trust;
 import lsp.services;
 import lsp.connections;
 import lsp.state;
@@ -13,6 +15,20 @@ import view.document;
 import view.editor;
 import vcs.service;
 import stdx.path;
+
+// helix-loader/src/workspace_trust.rs demote_for_query. A stale
+// grant can keep language servers running, but it does not permit a
+// debugger unless the implicit servers policy or a trusted glob allows it.
+fn document_trust(e: const Editor&, root: const u8[:]) -> bool, bool, bool {
+    var local = e.local_trust;
+    var servers = e.server_trust;
+    if root.len > 0 && root != e.root {
+        let config,allowed = trust::allowed(e.config,root,trust::status(root));
+        local = config;
+        servers = allowed;
+    }
+    return local,servers,servers && (local || e.config.trust_level != 0);
+}
 
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
@@ -35,6 +51,8 @@ fn sync_services(e: Editor&) {
             var root: u8[>..] = [];
             if doc.path.len > 0 { path::workspace(path::parent(doc.path),root); }
             svc::set_git_async(!e.headless);
+            let _,_,debug = document_trust(e,root);
+            dap::allow_launch(debug);
             svc::trust(e.local_trust && root == e.root);
             svc::lsp_options(e.config.snippets,e.config.include_declaration,e.config.auto_highlight,
                              e.config.display_messages,e.config.display_progress,e.config.hint_limit);

@@ -8,11 +8,10 @@ namespace msg = dap_types;
 fn dispatch_event(name: const u8[:], body: json::Node?) {
     if session().stage == Stage.Ending { return; }
     if name == msg::Initialized {
-        active_adapter = current_adapter;
+        activate(current_adapter);
         svc::status("Debugger initialized...");
         configure_breakpoints();
     } else if name == msg::Stopped {
-        active_adapter = current_adapter;
         let thread = rpc::integer(body, "threadId", -1);
         let all = rpc::boolean(body, "allThreadsStopped");
         let reason = rpc::string(body, "reason");
@@ -82,8 +81,11 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
 
 fn current(meta: rpc::Request) -> bool {
     if meta.id == 0 { return false; }
+    if session().stage == Stage.Ending && meta.method != msg::Disconnect && meta.method != msg::Terminate {
+        return false;
+    }
     if meta.generation == 0 || meta.method == msg::SetBreakpoints { return true; }
-    if meta.method == msg::Threads || meta.method == msg::StackTrace {
+    if stop_scoped(meta.method) {
         return meta.generation == session().stop_generation;
     }
     meta.generation == session().generation
@@ -92,15 +94,26 @@ fn current(meta: rpc::Request) -> bool {
 fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     if !current(meta) { return; }
     var line: u8[>..] = [];
-    format(line, "Debug adapter ", meta.method, ": ", message);
+    if meta.method == msg::Initialize { format(line, "Failed to start debug adapter: ", message); }
+    else if meta.method == msg::Launch || meta.method == msg::Attach {
+        format(line, "Failed to start debugging session: ", message);
+    } else if meta.method == msg::StackTrace { format(line, "Failed to get stack frames: ", message); }
+    else if meta.method == msg::Threads { format(line, "Failed to get threads: ", message); }
+    else if meta.method == msg::Pause { format(line, "Failed to pause: ", message); }
+    else if resumes(meta.method) && meta.method != msg::Restart {
+        format(line, "Failed to resume debugger: ", message);
+    } else { format(line, "Debug adapter ", meta.method, ": ", message); }
     svc::status(line, event::Severity.Error);
     if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null); }
     else if meta.method == msg::Variables && meta.context >= 0 { receive_variables(null, meta.context); }
     else if meta.method == msg::Initialize || meta.method == msg::Launch || meta.method == msg::Attach ||
-            meta.method == msg::Disconnect || meta.method == msg::Terminate {
+            meta.method == msg::Disconnect {
         answer_parent(false, message);
         reset();
-    } else if session().stage == Stage.Resuming { session().stage = Stage.Paused; }
+    } else if meta.method == msg::Terminate {
+        session().stage = session().before_terminate;
+        session().manual_termination = false;
+    } else if resumes(meta.method) && session().stage == Stage.Resuming { session().stage = Stage.Paused; }
 }
 
 fn dispatch_response(meta: rpc::Request, body: json::Node?) {
@@ -115,8 +128,7 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     else if method == msg::Scopes { receive_scopes(body); }
     else if method == msg::Variables { receive_variables(body, meta.context); }
     else if method == msg::Evaluate && active() { svc::status(rpc::string(body, "result")); }
-    else if method == msg::Continue || method == msg::StepIn || method == msg::StepOut ||
-            method == msg::Next || method == msg::Restart {
+    else if resumes(method) {
         resume();
         if method == msg::Restart { svc::status("Debugging session restarted"); }
     } else if method == msg::Terminate {

@@ -857,6 +857,25 @@ undercurl = true
         self.assertEqual(self.snapshot(":theme<ret>", "--strict")["status"], "default")
         self.assertTrue(self.snapshot(":theme missing<ret>")["error"])
 
+    def test_debug_trust(self):
+        message = "'debug-start': Workspace is not trusted. Run \x60:workspace-trust\x60 to enable the debug adapter."
+        cmd = ":debug-start<ret>"
+        config = self.file("config/helix/config.toml", b'[editor.workspace-trust]\nlevel="none"\n')
+        local = self.file(".helix/config.toml", b"[editor]\n")
+        self.file("readme.txt")
+        self.assertEqual(self.snapshot(cmd, "readme.txt")["status"], message)
+        allowed = self.snapshot(":workspace-trust<ret>" + cmd, "readme.txt")["status"]
+        self.assertIn("No debug adapter", allowed)
+        local.write_bytes(b"[editor]\n# changed\n")
+        self.assertEqual(self.snapshot(cmd, "readme.txt")["status"], message)
+        config.write_bytes(b'[editor.workspace-trust]\nlevel="servers"\n')
+        self.assertEqual(self.snapshot(cmd, "readme.txt")["status"], allowed)
+        self.assertEqual(self.snapshot(":workspace-exclude<ret>" + cmd, "readme.txt")["status"], message)
+        config.write_bytes(b'[editor.workspace-trust]\nlevel="insecure"\n')
+        self.assertEqual(self.snapshot(cmd, "readme.txt")["status"], message)
+        self.file("nested/.helix/config.toml", b"")
+        self.assertEqual(self.snapshot(cmd, "nested/readme.txt")["status"], allowed)
+
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         get = ":get line-number<ret>"

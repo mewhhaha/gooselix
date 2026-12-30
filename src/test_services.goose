@@ -2489,6 +2489,97 @@ fn test_workspaces(root: const u8[:]) {
     print("Workspace folder integration passed (", mode, ")");
 }
 
+fn test_dap_lifecycle() {
+    dap::shutdown();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::begin_stop(5);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20}]}}");
+    dap::request_variables();
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3}]}}");
+    let selected = dap::session().generation;
+    let stopped = dap::session().stop_generation;
+    assert(dap::session().scope_sent == 1);
+
+    // Cancel a child startup without terminating an existing debugger.
+    dap::bind_adapter(1);
+    dap::session().stage = dap::Stage.Connecting;
+    dap::bind_adapter(0);
+    dap::terminate();
+    assert(dap::stopped() && dap::state2.stage == dap::Stage.Offline);
+    assert(dap::session().generation == selected);
+
+    // Switching to another client invalidates selection-sensitive requests
+    // without invalidating the old stop. An event in the background doesn't
+    // steal focus, even if the original frame becomes active again later.
+    dap::bind_adapter(1);
+    dap::session().stage = dap::Stage.Running;
+    dap::activate(1);
+    dap::bind_adapter(0);
+    assert(!dap::active() && dap::session().generation != selected);
+    assert(dap::session().stop_generation == stopped && dap::session().selected == 0);
+    dap::activate(0);
+    svc::clear_result();
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"variables\":[{\"name\":\"old\",\"value\":\"42\"}]}}");
+    assert(svc::result.popup.len == 0);
+    dap::step(dap_types::Next);
+    dap::activate(1);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true}");
+    assert(dap::session().stage == dap::Stage.Running);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"threadId\":7,\"reason\":\"step\"}}");
+    assert(!dap::active() && dap::session().thread == 7);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":22}]}}");
+    assert(dap::session().selected == 0 && svc::result.selections.len == 0);
+    dap::activate(0);
+    dap::set_exceptions(true);
+    assert(dap::wire().pending.len == 0);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"exceptionBreakpointFilters\":[{\"filter\":\"all\"}],\"supportsTerminateRequest\":true}}}");
+    dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"supportsLogPoints\":true}}}");
+    dap::set_exceptions(true);
+    assert(dap::wire().pending.len == 1 && dap::session().can_terminate && dap::session().can_log);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":6,\"success\":true}");
+    dap::step(dap_types::Continue);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":7,\"success\":false,\"message\":\"busy\"}");
+    assert(dap::stopped());
+    while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
+    assert(svc::result.error && svc::result.status == "Failed to resume debugger: busy");
+    dap::session().request.append("attach");
+    dap::terminate();
+    assert(dap::wire().pending[0].method == "terminate");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":8,\"success\":false,\"message\":\"cannot terminate\"}");
+    assert(dap::stopped() && !dap::session().manual_termination);
+    dap::wire().handle = 0;
+    dap::shutdown();
+    svc::clear_result();
+}
+
+fn test_invalid_adapter_config() {
+    var js = dap::Config {};
+    dap::configure(js, "javascript", "");
+    assert(!dap::start_params(js, "source", false, "/sample.js", "/"));
+    assert(js.error == "No command configured for debug adapter 'js-debug-dap'");
+    var bad = dap::Config {};
+    dap::configure(bad, "rust", "");
+    assert(!dap::start_params(bad, "missing-template", false, "/sample.rs", "/"));
+    assert(bad.error == "No debug config with given name");
+    var tcp = dap::Config {};
+    dap::configure(tcp, "rust", "[[language]]\nname='rust'\n[language.debugger]\ntransport='tcp'\n");
+    assert(!dap::start_params(tcp, "binary", false, "/sample.rs", "/"));
+    assert(tcp.error == "TCP debug adapter requires a port-arg");
+    var other = dap::Config {};
+    dap::configure(other, "rust", "[[language]]\nname='rust'\n[language.debugger]\ntransport='file'\n");
+    assert(!dap::start_params(other, "", false, "/sample.rs", "/"));
+    assert(other.error == "Unsupported debug adapter transport 'file'");
+    var empty = dap::Config {};
+    dap::configure(empty, "rust", "");
+    assert(dap::start_params(empty, "", true, "/sample.rs", "/"));
+    assert(empty.params == "{\"cwd\":\"/\",\"program\":\"{0}\"}");
+    var request = dap::Config {};
+    dap::configure(request, "rust", "");
+    assert(!dap::start_params(request, "{\"request\":\"other\"}", false, "/sample.rs", "/"));
+    assert(request.error == "Unsupported request 'other'");
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2571,5 +2662,7 @@ fn main() {
     test_large_diffs();
     test_index_batches();
     test_link_ranges();
+    test_dap_lifecycle();
+    test_invalid_adapter_config();
     print("Service tests passed");
 }

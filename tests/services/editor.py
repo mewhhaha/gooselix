@@ -378,6 +378,66 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertIn("launch", log)
         self.assertNotIn("Traceback", log)
 
+    def test_debug_lifecycle(self):
+        self.env["GOOSELIX_LSP"] = ""
+        adapter = Path(__file__).with_name("lifecycle.py").resolve()
+        self.file("config/helix/languages.toml", f"""[[language]]
+name = "rust"
+[language.debugger]
+name = "fixture"
+transport = "stdio"
+command = "{sys.executable}"
+args = ["-B", "{adapter}"]
+templates = [{{ name = "binary", request = "launch", args = {{ program = "{{0}}" }} }}]
+""".encode())
+        self.start(self.source.name)
+
+        def start(mode):
+            self.file("next-adapter", mode.encode())
+            self.send(f":debug-start binary {mode}\r".encode())
+            if mode.startswith("slow"):
+                self.expect(b"Starting debug adapter")
+                path = self.root / f"{mode}.log"
+                deadline = time.monotonic() + 2
+                while (not path.exists() or "initialize" not in path.read_text()) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertIn("initialize", path.read_text())
+            elif mode == "reject":
+                self.expect(b"Failed to start debug adapter")
+            else:
+                self.expect(f"ready-{mode}".encode())
+
+        self.send(b":debug-start missing\r")
+        self.expect(b"'debug-start': No debug config with given name")
+        start("slow1")
+        start("first")
+        self.send(b" Gl")
+        self.expect(b"Debugger is already running")
+        self.send(b"\x1b[27u")
+        start("reject")
+        self.send(b":debug-eval a\r")
+        self.expect(b"evaluated-first")
+        start("slow2")
+        self.send(b" Gt")
+        self.expect(b"Canceled debugger startup")
+        self.send(b"\x1b[27u:debug-eval b\r")
+        self.expect(b"evaluated-first")
+        start("second")
+        self.send(b":debug-eval c\r")
+        self.expect(b"evaluated-second")
+        self.send(b" Gt")
+        self.expect(b"Terminating debug session")
+        self.send(b"\x1b[27u Gr")
+        self.expect(b"Debugger is not running")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        for mode in ("first", "second"):
+            log = (self.root / f"{mode}.log").read_text()
+            self.assertNotIn("Traceback", log)
+            self.assertTrue(log.endswith("disconnect\n"), log)
+        for mode in ("slow1", "slow2", "reject"):
+            self.assertEqual((self.root / f"{mode}.log").read_text(), "initialize\n")
+
     def test_debug_variables(self):
         self.env["GOOSELIX_LSP"] = ""
         self.source.write_text("fn example() {\n    let counter = 42;\n}\n")
