@@ -4,6 +4,7 @@
 namespace shell;
 import os;
 import slice_pool;
+import stdx.pool;
 import platform.linux;
 import platform.process;
 import term.commands.shell;
@@ -71,7 +72,7 @@ fn try_opener(job: Job&) -> bool {
 }
 
 fn open_external(url: const u8[:]) -> bool {
-    if url.len == 0 || contains(url,0) { return false; }
+    if url.len == 0 || contains(url,0) || !pooled::fits(bytes,url.len,unix::document_limit()) { return false; }
     let span = realloc_slice(bytes,bytes.items[..0],url.len);
     span.move_from(url);
     let at = bytes.items.range_index(span);
@@ -83,6 +84,35 @@ fn open_external(url: const u8[:]) -> bool {
     return false;
 }
 
+fn pack(stream: Stream&, data: u8[>..]&) {
+    let at = data.len;
+    if stream.size > 0 { data.append(content(stream)); }
+    stream.start = at;
+    stream.capacity = stream.size;
+}
+
+// A final stderr packet can land behind a large stdout buffer while
+// stdout is still draining. Reclaim spare capacity and put the growing
+// stream last. Repacking changes offsets only after checking all sizes.
+fn compact(last: Stream&, growth: i64, limit: i64) -> bool {
+    var total = growth;
+    for job in jobs {
+        total += job.output.size + job.errors.size + job.url.size;
+        if total > limit { return false; }
+    }
+    let skip = if last.capacity > 0 { last.start } else { -1 };
+    var data: u8[>..] = [];
+    for &job in jobs {
+        if job.output.start != skip { pack(job.output,data); }
+        if job.errors.start != skip { pack(job.errors,data); }
+        if job.url.start != skip { pack(job.url,data); }
+    }
+    pack(last,data);
+    recycle_all(bytes);
+    if data.len > 0 { let _ = alloc_copy(bytes,data); }
+    true
+}
+
 fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool) -> i64 {
     if stream.done { return 0; }
     data.clear();
@@ -90,8 +120,14 @@ fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool) -> i64 {
     if n < 0 { stream.done = true; return 0; }
     if n == 0 || discard { return n; }
     if stream.size+n > stream.capacity {
+        var capacity = max(stream.size+n,max(4096,2*stream.capacity));
+        let limit = unix::document_limit();
+        if !pooled::fits(bytes,capacity,limit,stream.start,stream.capacity) {
+            capacity = stream.size+n;
+            if !pooled::fits(bytes,capacity,limit,stream.start,stream.capacity) &&
+               !compact(stream,n,limit) { return -27; }
+        }
         let start = stream.start;
-        let capacity = max(stream.size+n,max(4096,2*stream.capacity));
         let span = realloc_slice(bytes,bytes.items[start..start+stream.capacity],capacity);
         stream.start = bytes.items.range_index(span);
         stream.capacity = capacity;
@@ -133,13 +169,13 @@ fn pump(job: Job&, data: u8[>..]&) {
     for _ in 8 {
         let n = read(job.output,child.io,data,job.url.size > 0);
         let m = read(job.errors,child.err,data,job.url.size > 0);
-        if n+m == 0 { break; }
-        if job.output.size > 268435456 || job.errors.size > 16777216 {
+        if n < 0 || m < 0 || job.output.size > 268435456 || job.errors.size > 16777216 {
             proc::cancel_group(job.handle);
             job.handle = 0;
             job.status = -27;
             return;
         }
+        if n+m == 0 { break; }
     }
     if !job.output.done || !job.errors.done { return; }
     let status = unix::hx_wait(child.pid,0);

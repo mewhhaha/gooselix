@@ -88,7 +88,8 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
     var result: u8[>..] = [];
     let status = proc::run(e.config.shell,args,e.cwd,"",result);
     if status < 0 {
-        if status == -2 { err.append("Failed to start shell: No such file or directory (os error 2)"); }
+        if status == -27 { err.append("Shell output exceeds size limit"); }
+        else if status == -2 { err.append("Failed to start shell: No such file or directory (os error 2)"); }
         else { format(err,"Failed to start shell: os error ",-status); }
         return false;
     }
@@ -98,8 +99,11 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
         result.pop_n(1);
         if result.len > 0 && result[result.len - 1] == '\r' { result.pop_n(1); }
     }
-    encoding::append_lossy(result,out);
-    return true;
+    let first = out.len;
+    if encoding::append_lossy_checked(result,out) { return true; }
+    out.pop_n(out.len-first);
+    err.append("Shell output exceeds size limit");
+    return false;
 }
 
 fn expand_atom(e: const editor::Editor&, kind: TokenKind, value: const u8[:],

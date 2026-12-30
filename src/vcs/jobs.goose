@@ -160,6 +160,13 @@ fn status_response(job: GitJob&, code: i64) {
     } else { finish_job(job, code == 0); }
 }
 
+fn abort_job(job: GitJob&) {
+    // Preserve the status listing if only optional rename matching failed.
+    let partial = job.step == Step.IndexBlobs;
+    if partial { job.output.clear(); }
+    finish_job(job, partial);
+}
+
 // A frame drains at most 1 MiB. Explicit change motions can elect to
 // finish immediately by waiting for the current process's readable socket.
 fn pump_job(job: GitJob&, wait: bool = false) -> bool {
@@ -167,10 +174,8 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
     var budget = 32;
     while job.step != Step.Complete && (budget > 0 || wait) {
         let limit = if job.step == Step.IndexBlobs { 64 * 1024 * 1024 } else { 268435456 };
-        if clock_ns() >= job.deadline || job.output.len > limit || !proc::alive(job.handle) {
-            let partial = job.step == Step.IndexBlobs;
-            if partial { job.output.clear(); }
-            finish_job(job, partial);
+        if clock_ns() >= job.deadline || !proc::alive(job.handle) {
+            abort_job(job);
             break;
         }
         budget--;
@@ -181,7 +186,11 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
             else { job.written += sent; }
             if job.written == job.queries.len { let _ = unix::hx_eof(child.io); }
         }
-        let n = proc::receive(job.handle, job.output);
+        let n = proc::receive(job.handle, job.output, limit);
+        if n == -27 {
+            abort_job(job);
+            break;
+        }
         if n > 0 { continue; }
         if n == 0 {
             if !wait { break; }

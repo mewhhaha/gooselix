@@ -21,6 +21,48 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def process_limits(root):
+    original = b"a b c d\n"
+    doc = root / "filter.txt"
+    doc.write_bytes(original)
+    (root / "giant").write_bytes(b"x" * (17 * MIB))
+    (root / "large").write_bytes(b"x" * (5 * MIB))
+    # Each invalid byte expands to three bytes during lossy UTF-8 conversion.
+    (root / "invalid").write_bytes(b"\xff" * (6 * MIB))
+    for keys in (
+        "%|cat giant<ret>", "%|cat giant 1<gt>&2<ret>", "%|cat invalid<ret>",
+        ":echo %sh{cat invalid}<ret>", ":echo %sh{cat giant}<ret>",
+        "%s[a-d]<ret>!cat large<ret>", "%s[a-d]<ret>|cat large<ret>",
+    ):
+        check(root, keys, doc, expected=original, message=b"Shell output exceeds size limit")
+    assert doc.read_bytes() == original
+
+    # Background jobs share a reusable, growable output pool. Filling it
+    # must leave the document untouched and the next job able to use it.
+    from terminal import Terminal
+    editor = Terminal()
+    try:
+        editor.setUp()
+        file = editor.file("filter.txt", original)
+        for name in ("giant", "invalid", "large"):
+            (editor.root / name).symlink_to(root / name)
+        editor.file("result", b"Output restored")
+        editor.start(file.name)
+        for name in (b"giant", b"invalid"):
+            editor.send(b":sh cat " + name + b"\r")
+            editor.expect(b"Shell output exceeds size limit", timeout=15)
+        # Growing past 8 MiB doubles the preferred allocation to 16 MiB.
+        # The 10 MiB payload still fits when the allocation is exact.
+        editor.send(b":sh cat large large; cat result >&2\r")
+        editor.expect(b"Output restored", timeout=15)
+        editor.send(b":q\r")
+        editor.finish()
+        assert file.read_bytes() == original
+    finally:
+        editor.doCleanups()
+    print("Subprocess, repeated shell selection and async output limits passed")
+
+
 def run(root):
     limit = 16 * MIB - 2 * 65536
     text = root / "text.txt"
@@ -57,3 +99,4 @@ def run(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
         run(Path(work))
+        process_limits(Path(work))

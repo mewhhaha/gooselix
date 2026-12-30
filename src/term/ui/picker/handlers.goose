@@ -182,7 +182,7 @@ fn poll_preview() -> i64 {
     if clock_ns() >= preview_job.expires { return -1; }
     for _ in 16 {
         let n = proc::receive(child,preview_job.reply);
-        if preview_job.reply.len > MAX_PREVIEW_REPLY { return -1; }
+        if n == -27 || preview_job.reply.len > MAX_PREVIEW_REPLY { return -1; }
         if n == 0 { return 0; }
         if n < 0 {
             let code = unix::hx_wait(proc::children[child-1].pid,0);

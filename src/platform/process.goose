@@ -69,20 +69,25 @@ fn alive(handle: i64) -> bool {
 }
 
 // At most one packet per call to keep the UI responsive to keystrokes.
-// Zero means "try later", -1 is EOF.
-fn drain(fd: i64, out: u8[>..]&) -> i64 {
+// Zero means "try later", -1 is EOF, -27 is an oversized response.
+// Validate the next packet before extending the caller's sparse stack.
+fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
     var buf: u8[32768] = [0;32768];
     let n = unix::hx_receive(buf[..],fd);
-    if n > 0 { out.append(buf[..n]); return n; }
-    return if n == -11 { 0 } else { -1 };
+    if n > 0 {
+        if n > min(limit,unix::document_limit())-out.len { return -27; }
+        out.append(buf[..n]);
+        return n;
+    }
+    return if n == -11 || n == -4 { 0 } else { -1 };
 }
 
-fn receive(handle: i64, out: u8[>..]&) -> i64 {
+fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
     if !alive(handle) { return -1; }
     let c = children[handle-1];
     var errors: u8[>..] = [];
     if c.err >= 0 { let _ = drain(c.err,errors); }
-    return drain(c.io,out);
+    return drain(c.io,out,limit);
 }
 
 fn send(handle: i64, data: const u8[:]) -> bool {
@@ -161,6 +166,8 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
     var eof = false;
     var done = false;
     var err_done = false;
+    let first = out.len;
+    let error_first = errors.len;
     while !done || !err_done {
         if !eof && pos == input.len { let _ = unix::hx_eof(c.io); eof = true; }
         if !eof {
@@ -168,10 +175,17 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
             if n > 0 { pos += n; }
             else if n != -11 { eof = true; }
         }
-        if !done { done = drain(c.io,out) < 0; }
-        if !err_done { err_done = drain(c.err,errors) < 0; }
+        let stdout = if done { -1 } else { drain(c.io,out) };
+        let stderr = if err_done { -1 } else { drain(c.err,errors,16777216) };
+        if stdout == -27 || stderr == -27 {
+            out.pop_n(out.len-first);
+            errors.pop_n(errors.len-error_first);
+            close(h);
+            return -27;
+        }
+        done = stdout < 0;
+        err_done = stderr < 0;
         if done && err_done { break; }
-        if out.len > 268435456 || errors.len > 16777216 { close(h); return -27; }
         if !eof && pos == input.len { continue; }
         let ready = unix::hx_poll(if done { -1 } else { c.io }, if err_done { -1 } else { c.err },
                                   if eof { 1 } else { 5 }, -1);

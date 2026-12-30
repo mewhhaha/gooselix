@@ -6,6 +6,7 @@ import core.transaction;
 import view.editor;
 import view.encoding;
 import platform.process;
+import platform.linux;
 
 fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>..]&) -> bool {
     if e.config.shell.len == 0 { err.append("No shell set"); return false; }
@@ -21,14 +22,19 @@ fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>
 fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
                 out: u8[>..]&, err: u8[>..]&) -> bool {
     if status < 0 {
-        if status == -2 { err.append("No such file or directory (os error 2)"); }
+        if status == -27 { err.append("Shell output exceeds size limit"); }
+        else if status == -2 { err.append("No such file or directory (os error 2)"); }
         else { format(err,"os error ",-status); }
         return false;
     }
     // Helix treats stderr as the result, even on a nonzero exit status.
-    if stderr.len > 0 { encoding::append_lossy(stderr,out); }
-    else if status != 0 { format(err,"Shell command failed: status ",status); return false; }
-    else { encoding::append_lossy(stdout,out); }
+    if stderr.len == 0 && status != 0 { format(err,"Shell command failed: status ",status); return false; }
+    let first = out.len;
+    if !encoding::append_lossy_checked(if stderr.len > 0 { stderr } else { stdout },out) {
+        out.pop_n(out.len-first);
+        err.append("Shell output exceeds size limit");
+        return false;
+    }
     return true;
 }
 
@@ -68,6 +74,10 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
                 let _ = out.pop();
                 if ends_with(out,"\r") { let _ = out.pop(); }
             }
+        }
+        if out.len > unix::document_limit()-t.data.len {
+            fail(e,"Shell output exceeds size limit");
+            return;
         }
         let a = if append { hx::hi(r) } else { hx::lo(r) };
         let b = if pipe { hx::hi(r) } else { a };
