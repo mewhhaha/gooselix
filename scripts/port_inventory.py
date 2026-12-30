@@ -157,7 +157,7 @@ ADDITIONAL = {
     "lsp_types/window": "lsp/requests term/application/handlers @tests/lsp_client_requests.py",
     "dap/lib": "dap/progress @tests/dap_progress.py",
     "dap/client": "dap/handlers dap/registry dap/progress dap/threads dap/stack @tests/dap_threads.py",
-    "dap_types/lib": "dap_types/events",
+    "dap_types/lib": "dap_types/records dap_types/codec @tests/services/generate.py @tests/dap_types.py",
     "term/application": "term/terminal term/application/handlers term/render term/startup",
     "term/application/diagnostic_batch": "lsp/handlers lsp/bulk_diagnostics lsp/persistent lsp/diagnostic_rows",
     "term/args": "term/startup @tests/startup.py",

@@ -233,7 +233,7 @@ Each adapter keeps its own [progress state](../src/dap/progress.goose). Starting
 
 The debugger keeps stack frames for each stopped thread. `Space G s t` opens the thread picker and `Space G s f` lists stack frames. Both preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. Switching adapters invalidates outstanding variable and evaluation requests while preserving each adapter's stack. A background stop cannot take over the visible source location. When more than one thread can be paused, select a thread in the picker.
 
-Thread IDs use the full signed 64-bit range, including `-1`. Each adapter has a separate [thread state map](../src/dap/threads.goose). Threads stopped together share one copy of their stop reason. A unit test checks 16,384 threads, a 32 KiB reason and ID reuse across adapters. The [event suite](../tests/dap_threads.py) compares status messages, thread selection and seven thread states after each of 6,950 events. Pass `--helix ../helix --reference-dir ../helix/target/debug/deps` to run the fork's event handlers on an in-memory Helix client. The test delivers thread lists immediately. The [background tests](../tests/services/background.py) cover delayed replies.
+Thread IDs use the full signed 64-bit range, including `-1`. Each adapter has a separate [thread state map](../src/dap/threads.goose). Threads stopped together share one copy of their stop reason. A unit test checks 16,384 threads, a 32 KiB reason and ID reuse across adapters. The [event suite](../tests/dap_threads.py) compares status messages, thread selection and seven thread states after each of 7,062 events, including exits with valid and invalid codes. Pass `--helix ../helix --reference-dir ../helix/target/debug/deps` to run the fork's event handlers on an in-memory Helix client. The test delivers thread lists immediately. The [background tests](../tests/services/background.py) cover delayed replies.
 
 Use `Space G v` to show variables grouped by scope and `:debug-eval` to evaluate an expression in the current stack frame. The debugger fetches up to four scopes concurrently and displays them in their original order. `Space G r` restarts the last launch or attach request with the same arguments when the adapter supports restart. A pending edit to a breakpoint follows its adapter ID if the debugger moves it and fails if that breakpoint disappears.
 
@@ -328,7 +328,7 @@ python3 -B tests/services/review.py --editor build/hx --reference ../helix/targe
 python3 -B tests/services/generate.py ../helix
 ```
 
-The generator reads protocol constants, error codes, server defaults, debugger templates and review help from the Rust checkout. Protocol state, handlers and algorithms are implemented in Goose.
+The generator reads protocol constants, debugger record layouts, error codes, server defaults, debugger templates and review help from the Rust checkout. Protocol state, handlers and algorithms are implemented in Goose.
 
 The word index suite checks successive edits against a fresh index built by Helix, including case-sensitive refinements, combining marks, emoji, empty patterns and a 40,000-word dictionary. Run `make test` for the offline fixtures. To compare with the original benchmark code and its eight text corpora, use the same Rust toolchain as the fork and run
 

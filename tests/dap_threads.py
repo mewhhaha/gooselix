@@ -23,6 +23,7 @@ impl Adapters {
 struct Editor { debug_adapters: Adapters, status: Option<String> }
 impl Editor {
     fn set_status(&mut self, message: String) { self.status = Some(message); }
+    fn set_error(&mut self, message: String) { self.status = Some(message); }
     fn dispatch(&mut self, event: Event, threads: Vec<Thread>) -> bool {
         let id = ();
         match event {
@@ -73,6 +74,8 @@ def adapter(helix, deps, tmp):
 """
     body += source[source.index("let scope = match thread_id", stopped):source.index("Event::Breakpoint(", stopped)]
     body += source[source.index("Event::Output(", stopped):source.index("Event::ProgressStart(", stopped)]
+    start = source.index("Event::Exited(resp)")
+    body += source[start:source.index("ev => {", start)]
     return compile_adapter(deps, tmp, "debug_threads", HEADER + body + FOOTER,
                            ["helix_dap", "serde_json", "tokio", "log"])
 
@@ -137,6 +140,11 @@ def cases():
         yield dict(event="continued", body=dict(threadId=0))
         yield dict(event="stopped", body=dict(reason="all", allThreadsStopped=True), threads=value)
 
+    for code in (None, True, False, "", -1, 0, 1, 2**31, 2**63, 2**64 - 1, 2**64, 1.0, {}, []):
+        for body in ({"exitCode": code}, [code], [code, 1], code):
+            yield dict(event="stopped", body=dict(threadId=9, reason="pause"))
+            yield dict(event="exited", body=body)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -162,7 +170,7 @@ def main():
             i = errors[0]
             raise AssertionError((len(errors), i, events[i], want[i], got[i]))
     digest = hashlib.sha256(json.dumps(got, separators=(",", ":")).encode()).hexdigest()
-    assert digest == "8bcd377953a8f3695705b9bb9e3cb40ce579d524dabce3ac2799a1134a4fddf7", f"{digest}. Verify with --reference-dir"
+    assert digest == "4da140f0ba77a0821e61f59ac1c2c4ee5b3c04e8eab9606dd70906d496519b89", f"{digest}. Verify with --reference-dir"
     print(f"{len(got)} debugger thread events matched with {len(IDS)} state lookups per event")
 
 

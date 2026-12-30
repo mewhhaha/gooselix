@@ -4,7 +4,7 @@
 namespace dap;
 
 import dap.transport;
-import dap_types.events;
+import dap_types.codec;
 import platform.linux;
 
 namespace msg = dap_types;
@@ -40,36 +40,6 @@ struct ProgressEvent {
     percentage: i64 = -1,
 }
 
-fn parse_progress(body: json::WireNode?, start: bool, end: bool, e: ProgressEvent&) -> bool {
-    let count = if start { 6 } else if end { 2 } else { 3 };
-    if !rpc::layout(body,count) { return false; }
-    let id,ok = json::as_string(rpc::field(body,"progressId",0));
-    if !ok { return false; }
-    e.id = id;
-    if start {
-        let title,valid = json::as_string(rpc::field(body,"title",1));
-        if !valid { return false; }
-        e.title = title;
-        if !rpc::unsigned_field(rpc::field(body,"requestId",2)) ||
-           !rpc::bool_field(rpc::field(body,"cancellable",3)) { return false; }
-    }
-    let pos = if start { 4 } else { 1 };
-    let message .= rpc::field(body,"message",pos);
-    let text,present = json::as_string(message);
-    if !present && rpc::nonnull(message) { return false; }
-    e.message = text;
-    e.present = present;
-    if !end {
-        let value .= rpc::field(body,"percentage",pos+1);
-        if rpc::nonnull(value) {
-            let percent,numeric = json::as_i64(value);
-            if !numeric || percent < 0 || percent > 255 { return false; }
-            e.percentage = percent;
-        }
-    }
-    true
-}
-
 fn progress_status(task: ProgressState, end: bool, e: ProgressEvent, out: u8[>..]&, limit: i64) {
     let content = svc_pool::view(progress_bytes,task.bytes);
     let message = if end && e.present { e.message } else { content[task.message..] };
@@ -84,8 +54,11 @@ fn update_progress(tasks: svc_pool::Span&, name: const u8[:], body: json::WireNo
                    out: u8[>..]&, limit: i64) {
     let start = name == msg::ProgressStart;
     let end = name == msg::ProgressEnd;
-    var e = ProgressEvent {};
-    if !parse_progress(body,start,end,e) { return; }
+    let message,present = json::as_string(json::member(body,"message"));
+    let e = ProgressEvent {
+        id:rpc::string(body,"progressId"), title:rpc::string(body,"title"),
+        message:message, present:present, percentage:rpc::integer(body,"percentage",-1),
+    };
     let i = progress_index(tasks,e.id);
     if i < 0 && !start { return; }
     var task = if i < 0 { ProgressState {} } else { svc_pool::view(progress_pool,tasks)[i] };

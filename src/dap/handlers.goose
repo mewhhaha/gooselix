@@ -1,4 +1,4 @@
-// helix-term/src/application/handlers/dap.rs
+// helix-view/src/handlers/dap.rs
 namespace dap;
 
 import dap.stack;
@@ -7,38 +7,36 @@ namespace msg = dap_types;
 
 fn dispatch_event(name: const u8[:], body: json::WireNode?) {
     if session().stage == Stage.Ending { return; }
+    let tag,optional = dap_wire::event_type(name);
+    if !dap_wire::decode(tag,body,optional) { return; }
     if name == msg::Initialized {
         activate(current_adapter);
         svc::status("Debugger initialized...");
         configure_breakpoints();
     } else if name == msg::Stopped {
-        if !msg::stopped_body(body) { return; }
-        let thread,present = json::as_i64(rpc::field(body,"threadId",2));
-        let all,_ = json::as_bool(rpc::field(body,"allThreadsStopped",5));
-        let reason = rpc::text(rpc::field(body,"reason",0));
+        let thread,present = json::as_i64(json::member(body,"threadId"));
+        let all,_ = json::as_bool(json::member(body,"allThreadsStopped"));
+        let reason = rpc::string(body,"reason");
         var message: u8[>..] = [];
         if present { format(message, "Thread ", thread); }
         else { message.append("Target"); }
         format(message, " stopped because of ", reason);
-        let description,has_description = json::as_string(rpc::field(body,"description",1));
-        let text,has_text = json::as_string(rpc::field(body,"text",4));
+        let description,has_description = json::as_string(json::member(body,"description"));
+        let text,has_text = json::as_string(json::member(body,"text"));
         if has_description { format(message," ",description); }
         if has_text { format(message," ",text); }
         if all { message.append(" (all threads stopped)"); }
         svc::status(message);
         begin_stop(thread,all,reason,present);
     } else if name == msg::Continued {
-        let thread,present = json::as_i64(rpc::field(body,"threadId",0));
-        let flag .= rpc::field(body,"allThreadsContinued",1);
-        if !rpc::layout(body,2) || !present || !rpc::bool_field(flag) { return; }
-        let all,specified = json::as_bool(flag);
+        let thread = rpc::integer(body,"threadId");
+        let all,specified = json::as_bool(json::member(body,"allThreadsContinued"));
         remember_thread(thread,RUNNING);
         forget_stack(thread);
         if !specified || all || selected_thread(thread) { resume(); }
     } else if name == msg::Thread {
-        let thread,present = json::as_i64(rpc::field(body,"threadId",1));
-        let reason,valid = json::as_string(rpc::field(body,"reason",0));
-        if !rpc::layout(body,2) || !present || !valid { return; }
+        let thread = rpc::integer(body,"threadId");
+        let reason = rpc::string(body,"reason");
         var message: u8[>..] = [];
         format(message, "Thread ", thread, ": ", reason);
         svc::status(message);
@@ -47,13 +45,12 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
             if selected_thread(thread) { resume(); }
         }
     } else if name == msg::Output {
-        if !msg::output_body(body) { return; }
-        let category,present = json::as_string(rpc::field(body,"category",1));
+        let category,present = json::as_string(json::member(body,"category"));
         if category != "telemetry" {
             var line: u8[>..] = [];
             if present { format(line, "Debug (", category, "): "); }
             else { line.append("Debug: "); }
-            line.append(rpc::text(rpc::field(body,"output",0)));
+            line.append(rpc::string(body,"output"));
             svc::status(line);
         }
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
@@ -66,7 +63,7 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         breakpoint_event(body);
     } else if name == msg::Exited {
         resume();
-        let code = rpc::integer(body, "exitCode");
+        let code,_ = json::as_u64(json::member(body,"exitCode"));
         if code != 0 {
             var message: u8[>..] = [];
             format(message, "Debuggee failed to exit successfully (exit code: ", code, ").");

@@ -39,6 +39,90 @@ def wire_names(root, source, dest, namespace):
         f"let {name}: const u8[:] = {goose(method)};\n" for name, method in pairs))
 
 
+def dap_records(root):
+    """Extract serde's record layouts and the message-to-body mappings."""
+    source = "helix-dap-types/src/lib.rs"
+    rust = re.sub(r"//[^\n]*", "", (root / source).read_text())
+    scalar = {
+        "String": "Text", "PathBuf": "Text", "usize": "Unsigned", "u64": "Unsigned",
+        "ThreadId": "ThreadId", "i32": "Signed32", "u32": "Unsigned32", "u8": "Byte",
+        "Value": "Json", "bool": "Boolean", "ConnectionType": "ConnectionType",
+        "HashMap<String, Option<String>>": "Environment", "()": "Unit",
+    }
+    assert "pub struct ThreadId(isize);" in rust
+    records = dict(re.findall(r"pub struct (\w+) \{([^{}]*)\}", rust))
+    assert len(records) + 1 == len(re.findall(r"\bpub struct ", rust))
+    tags = sorted(set(scalar.values()) | {"ModuleId"})
+
+    def wire_type(ty):
+        optional = ty.startswith("Option<")
+        if optional:
+            ty = ty[7:-1]
+        many = ty.startswith("Vec<")
+        if many:
+            ty = ty[4:-1]
+        ty = ty.removeprefix("super::")
+        assert ty in scalar or ty in records, ty
+        return scalar.get(ty, ty), optional, many
+
+    body = ["import dap_types.lib;", "", "enum Tag {", "    Unknown,"]
+    body.extend(f"    {t}," for t in tags + list(records))
+    body.extend(["}", "", "enum Presence { Required, Optional, Nullable }",
+                 "struct Field { key: const u8[:], tag: Tag, presence: Presence, many: bool }",
+                 "let EMPTY: Field[0] = [];", ""])
+    for name, block in records.items():
+        fields = []
+        attributes = []
+        for raw in block.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("#[serde("):
+                attributes.extend(line.removeprefix("#[serde(").removesuffix(")]").split(", "))
+                continue
+            field = re.fullmatch(r"pub (\w+): (.+),", line)
+            assert field, (name, line)
+            key, ty = field.groups()
+            key = re.sub(r"_(\w)", lambda m: m[1].upper(), key)
+            tag, optional, many = wire_type(ty)
+            presence = "Nullable" if optional else "Required"
+            for attr in attributes:
+                rename = re.fullmatch(r'rename = "(\w+)"', attr)
+                if rename:
+                    key = rename[1]
+                elif attr == 'skip_serializing_if = "Option::is_none"':
+                    assert optional
+                    presence = "Optional"
+                elif attr == 'deserialize_with = "from_number"':
+                    assert name == "Module" and key == "id"
+                    tag = "ModuleId"
+                else:
+                    raise ValueError(f"Unknown serde attribute on {name}.{key} {attr}")
+            attributes.clear()
+            fields.append(f'    Field {{ "{key}", Tag.{tag}, Presence.{presence}, {str(many).lower()} }},')
+        assert not attributes
+        body.extend([f"let FIELDS_{name}: Field[{len(fields)}] = [", *fields, "];", ""])
+
+    body.extend(["fn fields(tag: Tag) -> const Field[:],bool {", "    match tag {"])
+    for name in records:
+        body.append(f"        {name} => {{ return FIELDS_{name}[..],true; }},")
+    body.extend(["        _ => { return EMPTY[..],false; },", "    }", "}", ""])
+    body.append("fn lookup(name: const u8[:]) -> Tag {")
+    for name in [*tags, *records]:
+        body.append(f'    if name == "{name}" {{ return Tag.{name}; }}')
+    body.extend(["    Tag.Unknown", "}", ""])
+    for impl, kind, fn in [("Event", "Body", "event_type"), ("Request", "Arguments", "argument_type"),
+                           ("Request", "Result", "response_type")]:
+        body.append(f"fn {fn}(method: const u8[:]) -> Tag,bool {{")
+        for method, block in re.findall(rf"impl {impl} for (\w+) \{{([^{{}}]*)\}}", rust):
+            ty = re.search(rf"type {kind} = (.*?);", block)[1]
+            tag, optional, many = wire_type(ty)
+            assert not many
+            body.append(f"    if method == dap_types::{method} {{ return Tag.{tag},{str(optional).lower()}; }}")
+        body.extend(["    return Tag.Unknown,false;", "}", ""])
+    write(source, "dap_types/records.goose", "dap_wire", "\n".join(body))
+
+
 def registry(root):
     db = tomllib.loads((root / "languages.toml").read_text())
     defs = db["language-server"]
@@ -163,6 +247,7 @@ def main():
         wire_names(root, f"helix-lsp-types/src/{module}.rs",
                    f"lsp_types/{module}.goose", f"lsp_{module}")
     wire_names(root, "helix-dap-types/src/lib.rs", "dap_types/lib.goose", "dap_types")
+    dap_records(root)
     source = "helix-lsp-types/src/error_codes.rs"
     rust = (root / source).read_text()
     write(source, "lsp_types/error_codes.goose", "lsp_errors",

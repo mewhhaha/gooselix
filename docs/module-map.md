@@ -76,7 +76,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 
 | Source | Route | Destination or reason |
 | --- | --- | --- |
-| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap-types/src/lib.rs) | Split | [`dap_types/lib.goose`](../src/dap_types/lib.goose), [`dap_types/events.goose`](../src/dap_types/events.goose) |
+| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-dap-types/src/lib.rs) | Split | [`dap_types/lib.goose`](../src/dap_types/lib.goose), [`dap_types/records.goose`](../src/dap_types/records.goose), [`dap_types/codec.goose`](../src/dap_types/codec.goose), [`tests/services/generate.py`](../tests/services/generate.py), [`tests/dap_types.py`](../tests/dap_types.py) |
 
 ## helix-dap
 

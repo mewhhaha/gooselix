@@ -132,11 +132,11 @@ fn configure_breakpoints() {
 // An acknowledgement replaces the ID, column and message. A changed
 // event keeps omitted or null fields and accepts an explicit empty message.
 fn apply_breakpoint(index: i64, body: json::WireNode?, changed: bool = false) -> bool {
-    let line,has_line = json::as_u64(rpc::field(body,"line",4));
-    let column,has_column = json::as_u64(rpc::field(body,"column",5));
-    let message,has_message = json::as_string(rpc::field(body,"message",2));
-    let id,has_id = json::as_u64(rpc::field(body,"id",0));
-    let verified,_ = json::as_bool(rpc::field(body,"verified",1));
+    let line,has_line = json::as_u64(json::member(body,"line"));
+    let column,has_column = json::as_u64(json::member(body,"column"));
+    let message,has_message = json::as_string(json::member(body,"message"));
+    let id,has_id = json::as_u64(json::member(body,"id"));
+    let verified,_ = json::as_bool(json::member(body,"verified"));
     let previous = points.entries[index];
     let point .= points.entries[index];
     point.id = id;
@@ -170,10 +170,10 @@ fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u
             var line: u8[>..] = [];
             format(line, "Failed to set breakpoints: ", error);
             svc::status(line, event::Severity.Error);
-        } else if !msg::breakpoint_reply(body) {
+        } else if !dap_wire::decode(dap_wire::Tag.SetBreakpointsResponse,body) {
             svc::status("Failed to set breakpoints: invalid response",event::Severity.Error);
         } else {
-            var item .= rpc::first(rpc::field(body,"breakpoints",0));
+            var item .= rpc::first(json::member(body,"breakpoints"));
             for i in points.entries.len {
                 if points.entries[i].source != source { continue; }
                 guard item else { break; }
@@ -197,20 +197,18 @@ fn point_list_changed(source: i64) {
 }
 
 fn breakpoint_event(body: json::WireNode?) {
-    if !rpc::layout(body,2) { return; }
-    let value .= rpc::field(body,"breakpoint",1);
-    let reason = rpc::text(rpc::field(body,"reason",0));
-    if !msg::breakpoint(value) { return; }
+    let value .= json::member(body,"breakpoint");
+    let reason = rpc::string(body,"reason");
     if reason == "new" {
-        let src .= rpc::field(value,"source",3);
-        let file,has_file = json::as_string(rpc::field(src,"path",1));
-        if !has_file || !rpc::nonnull(rpc::field(value,"line",4)) { return; }
+        let src .= json::member(value,"source");
+        let file,has_file = json::as_string(json::member(src,"path"));
+        if !has_file || !rpc::nonnull(json::member(value,"line")) { return; }
         let source = ensure_source(file);
         points.entries.push(Breakpoint { source:source, line:0, .. });
         let _ = apply_breakpoint(points.entries.len-1,value);
         point_list_changed(source);
     } else if reason == "changed" || reason == "removed" {
-        let id,present = json::as_u64(rpc::field(value,"id",0));
+        let id,present = json::as_u64(json::member(value,"id"));
         if !present { return; }
         // The fork visits the first matching ID in each source list.
         // Compact removals in a single pass without changing source order.
@@ -233,7 +231,7 @@ fn breakpoint_event(body: json::WireNode?) {
         }
         if reason == "removed" { return; }
     } else { return; }
-    let text,present = json::as_string(rpc::field(value,"message",2));
+    let text,present = json::as_string(json::member(value,"message"));
     if present {
         var message: u8[>..] = [];
         format(message, "Breakpoint: ", text);

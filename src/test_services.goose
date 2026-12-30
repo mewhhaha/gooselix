@@ -6274,7 +6274,7 @@ fn test_dap_lifecycle() {
     dap::activate(0);
     dap::set_exceptions(true);
     assert(dap::wire().pending.len == 0);
-    dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"exceptionBreakpointFilters\":[{\"filter\":\"all\"}],\"supportsTerminateRequest\":true}}}");
+    dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"exceptionBreakpointFilters\":[{\"filter\":\"all\",\"label\":\"All\"}],\"supportsTerminateRequest\":true}}}");
     dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"supportsLogPoints\":true}}}");
     dap::set_exceptions(true);
     assert(dap::wire().pending.len == 1 && dap::session().can_terminate && dap::session().can_log);

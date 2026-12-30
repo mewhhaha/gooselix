@@ -27,7 +27,7 @@ SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 't
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config services words writer lsp_types)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config services words writer lsp_types dap_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
@@ -140,6 +140,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
 	$(PYTHON) -B tests/lsp_types.py
+	$(PYTHON) -B tests/dap_types.py --binary $(BUILD)/test_dap_types
 	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services
 	$(PYTHON) -B tests/lsp_files.py --binary $(BUILD)/test_services
 	$(PYTHON) -B tests/lsp_progress.py --binary $(BUILD)/test_services
