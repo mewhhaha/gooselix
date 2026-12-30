@@ -38,7 +38,7 @@ fn name(t: const Tree&, id: i64) -> const u8[:] {
 }
 
 fn member(t: const Tree&, parent: i64, key: const u8[:]) -> i64 {
-    if parent < 0 { return -1; }
+    if parent < 0 || parent >= t.entries.len { return -1; }
     var i = t.entries[parent].first;
     while i >= 0 {
         if name(t,i) == key { return i; }
@@ -182,7 +182,7 @@ fn document(t: Tree&, text: const u8[:]) -> i64 {
         let key = text[r.key_start..r.key_end];
         if r.header {
             parent = path_entry(t,root,key,true,r.list);
-            if parent < 0 { return -1; }
+            if parent < 0 || parent >= t.entries.len { return -1; }
         } else {
             let id = path_entry(t,parent,key,false,false);
             if !parse_value(t,id,text[r.start..r.end]) { return -1; }

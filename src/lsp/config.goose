@@ -5,6 +5,7 @@ namespace lsp;
 import os;
 import stdx.path;
 import loader.toml;
+import loader.language_config;
 import stdx.string_list;
 import lsp.registry;
 import lsp.lib;
@@ -22,37 +23,14 @@ root struct ServerConfig {
     timeout: i64 = 20,
 }
 
-fn user_languages(out: u8[>..]&) {
-    var config: u8[>..] = [];
-    if !env("XDG_CONFIG_HOME", config) || config.len == 0 || config[0] != '/' {
-        config.clear();
-        if !env("HOME", config) || config.len == 0 || config[0] != '/' { return; }
-        config.append("/.config");
-    }
-    for rel in ["helix/languages.toml", "gooselix/languages.toml"] {
-        var file: u8[>..] = [];
-        path::join(config, rel, file);
-        if path::regular(path::metadata(file)) && read_file(file, out) { out.push('\n'); }
-    }
-}
-
-// The trust decision belongs to this file's workspace, which can differ
-// from the editor's working directory in a split or a picker preview.
-fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
-    if cwd.len == 0 { return; }
-    var workspace: u8[>..] = [];
-    path::workspace(if file.len > 0 && file[0] == '/' { path::parent(file) } else { cwd }, workspace);
-    var config: u8[>..] = [];
-    path::join(workspace, ".helix/languages.toml", config);
-    if path::regular(path::metadata(config)) { out.append(config); }
-}
+fn user_languages(out: u8[>..]&) { language_config("","",false,out); }
 
 fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, out: u8[>..]&) {
-    user_languages(out);
-    if !trusted { return; }
-    var config: u8[>..] = [];
-    project_config(cwd, file, config);
-    if config.len > 0 && read_file(config, out) { out.push('\n'); }
+    var paths: u8[>..] = [];
+    langconfig::locations(cwd,file,trusted,paths);
+    for path in split(paths,0) {
+        if path.len > 0 && read_file(path,out) { out.push('\n'); }
+    }
 }
 
 // Track each [[language]] table separately so name can appear after the
