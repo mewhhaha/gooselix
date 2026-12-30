@@ -73,6 +73,7 @@ fn main() {
     test_status_config();
     test_large_layout();
     test_large_indicator();
+    test_language_rulers();
     test_formatter();
     test_guides_and_split_resize();
     test_horizontal_clipping();
@@ -1351,6 +1352,42 @@ fn test_highlighting() {
     tui::begin_frame(f,50,5,"default");
     tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
+}
+
+fn test_language_rulers() {
+    var f = tui::Frame {};
+    var data: u8[>..] = [];
+    var err: u8[>..] = [];
+    var config = tui::Options {};
+    assert(tui::layout_option(config,data,"gutters","set","[]",err));
+    assert(tui::layout_option(config,data,"rulers","set","[7]",err));
+    let language = syntax::language_id("rust");
+    let primary = [hx::point(0)];
+    for pass in 3 {
+        var source: u8[>..] = [];
+        var profiles = syntax::Profiles {};
+        if pass < 2 {
+            source.append("[[language]]\nname='rust'\nrulers=[");
+            if pass == 0 {
+                for _ in 300 { source.append("65535,"); }
+                source.append("0x10,0x101");
+            }
+            source.push(']');
+            assert(syntax::load_profiles(profiles,source,err));
+        }
+        syntax::install_profiles(profiles);
+        var opts = config;
+        editor::language_options(opts,language,data);
+        var view = tui::Viewport {};
+        tui::begin_frame(f,280,6,"default");
+        tui::draw_view(f,f.bounds,view,"text",primary,0,"a","normal",false,true,opts);
+        let style = tui::patch(f.background,tui::get_style(f.theme,"ui.virtual.ruler"));
+        assert((tui::cell_at(f,15,2).style == style) == (pass == 0));
+        assert((tui::cell_at(f,256,2).style == style) == (pass == 0));
+        // Explicit [] hides the editor's ruler. Removing the override
+        // altogether during a reload restores it.
+        assert((tui::cell_at(f,6,2).style == style) == (pass == 2));
+    }
 }
 
 fn test_large_indicator() {

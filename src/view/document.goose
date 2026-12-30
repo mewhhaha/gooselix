@@ -101,14 +101,8 @@ fn language_options(opts: tui::Options&, id: i64, data: const u8[:]) {
         if lang.max_wrap >= 0 { opts.max_wrap = lang.max_wrap; }
         if lang.max_indent_retain >= 0 { opts.max_indent_retain = lang.max_indent_retain; }
         if lang.rulers.len > 0 {
-            var columns: u16[>..] = [];
-            if tui::ruler_values(lang.rulers,columns) {
-                opts.ruler = 0;
-                opts.rulers.clear();
-                opts.layout.ends[tui::LAYOUT_RULERS] = opts.layout.ends[tui::LAYOUT_MARKER];
-                if columns.len <= opts.rulers.cap { opts.rulers.append(columns); }
-                else { opts.ruler_language = id; }
-            }
+            opts.ruler = 0;
+            opts.ruler_language = id;
         }
         if lang.wrap_indicator != "\0" {
             tui::prepare_marker(opts,lang.wrap_indicator,id);

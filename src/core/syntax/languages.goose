@@ -95,6 +95,12 @@ fn language(id: i64) -> Language {
     return lang;
 }
 
+// A view can outlive a language reload, so re-check the presence byte.
+fn ruler_columns(id: i64) -> const u8[:] {
+    let list = language(id).rulers;
+    if list.len > 0 { list[1..] } else { "" }
+}
+
 fn install_profiles(p: const Profiles&) {
     profiles.bytes.clear();
     profiles.rows.clear();
@@ -215,16 +221,18 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
     if key == "auto-pairs" { return read_pairs(row,data,raw); }
     if key == "rulers" {
         if !starts_with(raw,"[") { return false; }
-        var values: u8[>..] = [];
-        values.push('[');
-        for part,i in toml::elements(raw) {
+        // One presence byte distinguishes [] from an inherited setting.
+        // Store u16 columns once in the same byte order as the frame.
+        let at = data.len;
+        data.push(0);
+        for part in toml::elements(raw) {
             let width,ok = toml::integer(part);
-            if !ok || width < 0 || width > 65535 || i >= 64 { return false; }
-            if i != 0 { values.append(", "); }
-            format(values,width);
+            if !ok || width < 0 || width > 65535 { return false; }
+            data.push((width & 255) as u8);
+            data.push((width >> 8) as u8);
         }
-        values.push(']');
-        row.rulers = store_field(data,values);
+        row.rulers = Field { start: at, end: data.len };
+        return true;
     }
     if key == "rainbow-brackets" || key == "soft-wrap.enable" || key == "soft-wrap.wrap-at-text-width" {
         if raw != "true" && raw != "false" { return false; }

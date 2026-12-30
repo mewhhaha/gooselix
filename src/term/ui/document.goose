@@ -152,12 +152,7 @@ fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
 }
 
 fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
-    var columns: u16[>..] = [];
-    if opts.ruler_language >= 0 {
-        let lang = syntax::language(opts.ruler_language);
-        let _ = ruler_values(lang.rulers,columns);
-    }
-    let bytes = if opts.ruler_language >= 0 { bytes_of(columns) }
+    let bytes = if opts.ruler_language >= 0 { syntax::ruler_columns(opts.ruler_language) }
                 else { layout_value(opts.layout,f.layout_bytes,LAYOUT_RULERS,bytes_of(opts.rulers)) };
     if bytes.len == 0 && opts.ruler <= 0 { return; }
     let ruler = scope_index(f.theme,"ui.virtual.ruler");

@@ -110,8 +110,6 @@ fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
     true
 }
 
-// Rulers are the last field, so a per-language ruler list can replace
-// the global list locally without moving any of the earlier fields.
 fn ruler_values(value: const u8[:], columns: u16[>..]&) -> bool {
     var decoded: u8[>..] = [];
     if starts_with(trim(value),"[") {
