@@ -42,8 +42,8 @@ fn request(e: Editor&, command: const u8[:], arg: const u8[:]) {
 }
 
 fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
-    e.title.clear();
-    e.title.append(title);
+    e.popup_title.clear();
+    e.popup_title.append(title);
     e.popup.clear();
     e.popup.append(body);
     e.popup_offset = 0;

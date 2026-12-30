@@ -218,15 +218,15 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles());
         e.completion_height = max(1,f.list_area.height);
     } else if e.popup.len > 0 {
-        if e.title == "Signature help" {
+        if e.popup_title == "Signature help" {
             let a,b = svc::signature_parameter();
             let index,count = svc::signature_index();
             tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
                                 a,b,index,count,e.popup_offset);
-        } else if e.title == "Hover" {
+        } else if e.popup_title == "Hover" {
             let index,count = svc::hover_index();
             tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
-        } else { tui::popup(f,e.title,e.popup,e.popup_offset); }
+        } else { tui::popup(f,e.popup_title,e.popup,e.popup_offset); }
         if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
     }
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }

@@ -79,6 +79,12 @@ fn cancel_pending(e: Editor&) {
     e.register = -1;
 }
 
+// helix-term/src/ui/popup.rs forwards normal keys to the editor. Only
+// auto-closing popups dismiss themselves in response to an unrelated key.
+fn persistent_popup(e: const Editor&) -> bool {
+    e.popup_title == "shell" || e.popup_title == "Variables"
+}
+
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
@@ -96,8 +102,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if e.popup.len > 0 {
         if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return; }
         if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return; }
-        e.popup.clear();
-        if (key == "esc" || key == "C-c") && !(e.mode == Mode.Insert && e.title == "Signature help") { return; }
+        let close = key == "esc" || key == "C-c";
+        if close || !persistent_popup(e) { e.popup.clear(); }
+        if close && !(key == "esc" && e.mode == Mode.Insert && e.popup_title == "Signature help") { return; }
     }
     if e.prompt_kind.len > 0 {
         prompt_key(e,key);

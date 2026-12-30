@@ -37,7 +37,7 @@ fn inspect_document(lang: const u8[:], points: const u8[:], text: const u8[:], o
             if e.service_active { let _ = editor::service_tick(e); }
             if e.error { out.append(e.status); }
             else {
-                assert(e.popup.len == 0 || e.title == "Hover");
+                assert(e.popup.len == 0 || e.popup_title == "Hover");
                 out.append(e.popup);
             }
             out.push('\0');

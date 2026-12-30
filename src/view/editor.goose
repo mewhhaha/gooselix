@@ -227,6 +227,7 @@ root struct Editor {
     candidates: i64[>..] = [],
     choice: i64 = 0,
     query: u8[>..] = [],
+    popup_title: u8[>..] = [],
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     request: u8[>..] = [],

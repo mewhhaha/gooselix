@@ -95,8 +95,8 @@ fn app_key(e: Editor&, key: const u8[:]) {
     }
     if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
         let delta = if key == "A-n" { 1 } else { -1 };
-        if (e.title == "Signature help" && svc::move_signature(delta)) ||
-           (e.title == "Hover" && svc::move_hover(delta)) {
+        if (e.popup_title == "Signature help" && svc::move_signature(delta)) ||
+           (e.popup_title == "Hover" && svc::move_hover(delta)) {
             let offset = e.popup_offset;
             service_result(e);
             e.popup_offset = offset;

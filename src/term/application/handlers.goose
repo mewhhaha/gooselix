@@ -172,7 +172,7 @@ fn service_tick(e: Editor&) -> bool {
         let r = e.ranges[e.primary];
         svc::focus(cursor(e),hx::lo(r),hx::hi(r));
         let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
-                       e.picker.len == 0 && (e.popup.len == 0 || e.title == "Signature help");
+                       e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");
         svc::signature_context(cursor(e),enabled,e.config.display_signature_docs);
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {

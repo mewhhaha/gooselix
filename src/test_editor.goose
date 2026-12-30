@@ -323,7 +323,42 @@ fn picker_prompt_tests(e: editor::Editor&) {
     editor::hide_picker(e);
 }
 
+fn popup_keys() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    editor::switch(e,editor::new_buffer(e,"","123456789"));
+    for title in ["shell","Variables"] {
+        editor::show_popup(e,title,"content");
+        let before = editor::cursor(e);
+        editor::handle_key(e,"l");
+        assert(editor::cursor(e) == before + 1 && e.popup == "content");
+        editor::handle_key(e,"C-d");
+        assert(e.popup_offset == 1);
+        editor::picker_begin(e,"buffer_picker","Buffers");
+        assert(e.popup_title == title && e.title == "Buffers");
+        editor::handle_key(e,"esc");
+        assert(e.picker.len == 0 && e.popup == "content");
+        editor::handle_key(e,"i");
+        assert(e.mode == editor::Mode.Insert && e.popup == "content");
+        editor::handle_key(e,"esc");
+        assert(e.popup.len == 0 && e.mode == editor::Mode.Insert);
+        editor::handle_key(e,"esc");
+        assert(e.mode == editor::Mode.Normal);
+        editor::show_popup(e,title,"second");
+        editor::handle_key(e,"C-c");
+        assert(e.popup.len == 0);
+    }
+    editor::show_popup(e,"Hover","hover");
+    editor::handle_key(e,"l");
+    assert(e.popup.len == 0);
+    editor::release(e);
+}
+
 fn main() {
+    popup_keys();
     picker_rescore_tests();
     picker_start_tests();
     picker_buffer_tests();
