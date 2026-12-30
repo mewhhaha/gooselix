@@ -78,13 +78,15 @@ fn center_search_hit(e: Editor&) {
 }
 
 fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) {
+    var displaced: hx::Range[>..] = [];
     for _ in times {
         let before = e.ranges[e.primary];
-        let length = e.ranges.len;
-        if !hx::search_prepared(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search) { break; }
+        let length = e.ranges.len+displaced.len;
+        if !hx::search_buffered(e.text,e.ranges,e.primary,direction,extend,e.config.wrap_search,displaced) { break; }
         center_search_hit(e);
-        if e.ranges.len == length && e.ranges[e.primary] == before { break; }
+        if e.ranges.len+displaced.len == length && e.ranges[e.primary] == before { break; }
     }
+    hx::finish_search(e.ranges,displaced);
 }
 
 // A prompt update always begins at the saved selection. Validate the

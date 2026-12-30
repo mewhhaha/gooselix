@@ -97,6 +97,14 @@ fn bench_search() {
     let elapsed = clock_ns()-after;
     assert(ranges[0].anchor == text.len-"needle 0123456789\n".len*1001);
     print("reverse search ns/first ",after-before," ns/repeat ",elapsed/1000);
+    ranges.clear();
+    ranges.push(hx::point(text.len));
+    let counted = clock_ns();
+    assert(hx::search(text,ranges,primary,"needle",-8192,true,false,true,err,"\n",90));
+    let counted_ns = clock_ns()-counted;
+    assert(ranges.len == 8193 && primary == 0);
+    assert(ranges[0].anchor == text.len-"needle 0123456789\n".len*8192);
+    print("8192 reverse extensions ns ",counted_ns);
 }
 
 fn bench_reflow() {

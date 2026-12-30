@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_search": "211c3cc8ab28b1bcc12d18d033c481be706efc7fd7a5e6723b9eea3037c43729",
     "multi_format": "1922c0273d866c72467cd135b0ea0f31d456d638b3e623e8081a2baa99586d87",
     "multi_transform": "7d0ae524586d9c6f571747d877a2206a1348b08b0e1bfebebe585484c424105e",
     "multi_objects": "56d58c9e35eb4cd024605bbed779f896efc3246a188b0fdf11daafa415f6dc58",
@@ -619,6 +620,39 @@ def reverse_windows():
             }
 
 
+# fmt: off
+def multi_search():
+    # Replacement/extension can jump across and absorb existing ranges.
+    # Include partial graphemes, overlapping alternatives, nullable rows,
+    # backward cursors, counts and changes of direction after wrapping.
+    rng = random.Random(97655)
+    examples = [
+        "ábx áábá\naéáax\n", "a a ααβa a\naaa aa\n", "ababbabab ababa\na\n\n",
+        "💡👨‍👩‍👧‍👦 👨‍👩‍👧‍👦\n\n", "KkÅßΣσςİi\nΣσ  kKΣσς\n",
+        "a\r\nb\r\n\r\n\r\naaa\r\n", "a b aa b ab\n\nb\na b\na\n",
+    ]
+    patterns = [
+        "a", "a+", "a|b", "ab|ba", ".", r"\s+", r"\w+", r"\W", r"\n", r"\r",
+        r"\b", "^", "$", r"\z", ".?", "ab?", r"\pL", "a*", ".*", r"\x{301}",
+        "👨", "👧", "(?i)k", "(?i)σ", "a{1,2}", "(?s).+?", r"\b\w+\b",
+    ]
+    actions = ["n", "N", "4n", "5N", "v4n", "v5N", "7n4N", "11N8n", "9n", "13N"]
+    for i in range(2048):
+        text = rng.choice(examples) * rng.randint(1, 3)
+        pairs = multi_ranges(rng, text, i, rng.randint(2, 15))
+        keys = rng.choice(["/", "?", "v/", "v?"]) + keyseq(rng.choice(patterns))
+        keys += "<ret>" + rng.choice(actions)
+        if i % 11 == 0:
+            keys = ":set<space>search.wrap-around<space>false<ret>" + keys
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+# fmt: on
+
+
 def search():
     rng = random.Random(13714)
     for i in range(5200):
@@ -820,6 +854,7 @@ def main():
             oracle = differential.build(options.reference.resolve(), work)
         for group in (
             search,
+            multi_search,
             reverse_windows,
             find,
             multi_find,

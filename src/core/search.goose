@@ -358,11 +358,32 @@ fn prepare_query(text: const u8[:], pattern: const u8[:], smart_case: bool, err:
     return prepare_search(last_search,text,pattern,smart_case,err,line_ending,revision);
 }
 
-fn search_prepared(text: const u8[:], ranges: Range[>..]&, primary: i64&,
-                   delta: i64, extend: bool, wrap: bool) -> bool {
+// A counted reverse search frequently prepends one hit at a time.
+// Keep the current cursor in ranges[0] for viewport updates and queue
+// displaced ranges in reverse order. Flush before any other insertion.
+fn finish_search(ranges: Range[>..]&, displaced: Range[>..]&) {
+    if displaced.len == 0 { return; }
+    let end = ranges.len;
+    ranges.resize(end+displaced.len,Range {});
+    if end > 1 { ranges[displaced.len+1..].move_from(ranges[1..end]); }
+    for r,i in displaced { ranges[displaced.len-i] = r; }
+    displaced.clear();
+}
+
+fn search_buffered(text: const u8[:], ranges: Range[>..]&, primary: i64&,
+                   delta: i64, extend: bool, wrap: bool, displaced: Range[>..]&,
+                   normalized: bool = true) -> bool {
     if !last_search.valid || ranges.len == 0 { return false; }
     return search_compiled(text,ranges,primary,delta,extend,wrap,
-                           search_program,search_machine,search_reverse);
+                           search_program,search_machine,search_reverse,displaced,normalized);
+}
+
+fn search_prepared(text: const u8[:], ranges: Range[>..]&, primary: i64&,
+                   delta: i64, extend: bool, wrap: bool) -> bool {
+    var displaced: Range[>..] = [];
+    let moved = search_buffered(text,ranges,primary,delta,extend,wrap,displaced,false);
+    finish_search(ranges,displaced);
+    return moved;
 }
 
 fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
@@ -377,15 +398,67 @@ fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const 
     return search_prepared(text,ranges,primary,delta,extend,wrap);
 }
 
+// An existing editor selection is already sorted, nonoverlapping and
+// aligned. Inserting a hit can only change its immediate neighbors and
+// any ranges it spans. Points at the same start overlap, even at EOF.
+fn search_precedes(a: Range, b: Range) -> bool {
+    return lo(a) < lo(b) && hi(a) <= lo(b);
+}
+
+fn place_search_hit(text: const u8[:], ranges: Range[>..]&, primary: i64&,
+                    next: Range, extend: bool, displaced: Range[>..]&) {
+    var hit = grapheme_aligned(text,min_width_1(text,next));
+    if extend && search_precedes(hit,ranges[0]) {
+        displaced.push(ranges[0]);
+        ranges[0] = hit;
+        primary = 0;
+        return;
+    }
+    finish_search(ranges,displaced);
+    if !extend {
+        let i = primary;
+        if (i == 0 || search_precedes(ranges[i-1],hit)) &&
+           (i+1 == ranges.len || search_precedes(hit,ranges[i+1])) {
+            ranges[i] = hit;
+            return;
+        }
+        if i+1 < ranges.len { ranges[i..ranges.len-1].move_from(ranges[i+1..]); }
+        ranges.pop_n(1);
+    }
+    if ranges.len == 0 || search_precedes(ranges[ranges.len-1],hit) {
+        primary = ranges.len;
+        ranges.push(hit);
+        return;
+    }
+    var a = 0;
+    var b = ranges.len;
+    while a < b {
+        let mid = (a+b)/2;
+        if search_precedes(ranges[mid],hit) { a = mid+1; }
+        else { b = mid; }
+    }
+    while b < ranges.len && overlaps(hit,ranges[b]) {
+        hit = merge(hit,ranges[b]);
+        b += 1;
+    }
+    let end = ranges.len;
+    if b == a { ranges.push(hit); }
+    if b != a+1 && b < end { ranges[a+1..a+1+end-b].move_from(ranges[b..end]); }
+    if b > a+1 { ranges.pop_n(b-a-1); }
+    ranges[a] = hit;
+    primary = a;
+}
+
 fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
                    delta: i64, extend: bool, wrap: bool, program: const hxre::Program&,
-                   machine: hxre::Machine&, cache: ReverseSearchCache&) -> bool {
+                   machine: hxre::Machine&, cache: ReverseSearchCache&,
+                   displaced: Range[>..]&, normalized: bool) -> bool {
     let forward = delta > 0;
     var n = delta;
     var moved = false;
     while n != 0 {
         let r = ranges[primary];
-        let length = ranges.len;
+        let length = ranges.len+displaced.len;
         let start = if forward { ceil_grapheme(text,hi(r)) } else { floor_grapheme(text,lo(r)) };
         var hit = hxre::Hit {};
         if forward { hit = hxre::find_match(program,machine,text,start,text.len,false); }
@@ -402,14 +475,18 @@ fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
         if hit.start < 0 { search_exhausted = true; }
         if hit.end <= 0 { break; }
         let next = with_direction(range(hit.start,hit.end),r.anchor <= r.head);
-        if extend {
-            primary = ranges.len;
-            ranges.push(next);
-        } else { ranges[primary] = next; }
-        normalize(ranges,primary);
-        ensure_invariants(text,ranges,primary);
+        if normalized || moved {
+            place_search_hit(text,ranges,primary,next,extend,displaced);
+        } else {
+            if extend {
+                primary = ranges.len;
+                ranges.push(next);
+            } else { ranges[primary] = next; }
+            normalize(ranges,primary);
+            ensure_invariants(text,ranges,primary);
+        }
         moved = true;
-        if ranges.len == length && ranges[primary] == r { break; }
+        if ranges.len+displaced.len == length && ranges[primary] == r { break; }
         n += if forward { -1 } else { 1 };
     }
     return moved;

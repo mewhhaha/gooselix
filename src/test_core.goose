@@ -800,8 +800,66 @@ fn repetition_tests() {
     assert(hxre::find_match(p,m,text,0,text.len,false).start == -1);
 }
 
+// Compare incremental search against Selection::push / replace followed
+// by complete normalization, including hits inside an extended grapheme.
+fn search_placement_tests() {
+    let text = "áb\r\nxy👩‍🔬👩🏿‍🦱🇵🇱ΕKς\nc̈";
+    var gaps: i64[>..] = [];
+    var start = 0;
+    while start < text.len { gaps.push(start); start = hx::next_char(text,start); }
+    gaps.push(start);
+    var source: hx::Range[>..] = [];
+    var expected: hx::Range[>..] = [];
+    var actual: hx::Range[>..] = [];
+    for step in [1,2,3,7,17] {
+        source.clear();
+        for at,i in gaps {
+            if i%step == 0 || at == text.len {
+                let r = hx::range(at,hx::next_grapheme(text,at));
+                source.push(hx::with_direction(r,i%2 == 0));
+            }
+        }
+        var original = 0;
+        hx::ensure_invariants(text,source,original);
+        for &r,i in source { r.old_col = i; r.old_row = i+1; }
+        for a in gaps { for b in gaps {
+            let hit = hx::range(a,b);
+            for mode in source.len+1 {
+                let extend = mode == source.len;
+                expected.clear(); expected.append(source);
+                actual.clear(); actual.append(source);
+                var e = mode;
+                var p = mode%source.len;
+                if extend { expected.push(hit); }
+                else { expected[e] = hit; }
+                hx::normalize(expected,e);
+                hx::ensure_invariants(text,expected,e);
+                var displaced: hx::Range[>..] = [];
+                hx::place_search_hit(text,actual,p,hit,extend,displaced);
+                hx::finish_search(actual,displaced);
+                assert(actual == expected && p == e);
+            }
+        } }
+    }
+    // Wrap into a selected range after displacing thousands of ranges.
+    // The displaced prefix must rejoin any existing selections in order.
+    var long_text: u8[>..] = [];
+    for _ in 16384 { long_text.append("ab"); }
+    var ranges: hx::Range[>..] = [hx::range(16384,16385),hx::range(32766,32767)];
+    var primary = 0;
+    var err: u8[>..] = [];
+    assert(hx::search(long_text,ranges,primary,"a",-8193,true,true,false,err));
+    assert(hx::search_wrapped && ranges.len == 8194 && primary == 8193);
+    for i in 8193 { assert(ranges[i] == hx::range(2*i,2*i+1)); }
+    assert(ranges[primary] == hx::range(32766,32767));
+    assert(hx::search(long_text,ranges,primary,"a",8193,true,true,false,err));
+    assert(hx::search_wrapped && ranges.len == 8194 && primary == 8192);
+    for i in 8193 { assert(ranges[i] == hx::range(2*i,2*i+1)); }
+}
+
 fn search_tests() {
     resume_search_tests();
+    search_placement_tests();
     var err: u8[>..] = [];
     var result: u8[>..] = [];
     var primary = 0;
