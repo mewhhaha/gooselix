@@ -83,9 +83,10 @@ def fixtures(root, large):
     if large:
         directory = config("large")
         directory.mkdir()
-        for i in range(4):
+        for i, size in enumerate((17, 3)):
             with (directory / str(i)).open("wb") as file:
-                file.truncate(5 * 1024 * 1024 + i)
+                file.seek(size * 1024 * 1024)
+                file.write(b"tail" + bytes([i]))
     return roots
 
 

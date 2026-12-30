@@ -227,39 +227,43 @@ fn sha256_blocks(
     h4 = s4; h5 = s5; h6 = s6; h7 = s7;
 }
 
-fn sha256_pair(part1: const u8[:], part2: const u8[:], out: u8[>..]&) {
-    var h0: u32 = 0x6a09e667; var h1: u32 = 0xbb67ae85;
-    var h2: u32 = 0x3c6ef372; var h3: u32 = 0xa54ff53a;
-    var h4: u32 = 0x510e527f; var h5: u32 = 0x9b05688c;
-    var h6: u32 = 0x1f83d9ab; var h7: u32 = 0x5be0cd19;
+// Keep wtime's block function and final padding. A streaming state
+// also accepts the length-prefixed filenames and contents used by
+// helix-loader, without assembling a copy of the complete workspace.
+struct Sha256 {
+    h0: u32 = 0x6a09e667, h1: u32 = 0xbb67ae85,
+    h2: u32 = 0x3c6ef372, h3: u32 = 0xa54ff53a,
+    h4: u32 = 0x510e527f, h5: u32 = 0x9b05688c,
+    h6: u32 = 0x1f83d9ab, h7: u32 = 0x5be0cd19,
+    length: u64 = 0,
+    pending: u8[64] = [0;64],
+}
 
-    let n1 = part1.len & ~63;
-    if n1 > 0 { sha256_blocks(part1[..n1], h0, h1, h2, h3, h4, h5, h6, h7); }
-    var tail: u8[128] = [0; 128];
-    var tlen: i64 = 0;
-    for i in n1..part1.len { tail[tlen] = part1[i]; tlen += 1; }
-
-    var at2: i64 = 0;
-    if tlen > 0 && part2.len > 0 {
-        while tlen < 64 && at2 < part2.len { tail[tlen] = part2[at2]; tlen += 1; at2 += 1; }
-        if tlen == 64 {
-            sha256_blocks(tail[..64], h0, h1, h2, h3, h4, h5, h6, h7);
-            tlen = 0;
-        }
+fn sha256_update(s: Sha256&, bytes: const u8[:]) {
+    if bytes.len == 0 { return; }
+    let used = (s.length & 63) as i64;
+    s.length += bytes.len as u64;
+    var start = 0;
+    if used > 0 {
+        start = min(64-used,bytes.len);
+        s.pending[used..used+start].copy_from(bytes[..start]);
+        if used+start < 64 { return; }
+        sha256_blocks(s.pending[..],s.h0,s.h1,s.h2,s.h3,s.h4,s.h5,s.h6,s.h7);
     }
-    let rem2 = part2.len - at2;
-    let n2 = rem2 & ~63;
-    if n2 > 0 {
-        sha256_blocks(part2[at2..at2 + n2], h0, h1, h2, h3, h4, h5, h6, h7);
-        at2 += n2;
-    }
-    for i in at2..part2.len { tail[tlen] = part2[i]; tlen += 1; }
+    let end = start+((bytes.len-start) & ~63);
+    if end > start { sha256_blocks(bytes[start..end],s.h0,s.h1,s.h2,s.h3,s.h4,s.h5,s.h6,s.h7); }
+    s.pending[..bytes.len-end].copy_from(bytes[end..]);
+}
 
+fn sha256_finish(s: Sha256, out: u8[>..]&) {
+    var tail: u8[128] = [0;128];
+    var tlen = (s.length & 63) as i64;
+    tail[..tlen].copy_from(s.pending[..tlen]);
     tail[tlen] = 0x80;
     tlen += 1;
     let final_len: i64 = if tlen <= 56 { 64 } else { 128 };
     while tlen < final_len - 8 { tail[tlen] = 0; tlen += 1; }
-    let bits: u64 = ((part1.len as u64) + (part2.len as u64)) * 8;
+    let bits: u64 = s.length * 8;
     tail[final_len - 8] = (bits >> 56) as! u8;
     tail[final_len - 7] = (bits >> 48) as! u8;
     tail[final_len - 6] = (bits >> 40) as! u8;
@@ -268,12 +272,19 @@ fn sha256_pair(part1: const u8[:], part2: const u8[:], out: u8[>..]&) {
     tail[final_len - 3] = (bits >> 16) as! u8;
     tail[final_len - 2] = (bits >> 8) as! u8;
     tail[final_len - 1] = bits as! u8;
-    sha256_blocks(tail[..final_len], h0, h1, h2, h3, h4, h5, h6, h7);
+    sha256_blocks(tail[..final_len], s.h0, s.h1, s.h2, s.h3, s.h4, s.h5, s.h6, s.h7);
 
-    binary::write_u32be(out, h0); binary::write_u32be(out, h1);
-    binary::write_u32be(out, h2); binary::write_u32be(out, h3);
-    binary::write_u32be(out, h4); binary::write_u32be(out, h5);
-    binary::write_u32be(out, h6); binary::write_u32be(out, h7);
+    binary::write_u32be(out, s.h0); binary::write_u32be(out, s.h1);
+    binary::write_u32be(out, s.h2); binary::write_u32be(out, s.h3);
+    binary::write_u32be(out, s.h4); binary::write_u32be(out, s.h5);
+    binary::write_u32be(out, s.h6); binary::write_u32be(out, s.h7);
+}
+
+fn sha256_pair(part1: const u8[:], part2: const u8[:], out: u8[>..]&) {
+    var s = Sha256 {};
+    sha256_update(s,part1);
+    sha256_update(s,part2);
+    sha256_finish(s,out);
 }
 
 fn sha256(src: const u8[:], out: u8[>..]&) {

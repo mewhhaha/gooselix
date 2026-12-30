@@ -6,8 +6,8 @@ namespace grammar;
 import os;
 import binary;
 import stdx.path;
-import stdx.fs;
-import stdx.remove;
+import stdx.directory;
+import stdx.file_digest;
 import stdx.wtime.digest;
 import platform.process;
 import platform.linux;
@@ -58,7 +58,7 @@ fn shared_headers(inputs: Inputs&, src: const u8[:], root_dir: const u8[:]) {
 fn collect_inputs(inputs: Inputs&, driver: bool) -> bool {
     var dir: u8[>..] = [];
     var resolved: u8[>..] = [];
-    var children: u8[..255][>..] = [];
+    var children: u8[>..] = [];
     var name: u8[>..] = [];
     while inputs.dirs.len > 0 {
         let item = inputs.dirs.pop();
@@ -75,15 +75,9 @@ fn collect_inputs(inputs: Inputs&, driver: bool) -> bool {
         resolved.clear();
         if !path::resolve_target(dir,resolved) { return false; }
         children.clear();
-        let ok = disk::every_entry(resolved,meta) { child =>
-            var part: u8[..255] = "";
-            part.append(child);
-            children.push(part);
-            true
-        };
-        if !ok { return false; }
-        sort(children) { a,b => compare(a[..],b[..]) < 0 };
-        for &child in children {
+        if !disk::sorted_entries(resolved,meta,children) { return false; }
+        for child in split(children,0) {
+            if child.len == 0 { continue; }
             name.clear();
             path::join(dir,child,name);
             let info = path::metadata(name);
@@ -118,18 +112,17 @@ fn compiler_stamp(program: const u8[:], args: const u8[:], data: u8[>..]&) -> bo
 
 fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> bool {
     sort(files) { a,b => path::component_order(names[a.start..a.end],names[b.start..b.end]) < 0 };
-    var content: u8[>..] = [];
+    var unused: u8[>..] = [];
     for file,i in files {
         let name = names[file.start..file.end];
         if i > 0 && name == names[files[i-1].start..files[i-1].end] { continue; }
-        let info = path::metadata(name);
-        content.clear();
-        if !path::regular(info) || !disk::read(name,info,content) {
+        var state = wrt::Sha256 {};
+        if !disk::hash_file(state,name,false,false,unused) {
             print("Cannot read grammar input ",name);
             return false;
         }
         stamp_field(data,name);
-        wrt::sha256(content,data);
+        wrt::sha256_finish(state,data);
     }
     true
 }

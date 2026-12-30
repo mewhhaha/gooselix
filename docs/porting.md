@@ -245,7 +245,12 @@ files, invalid UTF-8, embedded newlines and names whose component ordering
 differs from byte ordering of the whole path. Reopen each grant in another
 process and compare the results with `helix_loader::workspace_trust` using
 `python3 -B tests/workspace_trust.py --reference-dir ../helix/target/debug/deps`
-after building `build/test_core_walk`.
+after building `build/test_core_walk`. The editor hashes regular files in
+32 KiB chunks, keeping a copy only of a requested configuration file.
+`make test-limits` adds a folder with more than 20 MiB of data, including
+one file larger than the 16 MiB reserve. It also checks a 17 MiB grammar
+header. A change to its last byte triggers a rebuild even if its length and
+modification time stay the same.
 
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.

@@ -3,9 +3,9 @@
 namespace trust;
 import os;
 import stdx.string_list;
-import binary;
 import stdx.path;
 import stdx.directory;
+import stdx.file_digest;
 import view.encoding;
 import stdx.env;
 import stdx.wtime.digest;
@@ -22,11 +22,6 @@ fn storage(root: const u8[:], out: u8[>..]&) -> bool {
     out.append("/helix/workspace_trust/");
     wrt::sha256_hex(root,out);
     return true;
-}
-
-fn field(out: u8[>..]&, value: const u8[:]) {
-    binary::write_u64le(out,value.len as u64);
-    out.append(value);
 }
 
 struct Level { path_len: i64, pos: i64, end: i64 }
@@ -47,8 +42,7 @@ fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..
     var stack: Level[>..] = [];
     stack.push(Level { path_len:name.len, pos:0, end:entries.len });
     let relative = name.len+1;
-    var content: u8[>..] = [];
-    var material: u8[>..] = [];
+    var state = wrt::Sha256 {};
     var label: u8[>..] = [];
     while stack.len > 0 {
         let i = stack.len-1;
@@ -72,20 +66,20 @@ fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..
             if !disk::sorted_entries(name,direct,entries) { return false; }
             stack.push(Level { path_len:name.len, pos:at, end:entries.len });
         } else if path::regular(direct) || ((direct.mode&0xf000) == 0xa000 && path::regular(path::metadata(name))) {
-            content.clear();
-            if !read_file(name,content) { return false; }
             // PathBuf sorting uses native components. Hashing then uses
             // to_string_lossy, including for non-UTF-8 Linux filenames.
             label.clear();
             encoding::append_lossy(name[relative..],label);
-            field(material,label);
-            field(material,content);
-            if name[relative..] == capture { snapshot.append(content); }
+            disk::hash_length(state,label.len);
+            wrt::sha256_update(state,label);
+            if !disk::hash_file(state,name,true,name[relative..] == capture,snapshot) { return false; }
         }
     }
-    if material.len > 0 {
+    if state.length > 0 {
+        var digest: u8[>..] = [];
+        wrt::sha256_finish(state,digest);
         out.append("sha256:");
-        wrt::sha256_hex(material,out);
+        wrt::digest_hex(digest,out);
     }
     return true;
 }

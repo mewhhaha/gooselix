@@ -312,6 +312,32 @@ else:
             tool.chmod(0o755)
         return log
 
+    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
+    def test_large_header(self):
+        log = self.compilers()
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
+        self.file("local/src/parser.c", b"int parser(void) { return 7; }\n")
+        header = self.file("local/src/include/shared.h")
+        with header.open("wb") as file:
+            file.seek(17 * 1024 * 1024)
+            file.write(b"A")
+
+        def build(*expected):
+            log.write_text("")
+            self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+            self.assertEqual(log.read_text().split(), list(expected))
+
+        build("bridge", "cc")
+        build()
+        info = header.stat()
+        with header.open("r+b") as file:
+            file.seek(-1, os.SEEK_END)
+            file.write(b"B")
+        os.utime(header, ns=(info.st_atime_ns, info.st_mtime_ns))
+        build("cc")
+        build()
+
     @unittest.skipUnless(shutil.which("cc") and shutil.which("c++"), "needs the host compilers")
     def test_build_inputs(self):
         log = self.compilers()
