@@ -107,6 +107,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/detect_encoding.py
 	$(PYTHON) -B tests/paths.py
 	$(PYTHON) -B tests/tui_cursor.py
+	$(PYTHON) -B tests/tui_cursor_frames.py
 	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/tui_aliases.py
 	$(PYTHON) -B tests/tui_formatter.py

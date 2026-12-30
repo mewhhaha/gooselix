@@ -164,7 +164,50 @@ fn scrolling() {
     }
 }
 
+// Feed explicit timestamps to the same observation and rasterization
+// functions used by the terminal. Each input line starts a new animation.
+fn sample_frames() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var out: u8[>..] = [];
+    var fields: i64[>..] = [];
+    for line in split(data,'\n') {
+        if line.len == 0 { continue; }
+        fields.clear();
+        for word in split(line,' ') {
+            let value,ok = parse_int(word);
+            assert(ok);
+            fields.push(value);
+        }
+        let o = tui::Options { cursor_smear:true,smear_duration:fields[3],
+            smear_frame_rate:fields[4],smear_max_distance:fields[5],cell_width:fields[0],cell_height:fields[1],.. };
+        let kind = [tui::BLOCK,tui::BAR,tui::UNDERLINE][fields[2]];
+        let bounds = tui::rect(fields[6],fields[7],fields[8],fields[9]);
+        var g = tui::CursorGraphics {};
+        var i = 10;
+        while i < fields.len {
+            let ns = fields[i];
+            let x = fields[i+1];
+            let y = fields[i+2];
+            if x >= 0 {
+                let t = tui::cursor_target(o,bounds,x,y,kind,fields[i+3],0x3388cc);
+                let _ = tui::observe(g,t,ns);
+            } else {
+                let r = tui::cursor_frame(g,ns);
+                out.clear();
+                format(out,r.x," ",r.y," ",r.width," ",r.height,"\n");
+                write_stdout(out);
+                if tui::area(r) > 0 { write_stdout(g.rgba); }
+            }
+            i += 4;
+        }
+    }
+}
+
 fn main() {
+    var mode: u8[>..] = [];
+    if arg_count() > 1 { arg(1,mode); }
+    if mode == "samples" { sample_frames(); return; }
     if arg_count() > 1 { protocol(true); return; }
     test_geometry();
     terminal_versions();

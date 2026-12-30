@@ -647,6 +647,14 @@ to use the latest helper.
   keyboard negotiation, adaptive colors, completion preview cancellation
   and acceptance, command and prefix help, CJK soft wrapping, the
   bufferline, and restoration on exit.
+- `python3 -B tests/tui_cursor_frames.py` checks the pixel bounds and
+  complete RGBA contents of 7,488 frames. Two changes of direction per
+  movement test the transition between in-flight animations. The suite
+  covers block, bar and underline cursors, single-pixel cells, wide glyphs
+  and jumps that would exceed the raster budget. Run
+  `python3 -B tests/tui_cursor_frames.py --helix ../helix --extended`
+  with a debug build of `hx` to compare all 102,336 frames directly
+  against the fork's `cursor_graphics.rs`.
 - `python3 -B tests/tui_prompt.py` times the first `:open` directory
   listing, six filtered queries and repeated Tab and Shift-Tab presses
   through a pseudo-terminal. It creates 25,000 empty files in a temporary

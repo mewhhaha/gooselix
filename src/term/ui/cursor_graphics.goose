@@ -44,7 +44,7 @@ struct CursorTarget {
 struct CursorGraphics {
     target: CursorTarget = CursorTarget {},
     from: Quad = Quad {},
-    durations: f64[4] = [0.0;4],
+    durations: i64[4] = [0;4],
     started: i64 = -1,
     next_tick: i64 = -1,
     image_id: i64 = 0,
@@ -154,7 +154,7 @@ fn bounded_source(source: Quad, target: CursorTarget) -> Quad {
     var displacement = 0.0;
     for i in 4 { displacement = max(displacement,distance(source.points[i],dest.points[i])); }
     let scale = if displacement > maximum { maximum/displacement } else { 1.0 };
-    let limited = interpolate_quad(dest,source,scale);
+    let limited = if scale == 1.0 { source } else { interpolate_quad(dest,source,scale) };
     if area(union(raster_bounds(limited,bounds),target.pixels)) <= MAX_FRAME_PIXELS { return limited; }
     var low = 0.0;
     var high = scale;
@@ -170,10 +170,11 @@ fn bounded_source(source: Quad, target: CursorTarget) -> Quad {
 fn corners(g: const CursorGraphics&, now: i64) -> Quad {
     var result = quad(g.target.pixels);
     if g.started < 0 { return result; }
-    let elapsed: f64 = max(0,now-g.started);
+    // Duration::as_secs_f64 rounds each operand before division.
+    let elapsed = max(0,now-g.started)/1000000000.0;
     for duration,i in g.durations {
-        if elapsed >= duration { continue; }
-        let remaining = 1.0 - elapsed/duration;
+        let fraction = if duration == 0 { 1.0 } else { min(1.0,elapsed/(duration/1000000000.0)) };
+        let remaining = 1.0 - fraction;
         result.points[i] = interpolate(g.from.points[i],result.points[i],
                                        1.0 - remaining*remaining*remaining);
     }
@@ -182,9 +183,9 @@ fn corners(g: const CursorGraphics&, now: i64) -> Quad {
 
 fn animation_end(g: const CursorGraphics&) -> i64 {
     if g.started < 0 { return -1; }
-    var duration = 0.0;
+    var duration = 0;
     for value in g.durations { duration = max(duration,value); }
-    return g.started + (ceil(duration) as i64);
+    return g.started + duration;
 }
 
 fn start_animation(g: CursorGraphics&, source: Quad, now: i64) {
@@ -200,10 +201,12 @@ fn start_animation(g: CursorGraphics&, source: Quad, now: i64) {
     }
     g.started = -1;
     for p,i in dest.points {
-        g.durations[i] = 0.0;
+        g.durations[i] = 0;
         if distance(g.from.points[i],p) < 0.01 { continue; }
-        let alignment = if extreme > 1.0e-15 { (projections[i]/extreme+1.0)*0.5 } else { 0.0 };
-        g.durations[i] = g.target.context.duration_ms*1000000.0*(1.0-(1.0-FRONT_DURATION)*alignment);
+        let alignment = if extreme > 2.220446049250313e-16 { (projections[i]/extreme+1.0)*0.5 } else { 0.0 };
+        // Match Duration::mul_f64. The animation stores whole nanoseconds.
+        let seconds = (g.target.context.duration_ms/1000.0)*(1.0-(1.0-FRONT_DURATION)*alignment);
+        g.durations[i] = floor(seconds*1000000000.0+0.5) as i64;
         g.started = now;
     }
 }
@@ -307,7 +310,7 @@ fn paint_row(pixels: u8[:], spans: PixelSpan[2], origin: i64, rgb: i64, alpha: i
 fn cursor_frame(g: CursorGraphics&, now: i64) -> Rect {
     for _ in 2 {
         let active = now < animation_end(g);
-        let q = corners(g,now);
+        let q = if active { corners(g,now) } else { quad(g.target.pixels) };
         let poly = polygon(q);
         let raster = raster_bounds(q,pixel_bounds(g.target.context));
         let size = area(raster);
