@@ -4,6 +4,8 @@ The reference is [mewhhaha/helix, commit a4148d28](https://github.com/mewhhaha/h
 
 ## Source layout
 
+The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Some library schemas, macros, alternate platform backends and maintenance tools have no separate port. The index lists them explicitly.
+
 | Helix source | Gooselix | Porting approach |
 | --- | --- | --- |
 | `helix-core/src` | [src/core](../src/core) | Graphemes, selections, transactions, history, movements, text objects, search, syntax, indentation, snippets and diffs |
