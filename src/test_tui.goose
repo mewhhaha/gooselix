@@ -1241,6 +1241,42 @@ fn test_wrap_windows() {
     let top = tui::visible_rows(nearby,text,view,opts,text.len,0,1,no_hints);
     assert(nearby.len <= 25 && view.wrap_offset == nearby[top].part && view.wrap_offset > 1000);
     assert(tui::in_row(nearby[nearby.len-1],text.len));
+    test_annotated_wrap_windows();
+}
+
+fn test_annotated_wrap_windows() {
+    let opts = tui::Options { soft_wrap: true, revision: 1975, .. };
+    var text: u8[>..] = [];
+    for i in 2000 { text.append("alpha+"); }
+    var label: u8[>..] = [];
+    var frame = tui::Frame {};
+    var vp = tui::Viewport { width: 21, height: 7, .. };
+    var all: tui::VisualLine[>..] = [];
+    var nearby: tui::VisualLine[>..] = [];
+    let byte = 5100;
+    var generation = 0;
+    // The source is unchanged. Several successive checkpoints lie inside
+    // one virtual label and must retain both its source gap and hint index.
+    for piece,i in ["alpha ","alpha ","a bcd ","b\t\né",""] {
+        label.clear();
+        for j in 1280 { label.append(piece); }
+        tui::begin_frame(frame,40,9,"default");
+        tui::inlay(frame,byte,label);
+        tui::prepare_decorations(frame,true);
+        tui::bind_annotations(frame,vp,opts,text.len,true);
+        assert((generation == tui::annotations.hint_layout) == (i == 1));
+        generation = tui::annotations.hint_layout;
+        all.clear();
+        tui::format_line(all,text,0,0,text.len,vp.width,opts,frame.inlays);
+        for at in [all.len-1, all.len/2, all.len/3, 0, all.len-10] {
+            nearby.clear();
+            tui::format_line(nearby,text,0,0,text.len,vp.width,opts,frame.inlays,-1,at,7);
+            assert(nearby.len > 0 && nearby.len <= 15);
+            for row,k in nearby { assert(row == all[max(0,at-7)+k]); }
+        }
+        let target = tui::seek_part(text,0,0,text.len,vp.width,opts,frame.inlays,-1,byte);
+        assert(tui::in_row(target,byte) && target == all[target.part]);
+    }
 }
 
 // A viewport in a long paragraph must not also lay out every paragraph

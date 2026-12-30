@@ -199,15 +199,16 @@ fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64)
 
 // Port of helix-core/doc_formatter.rs's bounded checkpoint cache. A
 // checkpoint starts a complete visual row, after word-boundary lookahead.
-// Never store a row from a line with transient annotations. They can change
-// independently of the text revision and affect the positions of all wraps.
+// Inline text can change independently of the document revision. Retain
+// an annotated checkpoint only while its exact layout is still available.
 const WRAP_INTERVAL = 1024;
 const WRAP_LINES = 16;
 const WRAP_POINTS = 256;
-struct WrapPoint { byte: i64 = 0, part: i64 = 0 }
+struct WrapPoint { byte: i64 = 0, part: i64 = 0, hint: i64 = -1 }
 struct WrapIndex {
     revision: i64 = -1, start: i64 = 0, end: i64 = 0,
     width: i64 = 0, prefix: i64 = 0, tab: i64 = 0, word: i64 = 0,
+    hint_layout: i64 = 0,
     count: i64 = 0, interval: i64 = WRAP_INTERVAL, used: i64 = 0,
 }
 var wrap_clock = 0;
@@ -215,11 +216,11 @@ var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
 var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
 
 fn wrap_index(revision: i64, start: i64, end: i64, width: i64,
-              prefix: i64, tab: i64, word: i64) -> i64 {
+              prefix: i64, tab: i64, word: i64, layout: i64, hint: i64) -> i64 {
     wrap_clock += 1;
     var oldest = 0;
     for &entry,i in wrap_entries {
-        if entry.revision == revision && entry.start == start && entry.end == end &&
+        if entry.revision == revision && entry.hint_layout == layout && entry.start == start && entry.end == end &&
            entry.width == width && entry.prefix == prefix && entry.tab == tab && entry.word == word {
             entry.used = wrap_clock;
             return i;
@@ -227,8 +228,8 @@ fn wrap_index(revision: i64, start: i64, end: i64, width: i64,
         if entry.used < wrap_entries[oldest].used { oldest = i; }
     }
     wrap_entries[oldest] = WrapIndex { revision: revision, start: start, end: end, width: width,
-        prefix: prefix, tab: tab, word: word, count: 1, used: wrap_clock, .. };
-    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, .. };
+        prefix: prefix, tab: tab, word: word, hint_layout: layout, count: 1, used: wrap_clock, .. };
+    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, hint: if layout > 0 { hint } else { -1 }, .. };
     oldest
 }
 
@@ -248,10 +249,12 @@ fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
     wrap_points[base+at]
 }
 
-fn record_wrap(index: i64, byte: i64, part: i64) {
+fn record_wrap(index: i64, byte: i64, part: i64, hint: i64) {
     let row .= wrap_entries[index];
     let base = index*WRAP_POINTS;
-    if byte-wrap_points[base+row.count-1].byte < row.interval { return; }
+    let prev = wrap_points[base+row.count-1];
+    let next = if row.hint_layout > 0 { hint } else { -1 };
+    if byte-prev.byte+next-prev.hint < row.interval { return; }
     if row.count == WRAP_POINTS {
         // Preserve checkpoints all the way back to column zero, increasing
         // their spacing instead of dropping the beginning of a long line.
@@ -259,7 +262,7 @@ fn record_wrap(index: i64, byte: i64, part: i64) {
         for i in row.count { wrap_points[base+i] = wrap_points[base+i*2]; }
         row.interval *= 2;
     }
-    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part };
+    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part, hint: next };
     row.count += 1;
 }
 
@@ -303,14 +306,20 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     let retained = if indent <= min(opts.max_indent_retain, available * 2 / 5) { indent } else { 0 };
     let marker = min(text_width(opts.wrap_indicator),available-1-retained);
     let max_wrap = clamp(opts.max_wrap, 0, available / 4);
-    let bounded = radius > 0 && radius <= 65536 && end-start > min(4096,max(128,available*radius));
+    let next = first_inlay(hints,start);
+    let annotated = next < hints.len && hints[next].pos <= end;
+    let span = if annotated && hints.len > 128 {
+        end-start+first_inlay(hints,end+1)-next
+    } else { end-start };
+    let bounded = radius > 0 && radius <= 65536 && span > min(4096,max(128,available*radius));
     var index = -1;
     var initial = WrapPoint { byte: start, .. };
-    if bounded && end-start > 4096 && opts.revision >= 0 {
-        let next = first_inlay(hints,start);
-        if next >= hints.len || hints[next].pos > end {
+    if bounded && span > 4096 && opts.revision >= 0 {
+        if !annotated || (annotations.revision == opts.revision &&
+                          bytes_of(annotations.hints) == bytes_of(hints)) {
+            let layout = if annotated { annotations.hint_layout } else { 0 };
             let key_width = if at_text_width { -available } else { available };
-            index = wrap_index(opts.revision,start,end,key_width,marker+retained,opts.tab_width,max_wrap);
+            index = wrap_index(opts.revision,start,end,key_width,marker+retained,opts.tab_width,max_wrap,layout,next);
             initial = wrap_start(index,target,target_part,radius);
         }
     }
@@ -320,9 +329,9 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     var stop = -1;
     var first = initial.byte;
     var part = initial.part;
-    var hint = first_inlay(hints,first);
+    var hint = if initial.hint >= 0 { initial.hint } else { next };
     loop {
-        if index >= 0 { record_wrap(index,first,part); }
+        if index >= 0 { record_wrap(index,first,part,hint); }
         let hard = hint > 0 && hints[hint-1].pos == first && hints[hint-1].newline;
         let prefix = if part == 0 || hard { 0 } else { marker + retained };
         let p,past = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints,hint);
@@ -694,6 +703,10 @@ fn seek_part(text: const u8[:], line: i64, start: i64, end: i64, width: i64,
              opts: const Options&, hints: const Inlay[:], part: i64, byte: i64) -> VisualLine {
     var rows: VisualLine[>..] = [];
     format_line(rows,text,line,start,end,width,opts,hints,byte,part,1);
+    selected_row(rows,part,byte)
+}
+
+fn selected_row(rows: const VisualLine[:], part: i64, byte: i64) -> VisualLine {
     if part >= 0 { return rows[clamp(part-rows[0].part,0,rows.len-1)]; }
     for row in rows { if in_row(row,byte) { return row; } }
     rows[rows.len-1]
@@ -716,21 +729,34 @@ fn annotation_height(text: const u8[:], row: VisualLine, vp: Viewport, opts: con
     line.height
 }
 
-fn adjacent_row(text: const u8[:], row: VisualLine, vp: Viewport, opts: const Options&,
-                forward: bool) -> VisualLine {
+// An offset walk checks each neighboring visual row for diagnostic lines.
+// Keep one small formatter window for this walk so a single long source
+// line needs one checkpoint seek instead of one seek per screen row.
+fn nearby_row(rows: VisualLine[>..]&, text: const u8[:], vp: const Viewport&, opts: const Options&,
+              line: i64, start: i64, end: i64, part: i64, byte: i64) -> VisualLine {
+    if part >= 0 && rows.len > 0 && rows[0].line == line &&
+       part >= rows[0].part && part <= rows[rows.len-1].part {
+        return rows[part-rows[0].part];
+    }
+    rows.clear();
+    format_line(rows,text,line,start,end,vp.width,opts,annotations.hints,byte,part,clamp(vp.height,8,64));
+    selected_row(rows,part,byte)
+}
+
+fn adjacent_row(rows: VisualLine[>..]&, text: const u8[:], row: VisualLine,
+                vp: const Viewport&, opts: const Options&, forward: bool) -> VisualLine {
     if (forward && !last_part(row)) || (!forward && row.part > 0) {
         let part = if forward { row.part+1 } else { row.part-1 };
-        return seek_part(text,row.line,row.line_start,row.line_end,vp.width,opts,annotations.hints,
-                         part,row.start);
+        return nearby_row(rows,text,vp,opts,row.line,row.line_start,row.line_end,part,row.start);
     }
     if forward {
         let start = hx::next_grapheme(text,row.line_end,true);
         let end = visible_line_end(text,row.line+1,start,opts.revision);
-        return seek_part(text,row.line+1,start,end,vp.width,opts,annotations.hints,0,start);
+        return nearby_row(rows,text,vp,opts,row.line+1,start,end,0,start);
     }
     let end = hx::prev_grapheme(text,row.line_start,true);
     let start = hx::position_line_start(text,end,opts.revision);
-    seek_part(text,row.line-1,start,end,vp.width,opts,annotations.hints,-1,end)
+    nearby_row(rows,text,vp,opts,row.line-1,start,end,-1,end)
 }
 
 // Keep the anchor as a real source row plus an offset into its following
@@ -743,7 +769,8 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
     let end = visible_line_end(text,current,start,opts.revision);
     if annotations.cursor < start || annotations.cursor > end { annotations.expanded = false; }
     annotations.cursor = cursor;
-    var row = seek_part(text,current,start,end,vp.width,opts,annotations.hints,-1,cursor);
+    var window: VisualLine[>..] = [];
+    var row = nearby_row(window,text,vp,opts,current,start,end,-1,cursor);
     if !wraps(vp.width,opts) {
         let col = if annotations.hints.len == 0 { hx::visual_col(text,cursor,opts.tab_width,opts.revision) }
                   else { column_in_row(text,row,cursor,opts.tab_width,annotations.hints) };
@@ -781,7 +808,7 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
             return true;
         }
         if row.part == 0 && row.start == row.end { leading_hints = true; }
-        row = adjacent_row(text,row,vp,opts,false);
+        row = adjacent_row(window,text,row,vp,opts,false);
         distance += 1+annotation_height(text,row,vp,opts);
     }
 }
@@ -790,7 +817,8 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
     let top = clamp(vp.top,0,hx::line_count(text,opts.revision)-1);
     let start = hx::line_pos(text,top,opts.revision);
     let end = visible_line_end(text,top,start,opts.revision);
-    var row = seek_part(text,top,start,end,vp.width,opts,annotations.hints,vp.wrap_offset,start);
+    var window: VisualLine[>..] = [];
+    var row = nearby_row(window,text,vp,opts,top,start,end,vp.wrap_offset,start);
     var remain = offset+vp.virtual_offset;
     while remain < 0 && (row.line > 0 || row.part > 0) {
         // Moving to the previous block counts the leading virtual rows
@@ -799,7 +827,7 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
             remain += first_source_part(text,row.line,row.line_start,row.line_end,
                                         vp.width,opts,annotations.hints);
         }
-        row = adjacent_row(text,row,vp,opts,false);
+        row = adjacent_row(window,text,row,vp,opts,false);
         remain += 1+annotation_height(text,row,vp,opts);
     }
     let origin = row.line;
@@ -811,7 +839,7 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
                                   moved: offset, virtual_offset: remain, .. };
         }
         remain -= 1+n;
-        row = adjacent_row(text,row,vp,opts,true);
+        row = adjacent_row(window,text,row,vp,opts,true);
     }
     var result = row_offset(text,row,offset-remain,origin,vp.width,opts,annotations.hints);
     if result.line < row.line || result.part < row.part {

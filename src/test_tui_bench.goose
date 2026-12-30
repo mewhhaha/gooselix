@@ -60,12 +60,83 @@ fn main() {
     giant_line(false);
     giant_line(true);
     wrapped_cursor();
+    annotated_frames(false);
+    annotated_frames(true);
+    annotated_line();
     preview_frames();
     var source: u8[>..] = [];
     if arg_count() > 2 { arg(2,source); }
     split_frames(source);
     picker_frames();
     ts::shutdown();
+}
+
+// A language server typically keeps one viewport of context on each
+// side of the visible area. Move the cursor while these hints are stable.
+fn annotated_frames(wrapped: bool) {
+    let line = "let values = transform(source, filter, options);\n";
+    let frames = 36;
+    let count = 120;
+    var text: u8[>..] = [];
+    for i in count { text.append(line); }
+    let revision = if wrapped { 26001 } else { 26000 };
+    var opts = tui::Options { soft_wrap: wrapped, revision: revision, .. };
+    opts.diagnostics.other_lines = 2;
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    hx::index_lines(text,revision);
+    var start = clock_ns();
+    var emitted = 0;
+    for i in frames+1 {
+        tui::begin_frame(f,120,40,"default");
+        for n in count {
+            let at = line.len*n;
+            tui::inlay(f,at+10,": Result<Vec<f32>, Box<dyn std::error::Error>>",tui::INHERIT,1);
+            tui::inlay(f,at+23,"input: ",tui::INHERIT,2);
+            tui::inlay(f,at+31,"predicate: ",tui::INHERIT,2);
+            tui::inlay(f,at+39,"config: ",tui::INHERIT,2);
+            if n%4 == 0 { tui::diagnostic(f,n,at+4,at+10,2,"Unused variable"); }
+        }
+        let at = 60*line.len+(i%36);
+        tui::draw_view(f,tui::rect(0,0,120,39),vp,text,[hx::range(at,at+1)],
+                       0,"a.rs","normal",false,true,opts);
+        out.clear();
+        tui::end_frame(f,out);
+        if i == 0 { start = clock_ns(); }
+        else { emitted += out.len; }
+    }
+    print("Inlays ",if wrapped { "wrapped " } else { "plain   " },
+          (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+}
+
+// A single long physical line with hints must support bounded repeated
+// seeks by source byte and by visual row, including when a hint wraps.
+fn annotated_line() {
+    var data: u8[>..] = [];
+    for i in 5000 { data.append("alpha+beta+2+"); }
+    let opts = tui::Options { soft_wrap: true, revision: 26002, .. };
+    hx::index_lines(data,opts.revision);
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    var out: u8[>..] = [];
+    for label,i in ["initial","steady "] {
+        let start = clock_ns();
+        let frames = if i == 0 { 1 } else { 6 };
+        var emitted = 0;
+        for j in frames {
+            tui::begin_frame(f,120,40,"default");
+            for n in 64 { tui::inlay(f,n*1000+5,": Result<Vec<f32>, Box<dyn std::error::Error>>"); }
+            let at = data.len-40+j;
+            tui::draw_view(f,tui::rect(0,0,120,39),view,data,[hx::range(at,at+1)],
+                           0,"a.txt","normal",false,true,opts);
+            out.clear();
+            tui::end_frame(f,out);
+            emitted += out.len;
+        }
+        print("Inlays long line ",label," ",(clock_ns()-start)/1000/frames,
+              " us/frame  ",emitted/frames," bytes/frame");
+    }
 }
 
 // Generic macro arguments are parsed using Rust inside Rust. A visible

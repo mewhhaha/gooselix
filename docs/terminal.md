@@ -26,7 +26,9 @@ range, and rainbow setting. Changing themes invalidates the cached styles.
 On minified files, the renderer highlights separate visible byte ranges
 instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
-16 line layouts. The cache skips lines containing transient inlays.
+16 line layouts. A checkpoint inside an inlay stores both the source byte
+and its place in the virtual text. A change to the focused view's inlay
+layout invalidates those checkpoints, even when the file is unchanged.
 Resizing a split reflows each pane and keeps its cursor visible, including
 panes that do not have keyboard focus. A view remembers the source byte
 at the top of a wrapped line across changes to width, indentation, and
@@ -439,7 +441,9 @@ continue to work. Run `-g build` to enable the additional metadata.
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
-  The native run measures scrolling and editing with Rust macro arguments
+  Both runs measure cursor motion with inlays and diagnostics, including a
+  single 65,000-byte wrapped line with 64 hints. The native run measures
+  scrolling and editing with Rust macro arguments
   and with two Rust documents of up to 12,000 lines each side by side.
   When Markdown is installed it also exercises Rustdoc injections.
   An optional second argument such as `src/term/ui/document.goose`
