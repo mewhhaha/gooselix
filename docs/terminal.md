@@ -693,11 +693,13 @@ to use the latest helper.
 - `python3 -B tests/tui_entities.py` checks the HTML5 named character
   references used by popup Markdown against the Python standard library.
   Pass `--write` to regenerate the table.
-- `python3 -B tests/tui_aliases.py` checks 11,415 language labels,
+- `python3 -B tests/tui_aliases.py` checks 17,852 language labels,
   including custom injection expressions, scope names, labels up to
   128 KiB and equal-length matches after configuration changes. A direct
   language ID wins. Otherwise the first expression in the merged
-  configuration with the longest match wins. Pass
+  configuration with the longest match wins. Anchors apply to
+  the full label unless the expression enables multiline matching.
+  Pass
   `--reference-dir /path/to/target/debug/deps` to compare each label
   with the fork's built `helix_core` library.
 - `python3 -B tests/tui_formatter.py` checks screen positions through EOF

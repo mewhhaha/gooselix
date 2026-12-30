@@ -1301,7 +1301,7 @@ fn dump_injection_aliases() {
         assert(syntax::load_profiles(profiles,config,err));
         syntax::install_profiles(profiles);
     }
-    for label in split(body,'\n') {
+    for label in split(body,31) {
         if label.len == 0 { continue; }
         let id = ts::injection_language(label);
         names.append(if id < 0 { "?" } else { syntax::language_name(id) });

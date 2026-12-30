@@ -52,7 +52,7 @@ fn injection_patterns() {
         let pattern = syntax::language(i).injection_regex;
         if pattern.len == 0 { continue; }
         err.clear();
-        if !hxre::compile(regex,pattern,false,false,err) { continue; }
+        if !syntax::compile_injection(regex,pattern,err) { continue; }
         let first = alias_literals.len;
         var starts: u64 = 0;
         if regex.literal.len > 0 && regex.literal.len <= 96 && !regex.ascii_fold && regex.boundaries == 0 {
@@ -101,7 +101,7 @@ fn injection_match(name: const u8[:]) -> InjectionMatch {
             if start < 0 { continue; }
         } else {
             err.clear();
-            if !hxre::compile(regex,syntax::language(pattern.language).injection_regex,false,false,err) { continue; }
+            if !syntax::compile_injection(regex,syntax::language(pattern.language).injection_regex,err) { continue; }
             let hit = hxre::find_match(regex,machine,name,0,name.len,false);
             if hit.start < 0 { continue; }
             start = hit.start;

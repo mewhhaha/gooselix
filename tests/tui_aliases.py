@@ -14,9 +14,11 @@ from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
-    "default": "e92b949abace87617f0c24fa5b85729f41bd7f754dcc1fb6abe4d0abff68c402",
-    "scopes": "534a2f84d7adac14831ec5ee514f8bf85c1d997f7f703886e90a4511630ea20c",
-    "overrides": "a6d0954ffc63c6f3bd4b2148d564ccfe50aa7b951472a14a50efd45ad177dfe3",
+    "default": "21ba04a0ecbbc3d8f2ed0a0cc9b60fc13142c2cc39d996eceb10b4cdf683e0c4",
+    "scopes": "544ef4b829cf514a888efdddda324989c5aa87e1ea35758f02a99b811628e9db",
+    "overrides": "b4774ee670209517b479f60f94961c0f57c9b19902394828703f2b5b40c53ab6",
+    "choices": "b94af9f60a612fd5921815454a2f6a4c38a1d883e6ce723ba48909701cb2b206",
+    "multiline": "02d373e9ee753a71f3547817316659233b59a35e00a9ff1d04ab76c1b73868be",
 }
 REFERENCE = r"""
 use helix_loader::{config::default_lang_config, merge_toml_values};
@@ -31,7 +33,7 @@ fn main() {
         data = merge_toml_values(data, toml::from_str(overlay).unwrap(), 3);
     }
     let loader = helix_core::syntax::Loader::new(data.try_into().unwrap()).unwrap();
-    for line in labels.split_terminator('\n') {
+    for line in labels.split_terminator('\x1f') {
         let id = loader.language_for_match(helix_core::RopeSlice::from(line));
         println!("{}", id.map(|lang| loader.language(lang).config().language_id.as_str())
                          .unwrap_or("?"));
@@ -104,8 +106,60 @@ def extra_labels():
     return sorted(result)
 
 
+def choices():
+    # Earlier alternatives can beat a longer literal in the same
+    # expression. Across languages, the longest first match wins.
+    patterns = [
+        "zxy|zxyq", "zxyq|zxy", "(Zx|Z)(qq?|xqq)", "z(x|xy)q",
+        "yx(?:q|x)?z", "z(?:(x)|y)?(q|z)", "^Q{1,3}x$|zzq$", "zz{1,3}?x",
+        "Z[xXq]x(?:xy|x)?", "yx[Y-Z]{1,2}", "[xy]qX|^xyqX",
+        "X??Yq", "q(?:z{1,2}|xy|XY)y", "z[xz]?(?:qq|q|yy)", "qz[QXZ]?",
+        "q(zy?|XY|Y)x", "^xx|qq$", "ZX(?:xy|xyzz)?", "X[xy]?[QX]?",
+        "(qqyy|zyyx|xyxy)", "xX?Y{1,2}Z", "Q.{1,2}Z", r"\bqqqq\b",
+        "x{2,}", "zq+?", "(?i)xqqY", "(qqq)?", "(?:xy)*", "q{1,97}",
+        "[A-Za-z]{2,3}ZZ", "Z(?:Y|y|λ|X)qq", "x[0-9]+", "Y|yX|yXY$",
+    ]
+    config = "".join(
+        f"[[language]]\nname='choice-{i}'\nscope='source.choice-{i}'\n"
+        f"file-types=[]\ninjection-regex='{pattern}'\n"
+        for i, pattern in enumerate(patterns)
+    )
+    rng = random.Random(1279374)
+    words = {"q" * count for count in (1, 2, 4, 33, 95, 96, 97, 98)}
+    for start in ("", "é", "c++", "Z", "xzq"):
+        for word in ("qq", "zxyq", "qzyx", "zxy", "Qx", "ZXxyzz", "x123z", "Zλqq", "zyyx", "ZZZ"):
+            for end in ("", "Z", "zzq", "xyqX"):
+                words.add(start + word + end)
+    for _ in range(6000):
+        words.add("".join(rng.choices("xxyyzzqqqqXXYZQ", k=rng.randrange(2, 24))))
+    return config, sorted(words)
+
+
+def multiline():
+    overlay = """[[language]]
+name='go'
+injection-regex='^GNOMON$|^AB?C'
+[[language]]
+name='rust'
+injection-regex='(?m)^ferris$|^[a-d]{1,3}cd$'
+[[language]]
+name='zig'
+injection-regex='(?-m)^LANG(?i:zig)$'
+[[language]]
+name='toml'
+injection-regex='(?mR)^ini$'
+"""
+    result = set()
+    for word in ("ck", "chuck", "luau", "gitlab-ci", "woodpecker-ci", "GNOMON", "ABC",
+                 "AC", "ferris", "abcd", "LANGzig", "ini", "RUST", "rust", "go"):
+        for prefix in ("", "word", "a\n", "\n", "é\r", "é\r\n"):
+            for suffix in ("", "\r", "\r\n", "\n", "\nother", "other"):
+                result.add(prefix + word + suffix)
+    return overlay, sorted(result)
+
+
 def verify(name, cases, overlay, reference):
-    data = (overlay + "\x1e" + "\n".join(cases) + "\n").encode()
+    data = (overlay + "\x1e" + "\x1f".join(cases) + "\x1f").encode()
     actual = subprocess.check_output(
         [ROOT / "build/test_tui", "--allow-files", "/", "--allow-env", "*", "--", "aliases"],
         input=data,
@@ -136,6 +190,10 @@ def main():
         extra = extra_labels()
         verify("scopes", extra, "", ref)
         verify("overrides", extra, OVERLAY, ref)
+        config, words = choices()
+        verify("choices", words, config, ref)
+        config, words = multiline()
+        verify("multiline", words, config, ref)
 
 
 if __name__ == "__main__":

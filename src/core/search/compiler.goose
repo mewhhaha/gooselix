@@ -518,7 +518,7 @@ fn smart_literals(p: const Program&) -> bool {
 }
 
 fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&,
-           workspace: bool = false) -> bool {
+           workspace: bool = false, multiline: bool = true) -> bool {
     p.at = 0;
     p.run = Run {};
     p.entry = 0;
@@ -552,7 +552,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.byte_mode = false;
     p.anchored = false;
     let _ = add_group(p,"");
-    var flags = MULTILINE;
+    var flags = if multiline { MULTILINE } else { 0 };
     if smart_case && workspace { flags |= AUTO_CASE; }
     else if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
     if crlf { flags |= CRLF; }

@@ -257,6 +257,12 @@ fn read_wrap(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bo
     (retain < 0 || row.max_indent_retain >= 0) && (at_text < 0 || row.wrap_at_text_width >= 0)
 }
 
+// Unlike interactive searches, injection-regex uses Regex::new.
+// A line anchor matches inside the label only with an explicit (?m).
+fn compile_injection(p: hxre::Program&, pattern: const u8[:], err: u8[>..]&) -> bool {
+    return hxre::compile(p,pattern,false,false,err,false,false);
+}
+
 fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, builtin: i64) -> bool {
     let key = toml::name(t,id);
     if key == "scope" { return read_field(data,row.scope,t,id); }
@@ -267,7 +273,7 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
         if builtin >= 0 && LANGUAGES[builtin].injection_regex == pattern { return true; }
         var regex = hxre::Program {};
         var error: u8[>..] = [];
-        return hxre::compile(regex,pattern,false,false,error);
+        return compile_injection(regex,pattern,error);
     }
     if key == "file-types" { return read_file_types(row,data,t,id); }
     if key == "shebangs" { return read_list(data,row.shebangs,t,id); }
