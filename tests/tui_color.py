@@ -330,6 +330,24 @@ def ranges():
         yield "r", rng.choice(BACKGROUNDS), sample
 
 
+def variable_names(name):
+    return {"rgba": "rgb", "hsla": "hsl", "oklab": "lab", "oklch": "lch"}.get(name, name)
+
+
+def formula(rng, v):
+    return rng.choice(
+        [
+            v,
+            v,
+            v,
+            str(rng.randrange(-50, 310) / 10),
+            f"calc({v}*{rng.randrange(11, 170) / 100})",
+            f"calc({v}+{rng.randrange(-45, 46)})",
+            f"calc(({v} + {v}) / 2)",
+        ]
+    )
+
+
 def relative():
     rng = random.Random(826022)
     origins = (
@@ -361,7 +379,7 @@ def relative():
         "oklab(from red l b a)",
     )
     for name in FUNCTIONS:
-        keys = {"rgba": "rgb", "hsla": "hsl", "oklab": "lab", "oklch": "lch"}.get(name, name)
+        keys = variable_names(name)
         x, y, z = keys
         for color in origins:
             for params in (
@@ -380,23 +398,10 @@ def relative():
         for i in range(650):
             color = f"#{rng.getrandbits(32):08x}"
 
-            def formula(v):
-                return rng.choice(
-                    [
-                        v,
-                        v,
-                        v,
-                        str(rng.randrange(-50, 310) / 10),
-                        f"calc({v}*{rng.randrange(11, 170) / 100})",
-                        f"calc({v}+{rng.randrange(-45, 46)})",
-                        f"calc(({v} + {v}) / 2)",
-                    ]
-                )
-
             yield (
                 "p",
                 rng.choice(BACKGROUNDS),
-                f"{name}(from {color} {formula(x)} {formula(y)} {formula(z)} / {formula('alpha')})",
+                f"{name}(from {color} {formula(rng, x)} {formula(rng, y)} {formula(rng, z)} / {formula(rng, 'alpha')})",
             )
     for expr in (
         "r",
@@ -451,6 +456,40 @@ def relative():
         yield "p", 0, "rgb(from #800 calc" + "(" * n + "r" + "+1)" * n + " g b)"
 
 
+def nested():
+    rng = random.Random(826495)
+    for name in FUNCTIONS:
+        keys = variable_names(name)
+        for i in range(25000):
+            color = f"#{rng.getrandbits(32):08x}"
+            if i % 4 == 0:
+                color = f"rgb(from {color} calc(r*.5) b g / .5)"
+            elif i % 4 == 1:
+                color = f"oklab({rng.randrange(1000) / 1000} {rng.randrange(-400, 400) / 1000} {rng.randrange(-400, 400) / 1000})"
+            elif i % 4 == 2:
+                color = f"hsl({rng.randrange(360)} {rng.randrange(101)}% {rng.randrange(101)}%)"
+            terms = " ".join(formula(rng, key) for key in keys) if i % 3 else " ".join(keys)
+            alpha = formula(rng, "alpha") if i % 5 else ".5"
+            yield "p", rng.choice(BACKGROUNDS), f"{name}(from {color} {terms} / {alpha})"
+
+
+def large_angles():
+    rng = random.Random(652133)
+    for name in ("lch", "oklch"):
+        for exponent in range(-38, 39):
+            for i in range(98):
+                angle = (
+                    rng.choice(["-", ""])
+                    + str(rng.randint(1, 3400) / 1000)
+                    + "e"
+                    + str(exponent)
+                    + rng.choice(["deg", "rad", "grad", "turn", ""])
+                )
+                light = rng.randrange(36, 89)
+                chroma = rng.randrange(12, 75)
+                yield "p", rng.choice(BACKGROUNDS), f"{name}({light}% {chroma}% {angle})"
+
+
 SUITES = (
     (relative, "5e84d0159ad0b28d5aba54decbc4bbd345595ed60752d0ac3d00567e8763bc37"),
     (literals, "d5dce957061b7f6dfffda11a832ddc24538e99cf4dc9f5ede0fb9c3cfc2a46b2"),
@@ -458,6 +497,13 @@ SUITES = (
     (functional, "cd71bfce6067889c8d8c501adfc539b514e995a4d31958c171956e2b6dc6a30d"),
     (syntax, "9e1078e1823c5248de6d992728fa54294423fa549ee2923dfbae7fbfdf3d7405"),
     (ranges, "940f0cf00ce0d69e46f45817098f3d9abf9f19d6d72dac10dd119e9f2926633a"),
+)
+
+
+EXTENDED = (
+    (precise, "33b87af3dc52ce1af9b288dde992f5b6874773371ca1339b19f0c2262de39d6f"),
+    (nested, "ff83d1326d1959868483950d9bd8f0f6aea7c134264a9d5c0730b9dc931b5fa3"),
+    (large_angles, "3f54978d5a3fe36991fa184b233d4436e821f1f3bca3491b34996276ed82c783"),
 )
 
 
@@ -482,7 +528,9 @@ def main():
     parser.add_argument("--helix", type=Path, help="Helix checkout with a debug build of hx")
     parser.add_argument("--reference-dir", type=Path, help="override the debug/deps directory")
     parser.add_argument(
-        "--extended", action="store_true", help="also exercise finer component steps and larger angles"
+        "--extended",
+        action="store_true",
+        help="also exercise nested expressions, finer component steps and larger angles",
     )
     args = parser.parse_args()
     binary = ROOT / "build/test_tui_color"
@@ -496,14 +544,8 @@ def main():
             reference = compile_adapter(
                 deps, Path(work), "color_reference", source, ["helix_view", "csscolorparser"]
             )
-        count = sum(verify(binary, reference, *suite) for suite in SUITES)
-        if args.extended:
-            count += verify(
-                binary,
-                reference,
-                precise,
-                "33b87af3dc52ce1af9b288dde992f5b6874773371ca1339b19f0c2262de39d6f",
-            )
+        suites = SUITES + EXTENDED if args.extended else SUITES
+        count = sum(verify(binary, reference, *suite) for suite in suites)
     print(f"{count} CSS and LSP color comparisons matched")
 
 

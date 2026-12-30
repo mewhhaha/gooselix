@@ -6,6 +6,7 @@ import std;
 import math;
 import binary;
 import view.graphics;
+import term.ui.color.angle;
 
 enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
 
@@ -65,26 +66,6 @@ fn hue_color(degrees: f32, second: f32, third: f32, mode: Model, a: f32) -> Chan
     let high = if l < 0.5 { l*(1.0+s) } else { l+s-l*s };
     let low = 2.0*l-high;
     rgba(hue_channel(low,high,hue+2.0),hue_channel(low,high,hue),hue_channel(low,high,hue-2.0),a)
-}
-
-// Reduce to [-pi/2, pi/2] and evaluate the sine in f64. The terminal
-// WebAssembly host has no libm sine, cosine or power imports.
-fn sine(radians: f64, cosine: bool = false) -> f32 {
-    let tau = PI*2.0;
-    var x = radians%tau;
-    // Shift the phase in double precision after range reduction.
-    if cosine { x += PI/2.0; }
-    if x > PI { x -= tau; }
-    if x < -PI { x += tau; }
-    if x > PI/2.0 { x = PI-x; }
-    if x < -PI/2.0 { x = -PI-x; }
-    var result = x;
-    var term = x;
-    for i in 1..10 {
-        term *= -(x*x)/(2*i*(2*i+1));
-        result += term;
-    }
-    result as f32
 }
 
 // sRGB transfer and Lab cube roots use small fixed exponents of a
@@ -159,7 +140,6 @@ fn lab_color(l: f32, ch1: f32, ch2: f32, ok: bool, alpha: f32) -> Channels {
 
 fn lch_color(l: f32, c: f32, hue: f32, ok: bool, alpha: f32) -> Channels {
     let radians = hue*((PI/180.0) as f32);
-    let x = c*sine(radians,true);
-    let y = c*sine(radians);
-    lab_color(l,x,y,ok,alpha)
+    let s,t = sincos(radians);
+    lab_color(l,c*t,c*s,ok,alpha)
 }

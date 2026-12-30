@@ -660,7 +660,8 @@ to use the latest helper.
   declarations and Tailwind comments. With a debug build of the fork,
   `python3 -B tests/tui_color.py --helix ../helix` compares every result
   directly with its color parser and compositor. Add `--extended` for
-  another 297,000 cases with fractional components and larger angles.
+  another 537,092 cases with fractional components, nested expressions
+  and angles with decimal exponents from −38 to 38.
 - `python3 -B tests/tui_cursor_frames.py` checks the pixel bounds and
   complete RGBA contents of 7,488 frames. Two changes of direction per
   movement test the transition between in-flight animations. The suite

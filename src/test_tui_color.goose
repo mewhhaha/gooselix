@@ -41,6 +41,8 @@ fn main() {
     assert(tui::parse_css_color("rgb(from red g r b / calc(alpha / 2))",255) == 0x008080);
     assert(tui::parse_css_color("rgb(from #3030ff calc((r+g)*2) g b)") == 0xc030ff);
     assert(tui::parse_css_color("lch(from hsl(from red calc(h+90) s l / .4) l c h)") == 0x80ff00);
+    assert(tui::parse_css_color("lch(from rgb(from #8bfd31 calc(r*.5) b g) l c h)") == 0x4531fd);
+    assert(tui::parse_css_color("oklch(from rgb(from #882a9c calc(r*.5) b g) l c h / .5)",0xffffff) == 0xa2ce94);
     assert(tui::parse_css_color("rgb(from hsv(240 1 1) r g b)") == 0x0000ff);
     assert(tui::parse_css_color(" red　") == 0xff0000);
     assert(tui::parse_css_color("rgb(none none NONE / none)",0xff) == 0xff);
