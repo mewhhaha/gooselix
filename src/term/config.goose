@@ -478,7 +478,12 @@ fn load_option(c: editor::Config&, name: const u8[:], input: const u8[:]) -> boo
                     if at < 0 || !quoted(trim(item[at+1..])) { return false; }
                 }
             } else if quoted(raw) != text_option(key) { return false; }
-            if !toml::decode(raw,value) || !option(c,key,"set",value,ignored) { return false; }
+            if raw[0] == '+' || raw[0] == '-' || ascii::is_digit(raw[0]) {
+                let n,ok = toml::integer(raw);
+                if !ok { return false; }
+                format(value,n);
+            } else if !toml::decode(raw,value) { return false; }
+            if !option(c,key,"set",value,ignored) { return false; }
             if key == "auto-pairs" { c.pairs.clear(); c.pairs.append("default"); }
         }
     }

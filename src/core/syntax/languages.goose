@@ -218,7 +218,7 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
         var values: u8[>..] = [];
         values.push('[');
         for part,i in toml::elements(raw) {
-            let width,ok = parse_int(part);
+            let width,ok = toml::integer(part);
             if !ok || width < 0 || width > 65535 || i >= 64 { return false; }
             if i != 0 { values.append(", "); }
             format(values,width);
@@ -234,7 +234,7 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
         else { row.wrap_at_text_width = enabled; }
     }
     if key == "soft-wrap.max-wrap" || key == "soft-wrap.max-indent-retain" {
-        let n,ok = parse_int(raw);
+        let n,ok = toml::integer(raw);
         if !ok || n < 0 || n > 65535 { return false; }
         if key == "soft-wrap.max-wrap" { row.max_wrap = n; }
         else { row.max_indent_retain = n; }
@@ -250,7 +250,7 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
         return read_field(data,row.unit,raw) && row.unit.end > row.unit.start && row.unit.end-row.unit.start <= 16;
     }
     if key == "indent.tab-width" || key == "text-width" {
-        let width,ok = parse_int(raw);
+        let width,ok = toml::integer(raw);
         if !ok || width <= 0 || width > 65535 { return false; }
         if key == "indent.tab-width" {
             if width > 16 { return false; }

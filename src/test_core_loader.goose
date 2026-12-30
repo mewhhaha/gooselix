@@ -1,6 +1,7 @@
 import os;
 import core.editor_config;
 import loader.editorconfig;
+import loader.toml;
 import loader.glob;
 import view.document;
 
@@ -43,7 +44,27 @@ fn test_editor_config() {
     ec::apply(file);
 }
 
+fn test_toml_integer() {
+    for s in ["166", "+166", "1_6_6", "0xa6", "0x0_A_6", "0o246", "0b1010_0110"] {
+        let n,ok = toml::integer(s);
+        assert(ok && n == 166);
+    }
+    for s in ["0","-0","+0","0x0000","0o0_0","0b0_0"] {
+        let n,ok = toml::integer(s);
+        assert(ok && n == 0);
+    }
+    for s in ["","_1","1_","0_1","1__0","00","-01","+01","0X11","-0x1","0x+1","0o8","0b2",
+              "0x_FF","0b","2.1","0x8000000000000000","9223372036854775808","-9223372036854775809"] {
+        let _,ok = toml::integer(s);
+        assert(!ok);
+    }
+    let lo,valid = toml::integer("-9_223_372_036_854_775_808");
+    let hi,good = toml::integer("0x7fff_ffff_ffff_ffff");
+    assert(valid && good && hi == 9223372036854775807 && lo == -hi-1);
+}
+
 fn main() {
+    test_toml_integer();
     test_globs();
     test_editor_config();
     print("loader tests passed");

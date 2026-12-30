@@ -901,6 +901,21 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                         result = self.snapshot(f":{command} {key} {value}<ret>:get {key}<ret>")
                         self.assertEqual(result["status"], value)
 
+    def test_toml_integer_settings(self):
+        file = self.file("config/helix/config.toml", b"""[editor]
+rulers = [0x10, 0b110, 0o144, 1_024, +4, -0]
+scrolloff = 0xff
+scroll-lines = -9_223_372_036_854_775_808
+""")
+        for key, expected in [("rulers", [16, 6, 100, 1024, 4, 0]), ("scrolloff", 255),
+                              ("scroll-lines", -(2**63))]:
+            result = self.snapshot(f":get {key}<ret>", "--strict")
+            self.assertEqual(json.loads(result["status"]), expected)
+        for value in ["00", "0_0", "0o9", "2__3", "0x-1", "9223372036854775808"]:
+            with self.subTest(value=value):
+                file.write_text("editor.scrolloff=" + value)
+                self.assertIn(b"Error loading", self.invoke("--strict", "--headless", rc=1))
+
     def test_integer_settings(self):
         largest = 2**64 - 1
         for key in ["idle-timeout", "completion-timeout", "auto-save.after-delay.timeout",

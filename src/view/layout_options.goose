@@ -122,7 +122,7 @@ fn ruler_values(value: const u8[:], columns: u16[>..]&) -> bool {
         let item = trim(decoded[first..at]);
         first = at+1;
         if item.len == 0 { continue; }
-        let n,ok = parse_int(item);
+        let n,ok = toml::integer(item);
         if !ok || n < 0 || n > 65535 { return false; }
         columns.push(n as u16);
     }

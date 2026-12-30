@@ -76,7 +76,7 @@ fn valid_array(name: const u8[:], raw: const u8[:]) -> bool {
     if raw.len < 2 || raw[0] != '[' || raw[raw.len-1] != ']' { return false; }
     for item in toml::elements(raw) {
         if name == "rulers" {
-            let n,ok = parse_int(item);
+            let n,ok = toml::integer(item);
             if !ok || n < 0 || n > 65535 { return false; }
         } else if !quoted(item) { return false; }
     }
