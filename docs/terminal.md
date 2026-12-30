@@ -278,8 +278,12 @@ quotes, tight and loose lists, and indented and fenced code. Link and
 image labels are displayed without loading the destinations. The renderer
 matches language IDs and injection expressions against the full decoded
 fence label, preserving case. The color preview uses the first word.
-Labels up to 64 KiB can select syntax, and the most common short labels
-use a bounded lookup table. Without a grammar, a complete language ID
+The bundled injection expressions form a shared Aho-Corasick trie. It
+scans a label once, keeps the leftmost match per expression and respects
+alternative order at a shared start. Custom expressions that need the full
+regex engine take part in the same comparison. A 512-entry cache stores
+short labels. Longer labels are matched in full without retaining them.
+Without a grammar, a complete language ID
 or alias at the start of the label can still select lexical highlighting.
 
 The renderer caches signature help separately so scrolling through it

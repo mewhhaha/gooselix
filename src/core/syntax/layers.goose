@@ -7,8 +7,7 @@ import core.syntax;
 import core.line_ending;
 import core.syntax.query_result;
 import core.syntax.transport;
-import core.search.matcher;
-import core.search.compiler;
+import core.syntax.injection_labels;
 
 var layer_serial: i64 = 0;
 
@@ -29,97 +28,6 @@ struct Candidate {
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
     same_match: bool = false,
 }
-struct InjectionMatch { language: i64 = -1, start: i64 = 0, length: i64 = 0 }
-struct Alias { name: u8[..96] = "", result: InjectionMatch = InjectionMatch {} }
-struct InjectionPattern { language: i64, starts: u64, first: i64, past: i64 }
-var aliases: Alias[>..] = [];
-var alias_patterns: InjectionPattern[>..] = [];
-var alias_literals: u8[>..] = [];
-var alias_generation: i64 = -1;
-
-// Most configured expressions are plain case-sensitive literals. Reuse
-// the regex compiler's plan for those, and its possible leading bytes for
-// the rest. A mask collision only causes an extra full regex match.
-fn injection_patterns() {
-    aliases.clear();
-    aliases.resize(512,Alias {});
-    alias_patterns.clear();
-    alias_literals.clear();
-    var regex = hxre::Program {};
-    var err: u8[>..] = [];
-    for n in syntax::language_count() {
-        let i = syntax::configured_id(n);
-        let pattern = syntax::language(i).injection_regex;
-        if pattern.len == 0 { continue; }
-        err.clear();
-        if !syntax::compile_injection(regex,pattern,err) { continue; }
-        let first = alias_literals.len;
-        var starts: u64 = 0;
-        if regex.literal.len > 0 && regex.literal.len <= 96 && !regex.ascii_fold && regex.boundaries == 0 {
-            alias_literals.append(regex.literal);
-            starts = 1 << (regex.literal[0]&63);
-        } else if regex.filter_start || regex.prefixes.len > 0 || regex.symbols.len > 0 {
-            for yes,b in regex.leading { if yes { starts |= 1 << (b&63); } }
-        }
-        alias_patterns.push(InjectionPattern { language:i, starts:starts, first:first, past:alias_literals.len });
-    }
-    alias_generation = syntax::generation;
-}
-
-fn injection_language(name: const u8[:]) -> i64 {
-    injection_match(name).language
-}
-
-fn injection_match(name: const u8[:]) -> InjectionMatch {
-    // Fence info strings can include long option lists. Match the whole
-    // label without retaining oversized strings in the hot alias table.
-    if name.len == 0 { return InjectionMatch {}; }
-    let id = syntax::language_id(name);
-    if id >= 0 { return InjectionMatch { language:id, length:name.len, .. }; }
-    if alias_generation != syntax::generation { injection_patterns(); }
-    // Keep accepting new aliases after a file with many distinct fences.
-    let first = (hash(name)&511) as i64;
-    var slot = first;
-    for offset in 4 {
-        let i = (first+offset)&511;
-        if aliases[i].name.len == 0 { slot = i; break; }
-        if aliases[i].name == name { return aliases[i].result; }
-    }
-    var bytes: u64 = 0;
-    for b in name { bytes |= 1 << (b&63); }
-    var regex = hxre::Program {};
-    var machine = hxre::Machine {};
-    var err: u8[>..] = [];
-    var best = InjectionMatch {};
-    for pattern in alias_patterns {
-        if pattern.starts != 0 && (pattern.starts&bytes) == 0 { continue; }
-        var start = 0;
-        var length = pattern.past-pattern.first;
-        if length > 0 {
-            if length <= best.length { continue; }
-            start = find(name,alias_literals[pattern.first..pattern.past]);
-            if start < 0 { continue; }
-        } else {
-            err.clear();
-            if !syntax::compile_injection(regex,syntax::language(pattern.language).injection_regex,err) { continue; }
-            let hit = hxre::find_match(regex,machine,name,0,name.len,false);
-            if hit.start < 0 { continue; }
-            start = hit.start;
-            length = hit.end-hit.start;
-        }
-        if length > best.length {
-            best = InjectionMatch { language:pattern.language, start:start, length:length };
-            if length == name.len { break; }
-        }
-    }
-    if name.len <= aliases[slot].name.cap {
-        aliases[slot].name.clear();
-        aliases[slot].name.append(name);
-        aliases[slot].result = best;
-    }
-    best
-}
-
 fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
     if layer.past == layer.first { return spans[..0]; }
     if layer.past == layer.first + 1 && spans[layer.first].start == layer.start &&

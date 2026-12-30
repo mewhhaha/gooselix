@@ -418,6 +418,29 @@ fn prefix_links(p: Program&) {
     }
 }
 
+// The injection loader groups literal alternatives from multiple
+// languages into a single automaton with its own terminal metadata.
+fn begin_prefixes(p: Program&, total: i64) {
+    p.prefixes.clear();
+    p.prefixes.push(Prefix {});
+    p.edges.clear();
+    p.longest = 0;
+    var slots = 8;
+    while slots <= 2*total { slots *= 2; }
+    p.edges.resize(slots,0);
+}
+
+fn extend_prefix(p: Program&, state: i64, symbol: i64, rank: i64) -> i64 {
+    let slot = edge_slot(p,state,symbol);
+    if p.edges[slot] == 0 {
+        let depth = p.prefixes[state].depth+1;
+        p.edges[slot] = p.prefixes.len;
+        p.prefixes.push(Prefix { parent:state,symbol:symbol,depth:depth,earliest:rank, .. });
+        p.longest = max(p.longest,depth);
+    }
+    return p.edges[slot];
+}
+
 struct Alternative { first: i64, boundaries: i64 }
 
 // A multi-selection * or Alt-* search can contain hundreds of literal
@@ -468,24 +491,14 @@ fn alternative_plan(p: Program&) -> bool {
 
     p.literal_flags = flags;
     p.leading = [false;256];
-    p.prefixes.push(Prefix {});
-    var slots = 8;
-    while slots <= 2*total { slots *= 2; }
-    p.edges.resize(slots,0);
+    begin_prefixes(p,total);
     for arm,rank in arms {
         var at = arm.first;
         var state = 0;
         add_leading(p,p.ops[at]);
         while p.ops[at].kind == Kind.Literal {
             let op = p.ops[at];
-            let slot = edge_slot(p,state,op.value);
-            if p.edges[slot] == 0 {
-                let depth = p.prefixes[state].depth+1;
-                p.edges[slot] = p.prefixes.len;
-                p.prefixes.push(Prefix { parent:state,symbol:op.value,depth:depth,earliest:rank, .. });
-                p.longest = max(p.longest,depth);
-            }
-            state = p.edges[slot];
+            state = extend_prefix(p,state,op.value,rank);
             at = op.next;
         }
         if p.prefixes[state].terminal < 0 {
