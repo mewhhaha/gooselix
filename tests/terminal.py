@@ -3,6 +3,7 @@ import base64
 import codecs
 import fcntl
 import os
+from pathlib import Path
 import re
 import select
 import shutil
@@ -194,6 +195,29 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(first.read_bytes(), data.replace(b"line 012", b"Zine 012"))
         self.assertEqual(second.read_bytes(), b"QRabc\n")
+
+    def test_mouse_inline_diagnostic(self):
+        self.env["GOOSELIX_LSP"] = str(Path(__file__).resolve().parent / "services/editor_peer.py")
+        self.env["PYTHONDONTWRITEBYTECODE"] = "1"
+        self.file("config/helix/config.toml",
+                  b'[editor]\ngutters = []\nscroll-lines = 3\nscrolloff = 0\n'
+                  b'[editor.inline-diagnostics]\ncursor-line = "hint"\nother-lines = "hint"\n')
+        data = b"".join(f"line {i:03d}\n".encode() for i in range(1, 41))
+        path = self.file("main.rs", data)
+        self.start(path.name)
+        self.expect(b"Rename this call")
+        # A drag onto the diagnostic and a right-click on it both keep
+        # the initial source position. The release shares the same read.
+        self.send(b"\x1b[<0;4;1M\x1b[<32;7;2M\x1b[<0;7;2m\x1b[<2;7;2M\x1b[<2;7;2m")
+        self.expect(b"1 sel  1:4")
+        self.send(b"\x17v")
+        self.expect("│".encode())
+        # The inactive pane scrolls over a message and two source rows.
+        self.send(b"\x1b[<65;12;5M")
+        self.expect(b"1 sel  3:1")
+        self.send(b"rZ:w\r:qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), data.replace(b"line 001", b"linZ 001"))
 
     def test_mouse_separator_and_sticky_keymap(self):
         self.file("config/helix/config.toml",

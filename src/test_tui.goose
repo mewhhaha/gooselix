@@ -89,6 +89,7 @@ fn main() {
     test_diagnostic_panel();
     test_diagnostic_delay();
     test_annotated_motion();
+    test_annotated_splits();
     test_display_options();
     test_wrap_windows();
     test_wrapped_frame_limits();
@@ -1106,6 +1107,61 @@ fn test_annotated_motion() {
     assert(!tui::follow_annotations(text,vp,opts,8,4));
 }
 
+fn test_annotated_splits() {
+    let text = "abcd\nefgh\nijkl\nmnop\n";
+    let primary = [hx::point(0)];
+    var f = tui::Frame {};
+    var left = tui::Viewport {};
+    var right = tui::Viewport {};
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 434, .. };
+    opts.diagnostics.min_diagnostic_width = 8;
+    opts.diagnostics.cursor_line = 2;
+    opts.diagnostics.other_lines = 2;
+    for pass in 3 {
+        tui::begin_frame(f,80,8,"default");
+        opts.diagnostic_view = 1;
+        opts.follow_cursor = false;
+        tui::diagnostic(f,0,0,1,1,"first");
+        tui::inlay(f,1,if pass < 2 { "label:" } else { "x" });
+        tui::draw_view(f,tui::rect(0,0,39,8),left,text,primary,0,"a","normal",false,false,opts);
+        opts.diagnostic_view = 2;
+        opts.follow_cursor = true;
+        tui::diagnostic(f,1,5,6,1,"second\ncontinued");
+        tui::inlay(f,2,"type");
+        tui::draw_view(f,tui::rect(40,0,40,8),right,text,primary,0,"a","normal",false,true,opts);
+        if pass == 1 { assert(f.render_hits == 2); }
+        // The panes share a revision but have different hints and reports.
+        // Batched drag and release events resolve without a fresh frame.
+        assert(!tui::has_annotations(left,opts));
+        opts.diagnostic_view = -1;
+        assert(tui::has_annotations(left,opts) && tui::has_annotations(right,opts));
+        assert(tui::viewport_line(text,left,opts,1,2,[],false,true) == -1);
+        assert(tui::viewport_line(text,right,opts,1,2,[],false,true) == 7);
+        assert(tui::viewport_line(text,left,opts,0,3) == (if pass < 2 { 0 } else { 2 }));
+        assert(tui::viewport_line(text,right,opts,0,3) == 1);
+        var moved = left;
+        tui::scroll_rows(text,moved,opts,3);
+        assert(moved.top == 2 && moved.virtual_offset == 0);
+        moved = right;
+        tui::scroll_rows(text,moved,opts,3);
+        assert(moved.top == 1 && moved.virtual_offset == 2);
+    }
+    // Keep using one pane while older entries cycle out of the cache.
+    for i in 20 {
+        var transient = tui::Viewport { width: 40, height: 7, .. };
+        opts.diagnostic_view = 3+i;
+        tui::begin_frame(f,40,8,"default");
+        tui::diagnostic(f,0,0,1,2,"temporary");
+        tui::inlay(f,3,"hint");
+        tui::bind_annotations(f,transient,opts,0,true);
+        tui::touch_annotations(right,0,true);
+    }
+    opts.diagnostic_view = -1;
+    assert(!tui::has_annotations(left,opts) && tui::has_annotations(right,opts));
+    assert(tui::viewport_line(text,right,opts,0,3) == 1);
+    assert(tui::viewport_line(text,right,opts,3,2,[],false,true) == -1);
+}
+
 fn test_inline_hints() {
     var f = tui::Frame {};
     var view = tui::Viewport {};
@@ -1540,8 +1596,8 @@ fn test_annotated_wrap_windows() {
         tui::inlay(frame,byte,label);
         tui::prepare_annotations(frame,true);
         tui::bind_annotations(frame,vp,opts,text.len,true);
-        assert((generation == tui::annotations.hint_layout) == (i == 1));
-        generation = tui::annotations.hint_layout;
+        assert((generation == tui::view_annotations(vp).hint_layout) == (i == 1));
+        generation = tui::view_annotations(vp).hint_layout;
         all.clear();
         tui::format_line(all,text,0,0,text.len,vp.width,opts,frame.inlays);
         for at in [all.len-1, all.len/2, all.len/3, 0, all.len-10] {

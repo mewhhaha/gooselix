@@ -15,50 +15,7 @@ import tui.buffer;
 import tui.text;
 import term.ui.inline;
 import term.ui.text_decorations.diagnostics;
-
-// Document annotations normally belong to a frame. Retain the focused
-// view's positions and diagnostic messages while processing the next
-// batch of keys. Inactive splits and newer revisions cannot see them.
-root struct ViewAnnotations {
-    id: i64 = 0,
-    hint_layout: i64 = 0,
-    revision: i64 = -1,
-    cursor: i64 = 0,
-    expanded: bool = false,
-    hints: Inlay[>..] = [],
-    notes: Diagnostic[>..] = [],
-    labels: u8[>..] = [],
-}
-var annotations = ViewAnnotations {};
-
-fn has_annotations(vp: const Viewport&, opts: const Options&) -> bool {
-    vp.annotation_id > 0 && vp.annotation_id == annotations.id && opts.revision == annotations.revision
-}
-
-fn bind_annotations(f: const Frame&, vp: Viewport&, opts: const Options&, cursor: i64, expanded: bool) {
-    annotations.id += 1;
-    annotations.revision = opts.revision;
-    annotations.cursor = cursor;
-    annotations.expanded = expanded;
-    if opts.revision < 0 { annotations.hints.clear(); }
-    else if bytes_of(annotations.hints) != bytes_of(f.inlays) {
-        annotations.hints.clear();
-        annotations.hints.append(f.inlays);
-        annotations.hint_layout = annotations.id;
-    }
-    annotations.notes.clear();
-    annotations.labels.clear();
-    let c = opts.diagnostics;
-    if opts.revision >= 0 {
-        if f.diagnostics.len > 0 && (c.cursor_line > 0 || c.other_lines > 0) &&
-           vp.width >= c.min_diagnostic_width+c.prefix_len {
-            annotations.notes.append(f.diagnostics);
-            annotations.labels.append(f.labels);
-        }
-    }
-    if annotations.notes.len == 0 && annotations.hints.len == 0 { vp.virtual_offset = 0; }
-    vp.annotation_id = if annotations.notes.len > 0 || annotations.hints.len > 0 { annotations.id } else { 0 };
-}
+import term.ui.annotations;
 
 fn wrap_width(width: i64, opts: const Options&) -> i64 {
     if opts.wrap_at_text_width && opts.text_width > 0 { min(width,opts.text_width) } else { width }
@@ -67,6 +24,7 @@ fn wrap_width(width: i64, opts: const Options&) -> i64 {
 fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && wrap_width(width,opts) > 10 }
 
 fn wrap_geometry(vp: const Viewport&, opts: const Options&) -> WrapGeometry {
+    let annotations = view_annotations(vp);
     let width = vp.width;
     let hints = if has_annotations(vp,opts) && annotations.hints.len > 0 { annotations.hint_layout } else { 0 };
     let available = wrap_width(width,opts);
@@ -315,9 +273,8 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     var index = -1;
     var initial = WrapPoint { byte: start, .. };
     if bounded && span > 4096 && opts.revision >= 0 {
-        if !annotated || (annotations.revision == opts.revision &&
-                          bytes_of(annotations.hints) == bytes_of(hints)) {
-            let layout = if annotated { annotations.hint_layout } else { 0 };
+        let layout = if annotated { annotation_layout(opts.revision,hints) } else { 0 };
+        if layout >= 0 {
             let key_width = if at_text_width { -available } else { available };
             index = wrap_index(opts.revision,start,end,key_width,marker+retained,opts.tab_width,max_wrap,layout,next);
             initial = wrap_start(index,target,target_part,radius);
@@ -633,7 +590,7 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
 fn move_logical(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
                 vp: Viewport, opts: const Options&, hints: const Inlay[:] = []) -> hx::Range {
     if has_annotations(vp,opts) && hints.len == 0 {
-        return logical_row(text,r,delta,extend,vp,opts,annotations.hints);
+        return logical_row(text,r,delta,extend,vp,opts,view_annotations(vp).hints);
     }
     logical_row(text,r,delta,extend,vp,opts,hints)
 }
@@ -677,7 +634,7 @@ fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     plain.annotation_id = 0;
     plain.virtual_offset = 0;
     if has_annotations(vp,opts) && hints.len == 0 {
-        return move_source_row(text,r,delta,extend,plain,opts,annotations.hints);
+        return move_source_row(text,r,delta,extend,plain,opts,view_annotations(vp).hints);
     }
     move_source_row(text,r,delta,extend,plain,opts,hints)
 }
@@ -734,7 +691,7 @@ fn measure_viewport(text: const u8[:], vp: Viewport&, opts: const Options&, pane
     vp.gutter = gutter_width(count,empty,pane.width,opts);
     vp.width = max(0,pane.width-vp.gutter);
     vp.height = max(0,pane.height-1);
-    if has_annotations(vp,opts) { restore_anchor(text,vp,opts,annotations.hints); }
+    if has_annotations(vp,opts) { restore_anchor(text,vp,opts,view_annotations(vp).hints); }
     else { restore_anchor(text,vp,opts,[]); }
 }
 
@@ -791,6 +748,7 @@ fn first_source_part(text: const u8[:], line: i64, start: i64, end: i64, width: 
 }
 
 fn annotation_height(text: const u8[:], row: VisualLine, vp: Viewport, opts: const Options&) -> i64 {
+    let annotations = view_annotations(vp);
     var i = first_diagnostic(annotations.notes,row.start);
     if i == annotations.notes.len || annotations.notes[i].start >= row.end { return 0; }
     var layout = DiagnosticLayout {};
@@ -805,6 +763,7 @@ fn annotation_height(text: const u8[:], row: VisualLine, vp: Viewport, opts: con
 // line needs one checkpoint seek instead of one seek per screen row.
 fn nearby_row(rows: VisualLine[>..]&, text: const u8[:], vp: const Viewport&, opts: const Options&,
               line: i64, start: i64, end: i64, part: i64, byte: i64) -> VisualLine {
+    let annotations = view_annotations(vp);
     if part >= 0 && rows.len > 0 && rows[0].line == line &&
        part >= rows[0].part && part <= rows[rows.len-1].part {
         return rows[part-rows[0].part];
@@ -835,11 +794,12 @@ fn adjacent_row(rows: VisualLine[>..]&, text: const u8[:], row: VisualLine,
 // which cannot be expressed as a line number or wrap offset alone.
 fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
                       cursor: i64, current: i64) -> bool {
+    let annotations = view_annotations(vp);
     if !has_annotations(vp,opts) { return false; }
     let start = hx::line_pos(text,current,opts.revision);
     let end = visible_line_end(text,current,start,opts.revision);
-    if annotations.cursor < start || annotations.cursor > end { annotations.expanded = false; }
-    annotations.cursor = cursor;
+    let expanded = annotations.expanded && annotations.cursor >= start && annotations.cursor <= end;
+    touch_annotations(vp,cursor,expanded);
     var window: VisualLine[>..] = [];
     var row = nearby_row(window,text,vp,opts,current,start,end,-1,cursor);
     if !wraps(vp.width,opts) {
@@ -885,6 +845,7 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
 }
 
 fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64) -> VisualOffset {
+    let annotations = view_annotations(vp);
     let top = clamp(vp.top,0,hx::line_count(text,opts.revision)-1);
     let start = hx::line_pos(text,top,opts.revision);
     let end = visible_line_end(text,top,start,opts.revision);
@@ -928,6 +889,7 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
 
 fn visual_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64,
                  hints: const Inlay[:] = []) -> VisualOffset {
+    let annotations = view_annotations(vp);
     if has_annotations(vp,opts) {
         if annotations.notes.len > 0 { return annotation_offset(text,vp,opts,offset); }
         if hints.len == 0 { return source_offset(text,vp,opts,offset,annotations.hints); }
@@ -981,7 +943,9 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
 }
 
 fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64,
-                 column: i64 = -1, hints: const Inlay[:] = [], forward: bool = false) -> i64 {
+                 column: i64 = -1, hints: const Inlay[:] = [], forward: bool = false,
+                 ignore_virtual: bool = false) -> i64 {
+    let annotations = view_annotations(vp);
     // goto_window supplies a view-relative row including vertical_offset
     // to pos_at_visual_coords. Mouse hits already use screen coordinates.
     let distance = if column < 0 && has_annotations(vp,opts) { offset+vp.virtual_offset } else { offset };
@@ -991,6 +955,7 @@ fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
     // viewport at the beginning of that last display row.
     if distance > target.moved { return text.len; }
     if target.virtual_offset > 0 {
+        if ignore_virtual { return -1; }
         return if forward { hx::next_grapheme(text,target.byte,true) } else { target.byte };
     }
     let wrapped = wraps(vp.width,opts);
@@ -1071,6 +1036,7 @@ fn last_visual_line(text: const u8[:], vp: Viewport, opts: const Options&,
 
 fn align_view(text: const u8[:], vp: Viewport&, opts: const Options&, cursor: i64,
               relative: i64, hints: const Inlay[:] = []) {
+    let annotations = view_annotations(vp);
     let at = clamp(cursor,0,text.len);
     vp.top = hx::line_number(text,at,opts.revision);
     vp.wrap_offset = 0;

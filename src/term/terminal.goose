@@ -120,7 +120,7 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
     let node = e.tree.nodes[view];
     let opts = display_options(e.config,e.docs[e.doc]);
     let col = max(0,x-node.area.x-node.vp.gutter)+node.vp.left;
-    return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col);
+    return tui::viewport_line(e.text,node.vp,opts,y-node.area.y,col,[],false,true);
 }
 
 // commands::scroll with sync_cursor=false. Keep the primary where it
@@ -222,7 +222,8 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
         let right = kind == "release-right" || kind == "alt-release-right";
         if !left && !right && kind != "drag" { return false; }
         if tui::virtual_row(f,x,y) || (kind == "drag" && e.drag_anchor < 0) { return true; }
-        let pos = tui::viewport_line(text,vp,opts,y-a.y,x-a.x-vp.gutter+vp.left);
+        let pos = tui::viewport_line(text,vp,opts,y-a.y,x-a.x-vp.gutter+vp.left,[],false,true);
+        if pos < 0 { return true; }
         if left { e.drag_anchor = pos; e.mouse_down = hx::point(-1); }
         if kind == "drag" { ranges[primary] = hx::put_cursor(text,ranges[primary],pos,true); }
         else {
@@ -315,6 +316,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     focus(e,view);
     let column = if right && (gutter || status) { node.area.x } else { x };
     let pos = source_at(e,f,view,column,y,use_frame && !status);
+    if pos < 0 { return; }
     if gutter || status {
         e.drag_anchor = -1;
         if e.docs[e.doc].path.len == 0 { return; }

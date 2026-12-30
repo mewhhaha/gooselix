@@ -87,8 +87,11 @@ Inlay hints use type, parameter and fallback styles from the active
 theme. Wrapped hints share the formatter's word and grapheme boundaries.
 Clicking a hint selects the preceding source grapheme on the same row,
 or the first one if the hint comes before it. Rows containing only
-virtual text ignore selection clicks. Color providers can supply multiple
-swatches at the same byte. Swatches retain provider order and the first
+virtual text ignore selection clicks and drag events, including input
+received between redraws. Each split keeps its own hints and inline
+messages for scrolling. The layout cache holds up to sixteen views and
+8 MiB, allowing one larger view on its own. Color providers can supply
+multiple swatches at the same byte. Swatches retain provider order and the first
 non-overlapping value controls each background.
 
 Inline messages use the document formatter's word boundaries. Helix
