@@ -2,10 +2,36 @@ import os;
 import core.fuzzy;
 import term.ui.picker_match;
 
+fn rank_inputs() {
+    var lines: u8[>..] = [];
+    var choices: u8[>..] = [];
+    var candidates: i64[>..] = [];
+    var filtered: u8[>..] = [];
+    var result: u8[>..] = [];
+    read_stdin(lines);
+    for line in split(lines,'\n') {
+        let query,batch,ok = split_once(line,'\t');
+        if !ok { continue; }
+        for label in split(batch,'\t') {
+            if label.len == 0 { continue; }
+            if choices.len > 0 { choices.push('\n'); }
+            choices.append(label);
+        }
+        while pick::filter_step(choices,query,candidates,filtered,false,true,1) {}
+        result.clear();
+        for idx,i in candidates {
+            if i > 0 { result.push(','); }
+            format(result,idx);
+        }
+        print(result);
+    }
+}
+
 fn score_inputs() {
     var lines: u8[>..] = [];
     var matcher = fuzzy::Matcher {};
     let av = args();
+    if av[1] == "--ranking" { rank_inputs(); return; }
     matcher.prefer_prefix = av[1] == "--prefix" || av[1] == "--prefix-indices";
     var positions: i64[>..] = [];
     var result: u8[>..] = [];
@@ -32,6 +58,7 @@ fn main() {
     stream_tests();
     rank_tests();
     cancel_tests();
+    refine_tests();
     var prefix = fuzzy::Matcher { prefer_prefix:true, .. };
     fuzzy::parse(prefix,"md");
     assert(fuzzy::score(prefix,"Moby Dick") == 64);
@@ -128,6 +155,48 @@ fn cancel_tests() {
     assert(!pick::filter_pending() && pick::scored_rows() == 0);
     pick::filter_changes("src\nelsewhere","src",candidates,out,false);
     assert(candidates == [0] && out == "src");
+}
+
+fn refine_tests() {
+    var choices: u8[>..] = [];
+    var candidates: i64[>..] = [];
+    var out: u8[>..] = [];
+    var expected: i64[>..] = [];
+    var labels: u8[>..] = [];
+    for i in 4096 {
+        if i > 0 { choices.push('\n'); }
+        format(choices,"project",i%97,if i%3 == 0 { "/src/" } else { "/build/" },"child",i,".rs");
+    }
+    pick::filter_changes(choices,"src",candidates,out,true);
+    assert(candidates.len == 1366);
+    // Re-evaluate only previously matching source rows, in rank order.
+    // New labels from the walk must still be examined once.
+    for i in 32 { format(choices,"\nsrc/child",i); }
+    var steps = 0;
+    while pick::filter_step(choices,"src/c",candidates,out,false,true,1) {
+        steps += 1;
+        assert(steps < 30 && out.len == 0);
+    }
+    assert(steps == 21 && pick::scored_rows() == 4128);
+    pick::filter(choices,"src/c",expected,labels,true,true);
+    assert(candidates == expected && out == labels);
+
+    // A replacement while narrowing cannot reuse partially compacted rows.
+    assert(pick::filter_step(choices,"src/ch",candidates,out,false,true,1));
+    pick::filter_changes(choices,"src/chi",candidates,out,false);
+    pick::filter(choices,"src/chi",expected,labels,true,true);
+    assert(candidates == expected && out == labels);
+    // Extending a negative atom may admit choices the shorter query hid.
+    pick::filter_changes(choices,"!src",candidates,out,false);
+    assert(candidates.len == 2730);
+    pick::filter_changes(choices,"!srcx",candidates,out,false);
+    assert(candidates.len == 4128);
+    // Extending a query with no survivors may still match newly added rows.
+    pick::filter_changes(choices,"example",candidates,out,false);
+    assert(candidates.len == 0);
+    choices.append("\nexample.py");
+    pick::filter_changes(choices,"example.",candidates,out,false);
+    assert(out == "example.py" && candidates == [4128]);
 }
 
 fn stream_tests() {

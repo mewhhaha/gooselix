@@ -203,7 +203,32 @@ use nucleo_matcher::{pattern::{CaseMatching,Normalization,Pattern}, Matcher, Utf
 use unicode_segmentation::UnicodeSegmentation;
 use std::io::{BufRead,stdin};
 
+fn ranking() {
+    let mut matcher = nucleo::Nucleo::new(
+        nucleo::Config::DEFAULT.match_paths(), std::sync::Arc::new(|| {}), Some(1), 1,
+    );
+    let injector = matcher.injector();
+    let mut previous = String::new();
+    for line in stdin().lock().lines().map(Result::unwrap) {
+        let mut fields = line.split('\t');
+        let query = fields.next().unwrap();
+        for label in fields.filter(|s| !s.is_empty()) {
+            injector.push(injector.injected_items(), |_, cols| cols[0] = label.into());
+        }
+        if previous != query {
+            matcher.pattern.reparse(0, query, CaseMatching::Smart, Normalization::Smart,
+                                    query.starts_with(&previous));
+            previous = query.to_string();
+        }
+        while matcher.tick(100).running {}
+        let result: Vec<_> = matcher.snapshot().matched_items(..)
+            .map(|item| item.data.to_string()).collect();
+        println!("{}", result.join(","));
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--ranking") { return ranking(); }
     let mut matcher = Matcher::default();
     let paths = std::env::args().nth(1).as_deref() == Some("--path-indices");
     matcher.config.prefer_prefix = std::env::args().nth(1).as_deref() == Some("--prefix-indices");
@@ -412,7 +437,7 @@ def compile_adapters(deps, tmp):
     return (
         compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
         compile_adapter(
-            deps, tmp, "fuzzy_cases", FUZZY, ["nucleo_matcher", "unicode_segmentation"]
+            deps, tmp, "fuzzy_cases", FUZZY, ["nucleo", "nucleo_matcher", "unicode_segmentation"]
         ),
     )
 

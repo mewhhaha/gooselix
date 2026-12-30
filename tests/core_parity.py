@@ -36,6 +36,7 @@ EXPECTED = {
     "fuzzy": "8d9268cee4b0bec2f2b0bbb381a695e0e7b63407d5902eaf04de703395309e5d",
     "prefix": "37e0cc3cd8061e120fe8aef2031b64cfe334ec593b25744b34128243a8a96ce4",
     "paths": "203b43a05b2ecf15d28a3c5032a43b7482effdbee327062b3be41119ba6a2c02",
+    "ranking": "91a711a162838241e44167bdf29ce31895d61348fd092e9a4345299bc67859cd",
 }
 
 
@@ -254,6 +255,30 @@ def fuzzy():
                 pairs.append((q, part))
                 pairs.append((q, "x" * 47 + part + "u" * 503))
     return [f"{q}\t{w}" for q, w in pairs]
+
+
+def ranking():
+    # Each query acts on the last completed result, including new rows
+    # supplied with the query. Verify (possibly duplicate) original IDs.
+    r = random.Random(3861)
+    roots = ["src", "tests", "old", "A", "A", "foo bar", "café", "cafe", "猫"]
+    names = ["app", "main", "app_test", "É", "a", "📚", "👩🏻‍💻", "file", "FooBar", "foo"]
+    ext = [".goose", ".rs", ".rs:42", ".rs:8", ".txt", ""]
+    queries = ["", "s", "sr", "src", "src f", "src fo", "src foo", "src foo !test",
+               "src foo !tests", "f", "fo", "foo", "foo$", "foo$x", "!", "!f", "!fo",
+               "!foo", "!foox", "c", "ca", "caf", "café", "café m", "ca", "c", ""]
+    while len(queries) < 1024:
+        word = r.choice(roots + names + ext)
+        query = r.choice(["", "", "!", "'", "^", "a !", ".rs ", "app "]) + word
+        query += r.choice(["", "", "", "$"])
+        queries.extend(query[:end] for end in range(1, len(query) + 1))
+        queries.extend([query, query[:-1], ""])
+    cases = []
+    for i, query in enumerate(queries[:1024]):
+        count = 600 if i == 0 else r.choice([0, 0, 0, 0, 1, 2, 5])
+        labels = [r.choice(roots) + "/" + r.choice(names) + r.choice(ext) for _ in range(count)]
+        cases.append(query + "\t" + "\t".join(labels))
+    return cases
 
 
 def prefix_fuzzy():
@@ -530,12 +555,15 @@ def grammar():
 
 # fmt: on
 def batch(name, cases, reference):
-    picker = name in ("fuzzy", "paths", "prefix")
+    picker = name in ("fuzzy", "paths", "prefix", "ranking")
     separator = b"\n" if picker else b"\0"
     data = separator.join(case.encode() for case in cases) + separator
     binary = ROOT / "build" / ("test_core_fuzzy" if picker else "test_core_parity")
     args = [binary, "--allow-files", "/", "--allow-env", "*", "--"]
-    options = {"paths": "--path-indices", "prefix": "--prefix-indices", "fuzzy": "--indices"}
+    options = {
+        "paths": "--path-indices", "prefix": "--prefix-indices",
+        "fuzzy": "--indices", "ranking": "--ranking",
+    }
     mode = [options[name]] if picker else []
     args.extend(mode)
     actual = subprocess.check_output(args, input=data)
@@ -591,6 +619,7 @@ def main():
             ("grammar", grammar),
             ("fuzzy", fuzzy),
             ("paths", fuzzy),
+            ("ranking", ranking),
             ("prefix", prefix_fuzzy),
         ]:
             batch(name, build(), reference)

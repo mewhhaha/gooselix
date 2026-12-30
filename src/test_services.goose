@@ -2583,6 +2583,88 @@ fn test_invalid_adapter_config() {
     assert(request.error == "Unsupported request 'other'");
 }
 
+// helix-term/src/handlers/document_colors.rs rejects clamped positions
+// before choosing between servers. Validate UTF-8 bytes and UTF-16 units.
+fn test_document_colors() {
+    var starts: i64[>..] = [];
+    let text = "💡abcdef\n";
+    lsp::index_document(text, starts);
+    let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf16 };
+    var raw: u8[>..] = [];
+    raw.push('[');
+    for range, i in [hx::range(0, 1), hx::range(1, 3), hx::range(0, 2), hx::range(2, 9), hx::range(3, 4)] {
+        if i > 0 { raw.push(','); }
+        raw.append("{\"range\":");
+        lsp::write_range(raw, lsp::Range { lsp::Position { 0, range.anchor }, lsp::Position { 0, range.head } });
+        raw.append(",\"color\":{\"red\":1,\"green\":0,\"blue\":0,\"alpha\":0.75}}");
+    }
+    raw.push(']');
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let entries, err = json::parse(raw, nodes, decoded);
+    assert(err.len == 0);
+    var out: lsp::DocumentColor[>..] = [];
+    lsp::document_colors(doc, entries, 9, out, 0, 2);
+    assert(out.len == 2 && out[0].start == 0 && out[0].end == 4 && out[0].a == 0.75);
+    assert(out[1].start == 5 && out[1].end == 6);
+    lsp::document_colors(doc, entries, 11, out, 0, 1);
+    assert(out.len == 4 && out[0].server == 11 && out[1].server == 9);
+    lsp::clear_colors(out, 9);
+    assert(out.len == 2 && out[0].server == 11 && out[1].server == 11);
+    out.clear();
+    let bytes = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
+    lsp::document_colors(bytes, entries, 2, out);
+    assert(out.len == 0);
+
+    svc::colors.clear();
+    for span in [hx::range(0, 2), hx::range(2, 4), hx::range(4, 6), hx::range(7, 9)] {
+        svc::colors.push(lsp::DocumentColor { span.anchor, span.head, 0.0, 0.0, 0.0, 1.0, 2, 0, 1, 0 });
+    }
+    svc::colors.push(lsp::DocumentColor { 1, 4, 1.0, 1.0, 0.0, 1.0, 2, 1, 1, 0 });
+    var transaction = hx::Transaction {};
+    hx::change(transaction, 0, 2, "A");
+    hx::change(transaction, 6, 6, "B");
+    svc::map_colors(0, "0123456789", transaction);
+    assert(svc::colors.len == 3 && svc::first_color(1) == 2);
+    assert(svc::colors[0].start == 1 && svc::colors[0].end == 3);
+    assert(svc::colors[1].start == 7 && svc::colors[1].end == 9);
+    assert(svc::colors[2].document == 1 && svc::colors[2].start == 1);
+    svc::colors.clear();
+}
+
+fn test_inlay_views() {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let items, err = json::parse("[{\"position\":{\"line\":0,\"character\":3},\"label\":\"late\",\"kind\":2},{\"position\":{\"line\":0,\"character\":1},\"label\":\"early\",\"kind\":1,\"paddingRight\":true}]", nodes, decoded);
+    assert(err.len == 0);
+    var starts: i64[1] = [0];
+    let doc = lsp::Document { "abcd", starts, lsp::OffsetEncoding.Utf8 };
+    var parsed = lsp::Inlays {};
+    lsp::append_inlay_hints(doc, items, 7, parsed, 0);
+    let first = svc::InlayWindow { view: 10, document: 0, top: 50, height: 24, lines: 120, .. };
+    let other = svc::InlayWindow { view: 11, document: 0, top: 100, height: 24, lines: 120, .. };
+    assert(svc::covers(first, 50, 74) && !svc::covers(first, 51, 74));
+    assert(!svc::covers(first, 50, 73) && svc::covers(other, 76, 120));
+    lsp::remove_hints(svc::hints, -1);
+    svc::inlay_windows.push(first);
+    svc::inlay_windows.push(other);
+    svc::cache_inlays(first, parsed);
+    svc::cache_inlays(other, parsed);
+    assert(svc::hints.labels == "early lateearly late");
+    assert(svc::hints.items[0].kind == 1 && svc::hints.items[0].right && svc::hints.items[1].kind == 2);
+    var transaction = hx::Transaction {};
+    hx::change(transaction, 1, 1, "X");
+    svc::map_inlays(0, "abcd", transaction);
+    assert(svc::hints.items[0].pos == 2 && svc::hints.items[3].pos == 4);
+    svc::begin_views();
+    svc::inlay_windows[1].visible = true;
+    svc::end_views();
+    assert(svc::hints.items.len == 2 && svc::hints.labels == "early late" && svc::hints.items[0].view == 11);
+    svc::begin_views();
+    svc::end_views();
+    assert(svc::hints.items.len == 0 && svc::hints.labels.len == 0);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2667,5 +2749,7 @@ fn main() {
     test_link_ranges();
     test_dap_lifecycle();
     test_invalid_adapter_config();
+    test_document_colors();
+    test_inlay_views();
     print("Service tests passed");
 }

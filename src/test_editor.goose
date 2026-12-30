@@ -72,6 +72,21 @@ fn picker_rescore_tests() {
     var file: u8[>..] = [];
     editor::picker_file(e,editor::picker_index(e),file);
     assert(file == "/repo/tests/a100");
+    e.query.append(" ");
+    editor::refilter(e);
+    assert(e.choice == 100);
+    e.query.append("a");
+    editor::publish_rows(e,true,1);
+    assert(e.choice == 0 && pick::filter_pending());
+    let _ = editor::advance_picker(e,true);
+    assert(e.candidates.len == 200);
+    for i in 200 { format(e.choices,"\ntests/b",i,"a"); }
+    editor::publish_rows(e,false,1);
+    assert(pick::filter_pending());
+    editor::hide_picker(e);
+    assert(editor::picker_command(e,"last_picker"));
+    let _ = editor::advance_picker(e,true);
+    assert(e.candidates.len == 400 && !pick::filter_pending());
     editor::hide_picker(e);
 
     editor::picker_begin(e,"global_search","Search");

@@ -77,20 +77,25 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
 // retain the cursor's rank when a fresh snapshot changes which item is
 // at that rank. A changed query returns the cursor to the first row.
 fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
+    let files = e.picker == "file_picker" || e.picker == "file_explorer";
+    let update = reset && e.picker_published > 0;
+    if files && reset {
+        var path: u8[>..] = [];
+        pick::file_query(e.query,path);
+        if path == e.picker_path && (e.picker_published == e.choices.len || pick::filter_pending()) { return; }
+        e.picker_path.clear();
+        e.picker_path.append(path);
+    }
     if reset {
         reset_published(e);
-        pick::cancel_filter();
+        if e.choices.len == 0 || e.picker_path.len == 0 { pick::cancel_filter(); }
     }
     if e.picker_published == e.choices.len { return; }
-    var path_query: u8[>..] = [];
-    let files = e.picker == "file_picker" || e.picker == "file_explorer";
-    if files { pick::file_query(e.query,path_query); }
-    let query = if e.picker == "global_search" { e.picker_path[..] }
-                else if files { path_query[..] } else { e.query[..] };
+    let query = if e.picker == "global_search" || files { e.picker_path[..] } else { e.query[..] };
     let has_query = query.len > 0;
     let from = e.picker_published;
     if has_query && (e.picker == "file_picker" || e.picker == "global_search") {
-        let start = reset || (from == 0 && !pick::filter_pending());
+        let start = !update && (reset || (from == 0 && !pick::filter_pending()));
         let deadline = if e.headless || e.replaying.len > 0 { 0 }
                        else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
         if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline) {

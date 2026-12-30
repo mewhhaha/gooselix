@@ -80,6 +80,10 @@ The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per ser
 
 The [diagnostic store](../src/lsp/reports.goose) keeps the original server reports available for both pickers, even for files that are closed. For open files it maps positions through edits and applies the language’s `diagnostic-severity` threshold to the document, including gutter marks and motions. A repeated report from a source in `persistent-diagnostic-sources` keeps those mapped positions until that source’s diagnostics change. The defaults include `rustc` and `clippy` for Rust and `haxe` for Haxe.
 
+Each visible split requests [inlay hints](../src/lsp/inlay_hints.goose) from the first supporting server. The request covers the visible rows and an extra screen above and below. A cached reply can cover a small scroll, and returning to it cancels any pending request for a different area. The editor maps hint positions through edits until the new revision arrives.
+
+[Document colors](../src/lsp/document_colors.goose) use every supporting server when either `display-color-swatches` or `display-color-values` is enabled. A split can show several swatches at the same position in configured server order. The first nonoverlapping range supplies the color of the text. Edits invalidate affected tokens immediately. A refreshed request follows after 250 milliseconds.
+
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
 When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. In a signature popup, the same keys cycle overloads. Location pickers show a preview of the target and select the returned range with the cursor at its start.
@@ -157,7 +161,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, overlapping debugger startup, cancellation and scoped variables, inlay requests during scrolling, multi-server color swatches, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
@@ -178,7 +182,7 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 
 ## Current limits
 
-- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Inlays, automatic reference highlights and code action hints refresh for the focused document.
+- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Automatic reference highlights and code action hints refresh for the focused document.
 - Workspace resource operations support regular files. Recursive deletion, directory operations, symlinks and overlapping operations on the same path are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - External URLs require a desktop opener in interactive use. The syntax workspace picker skips files larger than 1 MiB during the disk scan.
