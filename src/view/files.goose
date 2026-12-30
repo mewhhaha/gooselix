@@ -616,7 +616,7 @@ fn format_document(e: Editor&) -> bool {
 }
 
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
-        background: bool = false, command: const u8[:] = "") -> bool {
+        background: bool = false, command: const u8[:] = "", supplied: bool = false) -> bool {
     let async = background && e.async_writes;
     if !wait_for_saves(e,if async { e.doc } else { -1 }) && !force { return false; }
     // Helix normalizes the current revision before submitting a save,
@@ -625,6 +625,12 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     checkpoint(e);
     var name: u8[>..] = [];
     if file.len == 0 {
+        // An explicitly empty argument resolves to the current directory.
+        // Never substitute the active file, including for :w! and :wq.
+        if supplied {
+            fail(e,disk::directory_error(path::metadata(e.cwd),e.docs[e.doc].last_disk.mtime,force));
+            return false;
+        }
         name.append(e.docs[e.doc].path);
         if name.len == 0 {
             var msg: u8[>..] = [];

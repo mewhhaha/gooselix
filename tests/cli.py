@@ -572,6 +572,44 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertTrue(self.snapshot(":w other<ret>", target.name)["error"])
         self.assertEqual((self.root / "other").read_bytes(), b"existing content")
 
+    def test_explicit_empty_destination_does_not_save_or_close(self):
+        path = self.file("original", b"before\n")
+        os.utime(path, (1600000000, 1600000000))
+        for cmd in ("w", "w!", "wq", "wq!", "x", "x!", "wbc", "wbc!"):
+            for arg in ("''", '""', "%reg{x}"):
+                with self.subTest(cmd=cmd, arg=arg):
+                    result = self.snapshot(f"iX<esc>:{cmd} {arg}<ret>", path.name)
+                    self.assertTrue(result["error"], result)
+                    self.assertIn("Is a directory" if cmd.endswith("!") else "external process",
+                                  result["status"])
+                    self.assertEqual(result["file"], str(path))
+                    self.assertEqual(result["text"], "Xbefore\n")
+                    self.assertTrue(result["modified"])
+                    self.assertEqual(path.read_bytes(), b"before\n")
+        # Omitting the argument still writes the active file.
+        self.assertFalse(self.snapshot("iX<esc>:w<ret>", path.name)["error"])
+        self.assertEqual(path.read_bytes(), b"Xbefore\n")
+
+    def test_exit_skips_clean_buffers_even_with_a_path(self):
+        path = self.file("unchanged", b"before\n")
+        for cmd in ("exit", "exit!"):
+            result = self.snapshot(f":vs<ret>:{cmd} other<ret>", path.name)
+            self.assertFalse(result["error"], result)
+            self.assertEqual(result["views"], 1)
+            self.assertEqual(result["status"], "")
+            self.assertFalse((self.root / "other").exists())
+            self.assertEqual(path.read_bytes(), b"before\n")
+
+    def test_empty_command_arguments(self):
+        for cmd in ("open", "vsplit", "hsplit"):
+            result = self.snapshot(f":{cmd} ''<ret>")
+            self.assertEqual(result["status"], f"'{cmd}': path must be a regular file, symlink, or directory")
+            self.assertEqual((result["buffers"], result["views"]), (1, 1))
+        self.assertEqual(self.snapshot(":r ''<ret>")["status"], "'read': path is not a file: \"\"")
+        result = self.snapshot(":lang python<ret>:lang ''<ret>")
+        self.assertEqual(result["status"], "'set-language': invalid language id: ")
+        self.assertEqual(result["language"], "python")
+
     def test_repeated_save_and_split_save_as(self):
         # helix-term/tests/test/commands/queued_save_paths.rs
         original = self.file("old.rs", b"// original\n")

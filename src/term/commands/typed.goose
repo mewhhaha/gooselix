@@ -102,8 +102,8 @@ fn command_goto(e: Editor&, number: i64, preview: bool) {
     e.follow = true;
 }
 
-fn set_buffer_language(e: Editor&, name: const u8[:]) {
-    if name.len == 0 { message(e,syntax::language_name(e.docs[e.doc].language)); return; }
+fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
+    if !supplied { message(e,syntax::language_name(e.docs[e.doc].language)); return; }
     let id = syntax::language_id(name);
     if id < 0 && name != "text" {
         var error: u8[>..] = [];
@@ -250,7 +250,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         }
     } else if cmd == "indent-style" { indent_style(e,arg,n > 0); }
     else if cmd == "line-ending" { line_ending(e,arg,n > 0); }
-    else if cmd == "set-language" { set_buffer_language(e,arg); }
+    else if cmd == "set-language" { set_buffer_language(e,arg,n > 0); }
     else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value,n); }
     else if cmd == "theme" { set_theme(e,arg,n > 0,false); }
     else if cmd == "sort" { sort_selections(e,has_flag(flags,"insensitive"),has_flag(flags,"reverse")); }

@@ -114,7 +114,9 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
                else { "Cannot represent text in the selected encoding" });
         return false;
     }
-    let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
+    // A save-as target still has to be absent unless forced. Retain
+    // the timestamp for errors about directories without claiming a file.
+    let expected = if doc.path == name { doc.last_disk } else { path::Metadata { mtime:doc.last_disk.mtime, .. } };
     var job = SaveJob { doc:id, branch:doc.branch.current,
                         lines:hx::line_count(contents,doc.revision), bytes:contents.len,
                         created:e.service_active && !path::metadata(name).exists, .. };

@@ -159,6 +159,14 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
     return false;
 }
 
+let EXTERNAL_CHANGE = "file modified by an external process, use :w! to overwrite";
+
+fn directory_error(meta: path::Metadata, last_save: i64, force: bool) -> const u8[:] {
+    // Helix checks external changes before it opens the destination.
+    if !force && meta.mtime > last_save { return EXTERNAL_CHANGE; }
+    return "Is a directory (os error 21)";
+}
+
 fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
         force: bool, atomic: bool, err: u8[>..]&) -> bool {
     var target: u8[>..] = [];
@@ -174,12 +182,13 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     }
     let meta = path::metadata(target);
     if meta.exists && !path::regular(meta) {
-        err.append("Path must be a regular file");
+        if (meta.mode & 0xf000) == 0x4000 { err.append(directory_error(meta,expected.mtime,force)); }
+        else { err.append("Path must be a regular file"); }
         return false;
     }
     if readonly(target,meta) { err.append("Path is read only"); return false; }
     if !force && meta.exists && !same(meta,expected) {
-        err.append("file modified by an external process, use :w! to overwrite");
+        err.append(EXTERNAL_CHANGE);
         return false;
     }
     if !meta.exists {

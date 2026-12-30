@@ -131,14 +131,14 @@ fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: 
 
 fn read_into_selection(e: Editor&, file: const u8[:]) {
     var name: u8[>..] = [];
-    if !path::canonicalize(file,name) { fail(e,"Invalid path"); return; }
-    if !wait_for_saves(e,-1,name) { return; }
+    let valid = path::canonicalize(file,name);
+    if valid && !wait_for_saves(e,-1,name) { return; }
     var text: u8[>..] = [];
     var enc: u8[>..] = [];
     var bom = false;
     let doc = e.docs[e.doc];
     let meta = path::metadata(name);
-    if !path::regular(meta) {
+    if !valid || !path::regular(meta) {
         var path_arg: u8[>..] = [];
         path::expand_tilde(file,path_arg);
         var err: u8[>..] = [];
@@ -172,16 +172,30 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         if e.quit && cmd == "cquit" { e.exit_code = code as i32; }
     } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
               cmd == "exit" || cmd == "update" {
-        let needed = (cmd != "exit" && cmd != "update") || dirty(e) || arg.len > 0;
+        let needed = (cmd != "exit" && cmd != "update") || dirty(e);
+        let supplied = args.items.len > 0;
         let background = cmd == "write" || cmd == "update";
         // write_buffer_close resolves its target using the paths at
         // submission. The new name only takes effect when the save finishes.
         let closing = cmd == "write-buffer-close";
         let target = if closing && arg.len > 0 { find_buffer(e,arg) } else { e.doc };
-        let success = !needed || save(e,arg,force,format_on_save,code_actions,background,name);
-        if !success && !(closing && format_on_save && e.config.auto_format &&
-                         arg.len == 0 && e.docs[e.doc].path.len == 0) { return true; }
-        if cmd == "write-quit" || cmd == "exit" { close(e,false,force,cmd); }
+        let success = !needed || save(e,arg,force,format_on_save,code_actions,background,name,supplied);
+        if !success {
+            let untitled = !supplied && e.docs[e.doc].path.len == 0;
+            // Commands that wait on the write report failures through
+            // the prompt. Standalone :write errors arrive asynchronously.
+            if !background && !untitled && e.error {
+                var msg: u8[>..] = [];
+                format(msg,"'",name,"': ",e.status);
+                e.status.clear();
+                e.status.append(msg);
+            }
+            if !(closing && format_on_save && e.config.auto_format && untitled) { return true; }
+        }
+        if cmd == "write-quit" || cmd == "exit" {
+            clear_status(e);
+            close(e,false,force,cmd);
+        }
         if closing {
             if success { clear_status(e); }
             if target < 0 {
@@ -201,7 +215,10 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         for _,i in args.items {
             let file,pos = cli::parse_file(reg::get(args,i));
             var path_name: u8[>..] = [];
-            if !path::canonicalize(file,path_name) { fail(e,"Invalid path"); break; }
+            if !path::canonicalize(file,path_name) {
+                command_error(e,cmd,"path must be a regular file, symlink, or directory");
+                break;
+            }
             if path::directory(path_name) {
                 // In Helix directory callbacks are pushed on the compositor
                 // after the other files have opened. Retain the split action.
