@@ -164,13 +164,37 @@ def watching():
         yield [], commands
 
 
+def cache_changes():
+    # Warm the combined matcher before changing an earlier registration.
+    # Retain later entries with different kinds, relative bases and ID lengths.
+    first = dict(id="initial", watchers=[watcher("**/*.rs"), watcher("**/*.txt", kind=4)])
+    second = dict(id="", watchers=[watcher("*.toml", "file:///src/bin/"), watcher("**/*.{lua,rs}", kind=2)])
+    third = dict(id="long" * 123, watchers=[watcher("a.rs", "file:///src/./", 4)])
+    rows = [first, second, third]
+    for old in (first, second, third):
+        for replacement in [dict(id=old["id"]), dict(id=old["id"], watchers=[]),
+                            dict(id=old["id"], watchers=[watcher("**/*.[t]xt", kind=3)]),
+                            dict(id=old["id"], watchers=[watcher("**", kind=8)])]:
+            yield [], [*rows, replacement]
+    rng = random.Random(3053)
+    roots = [None, "file:///", "file:///src/", "file:///src//././bin/.", "file:///./src//",
+             "file:///src/../other", "file:///src///π", "file:///.//src/%2e/bin/"]
+    parts = ["a", "bin", "foo", "src", "/**/", "**/", "*", "*/", "main", "?", "[a-m]", "[!ab]", "b",
+             "{π,ä,📁}", "{,a,bin}", "{{foo,bar},bin}", "{*,**}", ".{rs,txt}", ".rs", "/", "?.rs", "{a,**/b}"]
+    for i in range(1200):
+        pattern = "".join(rng.choices(parts, k=rng.randrange(2, 7)))
+        base = rng.choice(roots)
+        reg = dict(id="test", watchers=[watcher(pattern, base, 1 + i % 7)])
+        yield [], [first, reg, dict(id=first["id"])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/test_services")
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--helix", type=Path, default=ROOT.parent / "helix")
     args = parser.parse_args()
-    cases = [dict(filters=f, events=e, paths=PATHS) for f, e in [*operations(), *watching()]]
+    cases = [dict(filters=f, events=e, paths=PATHS) for f, e in [*operations(), *watching(), *cache_changes()]]
     data = b"".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode() + b"\n" for row in cases)
     got = subprocess.check_output([args.binary, "--allow-files", "/", "--allow-env", "*", "--",
                                    "--file-interest"], input=data, timeout=60)
@@ -187,7 +211,7 @@ def main():
                    if a[j:j+5] != b[j:j+5]][:3])
         assert not errors, f"{len(errors)} of {len(cases)} registration groups differ"
     digest = hashlib.sha256(data + got).hexdigest()
-    assert digest == "f00e68ffb9ea0ac85fb28cd90814d410ca6b04ac98c68024af9505e9d15da8c3", f"Registration digest {digest}. Verify with --reference-dir."
+    assert digest == "4d570da5ec70d62333f133c58bf0c7e67c433379375f890852a321ce2ef95429", f"Registration digest {digest}. Verify with --reference-dir."
     print(f"{len(cases)} filter and watcher groups matched on {len(PATHS)} paths")
 
 

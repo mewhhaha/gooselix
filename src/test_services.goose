@@ -2809,6 +2809,29 @@ fn test_file_events() {
     assert(queued_contains(wire, "workspace/didChangeWatchedFiles"));
     lsp::unregister(watchers, "b");
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
+    wire.handle = 0;
+    rpc::disconnect(wire);
+    lsp::register(watchers,"main",root);
+    assert(lsp::watched(watchers,"/src/foo.rs",1));
+    let count = lsp::watch_patterns.len;
+    for _ in 100 { assert(lsp::watched(watchers,"//src/./bar.rs",2)); }
+    assert(count > 0 && lsp::watch_patterns.len == count);
+
+    // Invalidate a different server's matcher and reuse the arena.
+    // The old ticket for /src/*.rs must not point at the new rule.
+    var other = lsp::Watchers {};
+    let query,err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}",doc,decoded);
+    assert(err2.len == 0);
+    lsp::register(other,"other",query);
+    assert(lsp::watched(other,"/src/foo.txt",2));
+    lsp::unregister(other,"other");
+    lsp::register(other,"other",query);
+    assert(lsp::watched(other,"/src/test.txt",2));
+    assert(!lsp::watched(watchers,"/src/test.txt",2));
+    assert(lsp::watched(watchers,"/src/saved.rs",1));
+    lsp::reset(other);
+    lsp::reset(watchers);
+    assert(lsp::watch_patterns.len == 0 && lsp::watch_cost == 0);
 }
 
 fn test_progress() {
@@ -6755,6 +6778,9 @@ fn file_interest_cases() {
             if json::member(entry,"watchers") { lsp::register(watchers,id,entry); }
             else { lsp::unregister(watchers,id); }
             entry .= entry.next;
+            if entry {
+                for kind in 1..4 { let _ = lsp::watched(watchers,"/src/bin/__missing__.test",kind); }
+            }
         }
         var outputs: u8[>..] = [];
         var path .= rpc::first(json::member(root,"paths"));

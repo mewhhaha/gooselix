@@ -260,7 +260,7 @@ fn compile_set(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool = fal
         return simple,true;
     }
     g.bytes.pop_n(g.bytes.len-m.bytes);
-    if mode == Mode.Default {
+    if mode == Mode.Default || mode == Mode.Lsp {
         check = literal_check(g,m);
     } else {
         // Reject unrelated subtrees before visiting the full automaton.
