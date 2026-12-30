@@ -299,9 +299,6 @@ fn suspend_current() {
     for c in connections {
         if c.wire.handle <= 0 || !c.client.focused { continue; }
         send_changes(c);
-        // Full sync coalescing only applies to the same document. Unlike a
-        // close, a focus change doesn't itself enqueue a barrier message.
-        if rpc::queued(c.wire) { rpc::packets(c.wire)[c.wire.packets.len - 1].snapshot = false; }
         lsp::detach(c.client);
         c.client.focused = false;
     }

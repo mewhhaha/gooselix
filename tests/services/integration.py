@@ -16,6 +16,7 @@ import multiple
 from review import Repo
 import save
 import sessions
+import transport
 import workspaces
 
 
@@ -138,6 +139,7 @@ def main():
         assert (root / ".git" / "spawned.log").read_text() == "disconnected"
         argv = json.loads((root / ".git" / "terminal.json").read_text())
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
+    transport.main()
     background.main()
     multiple.main()
     documents.main()

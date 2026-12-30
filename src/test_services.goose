@@ -416,37 +416,114 @@ fn test_framing() {
     assert(off < 0);
 }
 
+fn queued_contains(wire: const rpc::Transport&, needle: const u8[:], start: i64 = 0) -> bool {
+    for i in start..wire.packets.len {
+        if find(rpc::packet_data(rpc::packets(wire)[i]), needle) >= 0 { return true; }
+    }
+    false
+}
+
 fn test_transport() {
     var wire = rpc::Transport {};
     assert(rpc::request(wire, "blocked", "{}") < 0);
     wire.handle = 1;
-    let method = lsp_notification::DidChangeTextDocument;
-    for i in 100 {
-        var params: u8[>..] = [];
-        format(params, "{\"version\":", i, "}");
-        assert(rpc::notification(wire, method, params, true));
+    let file = "file:///a.rs";
+    for i in 1000 {
+        var text: u8[>..] = [];
+        format(text, i);
+        assert(rpc::full_change(wire, file, i, text));
     }
-    assert(wire.packets.len == 1 && find(rpc::output(wire), "\"version\":99") >= 0);
+    assert(wire.packets.len == 1 && rpc::packets(wire)[0].version == 999);
+    assert(rpc::packets(wire)[0].data.len == 0 && wire.output_size == file.len + 3);
     let id = rpc::request(wire, "hover", "{}");
     assert(id > 0 && wire.pending.len == 1);
-    assert(rpc::notification(wire, method, "{}", true));
+    assert(rpc::full_change(wire, file, 1000, "last"));
     assert(wire.packets.len == 3);
     assert(rpc::cancel(wire, id) && rpc::packets(wire)[1].canceled);
     assert(rpc::take_request(wire, id).id == 0);
     let id2 = rpc::request(wire, "definition", "{}");
+    for i in wire.packets.len { rpc::discard_packet(wire, rpc::packets(wire)[i]); }
     wire.next = wire.packets.len;
     rpc::compact(wire);
     assert(rpc::cancel(wire, id2));
-    assert(wire.packets.len == 1 && find(rpc::output(wire), "$/cancelRequest") >= 0);
+    assert(wire.packets.len == 1 && queued_contains(wire, "$/cancelRequest"));
     let id3 = rpc::request(wire, "format", "{}");
     let timed_out = rpc::expire(wire, rpc::now() + 30000);
     assert(timed_out.id == id3 && wire.pending.len == 0);
     let d = dap::request(wire, dap_types::Threads, "{}");
     assert(d > 0 && rpc::take_request(wire, d).method == "threads");
-    assert(find(rpc::output(wire), "\"command\":\"threads\"") >= 0);
+    assert(queued_contains(wire, "\"command\":\"threads\""));
     wire.handle = 0;
     rpc::disconnect(wire);
-    assert(wire.output.len == 0 && wire.pending.len == 0);
+    assert(wire.output_size == 0 && wire.pending.len == 0);
+}
+
+// helix-lsp/src/transport/tests.rs. The loopback peer in transport.py
+// checks the complete JSON frames and intervening barriers on the wire.
+fn flush_transport(wire: rpc::Transport&) {
+    let deadline = rpc::now() + 4000;
+    while rpc::queued(wire) && rpc::now() < deadline {
+        assert(rpc::flush(wire));
+        if rpc::queued(wire) { sleep_ms(1); }
+    }
+    assert(!rpc::queued(wire) && wire.output_size == 0);
+}
+
+fn test_full_transport(arg: const u8[:]) {
+    let port, ok = parse_int(arg);
+    assert(ok);
+    var wire = rpc::Transport {};
+    wire.handle = proc::tcp("127.0.0.1", port);
+    assert(wire.handle > 0);
+    let a = "file:///a.rs";
+    let b = "file:///b.rs";
+    var original: u8[>..] = [];
+    original.resize(32767, 'x');
+    original.append("🐈");
+    for i in 128 { original.push(i as u8); }
+    original.resize(original.len + 524288, 'z');
+    assert(rpc::notification(wire, lsp_notification::DidOpenTextDocument, "{}"));
+    assert(rpc::full_change(wire, a, 0, original));
+    assert(rpc::flush(wire));
+    assert(rpc::queued(wire) && rpc::packets(wire)[wire.next].offset > 0);
+    for version in 1..1000 {
+        var text: u8[>..] = [];
+        format(text, "a", version);
+        assert(rpc::full_change(wire, a, version, text));
+        if version == 1 { assert(rpc::full_change(wire, b, 1, "b1")); }
+    }
+    assert(wire.packets.len == wire.next + 3);
+
+    var params: u8[>..] = [];
+    params.append("{\"query\":\"");
+    params.resize(params.len + 524288, 'y');
+    params.append("\"}");
+    let size = wire.output_size;
+    let first = rpc::request(wire, "workspace/symbol", params);
+    assert(first == 1 && wire.output_size > size + 524288);
+    assert(rpc::cancel(wire, first) && wire.output_size == size);
+    assert(rpc::request(wire, "textDocument/hover", "{}") == 2);
+    assert(rpc::full_change(wire, a, 1000, "a1000"));
+    assert(rpc::full_change(wire, a, 1001, "a1001"));
+    assert(rpc::notification(wire, lsp_notification::DidSaveTextDocument, "{}"));
+    assert(rpc::full_change(wire, a, 1002, ""));
+    assert(rpc::notification(wire, lsp_notification::DidCloseTextDocument, "{}"));
+    flush_transport(wire);
+
+    let partial = rpc::request(wire, "workspace/symbol", params);
+    assert(partial == 3 && rpc::flush(wire) && rpc::queued(wire));
+    assert(rpc::packets(wire)[wire.next].pos > 0);
+    assert(rpc::cancel(wire, partial));
+    assert(rpc::request(wire, "shutdown", "{}") == 4);
+    flush_transport(wire);
+    var reply: u8[>..] = [];
+    let deadline = rpc::now() + 3000;
+    while !rpc::receive(wire, reply) && rpc::now() < deadline { sleep_ms(1); }
+    check_kind(reply, rpc::Kind.Success);
+    rpc::disconnect(wire);
+    assert_reusable(rpc::packet_pool);
+    assert_reusable(rpc::output_pool);
+    print("Deferred document changes, partial writes and cancellation passed");
 }
 
 fn check_position(text: const u8[:], row: i64, col: i64, expected: i64) {
@@ -697,8 +774,9 @@ fn test_client() {
     svc_pool::add(client.folder, "file:///workspace");
     svc_pool::add(client.settings, "{\"editor\":{\"check\":true}}");
     assert(lsp::initialize(client, wire));
-    let p, len = rpc::read_frame(rpc::output(wire));
-    check_kind(rpc::output(wire)[p..p + len], rpc::Kind.Request);
+    let first = rpc::packet_data(rpc::packets(wire)[0]);
+    let p, len = rpc::read_frame(first);
+    check_kind(first[p..p + len], rpc::Kind.Request);
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
@@ -707,15 +785,16 @@ fn test_client() {
     assert(lsp::supports(client, lsp_request::HoverRequest) && !lsp::supports(client, lsp_request::Rename));
     assert(lsp::did_open(client, wire, "file:///test", "rust", "😀a\r\n", 1));
     assert(lsp::did_change(client, wire, "😀b\r\n", 2));
-    assert(find(rpc::output(wire), "\"character\":2") >= 0);
-    assert(find(rpc::output(wire), "\"text\":\"b\"") >= 0);
+    assert(queued_contains(wire, "\"character\":2"));
+    assert(queued_contains(wire, "\"text\":\"b\""));
     assert(lsp::did_save(client, wire, "😀b\r\n"));
     lsp::did_close(client, wire);
     assert(wire.packets.len == 7 && client.uri.len == 0);
     for packet in rpc::packets(wire) {
-        let start, size = rpc::read_frame(rpc::output(wire)[packet.start..packet.end]);
-        assert(start > 0 && start + size == packet.end - packet.start);
-        let body = rpc::output(wire)[packet.start + start..packet.end];
+        let data = rpc::packet_data(packet);
+        let start, size = rpc::read_frame(data);
+        assert(start > 0 && start + size == data.len);
+        let body = data[start..];
         check_kind(body, if packet.request > 0 { rpc::Kind.Request } else { rpc::Kind.Notification });
     }
     var params: json::Node[>..] = [];
@@ -751,7 +830,7 @@ fn test_file_events() {
     var wire = rpc::Transport {};
     wire.handle = 1;
     lsp::file_event(wire, watchers, "/src/foo.rs", 2);
-    assert(find(rpc::output(wire), "workspace/didChangeWatchedFiles") > 0);
+    assert(queued_contains(wire, "workspace/didChangeWatchedFiles"));
     lsp::unregister(watchers, "b");
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
 }
@@ -1196,7 +1275,7 @@ fn test_breakpoint_revisions() {
     dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
     assert(dap::points.entries[0].line == 2 && dap::points.entries[0].id < 0);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 2);
-    assert(find(rpc::output(dap::wire()), "\"line\":3") >= 0);
+    assert(queued_contains(dap::wire(), "\"line\":3"));
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
     assert(dap::points.entries[0].column == 8 && dap::points.entries[0].line == 3);
     assert(dap::points.entries[0].id == 25 && dap::points.entries[0].verified);
@@ -1723,7 +1802,7 @@ fn test_terminal_disabled() {
     var t = rpc::Transport {};
     t.handle = 1;
     dap::run_terminal(t, root, "/");
-    assert(find(rpc::output(t), "\"success\":false") > 0 && find(rpc::output(t), "No external terminal defined") > 0);
+    assert(queued_contains(t, "\"success\":false") && queued_contains(t, "No external terminal defined"));
     assert(dap::terminals.len == 0);
 }
 
@@ -1733,7 +1812,7 @@ fn test_language_options() {
     var client = lsp::Client {};
     svc::lsp_options(false, false, false, false, true, 3);
     assert(lsp::initialize(client, wire));
-    assert(find(rpc::output(wire), "\"snippetSupport\":false") > 0);
+    assert(queued_contains(wire, "\"snippetSupport\":false"));
     assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -2107,22 +2186,22 @@ fn test_apply_results() {
     c.wire.handle = 100;
     c.client.id = 101;
     for ok in [false, true] {
-        let start = c.wire.output.len;
+        let start = c.wire.packets.len;
         svc::language_request(c, json::member(root, "id"), "workspace/applyEdit", root);
-        assert(svc::has_workspace_edits() && c.wire.output.len == start);
+        assert(svc::has_workspace_edits() && c.wire.packets.len == start);
         assert(svc::result.workspace_id == "\"a/1\"");
         svc::edits_applied(ok);
-        let message = rpc::output(c.wire)[start..];
+        let message = rpc::packet_data(rpc::packets(c.wire)[start]);
         assert(find(message, "\"id\":\"a/1\"") >= 0);
         assert(find(message, if ok { "\"applied\":true" } else { "\"applied\":false" }) >= 0);
         svc::clear_result();
-        let before = c.wire.output.len;
+        let before = c.wire.packets.len;
         svc::perform_action(c, root);
-        assert(svc::has_workspace_edits() && c.wire.output.len == before);
+        assert(svc::has_workspace_edits() && c.wire.packets.len == before);
         svc::edits_applied(ok);
         svc::clear_result();
         svc::send_prepared_command();
-        assert((find(rpc::output(c.wire)[before..], "workspace/executeCommand") >= 0) == ok);
+        assert(queued_contains(c.wire, "workspace/executeCommand", before) == ok);
     }
     c.wire.handle = 0;
     c.client.id = 0;
@@ -2630,7 +2709,7 @@ fn test_dap_restarts() {
     dap::restart();
     assert(!dap::source_sync(source).pending);
     assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "restart");
-    assert(find(rpc::output(dap::wire()), "\"arguments\":{\"pid\":7}") >= 0);
+    assert(queued_contains(dap::wire(), "\"arguments\":{\"pid\":7}"));
     dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
     dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5}]}}");
     assert(dap::points.entries[0].id == -1 && dap::points.entries[0].line == 2);
@@ -3171,8 +3250,13 @@ fn test_save_capabilities() {
         assert(lsp::did_open(client, wire, "file:///test", "rust", "old", 1));
         assert(lsp::did_change(client, wire, "new", 2));
         assert(lsp::did_save(client, wire, "new") == save[i]);
-        assert((find(rpc::output(wire), "didChange") >= 0) == (change[i] > 0));
-        assert((find(rpc::output(wire), "didSave") >= 0) == save[i]);
+        for j in wire.packets.len {
+            if rpc::packets(wire)[j].uri.len > 0 { assert(rpc::fill_snapshot(wire, rpc::packets(wire)[j])); }
+        }
+        assert(queued_contains(wire, "didChange") == (change[i] > 0));
+        assert(queued_contains(wire, "didSave") == save[i]);
+        wire.handle = 0;
+        rpc::disconnect(wire);
     }
 }
 
@@ -3237,6 +3321,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }

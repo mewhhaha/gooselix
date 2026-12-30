@@ -100,7 +100,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         let version = revision();
         for c in connections {
             if !associated(doc, c.client.id) || !c.client.initialized { continue; }
-            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
+            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version);
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }

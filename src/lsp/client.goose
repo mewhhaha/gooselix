@@ -407,21 +407,17 @@ fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encodi
 }
 
 fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
-                 previous: const u8[:], text: const u8[:], version: i64, coalesce: bool,
+                 previous: const u8[:], text: const u8[:], version: i64,
                  edits: const diff::Change[:] = [], starts: const i64[:] = []) -> bool {
     if client.sync_kind == 0 { return true; }
+    if client.sync_kind == 1 { return rpc::full_change(wire, uri, version, text); }
     var p: u8[>..] = [];
     text_document(p, uri, version);
     p.append("},\"contentChanges\":[{");
-    if client.sync_kind == 2 {
-        if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts); }
-        else { incremental_change(p, previous, text, client.encoding); }
-    } else {
-        p.append("\"text\":");
-        json::format_string(p, text);
-    }
+    if edits.len > 0 { changeset_to_changes(p, previous, text, client.encoding, edits, starts); }
+    else { incremental_change(p, previous, text, client.encoding); }
     p.append("}]}");
-    return rpc::notification(wire, notify::DidChangeTextDocument, p, coalesce && client.sync_kind == 1);
+    return rpc::notification(wire, notify::DidChangeTextDocument, p);
 }
 
 fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64,
@@ -429,7 +425,7 @@ fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version
     event::dismiss(client.changed);
     if client.uri.len == 0 || version <= client.version { return false; }
     let old = svc_pool::view(snapshot_pool, client.previous);
-    if !notify_change(client, wire, svc_pool::bytes(client.uri), old, text, version, true, edits, starts) { return false; }
+    if !notify_change(client, wire, svc_pool::bytes(client.uri), old, text, version, edits, starts) { return false; }
     client.version = version;
     if client.sync_kind == 2 {
         svc_pool::release(snapshot_pool, client.previous);
