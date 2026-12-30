@@ -1,68 +1,9 @@
 // helix-lsp-types/src/document_diagnostic.rs
 namespace lsp;
 
+import lsp.position_cache;
 import lsp.lib;
 import core.diagnostic;
-
-// Diagnostic ranges often share a very long line (generated source, minified
-// JavaScript). Cache unit counts at absolute byte multiples inside each line.
-// The two rows adjoining a newline cannot both own the same checkpoint.
-// Counts are filled lazily, so short lines do not allocate a separate index.
-root struct DiagnosticCursor {
-    marks: u32[>..] = [],
-    line: i64 = -1,
-    last: i64 = 0,
-    seen: i64 = 0,
-}
-
-let DIAGNOSTIC_STRIDE = 128;
-
-fn diagnostic_position(doc: Document, pos: Position, cursor: DiagnosticCursor&) -> i64 {
-    if doc.encoding == OffsetEncoding.Utf8 || pos.character < DIAGNOSTIC_STRIDE ||
-       pos.line < 0 || pos.line >= indexed_lines(doc.starts) {
-        return lsp_pos_to_pos(doc, pos);
-    }
-    let start = indexed_start(doc.text, doc.starts, pos.line);
-    let end = line_end(doc, pos.line);
-    // Each stored count excludes the current byte and includes a +1 bias
-    // to distinguish initialized slots from holes in the sparse index.
-    let first = start / DIAGNOSTIC_STRIDE + 1;
-    var low = first;
-    var high = min(cursor.marks.len, (end + DIAGNOSTIC_STRIDE - 1) / DIAGNOSTIC_STRIDE);
-    while low < high {
-        let mid = (low + high) / 2;
-        let n = cursor.marks[mid] as i64;
-        if n == 0 || n - 1 > pos.character { high = mid; }
-        else { low = mid + 1; }
-    }
-    var a = if low == first { start } else { (low - 1) * DIAGNOSTIC_STRIDE };
-    var seen = if low == first { 0 } else { (cursor.marks[low - 1] as i64) - 1 };
-    if cursor.line == pos.line && cursor.last >= a && cursor.seen <= pos.character {
-        a = cursor.last;
-        seen = cursor.seen;
-    }
-    var checkpoint = low * DIAGNOSTIC_STRIDE;
-    for i in a..end {
-        if i == checkpoint {
-            while cursor.marks.len <= low { cursor.marks.push(0); }
-            cursor.marks[low] = (seen + 1) as u32;
-            low++;
-            checkpoint += DIAGNOSTIC_STRIDE;
-        }
-        let n = units(doc.text[i], doc.encoding);
-        if n > 0 && seen + n > pos.character {
-            cursor.line = pos.line;
-            cursor.last = i;
-            cursor.seen = seen;
-            return i;
-        }
-        seen += n;
-    }
-    cursor.line = pos.line;
-    cursor.last = end;
-    cursor.seen = seen;
-    end
-}
 
 struct DiagnosticBatch {
     path: diagnostic::Field,
@@ -78,15 +19,15 @@ fn diagnostic_batch(fresh: diagnostic::Diagnostics&, path: const u8[:], identifi
 
 // Keep one copy of the URI and identifier for each provider, regardless of
 // the number of messages. An oversized provider leaves the previous list intact.
-fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, cursor: DiagnosticCursor&,
+fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
                      fresh: diagnostic::Diagnostics&, unchanged: const u8[:] = "") -> bool {
     let level = rpc::integer(item, "severity");
     if level > batch.maximum && level <= 4 { return true; }
     let source = rpc::string(item, "source");
     if diagnostic::includes(unchanged, source) { return true; }
     let range = read_range(json::member(item, "range"));
-    let start = diagnostic_position(doc, range.start, cursor);
-    let b = diagnostic_position(doc, range.end, cursor);
+    let start = cached_position(doc, range.start, cursor);
+    let b = cached_position(doc, range.end, cursor);
     if start < 0 || b < 0 { return true; }
     let a = min(start, b);
     let message = rpc::string(item, "message");
@@ -129,7 +70,7 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
                out: diagnostic::Diagnostics&, maximum: i64 = 4, unchanged: const u8[:] = "") {
     var fresh = diagnostic::Diagnostics {};
     let batch = diagnostic_batch(fresh, path, identifier, server, maximum);
-    var cursor = DiagnosticCursor {};
+    var cursor = PositionCursor {};
     var item .= rpc::first(items);
     while item {
         if !append_diagnostic(item, doc, batch, cursor, fresh, unchanged) { return; }

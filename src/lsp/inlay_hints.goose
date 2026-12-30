@@ -176,11 +176,24 @@ fn poll_inlays() {
     }
 }
 
-fn cache_inlays(win: InlayWindow, parsed: lsp::Inlays&) {
+fn cache_inlays(win: InlayWindow, parsed: lsp::Inlays&, sorted: bool = false) {
+    let limit = unix::document_limit();
+    if hints.items.len + parsed.items.len > limit / 64 || hints.labels.len + parsed.labels.len > limit {
+        var count = 0;
+        var bytes = 0;
+        for item in hints.items {
+            if item.view == win.view { continue; }
+            count++;
+            bytes += item.b - item.a;
+        }
+        if count + parsed.items.len > limit / 64 || bytes + parsed.labels.len > limit { return; }
+    }
     lsp::remove_hints(hints, -1, win.view);
     // Keep source order for ties. Hints that snap to the same grapheme
     // are still ordered by the original protocol position.
-    sort(parsed.items) { a, b => a.original < b.original || (a.original == b.original && a.a < b.a) };
+    if !sorted {
+        sort(parsed.items) { a, b => a.original < b.original || (a.original == b.original && a.a < b.a) };
+    }
     for item in parsed.items {
         var next = item;
         next.view = win.view;
@@ -190,23 +203,4 @@ fn cache_inlays(win: InlayWindow, parsed: lsp::Inlays&) {
         hints.items.push(next);
     }
     event::request_redraw(redraw);
-}
-
-fn receive_inlays(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
-    if !inlay_hints || r.id <= 0 { return; }
-    for win, i in inlay_windows {
-        if win.view + 1 != r.context || win.provider != client.id || win.pending != r.id { continue; }
-        inlay_windows[i].pending = 0;
-        if pull_slot(win.document, client.id) < 0 || documents[win.document].version != r.version ||
-           win.limit != inlay_limit || !covers(win, win.requested_first, win.requested_last) { return; }
-
-        inlay_windows[i].first = win.requested_first;
-        inlay_windows[i].last = win.requested_last;
-        var starts: i64[>..] = [];
-        let snapshot = document_snapshot(win.document, client.encoding, starts);
-        var parsed = lsp::Inlays {};
-        lsp::append_inlay_hints(snapshot, value, client.id, parsed, win.limit);
-        cache_inlays(win, parsed);
-        return;
-    }
 }

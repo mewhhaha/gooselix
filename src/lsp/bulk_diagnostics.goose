@@ -4,6 +4,7 @@
 // disconnect, or canceled pull consumes that frame.
 namespace svc;
 
+import lsp.position_cache;
 import lsp.connections;
 import lsp.incoming;
 import stdx.order;
@@ -23,7 +24,7 @@ struct DiagnosticWork {
 var work = DiagnosticWork {};
 var staged_merge = diagnostic::Merge {};
 var staged_order = ordering::Order {};
-var staged_cursor = lsp::DiagnosticCursor {};
+var staged_cursor = lsp::PositionCursor {};
 var staged_starts: i64[>..] = [];
 
 fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
@@ -73,8 +74,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         comparison.ticket = 0;
         ordering::reset(staged_order);
         staged_starts.clear();
-        staged_cursor.marks.clear();
-        staged_cursor.line = -1;
+        lsp::reset_positions(staged_cursor);
         if !active && index >= 0 { lsp::index_document(stored(documents[index].text), staged_starts); }
         let batch = lsp::diagnostic_batch(staged_diagnostics, file, identifier, c.client.id, maximum);
         work = DiagnosticWork {

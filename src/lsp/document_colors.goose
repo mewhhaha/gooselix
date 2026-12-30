@@ -26,16 +26,30 @@ fn has_colors(index: i64) -> bool {
     return i < colors.len && colors[i].document == index;
 }
 
-fn receive_colors(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
-    let index = r.context - 1;
-    let slot = pull_slot(index, client.id);
-    if slot < 0 || !show_colors || providers(documents[index])[slot].details.colors != r.id ||
-       documents[index].version != r.version { return; }
-    providers(documents[index])[slot].details.colors = 0;
-    lsp::clear_colors(colors, client.id, index);
-    var starts: i64[>..] = [];
-    let snapshot = document_snapshot(index, client.encoding, starts);
-    lsp::document_colors(snapshot, value, client.id, colors, index, providers(documents[index])[slot].priority);
+// Both inputs are in display order. Merge only the updated provider into
+// the existing list so a small refresh need not sort other documents.
+fn cache_colors(index: i64, server: i64, fresh: const lsp::DocumentColor[:]) {
+    let limit = unix::document_limit() / 80;
+    if colors.len + fresh.len > limit {
+        var kept = 0;
+        for color in colors { if color.document != index || color.server != server { kept++; } }
+        if kept + fresh.len > limit { return; }
+    }
+    lsp::clear_colors(colors, server, index);
+    var a = colors.len;
+    var b = fresh.len;
+    colors.append(fresh);
+    if a == 0 || b == 0 { event::request_redraw(redraw); return; }
+    while a > 0 && b > 0 {
+        if lsp::before_color(fresh[b - 1], colors[a - 1]) {
+            colors[a + b - 1] = colors[a - 1];
+            a--;
+        } else {
+            colors[a + b - 1] = fresh[b - 1];
+            b--;
+        }
+    }
+    if b > 0 { colors[..b].copy_from(fresh[..b]); }
     event::request_redraw(redraw);
 }
 

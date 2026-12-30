@@ -1,0 +1,160 @@
+// Color swatches, document links and inlay hints are tied to the requested
+// document, even after it loses focus. Project long lists in bounded steps,
+// then publish the whole provider at once. Check pending IDs and versions
+// again at dispatch because a view can move or disappear between steps.
+namespace svc;
+
+import lsp.inlay_hints;
+import lsp.incoming;
+import stdx.order;
+
+namespace req = lsp_request;
+
+struct AnnotationTarget {
+    index: i64 = -1, priority: i64 = 0, window: i64 = -1,
+}
+
+fn annotation_request(method: const u8[:]) -> bool {
+    method == req::DocumentColor || method == req::DocumentLinkRequest || method == req::InlayHintRequest
+}
+
+fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
+    if r.id <= 0 { return AnnotationTarget {}; }
+    if r.method == req::InlayHintRequest {
+        if !inlay_hints { return AnnotationTarget {}; }
+        for win, i in inlay_windows {
+            if win.view + 1 != r.context || win.provider != client.id || win.pending != r.id { continue; }
+            if consume { inlay_windows[i].pending = 0; }
+            if pull_slot(win.document, client.id) < 0 || documents[win.document].version != r.version ||
+               win.limit != inlay_limit || !covers(win, win.requested_first, win.requested_last) {
+                return AnnotationTarget {};
+            }
+            if consume {
+                inlay_windows[i].first = win.requested_first;
+                inlay_windows[i].last = win.requested_last;
+            }
+            return AnnotationTarget { index: win.document, window: i, .. };
+        }
+        return AnnotationTarget {};
+    }
+    let index = r.context - 1;
+    let slot = pull_slot(index, client.id);
+    if slot < 0 || documents[index].version != r.version { return AnnotationTarget {}; }
+    let info .= providers(documents[index])[slot];
+    if r.method == req::DocumentColor {
+        if !show_colors || info.details.colors != r.id { return AnnotationTarget {}; }
+        if consume { info.details.colors = 0; }
+    } else {
+        if info.details.links != r.id { return AnnotationTarget {}; }
+        if consume { info.details.links = 0; }
+    }
+    AnnotationTarget { index: index, priority: info.priority, .. }
+}
+
+struct AnnotationBatch {
+    ticket: i64 = 0, provider: i64 = 0, id: i64 = 0, next: i64 = -1,
+    ordinal: i64 = 0, ready: bool = false,
+}
+var annotations = AnnotationBatch {};
+var annotation_cursor = lsp::PositionCursor {};
+var annotation_starts: i64[>..] = [];
+var annotation_order = ordering::Order {};
+var staged_colors: lsp::DocumentColor[>..] = [];
+var staged_links: DocumentLink[>..] = [];
+var staged_targets: u8[>..] = [];
+var staged_hints = lsp::Inlays {};
+
+fn annotation_document(index: i64, encoding: lsp::OffsetEncoding) -> lsp::Document {
+    if index == foreground { return lsp::Document { buffer.text, buffer.starts, encoding }; }
+    let text = stored(documents[index].text);
+    if annotation_starts.len == 0 { lsp::index_document(text, annotation_starts); }
+    lsp::Document { text, annotation_starts, encoding }
+}
+
+fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: const u8[:], deadline_ns: i64) -> bool {
+    let target = annotation_target(c.client, r, false);
+    if target.index < 0 { return true; }
+    if annotations.ticket != c.wire.decode_ticket {
+        annotations = AnnotationBatch {
+            ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id,
+            next: if incoming::nodes[array].first == null { -1 } else { array + 1 }, ..
+        };
+        lsp::reset_positions(annotation_cursor);
+        ordering::reset(annotation_order);
+        annotation_starts.clear();
+        staged_colors.clear();
+        staged_links.clear();
+        staged_targets.clear();
+        staged_hints.items.clear();
+        staged_hints.labels.clear();
+    }
+    let color = r.method == req::DocumentColor;
+    let inlay = r.method == req::InlayHintRequest;
+    let doc = annotation_document(target.index, c.client.encoding);
+    while annotations.next >= 0 {
+        let item .= incoming::node(annotations.next);
+        if color {
+            lsp::append_color(doc, item, c.client.id, target.index, target.priority, staged_colors.len,
+                              annotation_cursor, staged_colors);
+        } else if inlay {
+            lsp::append_inlay(doc, item, c.client.id, staged_hints, inlay_limit, annotation_cursor);
+        } else {
+            let raw = incoming::array_item(payload, annotations.ordinal);
+            append_link(doc, item, c.client.id, target.index, annotation_cursor, staged_links, staged_targets, raw);
+        }
+        annotations.next = incoming::following(annotations.next);
+        annotations.ordinal++;
+        if (annotations.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    if color {
+        annotations.ready = ordering::stable_until(staged_colors, annotation_order, deadline_ns) { a, b =>
+            lsp::before_color(a, b)
+        };
+    } else if inlay {
+        annotations.ready = ordering::stable_until(staged_hints.items, annotation_order, deadline_ns) { a, b =>
+            a.original < b.original
+        };
+    } else {
+        annotations.ready = ordering::stable_until(staged_links, annotation_order, deadline_ns) { a, b =>
+            a.start < b.start || (a.start == b.start && a.end < b.end)
+        };
+    }
+    annotations.ready
+}
+
+// Small packets on another connection can arrive during an unfinished
+// projection. Their temporary rows must be independent of that scratch.
+fn receive_annotations(c: Connection, r: rpc::Request, value: json::Node?) {
+    let target = annotation_target(c.client, r, true);
+    if target.index < 0 { return; }
+    let provider = c.client.id;
+    if annotations.ready && annotations.ticket == c.wire.decode_ticket &&
+       annotations.provider == provider && annotations.id == r.id {
+        annotations.ready = false;
+        if r.method == req::DocumentColor { cache_colors(target.index, provider, staged_colors); }
+        else if r.method == req::InlayHintRequest { cache_inlays(inlay_windows[target.window], staged_hints, true); }
+        else { cache_links(target.index, provider, staged_links, staged_targets); }
+        return;
+    }
+    var starts: i64[>..] = [];
+    let doc = document_snapshot(target.index, c.client.encoding, starts);
+    if r.method == req::DocumentColor {
+        var fresh: lsp::DocumentColor[>..] = [];
+        lsp::document_colors(doc, value, provider, fresh, target.index, target.priority);
+        cache_colors(target.index, provider, fresh);
+    } else if r.method == req::InlayHintRequest {
+        var parsed = lsp::Inlays {};
+        lsp::append_inlay_hints(doc, value, provider, parsed, inlay_limit);
+        cache_inlays(inlay_windows[target.window], parsed);
+    } else {
+        var rows: DocumentLink[>..] = [];
+        var data: u8[>..] = [];
+        var cursor = lsp::PositionCursor {};
+        var item .= rpc::first(value);
+        while item {
+            append_link(doc, item, provider, target.index, cursor, rows, data);
+            item .= item.next;
+        }
+        cache_links(target.index, provider, rows, data);
+    }
+}

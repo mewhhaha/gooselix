@@ -1,6 +1,7 @@
 // Picker and goto integration from helix-term/src/commands/lsp.rs.
 namespace svc;
 
+import lsp.position_cache;
 import lsp.diagnostics;
 import lsp_types.document_symbols;
 import lsp.tags;
@@ -30,15 +31,15 @@ fn picker_target(index: i64, file: u8[>..]&) -> i64, i64 {
 }
 
 fn location_item(c: Connection, loc: lsp::Location, file: const u8[:]) -> Item {
-    var cursor = lsp::DiagnosticCursor {};
+    var cursor = lsp::PositionCursor {};
     location_item(c, loc, file, cursor)
 }
 
-fn location_item(c: Connection, loc: lsp::Location, file: const u8[:], cursor: lsp::DiagnosticCursor&) -> Item {
+fn location_item(c: Connection, loc: lsp::Location, file: const u8[:], cursor: lsp::PositionCursor&) -> Item {
     if file == buffer.path {
         let doc = current_document(c);
-        let start = lsp::diagnostic_position(doc, loc.range.start, cursor);
-        let end = lsp::diagnostic_position(doc, loc.range.end, cursor);
+        let start = lsp::cached_position(doc, loc.range.start, cursor);
+        let end = lsp::cached_position(doc, loc.range.end, cursor);
         // Keep the cursor at the start of the selected symbol.
         if start >= 0 && end >= 0 { return Item { start: end, end: min(start, end), .. }; }
     }
@@ -95,7 +96,7 @@ fn goto_locations(c: Connection, items: json::Node?, method: const u8[:] = "") {
 }
 
 fn append_locations(c: Connection, items: json::Node?) {
-    var cursor = lsp::DiagnosticCursor {};
+    var cursor = lsp::PositionCursor {};
     let is_array = rpc::array(items);
     var node .= if is_array { rpc::first(items) } else { items };
     while node {
@@ -177,7 +178,7 @@ fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i6
 }
 
 fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
-    var cursor = lsp::DiagnosticCursor {};
+    var cursor = lsp::PositionCursor {};
     lsp::each_symbol(items, buffer.uri) { name, kind, container, loc =>
         var file: u8[>..] = [];
         if lsp::decode_uri(if workspace { loc.uri } else { buffer.uri[..] }, file) {

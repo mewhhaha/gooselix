@@ -5,6 +5,7 @@ namespace svc;
 
 import lsp.document_requests;
 import core.transaction;
+import lsp.position_cache;
 
 struct DocumentLink {
     provider: i64, document: i64, start: i64, end: i64,
@@ -40,14 +41,19 @@ fn clear_links(provider: i64 = -1, document: i64 = -1) {
 fn ordered_links(document: i64) -> const i64[:] {
     if link_dirty {
         link_order.clear();
-        for i in links.len { link_order.push(i); }
-        sort(link_order) { i, j =>
+        fn before(i: i64, j: i64) -> bool {
             let a = links[i];
             let b = links[j];
-            if a.document != b.document { a.document < b.document }
-            else if a.start != b.start { a.start < b.start }
-            else { a.end < b.end || (a.end == b.end && i < j) }
-        };
+            if a.document != b.document { return a.document < b.document; }
+            if a.start != b.start { return a.start < b.start; }
+            a.end < b.end || (a.end == b.end && i < j)
+        }
+        var ordered = true;
+        for i in links.len {
+            if ordered && i > 0 && before(i, i - 1) { ordered = false; }
+            link_order.push(i);
+        }
+        if !ordered { sort(link_order) { i, j => before(i, j) }; }
         link_dirty = false;
     }
     var a = 0;
@@ -86,27 +92,38 @@ fn map_links(index: i64, old: const u8[:], transaction: const hx::Transaction&) 
     if changed { link_dirty = true; }
 }
 
-fn receive_links(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
-    let index = r.context - 1;
-    let slot = pull_slot(index, client.id);
-    if slot < 0 || providers(documents[index])[slot].details.links != r.id || documents[index].version != r.version { return; }
-    providers(documents[index])[slot].details.links = 0;
-    clear_links(client.id, index);
-    var starts: i64[>..] = [];
-    let doc = document_snapshot(index, client.encoding, starts);
-    var link .= rpc::first(value);
-    while link {
-        let span = lsp::lsp_range_to_range(doc, lsp::read_range(json::member(link, "range")));
-        let target = rpc::string(link, "target");
-        let resolved = target.len > 0;
-        if span.anchor >= 0 && span.head >= span.anchor && find(target, "\x00") < 0 {
-            let at = link_data.len;
-            if resolved { link_data.append(target); }
-            else { rpc::value(link_data, link); }
-            links.push(DocumentLink { client.id, index, span.anchor, span.head, at, link_data.len, resolved });
-            link_dirty = true;
+fn append_link(doc: lsp::Document, link: json::Node?, server: i64, index: i64, cursor: lsp::PositionCursor&,
+               out: DocumentLink[>..]&, data: u8[>..]&, raw: const u8[:] = "") {
+    let span = lsp::cached_range(doc, lsp::read_range(json::member(link, "range")), cursor);
+    let target = rpc::string(link, "target");
+    if span.anchor < 0 || span.head < span.anchor || find(target, "\x00") >= 0 { return; }
+    let at = data.len;
+    if target.len > 0 { data.append(target); }
+    else if raw.len > 0 { data.append(raw); }
+    else { rpc::value(data, link); }
+    out.push(DocumentLink { server, index, span.anchor, span.head, at, data.len, target.len > 0 });
+}
+
+fn cache_links(index: i64, server: i64, fresh: const DocumentLink[:], data: const u8[:]) {
+    let limit = unix::document_limit();
+    if links.len + fresh.len > limit / 56 || link_data.len + data.len > limit {
+        var count = 0;
+        var bytes = 0;
+        for item in links {
+            if item.document == index && item.provider == server { continue; }
+            count++;
+            bytes += item.b - item.a;
         }
-        link .= link.next;
+        if count + fresh.len > limit / 56 || bytes + data.len > limit { return; }
     }
+    clear_links(server, index);
+    for link in fresh {
+        var item = link;
+        item.a = link_data.len;
+        link_data.append(data[link.a..link.b]);
+        item.b = link_data.len;
+        links.push(item);
+    }
+    if fresh.len > 0 { link_dirty = true; }
     event::request_redraw(redraw);
 }

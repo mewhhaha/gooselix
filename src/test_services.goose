@@ -1,3 +1,4 @@
+import lsp.position_cache;
 import dap.stack;
 import dap.breakpoints;
 import dap.client;
@@ -1279,6 +1280,124 @@ fn test_completion_order() {
     svc::dismiss();
 }
 
+// A long response can finish after a split loses focus. An independent
+// provider's short update must be able to paint the same document while
+// the larger packet is still being projected.
+fn test_large_annotations() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    let count = 1024;
+    var text: u8[>..] = [];
+    for _ in count { text.append("💡abcdef"); }
+    svc::sync("/work/item.rs", text, "rust", "/work");
+    let index = svc::foreground;
+    svc::sync("/work/elsewhere.rs", "x", "rust", "/work");
+    assert(index >= 0 && svc::foreground != index);
+    svc::show_colors = true;
+    svc::inlay_hints = true;
+    while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
+    for i in 2 {
+        let c = svc::connections[i];
+        c.wire.handle = i + 1;
+        c.client.id = i + 3000;
+        c.client.initialized = true;
+        svc::associate(index, c.client.id, 2 - i);
+    }
+    let c = svc::connections[0];
+    let other = svc::connections[1];
+    fn packet(source: svc::Connection, method: const u8[:], n: i64) {
+        let slot = svc::pull_slot(index, source.client.id);
+        let meta = rpc::Request { version: svc::documents[index].version, context: index + 1, .. };
+        let id = rpc::request(source.wire, method, "{}", meta);
+        let inlay = method == lsp_request::InlayHintRequest;
+        let color = method == lsp_request::DocumentColor;
+        if inlay {
+            svc::inlay_windows.clear();
+            svc::inlay_windows.push(svc::InlayWindow {
+                view: index, document: index, top: 0, height: 1, provider: source.client.id,
+                limit: svc::inlay_limit, lines: 1, pending: id, requested_first: 0, requested_last: 1, ..
+            });
+        } else if color { svc::providers(svc::documents[index])[slot].details.colors = id; }
+        else { svc::providers(svc::documents[index])[slot].details.links = id; }
+        var body: u8[>..] = [];
+        format(body, "{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":[");
+        for i in n {
+            if i > 0 { body.push(','); }
+            let k = (i * 5417) % n;
+            let col = k * 8 + 2;
+            if inlay {
+                format(body, "{\"position\":{\"line\":0,\"character\":", col, "},",
+                       "\"label\":[{\"value\":\"X\"},{\"value\":\"💡\"}],\"kind\":1,\"paddingRight\":true}");
+            } else {
+                format(body, "{\"range\":{\"start\":{\"line\":0,\"character\":", col, "},",
+                       "\"end\":{\"line\":0,\"character\":", col + 3, "}}");
+                if color { body.append(",\"color\":{\"red\":1,\"green\":0,\"blue\":1,\"alpha\":0.7}}"); }
+                else if k == 35 { body.append(",\"data\": [\"\\u00e9\", 3]}"); }
+                else { format(body, ",\"target\":\"https://example.com/", k, "\"}"); }
+            }
+        }
+        body.append("]}");
+        assert((n > 1) == (body.len > incoming::THRESHOLD));
+        var frame: u8[>..] = [];
+        rpc::frame(frame, body);
+        rpc::restore_input(source.wire, frame);
+    }
+    fn begin_projection() {
+        loop {
+            let _ = svc::next_frame(c, 0);
+            assert(c.wire.decode_ticket > 0);
+            if svc::annotations.ticket == c.wire.decode_ticket { break; }
+        }
+        assert(svc::annotations.ordinal == 64 && !svc::annotations.ready);
+    }
+    packet(c, lsp_request::DocumentColor, count);
+    begin_projection();
+    packet(other, lsp_request::DocumentColor, 1);
+    assert(svc::next_frame(other, 0) && svc::colors.len == 1);
+    finish_large(c);
+    assert(svc::colors.len == count + 1 && svc::colors[0].server == other.client.id);
+    for i in count {
+        let color = svc::colors[i + 1];
+        assert(color.document == index && color.start == 10 * i + 4 && color.end == 10 * i + 7);
+    }
+
+    packet(c, lsp_request::DocumentLinkRequest, count);
+    finish_large(c);
+    assert(svc::links.len == count);
+    for i in svc::ordered_links(index) {
+        let item = svc::links[i];
+        assert(item.start == i * 10 + 4 && item.end == i * 10 + 7);
+        let data = svc::link_data[item.a..item.b];
+        if i == 35 { assert(!item.resolved && find(data, "\"data\": [\"\\u00e9\", 3]") > 0); }
+        else { assert(item.resolved && starts_with(data, "https://example.com/")); }
+    }
+    packet(c, lsp_request::InlayHintRequest, count);
+    begin_projection();
+    svc::inlay_windows[0].lines = 10;
+    svc::inlay_windows[0].top = 9;
+    let _ = svc::next_frame(c, 0);
+    assert(c.wire.decode_ticket == 0 && svc::hints.items.len == 0 && svc::inlay_windows[0].pending == 0);
+    packet(c, lsp_request::InlayHintRequest, count);
+    finish_large(c);
+    assert(svc::hints.items.len == count);
+    for item, i in svc::hints.items {
+        assert(item.pos == i * 10 + 4 && item.view == index && item.kind == 1);
+        assert(svc::hints.labels[item.a..item.b] == "X💡 ");
+    }
+    svc::reset_inlays();
+    svc::inlay_hints = false;
+    for i in 2 {
+        let source = svc::connections[i];
+        source.wire.handle = 0;
+        rpc::disconnect(source.wire);
+        lsp::reset(source.client);
+    }
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_diagnostic_positions() {
     var text: u8[>..] = [];
     // Long UTF-16 ranges, out-of-order rows and offsets in the middle of
@@ -1292,15 +1411,21 @@ fn test_diagnostic_positions() {
         var starts: i64[>..] = [];
         lsp::index_document(text, starts, compact);
         for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
-            var cache = lsp::DiagnosticCursor {};
+            var cache = lsp::PositionCursor {};
             let doc = lsp::Document { text, starts, mode };
             for i in 1200 {
                 let p = lsp::Position { (i * 13 + 5) % 42 - 1, (i * 83) % 1450 - 4 };
-                assert(lsp::diagnostic_position(doc, p, cache) == lsp::lsp_pos_to_pos(doc, p));
+                let linear = lsp::lsp_pos_to_pos(doc, p);
+                assert(lsp::cached_position(doc, p, cache) == linear);
+                let exact = linear >= 0 && lsp::pos_to_lsp_pos(doc, linear) == p;
+                assert(lsp::cached_position(doc, p, cache, true) == (if exact { linear } else { -1 }));
             }
             for i in 600 {
                 let p = lsp::Position { 7, i + 122 };
-                assert(lsp::diagnostic_position(doc, p, cache) == lsp::lsp_pos_to_pos(doc, p));
+                let linear = lsp::lsp_pos_to_pos(doc, p);
+                assert(lsp::cached_position(doc, p, cache) == linear);
+                let exact = lsp::pos_to_lsp_pos(doc, linear) == p;
+                assert(lsp::cached_position(doc, p, cache, true) == (if exact { linear } else { -1 }));
             }
         }
     }
@@ -4766,6 +4891,7 @@ fn main() {
     test_diagnostic_order();
     test_persistent_batches();
     test_large_provider_lists();
+    test_large_annotations();
     test_completion_order();
     test_dap_locations();
     test_breakpoint_prompts();

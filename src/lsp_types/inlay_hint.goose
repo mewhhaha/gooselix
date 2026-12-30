@@ -1,7 +1,7 @@
 // helix-lsp-types/src/inlay_hint.rs
 namespace lsp;
 
-import lsp.lib;
+import lsp.position_cache;
 import core.graphemes;
 
 struct Inlay {
@@ -38,41 +38,46 @@ fn inlay_hints(doc: Document, result: json::Node?, server: i64, out: Inlays&, li
 
 fn append_inlay_hints(doc: Document, result: json::Node?, server: i64, out: Inlays&, limit: i64) {
     var item .= rpc::first(result);
+    var cursor = PositionCursor {};
     while item {
-        let pos = lsp_pos_to_pos(doc, read_position(json::member(item, "position")));
-        if pos >= 0 {
-            let start = out.labels.len;
-            let left = rpc::boolean(item, "paddingLeft");
-            let right = rpc::boolean(item, "paddingRight");
-            if left { out.labels.push(' '); }
-            var text: u8[>..] = [];
-            let label .= json::member(item, "label");
-            if rpc::array(label) {
-                var chunk .= rpc::first(label);
-                while chunk {
-                    text.append(rpc::string(chunk, "value"));
-                    chunk .= chunk.next;
-                }
-            } else { text.append(rpc::text(label)); }
-            var usable = text.len;
-            if limit > 0 {
-                var width = 0;
-                var p = 0;
-                while p < text.len {
-                    let end = hx::next_grapheme(text, p);
-                    width += hx::grapheme_width(text, p, width, 4, end);
-                    if width > limit { usable = p; break; }
-                    p = end;
-                }
-            }
-            out.labels.append(text[..usable]);
-            if usable < text.len { out.labels.append("…"); }
-            if right { out.labels.push(' '); }
-            let kind = rpc::integer(item, "kind");
-            out.items.push(Inlay { pos: hx::floor_grapheme(doc.text, pos), a: start, b: out.labels.len,
-                                  server: server, kind: if kind == 1 || kind == 2 { kind } else { 0 },
-                                  left: left, right: right, original: pos, .. });
-        }
+        append_inlay(doc, item, server, out, limit, cursor);
         item .= item.next;
+    }
+}
+
+fn append_inlay(doc: Document, item: json::Node?, server: i64, out: Inlays&, limit: i64, cursor: PositionCursor&) {
+    let pos = cached_position(doc, read_position(json::member(item, "position")), cursor);
+    if pos >= 0 {
+        let start = out.labels.len;
+        let left = rpc::boolean(item, "paddingLeft");
+        let right = rpc::boolean(item, "paddingRight");
+        if left { out.labels.push(' '); }
+        var text: u8[>..] = [];
+        let label .= json::member(item, "label");
+        if rpc::array(label) {
+            var chunk .= rpc::first(label);
+            while chunk {
+                text.append(rpc::string(chunk, "value"));
+                chunk .= chunk.next;
+            }
+        } else { text.append(rpc::text(label)); }
+        var usable = text.len;
+        if limit > 0 {
+            var width = 0;
+            var p = 0;
+            while p < text.len {
+                let end = hx::next_grapheme(text, p);
+                width += hx::grapheme_width(text, p, width, 4, end);
+                if width > limit { usable = p; break; }
+                p = end;
+            }
+        }
+        out.labels.append(text[..usable]);
+        if usable < text.len { out.labels.append("…"); }
+        if right { out.labels.push(' '); }
+        let kind = rpc::integer(item, "kind");
+        out.items.push(Inlay { pos: hx::floor_grapheme(doc.text, pos), a: start, b: out.labels.len,
+                              server: server, kind: if kind == 1 || kind == 2 { kind } else { 0 },
+                              left: left, right: right, original: pos, .. });
     }
 }

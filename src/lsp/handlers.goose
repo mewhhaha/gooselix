@@ -2,6 +2,7 @@
 // a scratch arena. Any value held after dispatch is copied by the recipient.
 namespace svc;
 
+import lsp.annotations;
 import lsp.blocking;
 import lsp.save;
 import lsp.action_hint;
@@ -98,9 +99,7 @@ fn move_signature(delta: i64) -> bool {
 
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
-    if r.method == req::DocumentLinkRequest { receive_links(c.client, r, value); return; }
-    if r.method == req::DocumentColor { receive_colors(c.client, r, value); return; }
-    if r.method == req::InlayHintRequest { receive_inlays(c.client, r, value); return; }
+    if annotation_request(r.method) { receive_annotations(c, r, value); return; }
     if r.id == 0 || stale_request(r) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     if has_rows(c, r) { display_rows(r); return; }
@@ -159,9 +158,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
-    if r.method == req::DocumentLinkRequest { receive_links(c.client, r, null); return; }
-    if r.method == req::DocumentColor { receive_colors(c.client, r, null); return; }
-    if r.method == req::InlayHintRequest { receive_inlays(c.client, r, null); return; }
+    if annotation_request(r.method) { receive_annotations(c, r, null); return; }
     if r.id == 0 || stale_request(r) { return; }
     if hint_request(r) { return; }
     if r.method == req::SignatureHelpRequest {
@@ -261,7 +258,11 @@ fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     if result_index != list && incoming::member(result_index, "items") != list { return true; }
     let id = rpc::integer(root, "id");
     for r in rpc::pending(c.wire) {
-        if r.id != id || r.save || stale_request(r) { continue; }
+        if r.id != id || r.save { continue; }
+        if result_index == list && annotation_request(r.method) {
+            return prepare_annotations(c, r, list, payload, deadline_ns);
+        }
+        if stale_request(r) { continue; }
         if r.method == req::Completion { return prepare_options(c, list, payload, r.cursor, deadline_ns); }
         if result_index == list { return project_rows(c, r, list, deadline_ns); }
         break;
@@ -316,9 +317,7 @@ fn poll_connection(c: Connection) {
         if expired.method == req::Initialize { c.wire.failed = true; }
         if expired.method == req::SignatureHelpRequest && expired.context == 1 &&
            signature.provider == c.client.id { signature.pending = false; }
-        if expired.method == req::DocumentLinkRequest { receive_links(c.client, expired, null); }
-        if expired.method == req::DocumentColor { receive_colors(c.client, expired, null); }
-        if expired.method == req::InlayHintRequest { receive_inlays(c.client, expired, null); }
+        if annotation_request(expired.method) { receive_annotations(c, expired, null); }
         if expired.method == req::DocumentLinkResolve { resolved_link(expired, ""); }
         if expired.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, expired, null, null); }
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }
