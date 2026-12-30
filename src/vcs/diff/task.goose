@@ -27,7 +27,7 @@ fn compute_diff(fd: i64, base: const u8[:], offsets: const i64[:], doc: const u8
     let ok = perform_diff(base, offsets, doc, hunks);
     var packet: u8[>..] = [];
     binary::write_i32le(packet, if ok { hunks.len as i32 } else { -1 });
-    if !send_packet(fd, packet) { return false; }
+    if !unix::send_packet(fd, packet) { return false; }
     if !ok { return true; }
     var start = 0;
     while start < hunks.len {
@@ -39,7 +39,7 @@ fn compute_diff(fd: i64, base: const u8[:], offsets: const i64[:], doc: const u8
             binary::write_u32le(packet, h.after_start as u32);
             binary::write_u32le(packet, h.after_end as u32);
         }
-        if !send_packet(fd, packet) { return false; }
+        if !unix::send_packet(fd, packet) { return false; }
         start = past;
     }
     true
@@ -118,7 +118,7 @@ fn collect_diff(task: DiffTask&, wait: bool) -> bool {
         if n <= 0 || !accept_packet(task, packet[..n]) { cancel_diff(task); return true; }
         budget--;
     }
-    let code = wait_child(task.pid, wait);
+    let code = unix::wait_child(task.pid, wait);
     if code == -11 { return false; }
     if code != 0 { cancel_diff(task); return true; }
     close_diff_channel(task);

@@ -31,7 +31,7 @@ fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[
         let size = 5 + c.path.len + c.from.len + c.via.len;
         if size > 32768 { ok = false; }
         if ok && packet.len + size > 32768 {
-            ok = send_packet(fd, packet);
+            ok = unix::send_packet(fd, packet);
             packet.clear();
         }
         if ok {
@@ -46,7 +46,7 @@ fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[
         }
         ok
     };
-    valid && ok && (packet.len == 0 || send_packet(fd, packet))
+    valid && ok && (packet.len == 0 || unix::send_packet(fd, packet))
 }
 
 fn status_rows<F>(data: const u8[:]) -> bool {
@@ -114,7 +114,7 @@ fn collect_status(task: StatusTask&, deadline: i64) -> bool {
         if n == -4 { continue; }
         if n == -11 { return false; }
         if n == 0 {
-            let code = wait_child(task.pid, false);
+            let code = unix::wait_child(task.pid, false);
             if code == -11 { return false; }
             let _ = unix::hx_close(task.fd);
             task.pid = -1;

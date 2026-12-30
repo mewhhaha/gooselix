@@ -4,7 +4,7 @@
 namespace svc;
 
 import lsp.tags.cache;
-import vcs.process;
+import platform.worker;
 
 var tag_walk = walk::Walker {};
 var tag_patterns = glob::Set {};
@@ -135,10 +135,10 @@ fn tag_worker_main(fd: i64, pattern: const u8[:]) {
 fn reap_tags(wait: bool) {
     var keep = 0;
     for job in retiring_scans {
-        while vcs::wait_child(job.pid, false) == -11 {
+        while unix::wait_child(job.pid, false) == -11 {
             if clock_ns() >= job.deadline {
                 let _ = unix::hx_stop(job.pid, 1);
-                let _ = vcs::wait_child(job.pid, true);
+                let _ = unix::wait_child(job.pid, true);
                 break;
             }
             if !wait {

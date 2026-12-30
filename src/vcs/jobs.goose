@@ -276,7 +276,7 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
             let _ = unix::hx_poll(child.io, child.err, if job.written < job.queries.len { 5 } else { 1 }, 25);
             continue;
         }
-        let code = wait_child(child.pid, false);
+        let code = unix::wait_child(child.pid, false);
         if code == -11 {
             if !wait { break; }
             sleep_ms(1);

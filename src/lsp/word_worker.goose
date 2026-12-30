@@ -8,7 +8,7 @@ namespace word_work;
 import std;
 import core.diff;
 import lsp.word_index;
-import platform.linux;
+import platform.worker;
 
 let MAX_PACKET: i64 = 32768;
 let ENTRY_BYTES: i64 = 25; // Menu score, provider score, frequency and label length.
@@ -28,7 +28,7 @@ var invalid = false;
 var sequence: i64 = 0;
 var pending: i64 = 0;
 var answer: u8[>..] = [];
-var exited: i64[..8] = [];
+var exited: i64[>..] = [];
 
 fn active() -> bool { workers.len > 0 }
 
@@ -96,26 +96,12 @@ fn run(socket: i64) {
     }
 }
 
-fn reap(wait: bool) {
-    var keep = 0;
-    for i in exited.len {
-        let child = exited[i];
-        if unix::hx_wait(child,if wait { 1 } else { 0 }) == -11 {
-            exited[keep] = child;
-            keep++;
-        }
-    }
-    exited.pop_n(exited.len-keep);
-}
-
 fn stop(wait: bool = false) {
-    reap(wait);
     for &worker in workers {
         let _ = unix::hx_close(worker.fd);
-        let _ = unix::hx_stop(worker.pid,1);
-        let sync = wait || exited.len >= 8;
-        if unix::hx_wait(worker.pid,if sync { 1 } else { 0 }) == -11 { exited.push(worker.pid); }
+        unix::retire_child(exited, worker.pid);
     }
+    unix::reap_children(exited, wait || exited.len >= 8);
     workers.clear();
     invalid = false;
     pending = 0;
@@ -279,7 +265,7 @@ fn drain(worker: Worker&) -> bool {
 }
 
 fn receive() -> bool {
-    reap(false);
+    unix::reap_children(exited);
     if !active() { return false; }
     var complete = pending > 0;
     for &worker in workers {
