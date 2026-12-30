@@ -140,6 +140,8 @@ The editor checks `svc::has_workspace_edits()`, reads `svc::result`, validates t
 
 `svc::writing` records the subscribed language servers at write submission. Only servers requesting `includeText` require a copy of the UTF-8 snapshot. `svc::wrote` sends `didSave` on successful completion, using the original contents even if further edits have since arrived. Closing the document or revoking trust discards outstanding notices.
 
+The [resource planner](../src/lsp/resources.goose) processes `documentChanges` in request order. It follows file and directory moves, distinguishes a newly created file from a file that previously occupied its path, and checks overwrite, ignore and recursive deletion options against the state at each step. A later invalid operation cancels the request before any file changes. The editor checks file identities again after the language servers return from their pre-operation callbacks.
+
 File creation, renaming and deletion affect the filesystem immediately. Following text edits stay in unsaved buffers. A directory rename remaps the paths of all open descendants, preserving document IDs, text, history and selections. Servers receive one folder operation plus close/open notifications for moved documents. An edit sent to a new URI in the same request updates the moved document. Deleting a directory keeps its open documents available. Use `:w!` to recreate missing parent directories when saving. Resource changes respect the protocol's overwrite and ignore flags. Providers with matching file-operation filters can return text edits from `workspace/willCreateFiles`, `workspace/willRenameFiles` and `workspace/willDeleteFiles`. A manual `:move` also asks the matching rename providers first. Overwriting an existing open destination is rejected.
 
 ### Debugging and Git
@@ -238,10 +240,12 @@ python3 -B tests/services/words.py --reference-dir ../helix/target/debug/deps \
     --corpora ../helix/helix-view/benches/texts
 ```
 
+The ordered workspace tests compare the filesystem immediately after the request and after saving edited buffers. To run them directly against the Rust editor, use `python3 -B tests/services/resource_sequences.py --reference ../helix` with the fork's Rust toolchain. The regular test target compares the same results with a digest from that run.
+
 ## Current limits
 
 - The number of simultaneous sessions depends on available processes, file descriptors and memory. Each sparse stack has a finite reserve, shared by its pool's active allocations. Automatic reference highlights and code action hints refresh for the focused document.
-- Rename and delete handle files, directories and symbolic links. Creation is limited to regular files. Deleting a nonempty directory requires `recursive: true`. Recursive deletion walks open directories by file descriptor, removes symlinks themselves, and refuses to traverse onto another device. Overlapping resource operations on the same path or subtree are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
+- Rename and delete handle files, directories and symbolic links. Creation is limited to regular files. Deleting a nonempty directory requires `recursive: true`. Recursive deletion walks open directories by file descriptor, removes symlinks themselves, and refuses to traverse onto another device. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - External URLs require a desktop opener in interactive use. Workspace symbols are limited by the build’s document and result storage. Files exceeding the native parser’s 32 MiB request limit and languages without installed grammars rely on a structural declaration scan. The per-picker cache retains up to 64 MiB of decoded text, 250,000 definitions and 8,192 files, with smaller limits on builds with small stacks.
 - DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. As in this Helix fork, the editor ignores environment overrides in these requests. Breakpoints persist across debugging sessions for the lifetime of the editor.

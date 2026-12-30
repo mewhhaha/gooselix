@@ -78,14 +78,21 @@ fn will_move(origin: const u8[:], target: const u8[:], directory: bool = false) 
 fn will_resources() {
     if !lsp_enabled || (result.creates.len == 0 && result.renames.len == 0 && result.deletes.len == 0) { return; }
     let deadline = rpc::now() + 5000;
-    for r in result.creates {
-        before_operation("willCreate", req::WillCreateFiles, result.paths[r.path_a..r.path_b], "", false, deadline);
+    for step, i in result.operations {
+        preparing_resource = i;
+        if step.kind == Operation.Create {
+            let r = result.creates[step.index];
+            if !r.directory {
+                before_operation("willCreate", req::WillCreateFiles, result.paths[r.path_a..r.path_b], "", false, deadline);
+            }
+        } else if step.kind == Operation.Rename {
+            let r = result.renames[step.index];
+            before_operation("willRename", req::WillRenameFiles, result.paths[r.new_a..r.new_b],
+                             result.paths[r.old_a..r.old_b], r.directory, deadline);
+        } else {
+            let r = result.deletes[step.index];
+            before_operation("willDelete", req::WillDeleteFiles, result.paths[r.path_a..r.path_b], "", r.directory, deadline);
+        }
     }
-    for r in result.renames {
-        before_operation("willRename", req::WillRenameFiles, result.paths[r.new_a..r.new_b],
-                         result.paths[r.old_a..r.old_b], r.directory, deadline);
-    }
-    for r in result.deletes {
-        before_operation("willDelete", req::WillDeleteFiles, result.paths[r.path_a..r.path_b], "", r.directory, deadline);
-    }
+    preparing_resource = -1;
 }

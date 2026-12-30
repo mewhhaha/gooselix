@@ -8,14 +8,23 @@ import core.selection;
 import event.lib;
 import lsp.lib;
 
-struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
+struct FileEdit {
+    path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64, creation: i64 = -1,
+}
+enum Operation { Create, Rename, Delete }
+struct ResourceStep { kind: Operation, index: i64 }
+// A newly created path has no inode during validation. Its creation
+// index identifies it until the corresponding operation runs.
+struct ResourceState {
+    meta: path::Metadata = path::Metadata {}, creation: i64 = -1, removed: bool = false,
+}
 struct ResourceFile {
     path_a: i64, path_b: i64, overwrite: bool, directory: bool, recurse: bool,
-    source: path::Metadata,
+    source: ResourceState, step: i64, created: path::Metadata = path::Metadata {},
 }
 struct RenameFile {
     old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool,
-    directory: bool, source: path::Metadata, target: path::Metadata,
+    directory: bool, source: ResourceState, target: ResourceState,
 }
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
@@ -33,6 +42,7 @@ root struct Result {
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
+    operations: ResourceStep[>..] = [],
     renames: RenameFile[>..] = [],
     creates: ResourceFile[>..] = [],
     deletes: ResourceFile[>..] = [],
@@ -81,6 +91,7 @@ fn clear_result() {
     result.show_diagnostic = false;
     result.edits.clear();
     result.files.clear();
+    result.operations.clear();
     result.renames.clear();
     result.creates.clear();
     result.deletes.clear();

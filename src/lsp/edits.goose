@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.connections;
+import lsp.resources;
 import lsp_types.completion;
 import view.encoding;
 import stdx.fs;
@@ -61,151 +62,6 @@ fn read_target(file: const u8[:], out: u8[>..]&) -> bool {
     return encoding::decode_in_place(out, "", encoding_name, bom);
 }
 
-// Files are mutated by the editor only after all operations are validated.
-// Later text edits use the new URI but still target the old document until
-// the rename has been applied.
-fn file_name(uri: const u8[:], out: u8[>..]&, allow_directory: bool = false) -> bool {
-    var raw: u8[>..] = [];
-    if !lsp::decode_uri(uri, raw) || !starts_with(raw, "/") ||
-       (!allow_directory && ends_with(raw, "/")) { return false; }
-    path::canonicalize(raw, out) && out != "/"
-}
-
-fn original_path(file: u8[>..]&) -> bool {
-    for n in result.renames.len {
-        let r = result.renames[result.renames.len - 1 - n];
-        let source = result.paths[r.old_a..r.old_b];
-        let target = result.paths[r.new_a..r.new_b];
-        if path::in_tree(file,source,r.directory) { return false; }
-        if path::in_tree(file,target,r.directory) {
-            var name: u8[>..] = [];
-            name.append(source);
-            name.append(file[target.len..]);
-            if name.len >= 4096 { return false; }
-            file.clear();
-            file.append(name);
-        }
-    }
-    true
-}
-
-fn file_edit(file: const u8[:]) -> i64 {
-    for e, i in result.files {
-        if result.paths[e.path_a..e.path_b] == file { return i; }
-    }
-    -1
-}
-
-fn staged(entries: const ResourceFile[:], file: const u8[:]) -> bool {
-    for entry in entries {
-        if path::in_tree(file,result.paths[entry.path_a..entry.path_b],entry.directory) { return true; }
-    }
-    false
-}
-
-fn resource_used(file: const u8[:], directory: bool = false) -> bool {
-    for entry in result.creates {
-        if path::in_tree(result.paths[entry.path_a..entry.path_b],file,directory) { return true; }
-    }
-    for entry in result.deletes {
-        let deleted = result.paths[entry.path_a..entry.path_b];
-        if path::in_tree(deleted,file,directory) || path::in_tree(file,deleted,entry.directory) { return true; }
-    }
-    for r in result.renames {
-        let old = result.paths[r.old_a..r.old_b];
-        let dest = result.paths[r.new_a..r.new_b];
-        if path::in_tree(old,file,directory) || path::in_tree(dest,file,directory) ||
-           path::in_tree(file,old,r.directory) || path::in_tree(file,dest,r.directory) { return true; }
-    }
-    false
-}
-
-// helix-view/src/handlers/lsp.rs apply_document_resource_op. Keep editor
-// buffers on deletion. Explicit overwrite takes precedence over ignoreIfExists.
-fn stage_resource(record: json::Node?, create: bool) -> bool {
-    var file: u8[>..] = [];
-    if !file_name(rpc::string(record, "uri"), file, !create) { return false; }
-    let options .= json::member(record, "options");
-    let target = path::metadata(file, false);
-    let overwrite = create && rpc::boolean(options, "overwrite");
-    let recurse = !create && rpc::boolean(options, "recursive");
-    let kind = target.mode & 0xf000;
-    let directory = !create && (kind == 0x4000 || (kind == 0xa000 && path::directory(file)));
-    if resource_used(file,directory) { return false; }
-    if create {
-        if target.exists && !overwrite { return rpc::boolean(options, "ignoreIfExists"); }
-        if file_edit(file) >= 0 || file == buffer.path || document_index(file) >= 0 { return false; }
-        if target.exists && !path::regular(target) { return false; }
-        var dir = path::parent(file);
-        while dir != "/" {
-            let parent = path::metadata(dir);
-            if parent.exists {
-                if !is_dir(dir) { return false; }
-                break;
-            }
-            if resource_used(dir) { return false; }
-            dir = path::parent(dir);
-        }
-    } else {
-        let ignore = rpc::boolean(options, "ignoreIfNotExists");
-        if !target.exists { return ignore; }
-        if ignore && kind == 0xa000 && !path::metadata(file).exists { return true; }
-        if directory && !recurse && !disk::empty_directory(file,target) { return false; }
-    }
-    if file.len > unix::document_limit() - result.paths.len { return false; }
-    let a = result.paths.len;
-    result.paths.append(file);
-    let change = ResourceFile { a, result.paths.len, overwrite, directory, recurse, target };
-    if create { result.creates.push(change); }
-    else { result.deletes.push(change); }
-    event::request_redraw(redraw);
-    true
-}
-
-fn stage_rename(record: json::Node?) -> bool {
-    var old: u8[>..] = [];
-    var dest: u8[>..] = [];
-    if !file_name(rpc::string(record, "oldUri"), old, true) ||
-       !file_name(rpc::string(record, "newUri"), dest, true) { return false; }
-    if old == dest { return true; }
-    let options .= json::member(record, "options");
-    let overwrite = rpc::boolean(options, "overwrite");
-    let source = path::metadata(old,false);
-    let target = path::metadata(dest,false);
-    if target.exists && !overwrite { return rpc::boolean(options, "ignoreIfExists"); }
-    let kind = source.mode & 0xf000;
-    let directory = kind == 0x4000 || (kind == 0xa000 && path::directory(old));
-    if source.exists && !path::regular(source) && !directory && kind != 0xa000 { return false; }
-    if !source.exists && document_index(old) < 0 { return false; }
-    if !is_dir(path::parent(dest)) || resource_used(old,directory) || resource_used(dest,directory) {
-        return false;
-    }
-    if directory && (path::in_tree(dest,old) || path::in_tree(old,dest)) { return false; }
-    if target.exists {
-        if !source.exists || (kind == 0x4000) != ((target.mode & 0xf000) == 0x4000) { return false; }
-        if kind == 0x4000 {
-            if !disk::empty_directory(dest,target) { return false; }
-        } else if !path::regular(target) && (target.mode & 0xf000) != 0xa000 { return false; }
-    }
-    // Never shadow a destination buffer, including a new, unsaved file
-    // under an otherwise empty directory.
-    if path::in_tree(buffer.path,dest,directory) { return false; }
-    for doc in documents {
-        if path::in_tree(stored(doc.file),dest,directory) { return false; }
-    }
-    for file in result.files {
-        if path::in_tree(result.paths[file.path_a..file.path_b],dest,directory) { return false; }
-    }
-    if old.len + dest.len > unix::document_limit() - result.paths.len { return false; }
-    let a = result.paths.len;
-    result.paths.append(old);
-    let b = result.paths.len;
-    result.paths.append(dest);
-    result.renames.push(RenameFile { a, b, b, result.paths.len, overwrite, directory, source, target });
-    event::request_redraw(redraw);
-    true
-}
-
 fn changed_size(length: i64, changes: const diff::Change[:]) -> i64 {
     var size = length;
     for h in changes { size += (h.b - h.a) - (h.end - h.start); }
@@ -255,8 +111,9 @@ fn stage_revision(index: i64, text: const u8[:]) -> bool {
     true
 }
 
-fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:]) -> bool {
-    let previous = file_edit(file);
+fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:],
+                  creation: i64 = -1) -> bool {
+    let previous = file_edit(file,creation);
     var original: u8[>..] = [];
     var updated: u8[>..] = [];
     if previous >= 0 {
@@ -265,19 +122,19 @@ fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const
         if !apply_to_text(base, encoding, edits, updated) { return false; }
         return stage_revision(previous, updated);
     }
-    if !staged(result.creates, file) && !read_target(file, original) { return false; }
+    if creation < 0 && !read_target(file, original) { return false; }
     if !apply_to_text(original, encoding, edits, updated) { return false; }
     if original == updated { return true; }
     let limit = unix::document_limit();
     if file.len > limit - result.paths.len || original.len > limit - result.original.len ||
-       updated.len > limit - result.updated.len || result.files.len >= limit / 48 { return false; }
+       updated.len > limit - result.updated.len || result.files.len >= limit / 56 { return false; }
     let path_a = result.paths.len;
     let old_a = result.original.len;
     let new_a = result.updated.len;
     result.paths.append(file);
     result.original.append(original);
     result.updated.append(updated);
-    result.files.push(FileEdit { path_a, result.paths.len, old_a, result.original.len, new_a, result.updated.len });
+    result.files.push(FileEdit { path_a, result.paths.len, old_a, result.original.len, new_a, result.updated.len, creation });
     event::request_redraw(redraw);
     true
 }
@@ -312,18 +169,18 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
 
 fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?,
                   before_operation: bool = false) -> bool {
+    var name: u8[>..] = [];
+    if !rpc::array(items) || !file_name(uri, name) { return false; }
     var file: u8[>..] = [];
-    if !rpc::array(items) || !file_name(uri, file) { return false; }
-    if before_operation {
-        // A pre-operation request addresses the old paths. It cannot
-        // supply text for a destination that does not exist yet.
-        if staged(result.creates, file) { return false; }
-        for r in result.renames {
-            if path::in_tree(file,result.paths[r.new_a..r.new_b],r.directory) { return false; }
-        }
-    } else if !original_path(file) || staged(result.deletes, file) { return false; }
+    let prior = if before_operation { max(0,preparing_resource) } else { result.operations.len };
+    let origin = resource_at(name,prior,file);
+    if origin.removed || (origin.meta.mode & 0xf000) == 0x4000 { return false; }
     var edits: lsp::TextEdit[>..] = [];
     if !lsp::read_edits(items, edits) { return false; }
+    if origin.creation >= 0 {
+        if version >= 0 { return false; }
+        return external_edits(file,c.client.encoding,edits,origin.creation);
+    }
     if file == buffer.path {
         if version >= 0 && version != buffer.version { return false; }
         return active_edits(c, edits);
@@ -346,6 +203,7 @@ fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
     // Never hand the editor half an operation if a later document failed.
     result.edits.clear();
     result.files.clear();
+    result.operations.clear();
     result.renames.clear();
     result.creates.clear();
     result.deletes.clear();

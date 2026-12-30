@@ -233,6 +233,67 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
     return true;
 }
 
+// Resource operations must run in documentChanges order. Verify each
+// entry immediately before mutation, including inodes created in this
+// same request. Buffers for newly created files follow subsequent moves.
+fn apply_resources(e: Editor&, ids: i64[>..]&) -> bool {
+    for step in svc::result.operations {
+        if step.kind == svc::Operation.Rename {
+            let r = svc::result.renames[step.index];
+            let from = svc::result.paths[r.old_a..r.old_b];
+            let to = svc::result.paths[r.new_a..r.new_b];
+            let source = svc::expected_resource(r.source);
+            let target = svc::expected_resource(r.target);
+            if !svc::same_resource(path::metadata(from,false),source) ||
+               !svc::same_resource(path::metadata(to,false),target) {
+                fail(e,"Workspace edit cancelled: a rename path changed");
+                return false;
+            }
+            if !rename_path(e,from,to,r.overwrite && target.exists,r.directory) { return false; }
+        } else if step.kind == svc::Operation.Create {
+            let r = svc::result.creates[step.index];
+            let target = svc::result.paths[r.path_a..r.path_b];
+            let prior = svc::expected_resource(r.source);
+            if document_id(e,target) >= 0 || !svc::same_resource(path::metadata(target,false),prior) {
+                fail(e,"Workspace edit cancelled: destination changed");
+                return false;
+            }
+            if r.directory {
+                if unix::hx_mkdir(target) != 0 { fail(e,"Could not create parent directory"); return false; }
+            } else {
+                let ok,overwritten = disk::create_empty(target,r.overwrite && prior.exists);
+                if !ok { fail(e,"Could not create file for workspace edit"); return false; }
+                queue_file_event(e,"",target,false,overwritten);
+            }
+            let created = path::metadata(target,false);
+            if (created.mode & 0xf000) != (if r.directory { 0x4000 } else { 0x8000 }) {
+                fail(e,"Workspace edit cancelled: created entry changed");
+                return false;
+            }
+            svc::result.creates[step.index].created = created;
+            for file,i in svc::result.files {
+                if file.creation != step.index { continue; }
+                let id = load_document(e,target);
+                if id < 0 { return false; }
+                if stored_text(e.docs[id]).len > 0 { fail(e,"Workspace edit cancelled: a file changed"); return false; }
+                ids[i] = id;
+            }
+        } else {
+            let r = svc::result.deletes[step.index];
+            let target = svc::result.paths[r.path_a..r.path_b];
+            if !disk::remove_path(target,svc::expected_resource(r.source),r.recurse) {
+                fail(e,"Could not delete file for workspace edit");
+                return false;
+            }
+            for &doc in e.docs {
+                if doc.active && path::in_tree(doc.path,target,r.directory) { doc.last_disk = path::Metadata {}; }
+            }
+            queue_file_event(e,target,"",true,false,r.directory);
+        }
+    }
+    true
+}
+
 // Validate the server's base text before changing any buffer. Keep all
 // edits undoable and unsaved just as if the user had typed them.
 fn service_edits(e: Editor&) -> bool {
@@ -241,53 +302,25 @@ fn service_edits(e: Editor&) -> bool {
     var ids: i64[>..] = [];
     let original = e.doc;
     let mode = e.mode;
-    for r in svc::result.creates {
-        let target = svc::result.paths[r.path_a..r.path_b];
-        let meta = path::metadata(target,false);
-        if document_id(e,target) >= 0 || (meta.exists && (!r.overwrite || !path::regular(meta))) {
-            fail(e,"Workspace edit cancelled: destination already exists");
-            return false;
-        }
+    if !svc::valid_resources() {
+        fail(e,"Workspace edit cancelled: a file changed");
+        return false;
     }
-    for r in svc::result.deletes {
-        let target = svc::result.paths[r.path_a..r.path_b];
-        if !disk::matches_entry(-100,target,r.source) ||
-           (r.directory && !r.recurse && !disk::empty_directory(target,r.source)) {
-            fail(e,"Workspace edit cancelled: the file to delete has changed");
+    for &doc in e.docs {
+        if doc.active && !svc::unshadowed(doc.path) {
+            fail(e,"Workspace edit cancelled: destination invalid or already open");
             return false;
         }
     }
     for file in svc::result.files {
         let path = svc::result.paths[file.path_a..file.path_b];
-        if svc::staged(svc::result.creates,path) { ids.push(-1); continue; }
+        if file.creation >= 0 { ids.push(-1); continue; }
         let id = load_document(e,path);
         if id < 0 { return false; }
         let old = svc::result.original[file.old_a..file.old_b];
         let valid = if id == original { e.text == old } else { stored_text(e.docs[id]) == old };
         if !valid { fail(e,"Workspace edit cancelled: a file changed"); return false; }
         ids.push(id);
-    }
-    for r in svc::result.renames {
-        let target = svc::result.paths[r.new_a..r.new_b];
-        let source = svc::result.paths[r.old_a..r.old_b];
-        let from = path::metadata(source,false);
-        let to = path::metadata(target,false);
-        if r.source.exists != from.exists || (from.exists && !path::same_file(from,r.source)) ||
-           to.exists != r.target.exists || (to.exists && (!r.overwrite || !path::same_file(to,r.target))) {
-            fail(e,"Workspace edit cancelled: a rename path changed");
-            return false;
-        }
-        for &doc in e.docs {
-            if !doc.active { continue; }
-            if path::in_tree(doc.path,target,r.directory) {
-                fail(e,"Workspace edit cancelled: destination already open");
-                return false;
-            }
-            if path::in_tree(doc.path,source,r.directory) && target.len+doc.path.len-source.len >= 4096 {
-                fail(e,"Workspace edit cancelled: destination path too long");
-                return false;
-            }
-        }
     }
     var t = hx::Transaction {};
     for edit in svc::result.edits {
@@ -326,19 +359,7 @@ fn service_edits(e: Editor&) -> bool {
         fail(e,"Edit exceeds the undo history size limit for this build");
         return false;
     }
-    for r in svc::result.creates {
-        let target = svc::result.paths[r.path_a..r.path_b];
-        let ok,overwritten = disk::create_empty(target,r.overwrite);
-        if !ok { fail(e,"Could not create file for workspace edit"); return false; }
-        queue_file_event(e,"",target,false,overwritten);
-    }
-    for file,i in svc::result.files {
-        if ids[i] >= 0 { continue; }
-        let id = load_document(e,svc::result.paths[file.path_a..file.path_b]);
-        if id < 0 { return false; }
-        if stored_text(e.docs[id]).len > 0 { fail(e,"Workspace edit cancelled: a file changed"); return false; }
-        ids[i] = id;
-    }
+    if !apply_resources(e,ids) { return false; }
     if t.edits.len > 0 && !apply(e,t) { return false; }
     if svc::result.selections.len > 0 {
         e.ranges.clear();
@@ -362,22 +383,6 @@ fn service_edits(e: Editor&) -> bool {
         checkpoint(e);
     }
     if e.doc != original { switch(e,original,0,false); e.mode = mode; e.hidden_changed = true; }
-    for r in svc::result.renames {
-        if !rename_path(e,svc::result.paths[r.old_a..r.old_b],svc::result.paths[r.new_a..r.new_b],r.overwrite,r.directory) {
-            return false;
-        }
-    }
-    for r in svc::result.deletes {
-        let target = svc::result.paths[r.path_a..r.path_b];
-        if !disk::remove_path(target,r.source,r.recurse) {
-            fail(e,"Could not delete file for workspace edit");
-            return false;
-        }
-        for &doc in e.docs {
-            if doc.active && path::in_tree(doc.path,target,r.directory) { doc.last_disk = path::Metadata {}; }
-        }
-        queue_file_event(e,target,"",true,false,r.directory);
-    }
     return true;
 }
 

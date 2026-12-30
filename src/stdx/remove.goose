@@ -34,7 +34,7 @@ fn next_entry(data: const u8[:], offset: i64&) -> const u8[:] {
     return data[a+19..end];
 }
 
-fn empty_directory(name: const u8[:], expected: path::Metadata) -> bool {
+fn every_entry<F>(name: const u8[:], expected: path::Metadata) -> bool {
     let fd = unix::hx_opendir_at(name,-100);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
@@ -46,9 +46,13 @@ fn empty_directory(name: const u8[:], expected: path::Metadata) -> bool {
         var offset = 0;
         while offset < n {
             let item = next_entry(data[..n],offset);
-            if item != "." && item != ".." { return false; }
+            if item.len == 0 || (item != "." && item != ".." && !F(item)) { return false; }
         }
     }
+}
+
+fn empty_directory(name: const u8[:], expected: path::Metadata) -> bool {
+    every_entry(name,expected) { item => false }
 }
 
 fn close_directories(stack: const Removal[:]) {

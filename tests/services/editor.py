@@ -1393,13 +1393,68 @@ required-root-patterns = ["no-such-root"]
 
     def test_delete_directory_conflict(self):
         child = self.file("old/child.rs", b"preserved\n")
+        create = dict(kind="create", uri=(child.parent / "new.rs").as_uri())
+        # Recreating the directory is valid. Only the repeated create
+        # conflicts, and that must prevent the earlier recursive delete.
         changes = [dict(kind="delete", uri=child.parent.as_uri(), options=dict(recursive=True)),
-                   dict(kind="create", uri=(child.parent / "new.rs").as_uri())]
+                   create, create]
         self.resource_action(changes, self.source, accepted=False)
         self.send(b":qa\r")
         self.finish()
         self.assertEqual(child.read_bytes(), b"preserved\n")
+        self.assertFalse((child.parent / "new.rs").exists())
+        self.transcript("'failedChange': 2")
         self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
+
+    def test_ordered_rename_rollback(self):
+        old = self.file("old/child.rs", b"original\n")
+        dest = self.root / "new"
+        item = dest / old.name
+        changes = [dict(kind="rename", oldUri=old.parent.as_uri(), newUri=dest.as_uri()),
+                   dict(kind="rename", oldUri=item.as_uri(), newUri=self.other.as_uri(),
+                        options=dict(overwrite=True)),
+                   dict(kind="create", uri=(self.other / "invalid.rs").as_uri())]
+        self.resource_action(changes, self.source, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(old.read_bytes(), b"original\n")
+        self.assertFalse(dest.exists())
+        self.assertEqual(self.other.read_bytes(), b"pr();\n")
+        self.transcript("'failedChange': 2")
+        self.assertNotIn("willRenameFiles", (self.root / "peer.log").read_text())
+
+    def test_ordered_invalid_component(self):
+        too_long = self.root / ("a" * 256)
+        self.resource_action([dict(kind="delete", uri=self.other.as_uri()),
+                              dict(kind="create", uri=too_long.as_uri())],
+                             self.source, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(self.other.read_bytes(), b"pr();\n")
+        self.transcript("'failedChange': 1")
+
+    def test_ordered_folder_callbacks(self):
+        old = self.file("old/child.rs", b"original\n")
+        middle = self.root / "middle"
+        new = self.root / "final"
+        changes = [dict(kind="rename", oldUri=old.parent.as_uri(), newUri=middle.as_uri()),
+                   dict(kind="rename", oldUri=middle.as_uri(), newUri=new.as_uri())]
+        pos = dict(line=0, character=0)
+        edit = dict(range=dict(start=pos, end=pos), newText="second ")
+        # Only the second willRename callback can address the middle URI.
+        before = dict(changes={(middle / old.name).as_uri(): [edit]})
+        self.resource_action(changes, self.source, old, before=before)
+        self.assertEqual((new / old.name).read_bytes(), b"original\n")
+        self.send(b":wa --no-code-actions --no-format\r:qa\r")
+        self.finish()
+        self.assertFalse(old.parent.exists() or middle.exists())
+        self.assertEqual((new / old.name).read_bytes(), b"second original\n")
+        log = (self.root / "peer.log").read_text()
+        for method in ["willRenameFiles", "didRenameFiles"]:
+            def request(source, target):
+                pair = dict(oldUri=source.as_uri() + "/", newUri=target.as_uri() + "/")
+                return "workspace/" + method + " " + json.dumps([pair])
+            self.assertLess(log.index(request(old.parent, middle)), log.index(request(middle, new)))
 
     def test_move_directory(self):
         # helix-term/tests/test/commands/workspace_edit.rs, including

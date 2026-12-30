@@ -1136,8 +1136,8 @@ fn test_service_responses() {
     svc::result.paths.append("/one/two");
     svc::result.original.append("aabb");
     svc::result.updated.append("AABB");
-    svc::result.files.push(svc::FileEdit { 0, 4, 0, 2, 0, 2 });
-    svc::result.files.push(svc::FileEdit { 4, 8, 2, 4, 2, 4 });
+    svc::result.files.push(svc::FileEdit { 0, 4, 0, 2, 0, 2, .. });
+    svc::result.files.push(svc::FileEdit { 4, 8, 2, 4, 2, 4, .. });
     assert(svc::stage_revision(0, "longer"));
     assert(svc::result.files[1].new_a == 6 && svc::result.updated == "longerBB");
     assert(svc::stage_revision(0, ""));
