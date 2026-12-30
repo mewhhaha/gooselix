@@ -3,6 +3,8 @@
 namespace tui;
 import std;
 import loader.toml;
+import binary;
+import view.layout_options;
 import core.chars;
 import core.graphemes;
 
@@ -263,6 +265,8 @@ struct AdaptiveTheme {
 }
 
 struct Options {
+    layout: Layout = Layout {},
+    ruler_language: i64 = -1,
     true_color: bool = false,
     undercurl: bool = false,
     kitty_keyboard_protocol: i64 = 0,
@@ -326,61 +330,26 @@ struct Options {
     follow_cursor: bool = true,
 }
 
-fn status_list(dst: u8[..64]&, names: const u8[:][:], op: const u8[:],
-               value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" {
-        out.push('[');
-        for id,i in dst {
-            if i > 0 { out.append(", "); }
-            format(out,"\"",names[id],"\"");
-        }
-        out.push(']');
+fn layout_option(v: Options&, data: u8[>..]&, name: const u8[:], op: const u8[:],
+                 value: const u8[:], out: u8[>..]&) -> bool {
+    if name == "rulers" { return display_rulers(v,data,op,value,out); }
+    if name == "gutters" || name == "gutters.layout" {
+        if !status_list(v.layout,data,LAYOUT_GUTTERS,v.gutters,GUTTER_NAMES,op,value,out) { return false; }
+        if op == "set" { v.line_numbers = true; }
         return true;
     }
-    if op != "set" { return false; }
-    var decoded: u8[>..] = [];
-    if starts_with(trim(value),"[") {
-        if !toml::array(value,decoded,',') { return false; }
-    } else { decoded.append(value); }
-    var items: u8[..64] = [];
-    if decoded.len > 0 {
-        var first = 0;
-        for at in decoded.len + 1 {
-            if at < decoded.len && decoded[at] != ',' { continue; }
-            let item = decoded[first..at];
-            first = at+1;
-            var id = -1;
-            for name,i in names { if trim(item) == name { id = i; break; } }
-            if id < 0 || items.len == items.cap { return false; }
-            items.push(id as u8);
-        }
-    }
-    dst = items;
-    true
-}
-
-fn status_text(dst: u8[..64]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(dst); return true; }
-    if op != "set" || value.len > dst.cap { return false; }
-    dst.clear();
-    dst.append(value);
-    true
-}
-
-fn status_option(v: Options&, name: const u8[:], op: const u8[:],
-                 value: const u8[:], out: u8[>..]&) -> bool {
     let c .= v.status;
-    if name == "statusline.left" { return status_list(c.left,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.center" { return status_list(c.center,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.right" { return status_list(c.right,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.diagnostics" { return status_list(c.diagnostics,STATUS_SEVERITIES,op,value,out); }
+    if name == "statusline.left" { return status_list(v.layout,data,LAYOUT_LEFT,c.left,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.center" { return status_list(v.layout,data,LAYOUT_CENTER,c.center,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.right" { return status_list(v.layout,data,LAYOUT_RIGHT,c.right,STATUS_ELEMENTS,op,value,out); }
+    if name == "statusline.diagnostics" { return status_list(v.layout,data,LAYOUT_DIAGNOSTICS,c.diagnostics,STATUS_SEVERITIES,op,value,out); }
     if name == "statusline.workspace-diagnostics" {
-        return status_list(c.workspace_diagnostics,STATUS_SEVERITIES,op,value,out);
+        return status_list(v.layout,data,LAYOUT_WORKSPACE,c.workspace_diagnostics,STATUS_SEVERITIES,op,value,out);
     }
-    if name == "statusline.separator" { return status_text(c.separator,op,value,out); }
-    if name == "statusline.mode.normal" { return status_text(c.normal,op,value,out); }
-    if name == "statusline.mode.insert" { return status_text(c.insert,op,value,out); }
-    if name == "statusline.mode.select" { return status_text(c.select,op,value,out); }
+    if name == "statusline.separator" { return status_text(v.layout,data,LAYOUT_SEPARATOR,c.separator,op,value,out); }
+    if name == "statusline.mode.normal" { return status_text(v.layout,data,LAYOUT_NORMAL,c.normal,op,value,out); }
+    if name == "statusline.mode.insert" { return status_text(v.layout,data,LAYOUT_INSERT,c.insert,op,value,out); }
+    if name == "statusline.mode.select" { return status_text(v.layout,data,LAYOUT_SELECT,c.select,op,value,out); }
     false
 }
 
@@ -432,34 +401,28 @@ fn show_whitespace(v: const Options&, index: i64) -> bool {
     if val < 0 { v.whitespace } else { val == 1 }
 }
 
-fn display_rulers(v: Options&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+fn display_rulers(v: Options&, data: u8[>..]&, op: const u8[:],
+                  value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" {
+        let bytes = layout_value(v.layout,data,LAYOUT_RULERS,bytes_of(v.rulers));
         out.push('[');
-        for n,i in v.rulers {
+        for i in bytes.len/2 {
             if i > 0 { out.append(", "); }
-            format(out,n);
+            format(out,binary::u16le(bytes,2*i));
         }
         out.push(']');
         return true;
     }
     if op != "set" { return false; }
-    var decoded: u8[>..] = [];
-    if starts_with(trim(value),"[") {
-        if !toml::array(value,decoded,',') { return false; }
-    } else { decoded.append(value); }
-    var columns: u16[..64] = [];
-    var first = 0;
-    for at in decoded.len+1 {
-        if at < decoded.len && decoded[at] != ',' { continue; }
-        let item = trim(decoded[first..at]);
-        first = at+1;
-        if item.len == 0 { continue; }
-        let n,ok = parse_int(item);
-        if !ok || n < 0 || n > 65535 || columns.len == columns.cap { return false; }
-        columns.push(n as u16);
-    }
+    var columns: u16[>..] = [];
+    if !ruler_values(value,columns) { return false; }
     v.ruler = 0;
-    v.rulers = columns;
+    v.ruler_language = -1;
+    v.rulers.clear();
+    if columns.len <= v.rulers.cap {
+        v.rulers.append(columns);
+        replace_layout(v.layout,data,LAYOUT_RULERS,"");
+    } else { replace_layout(v.layout,data,LAYOUT_RULERS,bytes_of(columns)); }
     true
 }
 
@@ -551,16 +514,16 @@ fn display_option(v: Options&, name: const u8[:], op: const u8[:],
         }
         return false;
     }
-    if name == "gutters" || name == "gutters.layout" {
-        if !status_list(v.gutters,GUTTER_NAMES,op,value,out) { return false; }
-        if op == "set" { v.line_numbers = true; }
-        return true;
-    }
-    if name == "rulers" { return display_rulers(v,op,value,out); }
     if starts_with(name,"whitespace.") { return display_whitespace(v,name,op,value,out); }
     if name == "indent-guides.character" { return display_character(v.indent_character,op,value,out); }
     if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out,255); }
-    if name == "soft-wrap.wrap-indicator" { return status_text(v.wrap_indicator,op,value,out); }
+    if name == "soft-wrap.wrap-indicator" {
+        if op == "get" { out.append(v.wrap_indicator); return true; }
+        if op != "set" || value.len > v.wrap_indicator.cap { return false; }
+        v.wrap_indicator.clear();
+        v.wrap_indicator.append(value);
+        return true;
+    }
     if name == "soft-wrap.wrap-at-text-width" {
         return display_flag(v.wrap_at_text_width,op,value,out);
     }

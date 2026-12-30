@@ -68,8 +68,12 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     if focused {
         let status = opts.status;
         let hint = tui::STATUS_CODE_ACTION_HINT;
-        opts.code_action_hint = svc::action_hint(contains(opts.gutters, tui::GUTTER_CODE_ACTION_HINT) ||
-            contains(status.left, hint) || contains(status.right, hint) || contains(status.center, hint));
+        let data = f.layout_bytes[..];
+        opts.code_action_hint = svc::action_hint(
+            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_GUTTERS,opts.gutters),tui::GUTTER_CODE_ACTION_HINT) ||
+            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_LEFT,status.left),hint) ||
+            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_RIGHT,status.right),hint) ||
+            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_CENTER,status.center),hint));
     }
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
@@ -141,6 +145,7 @@ fn render_info(e: const Editor&, f: tui::Frame&) {
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     tui::terminal_options(e.config.view);
+    tui::frame_layout(f,e.config.view.layout,e.config.layout_bytes);
     if e.redraw {
         tui::invalidate(f);
         e.redraw = false;

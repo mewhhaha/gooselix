@@ -223,6 +223,8 @@ struct ColumnCache {
 }
 
 root struct Frame {
+    layout_revision: i64 = 0,
+    layout_bytes: u8[>..] = [],
     bounds: Rect = Rect {},
     cursor: Cursor = Cursor {},
     presented: Cursor = Cursor {},
@@ -411,6 +413,13 @@ fn themed(f: const Frame&, scope: const u8[:]) -> Style {
 // scope. Absent colors in these layers therefore use terminal defaults.
 fn cleared(f: const Frame&, scope: const u8[:]) -> Style {
     patch(base_style(),get_style(f.theme,scope))
+}
+
+fn frame_layout(f: Frame&, layout: const Layout&, data: const u8[:]) {
+    if f.layout_revision == layout.revision { return; }
+    f.layout_bytes.clear();
+    f.layout_bytes.append(data);
+    f.layout_revision = layout.revision;
 }
 
 fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {

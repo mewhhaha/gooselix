@@ -7,6 +7,7 @@ import term.ui.cursor_graphics;
 import std;
 import binary;
 import core.chars;
+import core.syntax.languages;
 import core.graphemes;
 import core.line_ending;
 import core.selection;
@@ -149,11 +150,19 @@ fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
 }
 
 fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
-    if opts.rulers.len == 0 && opts.ruler <= 0 { return; }
+    var columns: u16[>..] = [];
+    if opts.ruler_language >= 0 {
+        let lang = syntax::language(opts.ruler_language);
+        let _ = ruler_values(lang.rulers,columns);
+    }
+    let bytes = if opts.ruler_language >= 0 { bytes_of(columns) }
+                else { layout_value(opts.layout,f.layout_bytes,LAYOUT_RULERS,bytes_of(opts.rulers)) };
+    if bytes.len == 0 && opts.ruler <= 0 { return; }
     let ruler = scope_index(f.theme,"ui.virtual.ruler");
     let style = if ruler < 0 { Style { bg: INDEXED+1, .. } } else { f.theme.entries[ruler].style };
-    for i in opts.rulers.len+1 {
-        let n = if i == opts.rulers.len { opts.ruler } else { opts.rulers[i] as i64 };
+    let count = bytes.len/2;
+    for i in count+1 {
+        let n = if i == count { opts.ruler } else { binary::u16le(bytes,2*i) as i64 };
         let x = body.x+n-1-left;
         if x >= body.x && x < right(body) { set_style(f,rect(x,body.y,1,body.height),style); }
     }
@@ -329,7 +338,8 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
                 selected,row.part == 0 || (i == 0 && row.start < row.end),
                 row.line_start == text.len,
-                opts.relative && !v.insert,opts.gutters,opts.code_action_hint,v.focused && f.terminal_focused);
+                opts.relative && !v.insert,layout_value(opts.layout,f.layout_bytes,LAYOUT_GUTTERS,opts.gutters),
+                opts.code_action_hint,v.focused && f.terminal_focused);
         }
         var col = row.prefix;
         var p = row.start;

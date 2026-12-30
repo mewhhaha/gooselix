@@ -17,6 +17,7 @@ struct LargeNumber { key: u8[..48] = "", number: u64 }
 
 root struct Config {
     view: tui::Options = tui::Options {},
+    layout_bytes: u8[>..] = [],
     theme: u8[>..] = "default",
     config_file: u8[>..] = [],
     log_file: u8[>..] = [],

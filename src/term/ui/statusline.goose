@@ -40,6 +40,7 @@ fn status_diagnostics(f: const Frame&, parts: StatusParts&, base: Style,
     var start = parts.text.len;
     var heading = workspace;
     for id in show {
+        if parts.width >= f.bounds.width { break; }
         if counts[id] <= 0 { continue; }
         if heading {
             parts.text.append(" W ");
@@ -57,12 +58,16 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
                 elements: const u8[:], parts: StatusParts&) {
     let c .= opts.status;
     for id in elements {
+        // Only a prefix of each part can be visible, even when the editor
+        // configuration repeats an element thousands of times.
+        if parts.width >= f.bounds.width { break; }
         let start = parts.text.len;
         let name = STATUS_ELEMENTS[id];
         var style = ctx.base;
         if name == "mode" {
-            let mode = if ctx.mode == "insert" { c.insert[..] }
-                       else if ctx.mode == "select" { c.select[..] } else { c.normal[..] };
+            let mode = if ctx.mode == "insert" { layout_value(opts.layout,f.layout_bytes,LAYOUT_INSERT,c.insert) }
+                       else if ctx.mode == "select" { layout_value(opts.layout,f.layout_bytes,LAYOUT_SELECT,c.select) }
+                       else { layout_value(opts.layout,f.layout_bytes,LAYOUT_NORMAL,c.normal) };
             if ctx.focused {
                 format(parts.text," ",mode," ");
                 if opts.color_modes { style = mode_style(f,ctx.base,ctx.mode); }
@@ -104,10 +109,12 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
         } else if name == "file-type" {
             format(parts.text," ",if opts.language.len == 0 { "text" } else { opts.language[..] }," ");
         } else if name == "diagnostics" {
-            status_diagnostics(f,parts,style,ctx.diagnostics,c.diagnostics,false);
+            status_diagnostics(f,parts,style,ctx.diagnostics,
+                layout_value(opts.layout,f.layout_bytes,LAYOUT_DIAGNOSTICS,c.diagnostics),false);
             continue;
         } else if name == "workspace-diagnostics" {
-            status_diagnostics(f,parts,style,opts.workspace_diagnostics,c.workspace_diagnostics,true);
+            status_diagnostics(f,parts,style,opts.workspace_diagnostics,
+                layout_value(opts.layout,f.layout_bytes,LAYOUT_WORKSPACE,c.workspace_diagnostics),true);
             continue;
         } else if name == "selections" {
             if ctx.count <= 1 { parts.text.append(" 1 sel "); }
@@ -118,7 +125,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, opts: const Options&
             format(parts.text," ",n,if n == 1 { " char " } else { " chars " });
         } else if name == "position" { format(parts.text," ",ctx.row+1,":",ctx.column+1," "); }
         else if name == "separator" {
-            parts.text.append(c.separator);
+            parts.text.append(layout_value(opts.layout,f.layout_bytes,LAYOUT_SEPARATOR,c.separator));
             style = patch(ctx.base,get_style(f.theme,"ui.statusline.separator"));
         } else if name == "position-percentage" {
             format(parts.text,(ctx.row+1)*100/max(1,ctx.lines),"%");
@@ -170,9 +177,9 @@ fn statusline(f: Frame&, a: Rect, path: const u8[:], mode: const u8[:],
     var lhs = StatusParts {};
     var rhs = StatusParts {};
     var middle = StatusParts {};
-    status_parts(f,context,opts,opts.status.left,lhs);
-    status_parts(f,context,opts,opts.status.right,rhs);
-    status_parts(f,context,opts,opts.status.center,middle);
+    status_parts(f,context,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_LEFT,opts.status.left),lhs);
+    status_parts(f,context,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_RIGHT,opts.status.right),rhs);
+    status_parts(f,context,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_CENTER,opts.status.center),middle);
     let rw = min(rhs.width,a.width);
     let lw = min(lhs.width,a.width-rw);
     let mw = min(middle.width,max(0,a.width-2*max(lw,rw)-2));

@@ -69,6 +69,7 @@ fn main() {
     test_prompt_window();
     test_help();
     test_status_config();
+    test_large_layout();
     test_formatter();
     test_guides_and_split_resize();
     test_horizontal_clipping();
@@ -1348,20 +1349,74 @@ fn test_highlighting() {
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
 }
 
+fn test_large_layout() {
+    var data: u8[>..] = [];
+    var f = tui::Frame {};
+    var opts = tui::Options {};
+    var out: u8[>..] = [];
+    var left: u8[>..] = [];
+    var gutters: u8[>..] = [];
+    var rulers: u8[>..] = [];
+    var normal: u8[>..] = [];
+    for _ in 70 {
+        left.append("register,");
+        gutters.append("spacer,");
+        rulers.append("500,");
+        normal.push('N');
+    }
+    left.append("mode");
+    gutters.append("line-numbers");
+    rulers.append("13");
+    normal.append("END");
+    // Install in reverse offset order to exercise the neighboring spans.
+    assert(tui::layout_option(opts,data,"rulers","set",rulers,out));
+    assert(tui::layout_option(opts,data,"gutters.layout","set",gutters,out));
+    assert(tui::layout_option(opts,data,"statusline.mode.normal","set",normal,out));
+    assert(tui::layout_option(opts,data,"statusline.left","set",left,out));
+    assert(tui::layout_option(opts,data,"statusline.right","set","[]",out));
+    assert(tui::gutter_width(8,false,80,opts) == 73);
+    assert(tui::gutter_width(8,false,70,opts) == 0);
+    for pass in 3 {
+        tui::frame_layout(f,opts.layout,data);
+        tui::begin_frame(f,140,6,"default");
+        var view = tui::Viewport {};
+        let primary = [hx::point(0)];
+        tui::draw_view(f,f.bounds,view,"First\nSecond",primary,0,"a","normal",false,true,opts);
+        out.clear();
+        tui::snapshot(f,tui::rect(0,0,140,1),out);
+        assert(find(out,"First") == 73);
+        out.clear();
+        tui::snapshot(f,tui::rect(0,5,140,1),out);
+        if pass < 2 { assert(find(out,"END") == 71); }
+        else { assert(starts_with(out," NOR ")); }
+        let style = tui::patch(f.background,tui::get_style(f.theme,"ui.virtual.ruler"));
+        assert(tui::cell_at(f,85,3).style == style);
+        if pass == 1 {
+            assert(tui::layout_option(opts,data,"statusline.left","set","mode",out));
+            assert(tui::layout_option(opts,data,"statusline.mode.normal","set","NOR",out));
+        }
+    }
+    assert(tui::layout_option(opts,data,"rulers","set","[]",out));
+    assert(tui::layout_option(opts,data,"gutters","set","[]",out));
+    tui::frame_layout(f,opts.layout,data);
+    assert(data.len == 0 && f.layout_bytes.len == 0);
+}
+
 fn test_status_config() {
+    var data: u8[>..] = [];
     var f = tui::Frame {};
     var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: "rust", .. };
     var out: u8[>..] = [];
-    assert(tui::status_option(opts,"statusline.left","get","",out));
+    assert(tui::layout_option(opts,data,"statusline.left","get","",out));
     assert(out == "[\"mode\", \"spinner\", \"file-name\", \"read-only-indicator\", \"file-modification-indicator\"]");
     out.clear();
-    assert(tui::status_option(opts,"statusline.left","set","['mode','file-base-name','separator','version-control']",out));
-    assert(tui::status_option(opts,"statusline.separator","set","╎",out));
-    assert(tui::status_option(opts,"statusline.mode.normal","set","NORMAL",out));
-    assert(tui::status_option(opts,"statusline.right","set","file-line-ending,file-type,file-encoding,position-percentage",out));
-    assert(tui::status_option(opts,"statusline.center","set","primary-selection-length",out));
-    assert(!tui::status_option(opts,"statusline.right","set","invalid",out));
-    assert(tui::status_option(opts,"statusline.left","get","",out));
+    assert(tui::layout_option(opts,data,"statusline.left","set","['mode','file-base-name','separator','version-control']",out));
+    assert(tui::layout_option(opts,data,"statusline.separator","set","╎",out));
+    assert(tui::layout_option(opts,data,"statusline.mode.normal","set","NORMAL",out));
+    assert(tui::layout_option(opts,data,"statusline.right","set","file-line-ending,file-type,file-encoding,position-percentage",out));
+    assert(tui::layout_option(opts,data,"statusline.center","set","primary-selection-length",out));
+    assert(!tui::layout_option(opts,data,"statusline.right","set","invalid",out));
+    assert(tui::layout_option(opts,data,"statusline.left","get","",out));
     assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
     out.clear();
     tui::begin_frame(f,90,3,"default");
@@ -1374,7 +1429,7 @@ fn test_status_config() {
     tui::snapshot(f,tui::rect(0,1,35,1),out);
     assert(find(out,"2 chars") < 0 && find(out,"NORMAL") < 0 && ends_with(out," UTF-16 50%"));
     out.clear();
-    assert(tui::status_option(opts,"statusline.left","set","file-modification-indicator,version-control,spacer,spinner",out));
+    assert(tui::layout_option(opts,data,"statusline.left","set","file-modification-indicator,version-control,spacer,spinner",out));
     opts.encoding = "utf-16le";
     opts.spinner_ms = 80;
     tui::statusline(f,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
@@ -1384,7 +1439,7 @@ fn test_status_config() {
     // Visible diagnostics can be a short slice of a much larger report.
     // The following pane, with no supplied counts, must count its own.
     out.clear();
-    assert(tui::status_option(opts,"statusline.left","set","diagnostics",out));
+    assert(tui::layout_option(opts,data,"statusline.left","set","diagnostics",out));
     tui::diagnostic(f,0,0,1,1);
     tui::diagnostic_counts(f,[416,32,8,2]);
     tui::statusline(f,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
@@ -2092,18 +2147,19 @@ fn test_inline_diagnostics() {
 }
 
 fn test_display_options() {
+    var data: u8[>..] = [];
     var opts = tui::Options {};
     var out: u8[>..] = [];
     var f = tui::Frame {};
     var view = tui::Viewport {};
     let primary = [hx::point(0)];
     let text = "a\tb   c\n        d";
-    assert(tui::display_option(opts,"gutters.layout","set","['diff', 'diagnostics', 'code-action-hint']",out));
+    assert(tui::layout_option(opts,data,"gutters.layout","set","['diff', 'diagnostics', 'code-action-hint']",out));
     assert(tui::gutter_width(200,false,40,opts) == 3);
-    assert(!tui::display_option(opts,"gutters","set","['unsupported']",out));
-    assert(tui::display_option(opts,"rulers","set","[5, 12]",out));
-    assert(tui::display_option(opts,"rulers","get","",out) && out == "[5, 12]");
-    assert(!tui::display_option(opts,"rulers","set","[4, -2]",out));
+    assert(!tui::layout_option(opts,data,"gutters","set","['unsupported']",out));
+    assert(tui::layout_option(opts,data,"rulers","set","[5, 12]",out));
+    assert(tui::layout_option(opts,data,"rulers","get","",out) && out == "[5, 12]");
+    assert(!tui::layout_option(opts,data,"rulers","set","[4, -2]",out));
     assert(tui::display_option(opts,"whitespace.render","set","{default='all', space='none'}",out));
     assert(tui::display_option(opts,"whitespace.characters.tabpad","set","界",out));
     assert(tui::display_option(opts,"whitespace.characters.tabpad","set","·",out));
@@ -2135,7 +2191,7 @@ fn test_display_options() {
             assert(tui::cell_at(f,7,1).glyph == 32 && tui::cell_at(f,8,1).width == 1);
         }
     }
-    assert(tui::display_option(opts,"gutters","set","[]",out));
+    assert(tui::layout_option(opts,data,"gutters","set","[]",out));
     assert(tui::gutter_width(200,false,40,opts) == 0);
     assert(tui::display_option(opts,"soft-wrap.wrap-indicator","set","→",out));
     assert(tui::display_option(opts,"soft-wrap.wrap-at-text-width","set","true",out));

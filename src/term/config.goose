@@ -153,7 +153,9 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if starts_with(name,"clipboard-provider") {
         return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
     }
-    if starts_with(name,"statusline.") { return tui::status_option(v,name,op,value,out); }
+    if starts_with(name,"statusline.") || name == "gutters" || name == "gutters.layout" || name == "rulers" {
+        return tui::layout_option(v,c.layout_bytes,name,op,value,out);
+    }
     if name == "inline-diagnostics.max-diagnostics" {
         return unsigned_option(c.large_numbers,name,v.diagnostics.max_diagnostics,op,value,out);
     }
@@ -294,7 +296,7 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
         return true;
     }
     if name == "bufferline" || name == "popup-border" || name == "true-color" || name == "undercurl" || name == "kitty-keyboard-protocol" ||
-       name == "gutters" || name == "gutters.layout" || name == "rulers" || starts_with(name,"whitespace.") ||
+       starts_with(name,"whitespace.") ||
        starts_with(name,"indent-guides.") || starts_with(name,"soft-wrap.") {
         return tui::display_option(v,name,op,value,out);
     }
@@ -569,6 +571,7 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
 // Root structures own their arrays, so copy the variable-length fields.
 fn install(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
+    c.layout_bytes.clear(); c.layout_bytes.append(src.layout_bytes);
     c.theme.clear(); c.theme.append(src.theme);
     c.config_file.clear(); c.config_file.append(src.config_file);
     c.log_file.clear(); c.log_file.append(src.log_file);

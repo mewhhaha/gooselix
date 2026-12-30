@@ -104,8 +104,14 @@ fn language_options(opts: tui::Options&, id: i64) {
             opts.wrap_indicator.append(lang.wrap_indicator);
         }
         if lang.rulers.len > 0 {
-            var ignored: u8[>..] = [];
-            let _ = tui::display_rulers(opts,"set",lang.rulers,ignored);
+            var columns: u16[>..] = [];
+            if tui::ruler_values(lang.rulers,columns) {
+                opts.ruler = 0;
+                opts.rulers.clear();
+                opts.layout.ends[tui::LAYOUT_RULERS] = opts.layout.ends[tui::LAYOUT_GUTTERS];
+                if columns.len <= opts.rulers.cap { opts.rulers.append(columns); }
+                else { opts.ruler_language = id; }
+            }
         }
     }
 }

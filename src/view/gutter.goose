@@ -16,7 +16,9 @@ fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) 
     if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };
     let number_width = max(count_digits(numbered), opts.min_line_width);
-    var total = 0;
+    let size = layout_size(opts.layout,LAYOUT_GUTTERS);
+    if size >= width { return 0; }
+    var total = if size == 0 { 0 } else { size + (number_width-1)*opts.layout.gutter_numbers };
     for id in opts.gutters { total += if id == 2 { number_width } else { 1 }; }
     if total < width { total } else { 0 }
 }
