@@ -1,11 +1,53 @@
+import os;
 import std;
 import term.ui.color;
 import term.ui.editor;
 import term.ui.markdown;
 import core.selection;
 
+fn samples() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var out: u8[>..] = [];
+    var colors: tui::CssColor[>..] = [];
+    for record in split(data,'\0') {
+        if record.len == 0 { continue; }
+        let mode,rest,_ = split_once(record,' ');
+        let raw,text,_ = split_once(rest,' ');
+        let bg,valid = parse_int(raw);
+        assert(valid);
+        if mode == "p" { format(out,tui::parse_css_color(text,bg)); }
+        else if mode == "r" {
+            colors.clear();
+            tui::css_color_ranges(text,bg,colors);
+            for c in colors { format(out,c.start,",",c.end,":",c.rgb,","); }
+        } else {
+            var values: f64[4] = [0.0;4];
+            for v,i in split(text,' ') {
+                let n,ok = parse_flt(v);
+                assert(ok);
+                values[i] = n;
+            }
+            format(out,tui::composite_rgba(values[0],values[1],values[2],values[3],bg));
+        }
+        out.push('\n');
+    }
+    write_stdout(out);
+}
+
 fn main() {
+    if arg_count() > 1 { samples(); return; }
     assert(tui::parse_css_color("#abc") == 0xaabbcc);
+    assert(tui::parse_css_color(" red　") == 0xff0000);
+    assert(tui::parse_css_color("rgb(none none NONE / none)",0xff) == 0xff);
+    assert(tui::parse_css_color("rgb(1 2,3)") == 0x010203);
+    assert(tui::parse_css_color("rgb(1 2 3 4)") == 0x010203);
+    assert(tui::parse_css_color("rgb(90% 91% 230)") == 0xe6e8e6);
+    assert(tui::parse_css_color("hsl(810grad\t0.84\t109% / 0.5)",0xff) == 0x7f80ff);
+    assert(tui::parse_css_color("lab(50% 20 30)") == 0xa46945);
+    assert(tui::parse_css_color("lch(50% 40 30)") == 0xb55d57);
+    assert(tui::parse_css_color("oklab(-0.008 59% 16%)") == 0x0f0000);
+    assert(tui::parse_css_color("oklch(39% -54% -371.5deg / 50%)",0xff) == 0x2222a2);
     assert(tui::parse_css_color("rgb(100% 0% 0%)") == 0xff0000);
     assert(tui::parse_css_color("hsl(.5turn 100% 50%)") == 0x00ffff);
     assert(tui::parse_css_color("ReBeccaPurple") == 0x663399);

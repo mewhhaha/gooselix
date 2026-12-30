@@ -4,23 +4,16 @@ namespace tui;
 import std;
 import math;
 import tui.buffer;
-import term.ui.css_names;
-
-fn component(value: f64, alpha: f64, base: i64) -> i64 {
-    let source = if is_finite(value) { clamp(value,0.0,1.0) } else { 0.0 };
-    return floor(source * 255.0 * alpha + (base) * (1.0 - alpha) + 0.5) as i64;
-}
+import core.comment;
+import term.ui.color.channels;
+import term.ui.color.parser;
 
 fn composite_rgba(r: f64, g: f64, b: f64, alpha: f64, background: i64) -> i64 {
-    let a = if background < 0 || background >= INDEXED || !is_finite(alpha) { 1.0 }
-            else { clamp(alpha,0.0,1.0) };
-    return (component(r,a,(background >> 16) & 255) << 16) |
-           (component(g,a,(background >> 8) & 255) << 8) |
-           component(b,a,background & 255);
+    let c = css::rgba(r as f32,g as f32,b as f32,alpha as f32);
+    css::composite(c,background)
 }
 
-// The WASM host has sqrt but no libm pow import. Use Newton iteration for
-// the rational exponents 2.4 (12/5) and 1/2.4 (5/12) in the sRGB transfer.
+// Compute the sRGB transfer exponent 2.4 (12/5) without a libm import.
 fn linear(channel: i64) -> f64 {
     let x = (channel) / 255.0;
     if x <= 0.04045 { return x / 12.92; }
@@ -28,14 +21,6 @@ fn linear(channel: i64) -> f64 {
     var root = 1.0;
     for _ in 9 { root = (4.0 * root + v / (root * root * root * root)) / 5.0; }
     v * v * root * root
-}
-
-fn gamma_srgb(x: f64) -> f64 {
-    if x <= 0.0031308 { return 12.92 * x; }
-    if x >= 1.0 { return 1.0; }
-    var third = 1.0;
-    for _ in 11 { third = (2.0 * third + x / (third * third)) / 3.0; }
-    1.055 * third * sqrt(sqrt(third)) - 0.055
 }
 
 fn color_preview(rgb: i64) -> Style {
@@ -102,35 +87,6 @@ fn color_overlays(f: Frame&, size: i64, first: i64, past: i64) {
     }
 }
 
-fn named_color(name: const u8[:]) -> i64 {
-    var lo = 0;
-    var hi = CSS_COLORS.len;
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let cmp = compare(CSS_COLORS[mid].name,name);
-        if cmp < 0 { lo = mid + 1; }
-        else if cmp > 0 { hi = mid; }
-        else { return CSS_COLORS[mid].rgb; }
-    }
-    INHERIT
-}
-
-fn css_hex(raw: const u8[:], bg: i64) -> i64 {
-    if raw.len == 4 || raw.len == 7 { return from_hex(raw); }
-    if raw.len != 5 && raw.len != 9 { return INHERIT; }
-    let short = raw.len == 5;
-    var color = 0;
-    for i in 1..raw.len {
-        let n = nibble(raw[i]);
-        if n < 0 { return INHERIT; }
-        color = if short { color * 256 + n * 17 } else { color * 16 + n };
-    }
-    return composite_rgba((((color >> 24) & 255)) / 255.0,
-                          (((color >> 16) & 255)) / 255.0,
-                          (((color >> 8) & 255)) / 255.0,
-                          ((color & 255)) / 255.0,bg);
-}
-
 fn css_space(c: u8) -> bool { c == ' ' || c == 9 || c == 10 || c == 12 || c == 13 }
 
 fn lower_equal(word: const u8[:], name: const u8[:]) -> bool {
@@ -149,144 +105,26 @@ fn color_function(name: const u8[:]) -> bool {
     false
 }
 
-fn css_number(token: const u8[:], percent: f64, angle: bool = false) -> f64, bool {
-    var n = token.len;
-    var scale = 1.0;
-    if angle {
-        if ends_with(token,"turn") { n -= 4; scale = 360.0; }
-        else if ends_with(token,"grad") { n -= 4; scale = 0.9; }
-        else if ends_with(token,"rad") { n -= 3; scale = 180.0 / PI; }
-        else if ends_with(token,"deg") { n -= 3; }
-    } else if ends_with(token,"%") { n -= 1; scale = percent / 100.0; }
-    if n < 1 || n > 64 { return 0.0,false; }
-    var tmp: u8[..64] = [];
-    tmp.append(token[..n]);
-    let v,ok = parse_flt(tmp[..]);
-    let value = v * scale;
-    return value,ok && is_finite(value) && abs(value) < 1.0e12;
-}
-
-// Sine for color angles, reduced to [-pi/2, pi/2]. The degree-15
-// expansion's truncation error is below an 8-bit channel's precision.
-fn sine(degrees: f64) -> f64 {
-    var h = degrees - 360.0 * floor((degrees + 180.0) / 360.0);
-    if h > 90.0 { h = 180.0 - h; }
-    if h < -90.0 { h = -180.0 - h; }
-    let x = h * PI / 180.0;
-    var result = x;
-    var term = x;
-    for i in 1..8 {
-        term *= -(x * x) / ((2 * i * (2 * i + 1)));
-        result += term;
-    }
-    result
-}
-
-fn hue_channel(hue: f64, offset: f64) -> f64 {
-    let h = hue / 60.0 + offset;
-    let x = h - 6.0 * floor(h / 6.0);
-    clamp(abs(x - 3.0) - 1.0,0.0,1.0)
-}
-
-fn hue_color(hue: f64, second: f64, third: f64, hwb: bool, a: f64, bg: i64) -> i64 {
-    let s = clamp(second,0.0,1.0);
-    let l = clamp(third,0.0,1.0);
-    let chroma = if hwb { max(0.0,1.0 - s - l) } else { (1.0 - abs(2.0*l - 1.0))*s };
-    let m = if hwb { s / max(1.0,s+l) } else { l - chroma / 2.0 };
-    return composite_rgba(hue_channel(hue,0.0)*chroma + m,hue_channel(hue,4.0)*chroma + m,
-                          hue_channel(hue,2.0)*chroma + m,a,bg);
-}
-
-fn cube(x: f64) -> f64 { x*x*x }
-fn reverse_lab(x: f64) -> f64 {
-    return if x > 6.0 / 29.0 { cube(x) } else { (116.0*x - 16.0) * 27.0 / 24389.0 };
-}
-
-// CIE Lab D50 -> linear sRGB D65 (Bradford adaptation), and OKLab ->
-// LMS -> linear sRGB. Matrices follow CSS Color 4, sample conversions.
-fn lab_color(l: f64, ch1: f64, ch2: f64, ok: bool, alpha: f64, bg: i64) -> i64 {
-    var r = 0.0;
-    var g = 0.0;
-    var b = 0.0;
-    if ok {
-        let ll = cube(l + 0.3963377774*ch1 + 0.2158037573*ch2);
-        let mm = cube(l - 0.1055613458*ch1 - 0.0638541728*ch2);
-        let ss = cube(l - 0.0894841775*ch1 - 1.2914855480*ch2);
-        r = 4.0767416621*ll - 3.3077115913*mm + 0.2309699292*ss;
-        g = -1.2684380046*ll + 2.6097574011*mm - 0.3413193965*ss;
-        b = -0.0041960863*ll - 0.7034186147*mm + 1.7076147010*ss;
-    } else {
-        let t = (l + 16.0) / 116.0;
-        let x = 0.9642956764 * reverse_lab(t + ch1 / 500.0);
-        let y = reverse_lab(t);
-        let z = 0.8251046025 * reverse_lab(t - ch2 / 200.0);
-        r = 3.1341359569*x - 1.6173863322*y - 0.4906619460*z;
-        g = -0.9787955029*x + 1.9162545673*y + 0.0334427312*z;
-        b = 0.0719553799*x - 0.2289768264*y + 1.4053860583*z;
-    }
-    return composite_rgba(gamma_srgb(r),gamma_srgb(g),gamma_srgb(b),alpha,bg);
-}
-
-fn css_function(name: const u8[:], params: const u8[:], bg: i64) -> i64 {
-    if !color_function(name) { return INHERIT; }
-    let hue = starts_with(name,"hs") || name == "hwb";
-    let ok_lab = starts_with(name,"ok");
-    let polar = ends_with(name,"lch");
-    let rgb = starts_with(name,"rgb");
-    var values: f64[4] = [0.0,0.0,0.0,1.0];
-    var count = 0;
-    var pos = 0;
-    var comma = false;
-    while pos < params.len && css_space(params[pos]) { pos += 1; }
-    while pos < params.len {
-        if count >= 4 { return INHERIT; }
-        let start = pos;
-        while pos < params.len && !css_space(params[pos]) && params[pos] != ',' && params[pos] != '/' {
-            pos += 1;
-        }
-        let angle = (hue && count == 0) || (polar && count == 2);
-        let scale = if count == 3 || hue { 1.0 } else if rgb { 255.0 }
-            else if ok_lab { if count == 0 { 1.0 } else { 0.4 } }
-            else if count == 0 { 100.0 } else if polar { 150.0 } else { 125.0 };
-        let value,valid = css_number(params[start..pos],scale,angle);
-        if !valid { return INHERIT; }
-        values[count] = value;
-        count += 1;
-        while pos < params.len && css_space(params[pos]) { pos += 1; }
-        if pos >= params.len { break; }
-        if params[pos] == ',' || params[pos] == '/' {
-            if params[pos] == '/' {
-                if count != 3 || comma { return INHERIT; }
-            } else {
-                if count > 1 && !comma { return INHERIT; }
-                comma = true;
-            }
-            pos += 1;
-            while pos < params.len && css_space(params[pos]) { pos += 1; }
-            if pos == params.len { return INHERIT; }
-        } else if comma || count == 3 { return INHERIT; }
-    }
-    if count < 3 { return INHERIT; }
-    let a = values[3];
-    if rgb { return composite_rgba(values[0]/255.0,values[1]/255.0,values[2]/255.0,a,bg); }
-    if hue { return hue_color(values[0],values[1],values[2],name == "hwb",a,bg); }
-    let x = if polar { values[1] * sine(values[2]+90.0) } else { values[1] };
-    let y = if polar { values[1] * sine(values[2]) } else { values[2] };
-    return lab_color(values[0],x,y,ok_lab,a,bg);
-}
-
 fn parse_css_color(raw: const u8[:], background: i64 = INHERIT) -> i64 {
-    let value = trim(raw);
-    if value.len == 0 || value.len > 512 { return INHERIT; }
-    if value[0] == '#' { return css_hex(value,background); }
-    var lower: u8[..512] = [];
-    lower.append(value);
-    to_lower(lower[..]);
-    if lower == "transparent" { return composite_rgba(0.0,0.0,0.0,0.0,background); }
-    if lower[lower.len-1] != ')' { return named_color(lower); }
-    let open = find(lower,"(");
-    if open <= 0 { return INHERIT; }
-    return css_function(lower[..open],lower[open+1..lower.len-1],background);
+    let start = hx::skip_space(raw,0,raw.len);
+    let value = raw[start..hx::trim_space_end(raw,start,raw.len)];
+    if value.len == 0 { return INHERIT; }
+    if value[0] == '#' {
+        let c,ok = css::hex_color(value[1..]);
+        return if ok { css::composite(c,background) } else { INHERIT };
+    }
+    // Normalize only the parser input. The original source offsets are
+    // retained for hover highlights and Tailwind's resolved comments.
+    var normalized: u8[>..] = [];
+    for c,i in value {
+        if c >= 128 { return INHERIT; }
+        if c >= 'A' && c <= 'Z' || (c != ' ' && css_space(c)) {
+            if normalized.len == 0 { normalized.append(value[..i]); }
+            normalized.push(if css_space(c) { ' ' } else { c+32 });
+        } else if normalized.len > 0 { normalized.push(c); }
+    }
+    let channels,ok = css::parse(if normalized.len > 0 { normalized } else { value });
+    return if ok { css::composite(channels,background) } else { INHERIT };
 }
 
 struct CssColor { start: i64, end: i64, rgb: i64 }
