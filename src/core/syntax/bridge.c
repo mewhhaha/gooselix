@@ -15,6 +15,9 @@
  * Version 3 appends subtree size to each slot 1 (highlights) capture.
  * Version 4 adds subtree size, parent start and parent subtree size to
  * slot 7 (rainbows). A missing parent has subtree size zero.
+ * Version 5 uses bit 31 of the range count for an embedded source
+ * slice. Three uint32_t values after the text give the original byte,
+ * row and column. The payload and all byte ranges remain slice-relative.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -26,6 +29,7 @@ enum { MAX_BYTES = 32 * 1024 * 1024, SLOTS = 16 };
 static char *buffer;
 static uint32_t size, capacity;
 static bool full;
+static uint32_t origin; /* Absolute byte at the start of the supplied text. */
 
 static void put(const void *src, uint32_t len) {
     if (full || len > MAX_BYTES - size) { full = true; return; }
@@ -44,8 +48,8 @@ static void string(const char *s, uint32_t n) { number(n); put(s, n); }
 static void name(const char *s) { string(s, s ? strlen(s) : 0); }
 
 static void emit_node(TSNode node, uint32_t parent, const char *field, bool child_for_byte) {
-    number(ts_node_start_byte(node));
-    number(ts_node_end_byte(node));
+    number(ts_node_start_byte(node) - origin);
+    number(ts_node_end_byte(node) - origin);
     number(parent); /* One-based, zero at the root. */
     number(ts_node_is_named(node) | ((uint32_t)child_for_byte << 1));
     name(ts_node_type(node));
@@ -220,15 +224,15 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
         for (uint16_t i = 0; i < match.capture_count; ++i) {
             TSNode node = match.captures[i].node;
             number(match.captures[i].index);
-            number(ts_node_start_byte(node));
-            number(ts_node_end_byte(node));
+            number(ts_node_start_byte(node) - origin);
+            number(ts_node_end_byte(node) - origin);
             number(ts_node_start_point(node).row);
             number(ts_node_end_point(node).row);
             name(ts_node_type(node));
             if (slot == 1 || slot == 7) number(ts_node_descendant_count(node));
             if (slot == 7) {
                 TSNode parent = ts_node_parent(node);
-                number(ts_node_is_null(parent) ? 0 : ts_node_start_byte(parent));
+                number(ts_node_is_null(parent) ? 0 : ts_node_start_byte(parent) - origin);
                 number(ts_node_is_null(parent) ? 0 : ts_node_descendant_count(parent));
             }
             if (slot == 4) {
@@ -239,8 +243,8 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
                     ts_tree_cursor_goto_first_child(&child);
                     do {
                         TSNode item = ts_tree_cursor_current_node(&child);
-                        number(ts_node_start_byte(item));
-                        number(ts_node_end_byte(item));
+                        number(ts_node_start_byte(item) - origin);
+                        number(ts_node_end_byte(item) - origin);
                         number(ts_node_is_named(item));
                     } while (!full && ts_tree_cursor_goto_next_sibling(&child));
                     ts_tree_cursor_delete(&child);
@@ -258,11 +262,32 @@ static TSPoint point(TSPoint p, const char *text, uint32_t from, uint32_t to) {
     return p;
 }
 
+// Keep the coordinates Tree-sitter would see while parsing the whole
+// document. Included ranges exclude the prefix, so no copy is needed.
+typedef struct { const char *text; uint32_t len; } Source;
+static const char *read_slice(void *payload, uint32_t byte, TSPoint pos, uint32_t *n) {
+    (void)pos;
+    Source *src = payload;
+    uint32_t at = byte - origin;
+    if (at >= src->len) { *n = 0; return ""; }
+    *n = src->len - at;
+    return src->text + at;
+}
+
 static void include_ranges(TSParser *parser, const char *text, uint32_t len, uint32_t n) {
+    TSPoint p = {0};
+    origin = 0;
+    if (n >> 31) {
+        uint32_t start[3];
+        if (fread(start, sizeof(start), 1, stdin) != 1 || start[0] > MAX_BYTES - len ||
+            start[1] > start[0] || start[2] > start[0]) exit(4);
+        origin = start[0];
+        p = (TSPoint){start[1], start[2]};
+        n &= 0x7fffffffu;
+    }
     if (n > MAX_BYTES / sizeof(TSRange)) exit(4);
     TSRange *ranges = n ? calloc(n, sizeof(*ranges)) : NULL;
     if (n && !ranges) exit(3);
-    TSPoint p = {0};
     uint32_t at = 0;
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t pair[2];
@@ -272,8 +297,9 @@ static void include_ranges(TSParser *parser, const char *text, uint32_t len, uin
         ranges[i].start_point = p;
         p = point(p, text, pair[0], pair[1]);
         ranges[i].end_point = p;
-        ranges[i].start_byte = pair[0];
-        ranges[i].end_byte = at = pair[1];
+        ranges[i].start_byte = origin + pair[0];
+        ranges[i].end_byte = origin + pair[1];
+        at = pair[1];
     }
     if (!ts_parser_set_included_ranges(parser, ranges, n)) exit(4);
     free(ranges);
@@ -281,6 +307,11 @@ static void include_ranges(TSParser *parser, const char *text, uint32_t len, uin
 
 static TSTree *parse(TSParser *parser, TSTree *old, const char *before, uint32_t old_len,
                      const char *text, uint32_t len) {
+    if (origin) {
+        Source src = {text, len};
+        TSInput input = {&src, read_slice, TSInputEncodingUTF8, NULL};
+        return ts_parser_parse(parser, NULL, input);
+    }
     if (old) {
         uint32_t a = 0, b = old_len, c = len;
         while (a < b && a < c && before[a] == text[a]) ++a;
@@ -346,10 +377,10 @@ int main(int argc, char **argv) {
         if (!tree) status = 1;
         if (!status) {
             if (!slot && (msg[2] >> 31))
-                branch(ts_tree_root_node(tree), msg[1], msg[2] & 0x7fffffffu);
-            else if (!slot) nodes(ts_tree_root_node(tree), msg[1], msg[2]);
+                branch(ts_tree_root_node(tree), msg[1] + origin, msg[2] & 0x7fffffffu);
+            else if (!slot) nodes(ts_tree_root_node(tree), msg[1] + origin, msg[2] + origin);
             else if (!queries[slot]) status = 2;
-            else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot);
+            else captures(queries[slot], ts_tree_root_node(tree), msg[1] + origin, msg[2] + origin, slot);
         }
         if (full) { status = 3; size = 0; }
         if (fwrite(&status, 4, 1, stdout) != 1 || fwrite(&size, 4, 1, stdout) != 1 ||

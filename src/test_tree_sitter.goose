@@ -209,6 +209,37 @@ fn additional_languages() {
     assert(python);
 }
 
+// Reuse a parsed child for different requests. The query cursor and the
+// branch cursor both take absolute bytes, while the reply is slice-relative.
+fn injection_coordinates() {
+    var text: u8[>..] = [];
+    for _ in 420 { text.append("<p>😺</p>\r\n"); }
+    text.append(" <script>x()</script>  <script>function adder(a){ return a+2; }</script>");
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    let at = find(text,"adder");
+    assert(ts::layers("html",text,0,text.len,53010,layers,spans));
+    assert(layers.len == 3);
+    let layer = layers[2];
+    assert(layer.language == "javascript" && layer.start == at-9);
+    if ts::document_coordinates {
+        assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
+        assert(layer.origin.row == 420 && layer.origin.column == 31);
+    }
+    var branch: ts::Node[>..] = [];
+    assert(ts::layer_branch(layer,spans,text,branch,at,53010));
+    var name = false;
+    for &node in branch {
+        if node.start == at && node.end == at+5 && node.kind == "identifier" { name = true; }
+        assert(node.start >= layer.start && node.end <= layer.end);
+    }
+    assert(name);
+    var marks: ts::Mark[>..] = [];
+    var edges: i64[>..] = [];
+    assert(ts::highlight_stack(layers,spans,text,at,at+5,53010,0,marks,false,edges));
+    assert(scope_count(text,marks,"function","adder") == 1);
+}
+
 fn main() {
     bounded_ranges();
     scope_precedence();
@@ -245,6 +276,7 @@ fn main() {
     retained_document();
     alternating_documents();
     format_injection();
+    injection_coordinates();
     javascript_predicates();
     rendering();
     if arg_count() > 2 { additional_languages(); }

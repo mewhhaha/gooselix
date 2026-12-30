@@ -563,8 +563,13 @@ A shared scope stack preserves the surrounding colors across language
 injections. A language entry in `languages.toml` may override the global
 `editor.rainbow-brackets` setting with `rainbow-brackets = true` or
 `rainbow-brackets = false`. Open buffers and file previews both honor it.
-Helpers built for versions 2 and 3 continue to work. Version 3 supports
-subtree sizes for highlight priority. Run `-g build` for parent metadata.
+Version 5 preserves the byte offset, row and byte column of an embedded
+language when passing its source to Tree-sitter. The parser sees the same
+coordinates as in the document even when the fragment arrives on its own.
+This affects error recovery for partial expressions such as preprocessor
+arguments. The editor still accepts helpers built for versions 2 through
+4. Version 3 supports subtree sizes for highlight priority. Rebuild with `gooselix -g build` in the shell to
+use the latest helper.
 
 ## Verification and limits
 

@@ -4,6 +4,7 @@
 namespace ts;
 import std;
 import core.syntax;
+import core.line_ending;
 import core.syntax.query_result;
 import core.syntax.transport;
 import core.search.matcher;
@@ -16,6 +17,7 @@ struct Layer {
     start: i64,
     end: i64,
     parent: i64 = -1,
+    origin: Origin = Origin {},
     depth: i64 = 0,
     id: i64 = -1,
     first: i64 = 0,
@@ -131,7 +133,7 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
     if b < a { return false; }
     return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
                         out,if layer.parent < 0 { revision } else { -1 },
-                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0);
+                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0,layer.origin);
 }
 
 fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&,
@@ -260,7 +262,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:]) {
 
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64,
-                unavailable: bool = false, capacity: i64 = 0) {
+                unavailable: bool = false, capacity: i64 = 0, revision: i64 = -1) {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
@@ -272,6 +274,8 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
     prioritize(queue,results);
     let limit = if capacity > 0 { capacity } else if unavailable { 2048 } else { 128 };
     let host = layers[parent];
+    var origin = host.origin;
+    var previous = host.start;
     for c,i in queue {
         if c.used || layers.len >= limit { continue; }
         let item .= results[c.index];
@@ -305,6 +309,22 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             ancestor = outer.parent;
         }
         if !cycle {
+            // Children are visited in source order. Advance from the
+            // preceding origin to avoid rescanning long single lines.
+            if document_coordinates && layer.start > previous {
+                let piece = text[previous..layer.start];
+                if piece.len >= 4096 && hx::lines_indexed(text.len,revision) {
+                    origin.row = hx::line_number(text,layer.start,revision);
+                    origin.column = layer.start-hx::line_pos(text,origin.row,revision);
+                } else {
+                    let rows = hx::count_newlines(piece,piece.len);
+                    origin.row += rows;
+                    if rows == 0 { origin.column += piece.len; }
+                    else { origin.column = piece.len-hx::line_start(piece,piece.len); }
+                }
+                previous = layer.start;
+            }
+            layer.origin = origin;
             layer_serial += 1;
             layer.id = layer_serial;
             layers.push(layer);
@@ -354,7 +374,7 @@ fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revisi
     index.layers.clear();
     index.spans.clear();
     index.layers.push(root);
-    add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,results.len+1);
+    add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,results.len+1,revision);
     index.revision = revision;
     index.generation = generation;
     true
@@ -397,7 +417,7 @@ fn indexed_layers(index: InjectionIndex&, language: const u8[:], text: const u8[
             }
             if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable) ||
                !indexed_children(index,revision,first,past,out,spans,unavailable) {
-                add_children(i,text,results,out,spans,first,past,unavailable);
+                add_children(i,text,results,out,spans,first,past,unavailable,0,revision);
             }
         }
         i += 1;

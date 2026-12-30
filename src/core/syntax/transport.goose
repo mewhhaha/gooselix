@@ -125,6 +125,8 @@ struct Parser {
 var parsers: Parser[>..] = [];
 var helper: u8[>..] = [];
 var checked: bool = false;
+struct Origin { row: i64 = 0, column: i64 = 0 }
+var document_coordinates: bool = false;
 var subtree_sizes: bool = false;
 var rainbow_parents: bool = false;
 var legacy_node_seek: bool = false;
@@ -166,19 +168,22 @@ fn shutdown() {
 fn installed() -> bool {
     if !checked {
         checked = true;
+        document_coordinates = false;
         rainbow_parents = false;
         subtree_sizes = false;
         legacy_node_seek = false;
         if grammar::runtime(helper) {
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
-            for name in [grammar::EXECUTABLE,grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
+            for name in [grammar::EXECUTABLE,grammar::PARENT_EXECUTABLE,
+                         grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
                 helper.pop_n(helper.len-base);
                 format(helper,"/grammars/",name);
                 if unix::hx_access(helper,1) == 0 {
-                    rainbow_parents = name == grammar::EXECUTABLE;
+                    document_coordinates = name == grammar::EXECUTABLE;
+                    rainbow_parents = document_coordinates || name == grammar::PARENT_EXECUTABLE;
                     subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
-                    legacy_node_seek = name != grammar::EXECUTABLE;
+                    legacy_node_seek = !rainbow_parents;
                     return true;
                 }
             }
@@ -351,7 +356,7 @@ fn receive(handle: i64) -> bool {
 
 fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
-           branch_limit: i64 = -1, injected: bool = false) -> bool {
+           branch_limit: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
     last_error.clear();
     if cancelled() { return false; }
     let id = slot(kind);
@@ -381,8 +386,19 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
     put_u32(header,if reuse { 4294967295 } else { text.len });
     put_u32(header,query.len);
-    put_u32(header,if reuse { 0 } else { ranges.len });
+    // Give embedded parsers absolute document coordinates without
+    // transmitting any source outside this layer. Even a single included
+    // range needs an explicit start when the first token is not byte zero.
+    let shifted = document_coordinates && injected && !reuse && base > 0;
     var encoded: u8[>..] = [];
+    if shifted {
+        if base > MAX_PAYLOAD-text.len { return false; }
+        put_u32(header,2147483648+max(1,ranges.len));
+        put_u32(encoded,base);
+        put_u32(encoded,origin.row);
+        put_u32(encoded,origin.column);
+        if ranges.len == 0 { put_u32(encoded,0); put_u32(encoded,text.len); }
+    } else { put_u32(header,if reuse { 0 } else { ranges.len }); }
     var last = base;
     for span in ranges {
         if reuse { break; }

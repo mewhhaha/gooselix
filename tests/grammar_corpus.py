@@ -74,6 +74,18 @@ def compare(goose, reference, env):
                          f"Got {actual}\nUse --reference to locate differences against Rust.")
     print(f"{count} highlight spans in {files} files matched Helix")
 
+    # The C injection query parses each preprocessor argument as C source.
+    # Tree-sitter recovery for this incomplete declaration depends on its
+    # original byte position. Verify the short and shifted cases separately.
+    path = Path(env["HOME"]) / "offset.c"
+    for prefix, scope in [("", "constant"), (" " * 512, "type"), ("// α 🏃\r\n" * 60, "type")]:
+        path.write_text(prefix + "#undef LOG\n", encoding="utf-8")
+        result = checked("highlight-check", "--dump", "c", path)
+        expected = f'keyword.directive\t"#undef"\n{scope}\t"LOG"\n'.encode()
+        if not result.endswith(expected):
+            raise SystemExit(f"Unexpected preprocessor capture at {len(prefix.encode())} bytes {result[-90:]!r}")
+    print("Embedded C source coordinates matched Helix")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
