@@ -68,19 +68,22 @@ fn sync_services(e: Editor&) {
         }
         var language: u8[>..] = [];
         language.append(syntax::language_name(doc.language));
-        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding,doc.revision);
+        if hidden {
+            svc::prune_scratches() { id => id < e.docs.len && e.docs[id].active };
+        }
+        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding,doc.revision,e.doc);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];
         if hidden {
             for &d,id in e.docs {
-                if id == e.doc || !d.active || d.path.len == 0 { continue; }
+                if id == e.doc || !d.active { continue; }
                 language.clear();
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
                 let local,servers,_ = document_trust(e,d.path);
-                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers);
+                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers,id);
             }
             e.hidden_changed = false;
         }

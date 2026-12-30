@@ -33,17 +33,20 @@ fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64
 }
 
 fn words_enabled() -> bool {
-    if foreground >= 0 { return index_enabled(documents[foreground]); }
+    let source = word_document();
+    if source >= 0 { return index_enabled(documents[source]); }
     word_completion
 }
 
 fn paths_enabled() -> bool {
-    if foreground >= 0 && documents[foreground].paths >= 0 { return documents[foreground].paths == 1; }
+    let source = word_document();
+    if source >= 0 && documents[source].paths >= 0 { return documents[source].paths == 1; }
     path_completion
 }
 
 fn word_threshold() -> i64 {
-    if foreground >= 0 && documents[foreground].trigger > 0 { return documents[foreground].trigger; }
+    let source = word_document();
+    if source >= 0 && documents[source].trigger > 0 { return documents[source].trigger; }
     word_minimum
 }
 
@@ -92,6 +95,7 @@ fn awaiting_words() -> bool { word_work::pending > 0 }
 fn cancel_word_request() { word_work::cancel(); }
 
 fn prepare_word_index() -> bool {
+    let source = word_document();
     expire_words(rpc::now());
     if word_work::invalid || (!background_words && word_work::active()) { stop_word_index(); }
     if word_work::active() {
@@ -99,10 +103,10 @@ fn prepare_word_index() -> bool {
         if !word_work::invalid { return true; }
         stop_word_index();
     }
-    var bytes = if foreground < 0 { buffer.text.len } else { 0 };
+    var bytes = if source < 0 { buffer.text.len } else { 0 };
     for doc, i in documents {
         if doc.version >= 0 && index_enabled(doc) {
-            bytes += if i == foreground { buffer.text.len } else { doc.text.b-doc.text.a };
+            bytes += if i == source { buffer.text.len } else { doc.text.b-doc.text.a };
         }
     }
     if background_words && bytes >= 256*1024 {
@@ -113,11 +117,11 @@ fn prepare_word_index() -> bool {
             word_index::clear();
             for doc, i in documents {
                 if doc.version < 0 || !index_enabled(doc) { continue; }
-                if i == foreground { word_index::adjust(buffer.text,1); }
+                if i == source { word_index::adjust(buffer.text,1); }
                 else { word_index::adjust(stored(doc.text),1); }
                 word_delay::rewind(i);
             }
-            if foreground < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
+            if source < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
         };
         if started {
             word_index::clear();
@@ -130,6 +134,7 @@ fn prepare_word_index() -> bool {
 }
 
 fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
+    let source = word_document();
     if !words_enabled() { return; }
     let edit = completion::word_edit(buffer.text, cursor);
     if edit.anchor >= cursor { return; }
@@ -157,11 +162,11 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
-    if foreground < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
+    if source < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
     word_index::suggestions(query,divisor) { word =>
         local_item(items, word, edit.anchor, cursor);
     };
-    if foreground < 0 { word_delay::replay(-1); word_index::adjust(buffer.text,-1); }
+    if source < 0 { word_delay::replay(-1); word_index::adjust(buffer.text,-1); }
 }
 
 fn poll_words() {

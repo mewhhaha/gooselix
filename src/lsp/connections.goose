@@ -284,9 +284,10 @@ fn send_changes(c: Connection) {
 }
 
 fn suspend_current() -> bool {
-    if foreground >= 0 {
-        if !store_snapshot(foreground, buffer.text) { return false; }
-        documents[foreground].version = buffer.version;
+    let index = word_document();
+    if index >= 0 {
+        if !store_snapshot(index, buffer.text) { return false; }
+        documents[index].version = buffer.version;
     }
     for c in connections {
         if c.wire.handle <= 0 || !c.client.focused { continue; }
@@ -295,6 +296,7 @@ fn suspend_current() -> bool {
         c.client.focused = false;
     }
     foreground = -1;
+    active_scratch = -1;
     true
 }
 

@@ -33,6 +33,9 @@ struct Association {
 var association_pool = slice_pool<Association> {};
 
 struct OpenDocument {
+    // Unnamed buffers share text storage and the dictionary, but never
+    // have a file URI, Git baseline or language-server association.
+    scratch: i64 = -1,
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
@@ -48,6 +51,29 @@ var document_bytes = slice_pool<u8> {};
 var document_text = slice_pool<u8> {};
 var documents: OpenDocument[>..] = [];
 var foreground: i64 = -1;
+var active_scratch: i64 = -1;
+
+fn word_document() -> i64 {
+    if foreground >= 0 { return foreground; }
+    active_scratch
+}
+
+fn scratch_index(owner: i64) -> i64 {
+    if owner < 0 { return -1; }
+    for doc,i in documents { if doc.scratch == owner { return i; } }
+    -1
+}
+
+fn scratch_owner() -> i64 {
+    if active_scratch < 0 { return -1; }
+    documents[active_scratch].scratch
+}
+
+fn prune_scratches<F>() {
+    for doc,i in documents {
+        if doc.scratch >= 0 && !F(doc.scratch) { release_document(i); }
+    }
+}
 
 var word_completion = true;
 var background_words = false;
@@ -112,7 +138,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
-    if index != foreground && (edited || documents[index].indexed) { track_words(index,stored(old),text); }
+    if index != word_document() && (edited || documents[index].indexed) { track_words(index,stored(old),text); }
     release_bytes(old);
     documents[index].text = TextSpan {};
     if text.len == 0 { return true; }
@@ -181,7 +207,7 @@ fn diagnostic_options(user: const u8[:], lang: const u8[:], persistent: u8[>..]&
 }
 
 fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64,
-                local: bool = false, servers: bool = true) -> i64 {
+                local: bool = false, servers: bool = true, scratch: i64 = -1) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
     var language_id: u8[>..] = [];
@@ -200,6 +226,24 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
         version: version, words: words, paths: paths, trigger: trigger,
         severity: severity, persistent: retain_bytes(persistent), ..
     };
+    register_document(doc,scratch)
+}
+
+// Retain the same slot and debounce history across a first save. At this
+// point an unnamed buffer owns only its language, cwd and text snapshot.
+fn register_document(doc: OpenDocument, scratch: i64) -> i64 {
+    if scratch >= 0 {
+        assert(documents[scratch].scratch >= 0 && scratch != active_scratch);
+        let old = documents[scratch];
+        if !index_enabled(doc) { index_document_words(scratch,false); }
+        release_bytes(old.language);
+        release_bytes(old.cwd);
+        let indexed = documents[scratch].indexed;
+        documents[scratch] = doc;
+        documents[scratch].text = old.text;
+        documents[scratch].indexed = indexed;
+        return scratch;
+    }
     for existing, i in documents {
         if existing.version < 0 { documents[i] = doc; return i; }
     }
@@ -207,12 +251,28 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
     documents.len - 1
 }
 
+fn open_scratch(owner: i64, language: const u8[:], cwd: const u8[:], local: bool, version: i64) -> i64 {
+    let index = scratch_index(owner);
+    if index >= 0 {
+        let doc = documents[index];
+        if stored(doc.language) == language && stored(doc.cwd) == cwd && doc.local == local { return index; }
+    }
+    var user: u8[>..] = [];
+    if language.len > 0 { lsp::language_config(cwd,"",local,user); }
+    let words,paths,trigger = completion_options(user,language);
+    let doc = OpenDocument {
+        scratch:owner, cwd:retain_bytes(cwd), language:retain_bytes(language), local:local,
+        servers:false, version:version, words:words, paths:paths, trigger:trigger, ..
+    };
+    register_document(doc,index)
+}
+
 fn index_document_words(index: i64, enable: bool) {
     let doc = documents[index];
     if !enable { publish_words(index); }
     if doc.indexed == enable || doc.version < 0 { return; }
     let delta = if enable { 1 } else { -1 };
-    if index == foreground { word_work::adjust(buffer.text, delta); }
+    if index == word_document() { word_work::adjust(buffer.text, delta); }
     else { word_work::adjust(stored(doc.text), delta); }
     if enable { word_delay::rewind(index,!word_work::active()); }
     documents[index].indexed = enable;
@@ -235,6 +295,7 @@ fn release_document(index: i64) {
     vcs::release_cache(documents[index].git);
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }
+    if index == active_scratch { active_scratch = -1; }
 }
 
 fn close_documents() {

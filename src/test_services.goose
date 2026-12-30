@@ -2778,6 +2778,52 @@ fn test_word_index() {
     assert(word_index::distinct == 0 && word_index::labels.len == 0);
 }
 
+fn test_scratch_words() {
+    svc::set_enabled(false);
+    svc::set_completion(true,false,7,true);
+    svc::sync("", "\n", "markdown", "/", "", -1, 21);
+    let first = svc::active_scratch;
+    assert(first >= 0 && svc::foreground == -1 && svc::word_threshold() == 4);
+    assert(svc::documents[first].uri.b == 0 && !svc::documents[first].servers);
+    svc::sync("", "sharedFirst\n", "markdown", "/", "", -1, 21);
+    svc::sync("", "shar", "text", "/", "", -1, 22);
+    let second = svc::active_scratch;
+    assert(first != second && svc::word_threshold() == 7);
+    svc::complete(null,4);
+    assert(svc::result.menu.len == 0 && word_index::count("sharedFirst") == 0);
+    // Saving a scratch under a real name retains the delayed change
+    // and all previous word counts, even when it is hidden.
+    svc::sync_hidden("/saved.name","sharedFirst\n","text","/","",false,false,21);
+    assert(svc::scratch_index(21) == -1 && svc::document_index("/saved.name") == first);
+    assert(word_index::count("sharedFirst") == 0);
+    svc::expire_words(word_delay::deadline);
+    assert(word_index::count("sharedFirst") == 1);
+    svc::complete(null,4);
+    assert(svc::result.menu == "sharedFirst\tword");
+    svc::clear_result();
+    svc::closed("/saved.name");
+    assert(word_index::count("sharedFirst") == 0);
+
+    svc::sync_hidden("","sharedNext\n","text","/","",false,false,23);
+    svc::complete(null,4);
+    assert(svc::result.menu == "sharedNext\tword");
+    svc::clear_result();
+    svc::sync("", "sharedNext\n", "text", "/", "", -1, 23);
+    svc::sync("", "sharedLast\n", "text", "/", "", -1, 23);
+    assert(word_index::count("sharedNext") == 1 && word_index::count("sharedLast") == 0);
+    svc::prune_scratches() { id => id == 22 };
+    assert(svc::scratch_owner() == -1 && word_delay::deadline < 0);
+    assert(word_index::count("sharedNext") == 0 && word_index::count("sharedLast") == 0);
+    svc::sync("", "shar", "text", "/", "", -1, 22);
+    assert(svc::active_scratch == second && word_index::count("shar") == 1);
+    svc::sync("/new.name", "shar\n", "text", "/", "", -1, 22);
+    assert(svc::active_scratch == -1 && svc::foreground == second);
+    svc::stop();
+    svc::set_enabled(true);
+    svc::set_completion(true);
+    assert(word_index::distinct == 0);
+}
+
 fn test_document_words() {
     svc::set_enabled(false);
     svc::set_completion(true, true, 7);
@@ -4692,6 +4738,7 @@ fn main() {
     test_language_options();
     test_word_index();
     test_document_words();
+    test_scratch_words();
     var launcher: u8[>..] = [];
     if env("GOOSELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
     test_save_options();

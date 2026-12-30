@@ -100,7 +100,7 @@ fn unshadowed(name: const u8[:], start: i64 = 0) -> bool {
 fn destination_open(name: const u8[:], directory: bool) -> bool {
     var current: u8[>..] = [];
     for doc in documents {
-        if doc.version < 0 { continue; }
+        if doc.version < 0 || doc.scratch >= 0 { continue; }
         if !planned_name(stored(doc.file),0,result.operations.len,current) ||
            path::in_tree(current,name,directory) { return true; }
     }

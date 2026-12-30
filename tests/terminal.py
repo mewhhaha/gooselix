@@ -333,6 +333,21 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), b"tifn name_9() {}\n")
 
+    def test_word_completion_between_scratch_buffers(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        path = self.file("large.txt", b"simple test data\n" * 32768)
+        self.start(path.name)
+        self.send(b":new\riuniqueScratchName\x1b[27u:new\riuniqueSc\x18")
+        self.expect(b"uniqueSc")
+        self.no_word_menu()
+        self.send(b"\x18")
+        self.expect(b"uniqueScratchName word", timeout=10)
+        self.send(b"\x0e\r\x1b[27u:w saved.txt\r")
+        self.expect(b"written")
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual((self.root / "saved.txt").read_bytes(), b"uniqueScratchName\n")
+
     def test_word_worker_refilter_and_live_edits(self):
         self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
         body = b"abc def ghi jkl\n" * 32768

@@ -72,8 +72,17 @@ fn policy_changed(index: i64, local: bool, servers: bool) -> bool {
 // Called when an editor buffer is opened or edited without changing focus,
 // including unsaved edits returned by workspace/applyEdit.
 fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-               encoding_name: const u8[:] = "", local: bool = false, servers: bool = true) {
-    if file.len == 0 { return; }
+               encoding_name: const u8[:] = "", local: bool = false, servers: bool = true, owner: i64 = -1) {
+    if file.len == 0 {
+        if owner < 0 || owner == scratch_owner() { return; }
+        let existing = scratch_index(owner);
+        let id = open_scratch(owner,language,cwd,local,revision());
+        if stored(documents[id].text) != text {
+            if !store_snapshot(id,text,unix::document_limit(),existing >= 0) { release_document(id); }
+            else { documents[id].version = revision(); }
+        }
+        return;
+    }
     var index = document_index(file);
     if index >= 0 && index == foreground { return; }
     let policy = policy_changed(index, local, servers);
@@ -84,8 +93,9 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     if index < 0 {
         var user: u8[>..] = [];
         lsp::language_config(cwd, file, local, user);
-        index = new_document(file, cwd, language, user, revision(), local, servers);
-        if !store_snapshot(index, text) { closed(file); return; }
+        let scratch = scratch_index(owner);
+        index = new_document(file, cwd, language, user, revision(), local, servers, scratch);
+        if !store_snapshot(index,text,unix::document_limit(),scratch >= 0) { closed(file); return; }
         ensure_git(index, encoding_name, local);
         restore_diagnostics(index, text);
         bind_document(index, user, "", true);
@@ -116,20 +126,24 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
 }
 
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-        encoding_name: const u8[:] = "", editor_revision: i64 = -1) {
+        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1) {
     let changed = server_config_changed;
     server_config_changed = false;
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
     let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
-                     cwd != buffer.cwd || (foreground < 0 && file.len > 0);
-    if switched && (foreground < 0 || file.len == 0) { stop_word_index(); publish_words(-1); }
+                     cwd != buffer.cwd || (foreground < 0 && file.len > 0) ||
+                     (file.len == 0 && owner != scratch_owner());
+    if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
     if !switched && unchanged(text,editor_revision) { forget_transaction(); return; }
     if switched {
         cancel_signature();
         // Revoke first, before suspend_current could flush a debounced edit.
         if revoked { closed(file, true); }
-        if !suspend_current() { closed(buffer.path); }
+        if !suspend_current() {
+            if active_scratch >= 0 { release_document(active_scratch); }
+            else { closed(buffer.path); }
+        }
         begin_transaction(text, true);
         if changed { stop_servers(); }
         let index = document_index(file);
@@ -146,7 +160,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false, editor_revision);
-        track_words(foreground,buffer.text,text,current_changes);
+        track_words(word_document(),buffer.text,text,current_changes);
         map_diagnostics(text);
     }
     clear_groups();
@@ -160,7 +174,11 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             lsp::language_config(cwd, file, trusted, user);
             foreground = document_index(file);
             if foreground < 0 {
-                foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed);
+                let scratch = scratch_index(owner);
+                foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
+                if scratch >= 0 && stored(documents[scratch].text) != text {
+                    track_words(scratch,stored(documents[scratch].text),text);
+                }
                 restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
@@ -174,8 +192,16 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             bind_document(foreground, user, "", true);
             release_bytes(documents[foreground].text);
             documents[foreground].text = TextSpan {};
+        } else if owner >= 0 {
+            let existing = scratch_index(owner);
+            active_scratch = open_scratch(owner,language,cwd,trusted,buffer.version);
+            let snapshot = documents[active_scratch].text;
+            if existing >= 0 && stored(snapshot) != text { track_words(active_scratch,stored(snapshot),text); }
+            release_bytes(snapshot);
+            documents[active_scratch].text = TextSpan {};
         }
     }
+    if active_scratch >= 0 { documents[active_scratch].version = buffer.version; }
     let edited = foreground >= 0 && documents[foreground].version != buffer.version;
     if edited { vcs::update_document(active_diff(), rpc::now(), false); }
     if foreground >= 0 { documents[foreground].version = buffer.version; }
