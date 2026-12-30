@@ -53,7 +53,7 @@ struct CursorGraphics {
     placement_pending: bool = false,
     compress: bool = true,
     slot: i64 = 0,
-    rgba: u8[>..] = [],
+    pixels: u32[>..] = [],
 }
 
 fn ansi_level(value: i64) -> i64 { if value == 0 { 0 } else { 55 + 40 * value } }
@@ -285,36 +285,42 @@ fn horizontal_span(poly: const Polygon&, y: f64) -> PixelSpan {
     PixelSpan { first: first, past: past }
 }
 
-fn paint_row(pixels: u8[:], spans: PixelSpan[2], origin: i64, rgb: i64, alpha: i64) -> bool {
-    let left: f64 = origin;
-    let right: f64 = origin + pixels.len/4;
-    let start = clamp(floor(min(spans[0].first,spans[1].first)),left,right) as i64;
-    let end = clamp(ceil(max(spans[0].past,spans[1].past)),left,right) as i64;
-    if start >= end { return false; }
-    let r = ((rgb >> 16) & 255) as u8;
-    let g = ((rgb >> 8) & 255) as u8;
-    let b = (rgb & 255) as u8;
-    let inside_start = max(spans[0].first,spans[1].first) - 0.25;
-    let inside_end = min(spans[0].past,spans[1].past) - 0.75;
+// Pixels occupy one little-endian RGBA word in WebAssembly memory.
+// Only edge pixels need four coverage samples. The fully covered span
+// between them is one constant fill, including very wide block cursors.
+fn paint_edge(pixels: u32[:], spans: PixelSpan[2], origin: i64, rgb: u32, alpha: i64) -> bool {
     var painted = false;
-    for x in start..end {
-        var coverage = 4;
-        if x < inside_start || x >= inside_end {
-            coverage = 0;
-            for span in spans {
-                if x+0.25 >= span.first && x+0.25 < span.past { coverage += 1; }
-                if x+0.75 >= span.first && x+0.75 < span.past { coverage += 1; }
-            }
+    for &pixel,i in pixels {
+        let x = origin+i;
+        var coverage = 0;
+        for span in spans {
+            if x+0.25 >= span.first && x+0.25 < span.past { coverage += 1; }
+            if x+0.75 >= span.first && x+0.75 < span.past { coverage += 1; }
         }
         if coverage == 0 { continue; }
         painted = true;
-        let at = (x-origin)*4;
-        pixels[at] = r;
-        pixels[at+1] = g;
-        pixels[at+2] = b;
-        pixels[at+3] = ((alpha*coverage+2)/4) as u8;
+        pixel = rgb | ((((alpha*coverage+2)/4) as u32) << 24);
     }
     painted
+}
+
+fn paint_row(pixels: u32[:], spans: PixelSpan[2], origin: i64, rgb: u32, alpha: i64) -> bool {
+    let left: f64 = origin;
+    let right: f64 = origin + pixels.len;
+    let first = clamp(floor(min(spans[0].first,spans[1].first)),left,right);
+    let last = clamp(ceil(max(spans[0].past,spans[1].past)),left,right);
+    if first >= last { return false; }
+    let inside = clamp(ceil(max(spans[0].first,spans[1].first)-0.25),first,last);
+    let past = clamp(ceil(min(spans[0].past,spans[1].past)-0.75),inside,last);
+    let a = (first as i64)-origin;
+    let b = (inside as i64)-origin;
+    let c = (past as i64)-origin;
+    let d = (last as i64)-origin;
+    let color = rgb | ((alpha as u32) << 24);
+    for &pixel in pixels[b..c] { pixel = color; }
+    let l = a < b && paint_edge(pixels[a..b],spans,origin+a,rgb,alpha);
+    let r = c < d && paint_edge(pixels[c..d],spans,origin+c,rgb,alpha);
+    l || b < c || r
 }
 
 fn cursor_frame(g: CursorGraphics&, now: i64) -> Rect {
@@ -325,15 +331,17 @@ fn cursor_frame(g: CursorGraphics&, now: i64) -> Rect {
         let raster = raster_bounds(q,pixel_bounds(g.target.context));
         let size = area(raster);
         if size > 0 && size <= MAX_FRAME_PIXELS && poly.points.len >= 3 {
-            g.rgba.clear();
-            g.rgba.resize(size*4,0);
+            g.pixels.clear();
+            g.pixels.resize(size,0);
+            let color = g.target.rgb;
+            let rgb = (((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255)) as u32;
             let alpha = if active { 230 } else { 255 };
             var painted = false;
             for row in raster.height {
                 let y = raster.y + row;
                 let spans: PixelSpan[2] = [horizontal_span(poly,y + 0.25),horizontal_span(poly,y + 0.75)];
-                let offset = row*raster.width*4;
-                if paint_row(g.rgba[offset..offset+raster.width*4],spans,raster.x,g.target.rgb,alpha) {
+                let offset = row*raster.width;
+                if paint_row(g.pixels[offset..offset+raster.width],spans,raster.x,rgb,alpha) {
                     painted = true;
                 }
             }

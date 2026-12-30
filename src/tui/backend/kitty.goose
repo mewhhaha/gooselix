@@ -67,7 +67,7 @@ fn clear(g: tui::CursorGraphics&, out: u8[>..]&) {
     g.target = tui::CursorTarget {};
     g.started = -1;
     g.next_tick = -1;
-    g.rgba.clear();
+    g.pixels.clear();
 }
 
 fn write_chunks(out: u8[>..]&, data: const u8[:], frame: bool) {
@@ -105,7 +105,7 @@ fn draw_image(g: tui::CursorGraphics&, area: tui::Rect, out: u8[>..]&) {
     position(out,area,c);
     format(out,"\x1b_Ga=T,t=d,f=32,i=",g.image_id+g.slot,",p=1,s=",area.width,",v=",area.height,
         ",X=",area.x%c.cell_width,",Y=",area.y%c.cell_height,",z=-1,C=1,q=2");
-    write_rgba(out,g.rgba,false,g.compress);
+    write_rgba(out,bytes_of(g.pixels),false,g.compress);
     out.append("\x1b8");
     g.visible = true;
 }
@@ -137,7 +137,7 @@ fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> b
     for &duration in g.durations { duration = max(0,duration-elapsed); }
     let mark = out.len;
     delete_image(out,id);
-    var root: u8[>..] = [];
+    var root: u32[>..] = [];
     for i in count {
         let time_ms = ms*i/steps;
         let gap = max(1,ms*(i+1)/steps-time_ms);
@@ -152,18 +152,19 @@ fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> b
         let x = frame.x-canvas.x;
         let y = frame.y-canvas.y;
         if i == 0 {
-            root.resize(bytes,0);
+            root.resize(tui::area(canvas),0);
             for row in frame.height {
-                let offset = ((y+row)*canvas.width+x)*4;
-                for byte in frame.width*4 { root[offset+byte] = g.rgba[row*frame.width*4+byte]; }
+                let offset = (y+row)*canvas.width+x;
+                let start = row*frame.width;
+                root[offset..offset+frame.width].copy_from(g.pixels[start..start+frame.width]);
             }
             format(out,"\x1b_Ga=t,t=d,f=32,i=",id,",s=",canvas.width,",v=",canvas.height,",N=1,q=2");
-            write_rgba(out,root,false,g.compress);
+            write_rgba(out,bytes_of(root),false,g.compress);
             format(out,"\x1b_Ga=a,i=",id,",r=1,z=",gap,",q=2;\x1b\\");
         } else {
             format(out,"\x1b_Ga=f,t=d,f=32,i=",id,",s=",frame.width,",v=",frame.height,
                    ",x=",x,",y=",y,",X=1,Y=0,z=",gap,",N=1,q=2");
-            write_rgba(out,g.rgba,true,g.compress);
+            write_rgba(out,bytes_of(g.pixels),true,g.compress);
         }
         if g.started < 0 { break; }
     }

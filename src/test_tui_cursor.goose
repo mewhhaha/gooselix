@@ -13,12 +13,12 @@ fn test_geometry() {
     let b = tui::cursor_target(o,bounds,37,8,tui::BLOCK,1,0x3388cc);
     assert(tui::observe(g,a,0));
     assert(tui::cursor_frame(g,0) == tui::rect(24,64,8,16));
-    assert(g.rgba.len == 512 && g.rgba[0] == 0x33 && g.rgba[3] == 255);
+    assert(g.pixels.len == 128 && g.pixels[0] == 0xffcc8833);
     assert(tui::observe(g,b,1));
     assert(tui::animation_end(g) == 120000001);
     for i in 121 {
         let r = tui::cursor_frame(g,1+i*1000000);
-        assert(tui::area(r) > 0 && g.rgba.len == tui::area(r)*4);
+        assert(tui::area(r) > 0 && g.pixels.len == tui::area(r));
     }
     assert(tui::cursor_frame(g,120000001) == b.pixels);
     let rev = tui::cursor_target(o,bounds,0,9,tui::BLOCK,2,tui::INDEXED+9);
@@ -212,7 +212,7 @@ fn sample_frames() {
                 out.clear();
                 format(out,r.x," ",r.y," ",r.width," ",r.height,"\n");
                 write_stdout(out);
-                if tui::area(r) > 0 { write_stdout(g.rgba); }
+                if tui::area(r) > 0 { write_stdout(bytes_of(g.pixels)); }
             }
             i += 4;
         }

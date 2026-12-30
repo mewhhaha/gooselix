@@ -660,6 +660,11 @@ to use the latest helper.
   against the fork's `cursor_graphics.rs`. The same test independently
   decodes 144 Ghostty playback clips and checks each frame's rectangle,
   timing and pixel data, then retargets the cursor during playback.
+- `make bench-cursor` measures small movements and long horizontal and
+  diagonal jumps. It times rasterization, preparation of a timed Kitty
+  frame and preparation of a Ghostty clip separately. Each result gives
+  the best of three runs in nanoseconds per operation and the mean size
+  of the raw or encoded result. It checks the byte count across runs.
 - `python3 -B tests/tui_prompt.py` times the first `:open` directory
   listing, six filtered queries and repeated Tab and Shift-Tab presses
   through a pseudo-terminal. It creates 25,000 empty files in a temporary
