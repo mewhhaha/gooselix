@@ -206,8 +206,9 @@ class Session(terminal.Terminal):
         # modified worktree. Explicit reload fetches the new file contents.
         self.assertEqual(self.source.read_text(), "changed outside\n")
         self.send(b":reload\r")
-        self.expect(b"changed outside")
-        self.expect("▍".encode())
+        until = time.monotonic() + 5
+        while "▍changed outside" not in "".join(self.frames.rows.get(0, [])):
+            self.read(until - time.monotonic())
         self.send(b":diffget\r")
         self.expect(b"Reset 1 change")
         self.send(b":qa!\r")
@@ -245,8 +246,62 @@ exec "$ORIGINAL_GIT" "$@"
         self.expect("▍".encode())
         self.send(b" g")
         self.expect(b"unstaged")
-        self.send(b"more\r")
+        self.send(b"more")
         self.expect(b"more text.rs")
+        self.send(b"\r")
+        self.expect(b"more text.rs")
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_cancel_git_picker(self):
+        Motions.git(self, "init", "--initial-branch=cancel")
+        wrapper = self.file("bin/git", b"""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = status ]; then
+        echo waiting > .git/scanning
+        i=0
+        while [ ! -f .git/proceed ] && [ "$i" -lt 400 ]; do
+            sleep 0.02
+            i=$((i+1))
+        done
+    fi
+done
+exec "$ORIGINAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"],
+                        ORIGINAL_GIT=shutil.which("git"), GOOSELIX_LSP="")
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(b"unstaged")
+        gate = self.root / ".git/scanning"
+        until = time.monotonic() + 2
+        while not gate.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertTrue(gate.is_file())
+        self.send(b"part\x1b[27uAediting\x1b[27u")
+        self.expect(b"editing")
+        self.file(".git/proceed")
+        # A stale status job cannot reopen the picker over subsequent input.
+        self.send(b"A buffer\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "prediting buffer\n")
+
+    def test_git_rename_chain(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=moves")
+        first = self.file("a", b"double rename\n")
+        Motions.git(self, "add", self.source.name, first.name)
+        Motions.git(self, "commit", "-m", "Original")
+        Motions.git(self, "mv", first.name, "b")
+        (self.root / "b").rename(self.root / "c")
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(b"unstaged")
+        self.send(b"%staged renamed %unstaged renamed")
+        self.expect(b"a -> b -> c")
+        self.send(b"\r")
+        self.expect(b"double rename")
         self.send(b":qa!\r")
         self.finish()
 

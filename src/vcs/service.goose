@@ -125,9 +125,7 @@ fn dispatch_lookups(now: i64, flush: bool) {
 
 fn load_base(cache: vcs::Cache&, bytes: const u8[:]) {
     var utf8: u8[>..] = [];
-    var name: u8[>..] = [];
-    var bom = false;
-    if encoding::decode(bytes, vcs::bytes(cache.encoding), utf8, name, bom) {
+    if vcs::decode_base(bytes, vcs::bytes(cache.encoding), utf8) {
         vcs::update_diff_base(cache.diff, utf8, rpc::now());
     }
 }
@@ -136,13 +134,7 @@ fn finish_lookup(job: vcs::GitJob&) {
     if !matches_lookup(job) { vcs::cancel_job(job); return; }
     let cache .= documents[job.document].git;
     vcs::set_branch(cache, job.branch);
-    if job.success {
-        if job.crlf {
-            var converted: u8[>..] = [];
-            vcs::convert_lines(job.data, true, converted);
-            load_base(cache, converted);
-        } else { load_base(cache, job.data); }
-    }
+    if job.success { load_base(cache, job.data); }
     vcs::cancel_job(job);
     event::request_redraw(redraw);
 }
@@ -170,7 +162,7 @@ fn poll_git(flush: bool) {
         }
     }
     if status_job.step == vcs::Step.Idle { return; }
-    if status_version != buffer.version { vcs::cancel_job(status_job); }
+    if status_version != buffer.version || (git_async && !menu.changed_files) { vcs::cancel_job(status_job); }
     else if vcs::pump_job(status_job, !git_async) && !busy() {
         show_changed_files();
         vcs::cancel_job(status_job);
@@ -233,6 +225,12 @@ fn reset_change(start: i64, end: i64) {
 
 fn changed_file_picker() {
     status_version = buffer.version;
+    if git_async {
+        begin_menu("Changed files", buffer.version);
+        menu.changed_files = true;
+        result.empty_menu = true;
+        result.preview = true;
+    }
     vcs::start_status(status_job, buffer.cwd);
 }
 
@@ -242,8 +240,13 @@ fn show_changed_files() {
         else { status("Unable to read Git status", event::Severity.Error); }
         return;
     }
-    begin_menu("Changed files");
-    let ok = vcs::parse_status(status_job.output) { change =>
+    begin_menu("Changed files", buffer.version);
+    result.refresh_menu = git_async;
+    result.preview = true;
+    let combined = status_job.data.len > 0;
+    let raw = if combined { status_job.data[..] } else { status_job.output[..] };
+    let blobs = if combined { status_job.output[..] } else { status_job.output[..0] };
+    let ok = vcs::merged_status(status_job.cwd, raw, blobs) { change =>
         var name: u8[>..] = [];
         path::join(status_job.cwd, change.path, name);
         var label: u8[>..] = [];
@@ -253,6 +256,11 @@ fn show_changed_files() {
             var original: u8[>..] = [];
             path::join(status_job.cwd, change.from, original);
             format(label, path::relative(original, buffer.cwd), " -> ");
+        }
+        if change.via.len > 0 {
+            var intermediate: u8[>..] = [];
+            path::join(status_job.cwd, change.via, intermediate);
+            format(label, path::relative(intermediate, buffer.cwd), " -> ");
         }
         label.append(path::relative(name, buffer.cwd));
         add_row([staged, unstaged, label[..]], Item {}, name);
@@ -270,7 +278,9 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     poll_git(true);
     if !active_diff().valid {
         if reset { status("Diff is not available in the current buffer", event::Severity.Error); }
-        else { status("Diff is not available in current buffer"); }
+        else if name != "goto_first_change" && name != "goto_last_change" {
+            status("Diff is not available in current buffer");
+        }
         return true;
     }
     if reset { reset_change(start, end); return true; }

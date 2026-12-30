@@ -81,7 +81,9 @@ fn unresolved(dir: const u8[:], target: const u8[:], err: u8[>..]&) {
 
 fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool {
     var root: u8[>..] = [];
-    let dir = path::parent(file);
+    var actual: u8[>..] = [];
+    if !vcs::real_file(file, actual) { actual.clear(); actual.append(file); }
+    let dir = path::parent(actual);
     if !vcs::get_root(dir, root) {
         format(err, "failed to discover git repo: Could not find a git repository in '", dir, "' or in any of its parents");
         return false;
@@ -108,9 +110,16 @@ fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
         return false;
     }
     args.clear();
-    format(args, "ls-tree\x00-z\x00", base, "\x00--\x00", vcs::basename(file));
+    format(args, "ls-tree\x00-z\x00", base, "\x00--\x00", vcs::basename(actual));
     var listing: u8[>..] = [];
     if vcs::git(dir, args, listing) {
+        let entry_kind = if starts_with(listing, "040000 tree ") { "Tree" }
+                         else if starts_with(listing, "120000 blob ") { "Link" }
+                         else if starts_with(listing, "160000 commit ") { "Commit" } else { "" };
+        if entry_kind.len > 0 {
+            format(err, "entry at ", actual, " is not a file but a ", entry_kind);
+            return false;
+        }
         let tab = find(listing, "\t");
         if tab == 52 || tab == 76 {
             let hash = listing[12..tab];
@@ -123,6 +132,8 @@ fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
             }
         }
     }
+    let attr = vcs::read_attributes(dir, vcs::basename(actual));
+    if vcs::encoding_error(attr, err) { return false; }
     format(err, "Cannot read Git revision '", target, "'");
     false
 }

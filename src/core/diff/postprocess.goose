@@ -93,8 +93,8 @@ struct Slider {
     opposite_start: i64, opposite_end: i64,
 }
 
-fn earlier(h: Slider&, ids: const i64[:], changed: bool[:], other: const bool[:]) -> bool {
-    if h.start == 0 || ids[h.start - 1] != ids[h.end - 1] { return false; }
+fn earlier(h: Slider&, text: const u8[:], offsets: const i64[:], changed: bool[:], other: const bool[:]) -> bool {
+    if h.start == 0 || text[offsets[h.start - 1]..offsets[h.start]] != text[offsets[h.end - 1]..offsets[h.end]] { return false; }
     h.end--;
     changed[h.start - 1] = true;
     changed[h.end] = false;
@@ -104,8 +104,8 @@ fn earlier(h: Slider&, ids: const i64[:], changed: bool[:], other: const bool[:]
     true
 }
 
-fn later(h: Slider&, ids: const i64[:], changed: bool[:], other: const bool[:]) -> bool {
-    if h.end == ids.len || ids[h.start] != ids[h.end] { return false; }
+fn later(h: Slider&, text: const u8[:], offsets: const i64[:], changed: bool[:], other: const bool[:]) -> bool {
+    if h.end + 1 == offsets.len || text[offsets[h.start]..offsets[h.start + 1]] != text[offsets[h.end]..offsets[h.end + 1]] { return false; }
     changed[h.start] = false;
     changed[h.end] = true;
     h.start++;
@@ -115,7 +115,7 @@ fn later(h: Slider&, ids: const i64[:], changed: bool[:], other: const bool[:]) 
     true
 }
 
-fn slide(text: const u8[:], offsets: const i64[:], ids: const i64[:],
+fn slide(text: const u8[:], offsets: const i64[:],
          changed: bool[:], other: const bool[:]) {
     var i = 0;
     var j = 0;
@@ -131,11 +131,11 @@ fn slide(text: const u8[:], offsets: const i64[:], ids: const i64[:],
         // A slide can absorb a neighbor. Repeat until the extent is stable,
         // preferring one replacement over separate deletions and insertions.
         while true {
-            while earlier(h, ids, changed, other) {}
+            while earlier(h, text, offsets, changed, other) {}
             first = h.end;
             replacement = h.opposite_start != h.opposite_end;
             let size = h.end - h.start;
-            while later(h, ids, changed, other) {
+            while later(h, text, offsets, changed, other) {
                 if h.opposite_start != h.opposite_end { replacement = true; }
             }
             if size == h.end - h.start { break; }
@@ -143,7 +143,7 @@ fn slide(text: const u8[:], offsets: const i64[:], ids: const i64[:],
         if first < h.end {
             let target = if replacement { first } else { choose_split(text, offsets, h.start, h.end, first) };
             while h.end > target && (!replacement || h.opposite_start == h.opposite_end) {
-                if !earlier(h, ids, changed, other) { break; }
+                if !earlier(h, text, offsets, changed, other) { break; }
             }
         }
         i = h.end;

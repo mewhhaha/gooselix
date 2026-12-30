@@ -112,7 +112,8 @@ fn line_range(input: const u8[:], index: const Index&, args: const Arguments&, e
 fn base_line_visible(input: const u8[:], index: const Index&, hunks: const vcs::Hunk[:], scalar: i64) -> bool {
     let pos = position(input, index, scalar);
     if pos.line_start == index.chars { return false; }
-    return vcs::hunk_at(hunks, pos.row, false, true) >= 0;
+    let at = vcs::hunk_at(hunks, pos.row, false, true);
+    return at >= 0 && pos.row < hunks[at].before_end;
 }
 
 fn new_anchor(s: Store&, input: const u8[:], index: const Index&, start: i64, end: i64, reference: Field) -> Anchor {

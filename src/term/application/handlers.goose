@@ -90,7 +90,7 @@ fn service_result(e: Editor&) {
             if svc::result.refresh_menu {
                 // A workspace-symbol reply replaces its rows while preserving
                 // the user's query, cursor and preview visibility.
-                if e.picker != "service" || !e.dynamic_symbols { return; }
+                if e.picker != "service" || e.title != svc::result.title { return; }
                 e.choices.clear();
                 e.targets.clear();
                 e.choice_data.clear();

@@ -19,10 +19,12 @@ fn kind(h: Hunk) -> const u8[:] {
 
 fn perform_diff(base: const u8[:], cache: const i64[:], doc: const u8[:], hunks: Hunk[>..]&) -> bool {
     hunks.clear();
-    var input = diff::Input {};
-    if !index_document(base, cache, doc, input) { return false; }
+    if base.len > MAX_DIFF_BYTES || cache.len < 2 || cache[cache.len - 1] != base.len { return false; }
+    if base == doc { return true; }
+    var after: i64[>..] = [];
+    if !index_document(doc, after) { return false; }
     var changes: diff::Change[>..] = [];
-    diff::line_changes(base, doc, input, changes);
+    diff::line_changes(base, doc, cache, after, changes);
     for c in changes {
         hunks.push(Hunk { c.start, c.end, c.a, c.b });
     }
@@ -71,7 +73,9 @@ fn hunk_at(hunks: const Hunk[:], line: i64, include_removal: bool = true, invert
     let at = (if next < 0 { hunks.len } else { next }) - 1;
     if at < 0 { return -1; }
     let h = nth_hunk(hunks, at, inverted);
-    if h.after_end > line || (include_removal && h.after_start == line) { return at; }
+    // An exact binary-search hit in Diff::hunk_at also returns a pure
+    // deletion. The removal flag only applies to the predecessor case.
+    if h.after_start == line || h.after_end > line { return at; }
     -1
 }
 

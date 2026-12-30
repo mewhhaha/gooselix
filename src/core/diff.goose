@@ -43,16 +43,6 @@ fn intern_lines(table: dictionary<const u8[:],i64>&, text: const u8[:], offsets:
     }
 }
 
-fn lines(before: const u8[:], after: const u8[:], input: Input&, limit: i64) -> bool {
-    if !index_lines(before, input.before_offsets, limit) ||
-       !index_lines(after, input.after_offsets, limit) { return false; }
-    var table = dictionary<const u8[:],i64> {};
-    intern_lines(table, before, input.before_offsets, input.before);
-    intern_lines(table, after, input.after_offsets, input.after);
-    input.tokens = table.count;
-    true
-}
-
 fn continuation(b: u8) -> bool { (b & 192) == 128 }
 
 fn characters(text: const u8[:], ids: i64[>..]&, offsets: i64[>..]&, limit: i64) -> bool {
@@ -196,18 +186,7 @@ fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
     }
 }
 
-fn compute(input: const Input&, before: const u8[:], after: const u8[:], out: Change[>..]&) {
-    out.clear();
-    var removed: bool[>..] = [];
-    var added: bool[>..] = [];
-    removed.resize(input.before.len, false);
-    added.resize(input.after.len, false);
-    if input.tokens == 0 { myers(input.before, input.after, removed, added); }
-    else {
-        histogram_masks(input, removed, added);
-        slide(after, input.after_offsets, input.after, added, removed);
-        slide(before, input.before_offsets, input.before, removed, added);
-    }
+fn collect_changes(removed: const bool[:], added: const bool[:], out: Change[>..]&) {
     var i = 0;
     var j = 0;
     while i < removed.len || j < added.len {
@@ -219,9 +198,52 @@ fn compute(input: const Input&, before: const u8[:], after: const u8[:], out: Ch
     }
 }
 
-fn line_changes(before: const u8[:], after: const u8[:], input: const Input&, out: Change[>..]&) {
-    if before == after { out.clear(); return; }
-    compute(input, before, after, out);
+fn character_changes(input: const Input&, out: Change[>..]&) {
+    out.clear();
+    var removed: bool[>..] = [];
+    var added: bool[>..] = [];
+    removed.resize(input.before.len, false);
+    added.resize(input.after.len, false);
+    myers(input.before, input.after, removed, added);
+    collect_changes(removed, added, out);
+}
+
+// A one-line edit in a large document should not intern millions of
+// unchanged lines twice. Trim only complete common lines, exactly as the
+// histogram pass does, keeping full masks so the indentation heuristic
+// can still slide hunks across the boundaries of that common region.
+fn line_changes(before: const u8[:], after: const u8[:], old: const i64[:], new: const i64[:],
+                out: Change[>..]&) {
+    out.clear();
+    if before == after { return; }
+    var a = old.len - 1;
+    var b = new.len - 1;
+    var start = 0;
+    while start < min(a, b) && before[old[start]..old[start + 1]] == after[new[start]..new[start + 1]] {
+        start++;
+    }
+    while a > start && b > start && before[old[a - 1]..old[a]] == after[new[b - 1]..new[b]] {
+        a--;
+        b--;
+    }
+    var removed: bool[>..] = [];
+    var added: bool[>..] = [];
+    removed.resize(old.len - 1, false);
+    added.resize(new.len - 1, false);
+    if a == start || b == start {
+        for i in start..a { removed[i] = true; }
+        for i in start..b { added[i] = true; }
+    } else {
+        var input = Input {};
+        var table = dictionary<const u8[:], i64> {};
+        intern_lines(table, before, old[start..a + 1], input.before);
+        intern_lines(table, after, new[start..b + 1], input.after);
+        input.tokens = table.count;
+        histogram_masks(input, removed[start..a], added[start..b]);
+    }
+    slide(after, new, added, removed);
+    slide(before, old, removed, added);
+    collect_changes(removed, added, out);
 }
 
 fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..]&) {
@@ -235,7 +257,7 @@ fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..
         return;
     }
     var changes: Change[>..] = [];
-    compute(chars, "", "", changes);
+    character_changes(chars, changes);
     for c in changes {
         emit(result, Change {
             v.start + chars.before_offsets[c.start], v.start + chars.before_offsets[c.end],
@@ -247,17 +269,18 @@ fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..
 fn compare_ropes(before: const u8[:], after: const u8[:], changes: Change[>..]&) {
     changes.clear();
     if before == after { return; }
-    var input = Input {};
-    if !lines(before, after, input, 64 * 65535) {
+    var old: i64[>..] = [];
+    var new: i64[>..] = [];
+    if !index_lines(before, old, 64 * 65535) || !index_lines(after, new, 64 * 65535) {
         refine(before, after, Change { 0, before.len, 0, after.len }, changes);
         return;
     }
     var hunks: Change[>..] = [];
-    line_changes(before, after, input, hunks);
+    line_changes(before, after, old, new, hunks);
     for h in hunks {
         refine(before, after, Change {
-            input.before_offsets[h.start], input.before_offsets[h.end],
-            input.after_offsets[h.a], input.after_offsets[h.b],
+            old[h.start], old[h.end],
+            new[h.a], new[h.b],
         }, changes);
     }
 }

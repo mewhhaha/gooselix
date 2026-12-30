@@ -520,6 +520,39 @@ def malformed(r):
     assert sidecar.read_bytes() == raw.encode()
 
 
+def attributes(r):
+    r.init({"mixed": "line 1\nline 2\r\nline 3\n", "ident": "id $Id$ marker\n",
+            "enc": "café\n", "sub/file": "first\nsecond\n", "dir/in": "text\n"})
+    r.git("tag", "main")
+    r.git("config", "filter.example.smudge", "touch .git/ran-smudge")
+    r.write("enc", "new\n")
+
+    def snapshot(file, expected):
+        result = r.review("start", file)
+        review = result["review"]
+        assert review["branch"] == "main"
+        assert review["snapshot"]["base_content_hash"] == hashlib.sha256(expected.encode()).hexdigest(), result
+
+    r.write(".gitattributes", "mixed text eol=crlf filter=example\nident ident\n")
+    snapshot("mixed", "line 1\r\nline 2\r\nline 3\r\n")
+    assert not (r.root / ".git/ran-smudge").exists()
+    oid = r.git("rev-parse", "HEAD:ident")
+    snapshot("ident", f"id $Id: {oid}$ marker\n")
+    r.write(".gitattributes", "mixed text=auto eol=crlf\nenc working-tree-encoding=ISO-8859-1\n")
+    snapshot("mixed", "line 1\nline 2\r\nline 3\n")
+    snapshot("enc", "caf�\n")
+    r.write(".gitattributes", "enc working-tree-encoding=unknown\n")
+    r.review("start", "enc", error="isn't available")
+    r.write(".gitattributes", "enc working-tree-encoding\n")
+    r.review("start", "enc", error="cannot be booleans")
+    (r.root / "link").symlink_to("sub/file")
+    snapshot("link", "first\nsecond\n")
+    (r.root / "dir/in").unlink()
+    (r.root / "dir").rmdir()
+    r.write("dir", "new")
+    r.review("start", "dir", error="not a file but a Tree")
+
+
 def revisions(r):
     r.init({"tracked": "first\n"})
     r.write("tracked", "second\n")
@@ -558,7 +591,7 @@ def main():
     args = parser.parse_args()
     checks = 0
     for test in (sessions, ambiguity, relocation_map, storage, json_compatibility, migration,
-                 deleted, directory, errors, malformed, revisions, concurrent):
+                 deleted, directory, errors, malformed, attributes, revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

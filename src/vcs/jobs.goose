@@ -5,14 +5,16 @@ namespace vcs;
 import vcs.git;
 import platform.linux;
 
-enum Step { Idle, Head, Tree, Blob, Attributes, AutoCRLF, Root, Drivers, Status, Complete }
+enum Step { Idle, Head, Tree, Blob, Attributes, AutoCRLF, Root, Drivers, Status, IndexBlobs, Complete }
 root struct GitJob {
     step: Step = Step.Idle,
     document: i64 = -1, ticket: i64 = 0,
     handle: i64 = 0, deadline: i64 = 0,
     cwd: u8[>..] = [], name: u8[>..] = [],
     output: u8[>..] = [], data: u8[>..] = [], branch: u8[>..] = [],
-    trusted: bool = false, success: bool = false, crlf: bool = false,
+    oid: u8[..64] = [], relative: u8[>..] = [], attr: Attributes = Attributes {},
+    trusted: bool = false, success: bool = false,
+    queries: u8[>..] = [], written: i64 = 0,
 }
 
 var retiring: i64[>..] = [];
@@ -50,9 +52,13 @@ fn cancel_job(job: GitJob&) {
     job.output.clear();
     job.data.clear();
     job.branch.clear();
+    job.queries.clear();
+    job.written = 0;
     job.trusted = false;
     job.success = false;
-    job.crlf = false;
+    job.oid.clear();
+    job.relative.clear();
+    job.attr = Attributes {};
     reap_jobs();
 }
 
@@ -68,19 +74,20 @@ fn next_step(job: GitJob&, step: Step, args: const u8[:]) {
     job.output.clear();
     job.handle = proc::spawn("git", argv, job.cwd);
     if job.handle <= 0 { finish_job(job, false); return; }
-    let _ = unix::hx_eof(proc::children[job.handle - 1].io);
+    if job.queries.len == 0 { let _ = unix::hx_eof(proc::children[job.handle - 1].io); }
     job.step = step;
 }
 
 fn start_base(job: GitJob&, path: const u8[:], trusted: bool) {
     cancel_job(job);
-    if path.len == 0 || ends_with(path, "/") || find(path, "\x00") >= 0 { return; }
-    job.trusted = trusted;
-    job.cwd.append(dirname(path));
-    job.name.append(basename(path));
+    var file: u8[>..] = [];
+    if !real_file(path, file) { return; }
+    job.trusted = trusted && file == path;
+    job.cwd.append(dirname(file));
+    job.name.append(basename(file));
     job.deadline = clock_ns() + 10000000000;
     // Use this exact commit for ls-tree, even if HEAD changes during lookup.
-    next_step(job, Step.Head, "rev-parse\x00HEAD\x00--abbrev-ref\x00HEAD");
+    next_step(job, Step.Head, "rev-parse\x00HEAD\x00--symbolic-full-name\x00HEAD");
 }
 
 fn start_status(job: GitJob&, cwd: const u8[:]) {
@@ -93,14 +100,19 @@ fn start_status(job: GitJob&, cwd: const u8[:]) {
 fn base_response(job: GitJob&, code: i64) {
     var args: u8[>..] = [];
     if job.step == Step.Attributes {
-        let mode = if code == 0 { attr_crlf(job.output) } else { -1 };
-        if mode < 0 { next_step(job, Step.AutoCRLF, "config\x00--get\x00core.autocrlf"); }
-        else { job.crlf = mode == 1; finish_job(job, true); }
+        if code == 0 { job.attr = attributes(job.output); }
+        if job.trusted && job.attr.filter {
+            format(args, "cat-file\x00--filters\x00--path=", job.relative, "\x00", job.oid);
+        } else { format(args, "cat-file\x00blob\x00", job.oid); }
+        next_step(job, Step.Blob, args);
         return;
     }
     if job.step == Step.AutoCRLF {
-        job.crlf = code == 0 && trim(job.output) == "true";
-        finish_job(job, true);
+        var converted: u8[>..] = [];
+        let ok = worktree(job.attr, job.output, job.oid, job.data, converted);
+        job.data.clear();
+        if ok { job.data.append(converted); }
+        finish_job(job, ok);
         return;
     }
     if code != 0 { finish_job(job, false); return; }
@@ -111,7 +123,7 @@ fn base_response(job: GitJob&, code: i64) {
             return;
         }
         if lines[1] == "HEAD" { job.branch.append(lines[0][..8]); }
-        else { job.branch.append(lines[1]); }
+        else { job.branch.append(branch_name(lines[1])); }
         format(args, "ls-tree\x00-z\x00--full-name\x00", lines[0], "\x00--\x00", job.name);
         next_step(job, Step.Tree, args);
     } else if job.step == Step.Tree {
@@ -120,17 +132,21 @@ fn base_response(job: GitJob&, code: i64) {
             finish_job(job, false);
             return;
         }
-        let oid = job.output[12..tab];
-        if job.trusted {
-            let path = job.output[tab + 1..job.output.len - 1];
-            format(args, "cat-file\x00--filters\x00--path=", path, "\x00", oid);
-        } else { format(args, "cat-file\x00blob\x00", oid); }
-        next_step(job, Step.Blob, args);
-    } else if job.step == Step.Blob {
-        job.data.append(job.output);
-        if job.trusted || !convert_to_crlf(job.data) { finish_job(job, true); return; }
-        format(args, "check-attr\x00-z\x00text\x00eol\x00--\x00", job.name);
+        job.oid.append(job.output[12..tab]);
+        job.relative.append(job.output[tab + 1..job.output.len - 1]);
+        format(args, ATTRIBUTES, job.name);
         next_step(job, Step.Attributes, args);
+    } else if job.step == Step.Blob {
+        if job.trusted && job.attr.filter {
+            job.data.append(job.output);
+            finish_job(job, true);
+        } else if job.attr.eol < 0 && find(job.output, "\n") >= 0 {
+            job.data.append(job.output);
+            next_step(job, Step.AutoCRLF, EOL_CONFIG);
+        } else {
+            let ok = worktree(job.attr, "", job.oid, job.output, job.data);
+            finish_job(job, ok);
+        }
     } else { finish_job(job, false); }
 }
 
@@ -147,6 +163,15 @@ fn status_response(job: GitJob&, code: i64) {
         var args: u8[>..] = [];
         status_arguments(job.output, args);
         next_step(job, Step.Status, args);
+    } else if job.step == Step.Status && code == 0 && index_queries(job.output, job.queries) {
+        job.data.append(job.output);
+        next_step(job, Step.IndexBlobs, INDEX_CONTENTS);
+        if job.step == Step.Complete { job.success = true; }
+    } else if job.step == Step.IndexBlobs {
+        // Old Git versions without -Z still provide a complete porcelain
+        // listing. Fall back to deletion/untracked rows when necessary.
+        if code != 0 { job.output.clear(); }
+        finish_job(job, true);
     } else { finish_job(job, code == 0); }
 }
 
@@ -156,17 +181,26 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
     if job.step == Step.Idle { return false; }
     var budget = 32;
     while job.step != Step.Complete && (budget > 0 || wait) {
-        if clock_ns() >= job.deadline || job.output.len > 268435456 || !proc::alive(job.handle) {
-            finish_job(job, false);
+        let limit = if job.step == Step.IndexBlobs { 64 * 1024 * 1024 } else { 268435456 };
+        if clock_ns() >= job.deadline || job.output.len > limit || !proc::alive(job.handle) {
+            let partial = job.step == Step.IndexBlobs;
+            if partial { job.output.clear(); }
+            finish_job(job, partial);
             break;
         }
         budget--;
         let child = proc::children[job.handle - 1];
+        if job.written < job.queries.len {
+            let sent = proc::try_send(job.handle, job.queries[job.written..]);
+            if sent < 0 { job.written = job.queries.len; }
+            else { job.written += sent; }
+            if job.written == job.queries.len { let _ = unix::hx_eof(child.io); }
+        }
         let n = proc::receive(job.handle, job.output);
         if n > 0 { continue; }
         if n == 0 {
             if !wait { break; }
-            let _ = unix::hx_poll(child.io, child.err, 1, 25);
+            let _ = unix::hx_poll(child.io, child.err, if job.written < job.queries.len { 5 } else { 1 }, 25);
             continue;
         }
         let code = unix::hx_wait(child.pid, 0);
@@ -177,7 +211,7 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
         }
         proc::release(job.handle);
         job.handle = 0;
-        if job.step == Step.Root || job.step == Step.Drivers || job.step == Step.Status {
+        if job.step == Step.Root || job.step == Step.Drivers || job.step == Step.Status || job.step == Step.IndexBlobs {
             status_response(job, code);
         } else { base_response(job, code); }
     }

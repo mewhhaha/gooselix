@@ -249,7 +249,7 @@ fn test_hunks() {
     assert(vcs::prev_hunk(vcs::hunks(worker), 3) == 0);
     assert(vcs::prev_hunk(vcs::hunks(worker), 4) == 1);
     assert(vcs::hunk_at(vcs::hunks(worker), 3) == 1);
-    assert(vcs::hunk_at(vcs::hunks(worker), 3, false) == -1);
+    assert(vcs::hunk_at(vcs::hunks(worker), 3, false) == 1);
     var hits: i64[>..] = [];
     vcs::hunks_intersecting_line_ranges(vcs::hunks(worker), [vcs::LineRange { 0, 3 }, vcs::LineRange { 3, 4 }], hits);
     assert(hits.len == 3);
@@ -296,7 +296,7 @@ fn test_repository(dir: const u8[:]) {
         assert(job.step == vcs::Step.Head && proc::alive(job.handle));
         let end = rpc::now() + 3000;
         while !vcs::pump_job(job) && rpc::now() < end { sleep_ms(1); }
-        assert(job.success && job.data == base && job.branch == head && !job.crlf);
+        assert(job.success && job.data == base && job.branch == head);
     }
     vcs::start_base(job, file, false);
     let handle = job.handle;
@@ -2318,9 +2318,52 @@ fn test_dap_restarts() {
     dap::points.data.clear();
 }
 
+fn dump_status(path: const u8[:]) {
+    assert(vcs::for_each_changed_file(path) { change =>
+        var row: u8[>..] = [];
+        format(row, vcs::label(change.staged), "\t", vcs::label(change.unstaged), "\t");
+        if change.from.len > 0 { format(row, change.from, " -> "); }
+        if change.via.len > 0 { format(row, change.via, " -> "); }
+        row.append(change.path);
+        print(row);
+        true
+    });
+}
+
+fn test_large_diffs() {
+    var worker = vcs::DiffWorker {};
+    var other = vcs::DiffWorker {};
+    var data: u8[>..] = [];
+    for i in 100000 { format(data, i, "\n"); }
+    vcs::update_diff_base(worker, data, 0);
+    assert(vcs::poll(worker, data, 0));
+    assert(worker.valid && vcs::hunks(worker).len == 0);
+    let at = vcs::offsets(worker)[54321];
+    data[at] = 'X';
+    vcs::update_document(worker, 1, false);
+    assert(vcs::poll(worker, data, 2, true));
+    assert(worker.valid && vcs::hunks(worker).len == 1);
+    assert(vcs::hunks(worker)[0] == vcs::Hunk { 54321, 54322, 54321, 54322 });
+    vcs::update_diff_base(other, data, 0);
+    vcs::reset(worker);
+    data[at] = '5';
+    assert(vcs::poll(other, data, 0));
+    assert(other.valid && vcs::hunks(other).len == 1);
+    assert(vcs::hunks(other)[0] == vcs::Hunk { 54321, 54322, 54321, 54322 });
+    data.clear();
+    data.resize(vcs::MAX_DIFF_LINES, '\n');
+    vcs::update_diff_base(other, data, 3);
+    assert(!other.ready && !other.valid && vcs::hunks(other).len == 0);
+    vcs::update_diff_base(other, "one\n", 4);
+    assert(vcs::poll(other, "two\n", 4));
+    assert(other.valid && vcs::hunks(other).len == 1);
+    vcs::reset(other);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
     var pull: u8[>..] = [];
@@ -2394,5 +2437,6 @@ fn main() {
     test_dap_locations();
     test_breakpoint_prompts();
     test_dap_restarts();
+    test_large_diffs();
     print("Service tests passed");
 }

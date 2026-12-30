@@ -11,6 +11,7 @@ import child_adapter
 import diagnostics
 import documents
 import multiple
+from review import Repo
 import save
 
 
@@ -44,7 +45,51 @@ def repository(path):
     (path / "untracked").write_text("not tracked\n")
 
 
+def git_status():
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
+        repo = Repo(directory, None, None)
+        repo.init({"old": "one\ntwo\n", "other": "hello\n", "z": b"\x00x", "sub/path": "sub\n",
+                   "partial": "partial", "staged": "old", "renamed": "line 1\nline 2\nline 3\n",
+                   "rewrite": "rewrite\n", "ignored": "ignore\n"})
+        repo.git("mv", "old", "second")
+        (repo.root / "second").rename(repo.root / "twice")
+        (repo.root / "other").rename(repo.root / "unstaged")
+        (repo.root / "z").unlink()
+        (repo.root / "sub/path").unlink()
+        (repo.root / "renamed").rename(repo.root / "destination")
+        repo.write("destination", "line 1\nline 2\nthird\n")
+        repo.write("partial", "index")
+        repo.write("staged", "new")
+        repo.git("add", "partial", "staged")
+        repo.write("partial", "worktree")
+        repo.git("rm", "rewrite")
+        repo.write("rewrite", "other\n")
+        repo.write("pending", "untracked\n")
+        repo.git("add", "--intent-to-add", "pending")
+        repo.git("mv", "ignored", "newname")
+        repo.write("newname", "more work\n")
+        repo.write("other2", "fresh\n")
+        # From helix-vcs's provider, preserving staged-only rows at the end.
+        result = subprocess.check_output([SERVICES, "--allow-files", "/", "--allow-env", "*",
+                                          "--", "--status", directory],
+                                         cwd=repo.root, env=repo.env, timeout=15)
+        assert result.splitlines() == [
+            b"\trenamed\trenamed -> destination",
+            b"renamed\tmodified\tignored -> newname",
+            b"\tuntracked\tother2",
+            b"modified\tmodified\tpartial",
+            b"\tuntracked\tpending",
+            b"deleted\tuntracked\trewrite",
+            b"\tdeleted\tsub/path",
+            b"renamed\trenamed\told -> second -> twice",
+            b"\trenamed\tother -> unstaged",
+            b"\tdeleted\tz",
+            b"modified\t\tstaged",
+        ], result
+
+
 def main():
+    git_status()
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         root = Path(directory)
         repository(root)

@@ -6,6 +6,8 @@ namespace vcs;
 import std;
 import platform.process;
 import vcs.status;
+import vcs.attributes;
+import stdx.path;
 
 root struct ReviewRevision {
     target_commit: u8[>..] = [],
@@ -59,40 +61,44 @@ fn resolve(cwd: const u8[:], reference: const u8[:], out: u8[>..]&) -> bool {
     true
 }
 
+// gix resolves a file symlink before both repository discovery and tree
+// lookup. Keep the editor's visible document and sidecar paths unchanged.
+fn real_file(file: const u8[:], out: u8[>..]&) -> bool {
+    if file.len == 0 || ends_with(file, "/") || find(file, "\x00") >= 0 { return false; }
+    return path::resolve_target(file, out);
+}
+
+fn branch_name(reference: const u8[:]) -> const u8[:] {
+    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+        if starts_with(reference, prefix) { return reference[prefix.len..]; }
+    }
+    reference
+}
+
 fn get_head_commit(file: const u8[:], out: u8[>..]&) -> bool {
-    resolve(dirname(file), "HEAD", out)
+    var path: u8[>..] = [];
+    return real_file(file, path) && resolve(dirname(path), "HEAD", out);
 }
 
 fn get_current_head_name(file: const u8[:], out: u8[>..]&) -> bool {
     var name: u8[>..] = [];
-    if !git_line(dirname(file), "rev-parse\x00--abbrev-ref\x00HEAD", name) { return false; }
-    if name != "HEAD" { out.append(name); return true; }
+    var path: u8[>..] = [];
+    if !real_file(file, path) || !git_line(dirname(path), "rev-parse\x00--symbolic-full-name\x00HEAD", name) {
+        return false;
+    }
+    if name != "HEAD" { out.append(branch_name(name)); return true; }
     var id: u8[>..] = [];
     if !get_head_commit(file, id) { return false; }
     out.append(id[..8]);
     true
 }
 
-// -1 defers to the repository's autocrlf setting.
-fn attr_crlf(attrs: const u8[:]) -> i64 {
-    let fields = split(attrs, '\x00');
-    if fields.len >= 6 {
-        if fields[2] == "unset" || fields[5] == "lf" { return 0; }
-        if fields[5] == "crlf" { return 1; }
-    }
-    -1
-}
-
-fn crlf(cwd: const u8[:], name: const u8[:]) -> bool {
+fn read_attributes(cwd: const u8[:], name: const u8[:]) -> Attributes {
     var args: u8[>..] = [];
-    format(args, "check-attr\x00-z\x00text\x00eol\x00--\x00", name);
+    format(args, ATTRIBUTES, name);
     var attrs: u8[>..] = [];
-    if git(cwd, args, attrs) {
-        let setting = attr_crlf(attrs);
-        if setting >= 0 { return setting == 1; }
-    }
-    var mode: u8[>..] = [];
-    return git_line(cwd, "config\x00--get\x00core.autocrlf", mode) && mode == "true";
+    if git(cwd, args, attrs) { return attributes(attrs); }
+    Attributes {}
 }
 
 fn blob_tab(entry: const u8[:]) -> i64 {
@@ -102,18 +108,6 @@ fn blob_tab(entry: const u8[:]) -> i64 {
     let tab = find(entry, "\t");
     if tab != 52 && tab != 76 { return -1; }
     tab
-}
-
-fn convert_to_crlf(data: const u8[:]) -> bool {
-    find(data, "\n") >= 0 && find(data, "\r\n") < 0 && find(data, "\x00") < 0
-}
-
-fn convert_lines(data: const u8[:], crlf: bool, out: u8[>..]&) {
-    if !crlf { out.append(data); return; }
-    for c in data {
-        if c == '\n' { out.push('\r'); }
-        out.push(c);
-    }
 }
 
 fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missing: bool,
@@ -129,7 +123,8 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     let tab = blob_tab(entry);
     if tab < 0 { return false; }
     args.clear();
-    if trusted {
+    let attr = read_attributes(dir, name);
+    if trusted && attr.filter {
         // Explicit trust allows Git's normal worktree conversion pipeline,
         // including ident attributes, encoding and configured smudge filters.
         var prefix: u8[>..] = [];
@@ -141,19 +136,20 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     format(args, "cat-file\x00blob\x00", entry[12..tab]);
     var data: u8[>..] = [];
     if !git(dir, args, data) { return false; }
-    // Do built-in text conversion without executing repository-local
-    // clean/smudge commands. Leave binary and existing CRLF content alone.
-    convert_lines(data, convert_to_crlf(data) && crlf(dir, name), out);
-    true
+    var settings: u8[>..] = [];
+    if attr.eol < 0 && find(data, "\n") >= 0 { let _ = git(dir, EOL_CONFIG, settings); }
+    return worktree(attr, settings, entry[12..tab], data, out);
 }
 
 fn get_diff_base(file: const u8[:], out: u8[>..]&, trusted: bool = false) -> bool {
-    read_blob(file, "HEAD", out, false, trusted)
+    var path: u8[>..] = [];
+    return real_file(file, path) && read_blob(path, "HEAD", out, false, trusted && path == file);
 }
 
 fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&) -> bool {
     var revision: u8[>..] = [];
-    return resolve(dirname(file), commit, revision) && read_blob(file, revision, out, true);
+    var path: u8[>..] = [];
+    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_blob(path, revision, out, true);
 }
 
 fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevision&, out: u8[>..]&) -> bool {
@@ -161,13 +157,18 @@ fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevisio
     rev.target_commit.clear();
     rev.base_commit.clear();
     rev.branch.clear();
-    let dir = dirname(file);
-    if !get_head_commit(file, rev.head_commit) || !resolve(dir, reference, rev.target_commit) { return false; }
+    var path: u8[>..] = [];
+    if !real_file(file, path) { return false; }
+    let dir = dirname(path);
+    if !resolve(dir, "HEAD", rev.head_commit) || !resolve(dir, reference, rev.target_commit) { return false; }
     var args: u8[>..] = [];
     format(args, "merge-base\x00", rev.head_commit, "\x00", rev.target_commit);
     if !git_line(dir, args, rev.base_commit) { return false; }
-    let _ = git_line(dir, "symbolic-ref\x00--short\x00-q\x00HEAD", rev.branch);
-    return read_blob(file, rev.base_commit, out, true);
+    var reference_name: u8[>..] = [];
+    if git_line(dir, "symbolic-ref\x00-q\x00HEAD", reference_name) {
+        rev.branch.append(branch_name(reference_name));
+    }
+    return read_blob(path, rev.base_commit, out, true);
 }
 
 fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {
@@ -199,5 +200,14 @@ fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
 fn for_each_changed_file<F>(cwd: const u8[:]) -> bool {
     var data: u8[>..] = [];
     if !changed_files(cwd, data) { return false; }
-    return parse_status(data) { change => F(change) };
+    var root: u8[>..] = [];
+    if !get_root(cwd, root) { return false; }
+    var queries: u8[>..] = [];
+    var blobs: u8[>..] = [];
+    if index_queries(data, queries) {
+        var argv: u8[>..] = [];
+        git_arguments(INDEX_CONTENTS, argv);
+        if proc::run("git", argv, root, queries, blobs) != 0 { blobs.clear(); }
+    }
+    return merged_status(root, data, blobs) { change => F(change) };
 }

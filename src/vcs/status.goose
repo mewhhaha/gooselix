@@ -3,6 +3,10 @@
 namespace vcs;
 
 import std;
+import os;
+import stdx.path;
+import dictionary;
+import vcs.diff;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
 
@@ -19,7 +23,7 @@ fn label(kind: ChangeKind) -> const u8[:] {
 }
 
 struct FileChange {
-    path: const u8[:], from: const u8[:] = "",
+    path: const u8[:], from: const u8[:] = "", via: const u8[:] = "",
     staged: ChangeKind, unstaged: ChangeKind,
 }
 
@@ -59,9 +63,176 @@ fn parse_status<F>(data: const u8[:]) -> bool {
             path: path,
             from: original,
             staged: if x == '?' || conflict { ChangeKind.None } else { change_kind(x) },
-            unstaged: if conflict { ChangeKind.Conflict } else { change_kind(y) },
+            unstaged: if conflict { ChangeKind.Conflict } else if x == ' ' && y == 'A' { ChangeKind.Untracked }
+                      else { change_kind(y) },
         };
         if !F(change) { break; }
+    }
+    true
+}
+
+// helix-vcs/src/git.rs::status compares HEAD to the index and the index
+// to the worktree separately. Git's porcelain format reports the first set
+// of renames, but an ordinary worktree move is a deletion + an untracked
+// path. Ask for the deleted index blobs in one read-only plumbing command.
+let INDEX_CONTENTS: const u8[:] = "cat-file\x00--batch\x00-Z";
+
+fn index_queries(data: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    var destinations = false;
+    let valid = parse_status(data) { c =>
+        if c.unstaged == ChangeKind.Deleted { format(out, ":", c.path, "\x00"); }
+        if c.unstaged == ChangeKind.Untracked { destinations = true; }
+        true
+    };
+    if !valid || !destinations { out.clear(); }
+    out.len > 0
+}
+
+struct Candidate { entry: i64, a: i64, b: i64, next: i64 = -1 }
+
+fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candidate[>..]&) -> bool {
+    var p = 0;
+    for entry, i in entries {
+        if entry.unstaged != ChangeKind.Deleted { continue; }
+        let length = find(blobs[p..], "\x00");
+        if length < 0 { return false; }
+        let header = blobs[p..p + length];
+        p += length + 1;
+        if ends_with(header, " missing") { continue; }
+        let fields = split(header, ' ');
+        if fields.len != 3 || (fields[0].len != 40 && fields[0].len != 64) { return false; }
+        let size, ok = parse_int(fields[2]);
+        if !ok || size < 0 || size >= blobs.len - p || blobs[p + size] != 0 { return false; }
+        if fields[1] == "blob" { out.push(Candidate { entry: i, a: p, b: p + size, .. }); }
+        p += size + 1;
+    }
+    p == blobs.len
+}
+
+// Convert a worktree removal plus an untracked file into a single rewrite.
+// The stage attached to the older name is looked up after this pass.
+fn rename(entries: FileChange[:], source: i64, target: i64) {
+    entries[source].unstaged = ChangeKind.None;
+    entries[target].unstaged = ChangeKind.Renamed;
+    entries[target].from = entries[source].path;
+}
+
+fn read_candidate(cwd: const u8[:], name: const u8[:], out: u8[>..]&, budget: i64&) -> bool {
+    var file: u8[>..] = [];
+    path::join(cwd, name, file);
+    let meta = path::metadata(file, false);
+    if !path::regular(meta) || meta.size > budget { return false; }
+    budget -= meta.size;
+    out.clear();
+    return read_file(file, out);
+}
+
+fn similar(old: const u8[:], new: const u8[:], budget: i64&) -> bool {
+    let n = max(old.len, new.len);
+    if n > min(old.len, new.len) * 2 || n > budget || find(old, "\x00") >= 0 || find(new, "\x00") >= 0 {
+        return false;
+    }
+    budget -= n;
+    var lines: i64[>..] = [];
+    var hunks: Hunk[>..] = [];
+    if !index_base(old, lines) || !perform_diff(old, lines, new, hunks) { return false; }
+    var shared = old.len;
+    for h in hunks {
+        shared -= lines[h.before_end] - lines[h.before_start];
+        if 2 * shared < n { return false; }
+    }
+    true
+}
+
+fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
+    if blobs.len == 0 { return; }
+    var candidates: Candidate[>..] = [];
+    if !index_candidates(entries, blobs, candidates) || candidates.len == 0 { return; }
+    var exact = dictionary<const u8[:], i64> {};
+    for back in candidates.len {
+        let i = candidates.len - back - 1;
+        let src = candidates[i];
+        let key = blobs[src.a..src.b];
+        let previous .= exact.get(key);
+        if previous { candidates[i].next = previous; }
+        let _ = exact.insert(key, i);
+    }
+    var budget = 64 * 1024 * 1024;
+    var data: u8[>..] = [];
+    var sources = candidates.len;
+    var targets = 0;
+    for &entry, i in entries {
+        if sources <= 0 { return; }
+        if entry.unstaged != ChangeKind.Untracked { continue; }
+        if !read_candidate(cwd, entry.path, data, budget) { continue; }
+        let match_id .= exact.get(data);
+        if match_id && match_id >= 0 {
+            let src = candidates[match_id];
+            rename(entries, src.entry, i);
+            match_id = src.next;
+            sources--;
+        } else { targets++; }
+    }
+    // gix's rewrite settings use a 50% line-based similarity threshold
+    // and a limit of 1,000 candidate pairs after exact matches.
+    if sources * targets > 1000 || sources == 0 || targets == 0 { return; }
+    var compare_budget = 32 * 1024 * 1024;
+    for &entry, i in entries {
+        if sources <= 0 { return; }
+        if entry.unstaged != ChangeKind.Untracked || !read_candidate(cwd, entry.path, data, budget) { continue; }
+        for src in candidates {
+            if entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
+            if similar(blobs[src.a..src.b], data, compare_budget) {
+                rename(entries, src.entry, i);
+                sources--;
+                break;
+            }
+        }
+    }
+}
+
+fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:]) -> bool {
+    var staged: FileChange[>..] = [];
+    var working: FileChange[>..] = [];
+    let valid = parse_status(data) { c =>
+        if c.staged != ChangeKind.None { staged.push(c); }
+        if c.unstaged != ChangeKind.None { working.push(c); }
+        true
+    };
+    if !valid { return false; }
+    detect_moves(cwd, blobs, working);
+    // The Rust provider emits a BTreeMap of worktree paths, then a second
+    // one for staged-only paths. Preserve that order for initially tied rows.
+    sort(staged) { a, b => compare(a.path, b.path) < 0 };
+    sort(working) { a, b => compare(a.path, b.path) < 0 };
+    var index = dictionary<const u8[:], i64> {};
+    for item, i in staged { let _ = index.insert(item.path, i); }
+    for item in working {
+        if item.unstaged == ChangeKind.None { continue; }
+        var c = item;
+        c.staged = ChangeKind.None;
+        let primary .= index.get(c.path);
+        let source .= index.get(c.from);
+        var at = -1;
+        if primary && staged[primary].staged != ChangeKind.None { at = primary; }
+        else if c.unstaged == ChangeKind.Renamed && source { at = source; }
+        if at >= 0 {
+            let old = staged[at];
+            c.staged = old.staged;
+            if old.staged == ChangeKind.Renamed {
+                if c.unstaged == ChangeKind.Renamed { c.via = c.from; }
+                c.from = old.from;
+            }
+            staged[at].staged = ChangeKind.None;
+        }
+        if !F(c) { return true; }
+    }
+    for item in staged {
+        if item.staged == ChangeKind.None { continue; }
+        var c = item;
+        c.unstaged = ChangeKind.None;
+        if !F(c) { return true; }
     }
     true
 }

@@ -15,9 +15,7 @@ fn base_text(args: const Arguments&, s: const Store&, entry: Session, encoding_n
     if !vcs::get_revision_file(args.source, text(s, commit), bytes) {
         return revision_error(args.source, text(s, commit), err);
     }
-    var name: u8[>..] = [];
-    var bom = false;
-    if !encoding::decode(bytes, encoding_name, out, name, bom) { return fail(err, "Cannot decode base file"); }
+    if !vcs::decode_base(bytes, encoding_name, out) { return fail(err, "Cannot decode base file"); }
     true
 }
 
@@ -53,9 +51,7 @@ fn start(args: const Arguments&, path: const u8[:], out: u8[>..]&, err: u8[>..]&
     if !vcs::get_review_base(args.source, target, revision, raw) {
         return revision_error(args.source, target, err);
     }
-    var encoding_name: u8[>..] = [];
-    var bom = false;
-    if !encoding::decode(raw, name, base, encoding_name, bom) { return fail(err, "Cannot decode base file"); }
+    if !vcs::decode_base(raw, name, base) { return fail(err, "Cannot decode base file"); }
     var hash: u8[>..] = [];
     var base_hash: u8[>..] = [];
     wrt::sha256_hex(input, hash);
