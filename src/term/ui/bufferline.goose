@@ -7,8 +7,8 @@ import tui.buffer;
 import tui.text;
 
 fn bufferline_style(f: const Frame&, scope: const u8[:], fallback: const u8[:]) -> Style {
-    if scope_index(f.theme,scope) >= 0 { return themed(f,scope); }
-    themed(f,fallback)
+    if scope_index(f.theme,scope) >= 0 { return get_style(f.theme,scope); }
+    get_style(f.theme,fallback)
 }
 
 // Return the area left for the view tree. Filter closed document slots
@@ -24,9 +24,9 @@ fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i6
         }
         if count <= 1 { return a; }
     }
-    let bg = bufferline_style(f,"ui.bufferline.background","ui.statusline");
-    let active = bufferline_style(f,"ui.bufferline.active","ui.statusline.active");
-    let inactive = bufferline_style(f,"ui.bufferline","ui.statusline.inactive");
+    let bg = patch(base_style(),bufferline_style(f,"ui.bufferline.background","ui.statusline"));
+    let active = patch(bg,bufferline_style(f,"ui.bufferline.active","ui.statusline.active"));
+    let inactive = patch(bg,bufferline_style(f,"ui.bufferline","ui.statusline.inactive"));
     fill(f,rect(a.x,a.y,a.width,1),bg);
     var x = a.x;
     var name: u8[..4112] = "";

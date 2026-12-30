@@ -34,8 +34,10 @@ fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     let content = bordered(f,a,"",base,base);
     let _ = set_string(f,a.x+1,a.y,title,a.width-2,base);
     let spans: Highlight[0] = [];
-    paragraph(f,inner(content,Margin { horizontal: 1, .. }),body,rows,0,
-        patch(base,get_style(f.theme,"ui.text.info")),spans);
+    let text_area = inner(content,Margin { horizontal: 1, .. });
+    let text_style = patch(base,get_style(f.theme,"ui.text.info"));
+    fill(f,text_area,text_style);
+    paragraph(f,text_area,body,rows,0,text_style,spans);
 }
 
 // KeyEvent orders by KeyCode, then modifiers. Display uses the

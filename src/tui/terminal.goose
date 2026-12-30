@@ -39,7 +39,7 @@ fn start_update(out: u8[>..]&) {
 }
 
 fn end_frame(f: Frame&, out: u8[>..]&) {
-    update_protocol(out,f.base.bg);
+    update_protocol(out,f.background.bg);
     let full = f.force_clear || f.previous.len != f.cells.len;
     let now = clock_ns();
     let changed = observe(f.graphics,f.cursor_target,now);

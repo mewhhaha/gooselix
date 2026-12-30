@@ -82,14 +82,15 @@ fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
                cursor: i64, style: Style, suggestion: const u8[:] = "",
                regex: bool = false, kind: i64 = BAR) {
     if area(line) == 0 { return; }
-    fill(f,line,style);
+    fill(f,line,f.background);
     let _ = set_string(f,line.x,line.y,prefix,line.width,style);
     var input = clip_left(line,text_width(prefix));
     if input.width > 2 { input = clip_right(input,2); }
     if input.width == 0 { f.cursor = Cursor {}; return; }
     if text.len == 0 {
         if suggestion.len > 0 {
-            let _ = set_string(f,input.x,input.y,suggestion,input.width,themed(f,"ui.text.inactive"));
+            let _ = set_string(f,input.x,input.y,suggestion,input.width,
+                               patch(f.background,get_style(f.theme,"ui.text.inactive")));
         }
         set_cursor(f,input.x,input.y,kind);
         return;
@@ -148,8 +149,8 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
     if f.bounds.height == 0 { return; }
     let line = rect(0,f.bounds.height-1,f.bounds.width,1);
     // A tall keymap help panel can extend to this row.
-    let style = if error { themed(f,"error") } else { f.base };
-    let used = set_string(f,line.x,line.y,text,line.width,style);
+    let style = get_style(f.theme,if error { "error" } else { "ui.text" });
+    let used = set_string(f,line.x,line.y,text,line.width,style,true);
     if line.width-used <= 15 { return; }
     let badge = patch(f.base,Style { fg: INDEXED+3, add: BOLD, .. });
     var edge = right(line);
@@ -197,7 +198,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
     if height > 0 {
         let page = columns * height;
         let offset = max(0,selected) / page * page;
-        let normal = themed(f,"ui.menu");
+        let normal = cleared(f,"ui.menu");
         let active = patch(normal,get_style(f.theme,"ui.menu.selected"));
         fill(f,rect(a.x,top,a.width,height),normal);
         for i in offset..min(rows.len,offset+page) {
@@ -215,7 +216,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
     let width = min(90,a.width);
     let _,required = text_required_size(documentation,86);
     let h = min(a.height,required+2);
-    let style = themed(f,"ui.help");
+    let style = cleared(f,"ui.help");
     let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
     let _ = plain_layout(documentation,width-4,rows);
     plain_text(f,clip_right(clip_left(box,1),1),documentation,rows,style);

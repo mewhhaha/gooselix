@@ -157,7 +157,7 @@ fn statusline(f: Frame&, a: Rect, path: const u8[:], mode: const u8[:],
     if area(a) == 0 { return; }
     let base = get_style(f.theme,if focused { "ui.statusline" } else { "ui.statusline.inactive" });
     if focused && opts.cursorcolumn { set_style(f,a,base); }
-    else { fill(f,a,patch(f.base,base)); }
+    else { fill(f,a,patch(f.background,base)); }
     var context = StatusContext {
         path: path, absolute_path: absolute_path, mode: mode, modified: modified,
         focused: focused, row: row, column: column,

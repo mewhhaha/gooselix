@@ -57,6 +57,7 @@ fn main() {
     test_input();
     test_event_batch();
     test_themes();
+    test_surface_styles();
     test_terminal();
     test_protocol();
     test_chrome();
@@ -336,6 +337,36 @@ fn test_themes() {
         assert(theme.entries.len > 10);
         assert(find(names,source.name) >= 0);
     }
+}
+
+// A sparse theme makes background patches, text patches, and independent
+// surfaces visibly different even when each one specifies only one color.
+fn test_surface_styles() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var docs = [editor::Document {}];
+    let opts = tui::Options {};
+    tui::begin_frame(f,80,10,"default");
+    tui::set_style(f.theme,"ui.background",tui::Style { fg: 0x112233, bg: 0x445566, .. });
+    tui::set_style(f.theme,"ui.text",tui::Style { fg: 0x223344, bg: 0x556677, .. });
+    tui::set_style(f.theme,"ui.statusline",tui::Style { bg: 0x778899, .. });
+    tui::set_style(f.theme,"ui.menu",tui::Style { bg: 0x8899aa, .. });
+    tui::set_style(f.theme,"ui.bufferline.background",tui::Style { bg: 0x99aabb, .. });
+    tui::set_style(f.theme,"ui.bufferline.active",tui::Style { fg: 0xaabbcc, .. });
+    tui::set_style(f.theme,"ui.text.info",tui::Style { bg: 0xbbccdd, .. });
+    tui::begin_frame(f,80,10,"default");
+    let a = tui::bufferline(f,docs,0,2);
+    tui::draw_view(f,a,vp,"abc",[hx::point(0)],0,"a.txt","normal",false,true,opts);
+    let tab = tui::cell_at(f,1,0).style;
+    assert(tab.fg == 0xaabbcc && tab.bg == 0x99aabb);
+    assert(tui::cell_at(f,40,0).style.fg == tui::RESET);
+    assert(tui::cell_at(f,vp.gutter+1,1).style == f.base && f.base.bg == 0x556677);
+    assert(tui::cell_at(f,40,1).style == f.background && f.background.bg == 0x445566);
+    let status = tui::cell_at(f,7,8).style;
+    assert(status.fg == 0x112233 && status.bg == 0x778899);
+    assert(tui::menu_style(f).fg == tui::RESET && tui::menu_style(f).bg == 0x8899aa);
+    tui::info(f,"keys","x",8);
+    assert(tui::cell_at(f,76,6).style.bg == 0xbbccdd);
 }
 
 fn test_terminal() {
@@ -1773,8 +1804,9 @@ fn test_display_options() {
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"▍●⋮a→··b ⍽␣c$") == 0);
     assert(find(out,"    :   d") >= 0);
-    assert(tui::cell_at(f,7,5).style == tui::themed(f,"ui.virtual.ruler"));
-    assert(tui::cell_at(f,14,5).style == tui::themed(f,"ui.virtual.ruler"));
+    let ruler = tui::patch(f.background,tui::get_style(f.theme,"ui.virtual.ruler"));
+    assert(tui::cell_at(f,7,5).style == ruler);
+    assert(tui::cell_at(f,14,5).style == ruler);
     assert(tui::display_option(opts,"gutters","set","[]",out));
     assert(tui::gutter_width(200,false,40,opts) == 0);
     assert(tui::display_option(opts,"soft-wrap.wrap-indicator","set","→",out));

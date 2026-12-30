@@ -242,6 +242,7 @@ root struct Frame {
     theme: Theme = Theme {},
     requested: u8[..256] = "",
     protocol_epoch: i64 = -1,
+    background: Style = Style {},
     base: Style = Style {},
     queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
@@ -385,6 +386,12 @@ fn themed(f: const Frame&, scope: const u8[:]) -> Style {
     patch(f.base, get_style(f.theme, scope))
 }
 
+// Buffer::clear_with resets every cell before applying the supplied
+// scope. Absent colors in these layers therefore use terminal defaults.
+fn cleared(f: const Frame&, scope: const u8[:]) -> Style {
+    patch(base_style(),get_style(f.theme,scope))
+}
+
 fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.diagnostic_tick = -1;
     f.popup_pages = -1;
@@ -415,8 +422,10 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         protocol.theme.clear();
         protocol.theme.append(f.theme.name);
     }
-    f.base = patch(patch(base_style(), get_style(f.theme, "ui.background")),
-        get_style(f.theme, "ui.text"));
+    // EditorView sets the background on the whole surface. Apply ui.text
+    // only where a widget actually paints text.
+    f.background = cleared(f,"ui.background");
+    f.base = patch(f.background,get_style(f.theme,"ui.text"));
     if !f.completion_visible { f.completion_anchor = Cursor {}; }
     if !f.provisional { f.provisional_mouse = false; }
     f.provisional = false;
@@ -435,7 +444,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.list_area = Rect {};
     f.list_count = 0;
     f.cells.clear();
-    f.cells.resize(area(bounds), Cell { style: f.base, .. });
+    f.cells.resize(area(bounds), Cell { style: f.background, .. });
     f.glyphs.clear();
     clear_decorations(f);
 }

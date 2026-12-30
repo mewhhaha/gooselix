@@ -367,6 +367,11 @@ built in. A theme can inherit from a same-named file in a lower-priority
 directory. Cycles with no remaining candidate fail before changing the
 active theme. The loader merges palettes before resolving style scopes.
 
+Blank cells use `ui.background`. Text adds `ui.text` where characters are
+drawn, so its colors and modifiers leave blank space and status lines
+untouched. Menus and the buffer line start with the terminal defaults
+before applying their own theme scopes.
+
 A constant theme uses `theme = "default"`. An adaptive theme can follow
 the terminal's light and dark preference through mode 2031.
 

@@ -108,7 +108,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         }
     }
     if right(a) < f.bounds.width {
-        let border = themed(f, "ui.window");
+        let border = patch(f.background,get_style(f.theme,"ui.window"));
         for y in a.y..bottom(a) { put(f, right(a), y, "│", 1, border); }
     }
     let selected = if ranges.len > 0 {

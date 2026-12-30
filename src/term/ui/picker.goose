@@ -45,11 +45,14 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  global_search: bool, running: bool, path_query: const u8[:],
                  suggestion: const u8[:], kind: i64) {
     if area(a) == 0 { return; }
-    let border = patch(base_style(),get_style(f.theme,"ui.background"));
+    let border = f.background;
     let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
     let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
     let label = if paths || tabular { "" } else { title };
     let list = if a.width >= 6 && a.height >= 5 { bordered(f,a,label,f.base,border) } else { a };
+    // The table uses ui.text across its full area. The prompt and
+    // separator above it start with the surface background alone.
+    fill(f,rect(list.x,list.y,list.width,min(2,list.height)),f.background);
     let body = clip_top(list,if global_search || (tabular && pick::columns(title).len > 1) { 3 } else { 2 });
     let n = if matched >= 0 { matched } else if items.len == 0 { 0 }
             else { hx::line_count(items) - (if ends_with(items,"\n") { 1 } else { 0 }) };
@@ -201,7 +204,7 @@ fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
 
 fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
                   line: i64, options: const Options&, last_line: i64 = -1) {
-    let inner = bordered(f,a,"",f.base,patch(base_style(),get_style(f.theme,"ui.background")));
+    let inner = bordered(f,a,"",f.background,f.background);
     let content = clip_left(clip_right(inner,1),1);
     if area(content) == 0 { return; }
     if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }

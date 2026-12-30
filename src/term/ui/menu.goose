@@ -5,6 +5,11 @@ import std;
 import tui.widgets.table;
 import term.ui.popup;
 
+fn menu_style(f: const Frame&) -> Style {
+    if scope_index(f.theme,"ui.menu") >= 0 { return cleared(f,"ui.menu"); }
+    cleared(f,"ui.text")
+}
+
 // All rows contribute to column widths, even outside the viewport.
 // Reuse that measurement while moving through an unchanged candidate set.
 fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1) {
@@ -44,7 +49,7 @@ fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = f
     let width = min(limit.width,table_width(widths)+2+(if overflow { 1 } else { 0 }));
     let border = if draw { 2 } else { 0 };
     let a = popup_area(f,width+border,height+border,false);
-    let base = themed(f,"ui.menu");
+    let base = menu_style(f);
     let contents = if draw { bordered(f,a,"",base,base) } else { a };
     if area(contents) == 0 { return a; }
     menu_rows(f,contents,items,widths,selected,draw,completion_items,styles);
@@ -54,7 +59,7 @@ fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = f
 fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], widths: const i64[:],
              selected: i64, draw: bool, completion_items: bool = false,
              styles: const i64[:] = []) {
-    let base = themed(f,"ui.menu");
+    let base = menu_style(f);
     fill(f,contents,base);
     let focus = patch(base,get_style(f.theme,"ui.menu.selected"));
     let first = list_bounds(f,contents,f.menu_items.len,selected,false);
