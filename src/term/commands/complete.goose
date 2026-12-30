@@ -15,6 +15,7 @@ import loader.walk;
 import lsp.commands;
 import stdx.path;
 import view.document;
+import view.encoding;
 import view.editor;
 import view.expansion;
 import view.register;
@@ -133,7 +134,10 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
     var matches: Suggestion[>..] = [];
     var a = 0;
     var row = 0;
-    for name in split(names,'\n') {
+    // A filename can contain a newline. Keep path candidates separate
+    // through matching and use prompt_ends for the completed token.
+    let separator: u8 = if paths { 0 } else { '\n' };
+    for name in split(names,separator) {
         let score = if query.len == 0 { 0 } else { fuzzy::score(m,name) };
         if name.len > 0 && score >= 0 {
             let style = if row < styles.len { styles[row] } else { walk::EntryKind.File };
@@ -221,7 +225,8 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
         for &doc in e.docs {
             if !doc.active { continue; }
             var short: u8[>..] = [];
-            line::add(names,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
+            if names.len > 0 { names.push(0); }
+            encoding::append_lossy(if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) },names);
         }
     } else if name == "register" { register_options(e,names,false,true); }
     else if name == "program" { program_names(names); }

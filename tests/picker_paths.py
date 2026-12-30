@@ -49,6 +49,55 @@ def exercise(exe, raw, picker, interactive):
         assert start.read_bytes() == b"start\n", (exe, raw, picker, start.read_bytes())
 
 
+def prompt_save(exe, raw, action, interactive):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        folder = root / "source"
+        folder.mkdir(parents=True)
+        start = root / "start.txt"
+        start.write_bytes(b"untouched\n")
+        file = folder / os.fsdecode(raw)
+        if action == "cd":
+            file.mkdir()
+            file = file / "sample.txt"
+        file.write_bytes(b"WITNESS\n")
+        env = environment(tmp)
+        if action == "cd":
+            commands = [":cd source/marker<tab>", ":o sample.txt"]
+        elif action == "bc":
+            commands = [":o source/marker<tab>", ":bc marker<tab>"]
+        else:
+            commands = [f":{action} source/marker<tab>"]
+        if interactive:
+            steps = [(cmd.replace("<tab>", "\t").encode() + b"\r", 0.21, None) for cmd in commands]
+            steps += [(b"iUSED\x1b[27u:w\r", 5, b"written"), (b":qa!\r", 5, None)]
+            assert terminal_exit(exe, start, env, steps) == 0
+        else:
+            keys = "".join(cmd + "<ret>" for cmd in commands) + "iUSED<esc>:w<ret>"
+            p = subprocess.run([exe, "--json", "--keys", keys, start.name], env=env, cwd=root,
+                               input=b"", check=True, capture_output=True, timeout=10)
+            state = json.loads(p.stdout)
+            assert not state["error"] and "written" in state["status"], (action, state)
+            if action == "bc":
+                assert state["buffers"] == 1, (action, state)
+        expected = b"WITNESS\n" if action == "bc" else b"USEDWITNESS\n"
+        assert file.read_bytes() == expected, (exe, action, raw, file.read_bytes())
+        assert start.read_bytes() == (b"USEDuntouched\n" if action == "bc" else b"untouched\n")
+
+
+def command_paths(reference):
+    names = (b"mark\ner", b"mark\rer", b"mark\ter", b"mark' er", b"mark%er", b"mark\n 'er")
+    cases = [(name, "o") for name in names]
+    cases += [(name, action) for name in (names[0], names[-1]) for action in ("vsplit", "cd", "bc")]
+    for raw, action in cases:
+        prompt_save(EXE, raw, action, False)
+        if reference:
+            for exe in (reference.absolute(), EXE):
+                prompt_save(exe, raw, action, True)
+    print(f"{len(cases)} command prompt path completions matched the expected files")
+
+
 def duplicates():
     # Identical display labels must still point to different inodes, also
     # after restoring the last picker or switching to a split.
@@ -69,6 +118,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="also drive both interactive editors")
     args = parser.parse_args()
+    command_paths(args.reference)
     count = 0
     for name in NAMES:
         for picker in "fe/":

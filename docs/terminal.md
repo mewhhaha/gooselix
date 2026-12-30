@@ -217,6 +217,8 @@ and `ui.text.symlink` styles. Links to directories keep the link color.
 The `:open` prompt adds a trailing slash so you can keep completing a path.
 Editing a query reads the directory again. Tab and Shift-Tab reuse the
 matching labels and their byte offsets, including when a name needs quotes.
+A newline inside a UTF-8 filename stays part of that entry when opening a
+file, choosing a directory or closing a buffer.
 Gooselix applies each suggestion to the original argument. This preserves
 the directory prefix when cycling back from a quoted path, where the fork
 can leave a stray quote. As in Helix, these prompts respect `.ignore` and

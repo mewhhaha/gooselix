@@ -41,8 +41,8 @@ fn compressed(name: const u8[:]) -> bool {
 
 // Directory entries are opaque Linux byte strings. Only NUL is safe as
 // a separator. Convert to single-line labels when publishing to the UI.
-fn add(out: u8[>..]&, path: const u8[:], directory: bool, separator: u8 = 0) {
-    if out.len > 0 { out.push(separator); }
+fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
+    if out.len > 0 { out.push(0); }
     out.append(path);
     if directory { out.push('/'); }
 }
@@ -259,7 +259,7 @@ fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> 
 // :cd filter and :open trailing slash use its target.
 fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git: i64,
                     directory: bool, absolute: bool, out: u8[>..]&, kinds: EntryKind[>..]&) {
-    if contains(name,'\n') || !encoding::valid_utf8(name) { return; }
+    if !encoding::valid_utf8(name) { return; }
     var link = kind == disk::DT_LNK;
     var dir = kind == disk::DT_DIR;
     if kind == disk::DT_UNKNOWN || link || rules.list.len > 0 {
@@ -284,10 +284,10 @@ fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git:
     }
     if directory && !dir { return; }
     if absolute {
-        if out.len > 0 { out.push('\n'); }
+        if out.len > 0 { out.push(0); }
         path::join(w.original,name,out);
         if dir && !directory { out.push('/'); }
-    } else { add(out,name,dir && !directory,'\n'); }
+    } else { add(out,name,dir && !directory); }
     kinds.push(if link { EntryKind.Symlink } else if dir { EntryKind.Directory } else { EntryKind.File });
 }
 
@@ -306,8 +306,8 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
     // For a bare tilde the root itself also has a nonempty absolute
     // label. A normal relative walk filters this empty first result.
     if absolute {
-        if contains(w.original,'\n') || !encoding::valid_utf8(w.original) { return; }
-        add(out,w.original,!directory && w.original.len > 1,'\n');
+        if !encoding::valid_utf8(w.original) { return; }
+        add(out,w.original,!directory && w.original.len > 1);
         kinds.push(EntryKind.Directory);
     }
     let parent_git = initial_rules(rules,w.base,w.original);
