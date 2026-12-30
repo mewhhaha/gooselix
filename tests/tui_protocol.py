@@ -16,6 +16,7 @@ class Protocol(Sandbox):
     # Share the real terminal harness without rerunning its editing tests.
     resize = terminal.Terminal.resize
     start = terminal.Terminal.start
+    wait_for_first_frame = terminal.Terminal.wait_for_first_frame
     cleanup_process = terminal.Terminal.cleanup_process
     send = terminal.Terminal.send
     read = terminal.Terminal.read

@@ -112,8 +112,24 @@ class Terminal(Sandbox):
         self.frames = Frames()
         # Wait for the first complete frame. The enter sequence precedes
         # service startup and the editor may not yet be polling the tty.
-        self.expect(b"\x1b[?2026l")
+        self.wait_for_first_frame()
         self.assertNotEqual(termios.tcgetattr(self.slave), self.before)
+
+    def wait_for_first_frame(self):
+        marker = b"\x1b[?2026l"
+        end = time.monotonic() + 5
+        while marker not in self.data:
+            self.read(end - time.monotonic())
+        # A server can be ready before the test reads from the tty. Consume
+        # only the first frame and retain subsequent status updates, even
+        # when both arrived in a single read or a CSI sequence was split.
+        initial, _, self.data = self.data.partition(marker)
+        self.packet = initial + marker
+        if self.data:
+            self.frames = Frames()
+            self.frames.feed(self.packet)
+            self.frames.rendered.clear()
+            self.frames.feed(self.data)
 
     def cleanup_process(self):
         if self.app.poll() is None:
@@ -1043,6 +1059,30 @@ sys.stdout.buffer.write(data.upper())
         self.assertEqual(path.read_bytes(), b"DELAYEDline\n")
         self.send(b":qa!\r")
         self.finish()
+
+
+class StartupFrames(unittest.TestCase):
+    def test_coalesced_status(self):
+        initial = b"\x1b[1;1Hfirst frame\x1b[24;1HPeer reads\x1b[?2026l"
+        update = b"\x1b[24;10Hy\x1b[?2026l"
+        for split in range(len(initial) - 8, len(initial)):
+            with self.subTest(split=split):
+                terminal = Terminal()
+                terminal.frames = Frames()
+                terminal.data = b""
+                chunks = iter((initial[:split], initial[split:] + update))
+
+                def read(timeout):
+                    chunk = next(chunks)
+                    terminal.frames.feed(chunk)
+                    terminal.data += chunk
+
+                terminal.read = read
+                terminal.wait_for_first_frame()
+                self.assertEqual(terminal.packet, initial)
+                self.assertEqual(terminal.data, update)
+                self.assertNotIn(b"first frame", terminal.frames.rendered)
+                terminal.expect(b"Peer ready")
 
 
 if __name__ == "__main__":
