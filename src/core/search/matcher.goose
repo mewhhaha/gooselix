@@ -205,6 +205,46 @@ inline fn valid_boundaries(p: const Program&, text: const u8[:], start: i64, end
     return true;
 }
 
+// Return limit when this quantum has no candidate. Always leave the
+// final byte eligible when the next byte belongs to a later quantum.
+fn skip_to_prefix(p: const Program&, text: const u8[:], start: i64, limit: i64) -> i64 {
+    var at = start;
+    let filter .= p.prefix_filter;
+    if filter.count == 0 { return limit; }
+    while at < limit {
+        if !p.leading[text[at]] {
+            if filter.count <= 2 {
+                while at+8 <= limit {
+                    let word = binary::u64le(text,at);
+                    var hits = lanes::zero(word ^ filter.words[0]);
+                    if filter.count == 2 { hits |= lanes::zero(word ^ filter.words[1]); }
+                    if hits != 0 { at += ctz(hits)/8; break; }
+                    at += 8;
+                }
+            }
+            while at < limit && !p.leading[text[at]] { at += 1; }
+        }
+        if filter.following == ANY_BYTE || at+1 >= limit || (filter.following & ((1 as u64) << (text[at+1]&63))) != 0 { break; }
+        at += 1;
+    }
+    at
+}
+
+fn skip_to_line(text: const u8[:], start: i64, limit: i64, crlf: bool) -> i64 {
+    var at = start;
+    while at+8 <= limit {
+        let word = binary::u64le(text,at-1);
+        var hits = lanes::zero(word ^ 0x0a0a0a0a0a0a0a0a);
+        if crlf { hits |= lanes::zero(word ^ 0x0d0d0d0d0d0d0d0d); }
+        if hits != 0 { return at + ctz(hits)/8; }
+        at += 8;
+    }
+    while at < limit && text[at-1] != '\n' && (!crlf || text[at-1] != '\r') {
+        at += 1;
+    }
+    at
+}
+
 // The ring stores original byte positions for the folded scalar window.
 // A failed boundary still leaves a suffix usable by an overlapping match.
 fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
@@ -227,7 +267,7 @@ fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         }
         if n == 0 {
             let limit = min(check,end);
-            while at < limit && !p.leading[text[at]] { at += 1; }
+            at = skip_to_prefix(p,text,at,limit);
             if at >= limit { continue; }
         }
         let ch,next = hx::decode_char(text,at);
@@ -351,7 +391,7 @@ fn scan_alternatives(p: const Program&, m: Machine&, text: const u8[:], it: Iter
         }
         if state == 0 {
             let limit = min(check,end);
-            while at < limit && !p.leading[text[at]] { at += 1; }
+            at = skip_to_prefix(p,text,at,limit);
             if at >= limit { continue; }
         }
         let ch,next = hx::decode_char(text,at);
@@ -387,6 +427,60 @@ fn scan_alternatives(p: const Program&, m: Machine&, text: const u8[:], it: Iter
         }
     }
     return best;
+}
+
+// An unanchored, nonempty class run has no assertion to check at either
+// edge. A short run cannot contain a longer match, and the ASCII portion
+// of the initial-byte table is exact for this single predicate.
+fn scan_class(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    let run = p.run;
+    let op = p.ops[run.atom];
+    let byte = (op.flags & BYTE_MATCH) != 0;
+    let high = if !run.greedy { run.low } else if run.high < 0 { end } else { run.high };
+    var at = if it.resume < 0 { it.at } else { it.resume };
+    var start = if it.resume < 0 { it.at } else { it.converted };
+    var count = if it.resume < 0 { 0 } else { it.matched };
+    it.resume = -1;
+    var limit = if deadline_ns > 0 { min(at+1024,end) } else { end };
+    while at < end {
+        if at >= limit {
+            if clock_ns() >= deadline_ns {
+                it.resume = at;
+                it.converted = start;
+                it.matched = count;
+                return Hit { start:-2, .. };
+            }
+            limit = min(at+1024,end);
+        }
+        if count == 0 {
+            at = skip_to_prefix(p,text,at,limit);
+            if at >= limit { continue; }
+            start = at;
+        }
+        let stop = at+min(limit-at,high-count);
+        let before = at;
+        while at < stop && (text[at] < 128 || byte) && p.leading[text[at]] { at += 1; }
+        count += at-before;
+        if count == high { break; }
+        if at >= limit { continue; }
+        var next = at+1;
+        if !byte && text[at] >= 128 {
+            let ch,past = hx::decode_char(text,at);
+            if past > end { break; }
+            if past > next && class_contains(p,op.value,ch) {
+                at = past;
+                count += 1;
+                if count == high { break; }
+                continue;
+            }
+            next = past;
+        }
+        if count >= run.low { break; }
+        count = 0;
+        at = next;
+    }
+    if count >= run.low { return Hit { start:start, end:at, .. }; }
+    return Hit {};
 }
 
 // Only the earliest eligible start can win. Extend it until the longest
@@ -431,11 +525,9 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
             let limit = min(check,end);
             if p.anchored && at > 0 {
                 if !p.multiline { break; }
-                while at < limit && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
-                    at += 1;
-                }
+                at = skip_to_line(text,at,limit,p.crlf);
             } else if run.low > 0 && p.filter_start {
-                while at < limit && !p.leading[text[at]] { at += 1; }
+                at = skip_to_prefix(p,text,at,limit);
             }
             start = at;
             if at >= check { continue; }
@@ -511,7 +603,10 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         let hit = if p.literal.len != 0 { scan_literal(p,text,it,end,deadline_ns) }
                   else if p.symbols.len != 0 { scan_symbols(p,m,text,it,end,deadline_ns) }
                   else if p.prefixes.len != 0 { scan_alternatives(p,m,text,it,end,deadline_ns) }
-                  else { scan_run(p,text,it,end,deadline_ns) };
+                  else if p.filter_start && p.run.low > 0 && p.run.before < 0 &&
+                          p.run.after < 0 && p.ops[p.run.atom].kind == Kind.Class {
+                      scan_class(p,text,it,end,deadline_ns)
+                  } else { scan_run(p,text,it,end,deadline_ns) };
         if capture && p.groups.len > 1 && hit.start >= 0 { return captured_hit(p,m,text,hit,it.converted); }
         return hit;
     }
@@ -576,11 +671,9 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                 let limit = min(check,last_start);
                 if p.anchored && at > 0 {
                     if !p.multiline { break; }
-                    while at < limit && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
-                        at += 1;
-                    }
+                    at = skip_to_line(text,at,limit,p.crlf);
                 } else if p.filter_start {
-                    while at < limit && !p.leading[text[at]] { at += 1; }
+                    at = skip_to_prefix(p,text,at,limit);
                 }
                 // Failed assertions may have marked this epoch even with
                 // no live threads. A skipped position is a new closure.

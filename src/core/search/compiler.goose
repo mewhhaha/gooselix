@@ -318,15 +318,50 @@ fn fixed_run_plan(p: Program&) {
     }
 }
 
+// The table also handles large classes. For one or two possible
+// starts, keep a copy of each byte in all eight lanes of a word.
+fn mark_start(p: Program&, b: i64) {
+    if p.leading[b] { return; }
+    p.leading[b] = true;
+    if p.prefix_filter.count < 2 {
+        p.prefix_filter.words[p.prefix_filter.count] = (b as u64)*0x0101010101010101;
+    }
+    p.prefix_filter.count += 1;
+}
+
+// The low six bits of each possible following byte form a small filter.
+// A collision can only make us try a full match at an extra position.
+fn following_bytes(p: const Program&, op: Op, ch: i64) -> u64 {
+    if (op.flags & BYTE_MATCH) == 0 && ch >= 128 {
+        let shift = 6*(scalar_size(ch)-2);
+        return (1 as u64) << ((ch >> shift)&63);
+    }
+    let next = p.ops[op.next];
+    if next.kind != Kind.Literal { return ANY_BYTE; }
+    var mask: u64 = 0;
+    var other = next.value;
+    loop {
+        let b = if (next.flags & BYTE_MATCH) != 0 { other } else { leading_byte(other) };
+        mask |= (1 as u64) << (b&63);
+        if (next.flags & IGNORE_CASE) == 0 { break; }
+        other = next_fold(other);
+        if other == next.value { break; }
+    }
+    mask
+}
+
 fn add_leading(p: Program&, op: Op) {
-    let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
-    p.leading[first] = true;
-    if (op.flags & IGNORE_CASE) != 0 {
-        var other = next_fold(op.value);
-        while other != op.value {
-            if (op.flags & ASCII) == 0 || other < 128 { p.leading[leading_byte(other)] = true; }
-            other = next_fold(other);
+    var ch = op.value;
+    loop {
+        if ch == op.value || (op.flags & ASCII) == 0 || ch < 128 {
+            mark_start(p,if (op.flags & BYTE_MATCH) != 0 { ch } else { leading_byte(ch) });
+            if p.prefix_filter.following != ANY_BYTE {
+                p.prefix_filter.following |= following_bytes(p,op,ch);
+            }
         }
+        if (op.flags & IGNORE_CASE) == 0 { break; }
+        ch = next_fold(ch);
+        if ch == op.value { break; }
     }
 }
 
@@ -365,12 +400,13 @@ fn initial_bytes(p: Program&, op: Op) -> bool {
     if op.kind == Kind.Literal {
         add_leading(p,op);
     } else if op.kind == Kind.Class {
+        p.prefix_filter.following = ANY_BYTE;
         let set = p.sets[op.value];
         let byte = (op.flags & BYTE_MATCH) != 0;
         for span in p.ranges[set.first..set.past] {
             let first = if byte { span.low } else { leading_byte(span.low) };
             let last = if byte { span.high-1 } else { leading_byte(span.high-1) };
-            for i in first..last+1 { p.leading[i] = true; }
+            for i in first..last+1 { mark_start(p,i); }
         }
     } else { return false; }
     true
@@ -588,6 +624,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.ascii_fold = false;
     p.extended_fold = false;
     p.filter_start = false;
+    p.prefix_filter = PrefixFilter {};
     p.workspace = workspace;
     p.byte_mode = false;
     p.anchored = false;

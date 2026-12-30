@@ -53,6 +53,13 @@ struct Node {
     greedy: bool = true,
 }
 
+const ANY_BYTE: u64 = ~(0 as u64);
+struct PrefixFilter {
+    count: i64 = 0,
+    words: u64[2] = [0;2],
+    following: u64 = 0,
+}
+
 struct Op {
     kind: Kind,
     value: i64 = 0,
@@ -144,6 +151,7 @@ root struct Program {
     ascii_fold: bool = false,
     extended_fold: bool = false,
     filter_start: bool = false,
+    prefix_filter: PrefixFilter = PrefixFilter {},
     workspace: bool = false,
     byte_mode: bool = false,
     leading: bool[256] = [false;256],

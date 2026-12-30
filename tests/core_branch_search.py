@@ -103,7 +103,55 @@ def long_lines():
             yield i // 4 % 2, pattern, text
 
 
+def prefix_offsets():
+    # Place the first usable byte on every 8-byte lane, on both sides
+    # of the polling boundary, and at the final possible position.
+    examples = [
+        (r"^go[0-9]", "\n", "go2"),
+        (r"^go[0-9]", "\r", "go1"),
+        (r"^go[0-9]", "\r\n", "go0"),
+        (r"(?:x|go)2", "gpgpgo", "go2"),
+        (r"([qQ])abc", "qoQa", "qabc"),
+        (r"(?i)\bkì", "kì ", "KÌ"),
+        (r"(?i)s[aeiou]", "šš", "ſe"),
+        (r"(?i)κλ", "αΉ", "ΚΛ"),
+        (r"(?i)(?:δλ|κλ)", "ΏΈ", "Δλ"),
+        (r"🦆+|🧑‍🍳", "🦅", "🦆"),
+        (r"👋|🙌|私", "🦆", "🙌"),
+        (r"[\r\n]{2,3}", "\r", "\n\r"),
+        (r"(?i)(s|ſ)(k|K)", "S ", "ſK"),
+        (r"(?i)SKx", "sKs", "ſKX"),
+        (r"(?i)[a-z]+123", "?;", "Ks123"),
+        (r"^x.*|$", "\rx\r\n", "x"),
+        (r"(?:ß|é)Z", "äëä", "éZ"),
+        (r"(?i:σ+)|\d+", "ςς", "123"),
+    ]
+    for pattern, before, suffix in examples:
+        width = len(before.encode())
+        for base in (32, 4096):
+            for delta in range(-9, 9):
+                text = "-" * (base + delta - width) + before + suffix
+                for crlf in [0, 1]:
+                    yield crlf, pattern, text
+
+
+def class_runs():
+    samples = [
+        "", "X", "9876…123Ⅹ", "  \r\n αβ! ", "ΙΐΆα é İ 日本語 漢字", "aKkKſSσΣς", "💡🦆👋a🙌", "4567",
+        "ẞßAa123_🐦 \t080,9", "\u007f\u0080\u00ff😀", "a" * 1030 + "λ" * 17 + "  012345\n",
+    ]
+    for atom in [
+        r"\w", r"\W", r"\d", r"\s", "[a-z]", "(?i:[a-z])", "[A-Z_]", r"[\r\n]", "[🙌-🦆]",
+        "[qQ]", r"[[:ascii:]]", r"\p{Greek}", "[α-ω&&[^π]]", r"(?-u:[a-z])", "[a&&b]",
+    ]:
+        for repeat in ["+", "+?", "{1}", "{2}", "{2,9}", "{3,8}?", "{4,}", "{1000,}"]:
+            for i, text in enumerate(samples):
+                yield i % 2, f"(({atom}){repeat})", text
+
+
 SUITES = {
+    "class runs": (class_runs, "35793ced995e4f990792425ac0b0582e8dac8017793429e36278b13f96841bd4"),
+    "prefix offsets": (prefix_offsets, "a49b51785bff1a5e77c89d9d6a6b83c980f52de838319a60a0a2076237dd85a6"),
     "branches": (branches, "5930dc667da72a68caa2ae53bf880055f54a8e1bba239b055863dd9f6bda21b7"),
     "long lines": (long_lines, "f0a9ee243a4f67d9cfa6d240e6194d1f18fcfb3793fe15707f5817abca381f0d"),
 }

@@ -560,6 +560,11 @@ fn branched_search_tests() {
     check_match("abA\na","((?:ab|ac)(A?))*a","a");
     check_match("x🦆xyz","(?:abc|🦆)+","🦆");
     check_match("xy\nk","(?:a?|b?)*k","k");
+    check_match("xxxxxx\x00go end","(\\x00go|\\x00up)\\b","\x00go");
+    check_match("x\x00\x00xy","[\\x00x]+","x\x00\x00x");
+    check_match("Kſ🦆","(?i)ks|ſk","Kſ");
+    check_match("aαβ🙌β","[αβ🙌]{2,3}","αβ🙌");
+    check_match("aαβ🙌β","[αβ🙌]{2,3}?","αβ");
 }
 
 fn literal_tests() {
@@ -1159,7 +1164,8 @@ fn resume_search_tests() {
     text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
     for pattern in ["kstar","star","kstar|k|ks","\\bfirst\\b|123|789","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
                     "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}",
-                    "http|https?://","(?:a?|b?)*k","(ab)?foo|[1-3]+","(?:cat|猫)+\\d"] {
+                    "http|https?://","(?:a?|b?)*k","(ab)?foo|[1-3]+","(?:cat|猫)+\\d",
+                    "[猫λ]{1025,2049}","[猫λ]{1025,2049}?","[猫λ]{6001,}","([a-z0-9_]{3100,})","(\\w+)","[0-9]+|\\r?\\n"] {
         assert(hxre::compile(p,pattern,true,true,err));
         var iter = hxre::Iter {};
         var reference = hxre::Iter {};
