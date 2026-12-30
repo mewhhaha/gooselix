@@ -171,6 +171,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
+    svc::focus(cursor(e),hx::lo(primary),hx::hi(primary));
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);

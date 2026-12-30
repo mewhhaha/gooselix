@@ -249,6 +249,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     if kind.len == 0 { return; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
                kind == "alt-left" || kind == "alt-right" || kind == "alt-middle";
+    if clicked { svc::cancel_word_request(); }
     if e.service_dialog {
         // The untitled code action menu is a popup. A click dismisses
         // it, then continues to the underlying view.
@@ -447,7 +448,7 @@ fn interactive(e: Editor&) -> bool {
     var paste_at = 0;
     while !e.quit {
         if e.suspended {
-            if e.service_active { svc::suspend_git(); svc::suspend_tags(); }
+            if e.service_active { svc::suspend_git(); svc::suspend_tags(); svc::stop_word_index(); }
             restore(tty,frame);
             let _ = unix::hx_suspend();
             if !raw(tty) { fail(e,"Unable to restore terminal"); return false; }
@@ -481,7 +482,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
-        if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || shell::running() { timeout = min(timeout,5); }
+        if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::words_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();
         if preview_ms >= 0 { timeout = min(timeout,preview_ms); }

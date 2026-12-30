@@ -132,8 +132,9 @@ fn filter_active() -> bool {
     menu.items[0].row != 3
 }
 
-fn change_filter(cursor: i64) -> bool {
-    if !filter_active() || cursor <= 0 || cursor > buffer.text.len || filter_version == buffer.version { return false; }
+fn change_filter(cursor: i64, waiting: bool = false) -> bool {
+    if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
+    if cursor <= 0 || cursor > buffer.text.len || filter_version == buffer.version { return false; }
     let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     if prefix.len == 0 || prefix == filter_text ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }

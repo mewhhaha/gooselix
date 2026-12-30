@@ -92,7 +92,7 @@ MOVED = {
     "view/handlers/dap": "dap/handlers",
     "view/handlers/diagnostics": "lsp/diagnostics lsp/reports",
     "view/handlers/lsp": "lsp/handlers view/sync",
-    "view/handlers/word_index": "lsp/word_index",
+    "view/handlers/word_index": "lsp/word_index lsp/word_changes lsp/word_worker",
     "view/info": "term/ui/info",
     "view/keyboard": "view/input term/keymap term/keymap/codes",
     "view/view": "view/editor view/jump view/tree term/ui/formatter",
@@ -140,7 +140,7 @@ TESTS = {
     "helix-tui/tests/widgets_list": "test_tui",
     "helix-tui/tests/widgets_paragraph": "test_tui",
     "helix-tui/tests/widgets_table": "test_tui",
-    "helix-view/benches/word_index": "test_services",
+    "helix-view/benches/word_index": "test_words @tests/services/words.py",
 }
 
 # The matching file is the starting point. Add targets for logic that moved

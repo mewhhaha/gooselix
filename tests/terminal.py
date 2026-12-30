@@ -286,6 +286,97 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), b"Ylpha\nbravo\n")
 
+    def test_word_worker_refilter_and_live_edits(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        body = b"abc def ghi jkl\n" * 32768
+        path = self.file("large.txt", b"prefix\n\n" + body + b"prefixAardvark prefixZebra\n")
+        self.start(path.name)
+        # Refilter a pending manual lookup and then the visible menu.
+        self.send(b"A\x18Z")
+        self.expect(b"prefixZebra", timeout=10)
+        self.send(b"e\x0e\r\x1b[27u")
+        self.expect(b"NOR")
+        # A new identifier must become available without reopening the file.
+        self.send(b"jinewIdentifier\x1b[27uonewIde\x18")
+        self.expect(b"word", timeout=10)
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"prefixZebra\nnewIdentifier\nnewIdentifier\n" +
+                         body + b"prefixAardvark prefixZebra\n")
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"),
+                         "worker suspension requires pidfd support")
+    def test_stalled_word_worker(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        path = self.file("large.txt", b"complet\n" + b"simple text\n" * 32768 + b"completable\n")
+        self.start(path.name)
+        parent = Path(f"/proc/{self.app.pid}")
+        def workers_for_editor():
+            workers = set()
+            for proc in Path("/proc").glob("[0-9]*"):
+                try:
+                    if not (proc / "exe").samefile(parent / "exe"):
+                        continue
+                    status = (proc / "status").read_text().splitlines()
+                    if f"PPid:\t{self.app.pid}" in status:
+                        workers.add(int(proc.name))
+                except OSError:
+                    continue
+            return workers
+
+        old = workers_for_editor()
+        self.send(b"A\x18")
+        self.expect(b"completable", timeout=10)
+        workers = list(workers_for_editor() - old)
+        self.assertEqual(len(workers), 1)
+        handle = os.pidfd_open(workers[0])
+        self.addCleanup(os.close, handle)
+        # No worker response is possible here. A blocking lookup would
+        # prevent Esc and the following command from reaching the editor.
+        signal.pidfd_send_signal(handle, signal.SIGSTOP)
+        self.send(b"\x03\x18\x1b[27u:echo still-responsive\r")
+        self.expect(b"still-responsive")
+        signal.pidfd_send_signal(handle, signal.SIGKILL)
+        self.assertTrue(select.select([handle], [], [], 5)[0])
+        # The next lookup recovers from the closed worker connection.
+        self.send(b"A\x18")
+        self.expect(b"completable", timeout=10)
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertTrue(path.read_bytes().startswith(b"completable\n"))
+
+    def test_word_worker_full_page(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        # A longer match does not make the first page of 512 suggestions.
+        # It must still be found when a narrower filter is entered.
+        lines = b"".join(f"prefix{i:05d}\n".encode() for i in range(24000))
+        path = self.file("large.txt", b"pref\n" + lines + b"prefixZebraUniqueItem\n")
+        self.start(path.name)
+        self.send(b"A\x18")
+        self.expect(b"word", timeout=10)
+        self.send(b"ixZebra")
+        self.expect(b"prefixZebraUniqueItem", timeout=10)
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertTrue(path.read_bytes().startswith(b"prefixZebraUniqueItem\n"))
+
+    def test_word_worker_hidden_buffer(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        path = self.file("small.txt", b"uniquely\nuniquely\n")
+        self.file("large.txt", b"abc def ghi jkl\n" * 32768 + b"uniquelyNamedItem\n")
+        self.start(path.name, "large.txt")
+        self.send(b"A\x18")
+        self.expect(b"uniquelyNamedItem", timeout=10)
+        self.send(b"\x0e\r\x1b[27u")
+        self.expect(b"NOR")
+        # Remove the accepted identifier from the current buffer, then
+        # remove the only other occurrence by closing the hidden buffer.
+        self.send(b"xd:bc large.txt\rA\x18")
+        self.expect(b"No completions available", timeout=10)
+        self.send(b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"uniquely\n")
+
     def test_mouse_completion_drag_then_cancel(self):
         self.file("config/helix/config.toml",
                   b'[editor]\nauto-completion = false\nmouse-yank-register = "a"\n'

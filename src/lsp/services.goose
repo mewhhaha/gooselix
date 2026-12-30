@@ -122,6 +122,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
     let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      cwd != buffer.cwd || (foreground < 0 && file.len > 0);
+    if switched && (foreground < 0 || file.len == 0) { stop_word_index(); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
     if !switched && buffer.text == text { forget_transaction(); return; }
     if switched {
@@ -145,7 +146,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false);
-        if foreground >= 0 && documents[foreground].indexed { word_index::update(buffer.text, text, current_changes); }
+        if (foreground >= 0 && documents[foreground].indexed) || (foreground < 0 && word_work::pid > 0) {
+            word_work::update(buffer.text, text, current_changes);
+        }
         map_diagnostics(text);
     }
     clear_groups();
@@ -165,7 +168,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                 let doc = documents[foreground];
                 if stored(doc.text) == text { buffer.version = doc.version; }
                 else {
-                    if doc.indexed { word_index::update(stored(doc.text), text); }
+                    if doc.indexed { word_work::update(stored(doc.text), text); }
                     map_document_diagnostics(file, stored(doc.text), text);
                 }
             }
@@ -218,6 +221,7 @@ fn stop() {
     dap::shutdown();
     answer_prompt("");
     stop_servers();
+    stop_word_index(true);
     close_documents();
     stopped_servers.clear();
     inlay_windows.clear();
@@ -274,5 +278,6 @@ fn poll() -> bool {
     poll_links();
     resume_group();
     resume_command();
+    if !busy() { poll_words(); }
     present()
 }

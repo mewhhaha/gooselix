@@ -327,7 +327,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 
 | Source | Route | Destination or reason |
 | --- | --- | --- |
-| [`benches/word_index.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/benches/word_index.rs) | Test | [`test_services.goose`](../src/test_services.goose) |
+| [`benches/word_index.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/benches/word_index.rs) | Test | [`test_words.goose`](../src/test_words.goose), [`tests/services/words.py`](../tests/services/words.py) |
 | [`src/action.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/action.rs) | Adapted | [`lsp/action.goose`](../src/lsp/action.goose) |
 | [`src/annotations.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/annotations.rs) | Adapted | [`term/ui/formatter.goose`](../src/term/ui/formatter.goose), [`term/ui/inline.goose`](../src/term/ui/inline.goose) |
 | [`src/annotations/diagnostics.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/annotations/diagnostics.rs) | Adapted | [`term/ui/text_decorations/diagnostics.goose`](../src/term/ui/text_decorations/diagnostics.goose) |
@@ -343,7 +343,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/handlers/dap.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/handlers/dap.rs) | Adapted | [`dap/handlers.goose`](../src/dap/handlers.goose) |
 | [`src/handlers/diagnostics.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/handlers/diagnostics.rs) | Adapted | [`lsp/diagnostics.goose`](../src/lsp/diagnostics.goose), [`lsp/reports.goose`](../src/lsp/reports.goose) |
 | [`src/handlers/lsp.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/handlers/lsp.rs) | Adapted | [`lsp/handlers.goose`](../src/lsp/handlers.goose), [`view/sync.goose`](../src/view/sync.goose) |
-| [`src/handlers/word_index.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/handlers/word_index.rs) | Adapted | [`lsp/word_index.goose`](../src/lsp/word_index.goose) |
+| [`src/handlers/word_index.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/handlers/word_index.rs) | Adapted | [`lsp/word_index.goose`](../src/lsp/word_index.goose), [`lsp/word_changes.goose`](../src/lsp/word_changes.goose), [`lsp/word_worker.goose`](../src/lsp/word_worker.goose) |
 | [`src/info.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/info.rs) | Adapted | [`term/ui/info.goose`](../src/term/ui/info.goose) |
 | [`src/input.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/input.rs) | Same path | [`view/input.goose`](../src/view/input.goose) |
 | [`src/keyboard.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-view/src/keyboard.rs) | Adapted | [`view/input.goose`](../src/view/input.goose), [`term/keymap.goose`](../src/term/keymap.goose), [`term/keymap/codes.goose`](../src/term/keymap/codes.goose) |

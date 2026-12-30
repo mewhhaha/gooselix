@@ -197,11 +197,11 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 
 // Called after editing an unselected completion's filter. Complete lists
 // remain local. Only servers returning isIncomplete receive a new request.
-fn refilter_completion(cursor: i64) -> bool {
-    if !change_filter(cursor) { return false; }
+fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
+    if !change_filter(cursor,waiting) { return false; }
     let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     render_completions(cursor, fresh.len > filter_text.len);
-    if menu.items.len == 0 { return false; }
+    if menu.items.len == 0 && !awaiting_words() { return false; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;

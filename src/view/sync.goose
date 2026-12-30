@@ -60,7 +60,7 @@ fn sync_services(e: Editor&) {
             svc::set_enabled(e.config.lsp,e.config.display_hints);
             svc::completion_options(e.config.completion_replace,e.config.preview_completion);
             svc::workspace_roots(e.config.workspace_roots);
-            svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger);
+            svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger,!e.headless);
             svc::syntax_settings(e.config);
             if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
             e.config_changed = false;

@@ -5,6 +5,8 @@ import std;
 import core.completion;
 import core.diff;
 import lsp.word_index;
+import lsp.word_worker;
+import platform.linux;
 
 fn test_word_windows() {
     // A clipped edge of the second document must never remove the
@@ -68,7 +70,56 @@ fn test_word_windows() {
     assert(word_index::distinct == 0);
 }
 
+fn wait_for_words() {
+    let end = clock_ns()+10000000000;
+    while clock_ns() < end {
+        if word_work::receive() { return; }
+        assert(word_work::pending > 0 && word_work::fd >= 0);
+        let _ = unix::hx_poll(word_work::fd,-1,1,50);
+    }
+    abort("word worker timeout");
+}
+
+fn test_word_worker() {
+    var words: u8[>..] = [];
+    for i in 10000 {
+        // Long unique labels force several packets per result.
+        format(words, "candidate", i, "世界語世界語世界語世界語世界語世界語世界語世界語世界語世界語\n");
+    }
+    let started = word_work::start() {
+        word_index::adjust("second shared",1);
+        word_index::adjust(words,1);
+    };
+    assert(started && word_work::pid > 0);
+    assert(word_work::request("can",3));
+    wait_for_words();
+    assert(word_work::answer.len > word_work::MAX_PACKET);
+    var n = 0;
+    for label in split(word_work::answer,0) {
+        if label.len == 0 { continue; }
+        assert(starts_with(label,"candidate"));
+        n++;
+    }
+    assert(n == 512);
+    assert(word_work::request("can",3));
+    word_work::cancel();
+    word_work::update("second shared","renamed shared");
+    for _ in 12 { assert(word_work::request("ca",3)); }
+    assert(word_work::request("rena",2));
+    wait_for_words();
+    assert(word_work::answer == "renamed\x00");
+    assert(word_work::request("seco",3));
+    wait_for_words();
+    assert(word_work::answer.len == 0);
+    word_work::adjust(words,-1);
+    assert(word_work::invalid && word_work::pid < 0);
+    word_work::stop(true);
+    assert(word_work::exited.len == 0 && !word_work::invalid);
+    assert(word_index::distinct == 0);
+}
+
 fn main() {
+    test_word_worker();
     test_word_windows();
     var input: u8[>..] = [];
     read_stdin(input);

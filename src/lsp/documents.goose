@@ -8,7 +8,7 @@ import platform.linux;
 import stdx.pool;
 import lsp.client;
 import lsp.state;
-import lsp.word_index;
+import lsp.word_worker;
 import core.diagnostic;
 import vcs.diff.worker;
 
@@ -81,7 +81,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
-    if index != foreground && documents[index].indexed { word_index::update(stored(old), text); }
+    if index != foreground && documents[index].indexed { word_work::update(stored(old), text); }
     release_bytes(old);
     documents[index].text = TextSpan {};
     if text.len == 0 { return true; }
@@ -180,8 +180,8 @@ fn index_document_words(index: i64, enable: bool) {
     let doc = documents[index];
     if doc.indexed == enable || doc.version < 0 { return; }
     let delta = if enable { 1 } else { -1 };
-    if index == foreground { word_index::adjust(buffer.text, delta); }
-    else { word_index::adjust(stored(doc.text), delta); }
+    if index == foreground { word_work::adjust(buffer.text, delta); }
+    else { word_work::adjust(stored(doc.text), delta); }
     documents[index].indexed = enable;
 }
 

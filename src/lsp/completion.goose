@@ -9,6 +9,12 @@ import lsp_types.completion;
 import lsp_types.hover;
 
 var word_completion = true;
+var background_words = false;
+var word_options: u8[>..] = [];
+var have_word_options = false;
+var partial_words = false;
+var word_pattern: u8[>..] = [];
+var word_incremental = false;
 var path_completion = true;
 var word_minimum: i64 = 7;
 var replace_completion = false;
@@ -19,7 +25,8 @@ fn completion_options(replace: bool, preview: bool) {
     preview_completion = preview;
 }
 
-fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64 = 7) {
+fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64 = 7, asynchronous: bool = false) {
+    background_words = asynchronous;
     word_minimum = clamp(word_trigger, 1, 255);
     word_completion = allow_words;
     path_completion = allow_paths;
@@ -75,18 +82,102 @@ fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64, m
     });
 }
 
+// The parent retains membership flags while the worker owns the dictionary.
+// After cancellation or a dropped update, rebuild from the next snapshots.
+fn stop_word_index(wait: bool = false) {
+    if word_work::pid > 0 || word_work::invalid {
+        for &doc in documents { doc.indexed = false; }
+        word_index::clear();
+    }
+    word_work::stop(wait);
+}
+
+fn words_pending() -> bool { word_work::pending > 0 || word_work::exited.len > 0 }
+fn awaiting_words() -> bool { word_work::pending > 0 }
+fn cancel_word_request() { word_work::cancel(); }
+
+fn prepare_word_index() -> bool {
+    if word_work::invalid || (!background_words && word_work::pid > 0) { stop_word_index(); }
+    if word_work::pid > 0 {
+        for doc, i in documents { index_document_words(i, index_enabled(doc)); }
+        if !word_work::invalid { return true; }
+        stop_word_index();
+    }
+    var bytes = if foreground < 0 { buffer.text.len } else { 0 };
+    for doc, i in documents {
+        if doc.version >= 0 && index_enabled(doc) {
+            bytes += if i == foreground { buffer.text.len } else { doc.text.b-doc.text.a };
+        }
+    }
+    if background_words && bytes >= 256*1024 {
+        let started = word_work::start() {
+            word_index::clear();
+            for doc, i in documents {
+                if doc.version < 0 || !index_enabled(doc) { continue; }
+                if i == foreground { word_index::adjust(buffer.text,1); }
+                else { word_index::adjust(stored(doc.text),1); }
+            }
+            if foreground < 0 { word_index::adjust(buffer.text,1); }
+        };
+        if started {
+            word_index::clear();
+            for &doc in documents { doc.indexed = doc.version >= 0 && index_enabled(doc); }
+            return true;
+        }
+    }
+    for doc, i in documents { index_document_words(i, index_enabled(doc)); }
+    false
+}
+
 fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
-    if !words_enabled() || (auto && !enough_words(buffer.text, cursor, word_threshold())) { return; }
+    if !words_enabled() { return; }
     let edit = completion::word_edit(buffer.text, cursor);
     if edit.anchor >= cursor { return; }
-    // Build on first use and update changed lines thereafter. Scratch buffers
-    // have no stable URI and participate only for this lookup.
-    for doc, i in documents { index_document_words(i, index_enabled(doc)); }
+    // Complete word responses are filtered locally as additional characters
+    // are typed, just like complete lists returned by a language server.
+    let query = buffer.text[edit.anchor..cursor];
+    if have_word_options {
+        for label in split(word_options,0) {
+            if label.len > 0 { local_item(items,label,edit.anchor,cursor); }
+        }
+        if !partial_words || query == word_pattern { return; }
+        // The visible page alone cannot rule out a better match. Show
+        // its matches while the worker ranks the full dictionary again.
+        if word_work::pid > 0 {
+            word_incremental = divisor == 2;
+            if word_work::request(query,divisor) { return; }
+        }
+        have_word_options = false;
+        while items.items.len > 0 && items.items[items.items.len-1].row == 1 { items.items.pop(); }
+    }
+    if auto && !enough_words(buffer.text, cursor, word_threshold()) { return; }
+    if prepare_word_index() {
+        word_incremental = divisor == 2;
+        if word_work::request(query,divisor) || !word_work::invalid { return; }
+        stop_word_index();
+        for doc, i in documents { index_document_words(i, index_enabled(doc)); }
+    }
     if foreground < 0 { word_index::adjust(buffer.text, 1); }
-    word_index::suggestions(buffer.text[edit.anchor..cursor],divisor) { word =>
+    word_index::suggestions(query,divisor) { word =>
         local_item(items, word, edit.anchor, cursor);
     };
     if foreground < 0 { word_index::adjust(buffer.text, -1); }
+}
+
+fn poll_words() {
+    if !word_work::receive() { return; }
+    if filter_version != buffer.version || menu.version != filter_version || filter_cursor != focus_cursor ||
+       (menu.items.len > 0 && menu.items[0].kind != ItemKind.Completion) { return; }
+    word_options.clear();
+    word_options.append(word_work::answer);
+    word_pattern.clear();
+    word_pattern.append(filter_text);
+    var n = 0;
+    for byte in word_options { if byte == 0 { n++; } }
+    partial_words = n == 512;
+    have_word_options = true;
+    render_completions(filter_cursor,word_incremental);
+    if menu.items.len == 0 && !filter_auto { status("No completions available"); }
 }
 
 fn path_items(items: LocalItems&, cursor: i64) {
@@ -127,9 +218,12 @@ fn better_completion(a: Ranked, b: Ranked) -> bool {
 }
 
 fn completions(sources: const Response[:], cursor: i64, auto: bool) {
+    cancel_word_request();
+    have_word_options = false;
+    word_options.clear();
     cache_completions(sources, cursor, auto);
     render_completions(cursor, false);
-    if menu.items.len == 0 && !auto { status("No completions available"); }
+    if menu.items.len == 0 && !auto && !awaiting_words() { status("No completions available"); }
 }
 
 // -1 normal, -2 deprecated, otherwise an RGB swatch and an optional
@@ -194,7 +288,7 @@ fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
         reset_queue(queue);
         cache_response(queue, Response { provider, value }, cursor);
         render_completions(cursor, false);
-        result.empty_menu = menu.items.len == 0;
+        result.empty_menu = menu.items.len == 0 && !awaiting_words();
         return;
     }
 }

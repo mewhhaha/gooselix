@@ -67,6 +67,20 @@ fn rehash(n: i64) {
     }
 }
 
+fn clear() {
+    generation++;
+    labels.clear();
+    starts.clear();
+    sizes.clear();
+    occurrences.clear();
+    links.clear();
+    heads.clear();
+    distinct = 0;
+    free = [0; 201];
+    cached_matches.clear();
+    cached_pattern.clear();
+}
+
 // Existing slots are always in ascending label order. Only pack when
 // the incoming word cannot fit in a matching free slot or at the end.
 fn compact_words() {
@@ -109,6 +123,7 @@ fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
             occurrences[i] = delta as u32;
         } else {
             if labels.len > limit - word.len || starts.len >= limit / 4 {
+                if distinct == starts.len { return; }
                 compact_words();
                 if labels.len > limit - word.len || starts.len >= limit / 4 { return; }
                 if heads.len == 0 { rehash(64); }
@@ -187,7 +202,7 @@ fn can_refine(query: const u8[:]) -> bool {
     true
 }
 
-fn candidates<F>(query: const u8[:]) {
+fn candidates<F>(query: const u8[:], cancel_fd: i64 = -1) {
     var matcher = fuzzy::Matcher {};
     fuzzy::parse(matcher,query,false,false);
     let refine = can_refine(query);
@@ -195,6 +210,7 @@ fn candidates<F>(query: const u8[:]) {
     var next: u32[>..] = [];
     var bytes = 0;
     for n in size {
+        if cancel_fd >= 0 && (n & 4095) == 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 { return; }
         let i = if refine { cached_matches[n] as i64 } else { n };
         if occurrences[i] == 0 { continue; }
         let word = label(i);
@@ -252,11 +268,11 @@ fn rank(entries: Candidate[>..]&) {
 
 // Apply both scores before limiting visible entries. A strong match near
 // the end of a large dictionary can outrank the first 512 matches.
-fn suggestions<F>(query: const u8[:], divisor: i64) {
+fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
     var entries: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};
     completion::prepare_filter(matcher,query);
-    candidates(query) { id, raw =>
+    candidates(query,cancel_fd) { id, raw =>
         let value = label(id);
         if value != query {
             let score = fuzzy::score(matcher,value);

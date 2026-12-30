@@ -70,6 +70,8 @@ fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: 
 
 fn app_key(e: Editor&, key: const u8[:]) {
     if e.quit || e.doc < 0 { return; }
+    let waiting = svc::awaiting_words();
+    if waiting { svc::cancel_word_request(); }
     let supersede = e.config.tab_smart && e.config.tab_supersede;
     if e.ask_trust && !e.headless {
         if select_move(key,e.trust_selection,2,2,supersede) { return; }
@@ -109,7 +111,7 @@ fn app_key(e: Editor&, key: const u8[:]) {
     }
     let before = e.revision;
     e.completion_due = -1;
-    let filter = e.completion && e.completion_selected < 0 && e.mode == Mode.Insert &&
+    let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert &&
                  (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
     if e.completion { clear_status(e); }
     if e.completion && !filter && completion_input(e,key) {
@@ -139,10 +141,15 @@ fn app_key(e: Editor&, key: const u8[:]) {
     if e.request.len > 0 { handle_request(e); }
     if e.pending_directories.len > 0 { next_directory(e); }
     if !e.headless || e.service_active { sync_services(e); }
-    if filter && e.completion {
+    if filter && (waiting || e.completion) {
         if e.mode == Mode.Insert && before != e.revision {
             svc::selections(e.ranges,e.primary,false,e.request_count);
-            if svc::refilter_completion(cursor(e)) {
+            if svc::refilter_completion(cursor(e),waiting) {
+                if svc::result.menu.len == 0 && e.completion {
+                    e.completion = false;
+                    e.completion_items.clear();
+                    e.completion_selected = -1;
+                }
                 service_result(e);
                 return;
             }
@@ -178,6 +185,7 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 
 fn pasted(e: Editor&, data: const u8[:]) {
     if e.ask_trust || e.service_dialog { return; }
+    svc::cancel_word_request();
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
