@@ -24,6 +24,7 @@ const MAX_PREVIEW_REPLY = 33554432+PREVIEW_HEADER;
 struct PreviewRequest {
     file: u8[..4096] = "",
     line: i64 = -1,
+    language: i64 = -1,
     options: walk::Options = walk::Options {},
     syntax: bool = false,
     rainbow: bool = false,
@@ -114,7 +115,7 @@ fn preview_packet(request: const PreviewRequest&, out: u8[>..]&) {
     }
     // Supply trusted language associations from the editor, without
     // opening a project configuration file in a background process.
-    let id = syntax::detect(request.file,"");
+    let id = request.language;
     if id >= 0 { out.append(syntax::language_name(id)); }
     out.push(0);
     if id >= 0 { out.append(syntax::language(id).grammar); }

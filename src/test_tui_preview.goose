@@ -10,6 +10,7 @@ import term.settings;
 import platform.process;
 import core.syntax.transport;
 import core.syntax.highlighter;
+import core.syntax.languages;
 import core.line_ending;
 
 fn main() {
@@ -102,6 +103,24 @@ fn preview_jobs() {
             assert(f.syntax_spans.len > 0);
         }
     }
+    // A language switch overrides the global setting in either direction.
+    // It changes both the cached spans and a pending worker request.
+    var profiles = syntax::Profiles {};
+    let rust = syntax::profile_index(profiles,"rust");
+    profiles.rows[rust].rainbow_brackets = 0;
+    syntax::install_profiles(profiles);
+    let _ = pick::request_preview(file,out,2750,config);
+    assert(out.len == 0 && !pick::preview_job.request.rainbow);
+    config.view.rainbow_brackets = false;
+    profiles.rows[rust].rainbow_brackets = 1;
+    syntax::install_profiles(profiles);
+    let _ = pick::request_preview(file,out,2750,config);
+    assert(out.len == 0 && pick::preview_job.request.rainbow);
+    var opts = config.view;
+    tui::disk_preview_options(opts,file,data);
+    assert(opts.rainbow_brackets);
+    let defaults = syntax::Profiles {};
+    syntax::install_profiles(defaults);
     assert(write_file_atomic(file,"updated\n"));
     let _ = pick::request_preview(file,out,-1,config);
     assert(out.len == 0);

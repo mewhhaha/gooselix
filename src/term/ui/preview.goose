@@ -11,6 +11,8 @@ import loader.walk;
 import loader.ignore;
 import term.settings;
 import term.ui.picker.handlers;
+import core.syntax;
+import core.syntax.languages;
 import core.syntax.transport;
 import platform.linux;
 
@@ -201,8 +203,13 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
         cancel_preview();
         return load_preview(file,out,line,cfg);
     }
-    var request = PreviewRequest { line: line, options: walk::options(cfg,true), syntax: cfg.view.syntax,
-                                   rainbow: cfg.view.rainbow_brackets, generation: ts::generation, .. };
+    // The worker has no access to the editor's trusted profile overrides.
+    // Resolve the effective palette switch before consulting the cache.
+    let id = syntax::detect(file,"");
+    let setting = if id < 0 { -1 } else { syntax::language(id).rainbow_brackets };
+    let rainbow = if setting < 0 { cfg.view.rainbow_brackets } else { setting == 1 };
+    var request = PreviewRequest { line: line, language: id, options: walk::options(cfg,true),
+                                   syntax: cfg.view.syntax, rainbow: rainbow, generation: ts::generation, .. };
     request.file.append(file);
     if (preview_job.due >= 0 || (preview_job.child > 0 && !preview_job.cancelled)) &&
        preview_job.request == request { return PREVIEW_FILE; }

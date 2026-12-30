@@ -26,6 +26,7 @@ struct Profile {
     tab_width: i64 = -1,
     text_width: i64 = -1,
     auto_format: i64 = -1,
+    rainbow_brackets: i64 = -1,
     soft_wrap: i64 = -1,
     wrap_at_text_width: i64 = -1,
     max_wrap: i64 = -1,
@@ -56,7 +57,7 @@ fn language(id: i64) -> Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
         comment:"",comment_tokens:"",block_start:"",block_end:"",block_tokens:"",text_width:0,
         formatter:"",arguments:"",auto_format:false,pairs:"default",grammar:"",injection_regex:"",
-        soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",
+        soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };
     if id < 0 { return lang; }
     if id < LANGUAGES.len { lang = LANGUAGES[id]; }
@@ -84,6 +85,7 @@ fn language(id: i64) -> Language {
     if row.tab_width >= 0 { lang.tab_width = row.tab_width; }
     if row.text_width >= 0 { lang.text_width = row.text_width; }
     if row.auto_format >= 0 { lang.auto_format = row.auto_format == 1; }
+    if row.rainbow_brackets >= 0 { lang.rainbow_brackets = row.rainbow_brackets; }
     if row.soft_wrap >= 0 { lang.soft_wrap = row.soft_wrap; }
     if row.wrap_at_text_width >= 0 { lang.wrap_at_text_width = row.wrap_at_text_width; }
     if row.max_wrap >= 0 { lang.max_wrap = row.max_wrap; }
@@ -224,10 +226,11 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
         values.push(']');
         row.rulers = store_field(data,values);
     }
-    if key == "soft-wrap.enable" || key == "soft-wrap.wrap-at-text-width" {
+    if key == "rainbow-brackets" || key == "soft-wrap.enable" || key == "soft-wrap.wrap-at-text-width" {
         if raw != "true" && raw != "false" { return false; }
         let enabled = if raw == "true" { 1 } else { 0 };
-        if key == "soft-wrap.enable" { row.soft_wrap = enabled; }
+        if key == "rainbow-brackets" { row.rainbow_brackets = enabled; }
+        else if key == "soft-wrap.enable" { row.soft_wrap = enabled; }
         else { row.wrap_at_text_width = enabled; }
     }
     if key == "soft-wrap.max-wrap" || key == "soft-wrap.max-indent-retain" {

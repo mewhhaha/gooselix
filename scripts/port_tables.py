@@ -189,14 +189,15 @@ def language_table(root):
                          int(wrap.get("enable", -1)), int(wrap.get("wrap-at-text-width", -1)),
                          wrap.get("max-wrap", -1), wrap.get("max-indent-retain", -1),
                          wrap.get("wrap-indicator", "\0"),
-                         json.dumps(lang["rulers"]) if "rulers" in lang else ""))
+                         json.dumps(lang["rulers"]) if "rulers" in lang else "",
+                         int(lang.get("rainbow-brackets", -1))))
     s = "const u8[:]"
     table("src/core/syntax/config.goose", "languages.toml", "syntax", "LANGUAGES", "Language",
           dict(name=s, scope=s, extensions=s, globs=s, shebangs=s, tab_width="i64", unit=s,
                comment=s, comment_tokens=s, block_start=s, block_end=s, block_tokens=s,
                text_width="i64", formatter=s, arguments=s, auto_format="bool",
                pairs=s, grammar=s, injection_regex=s, soft_wrap="i64", wrap_at_text_width="i64",
-               max_wrap="i64", max_indent_retain="i64", wrap_indicator=s, rulers=s), settings)
+               max_wrap="i64", max_indent_retain="i64", wrap_indicator=s, rulers=s, rainbow_brackets="i64"), settings)
 
 
 if __name__ == "__main__":

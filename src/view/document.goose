@@ -94,6 +94,7 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
 fn language_options(opts: tui::Options&, id: i64) {
     if id >= 0 {
         let lang = syntax::language(id);
+        if lang.rainbow_brackets >= 0 { opts.rainbow_brackets = lang.rainbow_brackets == 1; }
         if lang.soft_wrap >= 0 { opts.soft_wrap = lang.soft_wrap == 1; }
         if lang.wrap_at_text_width >= 0 { opts.wrap_at_text_width = lang.wrap_at_text_width == 1; }
         if lang.max_wrap >= 0 { opts.max_wrap = lang.max_wrap; }

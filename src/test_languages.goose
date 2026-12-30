@@ -23,9 +23,14 @@ fn main() {
     assert(syntax::language_name(syntax::detect("/tmp/app","#!/usr/bin/env -S python3.11\n")) == "python");
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","#!/usr/bin/env python\n")) == "rust");
     var q = syntax::Profiles {};
-    assert(syntax::load_profiles(q,"[[language]]\nname='custom'\nfile-types=['rs']\n",err));
+    assert(syntax::load_profiles(q,"[[language]]\nname='custom'\nfile-types=['rs']\nrainbow-brackets=true\n[[language]]\nname='python'\nrainbow-brackets=false\n",err));
     syntax::install_profiles(q);
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","")) == "custom");
+    assert(syntax::language(syntax::language_id("custom")).rainbow_brackets == 1);
+    assert(syntax::language(syntax::language_id("python")).rainbow_brackets == 0);
+    assert(syntax::language(syntax::language_id("rust")).rainbow_brackets == -1);
+    var invalid = syntax::Profiles {};
+    assert(!syntax::load_profiles(invalid,"[[language]]\nname='rust'\nrainbow-brackets='always'\n",err));
     var blank = syntax::Profiles {};
     syntax::install_profiles(blank);
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","")) == "rust");
