@@ -152,7 +152,7 @@ fn match_brackets_plaintext(text: const u8[:], ranges: Range[:], extend: bool) {
     var forward: BracketCursor[>..] = [];
     var backward: BracketCursor[>..] = [];
     for r,i in ranges {
-        let pos = cursor(text,r);
+        let pos = cursor(text,r,true);
         let ch = char_at(text,pos);
         let kind = bracket_index(ch);
         if kind < 0 { continue; }

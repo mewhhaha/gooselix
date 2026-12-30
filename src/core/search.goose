@@ -118,15 +118,15 @@ fn indexed_line_ending(text: const u8[:], pos: i64, delta: i64, inclusive: bool,
 
 // t and T must skip a target adjacent to the cursor, otherwise repeating
 // the command would remain at the same position.
-fn find_origin(text: const u8[:], pos: i64, delta: i64, inclusive: bool) -> i64 {
-    let start = if delta > 0 { next_grapheme(text,pos) } else { pos };
+fn find_origin(text: const u8[:], pos: i64, delta: i64, inclusive: bool, aligned: bool) -> i64 {
+    let start = if delta > 0 { next_grapheme(text,pos,aligned) } else { pos };
     if inclusive { return start; }
     return if delta > 0 { next_char(text,start) } else { prev_char(text,start) };
 }
 
 fn find_char(text: const u8[:], r: Range, ch: i64, delta: i64, inclusive: bool, extend: bool) -> Range {
     var one: Range[1] = [r];
-    find_chars(text,one,ch,delta,inclusive,extend);
+    find_chars(text,one,ch,delta,inclusive,extend,-1,false);
     return one[0];
 }
 
@@ -134,26 +134,42 @@ fn find_char(text: const u8[:], r: Range, ch: i64, delta: i64, inclusive: bool, 
 // direction, replacing only the matches lost between consecutive origins.
 // A failed search is also final for all later origins in that direction.
 fn find_chars(text: const u8[:], ranges: Range[:], ch: i64, delta: i64, inclusive: bool, extend: bool,
-              revision: i64 = -1) {
+              revision: i64 = -1, aligned: bool = true) {
     if delta == 0 || ch < 0 || ch > 0x10ffff { return; }
     if ch == '\n' || ch == '\r' {
         let indexed = lines_indexed(text.len,revision);
+        // Cursors on one line share a target unless they must skip
+        // the adjacent line break. The grapheme before a line break
+        // can require all of its preceding regional indicators.
+        var line = LineCursor {};
+        var skipped = false;
+        var dest = -1;
         for &r in ranges {
-            let pos = cursor(text,r);
-            let dest = if indexed { indexed_line_ending(text,pos,delta,inclusive,revision) }
+            let pos = cursor(text,r,aligned);
+            let changed = seek_line(text,line,pos,revision);
+            let skip = if delta > 0 {
+                pos == line.end || (!inclusive && next_grapheme(text,pos,aligned) == line.end)
+            } else { inclusive || pos > line.start };
+            if changed || skip != skipped || !aligned {
+                dest = if indexed { indexed_line_ending(text,pos,delta,inclusive,revision) }
                        else { find_line_ending(text,pos,delta,inclusive) };
-            if dest >= 0 { r = put_cursor(text,if extend { r } else { point(pos) },dest,true); }
+                skipped = skip;
+            }
+            if dest >= 0 {
+                r = put_cursor(text,if extend { r } else { point(pos) },dest,true,aligned);
+            }
         }
         return;
     }
     let forward = delta > 0;
     var previous = -1;
     var hit = -1;
+    var targets = GraphemeBoundaryCursor {};
     for i in ranges.len {
         let index = if forward { i } else { ranges.len-1-i };
         let r = ranges[index];
-        let pos = cursor(text,r);
-        let start = find_origin(text,pos,delta,inclusive);
+        let pos = cursor(text,r,aligned);
+        let start = find_origin(text,pos,delta,inclusive,aligned);
         if previous < 0 || (if forward { start < previous } else { start > previous }) ||
             (hit >= 0 && (if forward { start > hit } else { start <= hit })) {
             hit = find_nth_char(text,ch,start,delta);
@@ -166,7 +182,8 @@ fn find_chars(text: const u8[:], ranges: Range[:], ch: i64, delta: i64, inclusiv
         previous = start;
         if hit < 0 { continue; }
         let dest = if inclusive { hit } else if forward { prev_char(text,hit) } else { next_char(text,hit) };
-        ranges[index] = put_cursor(text,if extend { r } else { point(pos) },floor_grapheme(text,dest),true);
+        let at,_ = boundary_bounds(text,targets,dest);
+        ranges[index] = put_cursor(text,if extend { r } else { point(pos) },at,true,aligned);
     }
 }
 

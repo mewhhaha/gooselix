@@ -68,6 +68,7 @@ fn main() {
     jump_tests();
     surround_position_tests();
     grapheme_conformance();
+    regional_boundaries();
     assert(hx::char_at("👩", 0) == 0x1F469);
     assert(hx::char_is_word(hx::char_at("字", 0)));
     var s: u8[>..] = [];
@@ -133,6 +134,29 @@ fn batched_alignment(text: const u8[:]) {
         b = 1;
         hx::ensure_invariants(text,ranges,b);
         assert(ranges[1] == hx::with_direction(hx::range(start,text.len),r.anchor <= r.head));
+    }
+}
+
+// Random byte gaps cover interrupted odd and even runs, Prepend before
+// the first pair and Extend after the last. Compare both directions
+// against the scalar lookbehind implementation after every cache hit.
+fn regional_boundaries() {
+    var text: u8[>..] = [];
+    for count in [1,2,3,7,130,259,257] {
+        text.append("؀؀");
+        for _ in count { text.append("🇨"); }
+        text.append("́\r\n");
+    }
+    text.append("🇦🇧🇨");
+    var state = hx::GraphemeBoundaryCursor {};
+    var random = rng { s: 31049 };
+    for i in 8192 {
+        let p = if i <= text.len { text.len-i } else { rand_int(random,text.len+1) };
+        let a,b = hx::boundary_bounds(text,state,p);
+        assert(a == hx::floor_grapheme(text,p));
+        assert(b == hx::ceil_grapheme(text,p));
+        assert(hx::boundary_previous(text,state,p) == hx::prev_grapheme(text,p));
+        assert(hx::boundary_next(text,state,p) == hx::next_grapheme(text,p));
     }
 }
 
@@ -954,7 +978,8 @@ fn search_tests() {
 // Compare the batched paths against independent motions at every
 // grapheme boundary, before normalization can hide a differing cursor.
 fn motion_tests() {
-    let texts: const u8[:][6] = [
+    let texts: const u8[:][7] = [
+        "(🇨🇦🇫🇷🇫🇷🇦)\r\n[؀🇨🇦🇨🇦🇦́] ؀🇦🇧🇨🇩🇪🇫",
         "", "abcDEFghiZ__kfoo   bar\n\n\n\n1234\n\n",
         " fooBar  -! __πΧa\nfoo\n\n\r\n\r\n\n\nx y\n\n     \n\nz",
         "x\r\nabc\r\n\r\n   \r\n\r\n αéπ . _éÉ_x_ \n\nq\n\n\n",
@@ -1636,7 +1661,8 @@ fn jump_tests() {
 }
 
 fn object_batch_tests() {
-    let texts: const u8[:][8] = [
+    let texts: const u8[:][9] = [
+        "(🇨🇦🇫🇷🇫🇷🇦) [؀🇨🇦🇨🇦🇦́]",
         "", "(((((((((((((((((((((x)))))))))))))))))))))",
         "））（（界） a⌚«a»][{{\r\n]}}(((a\nπb\n",
         "abc (x ([] {{}}) y)\n('a') [é|👨🏽‍🚒b👩🏿‍🎤] {<foo>«xx»}",

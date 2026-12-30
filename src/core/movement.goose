@@ -15,6 +15,7 @@ fn move_horizontally(text: const u8[:], r: Range, delta: i64, extend: bool) -> R
     return put_cursor(text, r, pos, extend);
 }
 
+// Batched motions receive ordered, grapheme-aligned selections.
 // If the previous motion crosses the new cursor, its destination is
 // already partway through this motion. Advance by the number of graphemes
 // between the two cursor positions. A clamped destination stays clamped.
@@ -26,7 +27,7 @@ fn move_ranges_horizontally(text: const u8[:], ranges: Range[:], delta: i64, ext
     for i in ranges.len {
         let index = if forward { i } else { ranges.len-1-i };
         let r = ranges[index];
-        let pos = cursor(text,r);
+        let pos = cursor(text,r,true);
         if previous >= 0 && ((forward && pos < dest) || (!forward && pos > dest)) {
             if dest != stop {
                 var p = min(previous,pos);
@@ -36,10 +37,10 @@ fn move_ranges_horizontally(text: const u8[:], ranges: Range[:], delta: i64, ext
                     p = next_grapheme(text,p,true);
                     distance += 1;
                 }
-                dest = offset_graphemes(text,dest,if forward { distance } else { -distance });
+                dest = offset_graphemes(text,dest,if forward { distance } else { -distance },true);
             }
-        } else { dest = offset_graphemes(text,pos,delta); }
-        ranges[index] = put_cursor(text,r,dest,extend);
+        } else { dest = offset_graphemes(text,pos,delta,true); }
+        ranges[index] = put_cursor(text,r,dest,extend,true);
         previous = pos;
     }
 }
@@ -63,14 +64,14 @@ fn offset_lines(text: const u8[:], pos: i64, delta: i64) -> i64 {
 }
 
 fn move_vertically(text: const u8[:], r: Range, delta: i64, extend: bool, tab_width: i64,
-                   revision: i64 = -1) -> Range {
-    let pos = cursor(text, r);
+                   revision: i64 = -1, aligned: bool = false) -> Range {
+    let pos = cursor(text,r,aligned);
     let col = if r.old_col < 0 { visual_col(text,pos,tab_width,revision) } else { r.old_col };
     let start = if lines_indexed(text.len,revision) {
         line_pos(text,clamp(line_number(text,pos,revision)+delta,0,line_count(text,revision)-1),revision)
     } else { offset_lines(text, pos, delta) };
     if extend && start == text.len { return r; }
-    var result = put_cursor(text, r, pos_at_visual_col(text,start,col,tab_width,revision), extend);
+    var result = put_cursor(text, r, pos_at_visual_col(text,start,col,tab_width,revision),extend,aligned);
     result.old_col = col;
     return result;
 }
@@ -218,26 +219,31 @@ fn scan_motion(text: const u8[:], w: MotionWindow&, origin: Range, count: i64) -
 
 fn move_words(text: const u8[:], ranges: Range[:], count: i64, forward: bool, to_end: bool,
               kind: i64, extend: bool) {
+    var ends = GraphemeBoundaryCursor {};
     var window = MotionWindow { forward:forward, to_end:to_end, kind:kind, .. };
     for i in ranges.len {
         let index = if forward { i } else { ranges.len-1-i };
         let r = ranges[index];
         if (forward && r.head >= text.len) || (!forward && r.head <= 0) { continue; }
-        let pos = cursor(text,r);
-        let start = with_direction(range(pos,next_grapheme(text,pos)),forward);
+        let pos = cursor(text,r,true);
+        let start = with_direction(range(pos,next_grapheme(text,pos,true)),forward);
         let next = scan_motion(text,window,start,count);
-        ranges[index] = if extend { put_cursor(text,r,cursor(text,next),true) } else { next };
+        if extend {
+            let at = if next.head > next.anchor { boundary_previous(text,ends,next.head) }
+                     else { next.head };
+            ranges[index] = put_cursor(text,r,at,true,true);
+        } else { ranges[index] = next; }
     }
 }
 
 fn move_paragraphs(text: const u8[:], ranges: Range[:], delta: i64, extend: bool,
-                   revision: i64 = -1) {
+                   revision: i64 = -1, aligned: bool = true) {
     var window = MotionWindow { forward:delta >= 0, to_end:false, kind:PARAGRAPH, .. };
     var line = LineCursor {};
     for i in ranges.len {
         let index = if delta >= 0 { i } else { ranges.len-1-i };
         let r = ranges[index];
-        let pos = cursor(text,r);
+        let pos = cursor(text,r,aligned);
         let _ = seek_line(text,line,pos,revision);
         var start = line.start;
         let following = min(text.len,line.lf+1);
@@ -258,14 +264,14 @@ fn move_paragraphs(text: const u8[:], ranges: Range[:], delta: i64, extend: bool
             else { anchor = pos; }
         }
         let result = scan_motion(text,window,range(anchor,start),abs(delta));
-        if extend { anchor = put_cursor(text,r,result.head,true).anchor; }
+        if extend { anchor = put_cursor(text,r,result.head,true,aligned).anchor; }
         ranges[index] = range(anchor,result.head);
     }
 }
 
 fn move_paragraph(text: const u8[:], r: Range, delta: i64, extend: bool) -> Range {
     var ranges = [r];
-    move_paragraphs(text,ranges,delta,extend);
+    move_paragraphs(text,ranges,delta,extend,-1,false);
     return ranges[0];
 }
 

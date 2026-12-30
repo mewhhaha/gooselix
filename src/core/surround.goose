@@ -319,7 +319,7 @@ fn plain_pairs(text: const u8[:], ranges: const Range[:], ch: i64, count: i64, p
     var cursors: PairCursor[>..] = [];
     for r,i in ranges {
         if hi(r) >= text.len { continue; }
-        let pos = cursor(text,r);
+        let pos = cursor(text,r,true);
         if open == close && (count == 0 || char_at(text,pos) == open) { continue; }
         cursors.push(PairCursor { pos:pos,index:i, .. });
     }

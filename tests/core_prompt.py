@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_flags": "0dca2ae5ab17fd8dfe2e0e17cc7a25a071d6f234dfe437c2d299cc97b6ce90f5",
     "multi_sticky": "b8c63b56433a77031db481348031ce8e374a02c2f5d57cae0f82f4cbde8ef50d",
     "multi_lines": "66fea9c77f0743e5de5ab23c42ec371c56a61ea8bc5ad25f937090c59c101487",
     "multi_reorder": "a7351fed88118a43573bd7430e513a0e543ebce3c53fc585524420084d205b5a",
@@ -343,6 +344,39 @@ def multi_reorder():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def multi_flags():
+    # Pair boundaries depend on the parity of all preceding regional
+    # indicators. Prepend and Extend scalars attach to the same cluster.
+    rng = random.Random(723615)
+    edges = ["", " ", "\r\n", "\u0600", "\u200d", "á", "́", "\u0600\u0600", "🙂", "\n"]
+    commands = [
+        "j", "k", "C", "<A-C>", "h", "l", "gh", "gl", "ge", "gg", "gs", "gx",
+        "w", "b", "e", "W", "B", "E", "]p", "[p", "miw", "maw", "mip", "map",
+        "f🇧", "F🇨", "t🇦", "T🇧", "f<ret>", "t<ret>", "T<ret>", "F<ret>", ";", "rζ",
+    ]
+    for i in range(4096):
+        lines = []
+        for _ in range(rng.randint(1, 4)):
+            run = "".join(rng.choices("🇦🇧🇨", k=rng.randint(2, 32)))
+            lines.append(rng.choice(edges) + run + rng.choice(edges))
+        text = rng.choice(edges).join(lines)
+        if i % 2:
+            ranges = multi_ranges(rng, text, i, rng.randint(2, 17))
+            prefix = ""
+        else:
+            ranges = [[0, len(text.encode())]]
+            prefix = rng.choice(["s.<ret>", "s(?s).<ret>", "s🇦<ret>", "s🇦🇧<ret>"])
+        keys = prefix + rng.choice(["", "v"]) + rng.choice(["", "", "2", "7"]) + rng.choice(commands)
+        if i % 5 == 0:
+            keys += rng.choice([";", "d", "<A-;>", "w", "vge", "l"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
         }
 
 
@@ -1153,6 +1187,7 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_flags,
             multi_reorder,
             multi_format,
             multi_delete,

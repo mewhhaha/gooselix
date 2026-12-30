@@ -55,6 +55,14 @@ def counted_edits(root):
     for lines in [b"a"*65536, b"a\n"*9000]:
         check(root, "%sa<ret>9000000xd", data=lines, expected=b"")
 
+    # Odd and even regional-indicator runs. Moving left leaves
+    # the final unpaired indicator, moving right leaves the first pair.
+    flags = "🇦".encode() * 32769
+    check(root, "%s🇦<ret>ld", data=flags, expected=flags[:8])
+    check(root, "%s🇦<ret>hd", data=flags, expected=flags[-4:])
+    for direction in ["T🇦", "f🇦", "t<ret>"]:
+        check(root, "%s🇦<ret>" + direction + "d", data=flags+b"\r\n", expected=b"\r\n")
+
     # Entry counts, undo snapshots and text bytes have separate limits.
     check(root, "600000o", data=original, message=b"Too many selections", expected=original)
     check(root, "300000o<esc>u", data=original, expected=original)

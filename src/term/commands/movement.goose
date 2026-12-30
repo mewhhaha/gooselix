@@ -21,7 +21,9 @@ fn last_row(e: const Editor&) -> i64 {
 
 fn goto_position(e: Editor&, pos: i64, extend: bool) {
     push_jump(e);
-    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,extend); }
+    // Last-modification offsets can fall inside an updated grapheme.
+    let aligned = hx::is_grapheme_boundary(e.text,pos);
+    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,extend,aligned); }
     normalize(e);
 }
 
@@ -76,7 +78,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         var line = hx::LineCursor {};
         var pos = 0;
         for &r in e.ranges {
-            let at = hx::cursor(e.text,r);
+            let at = hx::cursor(e.text,r,true);
             if hx::seek_line(e.text,line,at,e.docs[e.doc].revision) {
                 pos = line.start;
                 if ends_with(cmd,"_line_end") { pos = max(line.start,hx::prev_grapheme(e.text,line.end)); }
@@ -89,7 +91,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
                 } else if column { pos = hx::offset_graphemes(e.text[..line.end],line.start,n-1); }
             }
             if pos < 0 { continue; }
-            r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select));
+            r = hx::put_cursor(e.text,r,pos,ext || (!column && e.mode == Mode.Select),true);
         }
     } else if starts_with(cmd,"goto_window_") {
         let opts = display_options(e.config,e.docs[e.doc]);
@@ -101,7 +103,7 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         let row = if ends_with(cmd,"top") { off+n-1 }
             else if ends_with(cmd,"bottom") { last-off-n+1 } else { last/2 };
         let pos = tui::viewport_line(e.text,vp,opts,min(max(row,off),max(0,last-off)));
-        for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select); }
+        for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select,true); }
     } else { return false; }
     normalize(e);
     return true;
@@ -302,7 +304,7 @@ fn copy_targets(text: const u8[:], sources: const CopySource[:], forward: bool, 
             let right = if hr == ar && src.head == src.anchor { left }
                         else { hx::column_at_visual(text,right_start,src.head,tab,revision) };
             if left.visual == src.anchor && right.visual == src.head {
-                let r = hx::put_cursor(text,hx::point(left.byte),right.byte,true);
+                let r = hx::put_cursor(text,hx::point(left.byte),right.byte,true,true);
                 if out.len >= limit {
                     var first = 0;
                     hx::normalize(out,first);
@@ -354,8 +356,8 @@ fn copy_selection(e: Editor&, forward: bool) {
     let revision = e.docs[e.doc].revision;
     var sources: CopySource[>..] = [];
     for r,i in e.ranges {
-        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor) };
-        let cursor = hx::cursor(e.text,r);
+        let anchor = if r.anchor < r.head { r.anchor } else { hx::prev_grapheme(e.text,r.anchor,true) };
+        let cursor = hx::cursor(e.text,r,true);
         let a = hx::visual_coords_at_pos(e.text,anchor,tab,revision);
         let h = if anchor == cursor { a } else { hx::visual_coords_at_pos(e.text,cursor,tab,revision) };
         // Byte offsets in one document are bounded below 1 GiB, so row
@@ -492,7 +494,7 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "merge_selections" { hx::merge_ranges(e.ranges,e.primary); }
     else if cmd == "merge_consecutive_selections" { hx::merge_consecutive_ranges(e.ranges,e.primary); }
     else if cmd == "collapse_selection" {
-        for &r in e.ranges { r = hx::point(hx::cursor(e.text,r)); }
+        for &r in e.ranges { r = hx::point(hx::cursor(e.text,r,true)); }
     } else if cmd == "flip_selections" {
         for &r in e.ranges { r = hx::flip(r); }
     } else if cmd == "ensure_selections_forward" {

@@ -619,9 +619,9 @@ fn logical_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
                vp: Viewport, opts: const Options&, hints: const Inlay[:]) -> hx::Range {
     let distance = clamp(delta,-text.len-1,text.len+1);
     if !wraps(vp.width,opts) && hints.len == 0 && r.old_row == 0 {
-        return hx::move_vertically(text,r,distance,extend,opts.tab_width,opts.revision);
+        return hx::move_vertically(text,r,distance,extend,opts.tab_width,opts.revision,true);
     }
-    let cursor = hx::cursor(text,r);
+    let cursor = hx::cursor(text,r,true);
     let current = hx::line_number(text,cursor,opts.revision);
     let start = hx::line_pos(text,current,opts.revision);
     let end = visible_line_end(text,current,start,opts.revision);
@@ -639,7 +639,7 @@ fn logical_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
              else if target.start == target.end && target.start > target.line_start {
                  hx::prev_grapheme(text,target.start,true)
              } else { row_position(text,target,col,opts.tab_width,hints) };
-    var result = hx::put_cursor(text,r,at,extend);
+    var result = hx::put_cursor(text,r,at,extend,true);
     result.old_row = part;
     result.old_col = col;
     result
@@ -665,7 +665,7 @@ fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     if !wraps(vp.width,opts) {
         return logical_row(text,r,distance,extend,vp,opts,hints);
     }
-    let cursor = hx::cursor(text,r);
+    let cursor = hx::cursor(text,r,true);
     let line = hx::line_number(text,cursor,opts.revision);
     let start = hx::line_pos(text,line,opts.revision);
     let end = visible_line_end(text,line,start,opts.revision);
@@ -696,7 +696,7 @@ fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
         pos = viewport_line(text,anchor,opts,offset,col,hints,distance > 0);
     }
     if extend && pos == text.len && (text.len == 0 || text[text.len-1] == '\n') { return r; }
-    var result = hx::put_cursor(text,r,pos,extend);
+    var result = hx::put_cursor(text,r,pos,extend,true);
     result.old_row = 0;
     result.old_col = col;
     result

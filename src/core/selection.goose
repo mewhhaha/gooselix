@@ -58,7 +58,9 @@ fn merge(a: Range, b: Range) -> Range {
 
 fn line_range(text: const u8[:], r: Range, revision: i64 = -1) -> i64, i64 {
     let start = lo(r);
-    let end = max(start, prev_grapheme(text, hi(r)));
+    // A grapheme cannot cross LF. The final included byte is on
+    // the same line as the preceding grapheme, including for CRLF.
+    let end = max(start, hi(r)-1);
     let row = line_number(text,start,revision);
     if end == start { return row,row; }
     if lines_indexed(text.len,revision) { return row,line_number(text,end,revision); }
@@ -82,8 +84,9 @@ fn min_width_1(text: const u8[:], r: Range) -> Range {
     return result;
 }
 
-fn cursor(text: const u8[:], r: Range) -> i64 {
-    if r.head > r.anchor { return prev_grapheme(text, r.head); }
+// Set aligned only for selections that already passed ensure_invariants.
+fn cursor(text: const u8[:], r: Range, aligned: bool = false) -> i64 {
+    if r.head > r.anchor { return prev_grapheme(text,r.head,aligned); }
     return clamp(r.head, 0, text.len);
 }
 
@@ -91,15 +94,15 @@ fn is_single_grapheme(text: const u8[:], r: Range) -> bool {
     r.anchor != r.head && next_grapheme(text, lo(r)) == hi(r)
 }
 
-fn put_cursor(text: const u8[:], r: Range, pos: i64, extend: bool) -> Range {
+fn put_cursor(text: const u8[:], r: Range, pos: i64, extend: bool, aligned: bool = false) -> Range {
     let p = clamp(pos, 0, text.len);
     if !extend { return point(p); }
     // When the cursor crosses the anchor, preserve the original anchor
     // grapheme by switching the anchor to its opposite edge.
     var anchor = r.anchor;
-    if r.head >= r.anchor && p < r.anchor { anchor = next_grapheme(text, r.anchor); }
-    else if r.head < r.anchor && p >= r.anchor { anchor = prev_grapheme(text, r.anchor); }
-    if anchor <= p { return range(anchor, next_grapheme(text, p)); }
+    if r.head >= r.anchor && p < r.anchor { anchor = next_grapheme(text,r.anchor,aligned); }
+    else if r.head < r.anchor && p >= r.anchor { anchor = prev_grapheme(text,r.anchor,aligned); }
+    if anchor <= p { return range(anchor,next_grapheme(text,p,aligned)); }
     return range(anchor, p);
 }
 

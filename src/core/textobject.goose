@@ -47,11 +47,11 @@ fn around_word(text: const u8[:], inner: Range) -> Range {
 
 // Keep the word itself distinct from surrounding whitespace. A cursor
 // inside that whitespace can select a different object.
-fn textobject_words(text: const u8[:], ranges: Range[:], around: bool, long: bool) {
+fn textobject_words(text: const u8[:], ranges: Range[:], around: bool, long: bool, aligned: bool = true) {
     var inner = range(-1,-1);
     var outer = inner;
     for &r in ranges {
-        let pos = cursor(text,r);
+        let pos = cursor(text,r,aligned);
         if pos < inner.anchor || pos >= inner.head {
             inner = inner_word(text,pos,long);
             outer = if around { around_word(text,inner) } else { inner };
@@ -62,7 +62,7 @@ fn textobject_words(text: const u8[:], ranges: Range[:], around: bool, long: boo
 
 fn textobject_word(text: const u8[:], r: Range, around: bool, long: bool) -> Range {
     var ranges = [r];
-    textobject_words(text,ranges,around,long);
+    textobject_words(text,ranges,around,long,false);
     return ranges[0];
 }
 
@@ -70,13 +70,13 @@ fn textobject_word(text: const u8[:], r: Range, around: bool, long: bool) -> Ran
 // ordered even when Helix treats the LF before a paragraph as part of
 // the following body. Selections in the same paragraph share both scans.
 fn textobject_paragraphs(text: const u8[:], ranges: Range[:], around: bool, count: i64,
-                         revision: i64 = -1) {
+                         revision: i64 = -1, aligned: bool = true) {
     var left = MotionWindow { forward:false,to_end:false,kind:PARAGRAPH, .. };
     var right = MotionWindow { forward:true,to_end:false,kind:PARAGRAPH, .. };
     var line = LineCursor {};
     for i in ranges.len {
         let index = ranges.len-1-i;
-        let pos = cursor(text,ranges[index]);
+        let pos = cursor(text,ranges[index],aligned);
         let _ = seek_line(text,line,pos,revision);
         let start = line.start;
         let following = min(text.len,line.lf+1);
@@ -127,7 +127,7 @@ fn textobject_paragraphs(text: const u8[:], ranges: Range[:], around: bool, coun
 
 fn textobject_paragraph(text: const u8[:], r: Range, around: bool, count: i64) -> Range {
     var ranges = [r];
-    textobject_paragraphs(text,ranges,around,count);
+    textobject_paragraphs(text,ranges,around,count,-1,false);
     return ranges[0];
 }
 

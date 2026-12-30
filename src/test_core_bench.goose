@@ -7,6 +7,7 @@ import core.line_ending;
 import core.line_index;
 import core.graphemes;
 import core.position;
+import core.movement;
 import core.selection;
 import core.search;
 import core.wrap;
@@ -78,8 +79,12 @@ fn bench_flags() {
     let end = hx::offset_graphemes(text,0,1800);
     let front = hx::offset_graphemes(text,end,-1800);
     let moved = clock_ns();
+    hx::move_ranges_horizontally(text,ranges,-1,false);
+    let batched = clock_ns();
+    assert(ranges[0] == hx::point(0) && ranges[1499] == hx::point(text.len-16));
     assert(ranges.len == 1500 && col == 3000 && end == text.len && front == 0);
-    print("3000 RIs ns/align ",aligned-start," ns/width ",measured-aligned," ns/roundtrip ",moved-measured);
+    print("3000 RIs ns/align ",aligned-start," ns/width ",measured-aligned," ns/roundtrip ",moved-measured,
+          " ns/move 1500 cursors ",batched-moved);
 }
 
 fn bench_search() {

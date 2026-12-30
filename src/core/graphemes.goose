@@ -138,26 +138,52 @@ fn ceil_grapheme(text: const u8[:], pos: i64) -> i64 {
     return next_grapheme(text, p);
 }
 
-fn offset_graphemes(text: const u8[:], pos: i64, delta: i64) -> i64 {
+fn offset_graphemes(text: const u8[:], pos: i64, delta: i64, aligned: bool = false) -> i64 {
     var p = clamp(pos, 0, text.len);
     var n = delta;
-    while n > 0 && p < text.len { p = next_grapheme(text,p,n != delta); n -= 1; }
-    while n < 0 && p > 0 { p = prev_grapheme(text,p,n != delta); n += 1; }
+    while n > 0 && p < text.len { p = next_grapheme(text,p,aligned || n != delta); n -= 1; }
+    while n < 0 && p > 0 { p = prev_grapheme(text,p,aligned || n != delta); n += 1; }
     return p;
 }
 
 // Helix's batched GraphemeBoundaryCursor. Adjacent endpoints often lie
 // in the same cluster. Restart at sparse or out-of-order positions.
-struct GraphemeBoundaryCursor { previous: i64 = 0, current: i64 = 0 }
+struct GraphemeBoundaryCursor {
+    previous: i64 = 0,
+    current: i64 = 0,
+    ri_first: i64 = -1,
+    ri_last: i64 = -1,
+}
+
+// A reversed or overlapping selection can revisit the same RI run
+// thousands of times. Every RI occupies four bytes. Remember the first
+// and last verified RI starts so GB12/GB13 need no repeated lookbehind.
+fn batch_floor(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
+    let at = floor_char(text,pos);
+    if !regional_indicator(text,at) || !regional_indicator(text,at-4) {
+        return floor_grapheme(text,at);
+    }
+    if at < state.ri_first || at > state.ri_last {
+        var first = at-4;
+        while first != state.ri_last && regional_indicator(text,first-4) { first -= 4; }
+        if first != state.ri_last { state.ri_first = first; }
+        state.ri_last = at;
+    }
+    let start = at-((at-state.ri_first)&4);
+    // GB9b can attach Prepend scalars to the first pair only.
+    if start == state.ri_first { return floor_grapheme(text,start); }
+    return start;
+}
 
 fn boundary_bounds(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64, i64 {
     let p = clamp(pos,0,text.len);
+    if p == state.current || p == state.previous { return p,p; }
     if p == 0 || p == text.len || (text[p] < 128 && text[p-1] < 128 &&
        (text[p-1] != '\r' || text[p] != '\n')) {
         state.current = p;
         state.previous = p;
     } else if p < state.previous || p > state.current + 256 {
-        state.current = floor_grapheme(text,p);
+        state.current = batch_floor(text,state,p);
         state.previous = state.current;
     }
     while state.current < p {
@@ -166,6 +192,15 @@ fn boundary_bounds(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) 
     }
     if p == state.current || p == state.previous { return p,p; }
     return state.previous,state.current;
+}
+
+fn boundary_previous(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
+    let start,_ = boundary_bounds(text,state,pos);
+    if start < pos || start <= 0 { return start; }
+    if state.previous < start { return state.previous; }
+    state.current = start;
+    state.previous = prev_grapheme(text,start,true);
+    return state.previous;
 }
 
 fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
