@@ -20,9 +20,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
 from keymaps import keymaps
-from transforms import command_previews, encoding_commands, insert_edges, shell_filters, transforms
+from transforms import (
+    adjacent_pairs, command_previews, encoding_commands, insert_edges, shell_filters, transforms,
+)
 
 EXPECTED = {
+    "adjacent_pairs": "75fd93c351e815391308495f88562df33f82a3fa0b3b3ab0ede7f32a68816584",
     "keymaps": "3b5da5ebb81b01278af42470630771f16e6f2d660308f2d864fbe1821b2b0fa3",
     "insert_edges": "d239e6e7ecfa2c958b561535e7438b1ee57caa3c83e59414901aa905eedb0da0",
     "encoding_commands": "548c78ffcda419281b5f10cf752b60fed7a845cdd1b8d20ba52f6028fb9be7de",
@@ -100,6 +103,8 @@ def check_boundaries(work):
         ([[17, 0]], "2ou<S-tab><down>]@<C-h><end><A-backspace><backspace><esc>uU"),
         ([[2, 0], [3, 6]], "2o<A-d><down><C-h><C-j>é<A-del>*<esc>uuU"),
         ([[2, 0], [3, 6]], "2o<A-d>é<down><backspace>X<C-w><esc>u"),
+        ([[2, 0], [3, 6]], "2o<A-del><space><C-w><down><backspace><A-d>中<C-w><esc>"),
+        ([[17, 0]], '2o<down><backspace><A-d><A-del>"<esc>'),
     ]:
         cases.append(dict(input=text, ranges=ranges, primary=len(ranges) - 1, keys=keys))
     cases.append(dict(input="one\n👩‍💻", ranges=[[4, 15], [15, 15]], primary=0, keys="i<backspace><esc>"))
@@ -145,7 +150,7 @@ def main():
         check(work, "keymaps", list(keymaps()), oracle, fields)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges]:
+        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges, adjacent_pairs]:
             check(work, group.__name__, list(group()), oracle, fields)
 
 

@@ -19,12 +19,27 @@ fn shifted(r: hx::Range, delta: i64) -> hx::Range {
     return hx::range(max(0,r.anchor+delta),max(0,r.head+delta));
 }
 
+// A skipped closer can reach one grapheme into the next selection.
+// Helix computes the resulting endpoint in Unicode scalars, even when
+// the next cursor inserts at that very boundary. Replace that many old
+// scalars with the new prefix before converting the endpoint back to bytes.
+fn after_pair_skip(text: const u8[:], end: i64, pos: i64, offset: i64, inserted: const u8[:]) -> i64 {
+    var past = end-offset;
+    var at = 0;
+    while past > pos && at < inserted.len {
+        past = hx::prev_char(text,past);
+        at = hx::next_char(inserted,at);
+    }
+    return past+offset+at;
+}
+
 // As in Transaction::change_by_and_with_selection, first map the selection
 // through its own edit, then account for earlier cursors' changes.
 fn insert_char(e: Editor&, ch: i64) {
     refresh_pairs(e,ch);
     var t = hx::Transaction {};
     var inserted: u8[>..] = [];
+    var skipped = false;
     for r in e.ranges {
         inserted.clear();
         let pos = hx::cursor(e.text,r);
@@ -36,6 +51,12 @@ fn insert_char(e: Editor&, ch: i64) {
             if r.head > r.anchor && r.anchor < pos { next = hx::range(r.anchor,r.head+len); }
             else { next = shifted(r,len); }
         }
+        if skipped && inserted.len > 0 {
+            let prev .= t.selection[t.selection.len-1];
+            prev.anchor = after_pair_skip(e.text,prev.anchor,pos,t.offset,inserted);
+            prev.head = after_pair_skip(e.text,prev.head,pos,t.offset,inserted);
+        }
+        skipped = inserted.len == 0;
         t.selection.push(shifted(next,t.offset));
         hx::change(t,pos,pos,inserted);
     }

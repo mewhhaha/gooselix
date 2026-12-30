@@ -152,3 +152,21 @@ def insert_edges():
             for action in ["<backspace>", "<S-backspace>'", "<C-h><down><A-backspace>", "<backspace>中"]:
                 for tail in ["<esc>", "<esc>.", "<esc>u", "<esc>uU"]:
                     yield dict(input=text, ranges=ranges, primary=1, keys="O*" + typed + "<A-d>" + action + tail)
+
+
+def adjacent_pairs():
+    """An existing closer and an insertion at the next selection."""
+    yield dict(input="äßéÉ αβ👩‍💻\n中。\né\n", ranges=[[4, 0], [6, 9]], primary=1, keys="3c)<esc>.")
+    for closing in [")", "]", "}", "'", '"']:
+        for following in ["β", "中", "🦊", "ά", "é", "👩‍💻", "✈️", "\r\n", "a", "…"]:
+            # Some following graphemes allow a symmetric pair to be inserted.
+            # Earlier selections can contribute a nonzero offset to the skip.
+            for prefix in ["", "α  "]:
+                start = len(prefix.encode())
+                end = start + 1 + len(following.encode())
+                before = [[0, 2]] if prefix else []
+                for primary in [0, len(before) + 1]:
+                    for rest in ["<esc>", "a<esc>", "<esc>.", "<esc>u", "<esc>uU"]:
+                        yield dict(input=prefix + closing + following + "x\n",
+                                   ranges=before + [[start + 1, start], [start + 1, end]],
+                                   primary=primary, keys="i" + closing + rest)
