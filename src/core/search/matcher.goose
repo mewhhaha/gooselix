@@ -80,7 +80,7 @@ fn consumes(p: const Program&, op: Op, ch: i64) -> bool {
     if op.kind == Kind.Dot {
         return (op.flags & DOT_ALL) != 0 || (ch != '\n' && ((op.flags & CRLF) == 0 || ch != '\r'));
     }
-    if op.kind == Kind.Class { return member_matches(p,op.value,ch,op.flags); }
+    if op.kind == Kind.Class { return class_contains(p,op.value,ch); }
     return false;
 }
 

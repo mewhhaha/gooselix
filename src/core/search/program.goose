@@ -68,7 +68,16 @@ struct Member {
     b: i64 = 0,
     invert: bool = false,
     raw_byte: bool = false,
+    compiled: i64 = -1,
     next: i64 = -1,
+}
+
+// Character classes compile to disjoint half-open scalar ranges.
+struct Interval { low: i64, high: i64 }
+struct CharSet {
+    first: i64,
+    past: i64,
+    mask: i64[2] = [0;2],
 }
 
 struct Name { start: i64, end: i64 }
@@ -92,6 +101,8 @@ root struct Program {
     at: i64 = 0,
     nodes: Node[>..] = [],
     members: Member[>..] = [],
+    ranges: Interval[>..] = [],
+    sets: CharSet[>..] = [],
     ops: Op[>..] = [],
     names: u8[>..] = [],
     groups: Name[>..] = [],

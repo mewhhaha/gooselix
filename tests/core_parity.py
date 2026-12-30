@@ -38,7 +38,8 @@ EXPECTED = {
     "paths": "203b43a05b2ecf15d28a3c5032a43b7482effdbee327062b3be41119ba6a2c02",
     "ranking": "91a711a162838241e44167bdf29ce31895d61348fd092e9a4345299bc67859cd",
     "fixed": "894a46e057c1219847b109ae8bb463639950105f93a6501db8139ae87184dfc1",
-    "limits": "ef432a4909754eac3c345aaf9e0d99c3abd7a1d078ac3208ea169c8113e97162",
+    "classes": "7e682595bbf1fbb123be99aec722d73950fb90cbf886d014ac323ce886b6184a",
+    "limits": "6cb2ead1918e18f2973f1f35330f651e54868fc3df1d3f9275b516c0bb8b0b3b",
 }
 
 
@@ -502,6 +503,43 @@ def fixed_literals():
     return cases
 
 
+def regex_classes():
+    # Compare folded properties, nested unions and binary set operations
+    # across UTF-8 byte lengths. ASCII mode also probes invalid complements.
+    rng = random.Random(1703)
+    atoms = [
+        "a", "Z", "β", "Σ", "ς", "é", "K", "✨", " ", r"\w", r"\W", r"\s", r"\S",
+        r"\d", r"\D", r"\pL", r"\p{Greek}", r"\p{Upper}", r"\p{Any}", r"\p{Z}",
+        r"\p{XID_Start}", r"\p{age=1.1}", r"\p{age=16.0}", r"\P{scx=Greek}",
+        "[:lower:]", "[:upper:]", "[:word:]", "[:^word:]", "[:alpha:]", "[:^alpha:]",
+        "[:ascii:]", "[:digit:]", "[:alnum:]", "[:^upper:]", "[:xdigit:]", "[:space:]",
+        "a-z", "A-z", "α-ω", "Ä-Å", "Ϊ-σ", "K-Å", "A-Z", "A-K", "J-l", r"\x61",
+        r"\u{61}", r"\r", r"\n",
+    ]
+    examples = [
+        "abAéβςΣſKk .\r\n9_?]*-✨汉字𓀀ÄΔμΜµกỴyYẞßΩΩÅÅℹ⚨🤦",
+        "AaBb cKzⅠΩωKςΣσſİıμΜßẞµ",
+        "\x0b\x0c\x0d\x1c\x1f\x20\x7f\x80\x85\xa0\u2028\u2029\U0010ffff",
+    ]
+
+    def expression(depth):
+        pieces = ["[^" if rng.random() < 0.3 else "["]
+        for i in range(rng.choice([1, 1, 2, 2, 3])):
+            if i:
+                pieces.append(rng.choice(["", "", "&&", "--", "~~"]))
+            if depth and rng.random() < 0.45:
+                pieces.append(expression(depth - 1))
+            else:
+                pieces.append(rng.choice(atoms))
+        return "".join(pieces) + "]"
+
+    cases = []
+    for i in range(1024):
+        flags = rng.choice(["", "(?i)", "(?x)", "(?-u)", "(?i-u)", "(?i)"])
+        cases.append(f"R\t{i % 2}\t{flags}{expression(2)}+\t{rng.choice(examples)}")
+    return cases
+
+
 def regex_limits():
     # Maximum exact-repeat count for the forward and reverse Thompson
     # builders in the fork. The target rejects each pattern immediately.
@@ -509,6 +547,12 @@ def regex_limits():
         ("x", 327673), ("(?i)x", 131069), ("(?i)k", 44430), ("(?i)s", 51400),
         ("é", 163836), ("(?i)é", 62414), ("界", 109224), ("(?i)σ", 52428),
         ("(?i)Ā", 79436), ("(?i)ẞ", 45196), (r"\bx", 327672),
+        (".", 10485), ("(?R).", 10121), ("(?s).", 10877),
+        (r"\w", 209), (r"\W", 225), (r"\d", 2046), (r"\D", 822),
+        (r"\s", 15419), (r"\S", 5448), (r"\pL", 244), (r"\p{Alphabetic}", 222),
+        (r"\pN", 1074), (r"\p{Lu}", 395), (r"\p{Ll}", 379),
+        (r"\p{Han}", 2890), (r"\p{Greek}", 4667), (r"[\w--\d]", 216),
+        (r"(?i)\p{Lu}", 982), ("[^a-z]", 10485), (r"[^\s\d]", 770),
     ]
     return [f"R\t0\t{pat}{{{n + i}}}\tq" for pat, n in limits for i in [0, 1]]
 
@@ -653,6 +697,7 @@ def main():
             ("indent", indent),
             ("regex", regex),
             ("fixed", fixed_literals),
+            ("classes", regex_classes),
             ("limits", regex_limits),
             ("alternatives", alternatives),
             ("unicode", unicode_properties),

@@ -42,6 +42,7 @@ fn main() {
     search_tests();
     pattern_tests();
     literal_tests();
+    character_class_tests();
     var program = hxre::Program {};
     var err: u8[>..] = [];
     assert(hxre::compile(program,"(?i)A[0-9]+|b{3,5}",true,false,err));
@@ -475,6 +476,39 @@ fn pattern_tests() {
     check_match("ab","a*ab|a*c?","ab");
     check_match("abc","(?:a?)*b","ab");
     check_match("你好","(?P<g>\\p{Han}+)","你好");
+}
+
+fn character_class_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var src: u8[>..] = [];
+    src.push('[');
+    for i in 150 { push_utf8(src,0x410+i*2); }
+    src.append("]+");
+    assert(hxre::compile(p,src,false,false,err));
+    assert(p.sets.len == 1 && p.ranges.len == 150 && p.filter_start);
+    assert(!p.leading['A'] && p.leading[0xd0] && !p.leading[0xe0]);
+    var doc: u8[>..] = [];
+    doc.resize(120000,'x');
+    doc.append("БАВДГ");
+    let hit = hxre::find_match(p,m,doc,0,doc.len,false);
+    assert(hit.start == 120002 && doc[hit.start..hit.end] == "АВД");
+    check_match("aKſkß","(?i)[a-z~~[a-jl-r]]+","Kſk");
+    check_match("12αβ3","[\\w&&[^\\d]]+","αβ");
+    check_match("12λ界3","[[\\pL--\\p{Greek}]&&\\w]+","界");
+    check_match("Bo⚡b","(?i)[[A-Z]&&[^abc]]+","o");
+    // Both syntactically repeated operands and distinct occurrences of
+    // the same Unicode property reuse their precomputed range list.
+    assert(hxre::compile(p,"\\w\\w{3}\\w\\W",false,false,err));
+    assert(p.sets.len == 2);
+    assert(hx::compile_rope_regex(p,"\\w{209}",false,false,err));
+    assert(!hx::compile_rope_regex(p,"\\w{210}",false,false,err));
+    assert(err == "error building NFA");
+    err.clear();
+    assert(hx::compile_rope_regex(p,".{10121}",false,true,err));
+    assert(!hx::compile_rope_regex(p,".{10122}",false,true,err));
+    assert(err == "error building NFA");
 }
 
 fn search_tests() {

@@ -8,6 +8,7 @@ import core.chars;
 import core.search.classes;
 import core.search.parser;
 import core.search.program;
+import core.search.size;
 
 fn branch(preferred: i64, other: i64, greedy: bool) -> Op {
     if greedy { return Op { kind: Kind.Split, next: preferred, value: other, .. }; }
@@ -106,73 +107,6 @@ fn has_uppercase(text: const u8[:]) -> bool {
     return false;
 }
 
-// regex-automata's two Thompson builders have separate 10 MiB limits.
-// A forward sparse state costs 32 bytes plus 8 per transition. Reverse
-// Unicode classes use a union, an exit and a byte state per shared UTF-8
-// prefix. Simple-fold classes have at most four scalar members.
-inline fn scalar_size(ch: i64) -> i64 {
-    if ch < 128 { return 1; }
-    if ch < 2048 { return 2; }
-    if ch < 65536 { return 3; }
-    return 4;
-}
-
-fn literal_cost(ch: i64, flags: i64) -> i64, i64 {
-    let literal = 32*scalar_size(ch);
-    if (flags & IGNORE_CASE) == 0 { return literal,literal; }
-    if ch < 128 {
-        if ch < 'a' || ch > 'z' { return literal,literal; }
-        if (flags & ASCII) == 0 {
-            if ch == 'k' { return 168,236; }
-            if ch == 's' { return 128,204; }
-        }
-        return 80,80;
-    }
-    if (flags & ASCII) != 0 || next_fold(ch) == ch { return literal,literal; }
-    var ranges = 1;
-    var edges = scalar_size(ch);
-    var prev = ch;
-    // fold() chose the lowest non-ASCII member. next_fold visits the
-    // equivalence class in ascending order, wrapping at its last member.
-    var item = next_fold(ch);
-    while item != ch {
-        let width = scalar_size(item);
-        let diff = prev^item;
-        if item != prev+1 || diff >= 64 {
-            ranges += 1;
-            var bytes = width;
-            if scalar_size(prev) == width {
-                while bytes > 1 && (diff >> (6*(bytes-1))) == 0 { bytes -= 1; }
-            }
-            edges += bytes;
-        }
-        prev = item;
-        item = next_fold(item);
-    }
-    return 64+40*edges-32*ranges,64+32*edges+4*ranges;
-}
-
-fn literal_fits(p: const Program&, flags: i64) -> bool {
-    if p.workspace || p.ops.len <= 16384 { return true; }
-    var forward = 208;
-    var reverse = 144;
-    var last = -1;
-    var f = 0;
-    var r = 0;
-    for op in p.ops {
-        if op.kind == Kind.Accept { continue; }
-        if op.kind == Kind.Look { forward += 32; reverse += 32; continue; }
-        if op.value != last {
-            last = op.value;
-            f,r = literal_cost(last,flags);
-        }
-        forward += f;
-        reverse += r;
-        if forward > NFA_LIMIT || reverse > NFA_LIMIT { return false; }
-    }
-    return true;
-}
-
 fn failure_links<T>(pattern: const T[:], failures: i64[>..]&) {
     failures.push(0);
     var n = 0;
@@ -245,13 +179,6 @@ fn literal_plan(p: Program&) -> bool {
     return true;
 }
 
-fn leading_byte(ch: i64) -> i64 {
-    if ch < 128 { return ch; }
-    if ch < 2048 { return 0xC0 | (ch >> 6); }
-    if ch < 65536 { return 0xE0 | (ch >> 12); }
-    return 0xF0 | (ch >> 18);
-}
-
 fn add_leading(p: Program&, op: Op) {
     let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
     p.leading[first] = true;
@@ -281,14 +208,14 @@ fn start_plan(p: Program&) {
         p.leading = [false;256];
         add_leading(p,op);
         p.filter_start = true;
-    } else if op.kind == Kind.Class && p.members.len <= 64 {
+    } else if op.kind == Kind.Class {
         p.leading = [false;256];
-        let limit = if (op.flags & BYTE_MATCH) != 0 { 256 } else { 128 };
-        for ch in limit { p.leading[ch] = member_matches(p,op.value,ch,op.flags); }
-        // Unicode classes can contain non-ASCII scalars. Leave those
-        // candidates to the full evaluator, excluding continuation bytes.
-        if (op.flags & ASCII) == 0 {
-            for byte in 194..245 { p.leading[byte] = true; }
+        let set = p.sets[op.value];
+        let byte = (op.flags & BYTE_MATCH) != 0;
+        for span in p.ranges[set.first..set.past] {
+            let first = if byte { span.low } else { leading_byte(span.low) };
+            let last = if byte { span.high-1 } else { leading_byte(span.high-1) };
+            for i in first..last+1 { p.leading[i] = true; }
         }
         p.filter_start = true;
     }
@@ -429,6 +356,8 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.work = 0;
     p.nodes.clear();
     p.members.clear();
+    p.ranges.clear();
+    p.sets.clear();
     p.ops.clear();
     p.names.clear();
     p.groups.clear();
@@ -486,6 +415,8 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
             err.append(p.error);
             return false;
         }
+        if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
+        if !classes_fit(p) { fail_size(p); err.append(p.error); return false; }
         start_plan(p);
     }
     return true;

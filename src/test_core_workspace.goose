@@ -111,6 +111,11 @@ fn language(pattern: const u8[:], name: const u8[:]) -> bool {
 fn check_resume() {
     var p = hxre::Program {};
     var m = hxre::Machine {};
+    // grep-regex uses a 100 MiB NFA limit, ten times the editor limit.
+    assert(hgrep::compile(p,"\\w{2098}",false));
+    assert(!hgrep::compile(p,"\\w{2099}",false));
+    assert(hgrep::compile(p,"\\W{2253}",false));
+    assert(!hgrep::compile(p,"\\W{2254}",false));
     var scan = hgrep::Scan {};
     var text: u8[>..] = [];
     for _ in 30000 { text.append("αβ\n"); }

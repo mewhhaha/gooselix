@@ -2,6 +2,7 @@
 namespace hxre;
 
 import std;
+import dictionary;
 import core.chars;
 import core.search.unicode;
 import core.search.program;
@@ -26,14 +27,6 @@ fn unicode_contains(prop: i64, ch: i64) -> bool {
 fn word_char(ch: i64, ascii_only: bool) -> bool {
     if ch < 128 { return ch >= 0 && hx::char_is_word(ch); }
     return !ascii_only && unicode_contains(WORD,ch);
-}
-
-fn property_matches(prop: i64, ch: i64, flags: i64) -> bool {
-    if prop == WORD { return word_char(ch,(flags & ASCII) != 0); }
-    if (flags & ASCII) != 0 && ch > 127 { return false; }
-    if prop == SPACE { return hx::char_is_space(ch); }
-    if prop == DIGIT && ch < 128 { return ch >= '0' && ch <= '9'; }
-    return unicode_contains(prop,ch);
 }
 
 const POSIX_NAMES: const u8[:][14] = [
@@ -126,45 +119,200 @@ fn fold(ch: i64, flags: i64) -> i64 {
     return canonical;
 }
 
-fn basic_match(m: Member, ch: i64, flags: i64) -> bool {
-    if m.kind == Test.Range { return ch >= m.a && ch <= m.b; }
-    if m.kind == Test.Property { return property_matches(m.a,ch,flags); }
-    if m.kind == Test.Posix { return posix_matches(m.a,ch); }
-    return false;
+// Resolve unions, intersections, subtraction, complements and simple folds
+// once per class. This avoids walking the syntax tree for every input scalar.
+fn class_contains(p: const Program&, index: i64, ch: i64) -> bool {
+    if ch < 0 { return false; }
+    if ch < 128 { return (p.sets[index].mask[ch>>6] & (1 << (ch&63))) != 0; }
+    var a = p.sets[index].first;
+    var b = p.sets[index].past;
+    while a < b {
+        let mid = (a+b)/2;
+        let span = p.ranges[mid];
+        if ch < span.low { b = mid; }
+        else if ch >= span.high { a = mid+1; }
+        else { return true; }
+    }
+    false
 }
 
-fn simple_match(m: Member, ch: i64, flags: i64) -> bool {
-    if basic_match(m,ch,flags) { return true; }
-    if (flags & IGNORE_CASE) == 0 { return false; }
-    if ch < 128 {
-        if !hx::char_is_alphabetic(ch) { return false; }
-        if basic_match(m,ch ^ 32,flags) { return true; }
-        if (ch | 32) != 'k' && (ch | 32) != 's' { return false; }
+fn union_ranges(ranges: Interval[>..]&, base: i64) {
+    if base+1 >= ranges.len { return; }
+    sort(ranges[base..]) { a,b => a.low < b.low };
+    var out = base;
+    for i in base+1..ranges.len {
+        let span = ranges[i];
+        if span.low <= ranges[out].high {
+            if span.high > ranges[out].high { ranges[out].high = span.high; }
+        } else {
+            out += 1;
+            ranges[out] = span;
+        }
     }
-    if (flags & ASCII) != 0 { return false; }
-    var other = next_fold(ch);
-    while other != ch {
-        if basic_match(m,other,flags) { return true; }
-        other = next_fold(other);
-    }
-    return false;
+    ranges.pop_n(ranges.len-out-1);
 }
 
-recursive fn member_matches(p: const Program&, index: i64, ch: i64, flags: i64) -> bool {
-    let m = p.members[index];
-    var yes = false;
+fn replace_ranges(ranges: Interval[>..]&, base: i64, start: i64) {
+    let count = ranges.len-start;
+    if count > 0 { ranges[base..base+count].move_from(ranges[start..]); }
+    ranges.pop_n(start-base);
+}
+
+fn invert_ranges(ranges: Interval[>..]&, base: i64, limit: i64) {
+    var start = 0;
+    let end = ranges.len;
+    for i in base..end {
+        let span = ranges[i];
+        if start < span.low { ranges.push(Interval { low:start,high:span.low }); }
+        start = span.high;
+    }
+    if start < limit { ranges.push(Interval { low:start,high:limit }); }
+    replace_ranges(ranges,base,end);
+}
+
+// Sweep both sorted operands in order, toggling membership at each endpoint.
+fn combine_ranges(ranges: Interval[>..]&, base: i64, mid: i64, op: Test) {
+    let end = ranges.len;
+    var i = base;
+    var j = mid;
+    var left = false;
+    var right = false;
+    var start = -1;
+    while i < mid || j < end {
+        let a = if i == mid { 0x110001 } else if left { ranges[i].high } else { ranges[i].low };
+        let b = if j == end { 0x110001 } else if right { ranges[j].high } else { ranges[j].low };
+        let at = min(a,b);
+        if a == at {
+            if left { i += 1; }
+            left = !left;
+        }
+        if b == at {
+            if right { j += 1; }
+            right = !right;
+        }
+        let accept = if op == Test.Intersect { left && right }
+                     else if op == Test.Subtract { left && !right } else { left != right };
+        if accept && start < 0 { start = at; }
+        else if !accept && start >= 0 {
+            ranges.push(Interval { low:start,high:at });
+            start = -1;
+        }
+    }
+    replace_ranges(ranges,base,end);
+}
+
+fn fold_ranges(ranges: Interval[>..]&, base: i64, ascii_only: bool) {
+    let end = ranges.len;
+    for i in base..end {
+        let span = ranges[i];
+        var k = hx::table_index(regex_ucd::FOLD_FROM,span.low-1)+1;
+        while k < regex_ucd::FOLD_FROM.len && regex_ucd::FOLD_FROM[k] < span.high {
+            let ch = regex_ucd::FOLD_FROM[k];
+            var other = regex_ucd::FOLD_TO[k];
+            while other != ch {
+                if (other < span.low || other >= span.high) && (!ascii_only || other < 128) {
+                    ranges.push(Interval { low:other,high:other+1 });
+                }
+                other = next_fold(other) as i32;
+            }
+            k += 1;
+        }
+    }
+    if end != ranges.len { union_ranges(ranges,base); }
+}
+
+fn property_ranges(ranges: Interval[>..]&, prop: i64, limit: i64) {
+    if prop >= 0 {
+        var i = regex_ucd::OFFSETS[prop];
+        let end = regex_ucd::OFFSETS[prop+1];
+        while i < end && regex_ucd::BOUNDARIES[i] < limit {
+            let high: i64 = regex_ucd::BOUNDARIES[i+1];
+            ranges.push(Interval { low:regex_ucd::BOUNDARIES[i],high:min(limit,high) });
+            i += 2;
+        }
+    } else {
+        var start = -1;
+        for ch,i in regex_ucd::AGE_START {
+            let inside = regex_ucd::AGE[i] <= -prop;
+            if inside && start < 0 { start = ch; }
+            if !inside && start >= 0 {
+                ranges.push(Interval { low:start,high:ch });
+                start = -1;
+            }
+        }
+        if start >= 0 { ranges.push(Interval { low:start,high:limit }); }
+    }
+}
+
+recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ranges: Interval[>..]&) {
+    let base = ranges.len;
+    let m = members[index];
+    let limit = if (flags & BYTE_MATCH) != 0 { 256 } else if (flags & ASCII) != 0 { 128 } else { 0x110000 };
     if m.kind == Test.Union {
         var i = m.a;
         while i >= 0 {
-            if member_matches(p, i, ch, flags) { yes = true; break; }
-            i = p.members[i].next;
+            compile_class(members,i,flags,ranges);
+            // Bound temporary storage even for many repeated properties.
+            if ranges.len-base > 16384 { union_ranges(ranges,base); }
+            i = members[i].next;
         }
-    } else if m.kind == Test.Intersect {
-        yes = member_matches(p,m.a,ch,flags) && member_matches(p,m.b,ch,flags);
-    } else if m.kind == Test.Subtract {
-        yes = member_matches(p,m.a,ch,flags) && !member_matches(p,m.b,ch,flags);
-    } else if m.kind == Test.Xor {
-        yes = member_matches(p,m.a,ch,flags) != member_matches(p,m.b,ch,flags);
-    } else { yes = simple_match(m, ch, flags); }
-    return yes != m.invert;
+        union_ranges(ranges,base);
+    } else if m.kind == Test.Intersect || m.kind == Test.Subtract || m.kind == Test.Xor {
+        compile_class(members,m.a,flags,ranges);
+        let mid = ranges.len;
+        compile_class(members,m.b,flags,ranges);
+        combine_ranges(ranges,base,mid,m.kind);
+    } else {
+        var insensitive = (flags & IGNORE_CASE) != 0;
+        if m.kind == Test.Range {
+            if m.a <= m.b { ranges.push(Interval { low:m.a,high:m.b+1 }); }
+        } else if m.kind == Test.Property {
+            property_ranges(ranges,m.a,if (flags & ASCII) != 0 { 128 } else { limit });
+            if m.a >= WORD && m.a <= ANY { insensitive = false; }
+        } else {
+            var start = -1;
+            for ch in 129 {
+                if posix_matches(m.a,ch) {
+                    if start < 0 { start = ch; }
+                } else if start >= 0 {
+                    ranges.push(Interval { low:start,high:ch });
+                    start = -1;
+                }
+            }
+        }
+        if insensitive { fold_ranges(ranges,base,(flags & ASCII) != 0); }
+    }
+    if m.invert { invert_ranges(ranges,base,limit); }
+}
+
+fn compile_classes(p: Program&) -> bool {
+    var properties = dictionary<i64,i64> {};
+    for i in p.ops.len {
+        let op = p.ops[i];
+        if op.kind != Kind.Class { continue; }
+        let index = op.value;
+        let item = p.members[index];
+        // Repetitions share the parsed operand. Repeated property escapes
+        // such as \w\w have different operands but share the same intervals.
+        if item.compiled < 0 && item.kind == Test.Property && p.members.len > 1 {
+            let mode = op.flags & (ASCII | BYTE_MATCH | IGNORE_CASE);
+            let key = (item.a << 10) | mode | (if item.invert { 2 } else { 0 });
+            let id: i64 = properties.get_or_insert(key,p.sets.len);
+            if id < p.sets.len { p.members[index].compiled = id; }
+        }
+        if p.members[index].compiled < 0 {
+            let first = p.ranges.len;
+            compile_class(p.members,index,op.flags,p.ranges);
+            if p.ranges.len > MAX_NODES { fail_size(p); return false; }
+            var set = CharSet { first:first,past:p.ranges.len, .. };
+            for span in p.ranges[first..] {
+                if span.low >= 128 { break; }
+                for ch in span.low..min(128,span.high) { set.mask[ch>>6] |= 1 << (ch&63); }
+            }
+            p.members[index].compiled = p.sets.len;
+            p.sets.push(set);
+        }
+        p.ops[i].value = p.members[index].compiled;
+    }
+    true
 }
