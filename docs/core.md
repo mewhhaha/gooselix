@@ -136,7 +136,7 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" python3 -B tests/core_indent.py .
 
 That test visits 18,752 source lines in 31 files. As in Helix's indentation suite, it excludes `health.rs`. The expected value defaults to the existing indentation. `tests/core_indent.txt` records the lines where the fork's `treesitter_indent_for_pos` returned a different width.
 
-The split-line tests check the exact whitespace returned by both `tree-sitter` and `hybrid`. Run `make test-grammars-extended` first. The default command checks 5,250 results across 12 languages. A split within an empty Python interpolation exercises the missing identifier that Tree-sitter inserts before the closing brace. These include 1,260 splits on blank lines and Unicode whitespace in Rust, Go and Python multiline strings and Rust block comments. Adding `--repo` checks 42,408 more results from the pinned Rust corpus, including mid-line splits and nested macro injections. Use `--reference-dir` to compare each result directly with the Rust build.
+The split-line tests check the exact whitespace returned by both `tree-sitter` and `hybrid`. Run `make test-grammars-extended` first. The default command checks 5,464 results across 13 languages. The fixtures cover missing identifiers in empty Python interpolations and hidden zero-width siblings in TSX object types and Bash substitutions. They also include 1,260 splits on blank lines and Unicode whitespace in Rust, Go and Python multiline strings and Rust block comments. Adding `--repo` checks 42,408 more results from the pinned Rust corpus, including mid-line splits and nested macro injections. Use `--reference-dir` to compare each result directly with the Rust build.
 
 ```sh
 python3 -B tests/core_newlines.py
@@ -150,7 +150,7 @@ python3 -B tests/core_syntax.py
 python3 -B tests/core_syntax.py --reference-dir ../helix/target/debug/deps
 ```
 
-The inspection tests compare 12,628 popup bodies produced by the editor's command dispatcher. They cover the four `:tree-sitter-*` commands, including syntax errors, embedded languages, anonymous nodes and a document larger than the branch threshold. The reference mode requires both `helix_core` and `helix_view` from the same build.
+The inspection tests compare 12,648 popup bodies produced by the editor's command dispatcher. They cover the four `:tree-sitter-*` commands, including syntax errors, embedded languages, anonymous nodes and a document larger than the branch threshold. The reference mode requires both `helix_core` and `helix_view` from the same build.
 
 ```sh
 python3 -B tests/core_inspect.py

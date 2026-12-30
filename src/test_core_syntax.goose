@@ -35,6 +35,12 @@ fn empty_nodes() {
     assert(hx::descendant(nodes,4,4) == root);
     nodes[missing].empty_at_point = false;
     assert(hx::descendant(nodes,3,3) == close);
+    // A hidden zero-width sibling can stop a point lookup at the
+    // enclosing expression. Cursor movement still reaches the token.
+    nodes[close].after_empty = true;
+    assert(hx::descendant(nodes,3,3) == body);
+    assert(hx::descendant(nodes,3,4) == close);
+    assert(hx::covering_node(nodes,3,3,false) == close);
 }
 
 fn main() {

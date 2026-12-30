@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from core_syntax import ROOT, batch
 
 ACTIONS = ("scopes", "layers", "subtree", "highlight-name")
-EXPECTED = "fcd9664cab8e0b8ab40bf9671fa62221e0cf44ec86cc66439e0217cc087469fd"
+EXPECTED = "f81462b4e9ab45a53ae49d06decd60acd5d5c84c0acbde7c1a9de353b0b9cca0"
 
 
 def cases():
@@ -23,6 +23,13 @@ def cases():
         ("rust", large, [(18, 19), (12, 23), (0, 27)]),
         ("text", "No grammar\n", [(0, 1)]),
         ("rust", "", [(0, 0)]),
+        # Anonymous tokens immediately after hidden zero-width siblings.
+        ("bash", "tarname=npm-$(node ../../cli.js -v).tgz\n", [(11, 12), (12, 13)]),
+        (
+            "tsx",
+            "function View({text}:{text:string}) {\n  return <h1>{text}</h1>\n}\n",
+            [(32, 33), (34, 33), (33, 35)],
+        ),
         ("rust", 'fn foo() { let s = "hello\\n"; }\n', [(0, 32), (32, 32), (20, 28)]),
         (
             "html",

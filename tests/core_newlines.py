@@ -18,7 +18,7 @@ from core_indent import ROOT, corpus
 
 EXPECTED = {
     "opaque": "f451b866d288bb722a06b7f10317c3e173c201bb744ce7973db558332948cbeb",
-    "multilingual": "851022379213c20358344a531e310941bc376ca104920826a581584faae7a861",
+    "multilingual": "f2f4d6429ef0737d7f845baa3976dde52af035014f6bdb62c527caba3c7c73e4",
     "rust": "889301a7584e77f5ed93245d1327c47fc5185340a9fd77e98c414fb5586d2b16",
 }
 
@@ -64,7 +64,11 @@ EXAMPLES = {
     "lua": ['function hello()\n    if a then\n        print("hello")\n    end\nend\n'],
     "toml": ['[pkg]\nname = "hello"\nvalues = [\n    1,\n    2,\n]\n'],
     "yaml": ["name: hello\nvalues:\n  - item\n  - more\nnested:\n  child: value\n"],
-    "bash": ["foo() {\n    if true; then\n        echo hi\n    fi\n}\n"],
+    "bash": [
+        "foo() {\n    if true; then\n        echo hi\n    fi\n}\n",
+        "tarname=npm-$(node ../../cli.js -v).tgz\n",
+    ],
+    "tsx": ["function View({text}:{text:string}) {\n  return <h1>{text}</h1>\n}\n"],
     "typescript": ["export interface T {\n  foo: string;\n  bar: number;\n}\n"],
 }
 
@@ -74,7 +78,7 @@ def multilingual():
         width = 4
         if lang == "go":
             width = 0
-        elif lang in {"html", "javascript", "json", "typescript", "yaml"}:
+        elif lang in {"html", "javascript", "json", "tsx", "typescript", "yaml"}:
             width = 2
         for n, text in enumerate(texts):
             data = text.encode()

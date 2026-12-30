@@ -13,6 +13,7 @@ struct Node {
     parent: i64,
     named: bool,
     empty_at_point: bool = false,
+    after_empty: bool = false,
     child_for_byte: bool = false, // branch requests only, for the current byte
     kind: u8[..96] = "",
     field: u8[..64] = "",

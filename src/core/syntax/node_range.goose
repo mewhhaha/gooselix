@@ -27,7 +27,7 @@ fn point_candidate<T>(nodes: const T[:], pos: i64) -> i64 {
     while node > 0 && nodes[node].end <= pos { node = nodes[node].parent; }
     for i in first..last+1 {
         let n .= nodes[i];
-        if n.parent == node && (n.end > pos || n.empty_at_point) { node = i; }
+        if n.parent == node && !n.after_empty && (n.end > pos || n.empty_at_point) { node = i; }
     }
     return node;
 }

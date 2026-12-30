@@ -30,6 +30,7 @@
  * range storage and replies keep the separate 32 MiB limit.
  */
 #include <tree_sitter/api.h>
+#include "tree_cursor.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,17 +59,42 @@ static void number(uint32_t n) { put(&n, 4); }
 static void string(const char *s, uint32_t n) { number(n); put(s, n); }
 static void name(const char *s) { string(s, s ? strlen(s) : 0); }
 
+/* A hidden empty production can precede a visible child at the same
+ * byte. A point lookup stops at that production and returns its visible
+ * ancestor. The public cursor skips it. Check the preceding subtree in
+ * the cursor stack supplied by our pinned tree-house-bindings source.
+ * Do not restart a scan from the root for every nonempty token. */
+static bool follows_empty(const TSTreeCursor *cursor) {
+    TreeCursor state;
+    _Static_assert(sizeof state == sizeof *cursor, "unexpected Tree-sitter cursor layout");
+    memcpy(&state, cursor, sizeof state);
+    for (uint32_t n = state.stack.size; n > 1; --n) {
+        const TreeCursorEntry *entry = &state.stack.contents[n - 1];
+        const Subtree parent = *state.stack.contents[n - 2].subtree;
+        if (entry->child_index) {
+            if (ts_subtree_padding(*entry->subtree).bytes != 0) return false;
+            const Subtree prev = ts_subtree_children(parent)[entry->child_index - 1];
+            return ts_subtree_size(prev).bytes == 0;
+        }
+        if (ts_subtree_visible(parent)) break;
+    }
+    return false;
+}
+
 /* A hidden production ending at the cursor may contain a visible empty
  * child. The flat node stream cannot tell whether a zero-length lookup
  * descends into it. Ask the parser only at empty nodes. Older readers
  * ignore the extra flag and older helpers leave this bit clear. */
-static void emit_node(TSNode root, TSNode node, uint32_t parent, const char *field, bool child_for_byte) {
+static void emit_node(TSNode root, TSNode node, uint32_t parent, const char *field,
+                      bool child_for_byte, const TSTreeCursor *cursor) {
     uint32_t start = ts_node_start_byte(node), end = ts_node_end_byte(node);
     uint32_t flags = ts_node_is_named(node) | ((uint32_t)child_for_byte << 1);
     if (start == end) {
         TSNode point = ts_node_descendant_for_byte_range(root, start, start);
         if (!ts_node_is_null(point) && ts_node_start_byte(point) == start && ts_node_end_byte(point) == end)
             flags |= 4;
+    } else if (cursor && follows_empty(cursor)) {
+        flags |= 8;
     }
     number(start - origin);
     number(end - origin);
@@ -105,7 +131,7 @@ static void branch(TSNode root, uint32_t at, uint32_t limit) {
             ts_tree_cursor_delete(&probe);
         }
         emit_node(root, node, depth ? stack[depth-1].parent : 0,
-                  ts_tree_cursor_current_field_name(&cursor), found);
+                  ts_tree_cursor_current_field_name(&cursor), found, &cursor);
         if (++index > 300000) { full = true; break; }
         if (n && inside) {
             uint32_t parent = index;
@@ -117,7 +143,7 @@ static void branch(TSNode root, uint32_t at, uint32_t limit) {
                     pivot = n-1;
                 }
                 if ((uint32_t)pivot > limit+1) {
-                    emit_node(root, ts_node_child(node,0), parent, ts_node_field_name_for_child(node,0), false);
+                    emit_node(root, ts_node_child(node,0), parent, ts_node_field_name_for_child(node,0), false, NULL);
                     ++index;
                     first = (uint32_t)pivot-limit;
                 }
@@ -187,7 +213,7 @@ static void nodes(TSNode root, uint32_t first, uint32_t past) {
     uint32_t depth = 0, cap = 0, index = 0;
     for (;;) {
         TSNode node = ts_tree_cursor_current_node(&cursor);
-        emit_node(root, node, depth ? parents[depth - 1] : 0, ts_tree_cursor_current_field_name(&cursor), false);
+        emit_node(root, node, depth ? parents[depth - 1] : 0, ts_tree_cursor_current_field_name(&cursor), false, &cursor);
         if (full) break;
         ++index;
         if (first_child(&cursor, node, first, past)) {

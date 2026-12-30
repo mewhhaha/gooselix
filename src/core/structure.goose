@@ -32,6 +32,7 @@ struct SyntaxNode {
     test: bool = false,
     native: bool = false,
     empty_at_point: bool = false,
+    after_empty: bool = false,
     error: bool = false,
     open_at: i64 = -1,
 }
@@ -393,6 +394,7 @@ fn native_tree(text: const u8[:], source: const ts::Node[:], nodes: SyntaxNode[>
         nodes[idx].named = entry.named;
         nodes[idx].native = true;
         nodes[idx].empty_at_point = entry.empty_at_point;
+        nodes[idx].after_empty = entry.after_empty;
         nodes[idx].error = entry.kind == "ERROR";
         if parent >= 0 {
             if entry.field == "body" { nodes[parent].body = i; }
