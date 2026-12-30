@@ -1,0 +1,81 @@
+// Compare the active service snapshot and line positions after each
+// transaction with scalar scans independent of the incremental index.
+import std;
+import core.chars;
+import core.transaction;
+import lsp.buffer;
+
+fn check_lines(text: const u8[:], sample: i64) {
+    assert(svc::buffer.text == text);
+    let starts = svc::buffer.starts[..];
+    var lines: i64[>..] = [0];
+    for c,i in text {
+        if c == '\n' || (c == '\r' && (i+1 == text.len || text[i+1] != '\n')) { lines.push(i+1); }
+    }
+    assert(lsp::indexed_lines(starts) == lines.len);
+    assert(starts[0] == 0 || (sample > 0 && starts[0] == -lines.len));
+    if starts[0] == 0 { assert(starts == lines); }
+    else {
+        for p,i in lines {
+            if i % lsp::LINE_STRIDE == 0 && i > 0 { assert(starts[i/lsp::LINE_STRIDE] == p); }
+            assert(lsp::indexed_start(text,starts,i) == p);
+        }
+    }
+}
+
+fn batch(seed: rng&, sample: i64) {
+    let insert = ["","q","12","\n","β","🐈","XY","👩‍💻","é","\r\n","\t","xyz","\r","\n\r\n"];
+    var old: u8[>..] = [];
+    for _ in rand_int(seed,24) { old.append("a_β\n🙂\t👩‍💻猫\r\n\r"); }
+    svc::refresh_snapshot(old,[],sample);
+    check_lines(old,sample);
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    for j in 24 {
+        hx::reset(t);
+        text.clear();
+        var last = 0;
+        for _ in 1+rand_int(seed,4) {
+            var a = last+rand_int(seed,old.len-last+1);
+            while a < old.len && (old[a] & 192) == 128 { a++; }
+            var b = a;
+            for _ in rand_int(seed,6) { if b < old.len { b = hx::next_char(old,b); } }
+            let value = insert[rand_int(seed,insert.len)];
+            text.append(old[last..a]);
+            text.append(value);
+            hx::change(t,a,b,value);
+            last = b;
+        }
+        text.append(old[last..]);
+        assert(hx::prepare(t,old.len));
+        let rev = svc::revision();
+        svc::record_transaction("",t,rev);
+        assert(svc::unchanged(text,rev) == (text == old));
+        let id = if j % 3 == 0 { rev+1 } else { rev };
+        assert(svc::valid_transaction(text,id) == svc::valid_transaction(text));
+        svc::begin_transaction(text,false,id);
+        svc::refresh_snapshot(text,svc::current_changes,sample);
+        svc::buffer.version = rev;
+        check_lines(text,sample);
+        old.clear();
+        old.append(text);
+    }
+}
+
+fn main() {
+    var seed = rng { s: 365459 };
+    for sample in [0,8,35] {
+        for _ in 250 { batch(seed,sample); }
+    }
+    // A second unrecorded edit invalidates the first transaction's
+    // revision, even if the total byte length is unchanged.
+    svc::refresh_snapshot("left right",[]);
+    var t = hx::Transaction {};
+    hx::change(t,0,4,"LEFT");
+    svc::record_transaction("",t,40);
+    assert(!svc::unchanged("left RIGHT",41));
+    assert(!svc::valid_transaction("LEFT RIGHT",41));
+    svc::begin_transaction("LEFT RIGHT",false,41);
+    assert(svc::current_changes.len == 0);
+    print("18000 service snapshot and CR/LF line index revisions passed");
+}

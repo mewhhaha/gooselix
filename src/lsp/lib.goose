@@ -3,6 +3,8 @@
 namespace lsp;
 
 import std;
+import binary;
+import core.line_ending;
 import stdx.uri;
 import platform.linux;
 import lsp_types.lib;
@@ -29,6 +31,28 @@ fn valid_boundary(text: const u8[:], at: i64) -> bool {
 // and entry i holds the byte offset of line i * LINE_STRIDE.
 let LINE_STRIDE = 16;
 
+// LSP recognizes CR, LF and CRLF. Inspect eight bytes at a time and
+// emit just the byte gaps after complete line endings. A CR at the end
+// of one lane may be followed by LF in the next lane.
+fn row_breaks<F>(text: const u8[:], start: i64, end: i64) {
+    var p = start;
+    while p+8 <= end {
+        let w = binary::u64le(text,p);
+        let lf = hx::newline_mask(w);
+        var bits = lf | hx::newline_mask(w ^ 0x0707070707070707);
+        while bits != 0 {
+            let at = p+ctz(bits)/8;
+            if text[at] == '\n' || at+1 == text.len || text[at+1] != '\n' { F(at+1); }
+            bits &= bits-1;
+        }
+        p += 8;
+    }
+    while p < end {
+        if text[p] == '\n' || (text[p] == '\r' && (p+1 == text.len || text[p+1] != '\n')) { F(p+1); }
+        p++;
+    }
+}
+
 fn index_document(text: const u8[:], starts: i64[>..]&, compact_at: i64 = 0) {
     starts.clear();
     starts.push(0);
@@ -36,22 +60,68 @@ fn index_document(text: const u8[:], starts: i64[>..]&, compact_at: i64 = 0) {
     let limit = if compact_at > 0 { min(compact_at, budget) } else { budget };
     var lines = 1;
     var sampled = false;
-    for c, i in text {
-        if c == '\n' || (c == '\r' && (i + 1 == text.len || text[i + 1] != '\n')) {
-            if !sampled && lines >= limit {
-                var j = 1;
-                while j * LINE_STRIDE < starts.len {
-                    starts[j] = starts[j * LINE_STRIDE];
-                    j++;
-                }
-                starts.pop_n(starts.len - j);
-                sampled = true;
+    row_breaks(text,0,text.len) { next =>
+        if !sampled && lines >= limit {
+            var j = 1;
+            while j * LINE_STRIDE < starts.len {
+                starts[j] = starts[j * LINE_STRIDE];
+                j++;
             }
-            if !sampled || lines % LINE_STRIDE == 0 { starts.push(i + 1); }
-            lines++;
+            starts.pop_n(starts.len - j);
+            sampled = true;
         }
-    }
+        if !sampled || lines % LINE_STRIDE == 0 { starts.push(next); }
+        lines++;
+    };
     if sampled { starts[0] = -lines; }
+}
+
+fn first_row_after(starts: const i64[:], byte: i64) -> i64 {
+    var a = 1;
+    var b = starts.len;
+    while a < b {
+        let mid = a+(b-a)/2;
+        if starts[mid] <= byte { a = mid+1; } else { b = mid; }
+    }
+    a
+}
+
+// A validated edit cannot split a CRLF on either side. Its replaced
+// starts therefore lie in (start, old_end]. All subsequent rows shift
+// by the same number of bytes, even when the replacement adds lines.
+fn patch_rows(old: const u8[:], text: const u8[:], starts: i64[>..]&,
+              start: i64, old_end: i64, end: i64, compact_at: i64 = 0) -> bool {
+    if starts.len == 0 { return false; }
+    let first = first_row_after(starts,start);
+    let past = first_row_after(starts,old_end);
+    let shift = end-old_end;
+    if starts[0] < 0 {
+        // Keep the stride unless a newline in a sampled region changed.
+        var breaks = false;
+        row_breaks(old,start,old_end) { at => breaks = true; };
+        row_breaks(text,start,end) { at => breaks = true; };
+        if breaks { return false; }
+        if shift != 0 { for i in first..starts.len { starts[i] += shift; } }
+        return true;
+    }
+    let budget = unix::document_limit()/8;
+    let limit = if compact_at > 0 { min(compact_at,budget) } else { budget };
+    let room = limit - (starts.len - (past-first));
+    var rows: i64[>..] = [];
+    var overflow = false;
+    row_breaks(text,start,end) { at =>
+        if rows.len >= room { overflow = true; }
+        else { rows.push(at); }
+    };
+    if overflow { return false; }
+    let delta = rows.len - (past-first);
+    let n = starts.len;
+    if delta > 0 { starts.resize(n+delta,0); }
+    if delta != 0 && past < n { starts[past+delta..n+delta].move_from(starts[past..n]); }
+    if delta < 0 { starts.pop_n(-delta); }
+    starts[first..first+rows.len].move_from(rows);
+    if shift != 0 { for i in past+delta..starts.len { starts[i] += shift; } }
+    true
 }
 
 fn indexed_lines(starts: const i64[:]) -> i64 {

@@ -634,13 +634,13 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     e.docs[e.doc].reserved_bytes += growth;
     let before = e.docs[e.doc].revision;
     if t.edits.len > 0 {
-        if e.service_active && e.doc == e.synced_doc && e.synced_revision == before {
-            svc::record_transaction(e.docs[e.doc].path,t);
-        }
         hx::record(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
         map_panes(e.views,e.tree.focus,e.doc,e.text,t,true);
         changed(e);
+        if e.service_active && e.doc == e.synced_doc && e.synced_revision == before {
+            svc::record_transaction(e.docs[e.doc].path,t,e.docs[e.doc].revision);
+        }
     }
     hx::apply_changes(e.text,e.ranges,e.primary,t);
     if t.edits.len > 0 {

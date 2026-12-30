@@ -68,7 +68,7 @@ fn sync_services(e: Editor&) {
         }
         var language: u8[>..] = [];
         language.append(syntax::language_name(doc.language));
-        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding);
+        svc::sync(doc.path,e.text,language,e.cwd,doc.encoding,doc.revision);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];

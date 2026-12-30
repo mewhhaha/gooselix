@@ -29,6 +29,7 @@ fn revision() -> i64 {
 // or transaction storage is borrowed across calls into the editor.
 var pending_changes: diff::Change[>..] = [];
 var pending_revision: i64 = -1;
+var pending_editor_revision: i64 = -1;
 var current_changes: diff::Change[>..] = [];
 var changed_from: i64 = -1;
 var changed_to: i64 = -1;
@@ -36,9 +37,10 @@ var changed_to: i64 = -1;
 fn forget_transaction() {
     pending_changes.clear();
     pending_revision = -1;
+    pending_editor_revision = -1;
 }
 
-fn record_transaction(path: const u8[:], t: const hx::Transaction&) {
+fn record_transaction(path: const u8[:], t: const hx::Transaction&, editor_revision: i64 = -1) {
     forget_transaction();
     if path != buffer.path || t.edits.len == 0 { return; }
     var offset = 0;
@@ -49,12 +51,15 @@ fn record_transaction(path: const u8[:], t: const hx::Transaction&) {
         offset = b - edit.end;
     }
     pending_revision = buffer.version;
+    pending_editor_revision = editor_revision;
 }
 
 // A macro, a reload or history travel can change more than the recorded
-// transaction before the next sync. Verify all retained regions, including
-// the tail. The text of each replacement comes from the final snapshot.
-fn valid_transaction(text: const u8[:]) -> bool {
+// transaction before the next sync. A matching editor revision identifies
+// exactly one application of this transaction. Otherwise verify every
+// retained byte, including the tail, against the new snapshot.
+fn valid_transaction(text: const u8[:], editor_revision: i64 = -1) -> bool {
+    let exact = editor_revision >= 0 && pending_editor_revision == editor_revision;
     if pending_revision != buffer.version || pending_changes.len == 0 { return false; }
     var previous = 0;
     var current = 0;
@@ -63,18 +68,58 @@ fn valid_transaction(text: const u8[:]) -> bool {
            h.a < current || h.b < h.a || h.b > text.len ||
            !lsp::valid_boundary(buffer.text, h.start) || !lsp::valid_boundary(buffer.text, h.end) ||
            !lsp::valid_boundary(text, h.a) || !lsp::valid_boundary(text, h.b) ||
-           buffer.text[previous..h.start] != text[current..h.a] { return false; }
+           h.start-previous != h.a-current ||
+           (!exact && buffer.text[previous..h.start] != text[current..h.a]) { return false; }
         previous = h.end;
         current = h.b;
     }
-    buffer.text[previous..] == text[current..]
+    buffer.text.len-previous == text.len-current && (exact || buffer.text[previous..] == text[current..])
 }
 
-fn begin_transaction(text: const u8[:], switched: bool) {
+fn unchanged(text: const u8[:], editor_revision: i64) -> bool {
+    if buffer.text.len != text.len { return false; }
+    if pending_revision == buffer.version && pending_changes.len == 1 &&
+       editor_revision >= 0 && editor_revision == pending_editor_revision {
+        let h = pending_changes[0];
+        if h.start == h.a && h.end == h.b && h.end <= text.len {
+            return buffer.text[h.start..h.end] == text[h.a..h.b];
+        }
+    }
+    buffer.text == text
+}
+
+fn refresh_snapshot(text: const u8[:], edits: const diff::Change[:], compact_at: i64 = 0) {
+    if edits.len == 0 {
+        buffer.text.clear();
+        buffer.text.append(text);
+        lsp::index_document(text,buffer.starts,compact_at);
+        return;
+    }
+    let start = edits[0].start;
+    let last = edits[edits.len-1];
+    let end = last.b;
+    let n = buffer.text.len;
+    if !lsp::patch_rows(buffer.text,text,buffer.starts,start,last.end,end,compact_at) {
+        lsp::index_document(text,buffer.starts,compact_at);
+    }
+    // Preserve the unchanged prefix and shift the suffix only once.
+    // In particular, appending near EOF never copies the rest of the file.
+    if last.end == n {
+        buffer.text.pop_n(n-start);
+        buffer.text.append(text[start..]);
+        return;
+    }
+    if text.len > n { buffer.text.resize(text.len,0); }
+    if end != last.end { buffer.text[end..text.len].move_from(buffer.text[last.end..n]); }
+    if text.len < n { buffer.text.pop_n(n-text.len); }
+    buffer.text[start..end].move_from(text[start..end]);
+}
+
+fn begin_transaction(text: const u8[:], switched: bool, editor_revision: i64 = -1) {
     current_changes.clear();
     changed_from = -1;
     changed_to = -1;
-    if !switched && valid_transaction(text) {
+    if !switched && valid_transaction(text, editor_revision) {
         changed_from = buffer.version;
         current_changes.append(pending_changes);
     }

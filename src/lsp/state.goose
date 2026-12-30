@@ -145,10 +145,8 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     buffer.primary = 0;
     buffer.selecting = false;
     buffer.count = 1;
-    buffer.text.clear();
-    buffer.text.append(text);
+    refresh_snapshot(text,edits);
     buffer.version = revision();
-    lsp::index_document(buffer.text, buffer.starts);
 }
 
 fn tabstop(forward: bool, cursor: i64) -> bool {
