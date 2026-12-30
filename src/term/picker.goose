@@ -98,7 +98,7 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         let start = !update && (reset || (from == 0 && !pick::filter_pending()));
         let deadline = if e.headless || e.replaying.len > 0 { 0 }
                        else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
-        if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline) {
+        if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline,e.choice) {
             if from == 0 && e.candidates.len > 0 { e.picker_total = pick::scored_rows(); }
             e.picker_busy = true;
             return;
@@ -161,7 +161,14 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
     if pick::filter_pending() && e.picker == "global_search" {
         let previous = e.choices.len;
         refresh_search_source(e,scan);
-        if e.choices.len != previous { pick::cancel_filter(); }
+        if e.choices.len != previous {
+            // A prefix from a partially published replacement can also
+            // reference rows which the revision change just discarded.
+            pick::cancel_filter();
+            reset_published(e);
+            e.picker_refresh = 0;
+            e.redraw = true;
+        }
     }
     // Complete the current ranking before appending more labels. Input
     // events can replace the query between these passes.

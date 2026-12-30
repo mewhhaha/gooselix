@@ -176,12 +176,14 @@ fn filter(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
     publish(choices,matches,candidates,filtered);
 }
 
-// A single foreground picker owns the stream. Retain the query and byte
-// offsets only. Appending rows may reallocate the editor's choice bytes.
+// The foreground picker owns the stream. Keep row numbers and byte
+// offsets so no editor reference survives a query change or append.
 root struct RankedRows {
     query: u8[>..] = [],
     matches: Match[>..] = [],
     added: Match[>..] = [],
+    scratch: Match[>..] = [],
+    merge: MergeState = MergeState {},
     next_byte: i64 = 0,
     row: i64 = 0,
     size: i64 = 0,
@@ -196,29 +198,49 @@ root struct RankedRows {
 var streamed = RankedRows {};
 var streamed_matcher = fuzzy::Matcher {};
 
-// Merge a sorted incoming batch from the end. The sorted prefix remains
-// in place, so rows before the first change need no copying or formatting.
-fn merge_rows(matches: Match[>..]&, added: const Match[:]) -> i64, i64 {
-    var i = matches.len;
-    var j = added.len;
-    var removed = 0;
-    matches.append(added);
-    while j > 0 {
-        if i > 0 && precedes(added[j-1],matches[i-1]) {
-            removed += matches[i-1].end - matches[i-1].start + 1;
-            matches[i+j-1] = matches[i-1];
-            i -= 1;
-        } else {
-            matches[i+j-1] = added[j-1];
-            j -= 1;
-        }
+// Merge a sorted incoming batch from the end. Nothing in the visible
+// buffers changes until the merged order is known. The sorted prefix
+// remains in place and needs no reformatting.
+struct MergeState {
+    old: i64 = -1,
+    incoming: i64 = 0,
+    removed: i64 = 0,
+    total: i64 = 0,
+}
+
+fn merge_rows(matches: Match[>..]&, added: const Match[:], state: MergeState&, deadline_ns: i64) -> bool {
+    if state.old < 0 {
+        state.old = matches.len;
+        state.incoming = added.len;
+        state.total = matches.len+added.len;
     }
-    return i,removed;
+    while matches.len < state.total {
+        let n = if deadline_ns > 0 { min(state.total,matches.len+RANK_SLICE) } else { state.total };
+        matches.resize(n,added[0]);
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return true; }
+    }
+    while state.incoming > 0 {
+        let next = added[state.incoming-1];
+        let pos = state.old+state.incoming-1;
+        if state.old > 0 && precedes(next,matches[state.old-1]) {
+            let item = matches[state.old-1];
+            state.removed += item.end-item.start+1;
+            matches[pos] = item;
+            state.old -= 1;
+        } else {
+            matches[pos] = next;
+            state.incoming -= 1;
+        }
+        if deadline_ns > 0 && pos%RANK_SLICE == 0 && clock_ns() >= deadline_ns { return true; }
+    }
+    return false;
 }
 
 fn cancel_filter() {
     streamed.matches.clear();
     streamed.added.clear();
+    streamed.scratch.clear();
+    streamed.merge = MergeState {};
     streamed.next_byte = 0;
     streamed.row = 0;
     streamed.size = 0;
@@ -260,14 +282,14 @@ fn narrow_rows(rows: RankedRows&, matcher: fuzzy::Matcher&, choices: const u8[:]
     return false;
 }
 
-// The rank of a completed sort's prefix cannot change as the rest is
-// formatted. Publish it incrementally so Enter can accept the top hit.
+// A sorted prefix has its final ranks. Expose at least the selected
+// row before yielding so the picker can preview or accept it.
 fn publish_step(rows: RankedRows&, choices: const u8[:], candidates: i64[>..]&,
-                filtered: u8[>..]&, deadline_ns: i64) -> bool {
+                filtered: u8[>..]&, deadline_ns: i64, selected: i64) -> bool {
     while candidates.len < rows.matches.len {
         let end = if deadline_ns > 0 { min(rows.matches.len,candidates.len+2048) } else { rows.matches.len };
         publish(choices,rows.matches[candidates.len..end],candidates,filtered);
-        if deadline_ns > 0 && end < rows.matches.len && clock_ns() >= deadline_ns {
+        if deadline_ns > 0 && end > selected && end < rows.matches.len && clock_ns() >= deadline_ns {
             rows.publishing = true;
             rows.pending = true;
             return true;
@@ -282,7 +304,8 @@ fn publish_step(rows: RankedRows&, choices: const u8[:], candidates: i64[>..]&,
 // As in fuzzy_match_cancelable, check cancellation every 64 rows. Keep
 // existing rows visible while a batch of new labels is being scored.
 fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
-               filtered: u8[>..]&, reset: bool, paths: bool, deadline_ns: i64) -> bool {
+               filtered: u8[>..]&, reset: bool, paths: bool, deadline_ns: i64,
+               selected: i64 = 0) -> bool {
     let rows .= streamed;
     let restart = reset || !rows.valid || rows.paths != paths || choices.len < rows.size ||
                   (rows.pending && rows.size != choices.len) ||
@@ -300,7 +323,7 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
     }
     rows.size = choices.len;
     if rows.publishing {
-        return publish_step(rows,choices,candidates,filtered,deadline_ns);
+        return publish_step(rows,choices,candidates,filtered,deadline_ns,selected);
     }
     if rows.rescore >= 0 && narrow_rows(rows,streamed_matcher,choices,deadline_ns) {
         rows.pending = true;
@@ -325,21 +348,27 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
             return true;
         }
         rows.ranker = RankState {};
-        return publish_step(rows,choices,candidates,filtered,until);
+        return publish_step(rows,choices,candidates,filtered,until,selected);
     }
     if rows.added.len == 0 { return false; }
-    var prefix = rows.matches.len;
+    let until = if rows.matches.len+rows.added.len > RANK_SLICE { deadline_ns } else { 0 };
     if streamed_matcher.atoms.len > 0 {
-        rank(rows.added);
-        let kept,removed = merge_rows(rows.matches,rows.added);
-        prefix = kept;
-        if prefix == 0 { filtered.clear(); }
-        else { filtered.pop_n(removed); }
-        candidates.pop_n(candidates.len - prefix);
+        if rows.merge.old < 0 && rank_step(rows.added,rows.scratch,rows.ranker,until) {
+            rows.pending = true;
+            return true;
+        }
+        if merge_rows(rows.matches,rows.added,rows.merge,until) {
+            rows.pending = true;
+            return true;
+        }
+        if rows.merge.old == 0 { filtered.clear(); }
+        else { filtered.pop_n(rows.merge.removed); }
+        candidates.pop_n(candidates.len-rows.merge.old);
+        rows.ranker = RankState {};
+        rows.merge = MergeState {};
     } else { rows.matches.append(rows.added); }
-    publish(choices,rows.matches[prefix..],candidates,filtered);
     rows.added.clear();
-    return false;
+    return publish_step(rows,choices,candidates,filtered,until,selected);
 }
 
 // Call with reset for a new source, and without reset for complete rows

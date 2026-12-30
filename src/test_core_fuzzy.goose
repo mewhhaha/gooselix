@@ -149,9 +149,26 @@ fn sliced_ranking_tests() {
         }
         assert(sorted && emitted && candidates == expected && filtered == text);
     }
+    // Appended hits outrank the old rows. Retain a selected row well
+    // down the list even while the new order is being formatted.
+    let old = candidates[0];
+    for i in 12288 { format(labels,"\nchild/",i); }
+    pick::filter(labels,"child",expected,text,true,true);
+    var changed = false;
+    var steps = 0;
+    while pick::filter_step(labels,"child",candidates,filtered,false,true,1,9000) {
+        steps += 1;
+        assert(candidates.len > 9000 && steps < 400);
+        if candidates[0] != old {
+            changed = true;
+            assert(candidates == expected[..candidates.len]);
+            assert(filtered == text[..filtered.len]);
+        }
+    }
+    assert(changed && candidates == expected && filtered == text);
     // Replace a query during a partial sort, then again during publication.
     assert(pick::filter_step(labels,"rs",candidates,filtered,true,true,1));
-    while pick::scored_rows() < 20000 {
+    while pick::scored_rows() < 32288 {
         assert(pick::filter_step(labels,"rs",candidates,filtered,false,true,1));
     }
     assert(pick::filter_step(labels,"c",candidates,filtered,false,true,1));
