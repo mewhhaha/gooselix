@@ -14,6 +14,8 @@ import term.ui.lsp.signature_help;
 import term.ui.formatter;
 import term.ui.statusline;
 import term.ui.prompt;
+import core.syntax.layers;
+import core.syntax.languages;
 import core.syntax.transport;
 import tui.terminal;
 import tui.backend.protocol;
@@ -47,6 +49,7 @@ fn main() {
         var mode: u8[>..] = [];
         arg(1,mode);
         if mode == "themes" { dump_themes(); return; }
+        if mode == "aliases" { dump_injection_aliases(); return; }
     }
     test_geometry();
     test_tree();
@@ -72,6 +75,7 @@ fn main() {
     test_modal_select();
     test_completion_preview();
     test_queries();
+    test_injection_aliases();
     test_highlighting();
     test_highlight_cache();
     test_render_cache();
@@ -911,6 +915,48 @@ fn test_queries() {
     for src, i in captures::SOURCES { assert(captures::compile(idx,src.language) == i); }
     assert(idx.rules.len > 5000);
     print("Literal captures: ",idx.rules.len);
+}
+
+fn dump_injection_aliases() {
+    var labels: u8[>..] = [];
+    var names: u8[>..] = [];
+    read_stdin(labels);
+    for label in split(labels,'\n') {
+        if label.len == 0 { continue; }
+        let id = ts::injection_language(label);
+        names.append(if id < 0 { "?" } else { syntax::language_name(id) });
+        names.push('\n');
+    }
+    write_stdout(names);
+}
+
+fn test_injection_aliases() {
+    assert(syntax::language_name(ts::injection_language("zmarkdown.inline")) == "markdown.inline");
+    assert(syntax::language_name(ts::injection_language("zjsonc")) == "jsonc");
+    assert(syntax::language_name(ts::injection_language("ck")) == "chuck");
+    assert(syntax::language_name(ts::injection_language("ck-x")) == "c");
+    var label: u8[>..] = [];
+    for i in 550 {
+        label.clear();
+        format(label,"zzz",i);
+        assert(ts::injection_language(label) == -1);
+    }
+    assert(ts::aliases.len == 512);
+    assert(ts::injection_language("XYZZ") == -1);
+    var profiles = syntax::Profiles {};
+    var err: u8[>..] = [];
+    assert(syntax::load_profiles(profiles,
+        "[[language]]\nname='rust'\ninjection-regex='(?i)börk|xyzz|æ'\n[[language]]\nname='go'\ninjection-regex='(?i)börke|xyzz'\n",err));
+    syntax::install_profiles(profiles);
+    // The first equally long match wins. Direct IDs take priority, and
+    // a reload must discard cached misses and the previous regex plans.
+    assert(syntax::language_name(ts::injection_language("XYZZ")) == "rust");
+    assert(syntax::language_name(ts::injection_language("BÖRKE")) == "go");
+    assert(syntax::language_name(ts::injection_language("Æ")) == "rust");
+    assert(syntax::language_name(ts::injection_language("rust")) == "rust");
+    let defaults = syntax::Profiles {};
+    syntax::install_profiles(defaults);
+    assert(ts::injection_language("XYZZ") == -1);
 }
 
 fn test_highlighting() {

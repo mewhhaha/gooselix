@@ -502,6 +502,10 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
 - `python3 -B tests/tui_entities.py` checks the HTML5 named character
   references used by popup Markdown against the Python standard library.
   Pass `--write` to regenerate the table.
+- `python3 -B tests/tui_aliases.py` checks 5,133 language labels derived
+  from the bundled injection expressions and language IDs. Pass
+  `--reference-dir /path/to/target/debug/deps` to compare each label
+  with the fork's built `helix_core` library.
 - `python3 -B tests/tui_markdown.py --reference-dir /path/to/target/debug/deps`
   compares displayed text and emphasis with the fork's Markdown renderer
   for 652 CommonMark examples and seven additional cases. This optional

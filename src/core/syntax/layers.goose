@@ -27,37 +27,83 @@ struct Candidate {
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
     same_match: bool = false,
 }
-struct Alias { name: u8[..96] = "", language: i64 }
+struct Alias { name: u8[..96] = "", language: i64 = -1 }
+struct InjectionPattern { language: i64, starts: u64, first: i64, past: i64 }
 var aliases: Alias[>..] = [];
+var alias_patterns: InjectionPattern[>..] = [];
+var alias_literals: u8[>..] = [];
 var alias_generation: i64 = -1;
 
+// Most configured expressions are plain case-sensitive literals. Reuse
+// the regex compiler's plan for those, and its possible leading bytes for
+// the rest. A mask collision only causes an extra full regex match.
+fn injection_patterns() {
+    aliases.clear();
+    aliases.resize(512,Alias {});
+    alias_patterns.clear();
+    alias_literals.clear();
+    var regex = hxre::Program {};
+    var err: u8[>..] = [];
+    for i in syntax::language_count() {
+        let pattern = syntax::language(i).injection_regex;
+        if pattern.len == 0 { continue; }
+        err.clear();
+        if !hxre::compile(regex,pattern,false,false,err) { continue; }
+        let first = alias_literals.len;
+        var starts: u64 = 0;
+        if regex.literal.len > 0 && !regex.ascii_fold && regex.boundaries == 0 {
+            if regex.literal.len > 96 { continue; }
+            alias_literals.append(regex.literal);
+            starts = 1 << (regex.literal[0]&63);
+        } else if regex.filter_start || regex.prefixes.len > 0 || regex.symbols.len > 0 {
+            for yes,b in regex.leading { if yes { starts |= 1 << (b&63); } }
+        }
+        alias_patterns.push(InjectionPattern { language:i, starts:starts, first:first, past:alias_literals.len });
+    }
+    alias_generation = syntax::generation;
+}
+
 fn injection_language(name: const u8[:]) -> i64 {
-    if alias_generation != generation { aliases.clear(); alias_generation = generation; }
     if name.len == 0 || name.len > 96 { return -1; }
     let id = syntax::language_id(name);
     if id >= 0 { return id; }
-    for seen in aliases { if seen.name == name { return seen.language; } }
+    if alias_generation != syntax::generation { injection_patterns(); }
+    // Keep accepting new aliases after a file with many distinct fences.
+    let first = (hash(name)&511) as i64;
+    var slot = first;
+    for offset in 4 {
+        let i = (first+offset)&511;
+        if aliases[i].name.len == 0 { slot = i; break; }
+        if aliases[i].name == name { return aliases[i].language; }
+    }
+    var bytes: u64 = 0;
+    for b in name { bytes |= 1 << (b&63); }
     var regex = hxre::Program {};
     var machine = hxre::Machine {};
     var err: u8[>..] = [];
     var best = -1;
     var longest = 0;
-    for i in syntax::language_count() {
-        let lang = syntax::language(i);
-        if lang.injection_regex.len == 0 { continue; }
-        err.clear();
-        if !hxre::compile(regex,lang.injection_regex,false,false,err) { continue; }
-        let hit = hxre::find_match(regex,machine,name,0,name.len,false);
-        if hit.start >= 0 && hit.end - hit.start > longest {
-            longest = hit.end - hit.start;
-            best = i;
+    for pattern in alias_patterns {
+        if pattern.starts != 0 && (pattern.starts&bytes) == 0 { continue; }
+        var length = pattern.past-pattern.first;
+        if length > 0 {
+            if length <= longest || find(name,alias_literals[pattern.first..pattern.past]) < 0 { continue; }
+        } else {
+            err.clear();
+            if !hxre::compile(regex,syntax::language(pattern.language).injection_regex,false,false,err) { continue; }
+            let hit = hxre::find_match(regex,machine,name,0,name.len,false);
+            if hit.start < 0 { continue; }
+            length = hit.end-hit.start;
+        }
+        if length > longest {
+            longest = length;
+            best = pattern.language;
+            if longest == name.len { break; }
         }
     }
-    if aliases.len < 512 {
-        var entry = Alias { language: best, .. };
-        entry.name.append(name);
-        aliases.push(entry);
-    }
+    aliases[slot].name.clear();
+    aliases[slot].name.append(name);
+    aliases[slot].language = best;
     best
 }
 
