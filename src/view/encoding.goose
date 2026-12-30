@@ -4,28 +4,13 @@
 namespace encoding;
 import std;
 import platform.linux;
-import binary;
 import core.chars;
 import view.encoding_labels;
 import view.transcode;
 import view.multibyte;
 import view.detect_encoding;
 
-fn valid_utf8(text: const u8[:]) -> bool {
-    var p = 0;
-    while p < text.len {
-        if text[p] < 128 {
-            const HIGH: u64 = 0x8080808080808080;
-            while p+8 <= text.len && (binary::u64le(text,p)&HIGH) == 0 { p += 8; }
-            if p < text.len && text[p] < 128 { p += 1; }
-            continue;
-        }
-        let _,q = hx::decode_char(text,p);
-        if q <= p+1 { return false; }
-        p = q;
-    }
-    return true;
-}
+fn valid_utf8(text: const u8[:]) -> bool { hx::valid_utf8(text) }
 
 // String::from_utf8_lossy replaces each maximal incomplete prefix with
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges

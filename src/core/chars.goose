@@ -6,6 +6,22 @@ import std;
 import binary;
 import core.unicode_tables;
 
+fn valid_utf8(text: const u8[:]) -> bool {
+    var p = 0;
+    while p < text.len {
+        if text[p] < 128 {
+            const HIGH: u64 = 0x8080808080808080;
+            while p+8 <= text.len && (binary::u64le(text,p)&HIGH) == 0 { p += 8; }
+            if p < text.len && text[p] < 128 { p += 1; }
+            continue;
+        }
+        let _,q = decode_char(text,p);
+        if q <= p+1 { return false; }
+        p = q;
+    }
+    return true;
+}
+
 // Editor selections use UTF-8 byte offsets while Helix reports Unicode
 // scalar counts. A continuation byte has high bits 10. Identify all eight
 // lanes independently and subtract their count from the byte length.

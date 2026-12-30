@@ -308,7 +308,27 @@ fn decoded_limits() {
     print("Tree-sitter record limits passed");
 }
 
+// One result per language/kind pair, preserving all whitespace and NULs.
+fn query_bytes() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var out: u8[>..] = [];
+    for line in split(data,'\n') {
+        if line.len == 0 { continue; }
+        let language,kind,ok = split_once(line,'\t');
+        assert(ok);
+        var source: u8[>..] = [];
+        let _ = ts::read_query(language,kind,source);
+        ts::put_u32(out,source.len);
+        out.append(source);
+    }
+    write_stdout(out);
+}
+
 fn main() {
+    var mode: u8[>..] = [];
+    if arg_count() >= 2 { arg(1,mode); }
+    if mode == "queries" { query_bytes(); return; }
     bounded_ranges();
     scope_precedence();
     injection_precedence();
@@ -329,8 +349,6 @@ fn main() {
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
     assert(ts::installed());
-    var mode: u8[>..] = [];
-    arg(1,mode);
     if mode == "limits" { decoded_limits(); return; }
     let macros = "macro_rules! current { ($editor:expr) => {{ let view = $crate::view_mut!($editor); }}; }";
     var macro_marks: ts::Mark[>..] = [];

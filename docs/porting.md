@@ -53,6 +53,14 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
 
+`python3 -B tests/query_inheritance.py` compares all 1,190 bundled query
+files with the embedded copies and checks 911 custom queries. It preserves
+line endings, inherited file order, repeated parents and whitespace at
+directive boundaries. Add `--reference-dir ../helix/target/debug/deps` to
+compare expanded bytes with `helix_core::syntax::read_query`. The Goose
+reader skips cycles and limits a chain to 128 files and 4 MiB of input
+and expanded output.
+
 `highlight-check` reads the 107 original fixtures in [tests/query/highlights](../tests/query/highlights). A caret checks the winning highlight at that byte column in the preceding source line. A leading `!` negates an assertion. Missing grammars are reported and skipped. To inspect the exact spans or check a subset after `make test-grammars`, run
 
 ```sh
