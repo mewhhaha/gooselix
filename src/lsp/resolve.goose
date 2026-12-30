@@ -115,7 +115,7 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     if index < 0 || index >= menu_count() || menu.version != buffer.version { return false; }
     let item = menu_item(index);
     if item.kind != ItemKind.Completion { return false; }
-    if item.row == 2 { return path_documentation(item, menu.data[item.a..item.b], out); }
+    if item.row == 2 { return path_documentation(item, completion_payload(item), out); }
     if item.row != 0 { return false; }
     if option_docs.revision == menu.revision && option_docs.index == index && option_docs.resolved == item.resolved {
         preview_resolution(index, item);

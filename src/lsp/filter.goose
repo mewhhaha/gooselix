@@ -5,6 +5,7 @@
 namespace svc;
 
 import lsp.connections;
+import lsp.path;
 import lsp.incoming;
 import lsp.option_storage;
 import stdx.pool;
@@ -126,7 +127,10 @@ fn measure_local(label: const u8[:], kind: const u8[:]) {
 
 fn ranked_item(index: i64, local: const Item[:]) -> Item {
     let entry = menu.ranked[ranked_index(index)];
-    if entry.priority > 0 { return local[entry.order]; }
+    if entry.priority > 0 {
+        if entry.order < path_options.len { return path_item(entry.order, filter_cursor); }
+        return local[entry.order - path_options.len];
+    }
     let provider = -(entry.priority as i64);
     let queue .= completion_queues[provider];
     let option .= svc_pool::view(completion_items, queue.items)[entry.order];
@@ -158,6 +162,7 @@ fn mark_resolved(index: i64) {
 
 fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
     if preview >= 0 && preview != menu.preview_index { menu.preview_index = -1; }
+    if item.completion_queue == PATH_QUEUE { return path_names[item.a..item.b]; }
     if item.completion_queue < 0 { return menu.data[item.a..item.b]; }
     if item.completion_queue >= completion_queues.len { return ""; }
     let queue .= completion_queues[item.completion_queue];

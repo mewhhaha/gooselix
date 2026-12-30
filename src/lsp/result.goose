@@ -172,7 +172,7 @@ struct Item {
     row: i64 = 0, col: i64 = 0, last_row: i64 = -1, last_col: i64 = -1,
     index: i64 = 0, provider: i64 = 0,
     // LSP completion items reference a retained response and option.
-    // Other actions own bytes in Menu.data.
+    // A path references the directory snapshot. Other actions own bytes in Menu.data.
     completion_queue: i64 = -1, completion_option: i64 = -1,
     pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
 }

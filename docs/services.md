@@ -107,6 +107,8 @@ Large completion lists, reference results and symbol trees are [prepared in slic
 
 When 4,096 or more matches remain, the menu keeps their ranked indices and formats up to ten rows at a time. Scrolling, documentation, preview and acceptance all use the same indices. Each provider counts label and kind widths while preparing its items, including hidden options. Resolving one item adjusts its two counts and leaves other rows alone. Widths beyond the popup's 120-cell limit share the final bucket.
 
+[Insert-mode path completion](../src/lsp/path.goose) reads directory entries once per request. Ties follow filesystem order. The filter starts at the last word of the path, while accepting an item replaces the whole filename. The menu shows control characters as spaces and inserts the original UTF-8 bytes. As in Helix, names that cannot be decoded as UTF-8 are skipped here. The [file picker](../tests/picker_paths.py) can still open them.
+
 For multiple cursors the client tracks each cursor's original and current column in every provider's negotiated encoding. If a cursor changes lines or the selection count changes, it discards the filter update before moving any of the cached ranges. When several servers answer, the picker combines prepared rows and completion options in provider order, even when replies arrive in the opposite order. Canceling a group releases its cached results.
 
 On shutdown the editor queues `shutdown` and `exit` in order for every language server without waiting for individual replies. A shared one-second deadline caps blocked writes. Debuggers receive `disconnect`. The process manager reaps children in batches so an unresponsive process does not delay delivery to the others.

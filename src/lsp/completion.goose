@@ -68,12 +68,12 @@ root struct LocalItems {
     labels: u8[>..] = [],
 }
 
-fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64, mode: i64 = 0) {
+fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64) {
     let a = items.labels.len;
     items.labels.append(label);
     items.items.push(Item {
         kind: ItemKind.Completion, a: a, b: items.labels.len, start: start, end: cursor,
-        row: if mode == 0 { 1 } else { 2 }, col: mode, index: cursor, ..
+        row: 1, index: cursor, ..
     });
 }
 
@@ -150,7 +150,8 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
             if word_work::request(query,divisor) { return; }
         }
         have_word_options = false;
-        while items.items.len > 0 && items.items[items.items.len-1].row == 1 { items.items.pop(); }
+        items.items.clear();
+        items.labels.clear();
     }
     if auto && !enough_words(snapshot_text(), cursor, word_threshold()) { return; }
     if prepare_word_index() {
@@ -181,22 +182,30 @@ fn poll_words() {
     render_completions(filter_cursor,word_incremental);
 }
 
-fn path_items(items: LocalItems&, cursor: i64) {
-    var full: u8[>..] = [];
+// The menu scores all providers against the same word fragment. The
+// replacement still covers the full filename, including punctuation.
+fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
+               incremental: bool, candidates: Ranked[>..]&) {
+    if path_options.len == 0 || !paths_enabled() { return; }
+    var dir: u8[>..] = [];
     var file: u8[>..] = [];
-    let start = path_at_cursor(cursor, full, file);
-    if start < 0 { return; }
-    var names: u8[>..] = [];
-    if !list_dir(full, names) { return; }
-    var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, file);
-    for entry in split(names, '\n') {
-        if entry.len == 0 || fuzzy::score(matcher, entry) < 0 { continue; }
-        var absolute: u8[>..] = [];
-        path::join(full, entry, absolute);
-        let meta = path::metadata(absolute, false);
-        if meta.exists { local_item(items, entry, start, cursor, meta.mode); }
-        if items.items.len >= 512 { break; }
+    let start = path_at_cursor(cursor, dir, file);
+    if start < 0 || dir != path_directory { return; }
+    path_start = start;
+    var display: u8[>..] = [];
+    var offset = 0;
+    for &option, i in path_options {
+        let label = path_names[offset..option.end];
+        offset = option.end;
+        if incremental && !option.matched { continue; }
+        let raw = fuzzy::score(matcher, label);
+        option.matched = raw >= 0;
+        if !option.matched { continue; }
+        let score = raw / divisor;
+        candidates.push(Ranked { score, score <= cutoff, false, 1, i as u32, .. });
+        display.clear();
+        if label.len > local_columns[0] && local_columns[0] < 120 { write_label(display, label); }
+        measure_local(display, path_kind(option.mode));
     }
 }
 
@@ -266,6 +275,7 @@ fn show_completions(cursor: i64, auto: bool) {
     cancel_word_request();
     have_word_options = false;
     word_options.clear();
+    cache_paths(cursor, paths_enabled());
     render_completions(cursor, false);
     if !background_words && menu_count() == 0 && !auto { status("No completions available"); }
 }
@@ -328,7 +338,7 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
         if index > first { rows.push('\n'); }
         let entry = menu_item(index);
         if entry.completion_queue < 0 {
-            write_label(rows, menu.data[entry.a..entry.b]);
+            write_label(rows, completion_payload(entry));
             if entry.a == entry.b { rows.push(' '); }
             format(rows, "\t", local_kind(entry));
             styles.push(-1);
@@ -368,8 +378,8 @@ fn render_completions(cursor: i64, incremental: bool) {
         let queue .= completion_queues[priority];
         score_provider(queue, matcher, cursor, priority, divisor, cutoff, incremental, candidates);
     }
+    score_paths(cursor, matcher, divisor, cutoff, incremental, candidates);
     var local = LocalItems {};
-    if paths_enabled() { path_items(local, cursor); }
     word_items(local, cursor, filter_auto, divisor);
     var label: u8[>..] = [];
     for entry, i in local.items {
@@ -377,7 +387,7 @@ fn render_completions(cursor: i64, incremental: bool) {
         let raw = fuzzy::score(matcher, text);
         if raw < 0 { continue; }
         let score = raw / divisor;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, i as u32, .. });
+        candidates.push(Ranked { score, score <= cutoff, false, 1, (path_options.len + i) as u32, .. });
         label.clear();
         write_label(label, text);
         measure_local(label, local_kind(entry));

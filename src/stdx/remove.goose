@@ -41,7 +41,7 @@ const DT_DIR: u8 = 4;
 const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
 
-fn every_entry_with_type<F>(name: const u8[:], expected: path::Metadata) -> bool {
+fn every_entry_at<F>(name: const u8[:], expected: path::Metadata) -> bool {
     let fd = unix::hx_opendir_at(name,-100);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
@@ -54,9 +54,13 @@ fn every_entry_with_type<F>(name: const u8[:], expected: path::Metadata) -> bool
         while offset < n {
             let record = offset;
             let item = next_entry(data[..n],offset);
-            if item.len == 0 || (item != "." && item != ".." && !F(item,data[record+18])) { return false; }
+            if item.len == 0 || (item != "." && item != ".." && !F(fd,item,data[record+18])) { return false; }
         }
     }
+}
+
+fn every_entry_with_type<F>(name: const u8[:], expected: path::Metadata) -> bool {
+    every_entry_at(name,expected) { fd,item,kind => F(item,kind) }
 }
 
 fn every_entry<F>(name: const u8[:], expected: path::Metadata) -> bool {

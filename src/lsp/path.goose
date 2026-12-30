@@ -2,13 +2,65 @@
 // filename prefixes in the same directory as the primary cursor only.
 namespace svc;
 
-import os;
+import stdx.remove;
+import core.chars;
 import stdx.path;
 import stdx.env;
 import core.completion;
 import lsp.lib;
 import lsp.state;
 import lsp.result;
+
+// PathEditContext shares a directory snapshot across all results. Keep
+// read_dir order for ties. A filename can contain any byte except slash
+// and NUL, but the upstream provider only admits valid UTF-8 strings.
+struct PathOption {
+    end: u32, mode: u16, matched: bool = true,
+}
+
+const PATH_QUEUE: i64 = -2;
+var path_options: PathOption[>..] = [];
+var path_names: u8[>..] = [];
+var path_directory: u8[>..] = [];
+var path_start: i64 = -1;
+
+fn cache_paths(cursor: i64, enabled: bool) {
+    path_options.clear();
+    path_names.clear();
+    path_directory.clear();
+    path_start = -1;
+    if !enabled { return; }
+    var file: u8[>..] = [];
+    path_start = path_at_cursor(cursor, path_directory, file);
+    if path_start < 0 { return; }
+    var target: u8[>..] = [];
+    if !path::resolve_target(path_directory, target) { return; }
+    let limit = unix::document_limit();
+    let capacity = limit / bytes_of([Ranked { 0, false, false, 1, 0, .. }]).len;
+    fn offer(fd: i64, entry: const u8[:]) -> bool {
+        if !hx::valid_utf8(entry) { return true; }
+        if path_names.len + entry.len > limit || path_options.len >= capacity { return false; }
+        // Like DirEntry::metadata, inspect the link itself. Reading by
+        // directory descriptor also covers entries beyond PATH_MAX.
+        var data: u8[256] = [0;256];
+        if unix::hx_stat_at(entry, data[..], fd, 256) == 0 {
+            let mode = path::stat_fields(data).mode;
+            path_names.append(entry);
+            path_options.push(PathOption { path_names.len as u32, mode as u16, .. });
+        }
+        true
+    }
+    let _ = disk::every_entry_at(target, path::metadata(target)) { fd, entry, kind => offer(fd, entry) };
+}
+
+inline fn path_item(index: i64, cursor: i64) -> Item {
+    let option = path_options[index];
+    let start = if index > 0 { path_options[index-1].end as i64 } else { 0 };
+    Item {
+        kind: ItemKind.Completion, a: start, b: option.end, start: path_start, end: cursor,
+        row: 2, col: option.mode, index: cursor, completion_queue: PATH_QUEUE, ..
+    }
+}
 
 fn expand_path_variables(text: const u8[:], out: u8[>..]&) {
     path::expand_variables(text,out);
