@@ -167,14 +167,14 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
 
 fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
                        rows: const VisualLine[:], body: Rect, left: i64, cursor: i64,
-                       focused: bool, opts: const Options&, expanded: bool = true) {
+                       focused: bool, opts: const Options&, expanded: bool = true, skip: i64 = 0) {
     let c = opts.diagnostics;
     if rows.len == 0 || f.diagnostics.len == 0 ||
        (c.end_of_line == 0 && c.cursor_line == 0 && c.other_lines == 0) { return; }
     var index = first_diagnostic(f.diagnostics,rows[0].start);
     var y = 0;
     for row,i in rows {
-        if i >= body.height { break; }
+        if i >= body.height+max(0,skip) { break; }
         let current = focused && in_row(row,cursor);
         if current && opts.follow_cursor {
             let below = clamp(opts.scrolloff,0,body.height/2);

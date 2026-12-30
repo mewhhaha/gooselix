@@ -62,7 +62,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);
             draw_rulers(f,body,vp.left,opts);
             if first < rows.len {
-                let past = min(rows.len,first + body.height);
+                let past = min(rows.len,first + body.height + vp.virtual_offset);
                 highlight_rows(f,path,text,rows[first..past],vp,opts);
             }
             let ctx = ViewContext {

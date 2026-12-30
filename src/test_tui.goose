@@ -981,6 +981,34 @@ fn test_inline_hints() {
     assert(hx::cursor(text,up) == 3);
     let down = tui::move_visual(text,hx::point(3),1,false,view,opts);
     assert(hx::cursor(text,down) == 4);
+
+    // Scrolling into a whole line of virtual text anchors to the last
+    // actual grapheme. Scrolling back restores the original source row.
+    let lines = "a\nb\nc\nd\ne\nf\ng\n";
+    let label = "1234567890123456789012345";
+    view = tui::Viewport {};
+    opts.revision += 1;
+    tui::begin_frame(f,11,7,"default");
+    tui::inlay(f,2,label);
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"","normal",false,true,opts);
+    assert(f.cursor.x == 7 && f.cursor.y == 3);
+    assert(tui::viewport_line(lines,view,opts,1) == 1);
+    assert(tui::scroll_boundary(lines,view,opts,1,true) == 2);
+    tui::scroll_rows(lines,view,opts,1);
+    assert(view.top == 0 && view.wrap_offset == 0 && view.virtual_offset == 1);
+    tui::scroll_rows(lines,view,opts,-1);
+    assert(view.top == 0 && view.wrap_offset == 0 && view.virtual_offset == 0);
+
+    // A block starting with virtual lines has no earlier document
+    // grapheme of its own. Its first real byte now anchors the viewport.
+    tui::align_view(lines,view,opts,2,1);
+    assert(view.top == 1 && view.wrap_offset == 2 && view.virtual_offset == 1);
+    opts.follow_cursor = false;
+    tui::begin_frame(f,11,7,"default");
+    tui::inlay(f,2,label);
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(4)],0,"","normal",false,true,opts);
+    assert(f.cursor.x == 0 && f.cursor.y == 0);
+    assert(tui::source_byte(f,0,0) == 4 && tui::source_byte(f,0,4) == 12);
 }
 
 fn test_inline_diagnostics() {

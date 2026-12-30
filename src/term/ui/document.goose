@@ -181,12 +181,12 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
     var diagnostics = DiagnosticLayout {};
     if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,ranges,opts); }
     if !v.preview {
-        measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts,expanded);
+        measure_diagnostics(diagnostics,f,text,rows,v.body,v.left,v.cursor,v.focused,opts,expanded,v.virtual_offset);
         if v.virtual_offset >= 0 { diagnostics.skip = v.virtual_offset; }
     }
     var next_y = v.body.y-diagnostics.skip;
     for row, i in rows {
-        if i >= v.body.height || next_y >= bottom(v.body) { break; }
+        if next_y >= bottom(v.body) { break; }
         let y = next_y;
         let note = if i < diagnostics.lines.len { diagnostics.lines[i] } else { DiagnosticLine {} };
         next_y += note.height+1;
@@ -198,7 +198,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         decorate_line(f, v, opts, row, y, selected);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
-                selected && f.terminal_focused,row.part == 0 || (y == v.body.y && row.start < row.end),
+                selected && f.terminal_focused,row.part == 0 || (i == 0 && row.start < row.end),
                 row.line_start == text.len,
                 opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
         }
