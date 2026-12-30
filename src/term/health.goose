@@ -9,6 +9,7 @@ import core.syntax.query;
 import core.syntax.transport;
 import dap.config;
 import loader.grammar;
+import loader.runtime;
 import lsp.registry;
 import lsp.config;
 import loader.toml_tree;
@@ -219,12 +220,14 @@ fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
 fn general(cfg: const editor::Config&, out: u8[>..]&) {
     var root: u8[>..] = [];
     var lang_file: u8[>..] = [];
-    let _ = grammar::runtime(root);
+    let _ = runtime::installation(root);
     config::user_dir(lang_file);
     lang_file.append("/languages.toml");
     format(out,"Config file: ",if file_exists(cfg.config_file) { cfg.config_file[..] } else { "default" },"\n");
     format(out,"Language file: ",if file_exists(lang_file) { lang_file[..] } else { "default" },"\n");
-    format(out,"Log file: ",cfg.log_file,"\nRuntime directories: ",root,";embedded\n");
+    format(out,"Log file: ",cfg.log_file,"\nRuntime directories: ");
+    for &entry in runtime::roots() { format(out,entry.path,";"); }
+    out.append("embedded\n");
     let color = health_colors();
     var link: u8[4096] = [0;4096];
     let len = unix::hx_readlink(root,link[..]);

@@ -51,9 +51,9 @@ def extra_queries():
         yield f"query test {n}", "".join(parts).encode()
 
 
-def invoke(command, cases, root, runtime):
+def invoke(command, cases, root, runtime, override=None):
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
-               GOOSELIX_RUNTIME=str(runtime), HELIX_RUNTIME=str(runtime))
+               GOOSELIX_RUNTIME=str(override or runtime), HELIX_RUNTIME=str(runtime))
     data = "".join(f"{lang}\t{kind}\n" for lang, kind in cases).encode()
     raw = subprocess.check_output(command, input=data, env=env, cwd=root, timeout=60)
     outputs = []
@@ -84,6 +84,37 @@ def compare(cases, values, expected):
         raise AssertionError(f"{len(differences)}/{len(cases)} expanded queries differ")
 
 
+def layered_queries(command, reference, root, runtime):
+    # Outside the primary runtime, each included language has its own
+    # precedence lookup. A present empty file suppresses the lower copy.
+    overrides = root / "overrides"
+    config = root / "config"
+
+    def write(base, lang, body):
+        path = base / "queries" / lang / "highlights.scm"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+    write(runtime, "from_base", b"BASE")
+    write(runtime, "from_user", b"shadowed")
+    user = config / "helix/runtime"
+    write(user, "from_user", b"USER; inherits: from_base")
+    write(user, "empty_override", b"")
+    write(runtime, "empty_override", b"shadowed")
+    write(runtime, "chain", b"chain; inherits: from_user,empty_override")
+    case = [("chain", "highlights")]
+    initial = invoke(command, case, root, runtime, overrides)
+    assert initial == [b"chain\nUSER\nBASE\n\n\n\n"], initial
+    if reference:
+        compare(case, initial, invoke([reference], case, root, runtime, overrides))
+    write(config / "gooselix/runtime", "from_base", b"CUSTOM")
+    assert invoke(command, case, root, runtime, overrides) == [b"chain\nUSER\nCUSTOM\n\n\n\n"]
+    write(overrides, "from_user", b"EXPLICIT")
+    assert invoke(command, case, root, runtime, overrides) == [b"chain\nEXPLICIT\n\n\n"]
+    write(overrides, "chain", b"")
+    assert invoke(command, case, root, runtime, overrides) == [b""]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/test_tree_sitter")
@@ -105,6 +136,7 @@ def main():
             (queries / lang / "highlights.scm").write_bytes(data)
             cases.append((lang, "highlights"))
         values = invoke(command, cases, root, runtime)
+        reference = None
         if args.reference_dir:
             reference = compile_adapter(args.reference_dir.resolve(), root, "queries", RUST, ["helix_core"])
             expected = invoke([reference], cases, root, runtime)
@@ -120,6 +152,7 @@ def main():
             (queries / lang / "highlights.scm").write_text(f"; inherits: {other}\n{lang}")
         cycle, = invoke(command, [("cycle_a", "highlights")], root, runtime)
         assert cycle.count(b"cycle_a") == cycle.count(b"cycle_b") == 1
+        layered_queries(command, reference, root, runtime)
         print(f"{count} embedded, {count} runtime and {len(cases) - count} custom queries passed")
 
 

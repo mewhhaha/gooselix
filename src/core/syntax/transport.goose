@@ -10,6 +10,7 @@ import platform.process;
 import platform.linux;
 import stdx.path;
 import loader.grammar;
+import loader.runtime;
 
 const MAX_PAYLOAD = 33554432;
 const MAX_SOURCE = 1073741824;
@@ -191,7 +192,9 @@ fn installed() -> bool {
         rainbow_parents = false;
         subtree_sizes = false;
         legacy_node_seek = false;
-        if grammar::runtime(helper) {
+        for &root in runtime::roots() {
+            helper.clear();
+            helper.append(root.path);
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
             for name in [grammar::EXECUTABLE,grammar::EDIT_EXECUTABLE,grammar::CAPTURE_EXECUTABLE,
@@ -224,12 +227,9 @@ fn resolve_grammar(id: i64) -> const u8[:] {
 
 fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
     if !grammar::identifier(name) || !installed() { return false; }
-    format(args,path::parent(helper),"/",name,".so");
-    if file_exists(args) { return true; }
-    args.clear();
-    if !grammar::configuration(args) { return false; }
-    format(args,"/helix/runtime/grammars/",name,".so");
-    file_exists(args)
+    var relative: u8[>..] = [];
+    format(relative,"grammars/",name,".so");
+    runtime::locate(relative,args)
 }
 
 // Finding injection candidates should not evict the host parser before

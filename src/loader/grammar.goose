@@ -10,6 +10,7 @@ import loader.toml_value;
 import loader.language_config;
 import loader.workspace_trust;
 import loader.grammar_inputs;
+import loader.runtime;
 import stdx.wtime.digest;
 import platform.process;
 import platform.linux;
@@ -51,24 +52,6 @@ fn identifier(name: const u8[:]) -> bool {
     for ch in name {
         if !ascii::is_alnum(ch) && ch != '-' && ch != '_' && ch != '+' && ch != '.' { return false; }
     }
-    true
-}
-
-fn configuration(out: u8[>..]&) -> bool {
-    if env("XDG_CONFIG_HOME",out) && out.len > 0 && out[0] == '/' { return true; }
-    out.clear();
-    if !env("HOME",out) || out.len == 0 || out[0] != '/' { return false; }
-    out.append("/.config");
-    true
-}
-
-fn runtime(out: u8[>..]&) -> bool {
-    for name in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
-        var dir: u8[>..] = [];
-        if env(name,dir) && dir.len > 0 { return path::canonicalize(dir,out); }
-    }
-    if !configuration(out) { return false; }
-    out.append("/gooselix/runtime");
     true
 }
 
@@ -429,7 +412,7 @@ fn run(action: const u8[:], languages: const u8[:] = "", strict: bool = true) ->
     }
     var git: u8[>..] = [];
     if !proc::which("git",git) { print("Git is required for grammar commands"); return false; }
-    if !runtime(dir) { print("Cannot locate runtime directory"); return false; }
+    if !runtime::installation(dir) { print("Cannot locate runtime directory"); return false; }
     dir.append("/grammars");
     var sources: u8[>..] = [];
     path::join(dir,"sources",sources);

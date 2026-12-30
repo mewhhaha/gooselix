@@ -277,7 +277,12 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         with self.config.open("a") as out:
             out.write(f"[[language]]\nname='{child}'\nscope='source.embedded'\nfile-types=[]\n"
                       f"grammar='{name}'\nauto-pairs={{'?'='!'}}\n")
-        self.file(f"runtime/queries/{alias}/injections.scm",
+        # Place the library and query in different runtime directories
+        # while using the versioned helper in the original runtime.
+        alternate = self.root / "config/helix/runtime/grammars"
+        alternate.mkdir(parents=True)
+        target.rename(alternate / target.name)
+        self.file(f"config/gooselix/runtime/queries/{alias}/injections.scm",
                   f'((script_element (raw_text) @injection.content) (#set! injection.language "{child}"))'.encode())
         self.file("test.custom", b"<script>    </script>\n")
         self.assertEqual(self.snapshot("9li?<esc>", "test.custom")["text"], "<script> ?!   </script>\n")

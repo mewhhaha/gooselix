@@ -583,12 +583,24 @@ Independent grammar jobs run in parallel, with four workers by default.
 Set `GOOSELIX_GRAMMAR_JOBS` to a number from 1 through 32 to change
 that limit. Use 1 for a serial build on machines with limited memory.
 
-The runtime is the first configured value of `GOOSELIX_RUNTIME` or
-`HELIX_RUNTIME`, falling back to `$XDG_CONFIG_HOME/gooselix/runtime`.
-Sources go under `grammars/sources`. Shared libraries and a versioned
-helper go under `grammars`. The helper can also load compatible grammar
-libraries from `$XDG_CONFIG_HOME/helix/runtime/grammars`. Files in
-`queries/<language>/<kind>.scm` under the runtime override bundled queries.
+The grammar commands install into `GOOSELIX_RUNTIME`, then `HELIX_RUNTIME`
+if the first variable is unset, or `$XDG_CONFIG_HOME/gooselix/runtime`
+by default. Sources go under `grammars/sources`. Libraries and the
+versioned parser helper go under `grammars`.
+
+The editor checks each runtime file independently in the following order.
+
+1. `GOOSELIX_RUNTIME`
+2. `$XDG_CONFIG_HOME/gooselix/runtime`
+3. `$XDG_CONFIG_HOME/helix/runtime`
+4. `HELIX_RUNTIME`
+5. The `runtime` directory beside the installed ELF
+6. Embedded queries
+
+Keep these locations trusted because a runtime can supply native libraries
+and executables. To override just one query, place it at
+`queries/<language>/<kind>.scm`. A present empty file disables the lower
+copy. Each `; inherits:` directive uses the same lookup order for its parents.
 After adding or removing bundled files, run `python3 scripts/import_themes.py`
 and `python3 scripts/import_highlights.py` to refresh the embed lists.
 

@@ -8,7 +8,7 @@ import core.search.compiler;
 import core.search.matcher;
 import stdx.fs;
 import core.syntax.query_sources;
-import loader.grammar;
+import loader.runtime;
 
 fn slot(kind: const u8[:]) -> i64 {
     for name,i in ["nodes","highlights","textobjects","indents","injections","tags",
@@ -54,10 +54,9 @@ fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) {
         if file_exists(path) { read_source(path,out); }
         return;
     }
-    if grammar::runtime(path) {
-        format(path,"/queries/",language,"/",kind,".scm");
-        if file_exists(path) { read_source(path,out); return; }
-    }
+    var relative: u8[>..] = [];
+    format(relative,"queries/",language,"/",kind,".scm");
+    if runtime::locate(relative,path) { read_source(path,out); return; }
     if kind == "highlights" {
         out.append(embedded_query(captures::SOURCES,language));
     } else {
