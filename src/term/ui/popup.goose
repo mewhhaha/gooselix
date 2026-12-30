@@ -71,9 +71,14 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
         f.popup_anchor = f.cursor;
         if initial && kind == PopupKind.Shell { f.popup_anchor.x = 2; }
     }
+    let a = popup_area(f,width+extra,height+extra,prefer_above,f.popup_anchor.x);
+    // Both handlers/signature_help.rs and handlers/completion.rs give
+    // priority to the completion menu when the two popups overlap.
+    if kind == PopupKind.Signature && f.completion_visible && intersects(a,f.completion_area) {
+        return Rect {};
+    }
     f.popup_kind = kind;
     f.popup_attached = true;
-    let a = popup_area(f,width+extra,height+extra,prefer_above,f.popup_anchor.x);
     f.popup_area = a;
     if border { return bordered(f,a,"",style,style); }
     fill(f,a,style);

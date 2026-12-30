@@ -17,6 +17,7 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     f.completion_index = selected;
     f.cursor = f.completion_anchor;
     let a = menu(f,items,selected,true,styles);
+    f.completion_area = a;
     f.cursor = actual;
     if documentation.len == 0 || area(a) == 0 { return; }
     let available = clip_bottom(f.bounds,1);

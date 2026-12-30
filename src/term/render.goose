@@ -220,12 +220,15 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         let _ = svc::completion_documentation(e.completion_selected,docs);
         tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles());
         e.completion_height = max(1,f.list_area.height);
-    } else if e.popup.len > 0 {
+    }
+    if e.picker.len == 0 && !e.service_dialog && e.popup.len > 0 &&
+       (!e.completion || e.popup_title == "Signature help") {
         if e.popup_title == "Signature help" {
             let a,b = svc::signature_parameter();
             let index,count = svc::signature_index();
             tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
                                 a,b,index,count,e.popup_offset);
+            if e.completion && !f.popup_attached { e.popup.clear(); }
         } else if e.popup_title == "Hover" {
             let index,count = svc::hover_index();
             tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);

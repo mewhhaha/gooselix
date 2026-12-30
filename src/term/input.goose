@@ -85,6 +85,17 @@ fn persistent_popup(e: const Editor&) -> bool {
     e.popup_title == "shell" || e.popup_title == "Variables"
 }
 
+fn popup_input(e: Editor&, key: const u8[:]) -> bool {
+    if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return true; }
+    if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return true; }
+    // A signature remains visible while an updated response is pending.
+    // Esc reaches the editor, including a custom insert-mode binding.
+    let signature = e.popup_title == "Signature help";
+    if key == "C-c" || (key == "esc" && !signature) { e.popup.clear(); return true; }
+    if !signature && !persistent_popup(e) { e.popup.clear(); }
+    false
+}
+
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
@@ -99,15 +110,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         if selected.len > 0 { execute(e,selected); finish_action(e); }
         return;
     }
-    if e.popup.len > 0 {
-        if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return; }
-        if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return; }
-        // A signature remains visible while an updated response is pending.
-        // Esc reaches the editor, including a custom insert-mode binding.
-        let signature = e.popup_title == "Signature help";
-        if key == "C-c" || (key == "esc" && !signature) { e.popup.clear(); return; }
-        if !signature && !persistent_popup(e) { e.popup.clear(); }
-    }
+    if e.popup.len > 0 && popup_input(e,key) { return; }
     if e.prompt_kind.len > 0 {
         prompt_key(e,key);
         finish_action(e);

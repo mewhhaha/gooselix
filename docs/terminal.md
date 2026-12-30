@@ -183,12 +183,17 @@ documentation ends with a six-digit hex color such as `#0099cc`.
 
 Hover and signature popups wrap documentation to the available space.
 Use `Ctrl-d` and `Ctrl-u` or the mouse wheel inside a long popup to scroll
-by half a page. When multiple language
-servers answer `Space k`, the heading identifies the current server and
+by half a page. When multiple language servers answer `Space k`, the
+heading identifies the current server and
 its position in the response order. `Alt-n` and `Alt-p` cycle through
 these responses or through overloads in signature help. Signature help
 uses the active language's syntax colors and highlights the current
-parameter. Popup Markdown handles nested emphasis and strikethrough,
+parameter. It remains visible during an update and can sit above a
+completion menu. When both would need the same space, the menu takes
+priority. When both are visible, `Ctrl-c` dismisses the signature first.
+Leaving Insert mode dismisses automatic signature help.
+
+Popup Markdown handles nested emphasis and strikethrough,
 ATX and Setext headings, reference links, character references, block
 quotes, tight and loose lists, and indented and fenced code. Link and
 image labels are displayed without loading the destinations. The renderer

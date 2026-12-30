@@ -76,6 +76,12 @@ fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible
     cancel_signature();
 }
 
+fn retrigger_signature() {
+    if !signature.active && !signature.pending { return; }
+    signature.visible = false;
+    event::schedule(signature.timer, rpc::now(), 120);
+}
+
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.triggers), '\x00') {
         if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }

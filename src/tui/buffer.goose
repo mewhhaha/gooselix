@@ -190,6 +190,7 @@ root struct Frame {
     presented: Cursor = Cursor {},
     completion_anchor: Cursor = Cursor {},
     completion_visible: bool = false,
+    completion_area: Rect = Rect {},
     completion_index: i64 = -1,
     provisional: bool = false,
     provisional_mouse: bool = false,
@@ -384,6 +385,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     if !f.provisional { f.provisional_mouse = false; }
     f.provisional = false;
     f.completion_visible = false;
+    f.completion_area = Rect {};
     f.cursor = Cursor {};
     f.cursor_target = CursorTarget {};
     if !f.menu_visible { f.menu_scroll = 0; f.menu_source.clear(); }

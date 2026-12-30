@@ -1911,13 +1911,25 @@ fn test_lsp_popups() {
         assert(tui::area(f.popup_area) == 0 && !f.popup_scrollable);
         assert(tui::item_at(f,4,if menu { 4 } else { 3 }) == 0);
         let first = f.list_area.x;
+        // Near the top, both panels would open below the cursor.
+        tui::signature_help(f,"calculate(a, b)","");
+        assert(!f.popup_attached && tui::area(f.popup_area) == 0);
         tui::snapshot(f,f.bounds,out);
-        assert(find(out,"hello") >= 0 && find(out,"two") >= 0);
+        assert(find(out,"hello") >= 0 && find(out,"two") >= 0 && find(out,"calculate") < 0);
         out.clear();
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,15,2,tui::BAR);
         tui::completion(f,"one\ntwo",1);
         assert(first == f.list_area.x && f.cursor.x == 15);
+        // Away from the edge the signature fits above the menu.
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,3,12,tui::BAR);
+        tui::completion(f,"one\ntwo",1);
+        tui::signature_help(f,"calculate(a, b)","");
+        assert(f.popup_attached && !tui::intersects(f.popup_area,f.completion_area));
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"calculate(a, b)") >= 0 && find(out,"two") >= 0);
+        out.clear();
     }
     assert(tui::display_option(opts,"popup-border","set","none",out));
     tui::terminal_options(opts);

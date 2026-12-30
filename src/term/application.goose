@@ -93,9 +93,13 @@ fn app_key(e: Editor&, key: const u8[:]) {
         svc::dismiss();
         if key == "esc" || key == "C-c" { return; }
     }
+    // The signature popup is a compositor layer above EditorView's
+    // completion menu. A key it consumes never changes the completion.
+    let signature = e.popup.len > 0 && e.popup_title == "Signature help";
+    if e.completion && signature && popup_input(e,key) { return; }
     if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
         let delta = if key == "A-n" { 1 } else { -1 };
-        if (e.popup_title == "Signature help" && svc::move_signature(delta)) ||
+        if (signature && svc::move_signature(delta)) ||
            (e.popup_title == "Hover" && svc::move_hover(delta)) {
             let offset = e.popup_offset;
             service_result(e);
