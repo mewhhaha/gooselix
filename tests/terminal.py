@@ -691,6 +691,25 @@ exit 9
         self.finish()
         self.assertEqual(path.read_bytes(), body + b"second\n")
 
+    def test_long_language_picker_and_status(self):
+        name = b"example-" + b"preview-" * 8 + b"lang"
+        self.file("config/helix/config.toml", b'[editor.statusline]\nleft=["file-type"]\nright=[]\n')
+        self.file("config/helix/languages.toml", b'[[language]]\nname="' + name +
+                  b'"\nscope="source.deep"\nfile-types=["deep"]\ncomment-tokens=["!!"]\n')
+        self.file("sub/selected.deep", b"LONGPREVIEW\n")
+        self.file("start.txt", b"Start here\n")
+        self.start("start.txt")
+        self.send(b":open sub\rselected")
+        self.expect(b"LONGPREVIEW")
+        self.send(b"\r")
+        self.expect(name)
+        self.send(b":lang text\r")
+        self.expect(b"text")
+        self.send(b":config-reload\r")
+        self.expect(name)
+        self.send(b":q\r")
+        self.finish()
+
     def test_directory_picker_split(self):
         source = self.file("start.txt", b"unmodified\n")
         target = self.file("sub/selected.txt", b"new file\n")

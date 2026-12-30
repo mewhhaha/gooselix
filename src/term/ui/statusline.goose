@@ -4,6 +4,7 @@ namespace tui;
 import std;
 import binary;
 import stdx.path;
+import core.syntax;
 import tui.text;
 import view.gutter;
 import term.ui.spinner;
@@ -162,7 +163,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLen
                 format(parts.text," ",indent,if indent == 1 { " space " } else { " spaces " });
             }
         } else if name == "file-type" {
-            format(parts.text," ",if opts.language.len == 0 { "text" } else { opts.language[..] }," ");
+            format(parts.text," ",if opts.language == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(opts.language) }," ");
         } else if name == "diagnostics" {
             status_diagnostics(f,parts,style,ctx.diagnostics,
                 layout_value(opts.layout,f.layout_bytes,LAYOUT_DIAGNOSTICS,c.diagnostics),false);

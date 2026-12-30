@@ -1,4 +1,5 @@
 import os;
+import core.syntax;
 import stdx.path;
 import view.theme;
 import term.ui.preview;
@@ -160,6 +161,14 @@ fn render_preview() {
         tui::begin_frame(f,50,12,"default");
         tui::render_preview(f,area,"a.rs",if i == 0 { sample } else { "fn b() {}" },-1,opts);
         assert((f.preview_revision == revision) == (i == 0));
+    }
+    // A named document explicitly switched to plain text must not
+    // rediscover Rust from the path or reuse its cached highlights.
+    for id in [syntax::language_id("rust"), -1, syntax::language_id("rust")] {
+        let open = tui::Options { language:id,revision:30991, .. };
+        tui::begin_frame(f,50,12,"default");
+        tui::render_preview(f,area,"a.rs",sample,1,open);
+        assert((tui::cell_at(f,2,1).style.fg != f.base.fg) == (id >= 0));
     }
     out.clear();
     tui::begin_frame(f,50,12,"default");
@@ -506,7 +515,7 @@ fn large_previews() {
     // Open documents have a stable series of revision IDs. Jumping among
     // nearby matches should preserve the original source bytes both with
     // the active line index and in a borrowed inactive document.
-    let active = tui::Options { language: "rust", revision: 31002, .. };
+    let active = tui::Options { language: syntax::language_id("rust"), revision: 31002, .. };
     for indexed in [false,true] {
         if indexed { hx::index_lines(text,active.revision); }
         for row in [30000,29996,29999,1,29800] {

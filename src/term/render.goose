@@ -89,10 +89,6 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let branch = svc::head(doc.path);
     if branch.len <= opts.branch.cap { opts.branch.append(branch); }
     opts.register = if e.register >= 0 { e.register } else { 0 };
-    if doc.language >= 0 {
-        let name = syntax::language_name(doc.language);
-        if name.len <= opts.language.cap { opts.language.append(name); }
-    }
     var short: u8[>..] = [];
     let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);

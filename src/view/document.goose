@@ -97,6 +97,7 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
 
 // Editor panes and picker previews use the same per-language overrides.
 fn language_options(opts: tui::Options&, id: i64, data: const u8[:]) {
+    opts.language = id;
     if id >= 0 {
         let lang = syntax::language(id);
         if lang.rainbow_brackets >= 0 { opts.rainbow_brackets = lang.rainbow_brackets == 1; }

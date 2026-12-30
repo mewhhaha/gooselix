@@ -134,7 +134,7 @@ fn preview_cache(source: LineCache, prefix: i64, change: PreviewEdit,
     if source.revision >= 0 && source.syntax_start <= prefix {
         cache.syntax_generation = source.syntax_generation;
         cache.syntax_start = source.syntax_start;
-        cache.syntax_query = source.syntax_query;
+        cache.syntax_language = source.syntax_language;
         cache.syntax_state = source.syntax_state;
     }
     cache

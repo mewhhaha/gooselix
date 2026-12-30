@@ -179,7 +179,7 @@ struct LineCache {
     horizontal: ColumnCheckpoint = ColumnCheckpoint {},
     syntax_generation: i64 = -1,
     syntax_start: i64 = 0,
-    syntax_query: i64 = -2,
+    syntax_language: i64 = AUTO_LANGUAGE,
     syntax_state: LexicalState = LexicalState {},
 }
 
@@ -270,6 +270,11 @@ struct AdaptiveTheme {
     fallback: u8[..256] = "",
 }
 
+// A nonnegative ID indexes the loaded syntax configuration. -1 is
+// explicitly plain text. Only unconfigured previews need detection.
+const AUTO_LANGUAGE = -2;
+const GOOSE_LANGUAGE = -3;
+
 struct Options {
     layout: Layout = Layout {},
     ruler_language: i64 = -1,
@@ -331,7 +336,7 @@ struct Options {
     code_action_hint: bool = false,
     spinner_ms: i64 = -1,
     syntax: bool = true,
-    language: u8[..64] = "",
+    language: i64 = AUTO_LANGUAGE,
     revision: i64 = -1,
     rainbow_brackets: bool = false,
     register: i64 = 0,

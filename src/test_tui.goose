@@ -1,4 +1,5 @@
 import os;
+import core.syntax;
 import loader.walk;
 import tui.queries;
 import tui.layout;
@@ -1577,7 +1578,7 @@ fn test_status_config() {
     var length = tui::SelectionLength {};
     var data: u8[>..] = [];
     var f = tui::Frame {};
-    var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: "rust", .. };
+    var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: syntax::language_id("rust"), .. };
     var out: u8[>..] = [];
     assert(tui::layout_option(opts,data,"statusline.left","get","",out));
     assert(out == "[\"mode\", \"spinner\", \"file-name\", \"read-only-indicator\", \"file-modification-indicator\"]");
@@ -1661,7 +1662,7 @@ fn test_long_lines() {
     for _ in 5000 { text.append("=2+"); }
     let at = text.len;
     text.append("界!\"\r\nnext\n");
-    let opts = tui::Options { language: "goose", revision: 600, .. };
+    let opts = tui::Options { language: tui::GOOSE_LANGUAGE, revision: 600, .. };
     hx::index_lines(text,opts.revision);
     var view = tui::Viewport {};
     for offset in [0,-5,0,-3000,0] {
@@ -1690,7 +1691,7 @@ fn test_long_lines() {
         if i == 7 { text[0] = '/'; }
         let first = hx::line_pos(text,2900-100*i);
         var cache = tui::LineCache {};
-        let config = tui::Options { language: "goose", revision: 700+i, .. };
+        let config = tui::Options { language: tui::GOOSE_LANGUAGE, revision: 700+i, .. };
         tui::begin_frame(f,80,8,"default");
         tui::highlight_document(f,"a.goose",text,first,first+12,cache,config,false);
         assert(f.lexical_points.len > 0 && f.syntax_spans.len > 0);
@@ -1704,7 +1705,7 @@ fn test_lexical_edits() {
     var state = tui::LexicalState {};
     var pos = 0;
     let size = 160*1024*1024;
-    var at = tui::lexical_restore(f,size,"rust",800,size,pos,state);
+    var at = tui::lexical_restore(f,size,syntax::language_id("rust"),800,size,pos,state);
     while at < size {
         at = tui::lexical_record(f,at,tui::LexicalState { bracket_depth: at, .. });
     }
@@ -1724,16 +1725,16 @@ fn test_lexical_edits() {
     assert(ts::unchanged_prefix(800,804,size-1,size+2) < 0);
     assert(ts::unchanged_prefix(800,804,size,size+1) < 0);
     assert(ts::unchanged_prefix(750,804,900,size+2) < 0);
-    let _ = tui::lexical_restore(f,size+2,"rust",804,size,pos,state);
+    let _ = tui::lexical_restore(f,size+2,syntax::language_id("rust"),804,size,pos,state);
     assert(pos == first && state.bracket_depth == first);
     assert(f.lexical_points[f.lexical_points.len-1].byte == first);
     // Expired links and changes of language must never leak old state.
     for i in ts::RECENT_EDITS+1 { ts::advance_document(804+i,805+i,size+2,size+2,last,0); }
     pos = 0;
-    let _ = tui::lexical_restore(f,size+2,"rust",805+ts::RECENT_EDITS,size,pos,state);
+    let _ = tui::lexical_restore(f,size+2,syntax::language_id("rust"),805+ts::RECENT_EDITS,size,pos,state);
     assert(pos == 0 && f.lexical_points.len == 0 && f.lexical_stride == tui::LEXICAL_STRIDE);
     let _ = tui::lexical_record(f,first,state);
-    let _ = tui::lexical_restore(f,size+2,"python",805+ts::RECENT_EDITS,size,pos,state);
+    let _ = tui::lexical_restore(f,size+2,syntax::language_id("python"),805+ts::RECENT_EDITS,size,pos,state);
     assert(pos == 0 && f.lexical_points.len == 0);
     ts::invalidate();
     assert(ts::edit_count == 0);
@@ -2591,7 +2592,7 @@ fn test_disjoint_views() {
         text.append(if i%2 == 0 { "\r\n" } else { "\n" });
     }
     var frame = tui::Frame {};
-    var opts = tui::Options { line_numbers: false, language: "goose", revision: 1500, .. };
+    var opts = tui::Options { line_numbers: false, language: tui::GOOSE_LANGUAGE, revision: 1500, .. };
     hx::index_lines(text,opts.revision);
     var view = tui::Viewport {};
     var first = [hx::point(2)];

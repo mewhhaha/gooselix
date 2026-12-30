@@ -274,7 +274,7 @@ root struct Frame {
     render_entries: RenderEntry[>..] = [],
     render_cells: Cell[>..] = [],
     render_bytes: u8[>..] = [],
-    lexical_language: u8[..64] = "",
+    lexical_language: i64 = AUTO_LANGUAGE,
     lexical_revision: i64 = -1,
     lexical_size: i64 = -1,
     lexical_stride: i64 = 4096,

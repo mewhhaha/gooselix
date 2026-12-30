@@ -1,4 +1,5 @@
 import os;
+import core.syntax;
 import core.history;
 import core.transaction;
 import view.editor;
@@ -115,7 +116,7 @@ fn incremental() {
 fn rendering() {
     var f = tui::Frame {};
     var opts = tui::Options { revision: 55, .. };
-    opts.language.append("python");
+    opts.language = syntax::language_id("python");
     var cache = tui::LineCache {};
     let text = "def product(x):\n    return x * x\n";
     for _ in 2 {

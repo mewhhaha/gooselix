@@ -474,13 +474,8 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         if i >= 16 || text.len > budget { break; }
         budget -= text.len;
         var opts = Options {};
-        if code.goose { opts.language.append("goose"); }
-        else {
-            if code.language_id < 0 { continue; }
-            let language = syntax::language_name(code.language_id);
-            if language.len > opts.language.cap { continue; }
-            opts.language.append(language);
-        }
+        if !code.goose && code.language_id < 0 { continue; }
+        opts.language = if code.goose { GOOSE_LANGUAGE } else { code.language_id };
         opts.revision = preview_revision(f,text);
         var cache = LineCache {};
         highlight_document(f,"",text,0,text.len,cache,opts,true,-1,doc.code.len == 1);

@@ -162,11 +162,9 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
 }
 
 fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:], data: const u8[:] = "") {
-    opts.language.clear();
     let language = syntax::detect(path,text);
     if language >= 0 {
         let lang = syntax::language(language);
-        opts.language.append(syntax::language_name(language));
         opts.tab_width = max(1,lang.tab_width);
         let indent = editor::language_indent(lang.unit);
         opts.indent_width = if indent == 0 { opts.tab_width } else { indent };
@@ -190,13 +188,14 @@ fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
     let past = min(text.len,rows[rows.len-1].end);
     if first >= past { return; }
     ensure_syntax_generation(f);
-    if past-first <= 131072 && opts.language.len > 0 {
-        if cached_highlights(f.native_cache,opts.revision,opts.language,first,past,
+    if past-first <= 131072 && opts.language >= 0 {
+        let language = syntax::language_name(opts.language);
+        if cached_highlights(f.native_cache,opts.revision,language,first,past,
                              opts.rainbow_brackets,f.syntax_spans) { return; }
         for &parser in ts::parsers {
-            if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == opts.language &&
+            if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == language &&
                parser.revision == opts.revision {
-                if native_highlights(f,opts.language,text,first,past,opts,true) { return; }
+                if native_highlights(f,language,text,first,past,opts,true) { return; }
                 break;
             }
         }

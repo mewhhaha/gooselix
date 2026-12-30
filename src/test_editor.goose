@@ -300,7 +300,7 @@ fn picker_buffer_tests() {
     assert(e.candidates.len == 2 && e.targets[0].doc == other && e.targets[1].doc == first);
     editor::picker_preview(e);
     assert(e.preview_doc == other && e.preview.len == 0 && editor::picker_preview_text(e) == editor::active_text(e));
-    assert(editor::picker_preview_options(e).language == "python");
+    assert(editor::picker_preview_options(e).language == syntax::language_id("python"));
     assert(e.preview_line == 0 && e.preview_last_line == 0);
     let previous = e.preview_revision;
     var t = hx::Transaction {};
@@ -315,7 +315,7 @@ fn picker_buffer_tests() {
     assert(e.preview_doc == first && e.preview.len == 0 && e.preview_line == 1);
     assert(editor::picker_preview_text(e) == "fn main() {\n    run();\n}\n");
     let opts = editor::picker_preview_options(e);
-    assert(opts.language == "rust" && opts.tab_width == 8 && opts.revision == e.docs[first].revision);
+    assert(opts.language == syntax::language_id("rust") && opts.tab_width == 8 && opts.revision == e.docs[first].revision);
     var action: u8[>..] = [];
     editor::picker_key(e,"A-ret",action);
     assert(e.doc == first && e.picker == "buffer_picker");

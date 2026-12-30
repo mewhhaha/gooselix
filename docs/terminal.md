@@ -313,6 +313,11 @@ report the URL as a status message and leave desktop applications alone.
 
 ## Pickers
 
+An open document's preview uses its selected language, including an explicit
+`:lang text`. A preview read from disk uses filename and shebang detection.
+The preview, lexical highlighting cache and status line refer to the profile
+by ID so a long custom language name never needs to fit a fixed-size field.
+
 `Space f` browses files, `Space b` lists open buffers, and `Space /` searches
 project contents. In the search picker `hello %path src` finds lines matching
 the regular expression `hello` and filters the displayed locations with the

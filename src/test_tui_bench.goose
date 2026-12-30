@@ -1,6 +1,7 @@
 // Reproducible editor rendering profiles. Timings are observations, not
 // flaky thresholds. The synthetic input exercises real syntax and locals.
 import os;
+import core.syntax;
 import core.syntax.tree_sitter;
 import core.syntax.highlighter;
 import core.syntax.transport;
@@ -18,7 +19,7 @@ import term.ui.lsp.signature_help;
 
 fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool,
            data: u8[:] , revision: i64&, view: tui::Viewport&, f: tui::Frame&) {
-    var opts = tui::Options { language: "rust", .. };
+    var opts = tui::Options { language: syntax::language_id("rust"), .. };
     let start = clock_ns();
     var out: u8[>..] = [];
     var emitted = 0;
@@ -484,7 +485,7 @@ fn giant_line(wrapped: bool) {
     var view = tui::Viewport {};
     var f = tui::Frame {};
     var out: u8[>..] = [];
-    let opts = tui::Options { soft_wrap: wrapped, language: "goose", revision: 1024, .. };
+    let opts = tui::Options { soft_wrap: wrapped, language: tui::GOOSE_LANGUAGE, revision: 1024, .. };
     hx::index_lines(data,opts.revision);
     for label,i in ["first ","repeat","left  ","right "] {
         let start = clock_ns();

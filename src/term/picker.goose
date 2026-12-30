@@ -7,7 +7,6 @@ import core.history;
 import core.line_ending;
 import core.position;
 import core.selection;
-import core.syntax;
 import view.document;
 import view.editor;
 import view.encoding;
@@ -278,13 +277,7 @@ fn picker_preview_options(e: const Editor&) -> tui::Options {
         opts.revision = -1;
         return opts;
     }
-    var opts = display_options(e.config,e.docs[id]);
-    opts.language.clear();
-    if e.docs[id].language >= 0 {
-        let name = syntax::language_name(e.docs[id].language);
-        if name.len <= opts.language.cap { opts.language.append(name); }
-    }
-    return opts;
+    return display_options(e.config,e.docs[id]);
 }
 
 fn picker_preview(e: Editor&) {

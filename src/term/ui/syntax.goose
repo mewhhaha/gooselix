@@ -20,6 +20,7 @@ import tui.buffer;
 import term.ui.formatter;
 
 struct Lexer {
+    id: i64,
     name: const u8[:],
     query: i64,
     comment: const u8[:],
@@ -40,8 +41,8 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
                   at: i64, opts: const Options&) -> i64 {
     if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text,at)) ||
        scope_exact(f.theme,"ui.cursor.match") < 0 { return -1; }
-    let language = if opts.language.len > 0 { opts.language[..] }
-                   else { syntax::language_name(syntax::detect(path,text)) };
+    let id = if opts.language == AUTO_LANGUAGE { syntax::detect(path,text) } else { opts.language };
+    let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
     if language == "text" && !ends_with(path,".goose") { return -1; }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
@@ -64,11 +65,11 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
 }
 
 fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
-         language: const u8[:], rainbow: bool) -> Lexer {
-    let goose = language == "goose" || ((language.len == 0 || language == "text") && ends_with(path,".goose"));
-    let id = if goose { -1 } else if language.len == 0 { syntax::detect(path,text) }
-        else { syntax::language_id(language) };
-    let name: const u8[:] = if goose { "goose" } else { syntax::language_name(id) };
+         selected: i64, rainbow: bool) -> Lexer {
+    let id = if selected == AUTO_LANGUAGE { syntax::detect(path,text) } else { selected };
+    let profile = syntax::language_name(id);
+    let goose = id == GOOSE_LANGUAGE || (id < 0 && ends_with(path,".goose")) || profile == "goose";
+    let name: const u8[:] = if goose { "goose" } else { profile };
     let html = name == "html" || name == "xml" || name == "vue" || name == "svelte";
     let query = captures::compile(queries,name);
     let comment: const u8[:] = if goose { "//" } else if id >= 0 { syntax::language(id).comment } else { "" };
@@ -77,7 +78,7 @@ fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
     let close: const u8[:] = if goose { "*/" } else if html { "-->" }
         else if id >= 0 { syntax::language(id).block_end } else { "" };
     Lexer {
-        name: name, query: query, comment: comment, open: open, close: close,
+        id: if goose { GOOSE_LANGUAGE } else { id }, name: name, query: query, comment: comment, open: open, close: close,
         html: html, data: name == "json" || name == "jsonc" || name == "toml" ||
             name == "yaml" || name == "css" || name == "scss" || name == "ini",
         markdown: name == "markdown" || name == "markdown-rustdoc" || name == "quarto",
@@ -415,12 +416,11 @@ fn lexical_count(points: const LexicalCheckpoint[:], at: i64) -> i64 {
     low
 }
 
-fn lexical_restore(f: Frame&, size: i64, language: const u8[:], revision: i64,
+fn lexical_restore(f: Frame&, size: i64, language: i64, revision: i64,
                    first: i64, pos: i64&, state: LexicalState&) -> i64 {
     if f.lexical_language != language {
         f.lexical_points.clear();
-        f.lexical_language.clear();
-        f.lexical_language.append(language);
+        f.lexical_language = language;
     }
     if f.lexical_revision != revision || f.lexical_size != size {
         let keep = ts::unchanged_prefix(f.lexical_revision,revision,f.lexical_size,size);
@@ -460,7 +460,7 @@ fn ensure_syntax_generation(f: Frame&) {
         f.signature.bytes.clear();
         f.lexical_size = -1;
         f.lexical_points.clear();
-        f.lexical_language.clear();
+        f.lexical_language = AUTO_LANGUAGE;
         f.lexical_revision = -1;
         f.syntax_generation = ts::generation;
     }
@@ -477,17 +477,17 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
                          opts.rainbow_brackets,f.syntax_spans) { return; }
     if native && native_highlights(f,lex.name,text,show_from,past,opts,remember) { return; }
     if lex.name == "text" { return; }
-    if cache.syntax_start > first || cache.syntax_query != lex.query || cache.syntax_generation != ts::generation {
+    if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
         cache.syntax_start = 0;
-        cache.syntax_query = lex.query;
+        cache.syntax_language = lex.id;
         cache.syntax_state = LexicalState {};
     }
     var state = cache.syntax_state;
     var p = cache.syntax_start;
-    let history = opts.revision >= 0 && first > 16384 && lex.name.len <= 64;
+    let history = opts.revision >= 0 && first > 16384;
     var next = text.len+1;
-    if history && p < first { next = lexical_restore(f,text.len,lex.name,opts.revision,first,p,state); }
+    if history && p < first { next = lexical_restore(f,text.len,lex.id,opts.revision,first,p,state); }
     while p < first {
         let end = hx::line_end(text,p);
         lex_line(f,text,p,end,lex,state,false);
