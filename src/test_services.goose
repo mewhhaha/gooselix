@@ -908,11 +908,16 @@ fn test_language_server(root: const u8[:]) {
     issue("workspace_symbol_picker", "p");
     assert(find(svc::result.menu, "second.rs:1") > 0);
     issue("code_action");
-    assert(svc::result.menu == "Fix pr");
+    assert(svc::result.menu == "Fix pr\nPrefer\nExtract\nFirst\nSecond\nFallback\nOrganize");
+    assert(svc::result.dialog && svc::result.title.len == 0);
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
     assert(svc::result.data == "print" && svc::result.edits[0].start == 5);
+    issue("code_action");
+    svc::clear_result();
+    svc::accept(5);
+    assert(svc::result.data == "original" && svc::result.edits[0].start == 5);
     issue("lsp-workspace-command");
     assert(svc::result.menu == "fixture.apply");
     svc::clear_result();
@@ -1436,6 +1441,52 @@ fn test_open_documents(root: const u8[:]) {
     assert(svc::result.popup == "other.py");
     svc::stop();
     print("Multiple open document integration passed");
+}
+
+fn wait_pull(first: const u8[:], second: const u8[:]) {
+    svc::clear_result();
+    let until = rpc::now() + 3000;
+    while rpc::now() < until {
+        let _ = svc::poll();
+        var a = false;
+        var b = false;
+        for d in svc::diagnostics.entries {
+            let path = diagnostic::field(svc::diagnostics, d.path);
+            let message = diagnostic::field(svc::diagnostics, d.message);
+            if ends_with(path, "first.rs") && message == first { a = true; }
+            if ends_with(path, "second.rs") && message == second { b = true; }
+        }
+        if a && b { return; }
+        sleep_ms(1);
+    }
+    print("timed out waiting for diagnostics ", first, " ", second, " ", svc::result.status);
+    assert(false);
+}
+
+fn test_pull(root: const u8[:]) {
+    var first: u8[>..] = [];
+    var second: u8[>..] = [];
+    format(first, root, "/first.rs");
+    format(second, root, "/second.rs");
+    svc::sync(first, "one\n", "rust", root);
+    svc::sync_hidden(second, "two\n", "rust", root);
+    wait_pull("first", "second");
+    issue("hover", "", 0);
+    assert(svc::result.popup == "Refreshing");
+    wait_pull("first", "refreshed");
+    svc::sync(first, "edited\n", "rust", root);
+    svc::sync(second, "two\n", "rust", root);
+    let until = rpc::now() + 2000;
+    while rpc::now() < until && svc::result.status.len == 0 { let _ = svc::poll(); sleep_ms(1); }
+    assert(svc::result.status == "Pull waiting");
+    svc::sync_hidden(first, "new\n", "rust", root);
+    wait_pull("hidden", "refreshed");
+    wait_pull("hidden", "dependent");
+    assert(svc::diagnostic_at(0) == "dependent");
+    svc::sync(first, "new\n", "rust", root);
+    assert(svc::diagnostic_at(0) == "hidden");
+    svc::stop();
+    print("Background pull diagnostics integration passed");
 }
 
 fn test_signature_labels() {
@@ -2076,6 +2127,8 @@ fn main() {
         let av = args();
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
+    var pull: u8[>..] = [];
+    if env("GOOSELIX_TEST_PULL", pull) { test_pull(pull); return; }
     var save: u8[>..] = [];
     if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];

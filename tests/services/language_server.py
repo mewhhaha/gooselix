@@ -156,8 +156,20 @@ def server():
         elif method == "textDocument/codeAction":
             assert p["range"] == span()
             assert p["context"]["diagnostics"][0]["data"] == {"custom": 9}
-            reply = [{"title": "Fix pr", "data": {"fix": 1}}, {"title": "Unavailable", "disabled": {"reason": "x"}}]
+            reply = [{"title": "Organize", "kind": "source.organizeImports"},
+                     {"title": "Extract", "kind": "refactor.extract.method"},
+                     {"title": "Prefer", "kind": "quickfix", "isPreferred": True},
+                     {"title": "First", "kind": "refactor.inline"},
+                     {"title": "Second", "kind": "refactor.inline"},
+                     {"title": "Fix pr", "kind": "quickfix", "diagnostics": p["context"]["diagnostics"],
+                      "data": {"fix": 1}},
+                     {"title": "Fallback", "kind": "refactor.move", "edit": {"changes": {
+                         source: [{"range": span(), "newText": "original"}]}}},
+                     {"title": "Unavailable", "disabled": {"reason": "x"}}]
         elif method == "codeAction/resolve":
+            if p["title"] == "Fallback":
+                send(id=identifier, error={"code": -32603, "message": "Resolution unavailable"})
+                continue
             assert p["data"] == {"fix": 1}
             reply = {"title": p["title"], "edit": {"documentChanges": [
                 {"textDocument": {"uri": source, "version": version}, "edits": [{"range": span(), "newText": "print"}]}]}}

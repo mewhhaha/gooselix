@@ -50,6 +50,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_pos = 0;
     e.picker_total = 0;
     e.picker_split = 0;
+    e.picker_default = 0;
     e.picker_root.clear();
     e.choices.clear();
     e.query.clear();
@@ -243,6 +244,17 @@ fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
     }
 }
 
+fn next_directory(e: Editor&) {
+    while e.picker.len == 0 && e.pending_directories.len > 0 {
+        let start = path::last_separator(e.pending_directories,0);
+        var directory: u8[>..] = [];
+        directory.append(e.pending_directories[start+1..]);
+        e.pending_directories.pop_n(e.pending_directories.len-start);
+        file_picker(e,directory,false);
+        e.picker_default = e.directory_split;
+    }
+}
+
 struct BufferItem { id: i64, accessed: i64 }
 
 fn buffer_line(e: const Editor&, id: i64) -> i64 {
@@ -381,7 +393,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
         }
         return;
     }
-    let layout = if split == 3 { 0 } else { split };
+    let layout = if split == 3 || split == 0 { e.picker_default } else { split };
     var file: u8[>..] = [];
     picker_file(e,index,file);
     if e.picker == "file_explorer" && is_dir(file) { file_picker(e,file,true); return; }
@@ -428,6 +440,7 @@ fn picker_tick(e: Editor&) -> bool {
         e.picker_accept = -1;
         var unused: u8[>..] = [];
         accept_choice(e,action,unused);
+        next_directory(e);
     }
     return true;
 }

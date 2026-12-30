@@ -370,7 +370,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
             self.start(self.source.name)
         self.expect(b"Peer ready")
         self.send(b" a")
-        self.expect(b"Code actions")
+        self.expect(b"Rename helper")
         self.send(b"\r")
         try:
             self.expect(b"APPLIED" if via_request else b"AFTERRENAME")
@@ -426,7 +426,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.start(self.source.name, self.other.name)
         self.expect(b"Peer ready")
         self.send(b" a")
-        self.expect(b"Code actions")
+        self.expect(b"Organize files")
         self.send(b"\r")
         self.expect(b"APPLIED")
         if reject:
@@ -484,7 +484,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.send(b"A(saved)\x1b[27u")
         self.expect(b"saved")
         self.send(b" a")
-        self.expect(b"Code actions")
+        self.expect(b"Delete document")
         self.send(b"\r")
         self.expect(b"APPLIED")
         self.assertFalse(self.source.exists())

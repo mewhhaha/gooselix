@@ -242,7 +242,6 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
         let value, _ = json::parse(bytes, parsed, decoded);
         guard value else { return true; }
         let meta = rpc::Request { cursor: item.index, version: buffer.version, .. };
-        let data = rpc::nonnull(json::member(value, "data"));
         if item.kind == ItemKind.Completion {
             if c.client.resolve_completion && !item.resolved {
                 // Like the Rust UI, finish the acceptance before processing
@@ -264,9 +263,27 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
             }
             buffer.encoding = c.client.encoding;
             apply_completion(value, item.index, c.client.id);
-        } else if data && c.client.resolve_action && !rpc::nonnull(json::member(value, "edit")) {
-            let _ = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
-        } else { perform_action(c, value); }
+        } else {
+            // A plain Command is complete. A CodeAction can be resolved
+            // when either edit or command was omitted, even without data.
+            let command .= json::member(value, "command");
+            let _, plain = json::as_string(command);
+            if !plain && c.client.resolve_action &&
+               (!rpc::nonnull(json::member(value, "edit")) || !rpc::nonnull(command)) {
+                let seq = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
+                var answer: u8[>..] = [];
+                if wait_response(c, seq, rpc::now() + c.wire.timeout_ms, answer) {
+                    var nodes: json::Node[>..] = [];
+                    var strings: u8[>..] = [];
+                    let resolved, err = json::parse(answer, nodes, strings);
+                    if err.len == 0 && rpc::object(resolved) {
+                        perform_action(c, resolved);
+                        return true;
+                    }
+                }
+            }
+            perform_action(c, value);
+        }
         return true;
     }
     status("Language server is no longer available");

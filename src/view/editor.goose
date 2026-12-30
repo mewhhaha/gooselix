@@ -162,6 +162,9 @@ root struct Editor {
     picker_ranges: hx::Range[>..] = [],
     targets: Choice[>..] = [],
     picker_split: i64 = 0,
+    picker_default: i64 = 0,
+    pending_directories: u8[>..] = [],
+    directory_split: i64 = 0,
     title: u8[>..] = [],
     choices: u8[>..] = [],
     filtered: u8[>..] = [],
@@ -234,8 +237,8 @@ fn selected_register(e: const Editor&, fallback: i64) -> i64 {
 }
 fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
 
-fn read_register(e: const Editor&, name: i64, out: reg::Values&) {
-    reg::read(e.registers,name,e.text,e.ranges,path::relative(e.docs[e.doc].path,e.cwd),out);
+fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1) {
+    reg::read(e.registers,name,e.text,e.ranges,path::relative(e.docs[e.doc].path,e.cwd),out,limit);
 }
 
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {

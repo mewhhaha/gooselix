@@ -74,6 +74,8 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 
 Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. A restart reopens associated files using their current contents.
 
+The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per server and open document. It requests diagnostics on open, debounces edits for 250 milliseconds and refreshes all associated files after one second when the server declares inter-file dependencies. A server can request an immediate workspace refresh. Responses to canceled or superseded requests are ignored.
+
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
 When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. In a signature popup, the same keys cycle overloads. Location pickers show a preview of the target and select the returned range with the cursor at its start. The workspace symbol picker opens immediately. As the query changes the editor waits 100 milliseconds, sends it to the providers and cancels older searches. A late reply cannot reopen a closed picker.
@@ -129,7 +131,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests and changes to hidden buffers. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests and changes to hidden buffers. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
@@ -150,7 +152,7 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 
 ## Current limits
 
-- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Pull diagnostics, inlays and automatic reference highlights refresh for the focused document.
+- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Inlays and automatic reference highlights refresh for the focused document.
 - Workspace resource operations support regular files. Recursive deletion, directory operations, symlinks and overlapping operations on the same path are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.

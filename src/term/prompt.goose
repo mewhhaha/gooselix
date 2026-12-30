@@ -123,7 +123,7 @@ fn finish_prompt(e: Editor&, commit: bool) {
     }
     var previous = reg::Values {};
     if name >= 0 {
-        read_register(e,name,previous);
+        read_register(e,name,previous,1);
         if input.len == 0 { input.append(reg::get(previous,0)); }
     }
     if regex {
@@ -213,7 +213,7 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
             if !e.prompt_register || ch < 0 { return; }
             e.prompt_register = false;
             var values = reg::Values {};
-            read_register(e,ch,values);
+            read_register(e,ch,values,1);
             line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,reg::get(values,0));
         } else if e.prompt.len == before { return; }
     }

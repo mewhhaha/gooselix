@@ -27,6 +27,8 @@ Press `i` to insert text, `Esc` to return to normal mode, and `:wq` followed by 
 
 Use `Space` then `/` to search the current working directory, including unsaved edits to files in the tree. For example, `fn main %path src` matches the regex `fn main` and filters the paths by `src`. Press Enter to select the matching lines, `Ctrl-v` or `Ctrl-s` to open a split, or `Esc` to cancel. `Space` then `b` lists buffers in most recently used order. `Space` then `'` reopens the last picker.
 
+Give `:open`, `:vsplit` or `:hsplit` a directory to open its file picker. Press Enter to open the result using the requested layout. For a file, append a line and column as in `:open src/main.goose:20:3`.
+
 Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
 
 ## Configuration and grammars
@@ -85,4 +87,4 @@ The offline suite uses Git, iconv, a shell, a pseudo-terminal, and local loopbac
 
 This is a working port under development. The Linux hosts target x86-64 and AArch64. macOS and Windows backends are outside the current build. The editor uses UTF-8 buffers with an incremental line index and transaction history. Performance on very large documents can differ from Helix’s Ropey implementation. Configuration, terminal protocols, syntax fallbacks, external tools and language-server extensions can also differ. Run `--health` to see which tools are available locally.
 
-The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [regex data](src/core/search/LICENSE.regex), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).
+The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [regex data](src/core/search/LICENSE.regex), [diff algorithms](src/core/diff/LICENSE-APACHE), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).

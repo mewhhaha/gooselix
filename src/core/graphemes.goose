@@ -186,6 +186,12 @@ fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: 
     if text[pos] == '\t' { return tab_width_at(col, tab_width); }
     if text[pos] < 128 { return 1; }
     let end = if after > pos && after <= text.len { after } else { next_grapheme(text,pos) };
+    return max(1,unicode_span_width(text,pos,end));
+}
+
+// Raw UnicodeWidthStr::width is also used for prompt windows. A leading
+// combining mark alone may have width zero there.
+fn unicode_span_width(text: const u8[:], pos: i64, end: i64) -> i64 {
     var p = pos;
     var width = 0;
     while p < end {
@@ -198,5 +204,5 @@ fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: 
         }
         p = following;
     }
-    return max(1, width);
+    return width;
 }

@@ -62,6 +62,25 @@ class CLI(Sandbox):
         self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>", data=b"abcd\n")["selections"], [[2, 3]])
         self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>l:q<ret>", data=b"abcd\n")["selections"], [[2, 3]])
 
+    def test_open_picker_directories_and_positions(self):
+        self.file("start.txt", b"one\ntwo\nthree\n")
+        target = self.file("nested dir/chosen.txt", b"selected\n")
+        self.file("chosen.txt", b"wrong\n")
+        self.file("more/marker.txt", b"other\n")
+        for command, views in (("open", 1), ("vsplit", 2), ("hsplit", 2)):
+            out = self.snapshot(f":{command} '~/nested dir'<ret>chosen<ret>", "start.txt")
+            self.assertEqual((out["text"], out["file"], out["views"]), ("selected\n", str(target), views))
+            out = self.snapshot(f":{command} 'nested dir'<ret><esc>", "start.txt")
+            self.assertEqual((out["views"], out["buffers"]), (1, 1))
+        out = self.snapshot(":o 'nested dir'<ret>chosen<C-v>", "start.txt")
+        self.assertEqual((out["text"], out["views"]), ("selected\n", 2))
+        out = self.snapshot(":o 'nested dir' more<ret><esc>chosen<ret>", "start.txt")
+        self.assertEqual(out["file"], str(target))
+        out = self.snapshot(":o start.txt:3:2<ret>", "start.txt")
+        self.assertEqual(out["selections"], [[9, 10]])
+        out = self.snapshot("jl:o start.txt<ret>", "start.txt")
+        self.assertEqual(out["selections"], [[0, 1]])
+
     def test_usage(self):
         self.assertIn(b"gooselix", self.invoke("-V"))
         self.assertIn(b"--grammar", self.invoke("--help"))
@@ -628,6 +647,9 @@ undercurl = true
         self.assertEqual(self.snapshot(":theme dusk<ret>:config-reload<ret>:theme<ret>")["status"], "child")
         self.assertEqual(self.snapshot(":get true-color<ret>")["status"], "true")
         self.assertTrue(self.snapshot(":theme ../missing<ret>")["error"])
+        self.file("config/helix/config.toml", b'theme = "missing"\n')
+        self.assertEqual(self.snapshot(":theme<ret>", "--strict")["status"], "default")
+        self.assertTrue(self.snapshot(":theme missing<ret>")["error"])
 
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')

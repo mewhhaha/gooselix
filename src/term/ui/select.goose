@@ -8,6 +8,12 @@ import term.ui.text;
 fn select_dialog(f: Frame&, message: const u8[:], options: const u8[:], selected: i64 = 0) {
     let a = f.bounds;
     if area(a) == 0 { return; }
+    // Code actions are a Popup<Menu> at the cursor with no message box.
+    // The menu itself manages overflow, as it does for completions.
+    if message.len == 0 {
+        let _ = menu(f,options,selected);
+        return;
+    }
     var choices: TextLine[>..] = [];
     var widths: i64[>..] = [];
     menu_metrics(f,options,choices,widths);

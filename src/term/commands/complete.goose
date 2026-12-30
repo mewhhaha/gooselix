@@ -263,8 +263,7 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
 // entering a prompt, before any preview can change a dynamic register.
 fn snapshot_search(e: Editor&) {
     var values = reg::Values {};
-    reg::read(e.registers,selected_register(e,'/'),e.text,e.ranges,
-              path::relative(e.docs[e.doc].path,e.cwd),values,200);
+    read_register(e,selected_register(e,'/'),values,200);
     var matches: const u8[:][>..] = [];
     for i in values.items.len { matches.push(reg::get(values,i)); }
     sort(matches) { a,b => compare(a,b) < 0 };

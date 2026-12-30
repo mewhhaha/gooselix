@@ -14,6 +14,7 @@ import term.ui.lsp.signature_help;
 import term.ui.formatter;
 import term.ui.statusline;
 import term.ui.prompt;
+import core.syntax.transport;
 import tui.terminal;
 import tui.backend.protocol;
 import tui.backend.termina;
@@ -54,6 +55,7 @@ fn main() {
     test_terminal();
     test_protocol();
     test_chrome();
+    test_prompt_window();
     test_help();
     test_status_config();
     test_formatter();
@@ -370,10 +372,47 @@ fn test_chrome() {
     assert(f.cursor.x == 3 && f.cursor.y == 4);
     tui::begin_frame(f,5,2,"default");
     tui::prompt(f,"/","世界a",7);
-    assert(f.cursor.x == 4);
+    assert(f.cursor.x == 2);
     out.clear();
     tui::snapshot(f,tui::rect(0,1,5,1),out);
-    assert(out == "/界a ");
+    assert(out == "/…   ");
+}
+
+// helix-term/src/ui/prompt.rs::highlighted_prompt_scrolls_at_grapheme_boundaries
+fn test_prompt_window() {
+    var f = tui::Frame {};
+    tui::begin_frame(f,30,4,"default");
+    let line = tui::rect(3,2,12,1);
+    var text: u8[>..] = [];
+    for _ in 12 { text.append("(界é)"); }
+    var out: u8[>..] = [];
+    tui::set_style(f.theme,"punctuation.bracket",tui::Style { fg:0xff0000, .. });
+    tui::set_style(f.theme,"markup.raw.inline",tui::Style { fg:0x00ff00, .. });
+    tui::prompt_line(f,line,"λ ",text,0,f.base,"",true);
+    assert(f.cursor.x == 5 && f.cursor.y == 2);
+    tui::snapshot(f,tui::rect(5,2,8,1),out);
+    assert(out == "(界é)(… ");
+    let bracket = tui::cell_at(f,5,2).style.fg;
+    assert(bracket == (if ts::available("regex") { 0xff0000 } else { 0x00ff00 }));
+    tui::prompt_line(f,line,"λ ",text,text.len,f.base,"",true);
+    assert(f.cursor.x == 12 && f.cursor.y == 2);
+    assert(tui::cell_at(f,11,2).style.fg == bracket);
+    out.clear();
+    tui::snapshot(f,tui::rect(5,2,8,1),out);
+    assert(out == "…)(界é) ");
+    out.clear();
+    tui::prompt(f,":","a\tb\r\nc\n\x1f",1);
+    tui::snapshot(f,tui::rect(0,3,11,1),out);
+    assert(out == ":a    b↵c↵�");
+    assert(f.cursor.x == 2);
+    tui::prompt(f,":","",0,"write",false,tui::UNDERLINE);
+    assert(f.cursor.x == 1 && f.cursor.kind == tui::UNDERLINE);
+    assert(tui::cell_at(f,1,3).glyph == 'w');
+    assert(tui::cell_at(f,1,3).style == tui::themed(f,"ui.text.inactive"));
+    tui::prompt(f,":","aि",1);
+    assert(f.cursor.x == 1);
+    let tiny = tui::input_window("界",0,1);
+    assert(tiny.start == 0 && tiny.end == 0 && tiny.column == 0 && tiny.elide_right);
 }
 
 fn test_formatter() {

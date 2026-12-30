@@ -97,7 +97,7 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
         cmd != "extend_search_prev" && cmd != "make_search_word_bounded" { return false; }
     let name = selected_register(e,e.registers.last_search);
     var values = reg::Values {};
-    read_register(e,name,values);
+    read_register(e,name,values,1);
     if values.items.len == 0 { return true; }
     let query = reg::get(values,0);
     if cmd == "make_search_word_bounded" {

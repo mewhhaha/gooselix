@@ -56,7 +56,10 @@ def server(log):
             else:
                 write(dict(jsonrpc="2.0", id=request["id"], error=dict(code=-32603, message="test")))
         elif method == "textDocument/codeAction":
-            reply([dict(title=name, edit=dict(changes={uri: [dict(range=span(), newText=name)]}))])
+            diag, = p["context"]["diagnostics"]
+            assert diag["range"] == span() and diag["message"] == "Second"
+            reply([dict(title=name, kind="quickfix" if first else "source.organizeImports",
+                        edit=dict(changes={uri: [dict(range=span(), newText=name)]}))])
         elif method == "textDocument/completion":
             assert p["position"]["character"] == pos + 2
             reply([dict(label="pr" + name, textEdit=dict(newText="pr" + name, range=span()))])

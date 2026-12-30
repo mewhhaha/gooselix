@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import child_adapter
+import diagnostics
 import documents
 import multiple
 import save
@@ -90,6 +91,7 @@ def main():
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
     multiple.main()
     documents.main()
+    diagnostics.main()
     save.main()
 
 

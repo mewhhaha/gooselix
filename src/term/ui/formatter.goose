@@ -200,6 +200,45 @@ fn record_wrap(index: i64, byte: i64, part: i64) {
     row.count += 1;
 }
 
+// DocumentFormatter's word lookahead is shared by source rows and
+// diagnostic messages. An end past the hard line includes the newline or
+// final EOF cell. Even a single oversized grapheme makes progress.
+fn wrap_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
+              at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:]) -> i64 {
+    var p = first;
+    var col = prefix;
+    var word = first;
+    var word_col = col;
+    var hint = first_inlay(hints, first);
+    while p <= end {
+        let at = col + inlay_width(hints, hint, p);
+        let after = if p == end { end+1 } else { hx::next_grapheme(text,p,true) };
+        let width_here = if p == end { 1 } else { hx::grapheme_width(text,p,at,tab_width,after) };
+        // At a user-specified wrap column, the selectable line ending
+        // can occupy the spare cell beyond that column. At the physical
+        // terminal edge the cursor instead needs a new wrapped row.
+        if p == end && at_text_width && at == available { p += 1; break; }
+        let boundary = p == end || !hx::char_is_word(hx::char_at(text,p));
+        if at + width_here > available && p > first {
+            // In DocumentFormatter a word includes its trailing
+            // separator. A tab beginning inside the viewport can
+            // therefore end beyond the edge. Paint its visible cells
+            // here and start the next row after the tab.
+            if at < available && boundary { p = after; break; }
+            // A wide grapheme crossing the edge contributes to the
+            // max-wrap decision before it is returned to the buffer.
+            let extent = if at < available { at+width_here } else { at };
+            if word > first && word < p && extent-word_col <= max_wrap { p = word; }
+            break;
+        }
+        col = at + width_here;
+        if p == end { p += 1; break; }
+        p = after;
+        if boundary { word = p; word_col = col; }
+    }
+    p
+}
+
 fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
                end: i64, width: i64, opts: const Options&, hints: const Inlay[:],
                target: i64 = -1, target_part: i64 = -1, radius: i64 = 0) {
@@ -236,37 +275,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     loop {
         if index >= 0 { record_wrap(index,first,part); }
         let prefix = if part == 0 { 0 } else { marker + retained };
-        var p = first;
-        var col = prefix;
-        var word = first;
-        var word_col = col;
-        var hint = first_inlay(hints, first);
-        while p <= end {
-            let at = col + inlay_width(hints, hint, p);
-            let after = if p == end { end+1 } else { hx::next_grapheme(text,p,true) };
-            let width_here = if p == end { 1 } else { hx::grapheme_width(text,p,at,opts.tab_width,after) };
-            // At a user-specified wrap column, the selectable line ending
-            // can occupy the spare cell beyond that column. At the physical
-            // terminal edge the cursor instead needs a new wrapped row.
-            if p == end && at_text_width && at == available { p += 1; break; }
-            let boundary = p == end || !hx::char_is_word(hx::char_at(text,p));
-            if at + width_here > available && p > first {
-                // In DocumentFormatter a word includes its trailing
-                // separator. A tab beginning inside the viewport can
-                // therefore end beyond the edge. Paint its visible cells
-                // here and start the next row after the tab.
-                if at < available && boundary { p = after; break; }
-                // A wide grapheme crossing the edge contributes to the
-                // max-wrap decision before it is returned to the buffer.
-                let extent = if at < available { at+width_here } else { at };
-                if word > first && word < p && extent-word_col <= max_wrap { p = word; }
-                break;
-            }
-            col = at + width_here;
-            if p == end { p += 1; break; }
-            p = after;
-            if boundary { word = p; word_col = col; }
-        }
+        let p = wrap_break(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints);
         let row = VisualLine {
             line: line, part: part, start: first, end: p,
             line_start: start, line_end: end, prefix: prefix, ..

@@ -6,6 +6,7 @@ namespace svc;
 
 import lsp.symbols;
 import lsp.hover;
+import lsp.action;
 import lsp.completion;
 
 namespace req = lsp_request;
@@ -61,18 +62,6 @@ fn pending(group: i64) -> bool {
     false
 }
 
-fn append_actions(c: Connection, items: json::Node?) {
-    var action .= rpc::first(items);
-    while action {
-        if !rpc::nonnull(json::member(action, "disabled")) {
-            var bytes: u8[>..] = [];
-            rpc::value(bytes, action);
-            add_item(rpc::string(action, "title"), Item { kind: ItemKind.CodeAction, provider: c.client.id, .. }, bytes);
-        }
-        action .= action.next;
-    }
-}
-
 fn display_group(r: rpc::Request) {
     if r.version != buffer.version { return; }
     var parsed: json::Node[>..] = [];
@@ -82,26 +71,29 @@ fn display_group(r: rpc::Request) {
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let actions = r.method == req::CodeActionRequest;
     let docs = r.method == req::HoverRequest;
+    var choices: Action[>..] = [];
     let completion = r.method == req::Completion;
     if workspace && !current_symbols(r.context) { return; }
-    if docs {
+    if docs || actions {
         // The Rust FuturesUnordered collector preserves arrival order for
-        // hovers. Other pickers still honor configured provider priorities.
-        begin_hover();
+        // hovers and equally ranked actions.
+        if docs { begin_hover(); }
         for answer in answers {
             if answer.meta.generation != r.generation || answer.a == answer.b { continue; }
             for c in connections {
                 if c.client.id != answer.provider { continue; }
                 let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
-                if err.len == 0 { append_hover(c.client.name, value); }
+                if err.len == 0 {
+                    if docs { append_hover(c.client.name, value); }
+                    else { append_actions(c.client.id, value, choices); }
+                }
                 break;
             }
         }
-        show_hover(0);
+        if docs { show_hover(0); } else { display_actions(choices); }
         return;
     }
-    if actions { begin_menu("Code actions", buffer.version); }
-    else if symbols { begin_symbols(workspace, workspace && r.context != 0); }
+    if symbols { begin_symbols(workspace, workspace && r.context != 0); }
     else if !completion { begin_menu("Locations", buffer.version); }
     for c in connections {
         for answer in answers {
@@ -111,15 +103,12 @@ fn display_group(r: rpc::Request) {
             if err.len > 0 { continue; }
             if completion { sources.push(Response { c.client.id, value }); }
             else if symbols { append_symbols(c, value, workspace); }
-            else if actions { append_actions(c, value); }
             else { append_locations(c, value); }
         }
     }
     if completion { completions(sources, r.cursor, r.context == 1); }
     else if symbols { finish_symbols(); }
-    else if actions {
-        if menu.items.len == 0 { status("No code actions available"); }
-    } else { finish_locations(); }
+    else { finish_locations(); }
 }
 
 fn resume_group() {

@@ -33,8 +33,10 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, identifier
 fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {
     var first = true;
     for d in diagnostics.entries {
-        if d.server != c.client.id || d.start > end || d.end < start ||
-           diagnostic::field(diagnostics, d.path) != buffer.path { continue; }
+        // Include overlapping diagnostics from all providers. Offsets
+        // are re-encoded for the server receiving this action request.
+        if diagnostic::field(diagnostics, d.path) != buffer.path ||
+           (d.start != start && (d.start >= end || d.end <= start)) { continue; }
         if !first { out.push(','); }
         lsp::diagnostic_to_lsp_diagnostic(out, current_document(c), diagnostics, d);
         first = false;

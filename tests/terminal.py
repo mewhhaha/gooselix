@@ -256,6 +256,19 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), body + b"second\n")
 
+    def test_directory_picker_split(self):
+        source = self.file("start.txt", b"unmodified\n")
+        target = self.file("sub/selected.txt", b"new file\n")
+        self.start(source.name)
+        self.send(b":vsplit sub\rselected")
+        self.expect(b"selected.txt")
+        self.send(b"\riupdated \x1b[27u:wq\r")
+        self.expect(b"unmodified")
+        self.send(b":q\r")
+        self.finish()
+        self.assertEqual(source.read_bytes(), b"unmodified\n")
+        self.assertEqual(target.read_bytes(), b"updated new file\n")
+
     def test_dynamic_search_accept(self):
         self.file("source.txt", b"original\n")
         target = self.file("found.txt", b"before\nmatch me\nafter\n")

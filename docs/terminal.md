@@ -27,6 +27,8 @@ On minified files, the renderer highlights separate visible byte ranges
 instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
 16 line layouts. The cache skips lines containing transient inlays.
+Resizing a split reflows each pane and keeps its cursor visible, including
+panes that do not have keyboard focus.
 
 The `gt`, `gc`, and `gb` commands locate the top, center, and bottom of the
 current view. They use the same wrap points, inlay widths, tab stops, and
@@ -35,9 +37,10 @@ align the cursor's visual row within the view. Scrolling past the last
 visual row lands at the end of the document.
 
 LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
-wrapped messages below source lines. The cursor line shows warnings and
-errors inline by default. Other messages use the available space at line
-end. The renderer accounts for inline hints and color swatches when
+wrapped messages below source lines. By default, warnings and errors
+expand 350 ms after the cursor moves to a different line or view.
+Other messages use the available space at line end. The renderer
+accounts for inline hints and color swatches when
 locating message anchors. Stacked messages reserve physical rows, including
 the clipped portion of a stack above the viewport.
 
@@ -85,9 +88,14 @@ there is room. The menu keeps its original column during previews on
 the same visual row.
 
 Hover and signature popups wrap documentation to the available space.
-Signature help uses the active language's syntax colors, highlights the
-current parameter and shows the selected overload. Popup Markdown keeps
-a single styled page and its line breaks in memory between frames.
+Use `Ctrl-d` and `Ctrl-u` to scroll by half a page. When multiple language
+servers answer `Space k`, the heading identifies the current server and
+its position in the response order. `Alt-n` and `Alt-p` cycle through
+these responses or through overloads in signature help. Signature help
+uses the active language's syntax colors and highlights the current
+parameter. Popup Markdown supports Setext headings, reference links,
+named and numeric character references, and fenced code. The renderer
+keeps a single styled page and its line breaks in memory between frames.
 Theme and color setting changes invalidate the page. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. Very small viewports omit borders to conserve space.
@@ -265,7 +273,11 @@ continue to work. Run `-g build` to enable the additional metadata.
   with Python's base64 and zlib implementations. `tests/tui_protocol.py`
   sends simulated terminal replies over a real pseudo-terminal and checks
   keyboard negotiation, adaptive colors, completion preview cancellation
-  and acceptance, command help, the bufferline, and restoration on exit.
+  and acceptance, command and prefix help, CJK soft wrapping, the
+  bufferline, and restoration on exit.
+- `python3 -B tests/tui_entities.py` checks the HTML5 named character
+  references used by popup Markdown against the Python standard library.
+  Pass `--write` to regenerate the table.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
   standard TOML parser across every bundled theme and scope. This test
   requires Python 3.11 or newer.

@@ -438,9 +438,9 @@ fn workspace_commands(arg: const u8[:]) {
 }
 
 fn action_picker(c: Connection, items: json::Node?) {
-    begin_menu("Code actions", buffer.version);
-    append_actions(c, items);
-    if menu.items.len == 0 { status("No code actions available"); }
+    var choices: Action[>..] = [];
+    append_actions(c.client.id, items, choices);
+    display_actions(choices);
 }
 
 fn perform_action(c: Connection, action: json::Node?) {
@@ -612,6 +612,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     if method == req::ExecuteCommand { workspace_commands(arg); }
     else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
     else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
+    else if method == req::CodeActionRequest {
+        status("No configured language server supports code actions", event::Severity.Error);
+    }
     else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming"); }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");

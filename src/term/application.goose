@@ -125,6 +125,7 @@ fn app_key(e: Editor&, key: const u8[:]) {
         let _ = configure(e,!e.headless);
     }
     if e.request.len > 0 { handle_request(e); }
+    if e.pending_directories.len > 0 { next_directory(e); }
     if !e.headless || e.service_active { sync_services(e); }
     if filter && e.completion {
         if e.mode == Mode.Insert && before != e.revision {

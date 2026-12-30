@@ -2,37 +2,126 @@
 // command line scroll by whole graphemes and leave one cell for the caret.
 namespace tui;
 import std;
+import core.chars;
 import core.graphemes;
+import core.syntax.highlighter;
+import term.ui.text_decorations;
 import tui.text;
 import tui.buffer;
 import tui.widgets.borders;
 import tui.widgets.paragraph;
 import term.ui.text;
 
-fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
-               cursor: i64, style: Style) {
-    if area(line) == 0 { return; }
-    fill(f,line,style);
-    let used = set_string(f,line.x,line.y,prefix,line.width-1,style);
-    let input = clip_left(line,used);
-    let pos = clamp(cursor,0,text.len);
-    var first = pos;
-    var width = 0;
-    while first > 0 {
-        let prev = hx::prev_grapheme(text,first);
-        let columns = hx::grapheme_width(text,prev,0,4);
-        if width + columns >= input.width { break; }
-        first = prev;
-        width += columns;
-    }
-    let _ = set_string(f,input.x,input.y,text[first..],input.width,style);
-    let column = min(input.width-1,text_width(text[first..pos]));
-    set_cursor(f,input.x+column,input.y,BAR);
+// A legacy editing boundary can lie inside an extended grapheme. Keep
+// that editing position but put the terminal caret on its leading cell.
+struct InputWindow {
+    start: i64, end: i64, column: i64,
+    elide_left: bool, elide_right: bool,
 }
 
-fn prompt(f: Frame&, prefix: const u8[:], text: const u8[:], cursor: i64) {
+fn display_grapheme(cell: const u8[:]) -> const u8[:] {
+    if cell == "\t" { return "    "; }
+    if cell == "\r" || cell == "\n" || cell == "\r\n" { return "↵"; }
+    // A control character is always its own cluster except for CRLF.
+    let ch = hx::char_at(cell,0);
+    if ch < 32 || (ch >= 127 && ch < 160) { return "�"; }
+    return cell;
+}
+
+fn prompt_width(cell: const u8[:]) -> i64 {
+    let glyph = display_grapheme(cell);
+    if glyph.len == 1 { return 1; }
+    return hx::unicode_span_width(glyph,0,glyph.len);
+}
+
+fn input_window(text: const u8[:], cursor: i64, width: i64) -> InputWindow {
+    let caret = hx::floor_grapheme(text,cursor);
+    let at = hx::next_grapheme(text,caret,true);
+    let caret_width = if caret == text.len { 1 } else { max(1,prompt_width(text[caret..at])) };
+    let budget = max(0,width-caret_width);
+    var first = caret;
+    var before = 0;
+    while first > 0 {
+        let start = hx::prev_grapheme(text,first,true);
+        let next_width = before+prompt_width(text[start..first]);
+        let marker = if start > 0 && budget > 0 { 1 } else { 0 };
+        if next_width+marker > budget { break; }
+        before = next_width;
+        first = start;
+    }
+    let left = first > 0 && budget > 0;
+    let column = if left { before+1 } else { before };
+    var remaining = width-column;
+    var end = caret;
+    while end < text.len {
+        let after = hx::next_grapheme(text,end,true);
+        let used = prompt_width(text[end..after]);
+        // Reserve a final ellipsis only after the caret grapheme fits.
+        if used > remaining || (used == remaining && end > caret && after < text.len) { break; }
+        remaining -= used;
+        end = after;
+    }
+    return InputWindow { start:first,end:end,column:column,
+                         elide_left:left,elide_right:end < text.len && remaining > 0 };
+}
+
+// Parse the full regex so a clipped token retains its syntax context.
+// Only keep overlapping highlights for drawing the visible substring.
+fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
+                     spans: Highlight[>..]&) -> bool {
+    var marks: ts::Mark[>..] = [];
+    if !ts::highlights("regex",text,window.start,window.end,-1,0,marks) { return false; }
+    for &m,i in marks {
+        spans.push(Highlight { start:m.start,end:m.end,style:get_style(f.theme,m.name),order:i });
+    }
+    sort(spans) { a,b => a.start < b.start };
+    return true;
+}
+
+fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
+               cursor: i64, style: Style, suggestion: const u8[:] = "",
+               regex: bool = false, kind: i64 = BAR) {
+    if area(line) == 0 { return; }
+    fill(f,line,style);
+    let _ = set_string(f,line.x,line.y,prefix,line.width,style);
+    var input = clip_left(line,text_width(prefix));
+    if input.width > 2 { input = clip_right(input,2); }
+    if input.width == 0 { f.cursor = Cursor {}; return; }
+    if text.len == 0 {
+        if suggestion.len > 0 {
+            let _ = set_string(f,input.x,input.y,suggestion,input.width,themed(f,"ui.text.inactive"));
+        }
+        set_cursor(f,input.x,input.y,kind);
+        return;
+    }
+    let window = input_window(text,cursor,input.width);
+    var spans: Highlight[>..] = [];
+    var colors = OverlayCursor {};
+    let plain = if regex && !prompt_highlights(f,text,window,spans) {
+        themed(f,"markup.raw.inline")
+    } else { style };
+    var x = input.x;
+    if window.elide_left { put(f,x,input.y,"…",1,style); x += 1; }
+    var p = window.start;
+    while p < window.end {
+        let end = hx::next_grapheme(text,p,true);
+        let cell = text[p..end];
+        let width = prompt_width(cell);
+        let paint = if spans.len == 0 { plain } else { patch(plain,overlay_at(colors,spans,p)) };
+        if text[p] == '\t' {
+            for j in width { put(f,x+j,input.y," ",1,paint); }
+        } else { put(f,x,input.y,display_grapheme(cell),width,paint); }
+        x += width;
+        p = end;
+    }
+    if window.elide_right { put(f,x,input.y,"…",1,style); }
+    set_cursor(f,input.x+window.column,input.y,kind);
+}
+
+fn prompt(f: Frame&, prefix: const u8[:], text: const u8[:], cursor: i64,
+          suggestion: const u8[:] = "", regex: bool = false, kind: i64 = BAR) {
     if f.bounds.height == 0 { return; }
-    prompt_line(f,rect(0,f.bounds.height-1,f.bounds.width,1),prefix,text,cursor,f.base);
+    prompt_line(f,rect(0,f.bounds.height-1,f.bounds.width,1),prefix,text,cursor,f.base,suggestion,regex,kind);
 }
 
 // KeyEvent::key_sequence_format displays a single grapheme as itself

@@ -14,6 +14,7 @@ import view.files;
 import view.register;
 import term.args;
 import term.commands.windows;
+import term.commands.movement;
 
 let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
 
@@ -132,7 +133,21 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         if args.items.len == 0 { switch(e,e.doc,split); }
         for _,i in args.items {
             let file,pos = cli::parse_file(reg::get(args,i));
-            if !open_path(e,file,pos,split) { break; }
+            var path_name: u8[>..] = [];
+            if !path::canonicalize(file,path_name) { fail(e,"Invalid path"); break; }
+            if is_dir(path_name) {
+                // In Helix directory callbacks are pushed on the compositor
+                // after the other files have opened. Retain the split action.
+                e.pending_directories.push(0);
+                e.pending_directories.append(path_name);
+                e.directory_split = split;
+                continue;
+            }
+            let id = load_document(e,path_name);
+            if id < 0 { break; }
+            switch(e,id,split);
+            select(e,hx::point(hx::pos_at_coords(e.text,pos,true,e.docs[id].revision)));
+            let _ = scroll(e,"align_view_center");
         }
     } else if cmd == "buffer-next" || cmd == "buffer-previous" {
         cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });

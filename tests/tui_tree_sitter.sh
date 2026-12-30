@@ -14,7 +14,7 @@ run_test() {
 run_test grammar fetch
 run_test grammar build
 if [ "${1-}" = extended ]; then
-    extra=typescript,tsx,markdown,markdown_inline,css,json,go,bash,toml,yaml,lua
+    extra=typescript,tsx,markdown,markdown_inline,css,json,go,bash,toml,yaml,lua,regex
     run_test grammar fetch "$extra"
     run_test grammar build "$extra"
     run_test tree_sitter integration extended

@@ -1,14 +1,13 @@
 // Port of helix-view/src/annotations/diagnostics.rs and
 // helix-term/src/ui/text_decorations/diagnostics.rs. The layout pass
-// reserves virtual rows before painting, so a wrapped message never
-// covers the following line or moves the cursor off the screen.
+// reserves virtual rows before painting. Source graphemes take precedence
+// when a narrow message extends into the following document row.
 namespace tui;
 import std;
 import os;
 import core.graphemes;
 import core.line_ending;
 import term.ui.formatter;
-import tui.widgets.reflow;
 import tui.text;
 
 struct DiagnosticNote {
@@ -16,12 +15,14 @@ struct DiagnosticNote {
     anchor: i64,
     first: i64,
     past: i64,
+    stack_severity: i64,
 }
 
 struct DiagnosticLine {
     first: i64 = 0,
     past: i64 = 0,
     height: i64 = 0,
+    painted: i64 = 0,
     eol: i64 = -1,
     branch: bool = false,
 }
@@ -66,6 +67,32 @@ fn cursor_diagnostics(f: Frame&, view: i64, line: i64, now: i64) -> bool {
     now >= f.diagnostic_due
 }
 
+// InlineDiagnosticsConfig::text_fmt. The annotation reserves height from
+// the source anchor. The decoration paints from the first text column,
+// after its connector. Near the right edge both use min-diagnostic-width.
+fn diagnostic_width(anchor: i64, width: i64, max_start: i64, c: InlineDiagnostics) -> i64 {
+    max(1,if anchor > max_start { c.min_diagnostic_width } else { width-anchor-c.prefix_len })
+}
+
+fn diagnostic_lines(parts: TextLine[>..]&, message: const u8[:], room: i64,
+                    max_wrap: i64, measure: bool = false) -> i64 {
+    let maximum = min(max_wrap,room/4);
+    var lines = 0;
+    var first = 0;
+    while first < message.len {
+        let end = hx::line_end(message,first);
+        while first <= end {
+            let at = wrap_break(message,first,end,0,room,true,maximum,4,[]);
+            if !measure { parts.push(TextLine { start: first, end: min(at,end), .. }); }
+            lines += 1;
+            first = at;
+        }
+        if end == message.len { break; }
+        first = hx::next_grapheme(message,end,true);
+    }
+    lines
+}
+
 fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
                        rows: const VisualLine[:], body: Rect, left: i64, cursor: i64,
                        focused: bool, opts: const Options&, expanded: bool = true) {
@@ -76,7 +103,6 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
     let enabled = body.width >= minimum+c.prefix_len && body.width > c.prefix_len+1;
     layout.max_start = max(0,body.width-max(2,minimum)-c.prefix_len);
     var index = first_diagnostic(f.diagnostics,rows[0].start);
-    var pieces: TextLine[>..] = [];
     var y = 0;
     for row,i in rows {
         if i >= body.height { break; }
@@ -88,6 +114,7 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
         let filter = if !enabled { 0 } else if !current { c.other_lines }
                      else if expanded { c.cursor_line } else { min(c.cursor_line,c.other_lines) };
         var line = DiagnosticLine { first: layout.notes.len, .. };
+        var stack_severity = 4;
         var p = row.start;
         var col = row.prefix;
         var hint = first_inlay(f.inlays,p);
@@ -122,18 +149,20 @@ fn measure_diagnostics(layout: DiagnosticLayout&, f: Frame&, text: const u8[:],
             let message = diagnostic_text(f,d);
             if message.len == 0 { continue; }
             let at = min(anchor,layout.max_start)+c.prefix_len+1;
-            let room = max(1,body.width-at);
-            let _ = wrap_text(message,room,false,pieces,min(c.max_wrap,room/4));
-            if pieces.len == 0 { continue; }
             let first = layout.parts.len;
-            layout.parts.append(pieces);
+            let room = diagnostic_width(at,body.width,layout.max_start,c);
+            let reserved = diagnostic_width(anchor,body.width,layout.max_start,c);
+            let painted = diagnostic_lines(layout.parts,message,room,c.max_wrap);
+            if anchor >= layout.max_start { stack_severity = min(stack_severity,d.severity); }
             layout.notes.push(DiagnosticNote { index: id, anchor: anchor,
-                first: first, past: layout.parts.len });
-            line.height += pieces.len;
+                first: first, past: layout.parts.len, stack_severity: stack_severity });
+            line.painted += painted;
+            line.height += if reserved == room || painted == 1 { painted }
+                           else { diagnostic_lines(layout.parts,message,reserved,c.max_wrap,true) };
             if anchor > layout.max_start { line.branch = true; }
         }
         line.past = layout.notes.len;
-        if line.branch { line.height += 1; }
+        if line.branch { line.height += 1; line.painted += 1; }
         layout.lines.push(line);
         y += 1+line.height;
     }
@@ -151,7 +180,7 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
     var x = body.x+col+1;
     if x < body.x || x >= right(body) || y < body.y || y >= bottom(body) { return; }
     let style = inline_style(f,d.severity);
-    let text = diagnostic_text(f,d);
+    let text = f.labels[d.message_start..d.message_end];
     var pos = 0;
     while pos < text.len && x < right(body) {
         let end = hx::line_end(text,pos);
@@ -192,7 +221,7 @@ fn diagnostic_branch(f: Frame&, area: Rect, notes: const DiagnosticNote[:], star
 fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: DiagnosticLine,
                     body: Rect, gutter: i64, y: i64, col: i64, c: InlineDiagnostics) {
     if line.eol >= 0 { draw_eol_message(f,body,f.diagnostics[line.eol],y,col); }
-    if line.height == 0 || y+line.height < body.y || y+1 >= bottom(body) { return; }
+    if line.painted == 0 || y+line.painted < body.y || y+1 >= bottom(body) { return; }
     let notes = layout.notes[line.first..line.past];
     let start = layout.max_start;
     let first = y+1;
@@ -220,7 +249,9 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
                 put(f,body.x+anchor,at,"│",1,style,d.start);
             }
         }
-        let next = if stacked { f.diagnostics[notes[i-1].index].severity } else { d.severity };
+        let next = if !stacked { d.severity }
+                   else if line.branch && anchor == start { notes[i-1].stack_severity }
+                   else { f.diagnostics[notes[i-1].index].severity };
         let join = inline_style(f,min(next,d.severity));
         if row >= body.y && row < bottom(body) {
             put(f,body.x+anchor,row,if stacked { "├" } else { "└" },1,join,d.start);
