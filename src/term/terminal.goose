@@ -25,6 +25,7 @@ import tui.backend.termina;
 import tui.buffer;
 import tui.terminal;
 import term.application;
+import term.ui.cursor_graphics;
 import term.configuration;
 import term.handlers.auto_save;
 import term.handlers.shell;
@@ -423,7 +424,9 @@ fn present_frame(e: Editor&, tty: Terminal&, frame: tui::Frame&, out: u8[>..]&) 
         tui::mouse_capture(out,tty.mouse);
     }
     render(e,frame,tty.cols,tty.rows,out);
-    unix::write_all(tty.output,out)
+    if !unix::write_all(tty.output,out) { return false; }
+    if frame.graphics.placement_pending { tui::start_terminal_playback(frame.graphics,clock_ns()); }
+    true
 }
 
 fn interactive(e: Editor&) -> bool {

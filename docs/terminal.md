@@ -508,7 +508,10 @@ gap, for example between the change indicator and the Git branch.
 Cursor smear requires a directly connected Kitty or Ghostty terminal that
 reports cell pixel dimensions. It stays off in tmux, Zellij, and GNU Screen. The
 backend uses Kitty graphics with chunked RGBA frames. Supported Ghostty
-1.4 or newer releases can play a bounded clip in the terminal. Other
+1.4 or newer releases can play a bounded clip in the terminal. The
+editor tracks playback from the completed placement write. A subsequent
+movement starts from the estimated on-screen shape even when generating
+and sending the preceding clip took several frame intervals. Other
 supported terminals receive timed updates from the editor. Automatic key
 help temporarily restores the ordinary cursor. The completed command
 animates from the position before the prefix, including a `gw` jump that
@@ -654,7 +657,9 @@ to use the latest helper.
   and jumps that would exceed the raster budget. Run
   `python3 -B tests/tui_cursor_frames.py --helix ../helix --extended`
   with a debug build of `hx` to compare all 102,336 frames directly
-  against the fork's `cursor_graphics.rs`.
+  against the fork's `cursor_graphics.rs`. The same test independently
+  decodes 144 Ghostty playback clips and checks each frame's rectangle,
+  timing and pixel data, then retargets the cursor during playback.
 - `python3 -B tests/tui_prompt.py` times the first `:open` directory
   listing, six filtered queries and repeated Tab and Shift-Tab presses
   through a pseudo-terminal. It creates 25,000 empty files in a temporary

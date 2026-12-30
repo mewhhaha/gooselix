@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the real Kitty stream with an independent base64 and zlib decoder."""
+
 import base64
+import itertools
 import re
 import subprocess
 import zlib
@@ -8,6 +10,22 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def encode_samples(batch):
+    return b"".join(
+        (" ".join(map(str, config + list(itertools.chain(*events)))) + "\n").encode()
+        for config, events in batch
+    )
+
+
+def read_frame(reader):
+    rect = tuple(map(int, reader.readline().split()))
+    x, y, width, height = rect
+    size = 4 * width * height
+    pixels = reader.read(size)
+    assert len(pixels) == size
+    return rect, pixels
 
 
 def images(data):

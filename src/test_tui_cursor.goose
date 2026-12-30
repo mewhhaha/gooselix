@@ -78,7 +78,12 @@ fn protocol(dump: bool) {
     kitty::draw(g,out,1000000000);
     assert(find(out,"a=t,t=d") >= 0 && find(out,"a=p,i=105") >= 0);
     assert(find(out,"a=f,") >= 0 && find(out,",c=1,s=2,") >= 0);
-    assert(g.visible && g.slot == 1 && g.next_tick == -1);
+    assert(g.visible && g.slot == 1 && g.next_tick == -1 && g.placement_pending);
+    tui::start_terminal_playback(g,1010000000);
+    // Presenting another editor frame without placing a new clip
+    // must not restart playback.
+    tui::start_terminal_playback(g,1020000000);
+    assert(g.started == 1010000000 && !g.placement_pending);
     if dump { write_stdout(out); }
     out.clear();
     g.compress = false;
@@ -192,6 +197,16 @@ fn sample_frames() {
             if x >= 0 {
                 let t = tui::cursor_target(o,bounds,x,y,kind,fields[i+3],0x3388cc);
                 let _ = tui::observe(g,t,ns);
+            } else if x == -2 {
+                // Capture an entire terminal-managed clip. Field y is the
+                // instant the last placement byte reaches the terminal.
+                out.clear();
+                g.image_id = 104;
+                g.terminal_playback = true;
+                kitty::draw(g,out,ns);
+                print(out.len);
+                write_stdout(out);
+                tui::start_terminal_playback(g,y);
             } else {
                 let r = tui::cursor_frame(g,ns);
                 out.clear();

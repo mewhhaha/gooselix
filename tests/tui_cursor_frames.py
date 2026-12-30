@@ -12,6 +12,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from core_reference import compile_adapter
+from tui_cursor import encode_samples, read_frame
+from tui_cursor_clips import check_clips
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = r"""
@@ -45,6 +47,16 @@ fn main() -> io::Result<()> {
             if event[1] >= 0 {
                 let pos = Position::new(event[2] as _,event[1] as _);
                 g.update(Some(pos),bounds,(),&config,size,kind,event[3] as _,time);
+            } else if event[1] == -2 {
+                let clip = g.animation_clip(color,time).expect("motion in progress");
+                let x = clip.position.col * size.width as usize + clip.offset_x as usize;
+                let y = clip.position.row * size.height as usize + clip.offset_y as usize;
+                writeln!(out,"{x} {y} {} {} {}",clip.width,clip.height,clip.frames.len())?;
+                for frame in clip.frames {
+                    writeln!(out,"{} {} {} {} {}",frame.x,frame.y,frame.width,frame.height,frame.gap_ms)?;
+                    out.write_all(&frame.rgba)?;
+                }
+                g.start_terminal_playback(base + Duration::from_nanos(event[2] as _));
             } else if let Some(frame) = g.frame(color,time) {
                 let x = frame.position.col * size.width as usize + frame.offset_x as usize;
                 let y = frame.position.row * size.height as usize + frame.offset_y as usize;
@@ -124,15 +136,6 @@ def samples(count, seed):
         yield config, actions
 
 
-def read_frame(reader):
-    rect = tuple(map(int, reader.readline().split()))
-    x, y, width, height = rect
-    size = 4 * width * height
-    pixels = reader.read(size)
-    assert len(pixels) == size
-    return rect, pixels
-
-
 def report_mismatch(batch, actual, expected):
     got, want = io.BytesIO(actual), io.BytesIO(expected)
     for config, events in batch:
@@ -154,10 +157,7 @@ def verify(binary, reference, count, seed, digest):
     cases = iter(samples(count, seed))
     frames = 0
     while batch := list(itertools.islice(cases, 16)):
-        rows = b"".join(
-            (" ".join(map(str, config + list(itertools.chain(*events)))) + "\n").encode()
-            for config, events in batch
-        )
+        rows = encode_samples(batch)
         result = subprocess.check_output([binary, "--", "samples"], input=rows)
         if reference:
             expected = subprocess.check_output([reference], input=rows)
@@ -193,6 +193,7 @@ def main():
         suites = SUITES if args.extended else SUITES[:1]
         for suite in suites:
             total += verify(binary, reference, *suite)
+        check_clips(binary, reference)
     print(f"{total} cursor frames matched")
 
 

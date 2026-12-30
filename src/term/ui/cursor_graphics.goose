@@ -50,6 +50,7 @@ struct CursorGraphics {
     image_id: i64 = 0,
     visible: bool = false,
     terminal_playback: bool = false,
+    placement_pending: bool = false,
     compress: bool = true,
     slot: i64 = 0,
     rgba: u8[>..] = [],
@@ -227,6 +228,15 @@ fn observe(g: CursorGraphics&, target: CursorTarget, now: i64) -> bool {
     g.target = target;
     if moved && !target.paused { start_animation(g,source,now); }
     changed
+}
+
+// Ghostty advances a prepared animation only after the placement
+// reaches it. Subsequent key presses sample that clock, even when
+// the transfer took longer than a nominal frame interval.
+fn start_terminal_playback(g: CursorGraphics&, now: i64) {
+    if !g.placement_pending { return; }
+    g.placement_pending = false;
+    if g.started >= 0 { g.started = now; }
 }
 
 fn cross(a: Point, b: Point, c: Point) -> f64 {

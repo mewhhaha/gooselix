@@ -63,6 +63,7 @@ fn clear(g: tui::CursorGraphics&, out: u8[>..]&) {
         delete_image(out,g.image_id+1);
     }
     g.visible = false;
+    g.placement_pending = false;
     g.target = tui::CursorTarget {};
     g.started = -1;
     g.next_tick = -1;
@@ -114,7 +115,8 @@ fn draw_image(g: tui::CursorGraphics&, area: tui::Rect, out: u8[>..]&) {
 // rectangles with transparent margins instead of resending the full area.
 fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> bool {
     let ctx = g.target.context;
-    let from = tui::raster_bounds(tui::corners(g,now),tui::pixel_bounds(ctx));
+    let corners = tui::corners(g,now);
+    let from = tui::raster_bounds(corners,tui::pixel_bounds(ctx));
     let canvas = tui::union(from,g.target.pixels);
     let bytes = tui::area(canvas)*4;
     if bytes <= 0 || bytes > MAX_ANIMATION_BYTES/2 { return false; }
@@ -124,13 +126,29 @@ fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> b
     if count < 2 { return false; }
     let steps = count-1;
     let id = g.image_id+1-g.slot;
+    // Freeze the remaining motion at this sample. Generating the clip
+    // must not advance the interpolation used for the next key press.
+    let old_start = g.started;
+    let old_from = g.from;
+    let old_durations = g.durations;
+    let elapsed = max(0,now-old_start);
+    g.from = corners;
+    g.started = now;
+    for &duration in g.durations { duration = max(0,duration-elapsed); }
+    let mark = out.len;
     delete_image(out,id);
     var root: u8[>..] = [];
     for i in count {
         let time_ms = ms*i/steps;
         let gap = max(1,ms*(i+1)/steps-time_ms);
         let frame = tui::cursor_frame(g,now+time_ms*1000000);
-        if tui::area(frame) == 0 || tui::intersection(frame,canvas) != frame { return false; }
+        if tui::area(frame) == 0 || tui::intersection(frame,canvas) != frame {
+            out.pop_n(out.len-mark);
+            g.from = old_from;
+            g.started = old_start;
+            g.durations = old_durations;
+            return false;
+        }
         let x = frame.x-canvas.x;
         let y = frame.y-canvas.y;
         if i == 0 {
@@ -154,12 +172,14 @@ fn animation(g: tui::CursorGraphics&, out: u8[>..]&, now: i64, finish: i64) -> b
            ",z=-1,C=1,q=2;\x1b\\\x1b_Ga=a,i=",id,",c=1,s=2,q=2;\x1b\\\x1b8");
     delete_image(out,g.image_id+g.slot);
     g.slot = 1-g.slot;
+    g.placement_pending = g.started >= 0;
     g.visible = true;
     g.next_tick = -1;
     true
 }
 
 fn draw(g: tui::CursorGraphics&, out: u8[>..]&, now: i64) {
+    g.placement_pending = false;
     if g.target.rgb < 0 { clear(g,out); return; }
     if g.target.paused {
         let origin = g.target;
