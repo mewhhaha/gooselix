@@ -46,6 +46,8 @@ struct Node {
     next: i64 = -1,
     flags: i64 = 0,
     group: i64 = 0,
+    // Repeat count bounds, or byte offsets of a bracketed class.
+    // Property escapes have low == high and use property IDs instead.
     low: i64 = 1,
     high: i64 = 1,
     greedy: bool = true,

@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
+    "repeated_classes": "c98837dbf613be5d3144c70bd195658c202a6b880a50a8f6cb6e8c4ff51106bb",
     "workspace": "16ba138be68a0a405e7b5910f8daa2f2013a8712adf20f1c6dc628089960d031",
     "greedy": "dc7b9be135c163a21d4aa68fa2bf837fff84b9cb249d8c274e2436ab470e3f2c",
     "byte_workspace": "5776193c1506ec7ca6dc55a125e5a1e23f9c99db278bc9d802a5ff459958956c",
@@ -199,6 +200,18 @@ def cases():
         for t in texts:
             for mode in [0, 1]:
                 yield f"{mode}\t{pat}\t{t}"
+
+
+def repeated_classes():
+    # The workspace matcher permits larger patterns than the editor.
+    # Shared classes should fit as long as both Thompson builders do.
+    pats = [
+        r"[\w\d]"*420, r"[\w--\d]"*470, r"[\p{Letter}&&\w]"*500,
+        r"[\p{Lu}\p{Ll}]"*530, r"[\p{Greek}\w][0-9]"*420,
+        r"(?i)" + r"[A-Z\w]"*420,
+    ]
+    text = "a"*600+"\n"+"ſ5"*600+"\n"
+    yield from (f"0\t{pat}\t{text}" for pat in pats)
 
 
 def random_cases(count=2500):
@@ -806,6 +819,7 @@ def main():
             )
         for name, source in [
             ("workspace", cases()),
+            ("repeated_classes", repeated_classes()),
             ("greedy", random_cases()),
             ("byte_workspace", byte_cases()),
             ("multi", multiline()),

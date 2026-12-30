@@ -251,9 +251,35 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
     if m.kind == Test.Union {
         var i = m.a;
         var threshold = 16384;
+        // A Unicode property can represent hundreds of disjoint ranges.
+        // Expand each property once per union, including aliases. Keep
+        // negated forms separate and handle a complete pair immediately.
+        var seen: u64[16] = [0;16];
         while i >= 0 {
-            compile_class(members,i,flags,ranges);
-            // Bound temporary storage for repeated properties, but avoid
+            let item = members[i];
+            if item.kind == Test.Property {
+                // Negative IDs represent age properties. Unfamiliar IDs
+                // outside the bitmap still take the ordinary path.
+                let id = if item.a < 0 { regex_ucd::OFFSETS.len-item.a } else { item.a };
+                let key = 2*id+(if item.invert { 1 } else { 0 });
+                if key < seen.len*64 {
+                    let at = key/64;
+                    let bit: u64 = 1 << (key&63);
+                    if (seen[at]&bit) != 0 { i = item.next; continue; }
+                    if (seen[at] & (1 << ((key^1)&63))) != 0 {
+                        ranges.pop_n(ranges.len-base);
+                        ranges.push(Interval { low:0,high:limit });
+                        break;
+                    }
+                    seen[at] |= bit;
+                }
+            }
+            if item.kind == Test.Range && !item.invert && (flags & IGNORE_CASE) == 0 {
+                if item.a <= item.b { ranges.push(Interval { low:item.a,high:item.b+1 }); }
+            } else {
+                compile_class(members,i,flags,ranges);
+            }
+            // Bound temporary storage for large properties, but avoid
             // re-sorting a large disjoint set after each added scalar.
             if ranges.len-base > threshold {
                 union_ranges(ranges,base);
@@ -288,6 +314,29 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
         if insensitive { fold_ranges(ranges,base,(flags & ASCII) != 0); }
     }
     if m.invert { invert_ranges(ranges,base,limit); }
+}
+
+// Distinct occurrences of [\w\d] would each create hundreds of
+// intervals. Intern equivalent bracketed operands before emitting ops.
+// Keep mode flags in the key because extended syntax, folding and
+// Unicode mode can change the meaning of an identical source slice.
+fn share_classes(p: Program&, src: const u8[:]) {
+    const MODES = ASCII | BYTE_MATCH | EXTENDED | IGNORE_CASE;
+    var classes = dictionary<u64,i64> {};
+    for i in p.nodes.len {
+        let node = p.nodes[i];
+        if node.kind != Kind.Class || node.low >= node.high { continue; }
+        let text = src[node.low..node.high];
+        let mode = node.flags & MODES;
+        let key = hash_mix(hash(text)^(mode as u64));
+        let j: i64 = classes.get_or_insert(key,i);
+        if i == j { continue; }
+        let prev = p.nodes[j];
+        // Verify the exact bytes and flags before reusing a member.
+        if (prev.flags&MODES) == mode && src[prev.low..prev.high] == text {
+            p.nodes[i].value = prev.value;
+        }
+    }
 }
 
 fn compile_classes(p: Program&) -> bool {

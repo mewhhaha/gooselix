@@ -139,6 +139,24 @@ fn set_height(left: i64, right: Shape) -> i64 {
     return max(left,tree_height(right))+1;
 }
 
+// regex-syntax 0.8.11 peek_space treats the first # as a marker,
+// then examines the next non-space character, even inside a comment.
+// Consuming the endpoint still skips complete comments.
+fn range_follows(src: const u8[:], at: i64, flags: i64) -> bool {
+    if at >= src.len || src[at] != '-' { return false; }
+    var i = at+1;
+    if (flags & EXTENDED) != 0 {
+        var marker = false;
+        while i < src.len {
+            let c, next = hx::decode_char(src,i);
+            if c == '#' && !marker { marker = true; }
+            else if !hx::char_is_space(c) { break; }
+            i = next;
+        }
+    }
+    return i == src.len || (src[i] != ']' && src[i] != '-');
+}
+
 // Each nested class is a union of ranges and predicates. Binary set
 // operators act on complete unions, in left-to-right order.
 recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) -> i64, i64 {
@@ -196,15 +214,9 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
             } else {
                 var item = class_atom(p,src,flags);
                 skip_extended(p,src,flags);
-                var range = false;
-                if peek(p,src) == '-' {
-                    let dash = p.at;
+                if range_follows(src,p.at,flags) {
                     p.at += 1;
                     skip_extended(p,src,flags);
-                    range = peek(p,src) != ']' && peek(p,src) != '-';
-                    if !range { p.at = dash; }
-                }
-                if range {
                     let end = class_atom(p,src,flags);
                     if item.kind != Test.Range || end.kind != Test.Range || end.a < item.a {
                         fail(p,"invalid character class range");
@@ -404,7 +416,9 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             atom = Node { kind: Kind.Group, value: contents, group: group, .. };
         } else if c == '[' {
             atom.kind = Kind.Class;
+            atom.low = p.at-1;
             atom.value,height = parse_class(p,src,flags,depth+1);
+            atom.high = p.at;
         } else if c == '\\' {
             atom = escaped_node(p,src,flags);
         } else if c == '.' {

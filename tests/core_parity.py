@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
+    "all_casing": "099c1b3b76a51c0fb788a0b4d7de36c6993b9a05bb8d274426a4920100fb2a40",
+    "sigma_contexts": "61f4bdac53cb22d804cbe82cc02c60cc25a288da5da2d7581f5e754a46d79123",
     "wrap_unicode": "f23a53bacd4ce3cc1b8bdad905f755062da8e556643bb789906da5615e11c830",
     "wrap_pressure": "c495ce6ea6c4819bb04d1ad9385c17180231aac39826dd2a262e918aa8eba318",
     "closest": "8eb44dc5f94cee76c24d6f27b16c1d3040c720eeb2bc7d9469d9fc711b6b200a",
@@ -579,6 +582,32 @@ def increments():
     return cases
 
 
+def scalar_chunks():
+    # The wire format reserves NUL as the record separator. Skip it
+    # and the surrogate range, which does not encode Unicode scalars.
+    for start in range(0, 0x110000, 1024):
+        if not 0xD800 <= start < 0xE000:
+            yield range(max(1, start), start + 1024)
+
+
+def all_casing():
+    cases = []
+    for chunk in scalar_chunks():
+        text = "".join(map(chr, chunk))
+        cases.extend(f"K\t{op}\t{text}" for op in range(4))
+    return cases
+
+
+def sigma_contexts():
+    # Context-sensitive lowercase checks both cased letters and
+    # case-ignorable characters on either side of capital sigma.
+    cases = []
+    for chunk in scalar_chunks():
+        text = " ".join(f"A{chr(c)}Σ{chr(c)}" for c in chunk)
+        cases.append(f"K\t2\t{text}")
+    return cases
+
+
 def casing():
     rng = random.Random(935)
     cases = []
@@ -670,6 +699,34 @@ def regex_classes():
     for i in range(1024):
         flags = rng.choice(["", "(?i)", "(?x)", "(?-u)", "(?i-u)", "(?i)"])
         cases.append(f"R\t{i % 2}\t{flags}{expression(2)}+\t{rng.choice(examples)}")
+    return cases
+
+
+def class_boundaries():
+    # Extended mode has separate lookahead for a trailing dash. Compare
+    # comment bodies that begin with an operator, a delimiter or a word.
+    sample = "aAbcÉΑαΒ-+9_\u00a0#  ]\r\n\n🦉0😀éſK𐐷$!^"
+    gaps = ["", " ", "\u2003", " #name\n", "#\r\n", " #one\n#two\n",
+            " # -\n", "# ]\n", "\u3000##\n", "\n#\u2003#\n"]
+    cases = []
+    for mode in ["(?x)", "(?ix)", "(?x-u)"]:
+        for first in ["a", "-a", "!", "0", r"\x10", r"\d", "[:digit:]", "Α"]:
+            for gap in gaps:
+                for tail in ["]", "-b]", r"\w]", "a]", "z]", "]]", "-]", "#\n-]",
+                             " b]", "\n]]", "--a]", "\n]\\]]", "[a-c]]"]:
+                    pattern = f"{mode}[{first}-{gap}{tail}"
+                    cases.append(f"R\t{len(cases)%2}\t{pattern}\t{sample}")
+    # Deduplication of aliases, complements and ages must preserve the
+    # semantics of surrounding class operators and case folding.
+    for props in [r"\w\d\w", r"\w\W", r"\W\w", r"\s\S", r"\pL\p{Letter}",
+                  r"\p{Lu}\P{Uppercase_Letter}", r"\p{age=6.0}\P{age=6.0}",
+                  r"\p{age=6.0}\p{age=6.0}", r"\p{gc!=Lu}\p{Lu}",
+                  r"\p{Greek}\p{Script=Greek}", r"\p{any}\p{any}"]:
+        for mode in ["", "(?i)", "(?-u)"]:
+            for inv in ["", "^"]:
+                for operator in ["", "&&", "--", "~~"]:
+                    pattern = f"{mode}[{inv}[{props}]{operator}[Ka-z]]+"
+                    cases.append(f"R\t{len(cases)%2}\t{pattern}\t{sample}")
     return cases
 
 
@@ -1001,10 +1058,13 @@ def main():
             ("increments", increments),
             ("boundaries", increment_boundaries),
             ("casing", casing),
+            ("all_casing", all_casing),
+            ("sigma_contexts", sigma_contexts),
             ("indent", indent),
             ("regex", regex),
             ("fixed", fixed_literals),
             ("classes", regex_classes),
+            ("class_boundaries", class_boundaries),
             ("runs", regex_runs),
             ("limits", regex_limits),
             ("alternatives", alternatives),

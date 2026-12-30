@@ -707,6 +707,42 @@ fn character_class_tests() {
     // the same Unicode property reuse their precomputed range list.
     assert(hxre::compile(p,"\\w\\w{3}\\w\\W",false,false,err));
     assert(p.sets.len == 2);
+    // Extended-class lookahead and endpoint consumption skip different
+    // parts of a comment following a dash in regex-syntax 0.8.11.
+    assert(!hxre::compile(p,"(?x)[a- #name\n]",false,false,err));
+    err.clear();
+    check_match("-a","(?x)[a- #- name\n]","-");
+    src.clear();
+    src.push('[');
+    for _ in 4096 { src.append("\\w"); }
+    src.push(']');
+    assert(hxre::compile(p,src,false,false,err));
+    let word_ranges = p.ranges.len;
+    assert(word_ranges > 700 && hxre::class_contains(p,0,0x3B1));
+    src.pop_n(1);
+    src.append("\\W]");
+    assert(hxre::compile(p,src,false,false,err));
+    assert(p.ranges.len == 1 && hxre::class_contains(p,0,'\n'));
+    src.clear();
+    for _ in 420 { src.append("[\\w\\d]"); }
+    assert(hxre::compile(p,src,false,false,err,true));
+    assert(p.sets.len == 1 && p.ranges.len == word_ranges);
+    assert(!hx::compile_rope_regex(p,src,false,false,err));
+    assert(err == "error building NFA");
+    err.clear();
+    // Identical bracketed source can mean different things across modes.
+    src.clear();
+    for _ in 20 { src.append("(?i:[a ])[a ](?x:[a ])"); }
+    assert(hxre::compile(p,src,false,false,err));
+    assert(p.sets.len == 3);
+    doc.clear();
+    for _ in 20 { doc.append("A a"); }
+    assert(hxre::find_match(p,m,doc,0,doc.len,false).end == doc.len);
+    doc[1] = 'A';
+    assert(hxre::find_match(p,m,doc,0,doc.len,false).start == -1);
+    doc[1] = ' ';
+    doc[2] = ' ';
+    assert(hxre::find_match(p,m,doc,0,doc.len,false).start == -1);
     assert(hx::compile_rope_regex(p,"\\w{209}",false,false,err));
     assert(!hx::compile_rope_regex(p,"\\w{210}",false,false,err));
     assert(err == "error building NFA");

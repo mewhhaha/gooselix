@@ -568,6 +568,8 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         }
     }
     if p.error.len == 0 {
+        // Ordinary short expressions do not justify allocating a table.
+        if p.members.len >= 64 { share_classes(p,src); }
         let accept = emit(p,Op { kind: Kind.Accept, .. });
         p.entry = compile_sequence(p,expression_id,accept);
     }
