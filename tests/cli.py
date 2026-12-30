@@ -62,6 +62,51 @@ class CLI(Sandbox):
         self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>", data=b"abcd\n")["selections"], [[2, 3]])
         self.assertEqual(self.snapshot("l:vs<ret>l:hs<ret>l:q<ret>", data=b"abcd\n")["selections"], [[2, 3]])
 
+    def test_goto_file(self):
+        target = self.file("src/docs/日本語.txt", b"right directory\n")
+        self.file("docs/日本語.txt", b"wrong directory\n")
+        for spelling, move in [
+            ('"docs/日本語.txt"', ""),
+            ("src=docs/日本語.txt:5", "8l"),
+            ("(" + "a" * 1400 + " docs/日本語.txt)", "1407l"),
+            ("${UNSET:-docs}/日本語.txt", "4l"),
+            ("$FOLDER/日本語.txt", ""),
+            ("　 docs/日本語.txt　", "%"),
+        ]:
+            with self.subTest(spelling=spelling):
+                self.env["FOLDER"] = "docs"
+                p = self.file("src/index", spelling.encode())
+                result = self.snapshot(move + "gf", p)
+                self.assertEqual(result["file"], str(target), result)
+                self.assertEqual(result["text"], "right directory\n")
+        self.assertEqual(self.snapshot("gf日本<ret>", self.file("src/index", b"docs"))["file"],
+                         str(target))
+        self.assertEqual(self.snapshot("gf", data=b"~/src/index")["text"], "docs")
+
+    def test_goto_file_multiple(self):
+        self.file("source/sub/one", b"one\n")
+        target = self.file("source/two", b"two\n")
+        source = self.file("source/index", b"sub/one\ntwo\n")
+        for keys, views in [("gf", 1), ("<C-w>f", 3), ("<C-w>F", 3)]:
+            with self.subTest(keys=keys):
+                result = self.snapshot("%s[^\\n]+<ret>" + keys, source)
+                self.assertEqual(result["file"], str(target), result)
+                self.assertEqual((result["views"], result["buffers"]), (views, 3))
+
+    def test_goto_url(self):
+        target = self.file("café [1] #?.txt", b"hello\n")
+        for host in ["", "localhost", "LOCALhost"]:
+            url = target.as_uri().replace("file://", "file://" + host)
+            result = self.snapshot("%gf", data=(url + "?a=2#link").encode())
+            self.assertEqual(result["file"], str(target))
+            self.assertEqual(result["text"], "hello\n")
+        # No desktop software should be run by headless editing.
+        binary = self.file("image.bin", b"\x89PNG\x00")
+        for url in ["https://example.invalid/a?b=c", binary.as_uri()]:
+            result = self.snapshot("%gf", data=url.encode())
+            self.assertEqual(result["file"], "")
+            self.assertEqual(result["status"], url)
+
     def test_open_picker_directories_and_positions(self):
         self.file("start.txt", b"one\ntwo\nthree\n")
         target = self.file("nested dir/chosen.txt", b"selected\n")

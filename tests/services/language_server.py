@@ -51,6 +51,7 @@ def server():
     renamed = (root / "renamed test.rs").as_uri()
     watched = [(source, 1), (source, 3), (renamed, 1), (renamed, 3), (source, 2)]
     version = -1
+    resolutions = []
     hover_count = 0
     pending = None
     while message := read():
@@ -104,10 +105,24 @@ def server():
             reply = [{"position": span()["end"], "label": ": u32"}]
         elif method == "textDocument/documentLink":
             assert p == {"textDocument": {"uri": source}}
-            reply = [{"range": span(), "target": other}, {"range": span(1, 0, 2), "data": {"id": 77}}]
+            reply = [{"range": span(1, 1, 2), "data": {"id": 79}},
+                     {"range": span(1, 0, 1), "data": {"id": 77}},
+                     {"range": span(1, 0, 1), "data": {"id": 777}},
+                     {"range": span(1, 0, 2), "data": {"id": 78}},
+                     {"range": span(0, 4, 5), "target": "https://example.invalid/"},
+                     {"range": span(), "target": other},
+                     {"range": span(0, 3, 4), "target": other}]
         elif method == "documentLink/resolve":
-            assert p["data"] == {"id": 77}
-            reply = {**p, "target": source}
+            resolutions.append((identifier, p))
+            assert p["data"]["id"] == 76 + len(resolutions), resolutions
+            if len(resolutions) == 3:
+                # The editor should open the two distinct targets in request
+                # order even though the last target arrives first.
+                for request, link in reversed(resolutions):
+                    target = other if link["data"]["id"] == 79 else source
+                    send(id=request, result={**link, "target": target})
+                resolutions.clear()
+            continue
         elif method == "textDocument/hover":
             assert p["position"] == span()["start"], p
             hover_count += 1

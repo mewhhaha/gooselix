@@ -39,7 +39,22 @@ fn join(dir: const u8[:], name: const u8[:], out: u8[>..]&) {
 
 fn expand_tilde(name: const u8[:], out: u8[>..]&) {
     if (name == "~" || starts_with(name,"~/")) && env("HOME",out) {
-        out.append(name[1..]);
+        // Path::components removes leading and trailing separators and
+        // current-directory components from the remainder of the path.
+        var start = 1;
+        var end = name.len;
+        while start < end {
+            if name[start] == '/' { start += 1; }
+            else if name[start] == '.' && (start+1 == end || name[start+1] == '/') { start += 1; }
+            else { break; }
+        }
+        while end > start {
+            if name[end-1] == '/' { end -= 1; }
+            else if end >= start+2 && name[end-2..end] == "/." { end -= 2; }
+            else { break; }
+        }
+        if out.len > 0 && out[out.len-1] != '/' { out.push('/'); }
+        out.append(name[start..end]);
     } else { out.append(name); }
 }
 

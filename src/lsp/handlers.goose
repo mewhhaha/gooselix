@@ -90,6 +90,7 @@ fn move_signature(delta: i64) -> bool {
 
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
+    if r.method == req::DocumentLinkRequest { receive_links(c.client, r, value); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     if hint_request(r) { receive_action_hint(r, value); return; }
@@ -138,10 +139,8 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         action_picker(c, value);
     } else if method == req::CodeActionResolveRequest {
         perform_action(c, value);
-    } else if method == req::DocumentLinkRequest {
-        receive_links(c, value);
     } else if method == req::DocumentLinkResolve {
-        open_link(rpc::string(value, "target"), r.context);
+        resolved_link(r, rpc::string(value, "target"));
     } else if method == req::DocumentColor {
         lsp::document_colors(current_document(c), value, c.client.id, colors);
         event::request_redraw(redraw);
@@ -156,6 +155,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
+    if r.method == req::DocumentLinkRequest { receive_links(c.client, r, null); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if hint_request(r) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
@@ -163,6 +163,7 @@ fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
         symbol_picker(c, null, true, r.context);
         return;
     }
+    if r.method == req::DocumentLinkResolve { resolved_link(r, ""); return; }
     if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
     if r.method == req::Initialize { c.wire.failed = true; }
     if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); }
@@ -203,9 +204,12 @@ fn poll_connection(c: Connection) {
     if event::due(c.client.changed, now) { send_changes(c); }
     if event::due(c.client.refresh, now) { refresh(c); }
     issue_pulls(c.client, c.wire, now);
+    issue_links(c.client, c.wire, now);
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 && !hint_request(expired) {
         if expired.method == req::Initialize { c.wire.failed = true; }
+        if expired.method == req::DocumentLinkRequest { receive_links(c.client, expired, null); }
+        if expired.method == req::DocumentLinkResolve { resolved_link(expired, ""); }
         if expired.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, expired, null, null); }
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }
         if expired.generation > 0 { collect(c, expired, null); }
@@ -224,7 +228,6 @@ fn poll_connection(c: Connection) {
         format(message, c.client.name, ": language server exited");
         status(message, event::Severity.Warning);
         lsp::clear_colors(colors, c.client.id);
-        clear_links(c.client.id);
         lsp::remove_hints(hints, c.client.id);
         close_connection(c);
     } else if rpc::queued(c.wire) { let _ = rpc::flush(c.wire); }

@@ -539,7 +539,6 @@ fn refresh(c: Connection) {
         let _ = send_request(c, req::InlayHintRequest, "", 0, 0, buffer.text.len);
     }
     if c.client.colors { let _ = send_request(c, req::DocumentColor, "", 0, 0, 0); }
-    if c.client.links { let _ = send_request(c, req::DocumentLinkRequest, "", 0, 0, 0); }
 }
 
 fn initializing() -> bool {
@@ -555,7 +554,6 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             if !c.client.focused || c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
             if name == "lsp-stop" { block_provider(c.client.id, c.client.name); }
             lsp::clear_colors(colors, c.client.id);
-            clear_links(c.client.id);
             lsp::remove_hints(hints, c.client.id);
             close_connection(c);
         }

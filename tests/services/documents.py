@@ -36,7 +36,7 @@ def server(directory, log):
         print(method, Path(uri).name if uri else "", file=log, flush=True)
         if method == "initialize":
             reply(dict(capabilities=dict(positionEncoding="utf-16", renameProvider=True,
-                                         hoverProvider=True,
+                                         hoverProvider=True, documentLinkProvider={},
                                          textDocumentSync=dict(change=2, save=dict(includeText=True)))))
         elif method == "textDocument/didOpen":
             assert uri not in docs
@@ -53,6 +53,15 @@ def server(directory, log):
                 assert change == dict(range=span(3, 10), text="other"), change
                 docs[uri] = "💡 other\n"
             versions[uri] = doc["version"]
+        elif method == "textDocument/documentLink":
+            assert uri in docs
+            if uri == first:
+                target = span(2, 3) if docs[uri] == "old\n" else span(3, 8)
+                reply([dict(range=target, target=second)])
+            else:
+                reply([dict(range=span(0, 1), target=first)])
+        elif method == "$/cancelRequest":
+            continue
         elif method == "textDocument/hover":
             assert uri in docs
             reply(dict(contents=", ".join(sorted(Path(key).name for key in docs))))
@@ -96,6 +105,7 @@ def main():
         assert transcript.count("didOpen other.py") == 1, logs
         assert transcript.count("didChange first.rs") == 2, logs
         assert transcript.count("didSave first.rs") == 1, logs
+        assert transcript.count("documentLink first.rs") >= 2, logs
         result.check_returncode()
 
 

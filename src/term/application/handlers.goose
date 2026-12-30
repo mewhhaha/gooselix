@@ -26,6 +26,7 @@ import view.sync;
 import view.register;
 import stdx.path;
 import term.commands.typed;
+import term.commands.goto_file;
 import term.picker;
 import term.prompt;
 import term.ui.line;
@@ -46,6 +47,10 @@ fn service_result(e: Editor&) {
     if svc::result.status.len > 0 {
         if svc::result.error { fail(e,svc::result.status); }
         else { message(e,svc::result.status); }
+    }
+    if svc::result.url.len > 0 {
+        open_url(e,svc::result.url,svc::result.split);
+        if e.pending_directories.len > 0 { next_directory(e); }
     }
     if svc::result.path.len > 0 {
         if svc::result.split > 0 { e.picker_split = svc::result.split; }

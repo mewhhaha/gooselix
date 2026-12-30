@@ -6,6 +6,7 @@ import lsp.client;
 import lsp.reports;
 import lsp.file_event;
 import lsp.pull;
+import lsp.link_cache;
 import lsp_types.progress;
 import lsp_types.document_diagnostic;
 
@@ -164,6 +165,7 @@ fn close_connection(c: Connection) {
         }
     }
     if c.client.id > 0 {
+        clear_links(c.client.id);
         forget_provider(c.client.id);
         clear_server_state(c.client.id);
     }
@@ -186,6 +188,7 @@ fn open_document(c: Connection) {
     let id = stored(documents[foreground].language_id);
     if lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version) {
         schedule_pull(c.client, c.wire, foreground);
+        schedule_links(c.client, c.wire, foreground);
     }
 }
 
@@ -193,6 +196,7 @@ fn open_hidden(c: Connection, index: i64) {
     let doc = documents[index];
     if lsp::notify_open(c.client, c.wire, stored(doc.uri), stored(doc.language_id), stored(doc.text), doc.version) {
         schedule_pull(c.client, c.wire, index);
+        schedule_links(c.client, c.wire, index);
     }
 }
 
@@ -239,9 +243,11 @@ fn closed(file: const u8[:]) {
     for c in connections {
         if !associated(doc, c.client.id) { continue; }
         cancel_pull(c.client, c.wire, index);
+        cancel_links(c.client, c.wire, index);
         if c.client.initialized { lsp::notify_close(c.wire, stored(doc.uri)); }
         if index == foreground { lsp::detach(c.client); c.client.focused = false; }
     }
+    clear_links(-1, index);
     remove_document_diagnostics(file);
     release_document(index);
 }
@@ -377,6 +383,7 @@ fn cancel_stale(c: Connection) {
     while i < c.wire.pending.len {
         let pending = c.wire.pending[i];
         if pending.method != lsp_request::DocumentDiagnosticRequest &&
+           pending.method != lsp_request::DocumentLinkRequest &&
            pending.version >= 0 && pending.version != buffer.version {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }

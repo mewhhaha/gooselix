@@ -20,6 +20,10 @@ struct Job {
     status: i64 = 0,
     output: Stream = Stream {},
     errors: Stream = Stream {},
+    // An opener tries the available desktop programs in order. Never
+    // interpolate the URL into a shell command.
+    url: Stream = Stream {},
+    program: i64 = 0,
 }
 
 var jobs: Job[>..] = [];
@@ -45,12 +49,46 @@ fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool 
     return true;
 }
 
-fn read(stream: Stream&, fd: i64, data: u8[>..]&) -> i64 {
+let OPENERS: const u8[:][4] = ["xdg-open","gio","gnome-open","kde-open"];
+
+fn try_opener(job: Job&) -> bool {
+    var args: u8[>..] = [];
+    while job.program < OPENERS.len {
+        let program = OPENERS[job.program];
+        job.program += 1;
+        args.clear();
+        if program == "gio" { args.append("open\0"); }
+        args.append(content(job.url));
+        let h = proc::spawn(program,args,"");
+        if h <= 0 { continue; }
+        let _ = unix::hx_eof(proc::children[h-1].io);
+        job.handle = h;
+        job.output.done = false;
+        job.errors.done = false;
+        return true;
+    }
+    return false;
+}
+
+fn open_external(url: const u8[:]) -> bool {
+    if url.len == 0 || contains(url,0) { return false; }
+    let span = realloc_slice(bytes,bytes.items[..0],url.len);
+    span.move_from(url);
+    let at = bytes.items.range_index(span);
+    let job .= jobs.push(Job {
+        handle:0, url:Stream { start:at, size:url.len, capacity:url.len, .. }, ..
+    });
+    if try_opener(job) { return true; }
+    remove(jobs.len-1);
+    return false;
+}
+
+fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool) -> i64 {
     if stream.done { return 0; }
     data.clear();
     let n = proc::drain(fd,data);
     if n < 0 { stream.done = true; return 0; }
-    if n == 0 { return 0; }
+    if n == 0 || discard { return n; }
     if stream.size+n > stream.capacity {
         let start = stream.start;
         let capacity = max(stream.size+n,max(4096,2*stream.capacity));
@@ -69,7 +107,7 @@ fn content(stream: Stream) -> const u8[:] {
 }
 
 fn remove(i: i64) {
-    for stream in [jobs[i].output,jobs[i].errors] {
+    for stream in [jobs[i].output,jobs[i].errors,jobs[i].url] {
         if stream.capacity > 0 {
             free_slice(bytes,bytes.items[stream.start..stream.start+stream.capacity]);
         }
@@ -94,7 +132,8 @@ fn cancel(h: i64) {
 fn stop() {
     while jobs.len > 0 {
         let i = jobs.len-1;
-        cancel(jobs[i].handle);
+        if jobs[i].url.size > 0 { proc::close(jobs[i].handle); }
+        else { cancel(jobs[i].handle); }
         remove(i);
     }
 }
@@ -104,8 +143,8 @@ fn stop() {
 fn pump(job: Job&, data: u8[>..]&) {
     let child = proc::children[job.handle-1];
     for _ in 8 {
-        let n = read(job.output,child.io,data);
-        let m = read(job.errors,child.err,data);
+        let n = read(job.output,child.io,data,job.url.size > 0);
+        let m = read(job.errors,child.err,data,job.url.size > 0);
         if n+m == 0 { break; }
         if job.output.size > 268435456 || job.errors.size > 16777216 {
             cancel(job.handle);
@@ -122,17 +161,34 @@ fn pump(job: Job&, data: u8[>..]&) {
     job.status = status;
 }
 
+// A successful desktop opener finishes silently. Only errors should
+// interrupt the current status message.
+enum Ready { Pending, Silent, Display }
+
+fn check_job(job: Job&, data: u8[>..]&, output: u8[>..]&, err: u8[>..]&, display: bool) -> Ready {
+    if job.handle > 0 { pump(job,data); }
+    if job.handle > 0 { return Ready.Pending; }
+    if job.url.size > 0 {
+        if job.status == 0 { return Ready.Silent; }
+        if try_opener(job) || !display { return Ready.Pending; }
+        err.append("Opening URL in external program failed");
+        return Ready.Display;
+    }
+    // Keep the result while a modal layer owns the title and input.
+    if !display { return Ready.Pending; }
+    let _ = editor::shell_output(job.status,content(job.output),content(job.errors),output,err);
+    return Ready.Display;
+}
+
 fn poll(output: u8[>..]&, err: u8[>..]&, display: bool) -> bool {
     if !pending() { return false; }
     var data: u8[>..] = [];
-    for i in jobs.len {
-        let job .= jobs[i];
-        if job.handle > 0 { pump(job,data); }
-        // Keep the result while a modal layer owns the title and input.
-        if job.handle > 0 || !display { continue; }
-        let _ = editor::shell_output(job.status,content(job.output),content(job.errors),output,err);
+    var i = 0;
+    while i < jobs.len {
+        let ready = check_job(jobs[i],data,output,err,display);
+        if ready == Ready.Pending { i += 1; continue; }
         remove(i);
-        return true;
+        if ready == Ready.Display { return true; }
     }
     return false;
 }

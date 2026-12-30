@@ -4,54 +4,14 @@ namespace svc;
 
 import os;
 import stdx.path;
+import stdx.env;
 import core.completion;
 import lsp.lib;
 import lsp.state;
 import lsp.result;
 
 fn expand_path_variables(text: const u8[:], out: u8[>..]&) {
-    var p = 0;
-    while p < text.len {
-        if text[p] != '$' || p + 1 == text.len { out.push(text[p]); p++; continue; }
-        let braced = text[p + 1] == '{';
-        let start = p + (if braced { 2 } else { 1 });
-        var end = start;
-        var fallback = false;
-        var check_empty = false;
-        var tail = 0;
-        var last = 0;
-        if braced {
-            var depth = 1;
-            var at = start;
-            while at < text.len && depth > 0 {
-                if text[at] == '{' { depth++; }
-                if text[at] == '}' { depth--; }
-                at++;
-            }
-            if depth != 0 { out.append(text[p..]); return; }
-            last = at - 1;
-            while end < last {
-                check_empty = end + 1 < last && text[end] == ':' &&
-                              (text[end + 1] == '-' || text[end + 1] == '=');
-                if check_empty || text[end] == '-' || text[end] == '=' {
-                    tail = end + (if check_empty { 2 } else { 1 });
-                    fallback = true;
-                    break;
-                }
-                end++;
-            }
-        } else {
-            while end < text.len && hx::char_is_word(hx::char_at(text, end)) {
-                end = hx::next_char(text, end);
-            }
-        }
-        if end == start { out.push('$'); p++; continue; }
-        var value: u8[>..] = [];
-        let ok = env(text[start..end], value);
-        if fallback && (!ok || (check_empty && value.len == 0)) { out.append(text[tail..last]); }
-        else if ok { out.append(value); }
-        p = if braced { last + 1 } else { end };
-    }
+    path::expand_variables(text,out);
 }
 
 // Return the byte gap in the original spelling, including percent-encoded

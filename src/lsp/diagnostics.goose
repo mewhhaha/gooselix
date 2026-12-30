@@ -190,11 +190,14 @@ fn map_diagnostics(text: const u8[:]) {
 }
 
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:]) {
-    if diagnostics.entries.len == 0 { return; }
+    let index = if links.len > 0 { document_index(file) } else { -1 };
+    if diagnostics.entries.len == 0 && (index < 0 || ordered_links(index).len == 0) { return; }
     var changes: diff::Change[>..] = [];
     diff::compare_ropes(old, text, changes);
     var t = hx::Transaction {};
     for h in changes { hx::change(t, h.start, h.end, text[h.a..h.b]); }
+    if index >= 0 { map_links(index, old, t); }
+    if diagnostics.entries.len == 0 { return; }
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);
     let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };

@@ -6,6 +6,7 @@ import core.selection;
 import core.fuzzy;
 import core.search.matcher;
 import stdx.path;
+import stdx.path_pattern;
 
 enum Provider { Lsp, Path, Word }
 
@@ -101,13 +102,7 @@ fn path_prefix(text: const u8[:], cursor: i64) -> const u8[:] {
     }
     if !slash { return ""; }
     if !compiled_suffix {
-        let unit = "[\\w@.\\-+#$%?!,;~&]|[\\\\]\\s";
-        var first: u8[>..] = [];
-        format(first, "(?:\\$\\{(?:", unit, "|[/:=])+\\}|(?:", unit, "))");
-        var pattern: u8[>..] = [];
-        format(pattern, "(?-m)(?:", first, "+|~|[\\w+\\-.]+://??)?(?:(?:/(?:", first, "|=)+)+/?|/)$");
-        var err: u8[>..] = [];
-        compiled_suffix = hxre::compile(suffix_pattern, pattern, false, false, err);
+        compiled_suffix = path::compile_path_regex(suffix_pattern,false,true);
         if !compiled_suffix { return ""; }
     }
     let source = text[a..cursor];

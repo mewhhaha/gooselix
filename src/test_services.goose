@@ -824,7 +824,7 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
         if kind == "response" && svc::busy() { return; }
         if kind == "saved" && svc::result.status == "Saved" { return; }
         if kind == "diagnostics" && svc::diagnostics.entries.len == 2 &&
-           svc::hints.items.len == 1 && svc::links.len == 2 { return; }
+           svc::hints.items.len == 1 && svc::links.len == 7 { return; }
         if svc::result.status.len > 0 {
             print("service status: ", svc::result.status);
             svc::result.status.clear();
@@ -874,13 +874,19 @@ fn test_language_server(root: const u8[:]) {
     assert(!svc::action_hint(false));
     assert(svc::hints.items[0].pos == 7 && svc::hints.labels == ": u32");
     svc::clear_result();
-    assert(!svc::document_link(7, 7));
-    assert(svc::document_link(5, 6, 1));
-    assert(ends_with(svc::result.path, "second.rs") && svc::result.split == 1);
-    svc::clear_result();
-    assert(svc::document_link(8, 8, 2));
+    var urls: u8[>..] = [];
+    var matched: bool[>..] = [];
+    svc::document_links([hx::range(0, 5), hx::range(7, 5), hx::point(7), hx::point(8), hx::range(9, 10)],
+                        2, matched, urls);
+    assert(matched.len == 5 && !matched[0] && matched[1] && !matched[2] && matched[3] && matched[4]);
+    assert(ends_with(urls, "/second.rs\x00https://example.invalid/\x00"));
+    assert(svc::link_requests.len == 3);
     wait_service("response");
-    assert(svc::result.path == file && svc::result.split == 2);
+    assert(svc::result.url == svc::buffer.uri && svc::result.split == 2);
+    svc::clear_result();
+    wait_service("response");
+    assert(ends_with(svc::result.url, "/second.rs") && svc::result.split == 2);
+    assert(svc::link_requests.len == 0);
     issue("signature_help");
     assert(svc::result.popup == "pr(input)\n\nShow input");
     issue("goto_definition");
@@ -1418,6 +1424,21 @@ fn test_saved_documents() {
     svc::set_enabled(true);
 }
 
+fn wait_cached_link(file: const u8[:], expected: hx::Range) {
+    svc::clear_result();
+    let index = svc::document_index(file);
+    var ranges: hx::Range[>..] = [];
+    let deadline = rpc::now() + 2000;
+    while rpc::now() < deadline {
+        let _ = svc::poll();
+        svc::document_link_ranges(index, ranges);
+        if ranges.len == 1 && ranges[0] == expected { return; }
+        sleep_ms(1);
+    }
+    print("Document link timeout for ", file);
+    assert(false);
+}
+
 fn test_open_documents(root: const u8[:]) {
     var first: u8[>..] = [];
     var second: u8[>..] = [];
@@ -1434,8 +1455,14 @@ fn test_open_documents(root: const u8[:]) {
     issue("hover");
     assert(svc::result.popup == "first.rs, second.rs");
     assert(svc::connections[0].client.id == server);
+    wait_cached_link(first, hx::range(2, 3));
+    wait_cached_link(second, hx::range(0, 1));
     svc::sync(first, "old\n", "rust", root);
     svc::sync(first, "💡 unsaved\n", "rust", root);
+    // Before the new response, the old link follows its text through the edit.
+    var ranges: hx::Range[>..] = [];
+    svc::document_link_ranges(svc::foreground, ranges);
+    assert(ranges.len == 1 && ranges[0] == hx::range(11, 12));
     // Focus changes flush a debounced edit without closing either document.
     svc::sync(second, "use a\n", "rust", root);
     assert(svc::buffer.version == second_version);
@@ -1448,6 +1475,8 @@ fn test_open_documents(root: const u8[:]) {
     svc::sync_hidden(first, "💡 other\n", "rust", root);
     svc::saved_hidden(first, "💡 other\n", "rust", root);
     svc::sync_hidden(extra, "hidden\n", "rust", root);
+    wait_cached_link(first, hx::range(5, 10));
+    wait_cached_link(extra, hx::range(0, 1));
     issue("hover");
     assert(svc::result.popup == "extra.rs, first.rs, second.rs");
     svc::sync(other, "x = 0\n", "python", root);
@@ -1458,7 +1487,10 @@ fn test_open_documents(root: const u8[:]) {
     assert(svc::result.popup == "extra.rs, first.rs, second.rs");
     assert(svc::diagnostic_at(6) == "current");
     assert(svc::connections[0].client.id == server);
+    let previous = svc::document_index(extra);
     svc::closed(extra);
+    svc::document_link_ranges(previous, ranges);
+    assert(ranges.len == 0);
     issue("hover");
     assert(svc::result.popup == "first.rs, second.rs");
     svc::clear_result();
@@ -2377,6 +2409,34 @@ fn test_index_batches() {
     }
 }
 
+// helix-view/src/document.rs::link_and_reference_snapshots_survive_remapping_without_mutation.
+fn test_link_ranges() {
+    svc::clear_links();
+    for span, i in [hx::range(6, 8), hx::range(1, 4), hx::range(3, 6), hx::point(9)] {
+        let start = svc::link_data.len;
+        format(svc::link_data, "file:///", i);
+        svc::links.push(svc::DocumentLink { 1 + i % 2, 0, span.anchor, span.head, start, svc::link_data.len, true });
+    }
+    svc::link_dirty = true;
+    var snapshot: hx::Range[>..] = [];
+    var current: hx::Range[>..] = [];
+    svc::document_link_ranges(0, snapshot);
+    assert(snapshot.len == 1 && snapshot[0] == hx::range(1, 8));
+    var transaction = hx::Transaction {};
+    hx::change(transaction, 0, 0, "x");
+    svc::map_links(0, "0123456789", transaction);
+    svc::document_link_ranges(0, current);
+    assert(snapshot[0] == hx::range(1, 8));
+    assert(current.len == 1 && current[0] == hx::range(2, 9));
+    svc::clear_links(1, 0);
+    svc::document_link_ranges(0, current);
+    assert(current.len == 1 && current[0] == hx::range(2, 5));
+    assert(svc::link_data == "file:///1file:///3");
+    svc::clear_links();
+    svc::document_link_ranges(0, current);
+    assert(current.len == 0);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2456,5 +2516,6 @@ fn main() {
     test_dap_restarts();
     test_large_diffs();
     test_index_batches();
+    test_link_ranges();
     print("Service tests passed");
 }

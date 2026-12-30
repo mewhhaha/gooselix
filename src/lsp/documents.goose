@@ -16,12 +16,15 @@ struct PullState {
     deadline: i64 = -1, pending: i64 = 0,
 }
 
+struct LinkState { deadline: i64 = -1, pending: i64 = 0 }
+
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     text: SavedSpan = SavedSpan {}, blocked: SavedSpan = SavedSpan {}, version: i64 = -1,
     providers: i64[5] = [0; 5],
     pulls: PullState[5] = [PullState {}; 5],
+    links: LinkState[5] = [LinkState {}; 5],
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
     git: vcs::Cache = vcs::Cache {},
@@ -153,6 +156,7 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
             id = replacement;
             release_bytes(doc.pulls[i].previous);
             doc.pulls[i] = PullState {};
+            doc.links[i] = LinkState {};
         }
     }
 }

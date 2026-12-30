@@ -12,8 +12,7 @@ import view.document;
 import view.jump;
 import view.tree;
 import stdx.path;
-import lsp.links;
-import term.args;
+import term.commands.goto_file;
 
 fn report_unsaved(e: Editor&, ids: const i64[:], cmd: const u8[:]) {
     if ids.len == 0 { return; }
@@ -98,19 +97,6 @@ fn cycle_buffer(e: Editor&, delta: i64) {
         }
     }
     if ids.len > 0 { switch(e,ids[(pos+ids.len+delta%ids.len)%ids.len]); }
-}
-
-fn open_selection(e: Editor&, split: i64) {
-    let path_name = e.docs[e.doc].path;
-    var dest: u8[>..] = [];
-    let r = e.ranges[e.primary];
-    if e.service_active && svc::document_link(hx::lo(r),hx::hi(r),split) { return; }
-    let name,pos = cli::parse_file(trim(hx::fragment(e.text,r)));
-    if name.len == 0 { return; }
-    if starts_with(name,"file://") { dest.append(name[7..]); }
-    else if starts_with(name,"~/") || name[0] == '/' || path_name.len == 0 { dest.append(name); }
-    else { path::join(path::parent(path_name),name,dest); }
-    let _ = open_path(e,dest,pos,split);
 }
 
 fn windows(e: Editor&, cmd: const u8[:]) -> bool {

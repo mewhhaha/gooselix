@@ -5,6 +5,7 @@ import fcntl
 import os
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -181,6 +182,41 @@ class Terminal(Sandbox):
         self.send(b"hello\r:qa!\r")
         self.finish()
         self.assertEqual(path.read_bytes(), b"line 1\nline 2\n")
+
+    def isolate_openers(self):
+        # Keep the launcher's utilities but exclude real desktop programs.
+        for utility in ("dirname", "readlink"):
+            (self.root / utility).symlink_to(shutil.which(utility))
+        self.env["PATH"] = str(self.root)
+
+    def test_goto_external_url(self):
+        self.isolate_openers()
+        for command, script in [
+            ("xdg-open", b'printf "%s\\n" "$@" > tried\nexit 1\n'),
+            ("gio", b'printf "%s\\n" "$@" > handled\n'),
+        ]:
+            self.file(command, b"#!/bin/sh\n" + script).chmod(0o755)
+        url = b"https://example.invalid/path?tab=one&name=a%20b#frag"
+        self.start(self.file("links.txt", url + b"\n").name)
+        self.send(b"gf")
+        deadline = time.monotonic() + 5
+        result = self.root / "handled"
+        while time.monotonic() < deadline and (not result.exists() or result.stat().st_size == 0):
+            time.sleep(0.01)
+        self.assertEqual((self.root / "tried").read_bytes(), url + b"\n")
+        self.assertEqual(result.read_bytes(), b"open\n" + url + b"\n")
+        self.send(b":q\r")
+        self.finish()
+
+    def test_goto_external_failure(self):
+        self.isolate_openers()
+        self.file("xdg-open", b"#!/bin/sh\nexit 4\n").chmod(0o755)
+        uri = self.file("a b.pdf", b"%PDF-1.6").as_uri()
+        self.start(self.file("links.txt", uri.encode()).name)
+        self.send(b"%gf")
+        self.expect(b"Opening URL in external program failed")
+        self.send(b":q\r")
+        self.finish()
 
     def test_background_shell(self):
         path = self.file("sample.txt", b"alpha\n")

@@ -106,6 +106,12 @@ over standard output. Exiting the editor stops unfinished shell jobs and
 their process groups. In headless mode, `:sh` waits for completion. Filters
 such as `:pipe` always wait so their edits apply to the invoking selections.
 
+Nonempty output appears as a fenced shell code block. It opens at
+column two, shifts left when needed, and uses the same border and
+scrolling controls as hover. Code blocks expand each tab to four spaces.
+Control bytes such as ESC and backspace appear as visible symbols so
+command output cannot change the terminal state.
+
 In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
 to select a suggestion. The temporary view applies a replacement at each
 matching cursor, shows the first snippet placeholder, and maps mouse hit
@@ -131,11 +137,22 @@ Theme and color setting changes invalidate the page. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. Very small viewports omit borders to conserve space.
 
-`:sh` displays nonempty output as a fenced shell code block. It opens
-at column two beside the cursor row, shifts left when needed, and uses
-the same border and scrolling controls as hover. Code blocks expand
-each tab to four spaces. Control bytes such as ESC and backspace appear
-as visible symbols so command output cannot change the terminal state.
+## Opening files and links
+
+Use `gf` on a path or selection, `Ctrl-w f` for a horizontal split or
+`Ctrl-w F` for a vertical split. With one character selected, Gooselix
+checks for a path within 1,000 bytes of the cursor on the same line.
+With several selections, it opens each trimmed path relative to the
+source document. Directories open a file picker. Paths support `~`,
+environment variables and defaults such as `${DOCS:-docs}`.
+
+Document links from a language server take precedence when they overlap
+a selection. The editor resolves missing targets asynchronously. Select
+a complete `file:///` URL to decode its local path, including percent
+escapes. In the terminal, external URLs and URLs for binary files go
+to the first successful desktop opener, starting with `xdg-open` and
+`gio open`. Gooselix passes the URL as one argument. Headless sessions
+report the URL as a status message and leave desktop applications alone.
 
 ## Pickers
 
@@ -330,8 +347,11 @@ and styling run in Goose. The adapter can reuse the previous tree after
 an edit. A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
 example, parsing a Rust macro's arguments no longer replaces the tree of
-the containing Rust file. The pool protects the most recently used
-document while displaying many embedded languages.
+the containing Rust file. Multiple documents in the same language can
+retain their own parse trees. The pool protects the most recently used
+document while displaying many embedded languages. A separate 16 MiB
+cache retains up to four sets of local declarations from before the
+viewport. It checks the source prefix and enclosing scopes after edits.
 
 Combined injections such as Rust documentation comments can span an
 entire file. For an unchanged document, the editor reuses the resolved
@@ -376,7 +396,8 @@ continue to work. Run `-g build` to enable the additional metadata.
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the native Rust grammar after the integration tests.
-  The native run measures scrolling and editing with Rust macro arguments.
+  The native run measures scrolling and editing with Rust macro arguments
+  and with two Rust documents of the requested length side by side.
   When Markdown is installed it also exercises Rustdoc injections.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings

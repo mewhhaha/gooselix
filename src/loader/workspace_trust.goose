@@ -4,6 +4,7 @@ namespace trust;
 import os;
 import binary;
 import stdx.path;
+import stdx.env;
 import stdx.wtime.digest;
 import loader.glob;
 import term.settings;
@@ -125,7 +126,7 @@ fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, 
     for entry in split(c.trusted,0) {
         if entry.len == 0 { continue; }
         expanded.clear();
-        path::expand_tilde(entry,expanded);
+        path::expand(entry,expanded);
         let pattern,ok = glob::compile(g,expanded,false);
         if ok && glob::matches(g,pattern,root) { return true,true; }
     }

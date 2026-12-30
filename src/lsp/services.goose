@@ -79,6 +79,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         if !associated(doc, c.client.id) || !c.client.initialized { continue; }
         let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
         schedule_pull(c.client, c.wire, index, 250, true);
+        schedule_links(c.client, c.wire, index, 250);
     }
     release_bytes(doc.text);
     documents[index].text = retain_bytes(text);
@@ -108,7 +109,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
     clear_groups();
     clear_highlights();
-    clear_links();
     update_buffer(file, text, language, cwd, switched);
     lsp::remove_hints(hints, -1);
     colors.clear();
@@ -143,7 +143,10 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     for c in connections {
         if !c.client.initialized { continue; }
         cancel_stale(c);
-        if edited && c.client.focused { schedule_pull(c.client, c.wire, foreground, 250, true); }
+        if edited && c.client.focused {
+            schedule_pull(c.client, c.wire, foreground, 250, true);
+            schedule_links(c.client, c.wire, foreground, 250);
+        }
         if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
     }
 }
@@ -192,6 +195,7 @@ fn stop() {
     clear_highlights();
     clear_groups();
     clear_links();
+    reset_link_requests();
     dap::shutdown();
     answer_prompt("");
     stop_servers();
@@ -244,6 +248,7 @@ fn poll() -> bool {
     poll_action_hints();
     poll_symbols();
     for c in connections { poll_connection(c); }
+    poll_links();
     resume_group();
     resume_command();
     present()

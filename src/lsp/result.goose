@@ -19,7 +19,7 @@ root struct Result {
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
     dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
-    path: u8[>..] = [],
+    path: u8[>..] = [], url: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false,
     edits: Edit[>..] = [],
@@ -52,6 +52,7 @@ fn clear_result() {
     result.refresh_menu = false;
     result.preview = false;
     result.path.clear();
+    result.url.clear();
     result.row = 0;
     result.col = 0;
     result.split = 0;
@@ -78,7 +79,7 @@ fn has_workspace_edits() -> bool {
 }
 
 fn busy() -> bool {
-    result.path.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
+    result.path.len > 0 || result.url.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
     result.menu.len > 0 || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || result.yank.len > 0
 }
 

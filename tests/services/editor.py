@@ -1089,6 +1089,19 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), "print(value)!\n")
 
+    def test_deferred_document_links(self):
+        self.env["LINK_RESOLVE"] = "1"
+        self.file("renamed helper.rs", b"deferred target\n")
+        self.begin()
+        self.send(b"gf")
+        self.expect(b"more text.rs")
+        self.expect(b"deferred target")
+        self.send(b":qa!\r")
+        self.finish()
+        self.transcript("didOpen more%20text.rs", "didOpen renamed%20helper.rs")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("documentLink/resolve"), 1)
+
     def test_document_link(self):
         self.begin()
         self.send(b" k")

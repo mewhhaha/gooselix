@@ -22,6 +22,11 @@ fn decorate(frame: tui::Frame&, file: const u8[:]) {
     for h in git_hunks(file) {
         tui::hunk(frame, h.after_start, h.after_end, vcs::kind(h));
     }
+    if links.len > 0 {
+        var ranges: hx::Range[>..] = [];
+        document_link_ranges(document_index(file), ranges);
+        for r in ranges { tui::highlight(frame, r.anchor, r.head, "markup.link.url"); }
+    }
     if file != buffer.path { return; }
     for r in document_highlights { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     if snippet::running(active) {

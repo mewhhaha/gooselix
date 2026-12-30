@@ -39,7 +39,8 @@ def run(log):
                 assert all(operations["will" + name] for name in ("Create", "Rename", "Delete"))
                 workspace["fileOperations"].update(willCreate=options, willRename=options, willDelete=options)
             result = dict(capabilities=dict(textDocumentSync=dict(change=1, save=True),
-                                             workspace=workspace, hoverProvider=True, documentLinkProvider={},
+                                             workspace=workspace, hoverProvider=True,
+                                             documentLinkProvider=dict(resolveProvider="LINK_RESOLVE" in os.environ),
                                              workspaceSymbolProvider=True, documentSymbolProvider=True,
                                              referencesProvider=True, documentHighlightProvider=True,
                                              codeActionProvider=True,
@@ -218,6 +219,12 @@ def run(log):
             continue
         elif method == "textDocument/documentLink":
             result = [dict(range=span(), target=other)] if p["textDocument"]["uri"] == uri else []
+            if result and "LINK_RESOLVE" in os.environ:
+                result.extend([dict(range=span(), data=17), dict(range=span(), data=19)])
+        elif method == "documentLink/resolve":
+            assert p["data"] == 17
+            time.sleep(0.08)
+            result = dict(p, target=renamed)
         elif method == "textDocument/signatureHelp":
             assert p["context"]["triggerKind"] in (2, 3)
             assert texts[uri].startswith("pr(")

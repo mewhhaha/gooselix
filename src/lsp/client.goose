@@ -31,6 +31,7 @@ root struct Client {
     hints: bool = false, colors: bool = false, highlights: bool = false,
     diagnostic: bool = false, inter_file: bool = false,
     next_pull: event::Debounce = event::Debounce {},
+    next_links: event::Debounce = event::Debounce {},
     all_pulls: event::Debounce = event::Debounce {},
     changed: event::Debounce = event::Debounce {},
     refresh: event::Debounce = event::Debounce {},
@@ -70,6 +71,7 @@ fn reset(client: Client&) {
     client.diagnostic = false;
     client.inter_file = false;
     event::dismiss(client.next_pull);
+    event::dismiss(client.next_links);
     event::dismiss(client.all_pulls);
     event::dismiss(client.changed);
     event::dismiss(client.refresh);

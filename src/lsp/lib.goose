@@ -3,6 +3,7 @@
 namespace lsp;
 
 import std;
+import stdx.uri;
 import lsp_types.lib;
 import core.selection;
 import core.diff;
@@ -151,47 +152,9 @@ fn generate_transaction_from_edits(doc: Document, edits: const TextEdit[:],
 }
 
 fn encode_uri(path: const u8[:], out: u8[>..]&) {
-    out.append("file://");
-    let digits = "0123456789ABCDEF";
-    for c in path {
-        if ascii::is_alpha(c) || ascii::is_digit(c) || c == '/' || c == '-' ||
-           c == '_' || c == '.' || c == '~' || c == ':' {
-            out.push(c);
-        } else {
-            out.push('%');
-            out.push(digits[c >> 4]);
-            out.push(digits[c & 15]);
-        }
-    }
+    let _ = uri::from_file_path(path,out);
 }
 
-fn hex(c: u8) -> i64 {
-    if ascii::is_digit(c) { return c - '0'; }
-    if c >= 'A' && c <= 'F' { return c - 'A' + 10; }
-    if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
-    -1
-}
-
-fn decode_uri(uri: const u8[:], out: u8[>..]&) -> bool {
-    var i = if starts_with(uri, "file:///") { 7 }
-        else if starts_with(uri, "file://localhost/") { 16 }
-        else if starts_with(uri, "file:/") && !starts_with(uri, "file://") { 5 }
-        else { -1 };
-    if i < 0 { return false; }
-    var path: u8[>..] = [];
-    while i < uri.len {
-        let c = uri[i];
-        if c == '#' || c == '?' { break; }
-        if c == 0 { return false; }
-        if c == '%' {
-            if i + 2 >= uri.len { return false; }
-            let a = hex(uri[i + 1]);
-            let b = hex(uri[i + 2]);
-            if a < 0 || b < 0 || (a == 0 && b == 0) { return false; }
-            path.push((a * 16 + b) as u8);
-            i += 3;
-        } else { path.push(c); i++; }
-    }
-    out.append(path);
-    true
+fn decode_uri(value: const u8[:], out: u8[>..]&) -> bool {
+    return uri::to_file_path(value,out);
 }
