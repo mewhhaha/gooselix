@@ -22,9 +22,10 @@ var prompting = false;
 
 fn prompt_active(active: bool) { prompting = active; }
 
-fn work_index(provider: i64, token: json::WireNode?, create: bool) -> i64 {
-    let name,id,numeric,valid = lsp::progress_token(token);
-    if !valid { return -1; }
+fn work_index(provider: i64, token: lsp::ProgressToken, create: bool) -> i64 {
+    let name = token.name;
+    let numeric = token.numeric;
+    let id = token.number;
     var start = -1;
     for work, i in progress {
         if work.provider != provider { continue; }
@@ -78,9 +79,11 @@ fn spinner_ms(file: const u8[:]) -> i64 {
 
 // Only workDoneProgress/create starts a spinner. A concurrent token keeps
 // the same start time even after the first token finishes.
-fn create_progress(provider: i64, token: json::WireNode?) {
-    let index = work_index(provider, token, true);
-    if index < 0 { return; }
+fn create_progress(provider: i64, params: json::WireNode?) -> bool {
+    let token,valid = lsp::progress_token(params,true);
+    if !valid { return false; }
+    let index = work_index(provider,token,true);
+    if index < 0 { return true; }
     progress[index].begun = false;
     svc_pool::release(work_bytes, progress[index].title);
     if progress[index].started < 0 {
@@ -90,6 +93,7 @@ fn create_progress(provider: i64, token: json::WireNode?) {
         }
     }
     event::request_redraw(redraw);
+    true
 }
 
 fn progress_status(client: const lsp::Client&, index: i64, message: const u8[:], present: bool,
@@ -115,10 +119,10 @@ fn progress_status(client: const lsp::Client&, index: i64, message: const u8[:],
 
 fn work_done(client: lsp::Client&, params: json::WireNode?) {
     if prompting { return; }
-    let value .= json::member(params, "value");
-    let kind = rpc::string(value, "kind");
-    if kind != "begin" && kind != "report" && kind != "end" { return; }
-    let token .= json::member(params, "token");
+    let token,valid = lsp::progress_token(params,false);
+    if !valid { return; }
+    let value,kind = lsp::progress_value(params);
+    guard value else { return; }
     let index = work_index(client.id, token, kind == "begin");
     if kind == "begin" && index >= 0 {
         let title = rpc::string(value, "title");

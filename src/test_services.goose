@@ -2831,7 +2831,7 @@ fn notify_work(client: lsp::Client&, data: const u8[:]) {
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     assert(err.len == 0);
-    if json::member(root, "value") == null { svc::create_progress(client.id, json::member(root, "token")); }
+    if json::member(root, "value") == null { assert(svc::create_progress(client.id,root)); }
     else { svc::work_done(client, root); }
 }
 
@@ -6561,6 +6561,62 @@ fn test_transactions() {
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
 
+fn lsp_progress_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var peer = svc::Process {};
+    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    c.client.diagnostic = true;
+    c.wire.handle = 1;
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        c.client.id = rpc::integer(root,"server");
+        svc_pool::set(c.client.name,if c.client.id == 1 { "rust" } else { "lint" });
+        svc::prompt_active(rpc::boolean(root,"prompt"));
+        svc::show_progress = rpc::boolean(root,"show");
+        let params .= json::member(root,"params");
+        var reply: i64 = 0;
+        if rpc::boolean(root,"create") {
+            let count = c.wire.packets.len;
+            svc::language_request(c,json::member(root,"server"),"window/workDoneProgress/create",params);
+            assert(c.wire.packets.len == count+1);
+            let data = rpc::packet_data(rpc::packets(c.wire)[count]);
+            if find(data,"\"error\"") >= 0 {
+                assert(find(data,"\"code\":-32700") >= 0 && find(data,"Malformed method call: window/workDoneProgress/create") >= 0);
+                reply = -1;
+            } else {
+                assert(find(data,"\"result\":null") >= 0);
+                reply = 1;
+            }
+        } else { svc::language_notification(c,"$/progress",params); }
+        var active = 0;
+        var started = false;
+        for task in svc::progress {
+            if task.provider != c.client.id { continue; }
+            active++;
+            if task.started >= 0 { started = true; }
+        }
+        let refresh = event::due(c.client.all_pulls,rpc::now());
+        var status: u8[>..] = [];
+        let _,present = event::receive(svc::messages,status);
+        assert(event::pending(svc::messages) == 0);
+        var row: u8[>..] = [];
+        format(row,"[",reply,",",active,",",started,",",refresh,",");
+        if present { json::format_string(row,status); } else { row.append("null"); }
+        row.push(']');
+        print(row);
+    }
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc_pool::clear(c.client.name);
+    svc::clear_progress();
+    assert_reusable(svc::work_bytes);
+}
+
 fn thread_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6677,6 +6733,7 @@ fn workspace_argument_cases() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--lsp-progress" { lsp_progress_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }

@@ -111,7 +111,10 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
     if method == req::WorkspaceConfiguration { lsp::configuration(c.client, params, reply); }
     else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client, reply); }
     else if method == req::WorkDoneProgressCreate {
-        create_progress(c.client.id, json::member(params, "token"));
+        if !create_progress(c.client.id,params) {
+            error = rpc::PARSE_ERROR;
+            format(reply,"Malformed method call: ",method);
+        }
     } else if method == req::ShowMessageRequest {
         if show_message(c, id, params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
