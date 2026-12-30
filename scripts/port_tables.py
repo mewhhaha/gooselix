@@ -284,7 +284,7 @@ def language_table(root):
                          formatter.get("command", ""), "".join(arg + "\0" for arg in formatter.get("args", [])),
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
-                         else ("" if pairs is False else "default"),
+                         else ("default" if pairs is True else "inherit"),
                          lang.get("grammar", lang["name"]), lang.get("injection-regex", ""),
                          int(wrap.get("enable", -1)), int(wrap.get("wrap-at-text-width", -1)),
                          wrap.get("max-wrap", -1), wrap.get("max-indent-retain", -1),

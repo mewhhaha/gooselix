@@ -1162,7 +1162,9 @@ comment-tokens = "--"
         self.assertEqual(self.snapshot("ix<esc>%<space>C", "foo.gx")["text"], "(* x *)")
         self.assertEqual(self.snapshot("i{- x -}<esc>%<space>C", "foo.gx")["text"], "x")
         self.assertEqual(self.snapshot("i(<esc>", "foo.gx")["text"], "()")
-        self.assertEqual(self.snapshot("i[<esc>", "foo.gx")["text"], "[")
+        # No syntax layer exists for this custom language. Helix falls
+        # back to the editor's auto-pairs even with an explicit table.
+        self.assertEqual(self.snapshot("i[<esc>", "foo.gx")["text"], "[]")
         self.assertEqual(self.snapshot("i<tab><esc>", "foo.gx")["text"], "   ")
         self.assertEqual(self.snapshot("iword<esc>:fmt<ret>", "foo.gx")["text"], "WORD")
         self.assertEqual(self.snapshot("ix<esc>:w<ret>", "foo.gx")["text"], "X\n")

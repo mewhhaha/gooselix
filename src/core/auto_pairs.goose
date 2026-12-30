@@ -158,7 +158,7 @@ fn pair_key(ch: i64, configured: const u8[:]) -> bool {
         }
         for i in syntax::language_count() {
             let keys = syntax::language(i).pairs;
-            if keys == "default" { continue; }
+            if keys == "inherit" || keys == "default" { continue; }
             var p = 0;
             while p < keys.len {
                 let key,next = decode_char(keys,p);

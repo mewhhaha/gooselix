@@ -348,8 +348,12 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     let doc = e.docs[e.doc];
     let id = if ch == -2 || e.ranges.len == 0 { doc.language }
              else { hx::pair_language(active_text(e),e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
-    if id >= 0 && syntax::language(id).pairs != "default" {
-        load_pairs(syntax::language(id).pairs,e.pairs);
+    // Document::auto_pairs uses the primary syntax layer when available.
+    // False and an absent language setting both fall back to the editor.
+    // True selects Helix's built-in map, even with custom editor pairs.
+    let pairs = if id < 0 { "inherit" } else { syntax::language(id).pairs };
+    if pairs != "inherit" && ts::available(syntax::language_name(doc.language)) {
+        load_pairs(pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }
 }
 

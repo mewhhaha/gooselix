@@ -162,7 +162,7 @@ def profile(g):
                     for key in ("name", "completion", "default"):
                         option.setdefault(key, None)
     pairs = d["pairs"]
-    if pairs != "default":
+    if pairs not in ("inherit", "default"):
         d["pairs"] = dict(zip(pairs[::2], pairs[1::2], strict=True))
     d["globs"] = (
         "\n".join(x if x.startswith(("/", "*/")) else "*/" + x for x in d["globs"].split("\n"))
@@ -186,10 +186,12 @@ def refprofile(ref):
     indent = p.get("indent") or {}
     fmt = p.get("formatter", {})
     pairs = ref.get("pairs")
-    if pairs in (None, True):
+    # AutoPairConfig::Enable(false) deserializes as None, leaving
+    # the editor-level map in effect. An empty table is a custom map.
+    if pairs is True:
         pairs = "default"
-    elif pairs is False:
-        pairs = {}
+    elif pairs is None or pairs is False:
+        pairs = "inherit"
 
     def opt(x):
         return -1 if x is None else int(x)
@@ -233,16 +235,16 @@ def refprofile(ref):
 SUITES = {
     "defaults": (
         cases.defaults_cases,
-        "eba3ec4bf633d254b8b354951b8c2d1615b4ed5404016b5292d9755c95f4b86d",
+        "f04c0cbc85ea5d7a41c881f02d6c64899f4828b4a66829a3a555b5df090f598e",
     ),
-    "profiles": (cases.variants, "b3d668fabfcd1750c8dea9bd2a1b6a3b41549c82bf449c7f6625b27cbcf315d3"),
+    "profiles": (cases.variants, "ef7cc25d5d1c58ffaf3fbd67cd22dcc2c844c8e2d83722d8cf59a51c06a8af19"),
     "services": (
         cases.service_variants,
         "24e81e0b1e09dbd14b755238f7886731dcb4b10e27f4073db612f0a6f1a7c753",
     ),
     "debuggers": (
         cases.debugger_variants,
-        "08440f329b8d236cc6b00831193476776cb7144f4ee3906eadd0b9e4e0edc84e",
+        "41c3b45c5d9dce9b3162df0fc64e0899d634ad4aaa61c69872467e31f920fda7",
     ),
 }
 

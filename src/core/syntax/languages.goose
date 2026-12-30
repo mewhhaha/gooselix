@@ -65,7 +65,7 @@ fn language(id: i64) -> Language {
     var lang = Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
         comment:"",comment_tokens:"",block_start:"",block_end:"",block_tokens:"",text_width:-1,
-        formatter:"",arguments:"",auto_format:false,pairs:"default",grammar:"",injection_regex:"",
+        formatter:"",arguments:"",auto_format:false,pairs:"inherit",grammar:"",injection_regex:"",
         soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };
     if id < 0 { return lang; }
@@ -220,7 +220,8 @@ fn read_pairs(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> b
             data.append(right);
             i = t.entries[i].next;
         }
-    } else if toml::flag(t,id) != 0 { return false; }
+    } else if toml::flag(t,id) == 0 { data.append("inherit"); }
+    else { return false; }
     row.pairs = Field { start:at,end:data.len };
     true
 }
