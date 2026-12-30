@@ -45,6 +45,10 @@ struct Directory { name: u8[..4096] = "" }
 
 struct Visit { view: i64, doc: i64 }
 
+// The position in the encoded key stream is a byte offset. The
+// replacement distances use Unicode scalar counts, like Ropey.
+struct CompletionChange { event: i64, before: i64, after: i64, first: i64, end: i64 }
+
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
 // The path is fixed for :write-as, but :write follows any rename
@@ -148,6 +152,8 @@ root struct Editor {
     last_char: i64 = -1,
     last_count: i64 = 1,
     last_insert: u8[>..] = [],
+    insert_changes: CompletionChange[>..] = [],
+    insert_text: u8[>..] = [],
     insert_count: i64 = 1,
     recording: i64 = -1,
     macro_keys: u8[>..] = [],
@@ -216,6 +222,13 @@ root struct Editor {
     last_title: u8[>..] = [],
     completion: bool = false,
     completion_start: i64 = 0,
+    completion_doc: i64 = -1,
+    completion_revision: i64 = -1,
+    completion_pending: i64 = -1,
+    completion_step: i64 = 0,
+    completion_before: hx::Revision = hx::Revision {},
+    completion_ranges: hx::Range[>..] = [],
+    completion_primary: i64 = 0,
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
     drag_anchor: i64 = -1,

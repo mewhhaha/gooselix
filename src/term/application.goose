@@ -18,6 +18,7 @@ import term.commands.global_search;
 import term.commands.inspect;
 import term.commands.insert;
 import term.commands.macros;
+import term.commands.repeat;
 import term.commands.movement;
 import term.commands.typed;
 import term.configuration;
@@ -116,9 +117,15 @@ fn app_key(e: Editor&, key: const u8[:]) {
         let action = if key == "tab" { "goto_next_tabstop" } else { "goto_prev_tabstop" };
         if invoke_service(e,action,"") { return; }
     }
-    if e.mode == Mode.Insert && svc::before_insert(e.ranges,keys::character(key) >= 0) {
-        service_result(e);
-        sync_services(e);
+    if e.mode == Mode.Insert && svc::placeholder_pending {
+        // The snippet callback is a fallback. Bound commands run without
+        // replacing a placeholder, unbound modified characters still can.
+        let replace = keys::printable(key) >= 0 && keys::override_index(e.config,"insert",e.prefix,key) < 0 &&
+                      keys::lookup("insert",e.prefix,key) < 0;
+        if svc::before_insert(e.ranges,replace) {
+            service_result(e);
+            sync_services(e);
+        }
     }
     let editing = e.picker.len == 0 && e.prompt_kind.len == 0;
     handle_key(e,key);
@@ -151,7 +158,11 @@ fn app_key(e: Editor&, key: const u8[:]) {
 fn dispatch(e: Editor&, key: const u8[:]) {
     app_key(e,key);
     var replay: u8[>..] = [];
-    while !e.quit && next_replay(e,replay) { app_key(e,replay); }
+    while !e.quit && next_replay(e,replay) {
+        let frame = e.replaying[e.replaying.len-1];
+        app_key(e,replay);
+        if frame.name == -3 { repeat_completion(e,frame.pos-frame.first); }
+    }
 }
 
 fn run_keys(e: Editor&, keys: const u8[:]) -> bool {

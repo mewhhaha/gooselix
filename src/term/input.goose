@@ -9,6 +9,7 @@ import term.keymap.default;
 import term.commands;
 import term.commands.insert;
 import term.commands.macros;
+import term.commands.repeat;
 import term.commands.word;
 import term.prompt;
 import term.picker;
@@ -76,7 +77,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     clear_status(e);
     if e.labels.len > 0 { label_key(e,key); return; }
     let mode = e.mode;
-    if mode == Mode.Insert { keys::encode(key,e.last_insert); }
+    if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if e.pending.len > 0 {
         if !character_callback(e,key) { finish_action(e); }
         if e.pending.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
@@ -135,8 +136,10 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
         e.pending_keys.append(key);
     }
-    if e.mode == Mode.Insert && mode != Mode.Insert {
+    if e.mode == Mode.Insert && mode != Mode.Insert && !repeating_insert(e) {
         e.last_insert.clear();
+        e.insert_changes.clear();
+        e.insert_text.clear();
         if e.prefix.len > 0 {
             for part in split(e.prefix,' ') { keys::encode(part,e.last_insert); }
         }

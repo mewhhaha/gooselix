@@ -1465,6 +1465,26 @@ enable = {str(enabled).lower()}
     def test_refilter_incomplete(self):
         self.refilter("incomplete", b"i", "priority()\n")
 
+    def repeat_completion(self, keys, expected):
+        self.source.write_text("pr\npr\n")
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r")
+        self.expect(b"input")
+        self.send(keys + b"\x1b[27uj.:wq\r")
+        self.finish()
+        self.transcript("completion", "didChange")
+        self.assertEqual(self.source.read_text(), expected)
+        self.assertEqual((self.root / "peer.log").read_text().count("textDocument/completion"), 1)
+
+    def test_repeat_completion(self):
+        self.repeat_completion(b"value\t", "print(value)\nprint(input)value\n")
+
+    def test_repeat_completion_modified_key(self):
+        self.repeat_completion(b"\x0e", "print(n)\nprint(input)n\n")
+
     def test_snippet(self):
         self.begin()
         self.send(b"A\x18")

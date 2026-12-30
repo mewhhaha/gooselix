@@ -85,6 +85,8 @@ The sixth command ran 118,986 comparisons with no differences. Four additional i
 
 The offline suite also checks seven inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
+The completion checks cover 129 insert sessions, including filtered word suggestions, Unicode prefixes, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.
+
 The build also runs 6,415 macro parser cases. These include the 53 named key codes extracted from `helix-view/src/input.rs`, all modifier orders and combinations, and malformed names and function keys. Run `python3 -B tests/keys.py --reference-dir ../helix/target/debug/deps` to check the canonical recordings and parser errors directly against a built copy of `helix-view`.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.

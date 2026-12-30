@@ -27,6 +27,7 @@ import view.sync;
 import view.register;
 import stdx.path;
 import term.commands.typed;
+import term.commands.repeat;
 import term.commands.goto_file;
 import term.commands.movement;
 import term.handlers.shell;
@@ -129,8 +130,8 @@ fn service_result(e: Editor&) {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
             if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
+            if !e.completion { completion_point(e); }
             e.completion = true;
-            e.completion_start = cursor(e);
             e.completion_items.clear();
             e.completion_items.append(svc::result.menu);
             e.completion_selected = -1;
@@ -156,6 +157,7 @@ fn service_result(e: Editor&) {
 }
 
 fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
+    if cmd == "completion" && repeating_insert(e) { return true; }
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
@@ -219,6 +221,7 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
         svc::accept(e.completion_selected);
+        remember_completion(e);
         e.completion = false;
         e.completion_items.clear();
         service_result(e);
