@@ -23,10 +23,11 @@ fn change_code(kind: ChangeKind) -> u8 {
 
 // File names may contain any byte except NUL, including LF or tabs.
 // Keep both source names for a staged rename followed by another move.
-fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[:]) -> bool {
+fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[:],
+                  attrs: const u8[:], auto_crlf: bool) -> bool {
     var packet: u8[>..] = [];
     var ok = true;
-    let valid = merged_status(root, raw, blobs) { c =>
+    let valid = merged_status(root, raw, blobs, attrs, auto_crlf) { c =>
         let size = 5 + c.path.len + c.from.len + c.via.len;
         if size > 32768 { ok = false; }
         if ok && packet.len + size > 32768 {
@@ -72,13 +73,14 @@ fn status_rows<F>(data: const u8[:]) -> bool {
     true
 }
 
-fn submit_status(task: StatusTask&, root: const u8[:], raw: const u8[:], blobs: const u8[:]) -> bool {
+fn submit_status(task: StatusTask&, root: const u8[:], raw: const u8[:], blobs: const u8[:],
+                 attrs: const u8[:] = "", auto_crlf: bool = false) -> bool {
     var fd: i32[1] = [-1];
     let pid = unix::hx_writer_start(fd[..]);
     if pid < 0 { return false; }
     if pid == 0 {
         let _ = unix::hx_worker_isolate(fd[0]);
-        let ok = compute_status(fd[0], root, raw, blobs);
+        let ok = compute_status(fd[0], root, raw, blobs, attrs, auto_crlf);
         unix::hx_writer_exit(if ok { 0 } else { 1 });
         abort("status worker did not exit");
     }

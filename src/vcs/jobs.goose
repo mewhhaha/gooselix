@@ -5,8 +5,13 @@ namespace vcs;
 import vcs.git;
 import platform.linux;
 import vcs.process;
+import vcs.submodules;
 
-enum Step { Idle, Head, Tree, Blob, Attributes, AutoCRLF, Root, Drivers, Status, IndexBlobs, Complete }
+enum Step {
+    Idle, Head, Tree, Blob, Attributes, AutoCRLF,
+    Root, Drivers, Status, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    MoveAttributes, MoveEol, IndexBlobs, Complete,
+}
 root struct GitJob {
     step: Step = Step.Idle,
     document: i64 = -1, ticket: i64 = 0,
@@ -16,6 +21,9 @@ root struct GitJob {
     oid: u8[..64] = [], relative: u8[>..] = [], attr: Attributes = Attributes {},
     trusted: bool = false, success: bool = false,
     queries: u8[>..] = [], written: i64 = 0,
+    move_attrs: u8[>..] = [], auto_crlf: bool = false,
+    modules: Submodules = Submodules {},
+    is_status: bool = false, have_listing: bool = false,
 }
 
 fn release_job(job: GitJob&) {
@@ -39,6 +47,13 @@ fn cancel_job(job: GitJob&) {
     job.branch.clear();
     job.queries.clear();
     job.written = 0;
+    job.move_attrs.clear();
+    job.auto_crlf = false;
+    job.modules.entries.clear();
+    job.modules.names.clear();
+    job.modules.cursor = -1;
+    job.is_status = false;
+    job.have_listing = false;
     job.trusted = false;
     job.success = false;
     job.oid.clear();
@@ -78,6 +93,7 @@ fn start_base(job: GitJob&, path: const u8[:], trusted: bool) {
 fn start_status(job: GitJob&, cwd: const u8[:]) {
     cancel_job(job);
     job.cwd.append(cwd);
+    job.is_status = true;
     job.deadline = clock_ns() + 30000000000;
     next_step(job, Step.Root, "rev-parse\x00--show-toplevel");
 }
@@ -135,6 +151,28 @@ fn base_response(job: GitJob&, code: i64) {
     } else { finish_job(job, false); }
 }
 
+// Keep the raw status in data throughout the optional steps. A failed
+// auxiliary command must not hide an otherwise usable changed-files list.
+fn optional_step(job: GitJob&, step: Step, args: const u8[:]) {
+    next_step(job, step, args);
+    if job.step == Step.Complete { job.success = true; }
+}
+
+fn query_renames(job: GitJob&) {
+    job.output.clear();
+    job.written = 0;
+    if index_queries(job.data, job.queries, true) {
+        optional_step(job, Step.MoveAttributes, MOVE_ATTRIBUTES);
+    } else { finish_job(job, true); }
+}
+
+fn query_module(job: GitJob&) {
+    if !select_module(job.modules, job.cwd) { query_renames(job); return; }
+    var args: u8[>..] = [];
+    format(args, "-C\x00", module_path(job.modules), "\x00", DRIVER_KEYS);
+    optional_step(job, Step.ModuleDrivers, args);
+}
+
 fn status_response(job: GitJob&, code: i64) {
     if job.step == Step.Root {
         job.cwd.clear();
@@ -148,13 +186,54 @@ fn status_response(job: GitJob&, code: i64) {
         var args: u8[>..] = [];
         status_arguments(job.output, args);
         next_step(job, Step.Status, args);
-    } else if job.step == Step.Status && code == 0 && index_queries(job.output, job.queries) {
+    } else if job.step == Step.Status && code == 0 {
         job.data.append(job.output);
-        next_step(job, Step.IndexBlobs, index_contents(job.queries));
-        if job.step == Step.Complete { job.success = true; }
+        job.have_listing = true;
+        if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
+        else { query_renames(job); }
+    } else if job.step == Step.ModulePaths {
+        if code == 0 { module_config(job.modules, job.output, true); }
+        if job.modules.entries.len == 0 { query_renames(job); }
+        else { optional_step(job, Step.ModuleOptions, SUBMODULE_OPTIONS); }
+    } else if job.step == Step.ModuleOptions {
+        if code == 0 { module_config(job.modules, job.output, false); }
+        var args: u8[>..] = [];
+        if module_files(job.modules, args) { optional_step(job, Step.ModuleFiles, args); }
+        else { query_renames(job); }
+    } else if job.step == Step.ModuleFiles {
+        if code == 0 { module_index(job.modules, job.output, job.data); }
+        query_module(job);
+    } else if job.step == Step.ModuleDrivers {
+        if code != 0 && code != 1 { query_module(job); return; }
+        var args: u8[>..] = [];
+        format(args, "-C\x00", module_path(job.modules), "\x00");
+        disable_drivers(job.output, args);
+        args.append("status\x00--porcelain=v2\x00-z\x00--no-renames\x00--ignore-submodules=dirty\x00");
+        if job.modules.entries[job.modules.cursor].ignore == Ignore.Untracked { args.append("--untracked-files=no"); }
+        else { args.append("--untracked-files=normal"); }
+        optional_step(job, Step.ModuleStatus, args);
+    } else if job.step == Step.ModuleStatus {
+        if code == 0 && job.output.len > 0 {
+            let path = module_path(job.modules);
+            if path.len + 48 <= unix::document_limit() - job.data.len {
+                format(job.data, "1 .M S.M. 160000 160000 160000 0 0 ", path, "\x00");
+            }
+        }
+        query_module(job);
+    } else if job.step == Step.MoveAttributes {
+        if code == 0 { job.move_attrs.append(job.output); }
+        job.queries.clear();
+        job.written = 0;
+        optional_step(job, Step.MoveEol, "config\x00--get\x00core.autocrlf");
+    } else if job.step == Step.MoveEol {
+        if code == 0 {
+            if ends_with(job.output, "\n") { job.output.pop_n(1); }
+            let value = job.output[..];
+            job.auto_crlf = value == "true" || value == "on" || value == "yes" || value == "1" || value == "input";
+        }
+        let _ = index_queries(job.data, job.queries);
+        optional_step(job, Step.IndexBlobs, INDEX_CONTENTS);
     } else if job.step == Step.IndexBlobs {
-        // Old Git versions without -Z still provide a complete porcelain
-        // listing. Fall back to deletion/untracked rows when necessary.
         if code != 0 { job.output.clear(); }
         finish_job(job, true);
     } else { finish_job(job, code == 0); }
@@ -162,7 +241,7 @@ fn status_response(job: GitJob&, code: i64) {
 
 fn abort_job(job: GitJob&) {
     // Preserve the status listing if only optional rename matching failed.
-    let partial = job.step == Step.IndexBlobs;
+    let partial = job.have_listing;
     if partial { job.output.clear(); }
     finish_job(job, partial);
 }
@@ -205,9 +284,19 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
         }
         proc::release(job.handle);
         job.handle = 0;
-        if job.step == Step.Root || job.step == Step.Drivers || job.step == Step.Status || job.step == Step.IndexBlobs {
-            status_response(job, code);
-        } else { base_response(job, code); }
+        if job.is_status { status_response(job, code); }
+        else { base_response(job, code); }
     }
     job.step == Step.Complete
+}
+
+// Synchronous callers use the same plumbing and optional transforms as
+// the interactive picker, including the original snapshot's object IDs.
+fn for_each_changed_file<F>(cwd: const u8[:]) -> bool {
+    var job = GitJob {};
+    start_status(job, cwd);
+    if !pump_job(job, true) || !job.success { cancel_job(job); return false; }
+    let valid = merged_status(job.cwd, job.data, job.output, job.move_attrs, job.auto_crlf) { change => F(change) };
+    cancel_job(job);
+    valid
 }

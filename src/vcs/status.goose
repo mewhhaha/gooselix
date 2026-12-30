@@ -8,6 +8,7 @@ import stdx.path;
 import stdx.fs;
 import platform.linux;
 import vcs.diff;
+import vcs.attributes;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
 
@@ -40,62 +41,112 @@ fn change_kind(c: u8) -> ChangeKind {
     }
 }
 
+let REGULAR: u8 = 1;
+let LINK: u8 = 2;
+let NO_REWRITE: u8 = 0;
+let INDEX_CONTENTS: const u8[:] = "cat-file\x00--batch";
+
+fn empty_blob(oid: const u8[:]) -> bool {
+    oid == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" ||
+    oid == "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+}
+
+// Porcelain v2 retains the index mode (including symlinks), object ID,
+// intent-to-add state and all four modes of an unmerged path. Only the
+// metadata fields are space-separated. Paths occupy the rest of the record.
 fn parse_status<F>(data: const u8[:]) -> bool {
     var p = 0;
     while p < data.len {
-        if p + 3 > data.len || data[p + 2] != ' ' { return false; }
-        let x = data[p];
-        let y = data[p + 1];
-        p += 3;
         let size = find(data[p..], "\x00");
-        if size <= 0 { return false; }
-        let path = data[p..p + size];
+        if size <= 2 || data[p + 1] != ' ' { return false; }
+        let row = data[p..p + size];
+        let marker = p + 3;
         p += size + 1;
-        if x == '!' { continue; }
-        var original: const u8[:] = data[..0];
-        if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+        if row[0] == '!' { continue; }
+        let none = ChangeKind.None;
+        if row[0] == '?' {
+            if !F(FileChange { path: row[2..], staged: none, unstaged: ChangeKind.Untracked, .. },
+                  REGULAR, row[..0], -1) { break; }
+            continue;
+        }
+        let count = match row[0] { '1' => 8, '2' => 9, 'u' => 10, _ => 0 };
+        if count == 0 { return false; }
+        var fields: const u8[:][..10] = [];
+        var at = 0;
+        for i in count {
+            let end = find(row[at..], " ");
+            if end <= 0 { return false; }
+            fields.push(row[at..at + end]);
+            at += end + 1;
+        }
+        let path = row[at..];
+        if path.len == 0 || fields[1].len != 2 { return false; }
+        if row[0] == 'u' {
+            // gix's directory walk reports paths without an 'ours' index
+            // entry as untracked when a copy remains in the worktree.
+            let untracked = fields[4] == "000000" && fields[6] != "000000";
+            let kind = if untracked { ChangeKind.Untracked } else { ChangeKind.Conflict };
+            if !F(FileChange { path: path, staged: none, unstaged: kind, .. }, NO_REWRITE, row[..0], -1) { break; }
+            continue;
+        }
+        let x = fields[1][0];
+        let y = fields[1][1];
+        let mode = if fields[4] == "120000" { LINK }
+                   else if fields[4] == "160000" { NO_REWRITE } else { REGULAR };
+        var original = row[..0];
+        var staged = change_kind(x);
+        var unstaged = change_kind(y);
+        if row[0] == '2' {
             let from_len = find(data[p..], "\x00");
             if from_len <= 0 { return false; }
             original = data[p..p + from_len];
             p += from_len + 1;
+            // Git folds intent-to-add destinations into worktree renames.
+            // gix keeps the removed index entry and the intent separate.
+            if y == 'R' {
+                if !F(FileChange { path: original, staged: none, unstaged: ChangeKind.Deleted, .. },
+                      mode, fields[7], -1) { break; }
+                original = row[..0];
+                unstaged = ChangeKind.Untracked;
+            } else if x == 'R' && empty_blob(fields[6]) {
+                // gix::diff::Rewrites excludes empty source blobs.
+                if !F(FileChange { path: original, staged: ChangeKind.Deleted, unstaged: none, .. },
+                      NO_REWRITE, row[..0], -1) { break; }
+                original = row[..0];
+                staged = ChangeKind.Added;
+            }
         }
-        let conflict = x == 'U' || y == 'U' || (x == y && (x == 'D' || x == 'A'));
-        let change = FileChange {
-            path: path,
-            from: original,
-            staged: if x == '?' || conflict { ChangeKind.None } else { change_kind(x) },
-            unstaged: if conflict { ChangeKind.Conflict } else if x == ' ' && y == 'A' { ChangeKind.Untracked }
-                      else { change_kind(y) },
-        };
-        if !F(change) { break; }
+        if y == 'A' { unstaged = ChangeKind.Untracked; }
+        let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged, .. };
+        let source_mode = if unstaged == ChangeKind.Untracked { NO_REWRITE } else { mode };
+        if !F(change, source_mode, fields[7], marker) { break; }
     }
     true
 }
 
-// helix-vcs/src/git.rs::status compares HEAD to the index and the index
-// to the worktree separately. Git's porcelain format reports the first set
-// of renames, but an ordinary worktree move is a deletion + an untracked
-// path. Ask for the deleted index blobs in one read-only plumbing command.
-fn index_contents(queries: const u8[:]) -> const u8[:] {
-    // All Git versions support LF-framed batch queries. Use -Z only when
-    // an index name contains a literal line ending. Blob bodies are always
-    // size-delimited, so binary contents work with both formats.
-    if queries.len > 0 && queries[queries.len - 1] == 0 { return "cat-file\x00--batch\x00-Z"; }
-    "cat-file\x00--batch"
-}
-
-fn index_queries(data: const u8[:], out: u8[>..]&) -> bool {
+// Read the exact blobs identified in this status snapshot. An object ID
+// never needs path quoting or Git's newer NUL-delimited cat-file protocol.
+fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false) -> bool {
     out.clear();
     var destinations = false;
-    let valid = parse_status(data) { c =>
-        if c.unstaged == ChangeKind.Deleted { format(out, ":", c.path, "\x00"); }
-        if c.unstaged == ChangeKind.Untracked { destinations = true; }
-        true
+    var sources = false;
+    var usable = true;
+    let valid = parse_status(data) { c, mode, oid, marker =>
+        if c.unstaged == ChangeKind.Deleted {
+            sources = true;
+            usable = oid.len == 40 || oid.len == 64;
+            for digit in oid {
+                if !((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f')) { usable = false; }
+            }
+            if usable && !names { format(out, oid, "\n"); }
+        }
+        if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
+            destinations = true;
+            if names { format(out, c.path, "\x00"); }
+        }
+        usable
     };
-    if !valid || !destinations { out.clear(); }
-    else if find(out, "\n") < 0 && find(out, "\r") < 0 {
-        for &c in out { if c == 0 { c = '\n'; } }
-    }
+    if !valid || !sources || !destinations || !usable { out.clear(); }
     out.len > 0
 }
 
@@ -116,7 +167,7 @@ fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candi
         if fields.len != 3 || (fields[0].len != 40 && fields[0].len != 64) { return false; }
         let size, ok = parse_int(fields[2]);
         if !ok || size < 0 || size >= blobs.len - p || blobs[p + size] != delimiter[0] { return false; }
-        if fields[1] == "blob" { out.push(Candidate { entry: i, a: p, b: p + size, .. }); }
+        if fields[1] == "blob" && size > 0 { out.push(Candidate { entry: i, a: p, b: p + size, .. }); }
         p += size + 1;
     }
     p == blobs.len
@@ -130,15 +181,82 @@ fn rename(entries: FileChange[:], source: i64, target: i64) {
     entries[target].from = entries[source].path;
 }
 
-fn read_candidate(cwd: const u8[:], name: const u8[:], out: u8[>..]&, budget: i64&) -> bool {
+let AUTO_TEXT: u8 = 3;
+let FORCED_TEXT: u8 = 4;
+let MOVE_ATTRIBUTES: const u8[:] = "check-attr\x00-z\x00--stdin\x00text\x00crlf\x00eol";
+
+// check-attr --stdin emits triples in query order. Consume only one
+// destination at a time, keeping this independent of the total row count.
+fn move_text_mode(attrs: const u8[:], at: i64&, name: const u8[:], auto_crlf: bool) -> u8 {
+    var text = Text.Default;
+    var eol = false;
+    for i in 3 {
+        if at >= attrs.len { break; }
+        var values: const u8[:][..3] = [];
+        for part in 3 {
+            let size = find(attrs[at..], "\x00");
+            if size < 0 { at = attrs.len; return REGULAR; }
+            values.push(attrs[at..at + size]);
+            at += size + 1;
+        }
+        if values[0] != name { at = attrs.len; return REGULAR; }
+        if values[1] == "text" || (values[1] == "crlf" && text == Text.Default) {
+            text = text_attr(values[2]);
+        }
+        if values[1] == "eol" { eol = values[2] == "lf" || values[2] == "crlf"; }
+    }
+    if text == Text.Binary { return REGULAR; }
+    if text == Text.Auto { return AUTO_TEXT; }
+    if text == Text.Enabled || text == Text.Input || eol { return FORCED_TEXT; }
+    if auto_crlf { return AUTO_TEXT; }
+    REGULAR
+}
+
+fn clean_crlf(data: u8[>..]&, mode: u8) {
+    if (mode != AUTO_TEXT && mode != FORCED_TEXT) || find(data, "\r\n") < 0 { return; }
+    if mode == AUTO_TEXT {
+        var printable = 0;
+        var controls = 0;
+        for c, i in data {
+            if c == 0 || (c == '\r' && (i + 1 == data.len || data[i + 1] != '\n')) { return; }
+            if c == '\r' || c == '\n' { continue; }
+            if (c < 32 && c != '\t' && c != 8 && c != 12 && c != 27) || c == 127 { controls++; }
+            else { printable++; }
+        }
+        if printable / 128 < controls { return; }
+    }
+    var cursor = 0;
+    for c, i in data {
+        if c == '\r' && i + 1 < data.len && data[i + 1] == '\n' { continue; }
+        data[cursor] = c;
+        cursor++;
+    }
+    data.pop_n(data.len - cursor);
+}
+
+fn read_candidate(cwd: const u8[:], name: const u8[:], mode: u8, out: u8[>..]&, budget: i64&) -> u8 {
     var file: u8[>..] = [];
     path::join(cwd, name, file);
     let meta = path::metadata(file, false);
-    if !path::regular(meta) || meta.size > budget || meta.size > unix::document_limit() { return false; }
+    if !meta.exists || meta.size <= 0 || meta.size > budget || meta.size > unix::document_limit() {
+        return NO_REWRITE;
+    }
     out.clear();
-    if !disk::read(file, meta, out) || out.len > budget { return false; }
+    if (meta.mode & 0xf000) == 0xa000 {
+        // The blob of a symlink is the link text itself. Never follow it.
+        var link: u8[4096] = [0;4096];
+        let n = unix::hx_readlink(file, link[..]);
+        if n <= 0 || n >= link.len || n > budget { return NO_REWRITE; }
+        out.append(link[..n]);
+        budget -= n;
+        return LINK;
+    }
+    if !path::regular(meta) || !disk::read(file, meta, out) || out.len > budget || out.len == 0 {
+        return NO_REWRITE;
+    }
     budget -= out.len;
-    true
+    clean_crlf(out, mode);
+    REGULAR
 }
 
 fn similar(old: const u8[:], new: const u8[:], budget: i64&) -> bool {
@@ -158,12 +276,12 @@ fn similar(old: const u8[:], new: const u8[:], budget: i64&) -> bool {
     true
 }
 
-fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
+fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const u8[:]) {
     if blobs.len == 0 { return; }
     var candidates: Candidate[>..] = [];
     if !index_candidates(entries, blobs, candidates) || candidates.len == 0 { return; }
     // A compact collision chain keeps one slot per deleted blob. Compare
-    // the bytes before accepting a match, including empty binary blobs.
+    // the mode and bytes before accepting a match, including binary blobs.
     var exact: u32[>..] = [];
     exact.resize(candidates.len + candidates.len / 2 + 1, 0);
     for back in candidates.len {
@@ -180,14 +298,15 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
     var targets = 0;
     for &entry, i in entries {
         if sources <= 0 { return; }
-        if entry.unstaged != ChangeKind.Untracked { continue; }
-        if !read_candidate(cwd, entry.path, data, budget) { continue; }
+        if entry.unstaged != ChangeKind.Untracked || modes[i] == NO_REWRITE { continue; }
+        let kind = read_candidate(cwd, entry.path, modes[i], data, budget);
+        if kind == NO_REWRITE { continue; }
         let slot = (data[..].hash() % (exact.len as u64)) as i64;
         var id = (exact[slot] as i64) - 1;
         var prior = -1;
         while id >= 0 {
             let src = candidates[id];
-            if blobs[src.a..src.b] == data {
+            if modes[src.entry] == kind && blobs[src.a..src.b] == data {
                 rename(entries, src.entry, i);
                 if prior < 0 { exact[slot] = (src.next + 1) as u32; }
                 else { candidates[prior].next = src.next; }
@@ -197,7 +316,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
             prior = id;
             id = src.next;
         }
-        if id < 0 { targets++; }
+        if id < 0 && kind == REGULAR { targets++; }
     }
     // gix's rewrite settings use a 50% line-based similarity threshold
     // and a limit of 1,000 candidate pairs after exact matches.
@@ -205,9 +324,10 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
     var compare_budget = 32 * 1024 * 1024;
     for &entry, i in entries {
         if sources <= 0 { return; }
-        if entry.unstaged != ChangeKind.Untracked || !read_candidate(cwd, entry.path, data, budget) { continue; }
+        if entry.unstaged != ChangeKind.Untracked || modes[i] == NO_REWRITE ||
+           read_candidate(cwd, entry.path, modes[i], data, budget) != REGULAR { continue; }
         for src in candidates {
-            if entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
+            if modes[src.entry] != REGULAR || entries[src.entry].unstaged != ChangeKind.Deleted { continue; }
             if similar(blobs[src.a..src.b], data, compare_budget) {
                 rename(entries, src.entry, i);
                 sources--;
@@ -217,12 +337,24 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:]) {
     }
 }
 
+// PathBuf's BTreeMap order compares path components. A separator ends
+// the component before any extension or suffix (a/b precedes a-z).
+fn path_order(a: const u8[:], b: const u8[:]) -> i64 {
+    for i in min(a.len, b.len) {
+        if a[i] == b[i] { continue; }
+        if a[i] == '/' { return -1; }
+        if b[i] == '/' { return 1; }
+        return (a[i] as i64) - b[i];
+    }
+    a.len - b.len
+}
+
 fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
     var start = 0;
     var end = entries.len;
     while start < end {
         let middle = (start + end) / 2;
-        let order = compare(entries[middle].path, path);
+        let order = path_order(entries[middle].path, path);
         if order < 0 { start = middle + 1; }
         else if order > 0 { end = middle; }
         else if entries[middle].staged != ChangeKind.None { return middle; }
@@ -231,24 +363,32 @@ fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
     -1
 }
 
-fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:]) -> bool {
+fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
+                    attrs: const u8[:] = "", auto_crlf: bool = false) -> bool {
     var staged: FileChange[>..] = [];
     var working: FileChange[>..] = [];
+    var modes: u8[>..] = [];
+    var attr_at = 0;
     let limit = unix::document_limit() / 64;
     var fits = true;
-    let valid = parse_status(data) { c =>
+    let valid = parse_status(data) { c, mode, oid, marker =>
         fits = (c.staged == ChangeKind.None || staged.len < limit) &&
                (c.unstaged == ChangeKind.None || working.len < limit);
         if fits && c.staged != ChangeKind.None { staged.push(c); }
-        if fits && c.unstaged != ChangeKind.None { working.push(c); }
+        if fits && c.unstaged != ChangeKind.None {
+            working.push(c);
+            if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
+                modes.push(move_text_mode(attrs, attr_at, c.path, auto_crlf));
+            } else { modes.push(mode); }
+        }
         fits
     };
     if !valid || !fits { return false; }
-    detect_moves(cwd, blobs, working);
+    detect_moves(cwd, blobs, working, modes);
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
-    sort(staged) { a, b => compare(a.path, b.path) < 0 };
-    sort(working) { a, b => compare(a.path, b.path) < 0 };
+    sort(staged) { a, b => path_order(a.path, b.path) < 0 };
+    sort(working) { a, b => path_order(a.path, b.path) < 0 };
     for item in working {
         if item.unstaged == ChangeKind.None { continue; }
         var c = item;

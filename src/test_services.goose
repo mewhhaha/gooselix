@@ -269,7 +269,7 @@ fn test_hunks() {
 
 fn test_status() {
     var count = 0;
-    let ok = vcs::parse_status("RM moved name\x00old\x00?? a\nb\x00UU conflict\x00") { c =>
+    let ok = vcs::parse_status("2 RM N... 100644 100644 100644 aa bb R100 moved name\x00old\x00? a\nb\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00") { c, mode, oid, marker =>
         if count == 0 {
             assert(c.path == "moved name" && c.from == "old");
             assert(c.staged == vcs::ChangeKind.Renamed && c.unstaged == vcs::ChangeKind.Modified);
@@ -311,7 +311,7 @@ fn test_repository(dir: const u8[:]) {
     vcs::start_status(job, dir);
     assert(vcs::pump_job(job, true) && job.success && job.cwd == dir);
     var snapshot: u8[>..] = [];
-    assert(vcs::changed_files(dir, snapshot) && job.output == snapshot);
+    assert(vcs::changed_files(dir, snapshot) && job.data == snapshot);
     vcs::cancel_job(job);
     var workspace: u8[>..] = [];
     lsp::find_workspace(file, dir, "*.txt\x00.git", workspace, "sub");
@@ -3079,8 +3079,8 @@ fn test_background_status() {
     // The full listing exceeds the worker socket's capacity. Row separators,
     // paths with whitespace and both sides of a rename must survive packets.
     var raw: u8[>..] = [];
-    raw.append("RM moved\nname\x00old\tname\x00UU conflict\x00");
-    for i in 20000 { format(raw, "?? work/", 100000 + i, " new file.rs\x00"); }
+    raw.append("2 RM N... 100644 100644 100644 aa bb R100 moved\nname\x00old\tname\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00");
+    for i in 20000 { format(raw, "? work/", 100000 + i, " new file.rs\x00"); }
     var task = vcs::StatusTask {};
     assert(vcs::submit_status(task, "/", raw, ""));
     let deadline = clock_ns() + 15000000000;
@@ -3178,10 +3178,14 @@ fn test_background_diffs() {
 
 fn test_index_batches() {
     var queries: u8[>..] = [];
-    assert(vcs::index_queries(" D old name\x00?? b\x00", queries));
-    assert(queries == ":old name\n" && vcs::index_contents(queries) == "cat-file\x00--batch");
-    assert(vcs::index_queries(" D line\nend\x00?? b\x00", queries));
-    assert(queries == ":line\nend\x00" && ends_with(vcs::index_contents(queries), "-Z"));
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    for path in ["old name", "line\nend", "tab\tend", "a\rb"] {
+        var raw: u8[>..] = [];
+        format(raw, "1 .D N... 100644 100644 000000 ", oid, " ", oid, " ", path, "\x00? b\x00");
+        assert(vcs::index_queries(raw, queries));
+        assert(queries == "0123456789abcdef0123456789abcdef01234567\n");
+    }
+    assert(!vcs::index_queries("1 .D N... 100644 100644 000000 aa bb file\x00? b\x00", queries));
     let old = vcs::FileChange { path: "x", staged: vcs::ChangeKind.None, unstaged: vcs::ChangeKind.Deleted, .. };
     for sep in ["\n", "\x00"] {
         var blobs: u8[>..] = [];

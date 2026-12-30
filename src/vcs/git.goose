@@ -177,7 +177,7 @@ fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {
 
 let DRIVER_KEYS: const u8[:] = "config\x00-z\x00--name-only\x00--get-regexp\x00^filter\\..*\\.(clean|process)$";
 
-fn status_arguments(keys: const u8[:], args: u8[>..]&) {
+fn disable_drivers(keys: const u8[:], args: u8[>..]&) {
     // git status may clean modified worktree entries. Disable external
     // drivers here as well as avoiding smudge filters in read_blob.
     for key in split(keys, '\x00') {
@@ -186,7 +186,13 @@ fn status_arguments(keys: const u8[:], args: u8[>..]&) {
         if key.len <= suffix { continue; }
         format(args, "-c\x00", key, "=\x00-c\x00", key[..key.len - suffix], ".required=false\x00");
     }
-    args.append("status\x00--porcelain=v1\x00-z\x00--untracked-files=all\x00--ignore-submodules=all\x00--renames");
+}
+
+fn status_arguments(keys: const u8[:], args: u8[>..]&) {
+    // Limit automatic submodule inspection to gitlink HEAD changes. The
+    // job checks nested dirtiness separately after disabling child drivers.
+    disable_drivers(keys, args);
+    args.append("status\x00--porcelain=v2\x00-z\x00--untracked-files=all\x00--ignore-submodules=dirty\x00--find-renames=50%");
 }
 
 fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
@@ -195,19 +201,4 @@ fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
     var args: u8[>..] = [];
     status_arguments(keys, args);
     return git(cwd, args, out);
-}
-
-fn for_each_changed_file<F>(cwd: const u8[:]) -> bool {
-    var data: u8[>..] = [];
-    if !changed_files(cwd, data) { return false; }
-    var root: u8[>..] = [];
-    if !get_root(cwd, root) { return false; }
-    var queries: u8[>..] = [];
-    var blobs: u8[>..] = [];
-    if index_queries(data, queries) {
-        var argv: u8[>..] = [];
-        git_arguments(index_contents(queries), argv);
-        if proc::run("git", argv, root, queries, blobs) != 0 { blobs.clear(); }
-    }
-    return merged_status(root, data, blobs) { change => F(change) };
 }

@@ -16,6 +16,7 @@ import multiple
 from review import Repo
 import save
 import sessions
+import status
 import transport
 import workspaces
 
@@ -95,6 +96,7 @@ def git_status():
 
 def main():
     git_status()
+    status.check()
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         root = Path(directory)
         repository(root)

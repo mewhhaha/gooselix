@@ -299,11 +299,9 @@ fn status_ready() -> bool {
     if !git_async || !status_job.success || status_task.complete { return true; }
     // A worktree move can require reading untracked files even if the
     // status itself is small. A large listing also needs sorting.
-    let combined = status_job.data.len > 0;
-    let raw = if combined { status_job.data[..] } else { status_job.output[..] };
-    let blobs = if combined { status_job.output[..] } else { status_job.output[..0] };
-    if blobs.len == 0 && raw.len < 256 * 1024 { return true; }
-    !vcs::submit_status(status_task, status_job.cwd, raw, blobs)
+    if status_job.output.len == 0 && status_job.data.len < 256 * 1024 { return true; }
+    !vcs::submit_status(status_task, status_job.cwd, status_job.data, status_job.output,
+                        status_job.move_attrs, status_job.auto_crlf)
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {
@@ -343,14 +341,13 @@ fn show_changed_files() {
     begin_menu("Changed files", buffer.version);
     result.refresh_menu = git_async;
     result.preview = true;
-    let combined = status_job.data.len > 0;
-    let raw = if combined { status_job.data[..] } else { status_job.output[..] };
-    let blobs = if combined && !status_task.complete { status_job.output[..] } else { status_job.output[..0] };
+    let blobs = if !status_task.complete { status_job.output[..] } else { status_job.output[..0] };
     var ok = false;
     if status_task.valid {
         ok = vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
     } else {
-        ok = vcs::merged_status(status_job.cwd, raw, blobs) { change => changed_file_row(change) };
+        ok = vcs::merged_status(status_job.cwd, status_job.data, blobs, status_job.move_attrs,
+                                status_job.auto_crlf) { change => changed_file_row(change) };
     }
     if !ok { status("Unable to read Git status"); }
     else if menu.items.len == 0 { result.empty_menu = true; result.preview = true; }

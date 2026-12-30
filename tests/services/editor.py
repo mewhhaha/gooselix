@@ -348,10 +348,13 @@ exec "$ORIGINAL_GIT" "$@"
         self.env["GOOSELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=moves")
         first = self.file("a", b"double rename\n")
-        Motions.git(self, "add", self.source.name, first.name)
+        self.file(".gitattributes", b"c text eol=lf\n")
+        Motions.git(self, "add", self.source.name, first.name, ".gitattributes")
         Motions.git(self, "commit", "-m", "Original")
         Motions.git(self, "mv", first.name, "b")
         (self.root / "b").rename(self.root / "c")
+        # Worktree bytes differ from the index until Git's text conversion.
+        self.file("c", b"double rename\r\n")
         self.start(self.source.name)
         self.send(b" g")
         self.expect(b"unstaged")
