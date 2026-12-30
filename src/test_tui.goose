@@ -1906,6 +1906,13 @@ fn test_lsp_popups() {
         assert(scope == tui::patch(tui::themed(f,"ui.popup"),tui::get_style(f.theme,"ui.linenr.selected")));
         out.clear();
         tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,5,3,tui::BAR);
+        tui::popup(f,"Invalid regex","error parsing pattern 0");
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"error parsing pattern 0") >= 0 && find(out,"Invalid regex") < 0);
+        assert(f.popup_area.x == 5 && f.popup_area.y == 4 && f.popup_area.height == (if popup { 3 } else { 1 }));
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,3,2,tui::BAR);
         tui::completion(f,"one\ntwo",0,"**hello**");
         assert(tui::area(f.popup_area) == 0 && !f.popup_scrollable);

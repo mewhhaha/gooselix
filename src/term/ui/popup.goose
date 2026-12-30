@@ -41,7 +41,8 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
 }
 
 fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
-    if title == "Variables" { variables_popup(f,body); return; }
+    if title == "Variables" { text_popup(f,body,PopupKind.Variables); return; }
+    if title == "Invalid regex" { text_popup(f,body,PopupKind.InvalidRegex); return; }
     if title == "shell" { shell_popup(f,body,half_pages); return; }
     var doc = Markdown {};
     var rows: TextLine[>..] = [];
@@ -70,6 +71,11 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
     if initial || f.popup_anchor.y != f.cursor.y {
         f.popup_anchor = f.cursor;
         if initial && kind == PopupKind.Shell { f.popup_anchor.x = 2; }
+        // raw_regex_prompt passes an initial position on the status row.
+        // Popup::render_info retains it only on a matching cursor row.
+        if initial && kind == PopupKind.InvalidRegex && f.cursor.y == f.bounds.height-2 {
+            f.popup_anchor.x = 0;
+        }
     }
     let a = popup_area(f,width+extra,height+extra,prefer_above,f.popup_anchor.x);
     // Both handlers/signature_help.rs and handlers/completion.rs give
@@ -116,9 +122,9 @@ fn popup_scroll(f: Frame&, rows: i64, height: i64, half_pages: i64) -> i64 {
     offset
 }
 
-// commands/dap.rs::dap_variables uses Popup<Text>. Debugger values are
-// literal, even if a string contains backticks, links or Markdown syntax.
-fn variables_popup(f: Frame&, body: const u8[:]) {
+// raw_regex_prompt and commands/dap.rs::dap_variables use Popup<Text>.
+// Both display literal text, even when it contains Markdown syntax.
+fn text_popup(f: Frame&, body: const u8[:], panel: PopupKind) {
     let limit,draw = popup_limits(f,false,popup_border());
     if area(limit) == 0 { return; }
     var lines: TextLine[>..] = [];
@@ -131,6 +137,7 @@ fn variables_popup(f: Frame&, body: const u8[:]) {
     for line in lines {
         let value = body[line.start..line.end];
         width = max(width,text_width(value));
+        if panel != PopupKind.Variables { continue; }
         if starts_with(value,"▸ ") {
             spans.push(Highlight { start: line.start, end: line.end, style: heading, .. });
             continue;
@@ -149,8 +156,10 @@ fn variables_popup(f: Frame&, body: const u8[:]) {
         }
         spans.push(Highlight { start: end+3, end: line.end, style: text, .. });
     }
-    let base = themed(f,"ui.popup");
-    let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base,PopupKind.Variables);
+    // Popup<Text> clears both the border and the contents before
+    // applying ui.popup. An unset text color uses the terminal default.
+    let base = patch(base_style(),get_style(f.theme,"ui.popup"));
+    let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base,panel);
     var rows: TextLine[>..] = [];
     let _ = wrap_text(body,a.width,false,rows);
     paragraph(f,a,body,rows,0,base,spans);

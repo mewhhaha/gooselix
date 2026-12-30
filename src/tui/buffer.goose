@@ -182,7 +182,7 @@ struct RowCache {
     entries: RowCell[>..] = [],
 }
 
-enum PopupKind { Hover, Signature, Shell, Variables }
+enum PopupKind { Hover, Signature, Shell, Variables, InvalidRegex }
 
 root struct Frame {
     bounds: Rect = Rect {},
