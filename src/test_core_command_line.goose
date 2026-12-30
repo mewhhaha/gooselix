@@ -71,7 +71,11 @@ fn test_register_history() {
     var err: u8[>..] = [];
     assert(reg::write(regs,'+',initial));
     assert(reg::contents_are_saved(regs,'+',"\noldest"));
-    assert(!reg::contents_are_saved(regs,'+',"\noldest changed"));
+    assert(reg::contents_are_saved(regs,'+',"\noldest\n"));
+    assert(reg::contents_are_saved(regs,'+',"\noldest changed"));
+    assert(!reg::contents_are_saved(regs,'+',"\nold"));
+    assert(!reg::contents_are_saved(regs,'+',"oldest"));
+    assert(!reg::contents_are_saved(regs,'+',""));
     assert(!reg::push(regs,'+',"new",err));
     assert(err == "This clipboard provider does not support reading");
     var bounded = reg::Values {};
@@ -82,6 +86,51 @@ fn test_register_history() {
     assert(bounded.items.len == 4 && reg::get(bounded,0) == "" && reg::get(bounded,1) == "1");
     assert(reg::get(bounded,2) == "2" && reg::get(bounded,3) == "a");
     reg::clear(regs,-1);
+
+    // Exercise provider reads without touching the actual system clipboard.
+    // printf adds a newline to the last change. cat consumes the yank.
+    var custom = clipboard::Options {};
+    custom.name.append("custom");
+    custom.commands[0] = clipboard::Span { start:0,end:6 };
+    custom.commands[1] = clipboard::Span { start:6,end:9 };
+    custom.args[0] = clipboard::Span { start:9,end:17 };
+    clipboard::install(custom,"printfcat\noldest\n");
+    assert(reg::write(regs,'+',initial));
+    var fragments = reg::Values {};
+    reg::read(regs,'+',"",ranges,"",fragments);
+    assert(fragments.items.len == 2 && reg::get(fragments,1) == "oldest");
+
+    // A provider returning no text cannot accept an append if Helix's
+    // cached list still contains nonempty fragments.
+    custom.commands[0] = clipboard::Span { start:0,end:4 };
+    custom.commands[1] = clipboard::Span { start:4,end:7 };
+    custom.args[0] = clipboard::Span {};
+    clipboard::install(custom,"truecat");
+    err.clear();
+    assert(!reg::push(regs,'+',"new",err));
+    assert(err == "Failed to push to register +: clipboard does not match register contents");
+    reg::clear(regs,'+');
+    assert(!reg::contents_are_saved(regs,'+',""));
+    var fresh = reg::Values {};
+    reg::read(regs,'+',"",ranges,"",fresh);
+    assert(fresh.items.len == 1 && reg::get(fresh,0) == "");
+    var empty = reg::Values {};
+    assert(reg::write(regs,'+',empty));
+    assert(reg::contents_are_saved(regs,'+',""));
+    reg::read(regs,'+',"",ranges,"",fresh);
+    assert(fresh.items.len == 1);
+    err.clear();
+    assert(reg::push(regs,'+',"first",err));
+    assert(reg::stored_value(reg::stored(regs,'+'),0) == "first");
+    reg::clear(regs,-1);
+
+    custom.commands[1] = clipboard::Span { start:4,end:9 };
+    clipboard::install(custom,"truefalse");
+    assert(!reg::push(regs,'+',"preserved",err));
+    assert(err == "clipboard provider command failed");
+    assert(reg::stored_value(reg::stored(regs,'+'),0) == "preserved");
+    reg::clear(regs,-1);
+    clipboard::install(provider,"");
 }
 
 fn main() {

@@ -66,6 +66,7 @@ python3 scripts/differential.py ../helix --random 18000 --seed 4221 --insert 900
 python3 scripts/differential.py ../helix --commands-only
 python3 scripts/differential.py ../helix --windows-only
 python3 scripts/differential.py ../helix --commands --windows --random 25000 --seed 13447 --insert 16000 --insert-seed 3905
+python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 223321 --insert 55000 --insert-seed 82941 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -79,6 +80,8 @@ The fourth command compares 5,212 sessions that switch buffers, split windows, n
 The same test replays 1,048 text transformation and argument-validation cases, 1,668 command previews, 816 encoding commands, 590 shell filters and 1,093 insert sessions. The insert tests compare Backspace across adjacent selections when deleting a character changes the UTF-8 width under a neighboring cursor. The preview cases compare changes to the selection, jump list and error status after accepting or cancelling a prompt. Shell tests use fixed commands in a temporary directory, including nonzero exits, stderr and malformed UTF-8 output.
 
 The fifth command combines commands, window changes and a second seed for the generated edits. It produced 59,989 matching results, including the two adjacent-cursor regressions that motivated the insert tests. One more input triggered the Rust grapheme assertion described above. On the same CRLF text and starting point, the sequence was `2o<right><C-h><C-u><backspace><C-s><esc>`.
+
+The sixth command ran 118,986 comparisons with no differences. Four additional inputs triggered the same assertion in Rust.
 
 The offline suite also checks seven inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 

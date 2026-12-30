@@ -46,16 +46,27 @@ root struct Registers {
     last_search: i64 = '/',
 }
 
+fn release(entry: Register&) {
+    if entry.data_capacity > 0 {
+        free_slice(bytes,bytes.items[entry.data.start..entry.data.start+entry.data_capacity]);
+    }
+    if entry.item_capacity > 0 {
+        free_slice(spans,spans.items[entry.items.end-entry.item_capacity..entry.items.end]);
+    }
+    entry = Register { name:entry.name, .. };
+}
+
 fn clear(regs: Registers&, name: i64) {
-    for &entry in regs.list {
-        if entry.name != name && name >= 0 { continue; }
-        if entry.data_capacity > 0 {
-            free_slice(bytes,bytes.items[entry.data.start..entry.data.start+entry.data_capacity]);
-        }
-        if entry.item_capacity > 0 {
-            free_slice(spans,spans.items[entry.items.end-entry.item_capacity..entry.items.end]);
-        }
-        entry = Register { name:entry.name, .. };
+    if name < 0 {
+        for &entry in regs.list { release(entry); }
+        regs.list.clear();
+        return;
+    }
+    for i in regs.list.len {
+        if regs.list[i].name != name { continue; }
+        release(regs.list[i]);
+        remove_at(regs.list,i);
+        return;
     }
 }
 
@@ -74,8 +85,8 @@ fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
         join(v,"\n",joined);
         if !clipboard::transfer(name == '*',true,joined,out) { return false; }
     }
-    clear(regs,name);
     let index = slot(regs,name);
+    release(regs.list[index]);
     if v.data.len > 0 {
         let data = alloc_copy(bytes,v.data[..]);
         let start = bytes.items.range_index(data);
@@ -115,11 +126,13 @@ fn saved(regs: const Registers&, name: i64, out: Values&, limit: i64 = -1) {
     for i in end { add(out,stored_value(entry,i)); }
 }
 
-// A clipboard can carry several fragments joined with native line endings.
-// Compare them in place so the common single-value read needs no second copy.
+// Each saved fragment and its separator must match. Helix permits trailing
+// bytes from the provider, for example a final newline after the last item.
+// Absent registers and registers holding zero fragments differ on empty reads.
 fn contents_are_saved(regs: const Registers&, name: i64, contents: const u8[:]) -> bool {
     for entry in regs.list {
-        if entry.name != name || entry.item_capacity == 0 { continue; }
+        if entry.name != name { continue; }
+        if entry.items.start == entry.items.end { return contents.len == 0; }
         var p = 0;
         for span,i in spans.items[entry.items.start..entry.items.end] {
             if i > 0 {
@@ -130,7 +143,7 @@ fn contents_are_saved(regs: const Registers&, name: i64, contents: const u8[:]) 
             if !starts_with(contents[p..],value) { return false; }
             p += value.len;
         }
-        return p == contents.len;
+        return true;
     }
     false
 }
@@ -212,7 +225,8 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
             err.append("clipboard provider command failed");
             return false;
         }
-        if got.len > 0 && !contents_are_saved(regs,name,got) {
+        let index = slot(regs,name);
+        if !contents_are_saved(regs,name,got) {
             err.append("Failed to push to register ");
             push_utf8(err,name);
             err.append(": clipboard does not match register contents");
@@ -221,11 +235,15 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         var joined: u8[>..] = [];
         joined.append(value);
         if got.len > 0 { joined.push('\n'); joined.append(got); }
+        // Register history is committed before the provider attempts to
+        // write, even if the external process subsequently returns an error.
+        push_value(regs.list[index],value);
         var out: u8[>..] = [];
         if !clipboard::transfer(name == '*',true,joined,out) {
             err.append("clipboard provider command failed");
             return false;
         }
+        return true;
     }
     let index = slot(regs,name);
     push_value(regs.list[index],value);
