@@ -75,6 +75,7 @@ fn main() {
     test_highlighting();
     test_highlight_cache();
     test_render_cache();
+    test_selection_window();
     test_long_lines();
     test_markdown_syntax();
     test_markdown_layout();
@@ -616,6 +617,75 @@ fn test_cursor_styles() {
     tui::set_style(f.theme,"ui.cursorcolumn",tui::Style { bg: 0x012345, .. });
     tui::draw_view(f,f.bounds,vp,wrapped,single,0,"","normal",false,true,opts);
     assert(f.cursor.x == vp.gutter+3 && tui::cell_at(f,f.cursor.x,2).style.bg == 0x012345);
+
+    // Equal columns on nonadjacent lines: a later secondary must patch
+    // the primary again. Tabs and wide characters have visual width.
+    tui::begin_frame(f,48,10,"default");
+    let columns = "'ui.cursorcolumn.primary' = { bg = '#123456' }\n'ui.cursorcolumn.secondary' = { bg = '#456789' }";
+    assert(tui::load_theme_source(f.theme,"column-test",columns));
+    opts.soft_wrap = false;
+    let tabbed = "a\t界x\n界xy\n  a\n\t  b\n";
+    let many = [hx::point(1),hx::point(2),hx::point(5),hx::point(10),
+                hx::point(11),hx::point(15),hx::point(20)];
+    tui::draw_view(f,f.bounds,vp,tabbed,many,2,"","normal",false,true,opts);
+    for col in [1,2,3,4,6] { assert(tui::cell_at(f,vp.gutter+col,4).style.bg == 0x456789); }
+
+    // Text overlays a cursorline's foreground. A tab still observes
+    // each underlying column, down through the status row's modifiers.
+    opts.cursorline = true;
+    opts.diagnostic_view = 48;
+    opts.revision = 992001;
+    var columns_frame = tui::Frame {};
+    for pass in 2 {
+        tui::begin_frame(columns_frame,46,6,"default");
+        tui::set_style(columns_frame.theme,"ui.cursorline.primary",tui::Style { fg: 0x223344, .. });
+        tui::set_style(columns_frame.theme,"ui.cursorcolumn.primary",tui::Style { bg: 0x112233, add: tui::ITALIC, .. });
+        tui::draw_view(columns_frame,columns_frame.bounds,vp,"abc\n\tword\n",[hx::point(2)],0,"a.txt","normal",false,true,opts);
+        assert(tui::cell_at(columns_frame,vp.gutter,0).style.fg == columns_frame.base.fg);
+        assert(tui::cell_at(columns_frame,vp.gutter+1,1).style.bg == columns_frame.base.bg);
+        assert(tui::cell_at(columns_frame,vp.gutter+2,1).style.bg == 0x112233);
+        assert((tui::cell_at(columns_frame,vp.gutter+2,5).style.add & tui::ITALIC) != 0);
+        assert(columns_frame.render_hits == pass);
+    }
+}
+
+fn test_selection_window() {
+    // EditorView::selection_window_retains_crossing_ranges_primary_identity_and_eof
+    let test = [hx::point(0),hx::range(2,102),hx::point(104),hx::point(108),hx::point(200)];
+    let first,past = tui::visible_selection_indices(test,100,106,200);
+    assert(first == 1 && past == 3);
+    let eof,last = tui::visible_selection_indices(test,200,200,200);
+    assert(eof == 4 && last == 5);
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var text: u8[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    for i in 2000 {
+        ranges.push(hx::range(text.len,text.len+3));
+        text.append("abc de\n");
+    }
+    let revision = 837023;
+    hx::index_lines(text,revision);
+    var opts = tui::Options { diagnostic_view: 35, revision: revision, .. };
+    var primary = ranges.len-2;
+    for step in 8 {
+        let hits = f.render_hits;
+        if step == 2 { ranges[0] = hx::point(0); }
+        if step == 3 { ranges[primary+1] = hx::point(text.len-7); }
+        if step == 4 { primary = 1; }
+        if step == 5 { ranges[primary] = hx::point(11); }
+        if step == 6 { opts.cursorcolumn = true; }
+        if step == 7 { ranges[ranges.len-1] = hx::point(text.len-2); }
+        tui::begin_frame(f,52,10,"default");
+        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"","normal",false,true,opts);
+        assert(vp.top == 0 || step < 4);
+        if step < 4 { assert(vp.top >= 1990); }
+        if step < 6 { assert(f.render_bytes.len < 4096); }
+        if step == 1 || step == 2 { assert(f.render_hits == hits+1); }
+        else { assert(f.render_hits == hits); }
+        if step == 5 { assert(f.cursor.x == vp.gutter+4 && f.cursor.y == 1); }
+    }
+    hx::index_lines("",-1);
 }
 
 fn test_widgets() {

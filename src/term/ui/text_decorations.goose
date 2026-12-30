@@ -9,6 +9,7 @@ import tui.buffer;
 import tui.text;
 
 struct Paint {
+    text: Style,
     selection: Style,
     primary_selection: Style,
     cursor: Style,
@@ -34,16 +35,45 @@ fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> P
     if cursor == (Style {}) { cursor = selection; }
     if primary_cursor == (Style {}) { primary_cursor = cursor; }
     if primary_cursor == (Style {}) { primary_cursor.add = REVERSED; }
+    let text = get_style(f.theme, "ui.text");
+    let whitespace = get_style(f.theme, "ui.virtual.whitespace");
+    let guide = if scope_exact(f.theme,"ui.virtual.indent-guide") >= 0 {
+        get_style(f.theme,"ui.virtual.indent-guide")
+    } else { whitespace };
     Paint {
+        text: text,
         selection: selection, primary_selection: primary_selection,
         cursor: cursor, primary_cursor: primary_cursor, cursor_kind: kind,
         match_bracket: get_style(f.theme, "ui.cursor.match"),
-        guide: get_style(f.theme, "ui.virtual.indent-guide"),
-        whitespace: get_style(f.theme, "ui.virtual.whitespace"),
+        guide: patch(text,guide),
+        whitespace: whitespace,
         inlay: get_style(f.theme, "ui.virtual.inlay-hint"),
         type_hint: get_style(f.theme, "ui.virtual.inlay-hint.type"),
         parameter_hint: get_style(f.theme, "ui.virtual.inlay-hint.parameter")
     }
+}
+
+// EditorView::visible_selection_indices. Selections are normalized in
+// document order. Include ranges crossing the first line and the cursor
+// at EOF, where no following line contributes a nonempty interval.
+fn visible_selection_indices(ranges: const hx::Range[:], start: i64, past: i64,
+                             size: i64) -> i64,i64 {
+    var low = 0;
+    var high = ranges.len;
+    while low < high {
+        let mid = low+(high-low)/2;
+        if hx::hi(ranges[mid]) < start { low = mid+1; }
+        else { high = mid; }
+    }
+    let first = low;
+    high = ranges.len;
+    while low < high {
+        let mid = low+(high-low)/2;
+        let at = hx::lo(ranges[mid]);
+        if at < past || (past == size && at == past) { low = mid+1; }
+        else { high = mid; }
+    }
+    return first,low;
 }
 
 fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, end: i64) -> bool {

@@ -17,7 +17,8 @@ fn text_width(text: const u8[:]) -> i64 {
     width
 }
 
-fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: Style) -> i64 {
+fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: Style,
+              overlay: bool = false) -> i64 {
     let room = min(limit, f.bounds.width - x);
     if room <= 0 || y < 0 || y >= f.bounds.height { return 0; }
     var p = 0;
@@ -28,8 +29,14 @@ fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: S
         let width = hx::grapheme_width(text, p, col, 4,end);
         if col + width > room { break; }
         if text[p] == '\t' {
-            for j in width { put(f, x + col + j, y, " ", 1, style); }
-        } else { put(f, x + col, y, text[p..end], width, style); }
+            for j in width {
+                let paint = if overlay { patch(cell_at(f,x+col+j,y).style,style) } else { style };
+                put(f,x+col+j,y," ",1,paint);
+            }
+        } else {
+            let paint = if overlay { patch(cell_at(f,x+col,y).style,style) } else { style };
+            put(f,x+col,y,text[p..end],width,paint);
+        }
         p = end;
         col += width;
     }

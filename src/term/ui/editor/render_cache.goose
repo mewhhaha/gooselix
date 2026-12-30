@@ -4,7 +4,9 @@
 namespace tui;
 import std;
 import core.selection;
+import core.line_ending;
 import core.syntax.transport;
+import term.ui.text_decorations;
 import tui.buffer;
 
 let MAX_RENDER_BYTES: i64 = 8*1024*1024;
@@ -41,12 +43,11 @@ fn render_inputs(f: const Frame&, key: const RenderKey&, ranges: const hx::Range
     }
     let counts = [ranges.len,path.len,mode.len,f.diagnostics.len,f.highlights.len,
                   f.inlays.len,f.colors.len,f.hunks.len,f.labels.len];
-    let bytes = bytes_of(counts).len+bytes_of(ranges).len+path.len+mode.len+
+    let bytes = bytes_of(counts).len+path.len+mode.len+
                 bytes_of(f.diagnostics).len+bytes_of(f.highlights).len+bytes_of(f.inlays).len+
                 bytes_of(f.colors).len+bytes_of(f.hunks).len+f.labels.len;
     if bytes + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES { return false; }
     state.append(bytes_of(counts));
-    state.append(bytes_of(ranges));
     state.append(path);
     state.append(mode);
     state.append(bytes_of(f.diagnostics));
@@ -55,6 +56,31 @@ fn render_inputs(f: const Frame&, key: const RenderKey&, ranges: const hx::Range
     state.append(bytes_of(f.colors));
     state.append(bytes_of(f.hunks));
     state.append(f.labels);
+    true
+}
+
+// Cursor columns depend on offscreen selections. In all other cases a
+// full physical line per screen row bounds the source interval, including
+// wrapping and virtual lines. Keep the primary independently because it
+// can scroll into view even when both its endpoints are outside.
+fn render_selections(key: const RenderKey&, text: const u8[:], ranges: const hx::Range[:],
+                     state: u8[>..]&) -> bool {
+    var first = 0;
+    var past = ranges.len;
+    let opts .= key.options;
+    if ranges.len > 128 && !opts.cursorcolumn && hx::lines_indexed(text.len,opts.revision) {
+        let start = hx::line_pos(text,key.top,opts.revision);
+        let end = hx::line_pos(text,key.top+key.bounds.height+max(key.virtual_offset,0),opts.revision);
+        first,past = visible_selection_indices(ranges,start,end,text.len);
+        state.append(bytes_of(ranges[key.primary..key.primary+1]));
+    }
+    let indices = [first,past];
+    let selected = bytes_of(ranges[first..past]);
+    if state.len + bytes_of(indices).len + selected.len + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES {
+        return false;
+    }
+    state.append(bytes_of(indices));
+    state.append(selected);
     true
 }
 

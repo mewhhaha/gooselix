@@ -140,7 +140,7 @@ fn display_status(f: Frame&, x: i64, y: i64, width: i64, parts: const StatusPart
     for span in parts.spans {
         if used >= width { break; }
         let text = parts.text[span.start..span.end];
-        let count = set_string(f,x+used,y,text,width-used,span.style);
+        let count = set_string(f,x+used,y,text,width-used,span.style,true);
         if count < text_width(text) { break; }
         used += count;
     }
@@ -151,8 +151,9 @@ fn statusline(f: Frame&, a: Rect, path: const u8[:], mode: const u8[:],
               count: i64, primary: i64, opts: const Options&,
               lines: i64 = 1, selection: const u8[:] = "") {
     if area(a) == 0 { return; }
-    let base = themed(f,if focused { "ui.statusline" } else { "ui.statusline.inactive" });
-    fill(f,a,base);
+    let base = get_style(f.theme,if focused { "ui.statusline" } else { "ui.statusline.inactive" });
+    if focused && opts.cursorcolumn { set_style(f,a,base); }
+    else { fill(f,a,patch(f.base,base)); }
     var context = StatusContext {
         path: path, mode: mode, modified: modified, focused: focused, row: row, column: column,
         count: count, primary: primary, lines: lines, selection: selection, base: base, ..

@@ -60,6 +60,38 @@ fn local_windows(lines: i64) {
           (clock_ns()-start)/1000/jumps.len," us/frame  ",count," marks/frame");
 }
 
+// A select-all regex produces one selection per matching line. The
+// primary moves near EOF while the thousands of earlier ranges stay put.
+fn selection_frames(count: i64, moving: bool, columns: bool) {
+    var text: u8[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    for i in count {
+        ranges.push(hx::range(text.len,text.len+4));
+        text.append("word word word\n");
+    }
+    let revision = 837024;
+    hx::index_lines(text,revision);
+    let opts = tui::Options { cursorcolumn: columns, diagnostic_view: 35, syntax: false, revision: revision, .. };
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    var emitted = 0;
+    var start = clock_ns();
+    let frames = if columns { 6 } else { 30 };
+    for i in frames+1 {
+        let primary = count-4-(if moving { i%5 } else { 0 });
+        tui::begin_frame(f,114,34,"default");
+        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"a.txt","normal",false,true,opts);
+        out.clear();
+        tui::end_frame(f,out);
+        if i == 0 { start = clock_ns(); }
+        else { emitted += out.len; }
+    }
+    if !moving { assert(f.render_hits == frames && emitted == 0); }
+    print(count," selections, moving ",moving," cursorcolumn ",columns," ",
+          (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+}
+
 fn main() {
     var lines = 10000;
     if arg_count() > 1 {
@@ -93,6 +125,9 @@ fn main() {
     annotated_frames(false);
     annotated_frames(true);
     annotated_line();
+    selection_frames(120000,false,false);
+    selection_frames(120000,true,false);
+    selection_frames(120000,true,true);
     preview_frames();
     var source: u8[>..] = [];
     if arg_count() > 2 { arg(2,source); }

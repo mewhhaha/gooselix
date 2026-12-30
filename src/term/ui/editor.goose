@@ -39,9 +39,14 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {
         let expanded = !focused || cursor_diagnostics(f,opts.diagnostic_view,vp.cache.row,clock_ns());
-        var key = render_key(f,clip_bottom(a,1),vp,index,text.len,focused,expanded,opts);
+        // Cursor columns run through the blank status row. Keep that
+        // underlay for the statusline's own styles on cache hits, too.
+        let bounds = if focused && opts.cursorcolumn { a } else { clip_bottom(a,1) };
+        var key = render_key(f,bounds,vp,index,text.len,focused,expanded,opts);
         var state: u8[>..] = [];
-        let keep = render_inputs(f,key,ranges,path,mode,state);
+        let eligible = render_inputs(f,key,ranges,path,mode,state);
+        let selection_start = state.len;
+        let keep = eligible && render_selections(key,text,ranges,state);
         if keep && !resized && replay_pane(f,key,state) {
             f.color_swatches = opts.color_swatches;
             f.color_values = opts.color_values;
@@ -82,11 +87,15 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 };
             }
             if keep {
+                let moved = key.top != vp.top || key.virtual_offset != vp.virtual_offset;
                 key.top = vp.top;
                 key.left = vp.left;
                 key.part = vp.wrap_offset;
                 key.virtual_offset = vp.virtual_offset;
-                save_pane(f,key,state,origin);
+                // Follow-cursor can move the viewport during layout.
+                // Store the selections for the actual painted interval.
+                if moved { state.pop_n(state.len-selection_start); }
+                if !moved || render_selections(key,text,ranges,state) { save_pane(f,key,state,origin); }
             }
         }
     }
