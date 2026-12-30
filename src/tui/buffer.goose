@@ -42,7 +42,10 @@ struct Diagnostic {
 }
 
 struct Hunk { first: i64, past: i64, added: bool, removed: bool }
-struct Breakpoint { line: i64, verified: bool, active: bool }
+struct Breakpoint {
+    line: i64, verified: bool, active: bool,
+    condition: bool, log: bool, frame_only: bool,
+}
 struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
 // Only a nonnegative, globally unique document revision may be reused.
 // Matching both viewport boundaries also handles resizes and soft wrapping.
@@ -332,8 +335,10 @@ fn hunk(f: Frame&, first: i64, past: i64, kind: const u8[:]) {
     });
 }
 
-fn breakpoint(f: Frame&, line: i64, verified: bool, active: bool) {
-    f.breakpoints.push(Breakpoint { line: line, verified: verified, active: active });
+fn breakpoint(f: Frame&, line: i64, verified: bool, active: bool, condition: bool = false,
+              log: bool = false, frame_only: bool = false) {
+    f.breakpoints.push(Breakpoint { line: line, verified: verified, active: active,
+                                   condition: condition, log: log, frame_only: frame_only });
 }
 
 // EditorView applies document references and snippet tabstops after the

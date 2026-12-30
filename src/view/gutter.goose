@@ -15,7 +15,7 @@ fn count_digits(n: i64) -> i64 {
 fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) -> i64 {
     if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };
-    let number_width = max(count_digits(numbered), clamp(opts.min_line_width, 1, 64));
+    let number_width = max(count_digits(numbered), opts.min_line_width);
     var total = 0;
     for id in opts.gutters { total += if id == 2 { number_width } else { 1 }; }
     if total < width { total } else { 0 }
@@ -32,16 +32,18 @@ fn diagnostic_scope(severity: i64) -> const u8[:] {
     }
 }
 
-fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style) {
+fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style, focused: bool = true) {
     for b in f.breakpoints {
-        if b.line == line && b.active {
+        if focused && b.line == line && b.active {
             put(f, x, y, "▶", 1, patch(base, get_style(f.theme, "ui.debug.active")));
             return;
         }
     }
     for b in f.breakpoints {
-        if b.line == line {
-            let style = patch(base, get_style(f.theme, "ui.debug.breakpoint"));
+        if b.line == line && !b.frame_only {
+            let scope = if b.condition { "error" } else if b.log { "info" } else { "ui.debug.breakpoint" };
+            var style = patch(base,get_style(f.theme,scope));
+            if b.condition && b.log { style.underline = 1; }
             put(f, x, y, if b.verified { "●" } else { "◯" }, 1, style);
             return;
         }
@@ -86,8 +88,10 @@ let DEFAULT_GUTTERS: u8[5] = [0,1,2,1,3];
 
 fn gutter(f: Frame&, a: Rect, row: i64, current: i64, selected: bool,
           first: bool, empty_last: bool, relative: bool,
-          layout: const u8[:] = DEFAULT_GUTTERS, code_action: bool = false) {
+          layout: const u8[:] = DEFAULT_GUTTERS, code_action: bool = false, focused: bool = true) {
     if a.width < layout.len || layout.len == 0 { return; }
+    // The gutter follows the pane's selections even while it is inactive.
+    // Only the focused pane uses relative numbers and a selected line number.
     let base = patch(cell_at(f,a.x,a.y).style,get_style(f.theme,if first {
         if selected { "ui.gutter.selected" } else { "ui.gutter" }
     } else {
@@ -99,20 +103,20 @@ fn gutter(f: Frame&, a: Rect, row: i64, current: i64, selected: bool,
     let width = 1+(a.width-layout.len)/max(1,numbers);
     var x = a.x;
     for id in layout {
-        if id == 0 && first { gutter_mark(f,x,a.y,row,base); }
+        if id == 0 && first { gutter_mark(f,x,a.y,row,base,focused); }
         if id == 2 && first {
             let style = patch(base,get_style(f.theme,
-                if selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
+                if focused && selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
             let slot = rect(x,a.y,width,1);
             fill(f,slot,style);
             var label: u8[>..] = [];
             if empty_last { label.push('~'); }
-            else if relative && row != current { format(label,abs(row-current)); }
+            else if focused && relative && row != current { format(label,abs(row-current)); }
             else { format(label,row+1); }
             let _ = set_right(f,slot,label,style);
         }
         if id == 3 { gutter_diff(f,x,a.y,row,first,base); }
-        if id == 4 && first && code_action && row == current {
+        if id == 4 && first && focused && code_action && row == current {
             put(f,x,a.y,"⋮",1,patch(base,get_style(f.theme,"ui.text")));
         }
         x += if id == 2 { width } else { 1 };

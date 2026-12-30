@@ -269,13 +269,14 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             draw_diagnostics(f,diagnostics,note,v.body,v.gutter,y,0,opts.diagnostics);
             continue;
         }
-        let selected = v.focused && line_has_cursor(text, ranges, row.line_start, row.line_end);
-        decorate_line(f, v, opts, row, y, selected);
+        let selected = !v.preview && (v.focused || v.gutter > 0) &&
+                       line_has_cursor(text,ranges,row.line_start,row.line_end);
+        decorate_line(f,v,opts,row,y,selected && v.focused);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
-                selected && f.terminal_focused,row.part == 0 || (i == 0 && row.start < row.end),
+                selected,row.part == 0 || (i == 0 && row.start < row.end),
                 row.line_start == text.len,
-                opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
+                opts.relative && !v.insert,opts.gutters,opts.code_action_hint,v.focused && f.terminal_focused);
         }
         var col = row.prefix;
         var p = row.start;

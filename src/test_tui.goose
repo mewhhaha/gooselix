@@ -64,6 +64,7 @@ fn main() {
     test_terminal();
     test_protocol();
     test_chrome();
+    test_gutter_focus();
     test_prompt_window();
     test_help();
     test_status_config();
@@ -683,6 +684,36 @@ fn test_formatter() {
     let double_width = "123456789 测试 oui";
     tui::format_line(rows,double_width,0,0,double_width.len,13,opts,hints);
     assert(rows.len == 2 && rows[1].start == find(double_width,"试"));
+}
+
+fn test_gutter_focus() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    var opts = tui::Options {};
+    opts.min_line_width = 72;
+    assert(tui::gutter_width(104,false,98,opts) == 76);
+    assert(tui::gutter_width(104,false,76,opts) == 0);
+    tui::begin_frame(f,50,8,"default");
+    tui::set_style(f.theme,"ui.gutter.selected",tui::Style { bg: 0x112233, .. });
+    tui::set_style(f.theme,"ui.linenr",tui::Style { fg: 0xcccccc, .. });
+    tui::set_style(f.theme,"ui.linenr.selected",tui::Style { fg: 0xffffff, .. });
+    tui::breakpoint(f,3,true,false,true);
+    tui::breakpoint(f,4,false,false,false,true);
+    tui::breakpoint(f,5,true,true,true,true);
+    tui::breakpoint(f,6,true,true,false,false,true);
+    for i in 4 {
+        tui::gutter(f,tui::rect(0,i,7,1),3+i,5,true,true,false,true,opts.gutters,false,false);
+    }
+    tui::gutter(f,tui::rect(0,4,7,1),5,5,true,true,false,true);
+    tui::gutter(f,tui::rect(0,5,7,1),3,5,true,true,false,true);
+    tui::snapshot(f,tui::rect(0,0,7,6),out);
+    assert(out == "●   4  \n◯   5  \n●   6  \n    7  \n▶   6  \n●   2  ");
+    assert(tui::cell_at(f,4,0).style.bg == 0x112233);
+    assert(tui::cell_at(f,4,0).style.fg == 0xcccccc && tui::cell_at(f,4,5).style.fg == 0xffffff);
+    assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"error").fg);
+    assert(tui::cell_at(f,0,1).style.fg == tui::get_style(f.theme,"info").fg);
+    assert(tui::cell_at(f,0,2).style.fg == tui::get_style(f.theme,"error").fg);
+    assert(tui::cell_at(f,0,2).style.underline == 1);
 }
 
 fn test_horizontal_clipping() {
