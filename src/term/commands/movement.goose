@@ -113,6 +113,28 @@ fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
     normalize(e);
 }
 
+// helix-view/src/view.rs, View::ensure_cursor_in_view. A batch of
+// terminal keys, a macro or a headless edit can scroll and then use gt,
+// gc or gb before a screen is drawn. Keep the viewport current on input.
+fn ensure_cursor(e: Editor&) {
+    if !e.follow || e.quit || e.doc < 0 || e.tree.focus == 0 { return; }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    let node .= e.tree.nodes[e.tree.focus];
+    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    let vp .= node.vp;
+    let at = cursor(e);
+    let row = hx::line_number(e.text,at,opts.revision);
+    if tui::wraps(vp.width,opts) {
+        var rows: tui::VisualLine[>..] = [];
+        let _ = tui::visible_rows(rows,e.text,vp,opts,at,row,hx::line_count(e.text,opts.revision),[]);
+    } else {
+        vp.wrap_offset = 0;
+        vp.top = tui::scroll_to(vp.top,row,max(1,vp.height),opts.scrolloff);
+        let col = hx::visual_col(e.text,at,opts.tab_width,opts.revision);
+        vp.left = tui::scroll_to(vp.left,col,max(1,vp.width),opts.scrolloff);
+    }
+}
+
 fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
     let align = starts_with(cmd,"align_view_");
     let single = starts_with(cmd,"scroll_");

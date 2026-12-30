@@ -15,11 +15,12 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
             let a = selected.anchor;
             let b = selected.head;
             var d = diagnostic::Diagnostic {
-                start: a, end: b, line: range.start.line,
+                start: a, end: b, line: range.start.line, last_line: range.end.line,
                 starts_at_word: a != b && hx::char_is_word(hx::char_at(doc.text, a)),
                 ends_at_word: a != b && hx::char_is_word(hx::char_before(doc.text, b)),
                 zero_width: a == b,
                 level: clamp(rpc::integer(item, "severity", 2), 1, 4),
+                level_present: rpc::nonnull(json::member(item, "severity")),
                 server: server, identifier: diagnostic::store(fresh, identifier),
                 path: diagnostic::store(fresh, path),
                 message: diagnostic::store(fresh, rpc::string(item, "message")),

@@ -5,7 +5,7 @@ import slice_pool;
 import core.selection;
 import view.clipboard;
 
-struct Span { start: i64, end: i64 }
+struct Span { start: i64 = 0, end: i64 = 0 }
 root struct Values {
     data: u8[>..] = [],
     items: Span[>..] = [],
@@ -35,8 +35,10 @@ var bytes = slice_pool<u8> {};
 var spans = slice_pool<Span> {};
 struct Register {
     name: i64,
-    data: Span = Span { start:0,end:0 },
-    items: Span = Span { start:0,end:0 },
+    data: Span = Span {},
+    items: Span = Span {},
+    data_capacity: i64 = 0,
+    item_capacity: i64 = 0,
 }
 
 root struct Registers {
@@ -47,10 +49,20 @@ root struct Registers {
 fn clear(regs: Registers&, name: i64) {
     for &entry in regs.list {
         if entry.name != name && name >= 0 { continue; }
-        if entry.data.start < entry.data.end { free_slice(bytes,bytes.items[entry.data.start..entry.data.end]); }
-        if entry.items.start < entry.items.end { free_slice(spans,spans.items[entry.items.start..entry.items.end]); }
+        if entry.data_capacity > 0 {
+            free_slice(bytes,bytes.items[entry.data.start..entry.data.start+entry.data_capacity]);
+        }
+        if entry.item_capacity > 0 {
+            free_slice(spans,spans.items[entry.items.end-entry.item_capacity..entry.items.end]);
+        }
         entry = Register { name:entry.name, .. };
     }
+}
+
+fn slot(regs: Registers&, name: i64) -> i64 {
+    for entry,i in regs.list { if entry.name == name { return i; } }
+    regs.list.push(Register { name:name, .. });
+    return regs.list.len-1;
 }
 
 fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
@@ -63,21 +75,18 @@ fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
         if !clipboard::transfer(name == '*',true,joined,out) { return false; }
     }
     clear(regs,name);
-    var index = -1;
-    for entry,i in regs.list { if entry.name == name { index = i; break; } }
-    if index < 0 {
-        index = regs.list.len;
-        regs.list.push(Register { name:name, .. });
-    }
+    let index = slot(regs,name);
     if v.data.len > 0 {
         let data = alloc_copy(bytes,v.data[..]);
         let start = bytes.items.range_index(data);
         regs.list[index].data = Span { start:start,end:start+data.len };
+        regs.list[index].data_capacity = data.len;
     }
     if v.items.len > 0 {
         let items = alloc_copy(spans,v.items[..]);
         let start = spans.items.range_index(items);
         regs.list[index].items = Span { start:start,end:start+items.len };
+        regs.list[index].item_capacity = items.len;
     }
     return true;
 }
@@ -101,6 +110,31 @@ fn saved(regs: const Registers&, name: i64, out: Values&, limit: i64 = -1) {
     }
 }
 
+// A clipboard can carry several fragments joined with native line endings.
+// Compare them in place so the common single-value read needs no second copy.
+fn contents_are_saved(regs: const Registers&, name: i64, contents: const u8[:]) -> bool {
+    for entry in regs.list {
+        if entry.name != name || entry.item_capacity == 0 { continue; }
+        var p = 0;
+        for span,i in spans.items[entry.items.start..entry.items.end] {
+            if i > 0 {
+                if p >= contents.len || contents[p] != '\n' { return false; }
+                p += 1;
+            }
+            let value = bytes.items[entry.data.start+span.start..entry.data.start+span.end];
+            if !starts_with(contents[p..],value) { return false; }
+            p += value.len;
+        }
+        return p == contents.len;
+    }
+    false
+}
+
+fn write_only_clipboard() -> bool {
+    let provider = clipboard::provider();
+    return provider == "none" || provider == "termcode";
+}
+
 fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::Range[:],
         path: const u8[:], out: Values&, limit: i64 = -1) {
     if name == '_' || limit == 0 { return; }
@@ -120,21 +154,80 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
     }
     if name != '*' && name != '+' { saved(regs,name,out,limit); return; }
 
-    // The clipboard represents all fragments joined into a single string.
-    // Verify that full value before returning a bounded prefix.
+    if write_only_clipboard() { saved(regs,name,out,limit); return; }
     var got: u8[>..] = [];
-    if !clipboard::transfer(name == '*',false,"",got) { saved(regs,name,out,limit); return; }
-    var joined: u8[>..] = [];
-    var stored = Values {};
-    saved(regs,name,stored);
-    join(stored,"\n",joined);
-    if got == joined { saved(regs,name,out,limit); }
+    if !clipboard::transfer(name == '*',false,"",got) { return; }
+    if contents_are_saved(regs,name,got) { saved(regs,name,out,limit); }
     else { add(out,got); }
 }
 
+// Prepending history entries is amortized constant time. Grow the byte run
+// towards the right and its span list towards the left. The first span
+// always identifies the most recent item regardless of allocation order.
+fn push_value(entry: Register&, value: const u8[:]) {
+    let used = entry.data.end-entry.data.start;
+    if used+value.len > entry.data_capacity {
+        let capacity = max(used+value.len,max(64,entry.data_capacity*2));
+        let base = entry.data.start;
+        let data = realloc_slice(bytes,bytes.items[base..base+entry.data_capacity],capacity);
+        let start = bytes.items.range_index(data);
+        entry.data = Span { start:start,end:start+used };
+        entry.data_capacity = capacity;
+    }
+    let count = entry.items.end-entry.items.start;
+    if count == entry.item_capacity {
+        let capacity = max(4,count*2);
+        let items = realloc_slice(spans,spans.items[entry.items.start..entry.items.end],capacity);
+        let end = spans.items.range_index(items)+capacity;
+        if count > 0 { items[capacity-count..].move_from(items[..count]); }
+        entry.items = Span { start:end-count,end:end };
+        entry.item_capacity = capacity;
+    }
+    for ch,i in value { bytes.items[entry.data.end+i] = ch; }
+    entry.data.end += value.len;
+    entry.items.start -= 1;
+    spans.items[entry.items.start] = Span { start:used,end:used+value.len };
+}
+
+fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool {
+    if name == '_' { return true; }
+    if name == '.' || name == '#' || name == '%' {
+        err.append("Register ");
+        push_utf8(err,name);
+        err.append(" does not support pushing");
+        return false;
+    }
+    if name == '*' || name == '+' {
+        if write_only_clipboard() {
+            err.append("This clipboard provider does not support reading");
+            return false;
+        }
+        var got: u8[>..] = [];
+        if !clipboard::transfer(name == '*',false,"",got) {
+            err.append("clipboard provider command failed");
+            return false;
+        }
+        if got.len > 0 && !contents_are_saved(regs,name,got) {
+            err.append("Failed to push to register ");
+            push_utf8(err,name);
+            err.append(": clipboard does not match register contents");
+            return false;
+        }
+        var joined: u8[>..] = [];
+        joined.append(value);
+        if got.len > 0 { joined.push('\n'); joined.append(got); }
+        var out: u8[>..] = [];
+        if !clipboard::transfer(name == '*',true,joined,out) {
+            err.append("clipboard provider command failed");
+            return false;
+        }
+    }
+    let index = slot(regs,name);
+    push_value(regs.list[index],value);
+    return true;
+}
+
 fn prepend(regs: Registers&, name: i64, value: const u8[:]) -> bool {
-    var v = Values {};
-    add(v,value);
-    saved(regs,name,v);
-    return write(regs,name,v);
+    var err: u8[>..] = [];
+    return push(regs,name,value,err);
 }

@@ -60,7 +60,7 @@ The second command includes 9,000 insert-mode, newline and undo/redo sequences. 
 
 The third command checks 902 command-line sessions against the Rust editor, including exact status messages. It covers the 123 leaf settings extracted from the fork's serialized configuration, nested groups, validation, flags, history, expansions and Tab completion. Use `--commands` to include these checks with the editing sequences.
 
-The fourth command compares 5,212 sessions that switch buffers, split windows, navigate jumps, edit and close documents. It also checks the active buffer's index and modified flag, the number of open buffers and the number of panes. Use `--windows` to run these checks with the editing sequences. After building `build/test_cases`, `python3 -B tests/windows.py` replays both command and window suites offline against digests of the verified Helix results.
+The fourth command compares 5,212 sessions that switch buffers, split windows, navigate jumps, edit and close documents. It also checks the active buffer's index and modified flag, the number of open buffers and the number of panes. Use `--windows` to run these checks with the editing sequences. After building `build/test_cases`, `python3 -B tests/windows.py` replays these command and window suites and 2,208 additional scrolling sessions offline against digests of the verified Helix results. The scrolling tests use a 120 by 150 terminal and check page, half-page, alignment and view-relative motions between redraws. Pass `--reference ../helix` to compare every result with the Rust application.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
 

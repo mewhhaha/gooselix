@@ -72,10 +72,10 @@ fn open_location(item: Item, path: const u8[:]) {
     jump(path, item.row, col);
 }
 
-fn goto_locations(c: Connection, items: json::Node?) {
+fn goto_locations(c: Connection, items: json::Node?, method: const u8[:] = "") {
     begin_menu("Locations", buffer.version);
     append_locations(c, items);
-    finish_locations();
+    finish_locations(method);
 }
 
 fn append_locations(c: Connection, items: json::Node?) {
@@ -86,8 +86,7 @@ fn append_locations(c: Connection, items: json::Node?) {
         var file: u8[>..] = [];
         if lsp::decode_uri(location.uri, file) {
             var label: u8[>..] = [];
-            format(label, path::relative(file, buffer.cwd), ":", location.range.start.line + 1,
-                   ":", location.range.start.character + 1);
+            format(label, path::relative(file, buffer.cwd), ":", location.range.start.line + 1);
             add_item(label, location_item(c, location, file), file);
         }
         if !is_array { break; }
@@ -95,8 +94,20 @@ fn append_locations(c: Connection, items: json::Node?) {
     }
 }
 
-fn finish_locations() {
-    if menu.items.len == 0 { status("No locations found"); }
+fn location_error(method: const u8[:]) -> bool {
+    if method == lsp_request::GotoDefinition { status("No definition found.", event::Severity.Error); }
+    else if method == lsp_request::GotoDeclaration { status("No declaration found.", event::Severity.Error); }
+    else if method == lsp_request::GotoImplementation { status("No implementation found.", event::Severity.Error); }
+    else if method == lsp_request::GotoTypeDefinition { status("No type definition found.", event::Severity.Error); }
+    else if method == lsp_request::References { status("No references found.", event::Severity.Error); }
+    else { return false; }
+    true
+}
+
+fn finish_locations(method: const u8[:]) {
+    if menu.items.len == 0 {
+        if !location_error(method) { status("No location found.", event::Severity.Error); }
+    }
     else if menu.items.len == 1 {
         let item = menu.items[0];
         result.menu.clear();
@@ -138,8 +149,7 @@ fn current_symbols(context: i64) -> bool {
 fn finish_symbols() {
     if menu.dynamic_symbols { symbol_pending = false; }
     if menu.items.len > 0 { return; }
-    if menu.dynamic_symbols { result.empty_menu = true; }
-    else { status("No symbols found"); }
+    result.empty_menu = true;
 }
 
 fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i64 = 0) {
@@ -150,14 +160,12 @@ fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i6
 }
 
 fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
-    lsp::each_symbol(items, buffer.uri) { name, kind, loc =>
+    lsp::each_symbol(items, buffer.uri) { name, kind, container, loc =>
         var file: u8[>..] = [];
-        if lsp::decode_uri(loc.uri, file) {
-            var label: u8[>..] = [];
-            format(label, name, "  ", kind, "  ");
-            if workspace { format(label, path::relative(file, buffer.cwd), ":"); }
-            format(label, loc.range.start.line + 1);
-            add_item(label, location_item(c, loc, file), file);
+        if lsp::decode_uri(if workspace { loc.uri } else { buffer.uri[..] }, file) {
+            let item = location_item(c, loc, file);
+            if workspace { add_row([kind, name, container, path::relative(file, buffer.cwd)], item, file); }
+            else { add_row([kind, name, container], item, file); }
         }
     };
 }
@@ -172,16 +180,12 @@ fn syntax_items(file: const u8[:], text: const u8[:], workspace: bool) {
         row += hx::line_number(text[previous..p], p - previous);
         previous = p;
         let kind = if symbol.kind == 'f' { "function" } else if symbol.kind == 't' { "type" } else { "constant" };
-        var label: u8[>..] = [];
-        format(label, text[p..symbol.name_end], "  ", kind, "  ");
-        if workspace { format(label, path::relative(file, buffer.cwd), ":"); }
-        format(label, row + 1);
-        if file == buffer.path {
-            add_item(label, Item { start: symbol.name_end, end: p, .. });
-        } else {
-            let start = hx::line_start(text, p);
-            add_item(label, Item { row: row, col: p - start, last_row: row, last_col: symbol.name_end - start, index: 8, .. }, file);
-        }
+        let name = text[p..symbol.name_end];
+        let item = Item { start: p, end: symbol.name_end, row: row, last_row: row, .. };
+        if workspace {
+            let relative = if file.len == 0 { "[scratch]" } else { path::relative(file, buffer.cwd) };
+            add_row([kind, name, relative], item, file);
+        } else { add_row([kind, name], item); }
     }
 }
 
@@ -210,7 +214,8 @@ fn walk_files(root: const u8[:], out: u8[>..]&) {
 }
 
 fn syntax_picker(workspace: bool) {
-    begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version);
+    begin_menu(if workspace { "Syntax workspace symbols" } else { "Syntax symbols" }, buffer.version);
+    result.preview = true;
     syntax_items(buffer.path, buffer.text, workspace);
     if workspace {
         var root: u8[>..] = [];
@@ -232,5 +237,5 @@ fn syntax_picker(workspace: bool) {
             if read_target(full, text) && find(text, "\x00") < 0 { syntax_items(full, text, true); }
         }
     }
-    if menu.items.len == 0 { status("No symbols found"); }
+    if menu.items.len == 0 { result.empty_menu = true; }
 }

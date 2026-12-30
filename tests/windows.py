@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -20,8 +21,32 @@ import differential as d
 
 EXPECTED = {
     "options": "52f987744c1e56b863d8e26b13d453d923cb5f63d31a7f55ea9d7c9f1027d66d",
+    "viewport": "b45eeaf7741e99c233090b55d6f4437bce7bb0edfceb66f89be3403b52681b80",
     "windows": "8a08640ad75a36f153d78dbdc79b5181bf1e20db5163bc146417a47588e4fe5b",
 }
+
+
+def viewport_cases():
+    # The integration backend has a 120x150 screen. Exercise placements
+    # near both file boundaries, paging, counts, splits, and selection mode.
+    text = "".join(f"{i:04d} {'A' * (i % 9)}\n" for i in range(411))
+    starts = [0, 5, text.index("0200"), text.index("0392") + 2]
+    actions = """
+        gt gc gb 5gt 5gb zz zb zt zj zk 6zj 12zk <C-d> <C-u> <C-b> <C-f>
+        j k 2j 20j 77k 2w gl gg ge 197gg 2<C-d> 3<C-f>
+    """.split()
+
+    def case(pos, keys):
+        return dict(input=text, primary=0, ranges=[[pos, pos + 1]], keys=keys)
+
+    for pos in starts:
+        for prefix in ["", "jj", "200gg", "ge", "zz", "<C-d>", "<C-f>", "v", ":hs<ret>"]:
+            for key in actions:
+                yield case(pos, prefix + key)
+    rng = random.Random(8261)
+    for _ in range(1200):
+        pos = rng.choice(starts)
+        yield case(pos, "".join(rng.choices(actions, k=rng.randint(2, 7))))
 
 
 def check(work, name, cases, oracle, fields):
@@ -68,8 +93,9 @@ def main():
         os.environ.clear()
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
         check(work, "options", list(d.commands()), oracle, (*d.FIELDS, "status"))
-        check(work, "windows", list(d.window_sequences()), oracle,
-              (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index"))
+        fields = (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index")
+        check(work, "windows", list(d.window_sequences()), oracle, fields)
+        check(work, "viewport", list(viewport_cases()), oracle, fields)
 
 
 if __name__ == "__main__":

@@ -43,19 +43,38 @@ fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {
     }
 }
 
+fn diagnostic_row(d: diagnostic::Diagnostic, file: const u8[:], workspace: bool) {
+    let source = diagnostic::field(diagnostics, d.source);
+    let message = diagnostic::field(diagnostics, d.message);
+    let severity = if !d.level_present { "" } else if d.level == 1 { "ERROR" }
+        else if d.level == 2 { "WARN" } else if d.level == 3 { "INFO" } else { "HINT" };
+    let raw = diagnostic::field(diagnostics, d.code);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    var code: u8[>..] = [];
+    if raw.len > 0 && raw[0] == '"' {
+        let value, _ = json::parse(raw, nodes, decoded);
+        code.append(rpc::text(value));
+    } else { code.append(raw); }
+    let item = Item { start: d.end, end: d.start, row: d.line, last_row: d.last_line, .. };
+    if workspace {
+        add_row([severity, source, code[..], path::relative(file, buffer.cwd), message], item, file);
+    } else { add_row([severity, source, code[..], message], item, file); }
+}
+
 fn diagnostic_picker(workspace: bool) {
     begin_menu(if workspace { "Workspace diagnostics" } else { "Diagnostics" }, buffer.version);
-    for d in diagnostics.entries {
-        let file = diagnostic::field(diagnostics, d.path);
-        let local = file == buffer.path;
-        if !workspace && !local { continue; }
-        var label: u8[>..] = [];
-        if workspace { format(label, path::relative(file, buffer.cwd), ":"); }
-        format(label, d.line + 1, "  ", diagnostic::label(d.level), "  ",
-               diagnostic::field(diagnostics, d.message));
-        add_item(label, Item { start: d.end, end: d.start, row: d.line, .. }, file);
+    result.preview = true;
+    // The Rust menu uses a stable severity sort. Keep same-level entries
+    // in the document order used by diagnostic motions.
+    for level in 1..5 {
+        for d in diagnostics.entries {
+            if (if d.level_present { d.level } else { 4 }) != level { continue; }
+            let file = diagnostic::field(diagnostics, d.path);
+            if workspace || file == buffer.path { diagnostic_row(d, file, workspace); }
+        }
     }
-    if menu.items.len == 0 { status("No diagnostics"); }
+    if menu.items.len == 0 { result.empty_menu = true; }
 }
 
 fn yank_diagnostic(reg: const u8[:], start: i64, end: i64) {
@@ -132,6 +151,7 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
                 if next.start >= next.end { continue; }
             }
             next.line = lsp::pos_to_lsp_pos(doc, next.start).line;
+            next.last_line = lsp::pos_to_lsp_pos(doc, next.end).line;
         }
         diagnostics.entries[count] = next;
         count++;

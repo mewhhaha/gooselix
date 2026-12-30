@@ -39,7 +39,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  global_search: bool, running: bool, path_query: const u8[:]) {
     if area(a) == 0 { return; }
     let border = patch(base_style(),get_style(f.theme,"ui.background"));
-    let tabular = title == "Buffers" || title == "Jumps";
+    let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
     let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
     let label = if paths || tabular { "" } else { title };
     let list = if a.width >= 6 && a.height >= 5 { bordered(f,a,label,f.base,border) } else { a };
@@ -185,8 +185,16 @@ fn picker(f: Frame&, title: const u8[:], query: const u8[:], items: const u8[:],
     } else { render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query); }
 }
 
-// Picker columns from commands::{buffer_picker,jumplist_picker}. Headings
-// participate in measurement even when the query matches zero rows.
+fn diagnostic_column_style(f: const Frame&, value: const u8[:]) -> Style {
+    if value == "ERROR" { return themed(f,"error"); }
+    if value == "WARN" { return themed(f,"warning"); }
+    if value == "INFO" { return themed(f,"info"); }
+    if value == "HINT" { return themed(f,"hint"); }
+    f.base
+}
+
+// Picker columns from commands.rs, commands/lsp.rs and commands/syntax.rs.
+// Headings participate in measurement even when the query matches zero rows.
 fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
                rows: const TextLine[:], selected: i64, query: const u8[:], cursor: i64) {
     var columns = pick::Columns {};
@@ -197,7 +205,8 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
     fill(f,header,heading);
     let overlay = get_style(f.theme,"ui.text.focus");
     let focus = patch(f.base,overlay);
-    var widths: i64[4] = [0;4];
+    let service = pick::service_columns(title);
+    var widths: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
     var offsets: i64[>..] = [];
     for field,i in fields { widths[i] = pick::COLUMN_NAMES[field].len; }
     for row,i in rows {
@@ -235,7 +244,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         let scope = if columns.active == field { "ui.picker.header.column.active" }
                     else { "ui.picker.header.column" };
         let _ = set_string(f,x,header.y,name,width,patch(heading,get_style(f.theme,scope)));
-        fuzzy::parse(matcher,pick::column_pattern(columns,field),true);
+        fuzzy::parse(matcher,pick::local_pattern(columns,title,field),true);
         for row,i in rows {
             let start = offsets[i];
             let end = pick::column_end(items[..row.end],start,j == fields.len-1);
@@ -245,8 +254,10 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
             positions.clear();
             if matcher.atoms.len > 0 { let _ = fuzzy::indices(matcher,value,positions); }
             let cell = rect(x,body.y+i,width,1);
-            table_row(f,cell,value,widths[j..j+1],if active { focus } else { f.base },positions,
-                      true,field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} });
+            let style = if field == pick::SEVERITY { diagnostic_column_style(f,value) }
+                        else if active { focus } else { f.base };
+            table_row(f,cell,value,widths[j..j+1],style,positions,!service,
+                      !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} });
         }
         x += width+1;
     }

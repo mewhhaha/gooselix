@@ -11,14 +11,8 @@ import term.commands.typed;
 // Prompt history is pushed before validating the pattern. Only a
 // successful search changes which register n and N use by default.
 fn push_pattern(e: Editor&, name: i64, pattern: const u8[:]) -> bool {
-    if reg::prepend(e.registers,name,pattern) { return true; }
     var msg: u8[>..] = [];
-    if name == '+' || name == '*' { msg.append("No working clipboard provider"); }
-    else {
-        msg.append("Register ");
-        push_utf8(msg,name);
-        msg.append(" does not support pushing");
-    }
+    if reg::push(e.registers,name,pattern,msg) { return true; }
     fail(e,msg);
     return false;
 }

@@ -98,7 +98,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::GotoDefinition || method == req::GotoDeclaration ||
               method == req::GotoImplementation || method == req::GotoTypeDefinition ||
               method == req::References {
-        goto_locations(c, value);
+        goto_locations(c, value, method);
     } else if method == req::DocumentHighlightRequest {
         if r.context == 1 { receive_highlights(c, value, r.cursor); }
         else { select_references(c, value, r.cursor); }

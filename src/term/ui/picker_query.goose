@@ -10,57 +10,72 @@ const ID = 0;
 const FLAGS = 1;
 const PATH = 2;
 const CONTENTS = 3;
-let COLUMN_NAMES: const u8[:][4] = ["id","flags","path","contents"];
+const KIND = 4;
+const NAME = 5;
+const CONTAINER = 6;
+const SEVERITY = 7;
+const SOURCE = 8;
+const CODE = 9;
+const MESSAGE = 10;
+const FIELD_COUNT = 11;
+const MAX_COLUMNS = 5;
+let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","kind","name","container",
+                                            "severity","source","code","message"];
 let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
 let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
 let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
+let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
+let SYNTAX_COLUMNS: i64[3] = [KIND,NAME,PATH];
+let DIAGNOSTIC_COLUMNS: i64[4] = [SEVERITY,SOURCE,CODE,MESSAGE];
+let WORKSPACE_DIAGNOSTIC_COLUMNS: i64[5] = [SEVERITY,SOURCE,CODE,PATH,MESSAGE];
+
+struct PatternPart { field: i64, start: i64, end: i64 }
 
 root struct Columns {
-    id: u8[>..] = [],
-    flags: u8[>..] = [],
-    path: u8[>..] = [],
-    contents: u8[>..] = [],
-    seen: bool[4] = [false;4],
+    bytes: u8[>..] = [],
+    offsets: i64[FIELD_COUNT+1] = [0;FIELD_COUNT+1],
     active: i64 = -1,
 }
 
 fn columns(title: const u8[:]) -> const i64[:] {
     if title == "Buffers" { return BUFFER_COLUMNS[..]; }
     if title == "Jumps" { return JUMP_COLUMNS[..]; }
+    if title == "Symbols" { return SYMBOL_COLUMNS[..3]; }
+    if title == "Workspace symbols" { return SYMBOL_COLUMNS[..]; }
+    if title == "Syntax symbols" { return SYNTAX_COLUMNS[..2]; }
+    if title == "Syntax workspace symbols" { return SYNTAX_COLUMNS[..]; }
+    if title == "Diagnostics" { return DIAGNOSTIC_COLUMNS[..]; }
+    if title == "Workspace diagnostics" { return WORKSPACE_DIAGNOSTIC_COLUMNS[..]; }
     SEARCH_COLUMNS[..]
 }
 
+fn service_columns(title: const u8[:]) -> bool {
+    let first = columns(title)[0];
+    first == KIND || first == SEVERITY
+}
+
+fn primary_column(fields: const i64[:]) -> i64 {
+    match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, _ => CONTENTS }
+}
+
 fn column_pattern(c: const Columns&, field: i64) -> const u8[:] {
-    if field == PATH { return c.path[..]; }
-    if field == ID { return c.id[..]; }
-    if field == FLAGS { return c.flags[..]; }
-    c.contents[..]
+    c.bytes[c.offsets[field]..c.offsets[field+1]]
 }
 
-fn add_field(out: u8[>..]&, text: const u8[:], seen: bool&) {
-    if seen { out.push(' '); }
-    // Consume a single space as the separator. Extra spaces still belong
-    // to the pattern, including leading space after the field name.
-    out.append(if ends_with(text," ") { text[..text.len-1] } else { text });
-    seen = true;
-}
-
-fn finish_field(c: Columns&, field: i64, text: const u8[:]) {
-    if field == PATH { add_field(c.path,text,c.seen[PATH]); }
-    else if field == ID { add_field(c.id,text,c.seen[ID]); }
-    else if field == FLAGS { add_field(c.flags,text,c.seen[FLAGS]); }
-    else { add_field(c.contents,text,c.seen[CONTENTS]); }
+fn local_pattern(c: const Columns&, title: const u8[:], field: i64) -> const u8[:] {
+    // The language server owns workspace symbol matching and may return
+    // names which do not contain the query as a literal subsequence.
+    if title == "Workspace symbols" && field == NAME { return ""; }
+    column_pattern(c,field)
 }
 
 fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, cursor: i64 = -1) {
-    result.id.clear();
-    result.path.clear();
-    result.flags.clear();
-    result.contents.clear();
-    result.seen = [false;4];
+    result.bytes.clear();
     result.active = -1;
     let fields = columns(title);
-    let primary = if fields.len == 2 { CONTENTS } else { PATH };
+    let primary = primary_column(fields);
+    var parts: PatternPart[>..] = [];
+    var values: u8[>..] = [];
     var field = primary;
     var escaped = false;
     var reading_field = false;
@@ -77,7 +92,11 @@ fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, curso
         else if i == input.len || c == '%' {
             if caret >= first && caret <= i { result.active = field; }
             if text.len > 0 && (i < input.len || !reading_field) {
-                finish_field(result,if field < 0 { primary } else { field },text);
+                let column = if field < 0 { primary } else { field };
+                let begin = values.len;
+                // Consume one space before the next field, preserving extra spaces.
+                values.append(if ends_with(text," ") { text[..text.len-1] } else { text[..] });
+                parts.push(PatternPart { field: column, start: begin, end: values.len });
                 text.clear();
             }
             first = i+1;
@@ -97,15 +116,35 @@ fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, curso
             }
         }
     }
+    // Group repeated filters in encounter order and retain byte ranges for
+    // every column, including fields that were absent from the query.
+    for id in FIELD_COUNT {
+        result.offsets[id] = result.bytes.len;
+        var seen = false;
+        for part in parts {
+            if part.field != id { continue; }
+            if seen { result.bytes.push(' '); }
+            result.bytes.append(values[part.start..part.end]);
+            seen = true;
+        }
+    }
+    result.offsets[FIELD_COUNT] = result.bytes.len;
 }
 
 fn global_query(input: const u8[:], contents: u8[>..]&, path: u8[>..]&,
                 cursor: i64 = -1) -> bool {
     var c = Columns {};
     parse_columns("Search",input,c,cursor);
-    contents.clear(); contents.append(c.contents);
-    path.clear(); path.append(c.path);
+    contents.clear(); contents.append(column_pattern(c,CONTENTS));
+    path.clear(); path.append(column_pattern(c,PATH));
     c.active == PATH
+}
+
+fn service_query(title: const u8[:], input: const u8[:], primary: u8[>..]&) {
+    var c = Columns {};
+    parse_columns(title,input,c);
+    primary.clear();
+    primary.append(column_pattern(c,primary_column(columns(title))));
 }
 
 fn column_end(row: const u8[:], start: i64, last: bool) -> i64 {
@@ -115,64 +154,57 @@ fn column_end(row: const u8[:], start: i64, last: bool) -> i64 {
     end
 }
 
-fn row_score(id: fuzzy::Matcher&, flags: fuzzy::Matcher&, path: fuzzy::Matcher&,
-             contents: fuzzy::Matcher&, fields: const i64[:], row: const u8[:]) -> i64, i64 {
-    var score = 0;
-    var length = 0;
+fn column_value(row: const u8[:], column: i64, count: i64) -> const u8[:] {
     var start = 0;
-    for field,i in fields {
-        let end = column_end(row,start,i == fields.len-1);
-        let value = row[start..end];
-        let hit = if field == ID { fuzzy::score(id,value) }
-                  else if field == FLAGS { fuzzy::score(flags,value) }
-                  else if field == PATH { fuzzy::score(path,value) }
-                  else { fuzzy::score(contents,value) };
-        if hit < 0 { return -1,0; }
-        score += hit;
-        // Nucleo breaks equal scores by summed grapheme length, including
-        // visible columns without a query and excluding the separators.
-        while start < end {
-            length += 1;
-            start = hx::next_grapheme(row,start,true);
-        }
-        start = min(row.len,end+1);
-    }
-    return score,length;
+    for _ in column { start = min(row.len,column_end(row,start,false)+1); }
+    row[start..column_end(row,start,column == count-1)]
 }
 
 fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
                   candidates: i64[>..]&, filtered: u8[>..]&) {
     var c = Columns {};
     parse_columns(title,query,c);
-    var ids = fuzzy::Matcher {};
-    var flags = fuzzy::Matcher {};
-    var path = fuzzy::Matcher {};
-    var contents = fuzzy::Matcher {};
-    fuzzy::parse(ids,c.id,true);
-    fuzzy::parse(flags,c.flags,true);
-    fuzzy::parse(path,c.path,true);
-    fuzzy::parse(contents,c.contents,true);
     let fields = columns(title);
-    let any = ids.atoms.len + flags.atoms.len + path.atoms.len + contents.atoms.len > 0;
     var matches: Match[>..] = [];
-    var start = 0;
-    var idx = 0;
-    while start < choices.len {
-        var end = start;
-        while end < choices.len && choices[end] != '\n' { end += 1; }
-        if any {
-            let score,length = row_score(ids,flags,path,contents,fields,choices[start..end]);
-            if score >= 0 { matches.push(Match { idx: idx, start: start, end: end, score: score, length: length }); }
-        } else { matches.push(Match { idx: idx, start: start, end: end, score: 0, length: 0 }); }
-        start = end+1;
-        idx += 1;
+    var matcher = fuzzy::Matcher {};
+    let _,_ = score_rows(matcher,choices,0,0,matches);
+    var any = false;
+    for field,i in fields {
+        let pattern = local_pattern(c,title,field);
+        if pattern.len == 0 { continue; }
+        fuzzy::parse(matcher,pattern,true);
+        if matcher.atoms.len == 0 { continue; }
+        any = true;
+        var count = 0;
+        for m in matches {
+            let value = column_value(choices[m.start..m.end],i,fields.len);
+            let hit = fuzzy::score(matcher,value);
+            if hit < 0 { continue; }
+            matches[count] = m;
+            matches[count].score += hit;
+            count += 1;
+        }
+        matches.resize(count,Match { idx: 0, start: 0, end: 0, score: 0, length: 0 });
     }
-    if any { rank(matches); }
+    if any {
+        // Nucleo breaks equal scores by summed grapheme length including
+        // unqueried fields, omitting columns with filtering disabled.
+        for &m in matches {
+            var pos = m.start;
+            for field,i in fields {
+                let end = column_end(choices[..m.end],pos,i == fields.len-1);
+                if title != "Workspace symbols" || field != NAME {
+                    while pos < end {
+                        m.length += 1;
+                        pos = hx::next_grapheme(choices,pos,true);
+                    }
+                }
+                pos = min(m.end,end+1);
+            }
+        }
+        rank(matches);
+    }
     candidates.clear();
     filtered.clear();
-    for hit in matches {
-        if candidates.len > 0 { filtered.push('\n'); }
-        candidates.push(hit.idx);
-        filtered.append(choices[hit.start..hit.end]);
-    }
+    publish(choices,matches,candidates,filtered);
 }

@@ -73,7 +73,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
 | `make test-grammars` | Networked integration with four pinned grammars |
-| `make test-grammars-extended` | Networked integration with fifteen grammars, including injections |
+| `make test-grammars-extended` | Networked integration with sixteen grammars, including injections and regex highlights |
 
 The offline suite uses Git, iconv, a shell, a pseudo-terminal, and local loopback sockets. Its 772 source integration cases come from the Rust test generators. Only initial state and inputs go into the Goose runner. A separate Python process compares the resulting text, selections, primary indices, and command messages. [The porting notes](docs/porting.md) describe the source layout, generated fixtures, and optional live comparisons against the original Rust editor.
 

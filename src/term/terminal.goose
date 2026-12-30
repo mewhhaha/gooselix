@@ -36,6 +36,7 @@ import term.ui.formatter;
 import term.ui.text_decorations.diagnostics;
 import dap.breakpoints;
 import term.picker;
+import lsp.result;
 
 struct Terminal {
     input: i64 = 0,
@@ -122,10 +123,26 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64) 
 }
 
 fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
-    if !e.config.mouse || e.ask_trust || e.service_dialog { return; }
+    if !e.config.mouse || e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
-    if e.picker.len != 0 || e.completion {
+    let clicked = kind == "left" || kind == "right" || kind == "middle" ||
+               kind == "alt-left" || kind == "alt-right" || kind == "alt-middle";
+    if e.service_dialog {
+        // The untitled code action menu is a popup. A click dismisses
+        // it, then continues to the underlying view.
+        if e.title.len > 0 { return; }
+        if clicked { hide_picker(e); svc::dismiss(); }
+        else if !starts_with(kind,"scroll-") { return; }
+    }
+    if e.popup.len > 0 {
+        if clicked { e.popup.clear(); }
+        else if f.popup_scrollable && tui::inside(f.popup_area,x,y) {
+            if kind == "scroll-down" { e.popup_offset += 1; return; }
+            if kind == "scroll-up" { e.popup_offset = max(0,e.popup_offset-1); return; }
+        }
+    }
+    if (e.picker.len != 0 && !e.service_dialog) || e.completion {
         if starts_with(kind,"scroll-") { dispatch(e,if kind == "scroll-up" { "up" } else { "down" }); }
         else if kind == "left" {
             let item = tui::item_at(f,x,y);
@@ -137,7 +154,7 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
         }
         return;
     }
-    if e.prompt_kind.len > 0 || e.popup.len > 0 || e.ask_trust { return; }
+    if e.prompt_kind.len > 0 { return; }
     if kind != "move" { cancel_pending(e); }
     let view = tui::view_at(e.tree,x,y);
     if view == 0 { return; }

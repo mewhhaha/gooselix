@@ -615,9 +615,15 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     else if method == req::CodeActionRequest {
         status("No configured language server supports code actions", event::Severity.Error);
     }
-    else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming"); }
+    else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming", event::Severity.Error); }
+    else if method == req::RangeFormatting { status("No configured language server supports range formatting", event::Severity.Error); }
+    else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
+    } else if method == req::DocumentSymbolRequest {
+        status("No configured language server supports document symbols", event::Severity.Error);
+    } else if method == req::WorkspaceSymbolRequest {
+        status("No configured language server supports workspace symbols", event::Severity.Error);
     } else {
         var message: u8[>..] = [];
         format(message, "No configured language server supports ", method);

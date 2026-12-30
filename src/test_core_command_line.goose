@@ -5,6 +5,7 @@ import core.selection;
 import view.expansion;
 import view.editor;
 import view.register;
+import view.clipboard;
 import term.settings;
 
 fn value(e: const editor::Editor&, line: const u8[:], expected: const u8[:]) {
@@ -21,7 +22,70 @@ fn error(e: const editor::Editor&, line: const u8[:], expected: const u8[:]) {
     assert(err == expected);
 }
 
+fn test_register_history() {
+    var regs = reg::Registers {};
+    var initial = reg::Values {};
+    reg::add(initial,"");
+    reg::add(initial,"oldest");
+    assert(reg::write(regs,'a',initial));
+    assert(reg::set(regs,'b',"β"));
+    var row: u8[>..] = [];
+    // Interleaving independent registers exercises reallocation when the
+    // adjacent pool space is in use, including empty and Unicode entries.
+    for i in 4097 {
+        row.clear();
+        format(row,"value ",i);
+        assert(reg::prepend(regs,'a',row));
+        if i%2 == 0 { assert(reg::prepend(regs,'b',"🙂")); }
+        if i%7 == 0 { assert(reg::prepend(regs,'c',"")); }
+        if i%31 == 0 { assert(reg::set(regs,'d',row)); }
+        if i%61 == 0 { reg::clear(regs,'d'); }
+    }
+    var first = reg::Values {};
+    reg::saved(regs,'a',first,1);
+    assert(first.items.len == 1 && reg::get(first,0) == "value 4096");
+    var full = reg::Values {};
+    reg::saved(regs,'a',full);
+    assert(full.items.len == 4099 && reg::get(full,4097) == "" && reg::get(full,4098) == "oldest");
+    for i in 4097 {
+        row.clear();
+        format(row,"value ",4096-i);
+        assert(reg::get(full,i) == row);
+    }
+    var more = reg::Values {};
+    reg::saved(regs,'c',more);
+    assert(more.items.len == 586 && more.data.len == 0);
+    reg::clear(regs,'a');
+    reg::clear(regs,'c');
+    assert(reg::prepend(regs,'a',"after clear"));
+    var saved = reg::Values {};
+    reg::saved(regs,'b',saved);
+    assert(saved.items.len == 2050 && reg::get(saved,2049) == "β" && reg::get(saved,2048) == "🙂");
+    reg::saved(regs,'a',saved);
+    assert(saved.items.len == 2051 && reg::get(saved,2050) == "after clear");
+    reg::clear(regs,-1);
+
+    var provider = clipboard::Options {};
+    provider.name.append("none");
+    clipboard::install(provider,"");
+    var err: u8[>..] = [];
+    assert(reg::write(regs,'+',initial));
+    assert(reg::contents_are_saved(regs,'+',"\noldest"));
+    assert(!reg::contents_are_saved(regs,'+',"\noldest changed"));
+    assert(!reg::push(regs,'+',"new",err));
+    assert(err == "This clipboard provider does not support reading");
+    var bounded = reg::Values {};
+    let ranges = [hx::range(0,1),hx::range(1,2),hx::range(2,3)];
+    reg::read(regs,'+',"abc",ranges,"",bounded,1);
+    reg::read(regs,'#',"abc",ranges,"",bounded,2);
+    reg::read(regs,'.',"abc",ranges,"",bounded,1);
+    assert(bounded.items.len == 4 && reg::get(bounded,0) == "" && reg::get(bounded,1) == "1");
+    assert(reg::get(bounded,2) == "2" && reg::get(bounded,3) == "a");
+    reg::clear(regs,-1);
+}
+
 fn main() {
+    test_register_history();
     var registers = reg::Registers {};
     var config = editor::Config {};
     var history = hx::History {};

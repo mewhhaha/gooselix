@@ -40,9 +40,12 @@ LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
 wrapped messages below source lines. By default, warnings and errors
 expand 350 ms after the cursor moves to a different line or view.
 Other messages use the available space at line end. The renderer
-accounts for inline hints and color swatches when
-locating message anchors. Stacked messages reserve physical rows, including
-the clipped portion of a stack above the viewport.
+accounts for inline hints and color swatches when locating message
+anchors. Stacked messages reserve physical rows, including the clipped
+portion of a stack above the viewport. Inline messages use the document
+formatter's word boundaries. Helix measures the space from the source
+anchor and draws text after its connector. On narrow lines, a following
+source row can cover the tail of a wrapped message.
 
 The terminal accepts UTF-8, traditional control and Alt keys, SS3 and CSI
 function keys, Kitty keyboard reports, SGR mouse events, focus events, and
@@ -68,6 +71,9 @@ registers or `mi` to see the available text objects.
 The workspace trust prompt and language server action dialogs display
 their choices under a centered message. Use the arrow keys to select an
 action, Enter to confirm, or Escape to dismiss the prompt.
+`Space a` opens code actions in a menu at the cursor with the first
+action selected. `Ctrl-n` and `Ctrl-p` move between actions, and
+`Ctrl-d` and `Ctrl-u` move by half a menu.
 
 The command prompt shows matching names in columns above the input row.
 Type `:w` to see the write command's description, aliases and available
@@ -283,7 +289,7 @@ continue to work. Run `-g build` to enable the additional metadata.
   requires Python 3.11 or newer.
 - `make test-grammars` builds Rust, Python, JavaScript, and HTML parsers in
   `build/ts_check`. `make test-grammars-extended` adds TypeScript, TSX,
-  Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, and Lua.
+  Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, Lua, and regex.
   Both targets require network access on the first run.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the

@@ -93,7 +93,8 @@ fn publish_rows(e: Editor&, reset: bool) {
     } else {
         if e.picker == "file_picker" || e.picker == "global_search" {
             pick::filter_changes(e.choices,query,e.candidates,e.filtered,reset || from == 0);
-        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" {
+        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
+                  (e.picker == "service" && pick::service_columns(e.title)) {
             pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
         } else { pick::filter(e.choices,query,e.candidates,e.filtered,true,e.picker == "file_explorer"); }
         if old >= 0 {
@@ -105,10 +106,14 @@ fn publish_rows(e: Editor&, reset: bool) {
 
 fn refilter(e: Editor&, paste: bool = false) {
     e.picker_accept = -1;
-    if e.dynamic_symbols && e.picker == "service" && e.picker_pattern != e.query {
-        e.picker_pattern.clear();
-        e.picker_pattern.append(e.query);
-        svc::workspace_query(e.query);
+    if e.dynamic_symbols && e.picker == "service" {
+        var name: u8[>..] = [];
+        pick::service_query(e.title,e.query,name);
+        if e.picker_pattern != name {
+            e.picker_pattern.clear();
+            e.picker_pattern.append(name);
+            svc::workspace_query(name);
+        }
     }
     if e.picker == "global_search" {
         var pattern: u8[>..] = [];

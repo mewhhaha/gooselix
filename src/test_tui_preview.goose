@@ -246,8 +246,32 @@ fn filter_tables() {
     assert(candidates.len == 1 && candidates[0] == 1);
     pick::filter_columns("Jumps",jumps,"%c version %id 3",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
+    let symbols = "method\tshow_item\tMenu\tsrc/view.rs\nfunction\tshow\t\tsrc/util.rs";
+    let diagnostics = "ERROR\trc\tE112\tsrc/menu.rs\tMissing item\nWARN\tra\tW012\tsrc/main.rs\tUnused item";
+    pick::filter_columns("Symbols","method\tshow_item\tMenu\nfunction\tshow\t","show %co Menu",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
+    pick::filter_columns("Workspace symbols",symbols,"remote %kind fn %path util",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 1);
+    pick::filter_columns("Syntax symbols","method\tshow_item\nfunction\tshow","item",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
+    pick::filter_columns("Syntax workspace symbols","method\tshow_item\tmenu.rs","other %p menu",candidates,filtered);
+    assert(candidates.len == 0);
+    pick::filter_columns("Diagnostics","ERROR\trc\tE112\tMissing item","missing %sev err %co 11",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
+    pick::filter_columns("Workspace diagnostics",diagnostics,"item %s ra %sev WARN %p main %co 012",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 1);
     var f = tui::Frame {};
     var out: u8[>..] = [];
+    pick::service_query("Workspace symbols","hidden %p src %name lookup %k fn",out);
+    assert(out == "hidden lookup");
+    out.clear();
+    tui::begin_frame(f,96,16,"default");
+    tui::picker(f,"Workspace diagnostics","%co W",diagnostics,0);
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"severity source code path") >= 0);
+    assert(find(out," > ERROR") >= 0 && find(out,"Missing item") >= 0);
+    assert(tui::cell_at(f,5,5).style.fg == tui::themed(f,"warning").fg);
+    out.clear();
     tui::begin_frame(f,96,16,"default");
     tui::picker(f,"Buffers","%flags +",buffers,1);
     tui::snapshot(f,f.bounds,out);
@@ -263,6 +287,7 @@ fn filter_tables() {
     for width in 1..36 {
         tui::begin_frame(f,width,10,"default");
         tui::picker(f,"Jumps","%c search",jumps,1);
+        tui::picker(f,"Workspace diagnostics","%source test",diagnostics,1);
     }
 }
 

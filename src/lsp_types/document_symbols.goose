@@ -7,9 +7,9 @@ import lsp.lib;
 fn symbol_kind(kind: i64) -> const u8[:] {
     let labels: const u8[:][27] = [
         "", "file", "module", "namespace", "package", "class", "method", "property", "field",
-        "constructor", "enum", "interface", "function", "variable", "constant", "string", "number",
-        "boolean", "array", "object", "key", "null", "enum member", "struct", "event", "operator",
-        "type parameter"
+        "construct", "enum", "interface", "function", "variable", "constant", "string", "number",
+        "boolean", "array", "object", "key", "null", "enummem", "struct", "event", "operator",
+        "typeparam"
     ];
     if kind <= 0 || kind >= labels.len { return ""; }
     labels[kind]
@@ -22,7 +22,8 @@ fn each_symbol<F>(items: json::Node?, uri: const u8[:]) {
         let location .= json::member(node, "location");
         let target = if location != null { read_location(location) }
             else { Location { uri, read_range(json::member(node, "selectionRange")) } };
-        F(rpc::string(node, "name"), symbol_kind(rpc::integer(node, "kind")), target);
+        F(rpc::string(node, "name"), symbol_kind(rpc::integer(node, "kind")),
+          rpc::string(node, "containerName"), target);
         let child .= rpc::first(json::member(node, "children"));
         if child {
             parents.push(node.next);

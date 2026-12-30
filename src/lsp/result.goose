@@ -172,12 +172,31 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.completion = completion;
 }
 
-fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
-    if menu.items.len != 0 { result.menu.push('\n'); }
+fn append_label(label: const u8[:]) {
+    // Sanitize each field before adding tabs between picker columns.
+    // Embedded newlines must never shift the mapping from rows to items.
     for c in label {
         if c < 32 || c == 127 { result.menu.push(' '); } else { result.menu.push(c); }
     }
+}
+
+fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
+    if menu.items.len != 0 { result.menu.push('\n'); }
+    append_label(label);
     if label.len == 0 { result.menu.push(' '); }
+    add_action(action, payload);
+}
+
+fn add_row(fields: const u8[:][:], action: Item, payload: const u8[:] = "") {
+    if menu.items.len != 0 { result.menu.push('\n'); }
+    for field, i in fields {
+        if i > 0 { result.menu.push('\t'); }
+        append_label(field);
+    }
+    add_action(action, payload);
+}
+
+fn add_action(action: Item, payload: const u8[:]) {
     var item = action;
     item.a = menu.data.len;
     menu.data.append(payload);

@@ -794,14 +794,14 @@ fn test_service_responses() {
 fn test_symbols() {
     svc::update_buffer("/test.rs", "fn abc() { }\n", "rust", "/", true);
     svc::syntax_picker(false);
-    assert(starts_with(svc::result.menu, "abc"));
+    assert(svc::result.menu == "function\tabc");
     svc::clear_result();
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"abc\",\"kind\":12,\"selectionRange\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"location\":{\"uri\":\"file:///test.rs\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}}}]", doc, decoded);
     assert(err.len == 0);
     svc::symbol_picker(svc::connections[0], root, false);
-    assert(svc::result.menu == "abc  function  1");
+    assert(svc::result.menu == "function\tabc\t");
     svc::clear_result();
     svc::goto_locations(svc::connections[0], json::member(rpc::first(root), "location"));
     assert(svc::result.selections[0] == hx::range(6, 3));
@@ -904,9 +904,9 @@ fn test_language_server(root: const u8[:]) {
     issue("format_selections");
     assert(svc::result.data == "PR");
     issue("symbol_picker");
-    assert(svc::result.menu == "pr  function  1");
+    assert(svc::result.menu == "function\tpr\t");
     issue("workspace_symbol_picker", "p");
-    assert(find(svc::result.menu, "second.rs:1") > 0);
+    assert(svc::result.menu == "function\tpr\t\tsecond.rs");
     issue("code_action");
     assert(svc::result.menu == "Fix pr\nPrefer\nExtract\nFirst\nSecond\nFallback\nOrganize");
     assert(svc::result.dialog && svc::result.title.len == 0);
@@ -1279,7 +1279,7 @@ fn test_multiple_providers(directory: const u8[:]) {
     svc::accept(0);
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7 && svc::result.data == "prSecond");
     issue("symbol_picker");
-    assert(svc::result.menu == "First  function  1\nSecond  function  1");
+    assert(svc::result.menu == "function\tFirst\t\nfunction\tSecond\t");
     issue("format");
     assert(svc::result.data == "Second");
     let keep = svc::connections[0].client.id;

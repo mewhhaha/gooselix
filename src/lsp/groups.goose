@@ -108,7 +108,7 @@ fn display_group(r: rpc::Request) {
     }
     if completion { completions(sources, r.cursor, r.context == 1); }
     else if symbols { finish_symbols(); }
-    else { finish_locations(); }
+    else { finish_locations(r.method); }
 }
 
 fn resume_group() {

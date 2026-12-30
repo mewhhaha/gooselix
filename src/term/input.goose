@@ -63,8 +63,8 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         return;
     }
     if e.popup.len > 0 {
-        if key == "C-d" { e.popup_offset += 1; return; }
-        if key == "C-u" { e.popup_offset = max(0,e.popup_offset-1); return; }
+        if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return; }
+        if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return; }
         e.popup.clear();
         if (key == "esc" || key == "C-c") && !(e.mode == Mode.Insert && e.title == "Signature help") { return; }
     }

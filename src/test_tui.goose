@@ -836,6 +836,18 @@ fn test_inline_diagnostics() {
     opts.diagnostics.other_lines = 2;
     opts.max_wrap = 0;
     opts.follow_cursor = false;
+    // TextFormatter keeps punctuation, continuation spaces and hard
+    // breaks while measuring each diagnostic from its own column.
+    let diagnostic = "This is a very detailed diagnostic. Could not parse `expected -> type` correctly.";
+    var lines: tui::TextLine[>..] = [];
+    assert(tui::diagnostic_lines(lines,diagnostic,20,20) == 5);
+    assert(diagnostic[lines[0].start..lines[0].end] == "This is a very ");
+    assert(diagnostic[lines[1].start..lines[1].end] == "detailed diagnostic.");
+    assert(diagnostic[lines[2].start..lines[2].end] == " Could not parse `");
+    assert(tui::diagnostic_lines(lines,diagnostic,22,20,true) == 4 && lines.len == 5);
+    lines.clear();
+    assert(tui::diagnostic_lines(lines,"中文汉字 漢字。\r\nsecond\tline\ttext",16,20) == 3);
+    assert(lines[1].start == 24);
     // Port of virtual_swatch_does_not_consume_a_diagnostic_anchor.
     for wrapped in [false,true] {
         opts.soft_wrap = wrapped;
@@ -1359,6 +1371,12 @@ fn test_modal_select() {
         if i <= 2 { assert(f.list_offset == i); }
     }
     assert(f.menu_source == choices && f.menu_items.len == 13 && f.menu_columns.len == 1);
+    tui::begin_frame(f,96,24,"default");
+    tui::set_cursor(f,15,2,tui::BLOCK);
+    tui::select_dialog(f,"","Apply changes\nExtract function",1);
+    assert(f.list_count == 2 && f.list_area == tui::rect(15,3,18,2));
+    assert(tui::item_at(f,16,4) == 1 && tui::cell_at(f,16,4).glyph == 'E');
+    assert(tui::cell_at(f,16,4).style.bg == selected.style.bg);
 }
 
 fn check_visual_offsets(text: const u8[:], hints: const tui::Inlay[:], opts: const tui::Options&,

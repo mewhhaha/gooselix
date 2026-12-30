@@ -27,9 +27,9 @@ fn label(level: i64) -> const u8[:] {
 struct Field { a: i64 = 0, b: i64 = 0 }
 
 struct Diagnostic {
-    start: i64, end: i64, line: i64,
+    start: i64, end: i64, line: i64, last_line: i64 = -1,
     starts_at_word: bool = false, ends_at_word: bool = false, zero_width: bool = false,
-    level: i64 = 2,
+    level: i64 = 2, level_present: bool = true,
     server: i64 = 0, identifier: Field = Field {},
     unnecessary: bool = false, deprecated: bool = false,
     path: Field = Field {}, message: Field = Field {}, source: Field = Field {},

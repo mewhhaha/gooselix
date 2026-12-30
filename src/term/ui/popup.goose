@@ -23,6 +23,7 @@ fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool) -> R
 }
 
 fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, half_pages: i64) {
+    f.popup_area = a;
     if area(a) == 0 { return; }
     let style = themed(f,"ui.popup");
     var content = a;
@@ -60,6 +61,7 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
                border: bool, style: Style) -> Rect {
     let extra = if border { 2 } else { 0 };
     let a = popup_area(f,width+extra,height+extra,prefer_above);
+    f.popup_area = a;
     if border { return bordered(f,a,"",style,style); }
     fill(f,a,style);
     a
@@ -70,6 +72,7 @@ fn popup_scroll(f: Frame&, rows: i64, height: i64, half_pages: i64) -> i64 {
     let offset = min(max(0,rows-height),clamp(half_pages,0,rows)*step);
     // Keep only reachable half pages. Scrolling past the bottom must not
     // require additional Ctrl-u presses to leave the last page.
+    f.popup_scrollable = rows > height;
     f.popup_pages = (offset+step-1)/step;
     offset
 }

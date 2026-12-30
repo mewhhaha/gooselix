@@ -16,6 +16,7 @@ import term.commands.global_search;
 import term.commands.inspect;
 import term.commands.insert;
 import term.commands.macros;
+import term.commands.movement;
 import term.commands.typed;
 import term.configuration;
 import term.input;
@@ -119,7 +120,9 @@ fn app_key(e: Editor&, key: const u8[:]) {
         service_result(e);
         sync_services(e);
     }
+    let editing = e.picker.len == 0 && e.prompt_kind.len == 0;
     handle_key(e,key);
+    if editing { ensure_cursor(e); }
     if e.root_changed {
         e.root_changed = false;
         let _ = configure(e,!e.headless);

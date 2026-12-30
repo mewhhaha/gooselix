@@ -28,7 +28,9 @@ fn read_range(n: json::Node?) -> Range {
 
 fn read_location(n: json::Node?) -> Location {
     if json::member(n, "targetUri") != null {
-        return Location { rpc::string(n, "targetUri"), read_range(json::member(n, "targetSelectionRange")) };
+        let range .= json::member(n, "targetRange");
+        return Location { rpc::string(n, "targetUri"), read_range(if range != null { range }
+                          else { json::member(n, "targetSelectionRange") }) };
     }
     Location { rpc::string(n, "uri"), read_range(json::member(n, "range")) }
 }

@@ -4,6 +4,7 @@
 import os;
 import json;
 import core.history;
+import core.line_index;
 import core.selection;
 import core.syntax.transport;
 import view.document;
@@ -48,6 +49,7 @@ fn fixture(s: const u8[:]) {
     let id = editor::new_buffer(e,rpc::string(root,"file"),"");
     editor::switch(e,id);
     e.text.append(rpc::string(root,"input"));
+    hx::index_lines(e.text,e.docs[id].revision);
     e.docs[id].modified_since_accessed = e.text.len > 0;
     var r .= rpc::first(json::member(root,"ranges"));
     if r { e.ranges.clear(); }
