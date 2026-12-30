@@ -42,7 +42,8 @@ struct Session {
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
     exceptions: svc_pool::Span = svc_pool::Span {},
-    generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = 0, has_thread: bool = false, selected: i64 = -1,
+    generation: i64 = 1, stop_generation: i64 = 1, variables_generation: i64 = 1,
+    thread: i64 = 0, has_thread: bool = false, selected: i64 = -1,
     thread_states: svc_pool::Span = svc_pool::Span {}, stop_reason: i64 = UNKNOWN,
     stacks: svc_pool::Span = svc_pool::Span {}, cached_frames: svc_pool::Span = svc_pool::Span {},
     frames: svc_pool::Span = svc_pool::Span {}, frame_data: svc_pool::Span = svc_pool::Span {},
@@ -173,6 +174,13 @@ fn stopped() -> bool { session().stage == Stage.Paused }
 
 fn invalidate() {
     session().generation = next_generation;
+    next_generation++;
+    invalidate_variables();
+}
+
+// Replacing a variables popup keeps other work on the selected frame live.
+fn invalidate_variables() {
+    session().variables_generation = next_generation;
     next_generation++;
     svc_pool::release(svc_pool::byte_pool, session().vars);
     svc_pool::release(field_pool, session().var_rows);
@@ -472,10 +480,14 @@ fn stop_scoped(command: const u8[:]) -> bool {
     command == msg::StackTrace || command == msg::Threads || resumes(command)
 }
 
+fn request_generation(command: const u8[:]) -> i64 {
+    if stop_scoped(command) { return session().stop_generation; }
+    if command == msg::Scopes || command == msg::Variables { return session().variables_generation; }
+    return session().generation;
+}
+
 fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
-    let generation = if stop_scoped(command) {
-        session().stop_generation
-    } else { session().generation };
+    let generation = request_generation(command);
     let meta = rpc::Request { context: context, generation: generation, .. };
     return request(wire(), command, args, meta) > 0;
 }

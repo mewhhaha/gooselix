@@ -3502,15 +3502,54 @@ fn test_dap_generation() {
     dap::step(dap_types::Next);
     assert(dap::session().stage == dap::Stage.Resuming);
     dap::begin_stop(7);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true}");
     assert(dap::session().stage == dap::Stage.Paused && dap::session().thread == 7 && dap::session().frames.len == 0);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().frames.len == 1 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 21);
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
     dap::terminate();
     assert(!dap::running() && dap::wire().pending.len == 0 && dap::session().frames.len == 0);
+}
+
+fn test_dap_wire_response() {
+    while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
+    svc::clear_result();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::begin_stop(7);
+    // A malformed trailing row must not leave the first row in the cache.
+    dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":5,\"name\":\"fn\",\"line\":1,\"column\":1},{\"id\":9}]}}");
+    assert(dap::session().frames.len == 0 && dap::session().stacks.len == 0 && dap::session().cached_frames.len == 0);
+    let _ = svc::present();
+    assert(svc::result.error && starts_with(svc::result.status,"Failed to get stack frames: "));
+    svc::clear_result();
+    dap::stack_trace(7);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":2,\"success\":true,\"body\":[1,[[5,\"fn\",null,1,1,null,null,null,null,null,null]]]}");
+    assert(dap::session().selected == 0 && svc_pool::view(dap::frame_pool,dap::session().frames)[0].id == 5);
+    let selection = dap::session().generation;
+    dap::evaluate("count");
+    dap::request_variables();
+    dap::request_variables();
+    assert(dap::session().generation == selection);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"scopes\",\"request_seq\":4,\"success\":true,\"body\":{\"scopes\":[{}]}}");
+    assert(event::pending(svc::messages) == 0 && dap::session().scope_sent == 0);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"evaluate\",\"request_seq\":3,\"success\":true,\"body\":[\"42\",null,null,0,null,null,null]}");
+    let _ = svc::present();
+    assert(svc::result.status == "42" && !svc::result.error);
+    svc::clear_result();
+    dap::dispatch("{\"type\":\"response\",\"command\":\"scopes\",\"request_seq\":5,\"success\":true,\"body\":{\"scopes\":[[\"Locals\",null,0,null,null,false,null,null,null,null,null]]}}");
+    assert(dap::session().scope_sent == 1);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"variables\",\"request_seq\":6,\"success\":true,\"body\":{\"variables\":[{\"name\":\"count\",\"value\":\"0\",\"value\":\"42\",\"variablesReference\":0}]}}");
+    assert(svc::result.popup == "▸ Locals\ncount = 42");
+    svc::clear_result();
+    dap::evaluate("count");
+    dap::select_frame(0);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"evaluate\",\"request_seq\":7,\"success\":true,\"body\":{\"result\":\"stale\",\"variablesReference\":0}}");
+    assert(event::pending(svc::messages) == 0 && dap::wire().pending.len == 0);
+    dap::wire().handle = 0;
+    dap::reset();
 }
 
 fn adapter_stage(stage: dap::Stage) {
@@ -5352,7 +5391,7 @@ fn test_signed_threads() {
     dap::begin_stop(-1,true,"breakpoint");
     assert(dap::selected_thread(-1) && dap::wire().pending.len == 2);
     assert(queued_contains(dap::wire(),"\"threadId\":-1"));
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\",\"line\":1,\"column\":1}]}}");
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
     assert(dap::thread_state(7) == "breakpoint" && dap::thread_state(-1) == "breakpoint");
     dap::select_thread(7);
@@ -5404,9 +5443,9 @@ fn test_thread_cache() {
     assert(dap::wire().pending.len == 2);
     dap::select_thread(6);
     assert(dap::wire().pending.len == 3);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().frames.len == 0);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\",\"line\":1,\"column\":1}]}}");
     assert(svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 60);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5,\"name\":\"a\"},{\"id\":6,\"name\":\"b\"}]}}");
     assert(dap::thread_state(5) == "breakpoint" && dap::thread_state(6) == "breakpoint");
@@ -6250,7 +6289,7 @@ fn test_dap_lifecycle() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::begin_stop(5);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::request_variables();
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3,\"expensive\":false}]}}");
     let selected = dap::session().generation;
@@ -6285,7 +6324,7 @@ fn test_dap_lifecycle() {
     assert(dap::session().stage == dap::Stage.Running);
     dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"threadId\":7,\"reason\":\"step\"}}");
     assert(!dap::active() && dap::session().thread == 7);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":22}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":22,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().selected == 0 && svc::result.selections.len == 0);
     dap::activate(0);
     dap::set_exceptions(true);
@@ -6987,7 +7026,7 @@ fn thread_cases() {
         let body .= json::member(root,"body");
         if rpc::boolean(root,"resume") { dap::session().stage = dap::Stage.Resuming; }
         dap::dispatch_event(name,body);
-        if json::member(root,"threads") { dap::receive_threads(root,3); }
+        if dap_wire::decode(dap_wire::Tag.ThreadsResponse,root) { dap::receive_threads(root,3); }
         var status: u8[>..] = [];
         let _,present = event::receive(svc::messages,status);
         assert(event::pending(svc::messages) == 0);
@@ -7167,6 +7206,7 @@ fn main() {
     if env("GOOSELIX_TEST_DAP_ADDR", remote) { test_debugpy(remote); }
     test_breakpoint_revisions();
     test_dap_generation();
+    test_dap_wire_response();
     var child: u8[>..] = [];
     if env("GOOSELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
     test_language_filters();

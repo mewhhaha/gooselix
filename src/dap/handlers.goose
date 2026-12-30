@@ -90,10 +90,7 @@ fn current(meta: rpc::Request) -> bool {
         return false;
     }
     if meta.generation == 0 || meta.method == msg::SetBreakpoints { return true; }
-    if stop_scoped(meta.method) {
-        return meta.generation == session().stop_generation;
-    }
-    meta.generation == session().generation
+    meta.generation == request_generation(meta.method)
 }
 
 fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
@@ -132,7 +129,11 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
 fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
     if !current(meta) { return; }
     let method = meta.method;
-    if method == msg::Scopes || method == msg::Variables {
+    // Decode the entire typed reply before changing state. Stale replies
+    // have already been discarded. Breakpoints check their source revision
+    // separately, and resume requests accept arbitrary successful bodies.
+    if method == msg::Initialize || method == msg::StackTrace || method == msg::Threads ||
+       method == msg::Scopes || method == msg::Variables || method == msg::Evaluate {
         let tag,optional = dap_wire::response_type(method);
         if !dap_wire::decode(tag,body,optional) { dispatch_error(meta,"invalid response"); return; }
     }
@@ -175,6 +176,9 @@ fn dispatch(bytes: const u8[:]) {
     var decoded: u8[>..] = [];
     let root, err = json::parse(bytes, parsed, decoded);
     if err.len > 0 { svc::status("Invalid debug adapter message", event::Severity.Warning); return; }
+    // The adapter payload contains serde_json values. In a body with
+    // repeated keys, the last value is the one the typed decoder sees.
+    json::order_objects(parsed);
     let kind = rpc::string(root, "type");
     if kind == "response" {
         let meta = rpc::take_request(wire(), rpc::integer(root, "request_seq"));

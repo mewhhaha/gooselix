@@ -8,26 +8,17 @@ import lsp.symbols;
 namespace msg = dap_types;
 
 fn receive_threads(body: json::WireNode?, context: i64) {
-    let items .= rpc::field(body,"threads",0);
+    let items .= json::member(body,"threads");
     var thread .= rpc::first(items);
     guard thread else {
         if context != 3 { svc::status("No debug threads"); }
         return;
     }
-    // A missing ID cannot stand in for -1. Validate the response
-    // before recording any of the stopped threads.
-    if !rpc::array(items) { return; }
-    var row .= rpc::first(items);
-    while row {
-        let _,valid = json::as_i64(rpc::field(row,"id",0));
-        if !valid || !rpc::layout(row,2) || !rpc::string_field(rpc::field(row,"name",1),true) { return; }
-        row .= row.next;
-    }
-    let first = rpc::number(rpc::field(thread,"id",0));
+    let first = rpc::integer(thread,"id");
     if context == 3 {
         let reason = session().stop_reason;
         while thread {
-            remember_thread(rpc::number(rpc::field(thread,"id",0)), reason);
+            remember_thread(rpc::integer(thread,"id"), reason);
             thread .= thread.next;
         }
         if active() && !session().has_thread { select_thread(first); }
@@ -42,7 +33,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     svc::begin_menu("Threads");
     svc::result.preview = true;
     while thread {
-        let id = rpc::number(rpc::field(thread,"id",0));
+        let id = rpc::integer(thread,"id");
 
         var source: u8[>..] = [];
         var row = 0;
@@ -57,7 +48,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
         }
         let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
                                index: id, provider: session().stop_generation, .. };
-        let name = rpc::text(rpc::field(thread,"name",1));
+        let name = rpc::string(thread,"name");
         let state = thread_state(id);
         if name.len + state.len + 2 > unix::document_limit() - svc::result.menu.len { break; }
         svc::add_row([name,state],item,source);
@@ -186,7 +177,7 @@ fn request_variables() {
         svc::status("Cannot find current stack frame to access variables.");
         return;
     }
-    invalidate();
+    invalidate_variables();
     var params: u8[>..] = [];
     format(params, "{\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id, "}");
     let _ = guarded(msg::Scopes, params);
