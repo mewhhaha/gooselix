@@ -270,6 +270,13 @@ project can still supply languages. Accepting trust saves the grant.
 If the global file is absent the refresh reports the missing file and
 the project’s languages take effect at the next startup.
 
+Runtime changes to the workspace policy apply to existing documents.
+Eleven sessions check debugger access after changing trust levels,
+toggling options and replacing or editing the list of trusted paths.
+The live service test switches between a user server, a project server
+and denied access. It checks which server received each open and close
+and that neither received edits or saves during the denied periods.
+
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.
 The runner clears desktop environment variables and uses an empty search

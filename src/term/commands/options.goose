@@ -225,7 +225,7 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
         message(e,status);
     }
     if key == "auto-pairs" || starts_with(key,"auto-pairs.") { refresh_pairs(e); }
-    if starts_with(key,"workspace-trust") { invalidate_workspaces(e); }
+    if starts_with(key,"workspace-trust") { refresh_workspace_policy(e); }
     e.config_changed = true;
     if !e.config.save_after_delay { e.save_due = -1; }
     e.redraw = true;

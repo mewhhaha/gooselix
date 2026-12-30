@@ -66,6 +66,18 @@ fn configure_workspaces(e: Editor&, state: trust::Status) {
     e.workspace_events = !e.headless;
 }
 
+// ConfigEvent::Update applies the new trust policy to the current
+// workspace as well as other open documents. Do not reload the TOML
+// here, since that would also undo the user's in-session changes.
+fn refresh_workspace_policy(e: Editor&) {
+    let state = trust::status(e.root);
+    let local,servers = trust::allowed(e.config,e.root,state);
+    e.local_trust = local;
+    e.server_trust = servers;
+    configure_workspaces(e,state);
+    e.config_changed = true;
+}
+
 fn document_workspace(e: Editor&, doc: i64) -> Workspace {
     let id = e.docs[doc].workspace;
     if id < 0 { return Workspace { .. }; }

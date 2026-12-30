@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -210,10 +211,63 @@ def check_startup(reference):
     print(f"{count} workspace startup and refresh sessions matched")
 
 
+def policy_cases():
+    # The source document has no debugger. A launch will either fail
+    # the trust check or get as far as the adapter lookup.
+    yield "servers", False, ":set workspace-trust.level none", False
+    for level in ("servers", "insecure"):
+        yield "none", False, f":set workspace-trust.level {level}", True
+    for pattern in ("~/work", "~/wo*", "$HOME/work", "~/[wx]ork"):
+        yield "none", False, f':set workspace-trust.trusted ["{pattern}"]', True
+    yield "none", True, ":set workspace-trust.trusted []", False
+    yield "none", True, ":set workspace-trust.trusted.0 ~/other", False
+    yield "none", False, ":toggle workspace-trust.level none servers", True
+    yield "servers", False, ":toggle workspace-trust.level none servers", False
+
+
+def policy(exe, level, initial, command, allowed, headless=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "work"
+        (root / ".helix").mkdir(parents=True)
+        start = root / "start.txt"
+        start.write_text("test\n")
+        config = base / "config/helix"
+        config.mkdir(parents=True)
+        trusted = 'trusted = ["~/work"]\n' if initial else ""
+        (config / "config.toml").write_text(
+            f'[editor.workspace-trust]\nlevel = "{level}"\nprompt = false\n{trusted}'
+        )
+        env = environment(tmp)
+        marker = "debug adapter available" if allowed else "not trusted"
+        if headless:
+            proc = subprocess.run([exe, "--json", "--keys", command + "<ret>:debug-start<ret>", start.name],
+                                  cwd=root, env=env, input=b"", capture_output=True, timeout=10, check=True)
+            result = json.loads(proc.stdout)
+            assert result["error"] and marker in result["status"], (command, result["status"])
+        else:
+            steps = [(command.encode() + b"\r", 0.1, None),
+                     (b":debug-start\r", 5, marker.encode()), (b":qa!\r", 5, None)]
+            code = terminal_exit(exe, start, env, steps)
+            assert code == 0, (command, code)
+
+
+def check_policy(reference):
+    count = 0
+    for case in policy_cases():
+        if reference:
+            policy(reference.absolute(), *case)
+        policy(EXE, *case)
+        policy(EXE, *case, headless=True)
+        count += 1
+    print(f"{count} trust policy changes matched in headless and interactive sessions")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
     args = parser.parse_args()
+    check_policy(args.reference)
     check_startup(args.reference)
     check_prompts(args.reference)
     count = 0
