@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_reorder": "a7351fed88118a43573bd7430e513a0e543ebce3c53fc585524420084d205b5a",
     "multi_align": "8d0212def6a7e6ac8d11da7b961b27c723ab395d533a6e310f4655c4c0b9e31b",
     "selection_history": "80248382eb007a8a4619da84c8c59a92e250ba408d540d4a4533ec62029a7207",
     "copy_short_lines": "f77e72f901d39c51490853252992a14676f1a8934ec8f54d42a268171bf03afa",
@@ -304,6 +305,43 @@ def multi_format():
         keys = rng.choice(["", "", "v"]) + cmd + rng.choice(["", "", "", cmd, "u", "uU", "~"])
         yield {"input": text, "ranges": pairs, "primary": rng.randrange(len(pairs)),
                "keys": keys, "commands": True}
+
+
+def multi_reorder():
+    rng = random.Random(115921)
+    # Include adjacent selections and counts both smaller and larger
+    # than the number of cursors. The fork saturates backward rotation.
+    examples = [
+        "a\nb\nc\nd\ne\nf\n", "áb\n\t\nx\nác🦉\nxy\nsy\n", "αβγΣ\nλ\nσγ\nΣςσΑβ\n",
+        "💡👨‍👩‍👧‍👦 👨‍👩‍👧‍👦\n\n", "a\r\nb\r\n\r\n\r\naaa\r\n",
+        "a b aa b ab\n \n\nbaa\na b\na\n", "abcde\nxy\n\tdef\na\tbc\n bc\ndef",
+        "\txy\n\tz\n  x\n  x\n   xy\n", "   a\n   b\n\n\n   c\n\n   d\n", " \t\r\n",
+        " ́a ab á    \u2003ϕ\n", " \u200d🙂 ́ \u200d\n\r\n", " \u00a0  ₽\u2003\u200b\n",
+        "X", "", "a\t\r\n   \t\t", "  \t\n__\t\nZ\n",
+    ]
+    ordinary = [",", "<A-,>", "(", ")", "<A-(>", "<A-)>", "<A-;>", "<A-:>", ";", "_", "<A-minus>", "<A-_>"]
+    custom = ["rotate_selections_first", "rotate_selections_last", "reverse_selection_contents"]
+    for i in range(6144):
+        text = rng.choice(examples) * rng.randint(1, 4)
+        pairs = multi_ranges(rng, text, i, rng.randint(2, 15)) if text else [[0,0]]
+        keymap = ""
+        cmd = rng.choice(ordinary)
+        if i % 6 == 1:
+            keymap = "[keys.normal]\nz='" + rng.choice(custom) + "'\n"
+            cmd = "z"
+        count = rng.choice(["", "", "2", "7", "99", str(len(pairs)), str(len(pairs)+1)])
+        keys = ("" if keymap else rng.choice(["", "", "v"])) + count + cmd
+        if i % 4 == 2:
+            keys += rng.choice(ordinary)
+        if i % 5 == 3:
+            keys += rng.choice(["d","x","y","u","uU","j","<esc>"])
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+            "keymap": keymap,
+        }
 
 
 def multi_align():
@@ -1053,6 +1091,7 @@ def main():
             multi_objects,
             multi_transform,
             multi_align,
+            multi_reorder,
             multi_format,
             multi_delete,
             viewport,

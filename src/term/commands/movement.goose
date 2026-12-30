@@ -434,7 +434,11 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
             e.primary = min(e.primary,len-2);
         } else { fail(e,"no selections remaining"); }
     } else if cmd == "rotate_selections_forward" { e.primary = (e.primary+n)%len; }
-    else if cmd == "rotate_selections_backward" { e.primary = (e.primary+len-n%len)%len; }
+    else if cmd == "rotate_selections_backward" {
+        // Helix saturates len-count before wrapping it. Counts at or
+        // above the range count leave the primary selection unchanged.
+        e.primary = (e.primary+max(0,len-n))%len;
+    }
     else if cmd == "rotate_selections_first" { e.primary = 0; }
     else if cmd == "rotate_selections_last" { e.primary = len-1; }
     else if cmd == "split_selection_on_newline" {
@@ -455,10 +459,10 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else if cmd == "trim_selections" {
         var kept: hx::Range[>..] = [];
         for r in e.ranges {
-            var a = hx::lo(r);
-            var b = hx::hi(r);
-            while a < b && hx::char_is_space(hx::char_at(e.text,a)) { a = hx::next_grapheme(e.text,a); }
-            while b > a && hx::char_is_space(hx::char_before(e.text,b)) { b = hx::prev_grapheme(e.text,b); }
+            // Trim Unicode whitespace scalars before aligning graphemes.
+            // A combining mark attached to a space remains selected.
+            let a = hx::skip_space(e.text,hx::lo(r),hx::hi(r));
+            let b = hx::trim_space_end(e.text,a,hx::hi(r));
             if a < b { kept.push(hx::with_direction(hx::range(a,b),r.head >= r.anchor)); }
         }
         if kept.len > 0 {
