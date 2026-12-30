@@ -51,7 +51,7 @@ Use `:show-clipboard-provider` to check clipboard support. Configure `editor.cli
 
 To override the built-in languages, add a `languages.toml` file under `$XDG_CONFIG_HOME/helix/` or `~/.config/helix/`. Gooselix merges entries by name, then applies `gooselix/languages.toml` under the same configuration root and the trusted project's `.helix/languages.toml`. Use `:config-reload` to apply changes to open buffers. Overrides include extensions, path globs, shebangs, indentation, comment tokens, auto-pairs, text width, soft wrapping, rulers, word completion, external formatters, grammar aliases and language servers.
 
-The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, a C/C++ toolchain, tar and sha256sum.
+The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, tar and a C/C++ toolchain.
 
 ```sh
 export GOOSELIX_GRAMMARS=rust,python,html,javascript

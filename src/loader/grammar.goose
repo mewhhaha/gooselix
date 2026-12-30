@@ -9,6 +9,8 @@ import loader.toml_tree;
 import loader.toml_value;
 import loader.language_config;
 import loader.workspace_trust;
+import loader.grammar_inputs;
+import stdx.wtime.digest;
 import platform.process;
 import platform.linux;
 
@@ -218,7 +220,8 @@ fn fetch_bindings(dir: const u8[:]) -> bool {
     format(args,"-q\0-fsSL\0--retry\0",2,"\0",ARCHIVE);
     if !command("curl",args,dir,"",bytes) { return false; }
     var digest: u8[>..] = [];
-    if !command("sha256sum","",dir,bytes,digest) || !starts_with(digest,DIGEST) {
+    wrt::sha256_hex(bytes,digest);
+    if digest != DIGEST {
         print("Tree-sitter source checksum mismatch");
         return false;
     }
@@ -267,36 +270,24 @@ fn compile_driver(src: const u8[:], dest: const u8[:]) -> bool {
     if !is_dir(dir) { print("Run -g fetch to install the parser runtime first"); return false; }
     var driver: u8[>..] = [];
     path::join(dest,EXECUTABLE,driver);
-    let temp = temporary(driver);
-    var stamp: u8[>..] = [];
-    format(stamp,driver,".stamp");
-    var old: u8[>..] = [];
-    if file_exists(driver) && read_file(stamp,old) && old == BRIDGE { return true; }
+    var stamp_path: u8[>..] = [];
+    format(stamp_path,driver,".stamp");
     var args: u8[>..] = [];
     format(args,"-std=c11\0-O2\0-D_DEFAULT_SOURCE\0-D_POSIX_C_SOURCE=200809L\0",
-        "-Isrc\0-Iinclude\0src/lib.c\0-x\0c\0-\0-ldl\0-o\0",temp);
+        "-Isrc\0-Iinclude\0src/lib.c\0-x\0c\0-\0-ldl\0-o\0");
+    var inputs = Inputs {};
+    input_name(inputs,dir,true);
+    var stamp: u8[>..] = [];
+    if !build_stamp(inputs,args,"",BRIDGE,stamp) { return false; }
+    var old: u8[>..] = [];
+    if file_exists(driver) && read_file(stamp_path,old) && old == stamp { return true; }
+    let temp = temporary(driver);
+    args.append(temp);
     if !execute("cc",args,dir,BRIDGE) || !rename_file(temp,driver) {
         let _ = delete_file(temp);
         return false;
     }
-    return write_file_atomic(stamp,BRIDGE);
-}
-
-// Include all generated headers, even nested ones, and the shared headers
-// used by grammars with multiple entry points (TypeScript, Markdown, ...).
-fn fingerprint(src: const u8[:], root_dir: const u8[:], stamp: u8[>..]&) -> bool {
-    var paths: u8[>..] = [];
-    paths.append(src);
-    var common: u8[>..] = [];
-    path::join(root_dir,"common",common);
-    if is_dir(common) { paths.push(0); paths.append(common); }
-    paths.append("\0-type\0f\0-print0");
-    var files: u8[>..] = [];
-    if !command("find",paths,root_dir,"",files) { return false; }
-    var ordered: u8[>..] = [];
-    if !command("sort","-z",root_dir,files,ordered) { return false; }
-    stamp.append("cc -fPIC -shared -std=c11 -O2 c++14 v1\n");
-    return ordered.len > 0 && command("sha256sum",ordered,root_dir,"",stamp);
+    return write_file_atomic(stamp_path,stamp);
 }
 
 fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
@@ -311,34 +302,42 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     format(lib,dest,"/",source.name,".so");
     var stamp_path: u8[>..] = [];
     format(stamp_path,lib,".stamp");
-    var stamp: u8[>..] = [];
-    if !fingerprint(src,dir,stamp) { return false; }
-    var old: u8[>..] = [];
-    if file_exists(lib) && read_file(stamp_path,old) && old == stamp { return true; }
-    let tmp = temporary(lib);
-    var object: u8[>..] = [];
-    format(object,tmp,".o");
+    var inputs = Inputs {};
+    input_name(inputs,parser);
+    // A local path may already point at the dialect subdirectory.
+    let header_root = if source.local.len > 0 { path::parent(dir) } else { dir };
+    shared_headers(inputs,src,header_root);
     var args: u8[>..] = [];
-    format(args,"-fPIC\0-shared\0-O2\0-std=c11\0-I\0",src,"\0-o\0",tmp,
+    format(args,"-fPIC\0-shared\0-O2\0-std=c11\0-I\0",src,
         "\0-Wl,-z,relro,-z,now\0",parser);
-    var cpp = false;
+    var cpp: u8[>..] = [];
     for name in ["scanner.c","scanner.cc","scanner.cpp"] {
         var scanner: u8[>..] = [];
         path::join(src,name,scanner);
         if !file_exists(scanner) { continue; }
+        input_name(inputs,scanner);
         if name == "scanner.c" { args.push(0); args.append(scanner); }
         else {
-            var cc: u8[>..] = [];
-            format(cc,"-fPIC\0-O2\0-fno-exceptions\0-std=c++14\0-I\0",src,
-                "\0-c\0",scanner,"\0-o\0",object);
-            if !execute("c++",cc,dir) { let _ = delete_file(object); return false; }
-            format(args,"\0",object,"\0-lstdc++");
-            cpp = true;
+            format(cpp,"-fPIC\0-O2\0-fno-exceptions\0-std=c++14\0-I\0",src,
+                "\0-c\0",scanner,"\0-o\0");
         }
         break;
     }
+    var stamp: u8[>..] = [];
+    if !build_stamp(inputs,args,cpp,"",stamp) { return false; }
+    var old: u8[>..] = [];
+    if file_exists(lib) && read_file(stamp_path,old) && old == stamp { return true; }
+    let tmp = temporary(lib);
+    var object: u8[>..] = [];
+    if cpp.len > 0 {
+        format(object,tmp,".o");
+        cpp.append(object);
+        if !execute("c++",cpp,dir) { let _ = delete_file(object); return false; }
+        format(args,"\0",object,"\0-lstdc++");
+    }
+    format(args,"\0-o\0",tmp);
     let ok = execute("cc",args,dir) && rename_file(tmp,lib);
-    if cpp { let _ = delete_file(object); }
+    if cpp.len > 0 { let _ = delete_file(object); }
     if !ok { let _ = delete_file(tmp); return false; }
     return write_file_atomic(stamp_path,stamp);
 }
@@ -346,7 +345,8 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
 fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) -> bool {
     var cwd: u8[>..] = [];
     if source.local.len > 0 {
-        if !path::canonicalize(source.local,cwd) { return false; }
+        var local: u8[>..] = [];
+        if !path::canonicalize(source.local,local) || !actual_directory(local,cwd) { return false; }
     } else { path::join(sources,source.name,cwd); }
     return if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dest) };
 }

@@ -231,6 +231,87 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.env["PATH"] = str(bin_dir)
         self.assertIn("Git is required", self.command("-g", "build", rc=1))
 
+    def compilers(self):
+        # Record actual compiler invocations without downloading the native
+        # runtime. Save the helper's stdin instead of linking a parser host.
+        self.env["PATH"] = str(self.root / "compiler") + ":" + self.env["PATH"]
+        log = self.file("compiled")
+        for compiler in ("cc", "c++"):
+            tool = self.file(f"compiler/{compiler}", b"""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+tool = Path(__file__)
+args = sys.argv[1:]
+driver = "src/lib.c" in args
+with (tool.parents[1] / "compiled").open("a") as log:
+    print("bridge" if driver else tool.name, file=log)
+if driver:
+    Path(args[args.index("-o") + 1]).write_bytes(sys.stdin.buffer.read())
+else:
+    import os
+    exe = """ + repr(shutil.which(compiler) or "/missing").encode() + b"""
+    os.execv(exe, [exe] + args)
+""")
+            tool.chmod(0o755)
+        return log
+
+    @unittest.skipUnless(shutil.which("cc") and shutil.which("c++"), "needs the host compilers")
+    def test_build_inputs(self):
+        log = self.compilers()
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
+        base = self.root / "project/dialect"
+        self.file("project/dialect/src/parser.c", b"int parser(void) { return 7; }\n")
+        (self.root / "local").symlink_to(base)
+        header = self.file("project/common/shared.h", b"#define RESULT 1\n")
+        linked = self.file("headers/value.h", b"#define MORE 2\n")
+        nested = self.file("project/dialect/common/sub/line\nbreak.h")
+        (base / "src/include").symlink_to(linked.parent)
+        (base / "src/include/cycle").symlink_to(base / "src")
+        scanner = self.file("project/dialect/src/scanner.cc", (
+            b'#include "../../common/shared.h"\n#include "include/value.h"\n'
+            b'extern "C" int scanner(void) { return RESULT + MORE; }\n'
+        ))
+        target = self.sources.parent / "sample.so"
+
+        def build(*expected):
+            log.write_text("")
+            self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+            self.assertEqual(log.read_text().split(), list(expected))
+            return target.read_bytes()
+
+        first = build("bridge", "c++", "cc")
+        self.assertTrue(first.startswith(b"\x7fELF"))
+        header.touch()
+        self.file("project/dialect/src/node-types.json", b"[]")
+        self.assertEqual(first, build())
+        header.write_bytes(b"#define RESULT 9\n")
+        second = build("c++", "cc")
+        self.assertNotEqual(first, second)
+        linked.write_bytes(b"#define MORE 3\n")
+        self.assertNotEqual(second, build("c++", "cc"))
+        nested.write_bytes(b"// update\n")
+        build("c++", "cc")
+        scanner.write_bytes(scanner.read_bytes() + b"\n")
+        build("c++", "cc")
+        (self.vendor / "src/lib.c").write_text("/* changed */\n")
+        build("bridge")
+        self.env["CPATH"] = str(base / "src")
+        build("bridge", "c++", "cc")
+        with (self.root / "compiler/c++").open("ab") as tool:
+            tool.write(b"\n")
+        build("c++", "cc")
+        with (self.root / "compiler/cc").open("ab") as tool:
+            tool.write(b"\n")
+        previous = build("bridge", "c++", "cc")
+        scanner.write_text("#error broken\n")
+        self.assertIn("0/1 grammars ready", self.command("-g", "build", "--strict", rc=1))
+        self.assertEqual(target.read_bytes(), previous)
+        scanner.unlink()
+        self.assertNotEqual(previous, build("cc"))
+        build()
+        self.assertFalse(list(target.parent.glob("*.tmp*")))
+
     @unittest.skipUnless(os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME"), "needs the parser runtime")
     def test_build_strict_and_retain_previous_library(self):
         actual = Path(os.environ["GOOSELIX_TEST_GRAMMAR_RUNTIME"])

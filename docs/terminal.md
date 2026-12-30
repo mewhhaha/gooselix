@@ -546,7 +546,7 @@ build/hx -g build
 build/hx example.py
 ```
 
-The build uses Git, curl, tar, sha256sum, find, sort, a C compiler called
+The build uses Git, curl, tar, a C compiler called
 `cc`, and `c++` for grammars with C++ scanners. It consumes generated
 `src/parser.c` files. Grammar source settings come from the embedded
 `languages.toml`, then user `helix/languages.toml` and
@@ -555,6 +555,13 @@ the same typed TOML parser and three-level merge. An entry with just a
 grammar name inherits its source. Specifying a source replaces the entire
 previous source, so a local path can override a Git checkout. Both inline
 arrays and `[[grammar]]` tables are supported.
+The builder checks the parser, selected scanner, headers under `src` and
+ancestor `common` directories, including shared headers beside a local
+dialect. A build stamp records content digests, compiler paths, sizes,
+modification times, flags and include/library environment variables.
+The native helper tracks its own C sources, headers and compiler. If a
+compile fails, the previous working library stays in place.
+
 Use trusted sources and runtime directories. The build compiles and
 executes native code with the user's permissions. The grammar commands
 read a project's `.helix/languages.toml` only with a current on-disk
