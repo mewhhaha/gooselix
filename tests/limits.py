@@ -126,6 +126,22 @@ def transform_limits(root):
     print("Grapheme replacements, alignment, case, increments and line endings passed")
 
 
+def reflow_limits(root):
+    # A one-column paragraph needs one trace entry per source byte.
+    # Open a file because stdin itself counts as an undoable insertion.
+    doc = root / "dense.txt"
+    original = b"a" * (5 * MIB)
+    doc.write_bytes(original)
+    expected = b"a\n" * (len(original)-1) + b"a"
+    check(root, "%:reflow<space>1<ret>", doc, expected=expected)
+    # The repeated continuation prefix can dominate the result even
+    # when the original document is only a few kilobytes.
+    expanded = b"t\n" + b" "*1024 + b"z"*18000 + b"\n"
+    check(root, "%:reflow<space>3<ret>", data=expanded,
+          message=b"result exceeds the size limit", expected=expanded)
+    print("Dense hard wrapping and repeated continuation prefixes passed")
+
+
 def process_limits(root):
     original = b"a b c d\n"
     doc = root / "filter.txt"
@@ -310,6 +326,7 @@ if __name__ == "__main__":
         comment_limits(Path(work))
         register_limits(Path(work))
         transform_limits(Path(work))
+        reflow_limits(Path(work))
         process_limits(Path(work))
         workspace_limits()
         git_limits(Path(work) / "repo")

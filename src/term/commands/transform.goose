@@ -199,10 +199,15 @@ fn reflow(e: Editor&, arg: const u8[:], specified: bool) {
         width = n;
     }
     var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
     for r in e.ranges {
         let a = t.data.len;
-        hx::reflow_hard_wrap(hx::fragment(e.text,r),width,t.data);
+        if !hx::reflow_bounded(hx::fragment(e.text,r),width,t.data,t.budget.bytes) {
+            command_error(e,"reflow","result exceeds the size limit for this build");
+            return;
+        }
         hx::change_from(t,hx::lo(r),hx::hi(r),a);
+        if t.failure != hx::EditFailure.None { break; }
     }
     let _ = apply(e,t);
 }

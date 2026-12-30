@@ -1514,6 +1514,19 @@ fn wrap_tests() {
     check_wrap("📖 abc def",6,"📖 abc\ndef");
     check_wrap("a bcdefgh",4,"a\nbcde\nfgh");
     check_wrap("one\ntwo   three",18,"one two   three");
+    var bounded: u8[>..] = [];
+    bounded.append("old");
+    let wrapped = "old> ab\n> cd\n> ef\n";
+    for _ in 2 {
+        assert(!hx::reflow_bounded("> ab\n> cd ef\n",4,bounded,wrapped.len-1));
+        assert(bounded == "old");
+    }
+    assert(hx::reflow_bounded("> ab\n> cd ef\n",4,bounded,wrapped.len));
+    assert(bounded == wrapped);
+    assert(!hx::reflow_bounded("no break",18,bounded,wrapped.len+7));
+    assert(bounded == wrapped);
+    assert(!hx::reflow_bounded("a\n",80,bounded,wrapped.len+1));
+    assert(bounded == wrapped);
     // A very wide paragraph should still have balanced lines, without
     // trying every possible start/end pair.
     var wide: u8[>..] = [];

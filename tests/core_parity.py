@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
     "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
     "all_casing": "099c1b3b76a51c0fb788a0b4d7de36c6993b9a05bb8d274426a4920100fb2a40",
     "sigma_contexts": "61f4bdac53cb22d804cbe82cc02c60cc25a288da5da2d7581f5e754a46d79123",
@@ -118,6 +119,31 @@ def wrap_unicode():
         prefix = rng.choice(["", "", "  ", "* ", "// ", "> ", "- "])
         text = prefix + " ".join(words) + rng.choice(["", "", "\n", "\r\n"])
         cases.append(f"W\t{rng.randint(1, 28)}\t{text}")
+    return cases
+
+
+def wrap_trace():
+    # Cross 64-bit trace boundaries in both directions. Vary the first
+    # and continuation widths independently, including a prefix wider
+    # than the line and a zero-width control at a candidate boundary.
+    rng = random.Random(543687)
+    cases = []
+    prefixes = ["", "> ", " " * 7, "# " * 11, "---    ", "/", " " * 64]
+    atoms = ["a", "x", "\t", " ", "   ", "á", "🔥", "漢字", "·", "Ω", "\x1b[31m", "\u034f"]
+    for i in range(4096):
+        size = rng.choice([62, 63, 64, 65, 66, 126, 127, 128, 129, 130, 256, 511])
+        width = rng.choice([0, 1, 2, 4, 8, 63, 64, 65, 126, 127, 128, 129, rng.randint(1, size)])
+        initial = rng.choice(prefixes)
+        prefix = rng.choice(prefixes)
+        if i % 4:
+            body = "".join(rng.choices(atoms,k=size))
+        else:
+            body = rng.choice(["x", "a ", "v\t", "x\u034f", "漢"])*size
+        text = initial + body
+        if i % 3:
+            text += rng.choice(["\n", "\r\n"]) + prefix + rng.choice(["x", "word ", "α", " "])*size
+        text += rng.choice(["", "", "\n", "   ", "\r\n"])
+        cases.append(f"W\t{width}\t{text}")
     return cases
 
 
@@ -1049,6 +1075,7 @@ def main():
             ("wrap", wrap),
             ("wrap_unicode", wrap_unicode),
             ("wrap_pressure", wrap_pressure),
+            ("wrap_trace", wrap_trace),
             ("movement", movement),
             ("selections", selections),
             ("objects", objects),

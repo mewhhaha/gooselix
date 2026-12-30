@@ -98,16 +98,44 @@ fn reflow_cost(width: i64, target: i64, last: bool, single: bool) -> i64 {
 // through the column before the next candidate takes over.
 struct ReflowStart { index: i64, column: i64, cost: i64, first: i64 }
 
-// The editor's Wasm module allows at most 16,384 64 KiB pages. Both a
-// byte offset and a word index fit in 32 bits. Only these two values
-// survive after a candidate leaves the active set.
-struct ReflowLink { start: u32, previous: u32 }
+// Source byte positions and chosen predecessors are nondecreasing.
+// The convex line cost lets a later start overtake an earlier one just
+// once. Store a monotone sequence v as bits set at i+v[i], so duplicates
+// are distinct. Each trace uses at most two bits per input byte plus a sentinel.
+fn mark_break(words: u64[>..]&, pos: i64) {
+    let i = pos>>6;
+    if i >= words.len { words.resize(i+1,0); }
+    words[i] |= (1 as u64) << (pos&63);
+}
+
+// Drop skipped candidate starts and consume the next one in reverse.
+// A wide output line can discard entire machine words at once.
+fn take_break(words: u64[>..]&, skip: i64) -> i64 {
+    var left = skip;
+    loop {
+        let i = words.len-1;
+        var word = words[i];
+        let count = popcount(word);
+        if count <= left {
+            left -= count;
+            words.pop_n(1);
+            continue;
+        }
+        for _ in left { word ^= (1 as u64) << (63-clz(word)); }
+        let bit = 63-clz(word);
+        words[i] = word ^ ((1 as u64) << bit);
+        return (i<<6)+bit;
+    }
+}
 
 root struct LineBreaks {
     initial: i64,
     subsequent: i64,
     total: i64,
-    links: ReflowLink[>..] = [],
+    max_candidates: i64,
+    words: i64 = 0,
+    starts: u64[>..] = [],
+    links: u64[>..] = [],
     candidates: ReflowStart[>..] = [],
     first: i64 = 0,
     previous: i64 = 0,
@@ -141,15 +169,17 @@ fn reflow_switch(a: i64, cost_a: i64, b: i64, cost_b: i64, column: i64, limit: i
 // orphan penalty instead of squared slack. Knowing the final column lets
 // us evaluate it once, as each candidate enters, and forget its cost
 // when the start can no longer win an interior line.
-fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bool) {
-    let j = state.links.len;
-    state.links.push(ReflowLink { start:start as u32,previous:state.previous as u32 });
+fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bool) -> bool {
+    let j = state.words;
+    mark_break(state.starts,j+start);
+    mark_break(state.links,j+state.previous);
+    state.words += 1;
     if j == 0 { state.last_cost = reflow_cost(state.total,state.initial,true,last); }
     else {
         let cost = state.next_cost+reflow_cost(state.total-column,state.subsequent,true,last);
         if cost < state.last_cost { state.last_cost = cost; state.last_index = j; }
     }
-    if last { return; }
+    if last { return true; }
     let end = column+width;
     var best = reflow_cost(end,state.initial,false,false);
     var previous = 0;
@@ -159,7 +189,8 @@ fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bo
         }
         // Keep only active candidates. Move the suffix at most once
         // per expired prefix of equal or greater size.
-        if state.first >= 1024 && state.first*2 >= state.candidates.len {
+        if (state.first >= 1024 && state.first*2 >= state.candidates.len) ||
+           (state.first > 0 && state.candidates.len == state.max_candidates) {
             let count = state.candidates.len-state.first;
             state.candidates[..count].move_from(state.candidates[state.first..]);
             state.candidates.pop_n(state.first);
@@ -175,6 +206,7 @@ fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bo
             let _ = state.candidates.pop();
         }
         if begin >= 0 {
+            if state.candidates.len == state.max_candidates { return false; }
             state.candidates.push(ReflowStart { index:j,column:column,cost:state.next_cost,first:begin });
         }
         let chosen = state.candidates[state.first];
@@ -182,10 +214,14 @@ fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bo
         if cost < best { best = cost; previous = chosen.index; }
     }
     state.next_cost = best+1000;
+    // Once a later candidate wins it also beats the previous choice
+    // for every subsequent endpoint, including ties on byte positions.
+    assert(previous >= state.previous);
     state.previous = previous;
+    return true;
 }
 
-fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) {
+fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) -> bool {
     var p = 0;
     var column = 0;
     while p < text.len {
@@ -196,7 +232,7 @@ fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) {
             if c == 27 { p = reflow_escape(text,p); continue; }
             let w = reflow_width(c);
             if width > 0 && width + w > limit {
-                reflow_word(state,start,column,width,false);
+                if !reflow_word(state,start,column,width,false) { return false; }
                 column += width;
                 start = p;
                 width = 0;
@@ -204,64 +240,84 @@ fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) {
             width += w;
             p = q;
         }
-        reflow_word(state,start,column,width,p == text.len);
+        if !reflow_word(state,start,column,width,p == text.len) { return false; }
         column += width;
         while p < text.len && text[p] == ' ' { column += 1; p += 1; }
     }
+    return true;
 }
 
 fn reflow_flat(text: const u8[:], initial: const u8[:], subsequent: const u8[:],
-               width: i64, out: u8[>..]&) {
+               width: i64, out: u8[>..]&, limit: i64) -> bool {
     var size = text.len;
     while size > 0 && text[size-1] == ' ' { size -= 1; }
     let body = text[..size];
-    if size == 0 || size+initial.len <= width {
-        out.append(initial);
+    if initial.len > limit-out.len { return false; }
+    out.append(initial);
+    let total = if size+initial.len <= width { 0 } else { reflow_columns(body) };
+    if size == 0 || total+initial.len <= width {
+        if size > limit-out.len { return false; }
         out.append(body);
-        return;
-    }
-    let total = reflow_columns(body);
-    if total+initial.len <= width {
-        out.append(initial);
-        out.append(body);
-        return;
+        return true;
     }
     var state = LineBreaks { initial:max(1,width-initial.len),
-                             subsequent:max(1,width-subsequent.len),total:total, .. };
-    if initial.len > 0 { reflow_word(state,0,0,0,false); }
-    reflow_words(body,max(0,width-subsequent.len),state);
+                             subsequent:max(1,width-subsequent.len),total:total,
+                             max_candidates:max(256,limit/32), .. };
+    if initial.len > 0 && !reflow_word(state,0,0,0,false) { return false; }
+    if !reflow_words(body,max(0,width-subsequent.len),state) { return false; }
 
-    // Reverse the winning chain in place, then emit the original byte
-    // slices in order without allocating a second list of line breaks.
-    var first = state.last_index;
-    var past = state.links.len;
-    loop {
-        let previous = state.links[first].previous;
-        state.links[first].previous = past as u32;
-        past = first;
-        if first == 0 { break; }
-        first = previous;
+    // Follow the winning chain backwards, converting word indices into
+    // output line starts. The resulting bitset is indexed by source byte.
+    var breaks: u64[>..] = [];
+    var chosen = state.last_index;
+    var past = state.words;
+    while chosen > 0 {
+        let skip = past-1-chosen;
+        let pos = take_break(state.starts,skip)-chosen;
+        let prev = take_break(state.links,skip)-chosen;
+        mark_break(breaks,pos);
+        past = chosen;
+        chosen = prev;
     }
-    while first < state.links.len {
-        let start = state.links[first].start;
-        past = state.links[first].previous;
-        var end = if past == state.links.len { size } else { state.links[past].start as i64 };
-        while end > start && body[end-1] == ' ' { end -= 1; }
-        if first == 0 { out.append(initial); }
-        else { out.push('\n'); out.append(subsequent); }
-        out.append(body[start..end]);
-        first = past;
+    var start = 0;
+    for bits,i in breaks {
+        var mask = bits;
+        while mask != 0 {
+            let at = (i<<6)+ctz(mask);
+            var end = at;
+            while end > start && body[end-1] == ' ' { end -= 1; }
+            if end-start+1+subsequent.len > limit-out.len { return false; }
+            out.append(body[start..end]);
+            out.push('\n');
+            out.append(subsequent);
+            start = at;
+            mask &= mask-1;
+        }
     }
+    if size-start > limit-out.len { return false; }
+    out.append(body[start..]);
+    return true;
+}
+
+fn reflow_bounded(text: const u8[:], width: i64, out: u8[>..]&, limit: i64) -> bool {
+    let base = out.len;
+    var ok = false;
+    if next_lf(text,0) == text.len {
+        let prefix = reflow_prefix(text);
+        ok = reflow_flat(text[prefix.len..],prefix,text[..0],width,out,limit);
+    } else {
+        var flat: u8[>..] = [];
+        let initial,subsequent,trailing = reflow_unfill(text,flat);
+        ok = reflow_flat(flat,initial,subsequent,width,out,limit);
+        if ok && trailing {
+            if out.len >= limit { ok = false; }
+            else { out.push('\n'); }
+        }
+    }
+    if !ok { out.pop_n(out.len-base); }
+    return ok;
 }
 
 fn reflow_hard_wrap(text: const u8[:], width: i64, out: u8[>..]&) {
-    if next_lf(text,0) == text.len {
-        let prefix = reflow_prefix(text);
-        reflow_flat(text[prefix.len..],prefix,text[..0],width,out);
-        return;
-    }
-    var flat: u8[>..] = [];
-    let initial,subsequent,trailing = reflow_unfill(text,flat);
-    reflow_flat(flat,initial,subsequent,width,out);
-    if trailing { out.push('\n'); }
+    let _ = reflow_bounded(text,width,out,0x7fffffffffffffff);
 }
