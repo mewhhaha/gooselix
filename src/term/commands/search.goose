@@ -208,11 +208,14 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
                  else if kind == "split_selection" { hx::RegexAction.Split }
                  else if kind == "remove_selections" { hx::RegexAction.Remove }
                  else { hx::RegexAction.Keep };
-    if !commit && !e.headless {
+    if !commit && (!e.headless || e.more_keys) {
         e.scan = hx::SelectionScan { action:action, .. };
         e.scan_doc = e.doc;
         e.scan_revision = doc.revision;
-        let _ = selection_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
+        // Scripted input already has its next key. Keep short previews
+        // synchronous and yield on the first checkpoint for longer ones.
+        let now = clock_ns();
+        let _ = selection_preview_tick(e,if e.more_keys { now } else { now+REGEX_SLICE_NS });
         return;
     }
     e.primary = e.prompt_primary;

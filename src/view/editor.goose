@@ -205,6 +205,7 @@ root struct Editor {
     prompt_ranges: hx::Range[>..] = [],
     scan: hx::SelectionScan = hx::SelectionScan {},
     scan_doc: i64 = -1,
+    more_keys: bool = false,
     scan_revision: i64 = -1,
     scan_ranges: hx::Range[>..] = [],
     prompt_primary: i64 = 0,

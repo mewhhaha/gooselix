@@ -232,10 +232,15 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
     var key: u8[>..] = [];
     while p < keys.len && !e.quit {
         p = keys::parse_macro(keys,p,key);
-        if p < 0 { fail(e,"Invalid key sequence"); return false; }
+        if p < 0 { fail(e,"Invalid key sequence"); break; }
+        e.more_keys = e.headless && p < keys.len;
         dispatch(e,key);
     }
-    return true;
+    e.more_keys = false;
+    // A key stream can end with an open prompt or a cursor motion.
+    // The returned selection must reflect the last complete preview.
+    if e.headless { let _ = selection_preview_tick(e,0); }
+    return p >= 0;
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {

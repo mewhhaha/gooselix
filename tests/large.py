@@ -89,6 +89,23 @@ def multi_edit(size):
         )
 
 
+def select_edges(size):
+    block = (b"x" * 63 + b"\n") * 16384
+    expected = hashlib.sha256(b"Q")
+    with tempfile.TemporaryDirectory(prefix="gooselix-select-") as work:
+        path = Path(work) / "edges.txt"
+        with path.open("wb") as stream:
+            for i in range(size):
+                stream.write(block)
+                expected.update(block if i + 1 < size else block[:-2] + b"Qx\n")
+        exercise(
+            path,
+            expected,
+            r"%s\A.|.\n\z<ret>iQ<esc>uU:w<ret>",
+            f"two edge selections in {size} MiB",
+        )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size-mib", type=int, default=96)
@@ -97,3 +114,4 @@ if __name__ == "__main__":
         parser.error("--size-mib must be positive")
     run(args.size_mib)
     multi_edit(args.size_mib)
+    select_edges(args.size_mib)

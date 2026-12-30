@@ -164,7 +164,9 @@ scan in 2 ms slices. A new pattern discards the unfinished scan. The editor
 keeps the previous complete selection visible until the next one is ready.
 Escape restores the opening selection and viewport. Confirming a pattern
 always evaluates it against the original ranges. Reading the current
-selection into the prompt waits for any pending scan.
+selection into the prompt waits for any pending scan. The `--keys` driver
+can yield on the first scan checkpoint when more keys are already queued.
+It finishes pending previews before returning the final editor state.
 
 The mouse wheel scrolls the text pane under the pointer. In another
 split it also moves that pane's selection when needed to preserve
