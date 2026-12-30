@@ -43,7 +43,13 @@ class Motions(Sandbox):
                          "alpha\nold\nstable\nSECOND\ntail\n")
         self.assertEqual(self.snapshot("%:diffg<ret>", path.name)["text"], original)
         self.assertEqual(self.snapshot("%:diffg<ret>u", path.name)["text"], current)
-        self.assertTrue(self.snapshot(":diffg<ret>", path.name)["error"])
+        for name in ("diffg", "diffget", "reset-diff-change"):
+            keys = ":" + name + "<ret>"
+            for paths, reason in (([path.name], "There are no changes under any selection"),
+                                  ([], "Diff is not available in the current buffer")):
+                state = self.snapshot(keys, *paths)
+                self.assertTrue(state["error"], (name, paths))
+                self.assertEqual(state["status"], "'reset-diff-change': " + reason, (name, paths))
         self.assertEqual(path.read_text(), current)
 
     def test_repeat_change_motion(self):

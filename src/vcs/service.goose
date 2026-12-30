@@ -278,7 +278,7 @@ fn reset_change(start: i64, end: i64) {
         edit(git_line_pos(h.after_start), git_line_pos(h.after_end),
              vcs::bytes(active_diff().base)[a..b]);
     }
-    if hits.len == 0 { status("There are no changes under any selection", event::Severity.Error); }
+    if hits.len == 0 { status("'reset-diff-change': There are no changes under any selection", event::Severity.Error); }
     else {
         var message: u8[>..] = [];
         format(message, "Reset ", hits.len, if hits.len == 1 { " change" } else { " changes" });
@@ -364,7 +364,7 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
        name != "goto_first_change" && name != "goto_last_change" { return false; }
     poll_git(true);
     if !active_diff().valid {
-        if reset { status("Diff is not available in the current buffer", event::Severity.Error); }
+        if reset { status("'reset-diff-change': Diff is not available in the current buffer", event::Severity.Error); }
         else if name != "goto_first_change" && name != "goto_last_change" {
             status("Diff is not available in current buffer");
         }
