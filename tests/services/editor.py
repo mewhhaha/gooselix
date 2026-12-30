@@ -2119,11 +2119,26 @@ enable = {str(enabled).lower()}
     def test_show_document_external(self):
         self.isolate_openers()
         (self.root / "python3").symlink_to(sys.executable)
-        self.file("xdg-open", b'#!/bin/sh\nprintf "%s\\n" "$@" > opened\n').chmod(0o755)
+        # Delay the desktop handoff until the editor has exited. The
+        # protocol reply acknowledges scheduling the opener.
+        self.file("xdg-open", b"""#!/bin/sh
+i=0
+while [ ! -f proceed ] && [ "$i" -lt 500 ]; do
+    /bin/sleep 0.01
+    i=$((i + 1))
+done
+printf "%s\\n" "$@" > opened
+""").chmod(0o755)
         self.shown("external")
         self.send(b"\x1b[27u:qa!\r")
         self.finish()
-        self.assertEqual((self.root / "opened").read_text(), "https://example.invalid/foo?name=a%20b#frag\n")
+        self.assertFalse((self.root / "opened").exists())
+        self.file("proceed")
+        deadline = time.monotonic() + 5
+        result = self.root / "opened"
+        while time.monotonic() < deadline and (not result.exists() or not result.stat().st_size):
+            time.sleep(0.01)
+        self.assertEqual(result.read_text(), "https://example.invalid/foo?name=a%20b#frag\n")
         self.transcript("reply:display")
 
     def test_deferred_document_links(self):

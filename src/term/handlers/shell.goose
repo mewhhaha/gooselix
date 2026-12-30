@@ -60,7 +60,7 @@ fn try_opener(job: Job&) -> bool {
         args.clear();
         if program == "gio" { args.append("open\0"); }
         args.append(content(job.url));
-        let h = proc::spawn(program,args,"");
+        let h = proc::spawn(program,args,"",true);
         if h <= 0 { continue; }
         let _ = unix::hx_eof(proc::children[h-1].io);
         job.handle = h;
@@ -156,8 +156,17 @@ fn remove(i: i64) {
 fn stop() {
     while jobs.len > 0 {
         let i = jobs.len-1;
-        if jobs[i].url.size > 0 { proc::close(jobs[i].handle); }
-        else { proc::cancel_group(jobs[i].handle); }
+        let handle = jobs[i].handle;
+        if jobs[i].url.size > 0 {
+            // Tokio leaves a launched desktop opener running when its
+            // callback is dropped. A quick :quit must not kill it before
+            // it has had a chance to hand the URL to the desktop.
+            if proc::alive(handle) {
+                let pid = proc::children[handle-1].pid;
+                proc::release(handle);
+                let _ = unix::hx_wait(pid,0);
+            }
+        } else { proc::cancel_group(handle); }
         remove(i);
     }
 }

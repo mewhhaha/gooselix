@@ -228,7 +228,8 @@ a selection. The editor resolves missing targets asynchronously. Select
 a complete `file:///` URL to decode its local path, including percent
 escapes. In the terminal, external URLs and URLs for binary files go
 to the first successful desktop opener, starting with `xdg-open` and
-`gio open`. Gooselix passes the URL as one argument. Headless sessions
+`gio open`. Gooselix passes the URL as one argument. An opener that has
+already started can finish after the editor exits. Headless sessions
 report the URL as a status message and leave desktop applications alone.
 
 ## Pickers
