@@ -24,6 +24,43 @@ struct DocumentRevision { document: i64, revision: i64, seen: i64 }
 var documents: DocumentRevision[>..] = [];
 var binding_serial: i64 = 0;
 
+// A missing grammar is a property of the installed runtime. A timeout or
+// closed parser pipe can be specific to one input. Avoid immediately
+// retrying it for each query slot, without disabling other documents.
+struct ParserFailure {
+    language: u8[..64] = "",
+    role: i64, document: i64, revision: i64, until: i64,
+}
+var parser_failures: ParserFailure[>..] = [];
+
+fn remember_failure(language: const u8[:], role: i64, revision: i64) {
+    var entry = ParserFailure { role: role, document: document_for(revision),
+                                revision: revision, until: clock_ns()+5000000000, .. };
+    entry.language.append(language);
+    if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
+    var oldest = 0;
+    for &item,i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
+    parser_failures[oldest] = entry;
+}
+
+fn parser_delayed(language: const u8[:], role: i64, document: i64, revision: i64) -> bool {
+    if parser_failures.len == 0 { return false; }
+    let now = clock_ns();
+    var i = 0;
+    while i < parser_failures.len {
+        if parser_failures[i].until <= now {
+            parser_failures[i] = parser_failures[parser_failures.len-1];
+            parser_failures.pop_n(1);
+            continue;
+        }
+        let entry .= parser_failures[i];
+        if entry.role == role && entry.language == language && entry.document == document &&
+           (document >= 0 || entry.revision == revision) { return true; }
+        i += 1;
+    }
+    false
+}
+
 fn bind_document(document: i64, revision: i64) {
     if document < 0 || revision < 0 || revision >= PREVIEW_REVISION_BASE { return; }
     binding_serial += 1;
@@ -87,6 +124,7 @@ fn cancelled() -> bool { cancel_fd >= 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 }
 fn invalidate() {
     generation += 1;
     documents.clear();
+    parser_failures.clear();
     for &parser in parsers {
         parser.document = -1;
         parser.revision = -1;
@@ -177,6 +215,7 @@ fn start(language: const u8[:]) -> i64 {
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if !grammar::identifier(language) || !installed() { return -1; }
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
+    if parser_delayed(language,role,document,revision) { return -1; }
     var live = 0;
     var oldest = -1;
     var recent_document = -1;
@@ -325,7 +364,10 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     if !proc::send(handle,header) || (!reuse && !proc::send(handle,text)) ||
        !proc::send(handle,encoded) || !proc::send(handle,query) || !receive(handle) {
         proc::close(handle);
-        p.handle = -1;
+        remember_failure(language,p.role,revision);
+        p.handle = 0;
+        p.revision = -1;
+        p.layer_id = -1;
         format(last_error,"Unable to parse ",language," with Tree-sitter");
         return false;
     }

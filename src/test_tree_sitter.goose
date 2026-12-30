@@ -5,6 +5,7 @@ import core.syntax.tree_sitter;
 import core.object;
 import core.selection;
 import term.ui.editor;
+import platform.process;
 
 fn scope_count(text: const u8[:], marks: const ts::Mark[:], scope: const u8[:],
                word: const u8[:]) -> i64 {
@@ -205,6 +206,7 @@ fn main() {
     partial_nodes();
     branch_nodes();
     session_reset();
+    interrupted_parser();
     retained_document();
     alternating_documents();
     format_injection();
@@ -581,6 +583,36 @@ fn branch_nodes() {
         }
         assert(n == branch.len);
     }
+}
+
+fn interrupted_parser() {
+    ts::shutdown();
+    var marks: ts::Mark[>..] = [];
+    let first = "fn sample() { let x = 1; }\n";
+    let other = "fn other() { let y = 2; }\n";
+    ts::bind_document(12,101);
+    ts::bind_document(13,102);
+    assert(ts::highlights("rust",first,0,first.len,101,0,marks));
+    let parser = ts::parser_for("rust",ts::DOCUMENT,101);
+    assert(parser >= 0);
+    // Simulate a helper that exits between requests. No clock sleeps or
+    // deliberately slow grammar are required.
+    proc::close(ts::parsers[parser].handle);
+    marks.clear();
+    assert(!ts::highlights("rust",first,0,first.len,101,0,marks));
+    assert(ts::available("rust") && ts::parser_failures.len == 1);
+    ts::bind_document(12,103);
+    assert(!ts::highlights("rust",first,0,first.len,103,0,marks));
+    assert(ts::highlights("rust",other,0,other.len,102,0,marks));
+    assert(scope_count(other,marks,"function","other") == 1);
+    marks.clear();
+    ts::parser_failures[0].until = 0;
+    assert(ts::highlights("rust",first,0,first.len,103,0,marks));
+    assert(ts::parser_failures.len == 0 && scope_count(first,marks,"function","sample") == 1);
+    ts::remember_failure("rust",ts::DOCUMENT,103);
+    ts::invalidate();
+    assert(ts::parser_failures.len == 0);
+    ts::shutdown();
 }
 
 fn retained_document() {
