@@ -93,6 +93,11 @@ fn document() -> lsp::Document {
     lsp::Document { buffer.text, buffer.starts, buffer.encoding }
 }
 
+fn indentation(tab_width: i64, spaces: bool) {
+    buffer.tab_width = max(1, tab_width);
+    buffer.spaces = spaces;
+}
+
 fn selections(ranges: const hx::Range[:], primary: i64, selecting: bool, count: i64) {
     buffer.ranges.clear();
     buffer.ranges.append(ranges);

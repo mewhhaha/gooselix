@@ -480,6 +480,18 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             self.assertEqual((self.root / out).read_bytes(), b"third\n")
             self.assertEqual(original.read_bytes(), b"// original\n")
 
+    def test_write_status(self):
+        for size, displayed in [(0, "0B"), (3, "3B"), (1023, "1023B"), (1024, "1.0KiB"),
+                                (1280, "1.2KiB"), (1792, "1.8KiB"), (1 << 20, "1.0MiB")]:
+            data = b"x" * (size - 1) + b"\n" if size else b""
+            self.file("text.txt", data)
+            result = self.snapshot(":w<ret>", "text.txt")
+            lines = 2 if size else 1
+            self.assertEqual(result["status"], f"'text.txt' written, {lines}L {displayed}")
+        self.file("wide.txt", codecs.BOM_UTF16_LE + "文ab\n".encode("utf-16le"))
+        result = self.snapshot(":w<ret>", "wide.txt")
+        self.assertEqual(result["status"], "'wide.txt' written, 2L 6B")
+
     def test_links_and_permissions(self):
         path = self.file("original", b"old\n")
         path.chmod(0o751)

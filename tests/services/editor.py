@@ -1,4 +1,5 @@
 """Black-box service checks against the actual editor and its terminal loop."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -897,6 +898,91 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.assertEqual(log.count("didClose"), 2, log)
         self.assertEqual(self.source.read_text(), "newName\n")
         self.assertEqual(self.other.read_text(), "newName(); // unsaved\n")
+
+    def formatting_server(self, properties, servers='"formatter"', extra=""):
+        self.env.pop("GOOSELIX_LSP", None)
+        program = str(Path(__file__).with_name("formatting.py").resolve())
+        config = f'''[[language]]
+name = "rust"
+language-servers = [{servers}]
+auto-format = true
+[language-server.formatter]
+command = "{sys.executable}"
+args = ["-B", "{program}"]
+[language-server.formatter.config.format]
+{properties}
+{extra}
+'''
+        self.file("config/helix/languages.toml", config.encode())
+        self.file("Cargo.toml", b"")
+        self.start(self.source.name)
+        self.expect(b"FORMATREADY")
+
+    def formatting_messages(self):
+        return [json.loads(line) for line in (self.root / "formatting.log").read_text().splitlines()]
+
+    def test_restart_servers(self):
+        self.formatting_server("", '"formatter", "missing", "optional", "undefined"', '''
+[language-server.missing]
+command = "hx-absent-server"
+environment = { TEST = "fixture" }
+[language-server.optional]
+command = "hx-optional-server"
+required-root-patterns = ["no-such-root"]
+''')
+        self.resize(24, 180)
+        for command, error in (
+                ("lsp-stop bad other", "'lsp-stop': Unknown language servers: bad, other"),
+                ("lsp-restart bad", "'lsp-restart': Unknown language server: bad"),
+                ("lsp-restart missing", "'lsp-restart': Error restarting language servers: "
+                                        "command 'hx-absent-server' not found: cannot find binary path"),
+                ("lsp-restart optional undefined", "'lsp-restart': Error restarting language servers: "
+                                                   "Language server 'undefined' not defined"),
+                ("lsp-stop missing", "'lsp-stop': Unknown language server: missing")):
+            self.send(f":{command}\r".encode())
+            self.expect(error.encode())
+        self.send(b":lsp-stop\r:lsp-stop formatter\r")
+        self.expect(b"'lsp-stop': Unknown language server: formatter")
+        self.send(b":lsp-restart formatter\r")
+        self.expect(b"FORMATREADY")
+        self.send(b":q\r")
+        self.finish()
+        methods = [method for method, params in self.formatting_messages()]
+        self.assertEqual(methods.count("initialize"), 2, methods)
+        self.assertEqual(methods.count("exit"), 2, methods)
+
+    def test_restart_unknown_document(self):
+        self.env.pop("GOOSELIX_LSP", None)
+        source = self.file("foo.unregistered", b"no provider\n")
+        self.start(source.name)
+        self.send(b":lsp-restart\r")
+        self.expect(b"'lsp-restart': LSP not defined for the current document")
+        self.send(b":q\r")
+        self.finish()
+
+    def test_format_options(self):
+        self.formatting_server('custom = -42\ntrimTrailingWhitespace = true\nmode = "stable"')
+        self.send(b"=")
+        self.expect(b"RF")
+        self.send(b":indent-style t\r:format\r")
+        self.expect(b"DF")
+        self.send(b"=")
+        self.expect(b"RF")
+        self.send(b":wq\r")
+        self.finish()
+        options = [params["options"] for method, params in self.formatting_messages()
+                   if method in ("textDocument/formatting", "textDocument/rangeFormatting")]
+        expected = dict(tabSize=4, insertSpaces=False, trimTrailingWhitespace=True, custom=-42, mode="stable")
+        self.assertEqual(options, [dict(expected, insertSpaces=True), expected, expected, expected])
+        self.assertEqual(self.source.read_text(), "DF\n")
+
+    def test_format_config_override(self):
+        self.formatting_server('tabSize = 7\ninsertSpaces = false')
+        self.send(b":wq\r")
+        self.finish()
+        options = [params["options"] for method, params in self.formatting_messages()
+                   if method == "textDocument/formatting"]
+        self.assertEqual(options, [dict(tabSize=7, insertSpaces=False)])
 
     def save_case(self, flags, expected, actions, formatting):
         self.file("config/helix/languages.toml", LANGUAGES.encode())

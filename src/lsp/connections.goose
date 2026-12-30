@@ -125,8 +125,13 @@ fn configured_names(out: u8[>..]&) {
 
 fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     var names: u8[>..] = [];
-    if restart { configured_names(names); }
-    else {
+    if restart {
+        configured_names(names);
+        if names.len == 0 && (buffer.language.len == 0 || buffer.language == "text") {
+            status("'lsp-restart': LSP not defined for the current document", event::Severity.Error);
+            return false;
+        }
+    } else {
         for c in connections {
             if !c.client.focused || c.wire.handle <= 0 { continue; }
             names.append(c.client.name);
@@ -151,7 +156,8 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     }
     if count == 0 { return true; }
     var message: u8[>..] = [];
-    format(message, if count > 1 { "Unknown language servers: " } else { "Unknown language server: " }, missing);
+    format(message, if restart { "'lsp-restart': " } else { "'lsp-stop': " },
+           if count > 1 { "Unknown language servers: " } else { "Unknown language server: " }, missing);
     status(message, event::Severity.Error);
     false
 }
@@ -322,8 +328,31 @@ fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
     c.client.only == plan.only && c.client.excluded == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
 }
 
-fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool, rank: i64 = 0) {
-    if plan.program.len == 0 || blocked(plan.name) { return; }
+// :lsp-restart reports every startup failure together. Ignore absent
+// executables during implicit startup and when restarting all providers.
+root struct RestartReport {
+    enabled: bool = false,
+    explicit: bool = false,
+    errors: u8[>..] = [],
+}
+
+fn startup_failure(report: RestartReport&, plan: const lsp::ServerConfig&) {
+    if !report.enabled { return; }
+    var executable: u8[>..] = [];
+    let undefined = plan.program.len == 0;
+    let missing = !undefined && !proc::which(plan.program, executable);
+    if missing && !report.explicit { return; }
+    if report.errors.len == 0 { report.errors.append("'lsp-restart': Error restarting language servers: "); }
+    else { report.errors.append(", "); }
+    if undefined { format(report.errors, "Language server '", plan.name, "' not defined"); }
+    else if missing { format(report.errors, "command '", plan.program, "' not found: cannot find binary path"); }
+    else { format(report.errors, "Failed to start '", plan.program, "'"); }
+}
+
+fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool,
+                 report: RestartReport&, rank: i64 = 0) {
+    if blocked(plan.name) { return; }
+    if plan.program.len == 0 { startup_failure(report, plan); return; }
     if plan.require_root && !lsp::matches_roots(dir, plan.required_roots) { return; }
     var slot = -1;
     var shared = -1;
@@ -361,11 +390,14 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
             // evict a running language server needed by the active document.
             if index != foreground || oldest < 0 { return; }
             var executable: u8[>..] = [];
-            if plan.environment.len == 0 && !proc::which(plan.program, executable) { return; }
+            if !proc::which(plan.program, executable) { startup_failure(report, plan); return; }
             slot = oldest;
             close_connection(connections[slot]);
         }
-        if !start_connection(connections[slot], plan, dir, documents[index].named_root) { return; }
+        if !start_connection(connections[slot], plan, dir, documents[index].named_root) {
+            startup_failure(report, plan);
+            return;
+        }
         connections[slot].client.project.append(stored(documents[index].project));
         connections[slot].client.focused = index == foreground;
     }
@@ -388,6 +420,11 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
 }
 
 fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) {
+    var report = RestartReport {};
+    bind_document(index, user, only, spawn, report);
+}
+
+fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool, report: RestartReport&) {
     if !lsp_enabled || index < 0 || !documents[index].servers { return; }
     if spawn { documents[index].bound = true; }
     let doc = documents[index];
@@ -409,7 +446,7 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
         plan.name.append(lang);
         plan.program.append(override_bytes[o.program..o.args]);
         plan.arguments.append(override_bytes[o.args..o.b]);
-        bind_provider(index, plan, dir, spawn);
+        bind_provider(index, plan, dir, spawn, report);
         return;
     }
     var override: u8[>..] = [];
@@ -418,7 +455,7 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
             var plan = lsp::ServerConfig {};
             plan.name.append(lang);
             plan.program.append(override);
-            bind_provider(index, plan, dir, spawn);
+            bind_provider(index, plan, dir, spawn, report);
         }
         return;
     }
@@ -431,7 +468,7 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
-        bind_provider(index, plan, dir, spawn, rank);
+        bind_provider(index, plan, dir, spawn, report, rank);
     }
     // A provider reused from another language can occupy an earlier slot.
     // Always dispatch according to the active language's configured order.
@@ -447,11 +484,19 @@ fn prioritize_providers() {
     sort(connections[..]) { a, b => weight(a) < weight(b) };
 }
 
-fn start_servers(only: const u8[:] = "", restart: bool = false) {
+fn start_servers(only: const u8[:] = "", restart: bool = false, explicit: bool = false) {
     if foreground < 0 || !lsp_enabled || !documents[foreground].servers { return; }
     var user: u8[>..] = [];
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
-    bind_document(foreground, user, only, true);
+    if restart && only.len > 0 {
+        var report = RestartReport { enabled: true, explicit: explicit, .. };
+        for name in split(only, '\x00') {
+            if name.len > 0 { bind_document(foreground, user, name, true, report); }
+        }
+        if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
+    } else {
+        bind_document(foreground, user, only, true);
+    }
     bind_hidden(only, restart);
 }
 

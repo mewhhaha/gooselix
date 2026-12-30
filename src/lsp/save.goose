@@ -87,8 +87,7 @@ fn begin_save(use_lsp_format: bool, use_actions: bool, tab_width: i64, spaces: b
     saving.active = true;
     saving.path.append(buffer.path);
     saving.deadline = rpc::now() + 5000;
-    buffer.tab_width = max(1, tab_width);
-    buffer.spaces = spaces;
+    indentation(tab_width, spaces);
 }
 
 fn send_on_save(c: Connection, operation: SaveRequest, method: const u8[:], params: const u8[:]) -> bool {

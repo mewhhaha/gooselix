@@ -76,7 +76,7 @@ Each open buffer keeps its server association and revision across focus changes.
 
 Revoking trust closes affected documents before any pending text changes are sent. If another workspace shares the server, only the revoked workspace leaves its folder list. A trusted local `.helix/languages.toml` keeps its processes separate from workspaces with different configuration files.
 
-Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents.
+Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
 
 The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per server and open document. It requests diagnostics on open, debounces edits for 250 milliseconds and refreshes all associated files after one second when the server declares inter-file dependencies. A server can request an immediate workspace refresh. Responses to canceled or superseded requests are ignored.
 
@@ -109,6 +109,8 @@ Use `Ctrl-n` and `Ctrl-p` to navigate and Enter to accept a selected candidate. 
 When a server requests a choice with `window/showMessageRequest`, Enter sends the selected action to the server. Escape and `Ctrl-c` cancel the dialog. An unrelated key cancels the dialog and continues to the editor.
 
 ### Saving and workspace edits
+
+Language server settings under `[language-server.<name>.config.format]` apply to `=`, `:format` and automatic formatting. The editor sends the current indentation defaults for `tabSize` and `insertSpaces` unless the table overrides them. As in Helix, one value outside the supported string, boolean and signed 32-bit integer types causes the entire table to be ignored.
 
 For each configured save action, Gooselix asks an initialized provider for matching actions in the configured order. It resolves incomplete actions, applies their text edits, synchronizes affected buffers, then requests the next kind. Commands attached to save actions are skipped. When automatic formatting is enabled, a configured external formatter takes precedence over LSP formatting. Use `:write --no-code-actions` to skip code actions or `:write --no-format` to skip formatting. Service work during a save has a five-second total deadline. A missing provider adds no wait.
 

@@ -128,9 +128,8 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
         lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
     }
     if method == req::Formatting || method == req::RangeFormatting {
-        format(p, ",\"options\":{\"tabSize\":", buffer.tab_width, ",\"insertSpaces\":");
-        json::format_bool(p, buffer.spaces);
-        p.push('}');
+        p.append(",\"options\":");
+        lsp::formatting_options(c.client, buffer.tab_width, buffer.spaces, p);
     } else if method == req::CodeActionRequest {
         format(p, ",\"context\":{\"triggerKind\":", if auto { 2 } else { 1 }, ",\"diagnostics\":[");
         diagnostic_context(c, start, end, p);
@@ -556,12 +555,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             lsp::remove_hints(hints, c.client.id);
             close_connection(c);
         }
-        if restart {
-            start_servers(selected, true);
-            status("Language servers restarted");
-        } else {
-            status("Language servers stopped");
-        }
+        if restart { start_servers(selected, true, arg.len > 0); }
         return true;
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {

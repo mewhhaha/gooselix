@@ -203,10 +203,14 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     } else {
         // Process arguments remain NUL-separated. Values are passed directly
         // through env(1), so shell interpolation is never involved.
+        // Resolve against the editor's PATH before applying server-specific
+        // environment variables, as helix-stdx::env::which does.
+        var executable: u8[>..] = [];
+        if !proc::which(plan.program, executable) { return false; }
         var args: u8[>..] = [];
         args.append("--\x00");
         args.append(plan.environment);
-        args.append(plan.program);
+        args.append(executable);
         args.push(0);
         args.append(plan.arguments);
         if !rpc::start(wire, "/usr/bin/env", args, cwd) { return false; }
@@ -493,6 +497,53 @@ fn config_value(settings: json::Node?, section: const u8[:]) -> json::Node? {
     var group: json::Node? = settings;
     for name in split(section, '.') { group .= json::member(group, name); }
     return group;
+}
+
+// helix-lsp/src/client.rs::get_merged_formatting_options. Deserialize
+// the entire format map as FormattingProperty values before merging it.
+// Flattened keys matching tabSize and insertSpaces override those defaults.
+fn formatting_properties(settings: json::Node?) -> json::Node? {
+    let properties .= json::member(settings, "format");
+    if !rpc::object(properties) { return null; }
+    var item .= rpc::first(properties);
+    while item {
+        match item.val {
+            Int i => { if i.v < -2147483648 || i.v > 2147483647 { return null; } },
+            Bool => {},
+            Str => {},
+            _ => { return null; },
+        }
+        item .= item.next;
+    }
+    properties
+}
+
+fn formatting_options(client: const Client&, tab_width: i64, spaces: bool, out: u8[>..]&) {
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let settings, _ = json::parse(client.settings, parsed, decoded);
+    let properties .= formatting_properties(settings);
+    out.push('{');
+    var item .= rpc::first(properties);
+    var first = true;
+    while item {
+        if !first { out.push(','); }
+        json::format_key(out, item.key);
+        rpc::value(out, item);
+        first = false;
+        item .= item.next;
+    }
+    if json::member(properties, "tabSize") == null {
+        if !first { out.push(','); }
+        format(out, "\"tabSize\":", tab_width);
+        first = false;
+    }
+    if json::member(properties, "insertSpaces") == null {
+        if !first { out.push(','); }
+        out.append("\"insertSpaces\":");
+        json::format_bool(out, spaces);
+    }
+    out.push('}');
 }
 
 fn configuration(client: const Client&, params: json::Node?, out: u8[>..]&) {

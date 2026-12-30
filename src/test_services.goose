@@ -2690,6 +2690,25 @@ fn test_inlay_views() {
     assert(svc::hints.items.len == 0 && svc::hints.labels.len == 0);
 }
 
+fn test_format_settings() {
+    var client = lsp::Client {};
+    var options: u8[>..] = [];
+    for value in ["null", "true", "[]", "{\"custom\":null}", "{\"ok\":1,\"bad\":1.0}",
+                  "{\"ok\":1,\"bad\":2147483648}", "{\"bad\":-2147483649}", "{\"bad\":[]}"] {
+        client.settings.clear();
+        format(client.settings, "{\"format\":", value, "}");
+        options.clear();
+        lsp::formatting_options(client, 2, false, options);
+        assert(options == "{\"tabSize\":2,\"insertSpaces\":false}");
+    }
+    options.clear();
+    client.settings.clear();
+    let properties = "{\"tabSize\":6,\"insertSpaces\":true,\"ok\":2147483647,\"min\":-2147483648,\"escaped\\\"key\":\"value\"}";
+    format(client.settings, "{\"format\":", properties, "}");
+    lsp::formatting_options(client, 4, false, options);
+    assert(options == properties);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2776,5 +2795,6 @@ fn main() {
     test_invalid_adapter_config();
     test_document_colors();
     test_inlay_views();
+    test_format_settings();
     print("Service tests passed");
 }

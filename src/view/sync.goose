@@ -98,4 +98,5 @@ fn sync_services(e: Editor&) {
         e.saved_docs.clear();
         e.service_active = true;
     }
+    svc::indentation(doc.tab_width,doc.indent > 0);
 }

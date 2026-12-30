@@ -355,6 +355,22 @@ fn save_services(e: Editor&, format_on_save: bool, code_actions: bool) -> bool {
     return true;
 }
 
+// helix-term/src/application.rs::handle_document_write. Report the
+// UTF-8 snapshot size, including a final empty line, before transcoding.
+fn written_size(out: u8[>..]&, bytes: i64) {
+    if bytes < 1024 { format(out,bytes,"B"); return; }
+    let suffix = ["KiB","MiB","GiB"];
+    let size = (bytes as f32) as i64;
+    var unit = 1024;
+    var i = 0;
+    while i < 2 && size >= 1024*unit { unit *= 1024; i += 1; }
+    // A one-decimal Rust Display rounds ties to even.
+    var tenths = size*10/unit;
+    let rest = size*10%unit;
+    if rest*2 > unit || (rest*2 == unit && tenths%2 == 1) { tenths += 1; }
+    format(out,tenths/10,".",tenths%10,suffix[i]);
+}
+
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true) -> bool {
     var name: u8[>..] = [];
     if file.len == 0 {
@@ -384,7 +400,6 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
     let created = e.service_active && !path::metadata(name).exists;
     let data = if direct { e.text[..] } else { converted[..] };
-    let written = data.len;
     if !disk::save(name,data,expected,force,e.config.atomic_save,err) { fail(e,err); return false; }
     if created { queue_file_event(e,"",name); }
     if doc.path != name { unregister_file(e,e.doc); }
@@ -398,8 +413,9 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     e.saved_docs.push(e.doc);
     hxlog::record(hxlog::INFO,"helix_view::document","Saved ",name);
     clear_status(e);
-    let lines = hx::line_count(e.text,e.docs[e.doc].revision)-(if ends_with(e.text,"\n") { 1 } else { 0 });
-    format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ",written,"B");
+    let lines = hx::line_count(e.text,e.docs[e.doc].revision);
+    format(e.status,"'",path::relative(name,e.cwd),"' written, ",lines,"L ");
+    written_size(e.status,e.text.len);
     return true;
 }
 
