@@ -432,15 +432,30 @@ fn paged_locals() {
     let first = text.len;
     assert(first > 2*ts::PREFIX_PAGE);
     text.append("    return outer + package.value + hidden\n");
+    let edge = first-4096-ts::PREFIX_PAGE;
     for i in 3 {
         var marks: ts::Mark[>..] = [];
-        if i == 2 { text[7] = 'P'; }
+        if i == 1 {
+            let at = text.len;
+            text.append(" ");
+            ts::advance_document(2670,2671,at,text.len,at,0);
+            let earlier = ts::matching_prefix("python",text,edge,2671,4);
+            // The earlier page did not save its source. Its declarations
+            // are still valid across a tracked edit to the end of the file.
+            assert(earlier >= 0 && ts::prefixes[earlier].stored == 0);
+        }
+        if i == 2 {
+            text[7] = 'P';
+            ts::advance_document(2671,2672,text.len,text.len,7,text.len-8);
+            assert(ts::matching_prefix("python",text,edge,2672,4) == -1);
+        }
         assert(ts::highlights("python",text,first,text.len,2670+i,0,marks));
         assert(scope_count(text,marks,"variable.parameter","outer") == 1);
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
         let slot = ts::matching_prefix("python",text,first,2670+i);
         assert(slot >= 0 && ts::prefixes[slot].count == 2);
+        assert(ts::prefixes[slot].size == text.len);
         // Moving back and forward by more than the cache's local window
         // reuses the earlier checkpoint and keeps only open definitions.
         marks.clear();

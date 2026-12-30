@@ -566,7 +566,10 @@ hover and completion documentation use available grammars, up to 16
 examples and 128 KiB per page. When the pool fills, another example
 reuses a transient slot before displacing an edited document. A separate 16 MiB
 cache retains up to four sets of local declarations from before the
-viewport. It checks the source prefix and enclosing scopes after edits.
+viewport. After an edit it checks the transaction history for an unchanged
+prefix and verifies the enclosing scopes against the updated tree. This
+works even beyond 16 MiB. For an untracked change it compares source bytes
+if a copy of the prefix fits in the cache.
 Each parse uses Helix’s 500 ms deadline. The helper checks the deadline
 during parser progress and while supplying source in chunks of up to
 64 KiB. It discards incomplete trees. A timeout temporarily switches the

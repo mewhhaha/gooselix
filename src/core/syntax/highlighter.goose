@@ -178,7 +178,7 @@ fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
 // and scope-inheritance properties always come from the current parse.
 struct Prefix {
     language: u8[..64] = "",
-    revision: i64,
+    revision: i64, size: i64,
     start: i64, edge: i64, stored: i64,
     defs: i64, count: i64,
     scopes: i64, depth: i64,
@@ -257,13 +257,14 @@ fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i6
     let metadata = bytes_of(definitions).len+bytes_of(scopes).len;
     let limit = min(PREFIX_BYTES,unix::document_limit());
     if metadata > limit { return; }
-    // Keep an exact-revision entry even if the source cannot be retained
-    // for a byte-for-byte comparison across edits.
+    // A transaction can prove this prefix unchanged even if the source
+    // cannot be retained for later byte-for-byte comparisons.
     let stored = if remember_text && edge+metadata <= limit { edge } else { 0 };
     let n = stored+metadata;
     while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > limit { evict_prefix(); }
     prefix_clock += 1;
-    var entry = Prefix { revision: revision, start: prefix_source.len, edge: edge, stored: stored,
+    var entry = Prefix { revision: revision, size: text.len, start: prefix_source.len,
+                         edge: edge, stored: stored,
                          defs: prefix_definitions.len, count: definitions.len,
                          scopes: prefix_scopes.len, depth: scopes.len, used: prefix_clock, .. };
     entry.language.append(language);
@@ -287,8 +288,9 @@ fn matching_prefix(language: const u8[:], text: const u8[:], first: i64, revisio
     var best = -1;
     for &entry,i in prefixes {
         if entry.language != language || entry.edge > first || first-entry.edge > distance { continue; }
-        if entry.revision != revision && (entry.stored != entry.edge ||
-           text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge]) {
+        if entry.revision != revision &&
+           unchanged_prefix(entry.revision,revision,entry.size,text.len) < entry.edge &&
+           (entry.stored != entry.edge || text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge]) {
             continue;
         }
         if best < 0 || prefixes[best].edge < entry.edge ||
@@ -357,6 +359,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
             prefix_clock += 1;
             prefixes[slot].used = prefix_clock;
             prefixes[slot].revision = revision;
+            prefixes[slot].size = text.len;
             let _ = references(text,caps,first,past,marks,locals);
             return;
         }
