@@ -9,6 +9,9 @@ import core.graphemes;
 import core.line_ending;
 import term.ui.editor;
 import term.ui.picker;
+import term.ui.line;
+import term.ui.picker_match;
+import term.ui.picker_query;
 import term.ui.completion;
 import term.ui.completion_preview;
 import term.ui.lsp.signature_help;
@@ -176,6 +179,7 @@ fn main() {
     if arg_count() > 2 { arg(2,source); }
     split_frames(source);
     picker_frames();
+    for title in ["Files","Diagnostics","Workspace diagnostics"] { picker_offsets(title); }
     completion_frames(25000);
     completion_previews();
     popup_frames();
@@ -583,6 +587,64 @@ fn replay_frames(text: const u8[:], file: const u8[:], points: const i64[:],
         if step != 0 { emitted += out.len; }
     }
     return (clock_ns()-start)/1000/frames,emitted;
+}
+
+// A query can leave enough matches that scanning from the start to the
+// selected row costs more than drawing the rest of the picker combined.
+fn picker_offsets(title: const u8[:]) {
+    let count = 100000;
+    let frames = 40;
+    var labels: u8[>..] = [];
+    for row in count {
+        if row > 0 { labels.push('\n'); }
+        if title != "Files" { labels.append("WARN\trust-analyzer\tE123\t"); }
+        if title != "Diagnostics" {
+            format(labels,"vendor/source/examples/helix-term/src/commands/interactive/sample_document_",row,".rs");
+            if title != "Files" { labels.append(":100\t"); }
+        }
+        if title != "Files" { format(labels,"Unknown type declaration #",row,"\rcontinued text"); }
+    }
+    let query = if title == "Files" { "samp" } else if title == "Diagnostics" { "type" }
+                else { "type %path samp %severity W" };
+    var candidates: i64[>..] = [];
+    var items: u8[>..] = [];
+    let start = clock_ns();
+    if title == "Files" { pick::filter(labels,query,candidates,items,true,true); }
+    else { pick::filter_columns(title,labels,query,candidates,items); }
+    let filter_us = (clock_ns()-start)/1000;
+    assert(candidates.len == count);
+    var before = 0;
+    var total = 0;
+    var selected = 0;
+    for reuse in [false,true] {
+        var f = tui::Frame {};
+        var out: u8[>..] = [];
+        var previous = -1;
+        var offset = -1;
+        var active = 0;
+        var emitted = 0;
+        let begin = clock_ns();
+        for i in frames {
+            let row = count/2+i;
+            if reuse {
+                offset = line::row_start(items,row,count,previous,offset);
+                previous = row;
+            }
+            active += line::nth(items,row,previous,offset).len;
+            tui::begin_frame(f,144,36,"default");
+            tui::picker(f,title,query,items,row,count,-1,"","",-1,tui::Options {},count,
+                        false,false,"",-1,false,"",offset);
+            out.clear();
+            tui::end_frame(f,out);
+            emitted += out.len;
+        }
+        let us = (clock_ns()-begin)/1000/frames;
+        if reuse {
+            assert(total == emitted && selected == active);
+            print("picker ",title," ",count," rows filter ",filter_us," us  ",before," -> ",us,
+                  " us/frame  ",emitted/frames," bytes/frame");
+        } else { before = us; total = emitted; selected = active; }
+    }
 }
 
 fn picker_frames() {

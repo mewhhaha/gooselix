@@ -178,6 +178,29 @@ C-A = ":echo alternate"
         self.finish()
         self.assertEqual(path.read_bytes(), b"first\nXecond\n")
 
+    def test_tail_preview_after_picker_refilter(self):
+        # A common path prefix ties scores. Increasing name lengths give
+        # a stable order even if the directory walker returns files out
+        # of order. Make each preview independent of the displayed path.
+        files = [self.file("project/run" + "x" * i + ".txt",
+                           f"preview body {i:03d}\n".encode()) for i in range(120)]
+        self.start("scratch.txt")
+        self.send(b" f^project/run")
+        terminal.Terminal.expect(self, b"120/")
+        self.send(b"\x1b[F")
+        terminal.Terminal.expect(self, b"preview body 119")
+        self.send(b"\x10")
+        terminal.Terminal.expect(self, b"preview body 118")
+        # Limit the results to the longest five. Reusing the previous
+        # byte offset here would select the wrong file or an empty row.
+        self.send(b"x" * 115)
+        terminal.Terminal.expect(self, b"preview body 115")
+        self.send(b"\x0e")
+        terminal.Terminal.expect(self, b"preview body 116")
+        self.send(b"\rrX:wq\r")
+        self.finish()
+        self.assertEqual(files[116].read_bytes(), b"Xreview body 116\n")
+
     def test_fragmented_keys_and_paste(self):
         path = self.file("fragmented.txt", b"tail\n")
         self.start(path.name)

@@ -308,6 +308,9 @@ A 2 MiB cache stores up to 512 cells of measured text and matching
 grapheme offsets. Scrolling reuses these positions. A query change
 refreshes matches, and the renderer checks the actual label each time
 because background searches can reorder the results.
+The picker also retains the selected row's byte offset so that scrolling
+and loading the next preview do not rescan all preceding rows. It drops
+the offset when a query or a new batch of results changes their order.
 
 | Open | Default search | Additional filters |
 | --- | --- | --- |
@@ -629,6 +632,7 @@ use the latest helper.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings
   compare full redraws with cached redraws, cold and warm picker rows,
+  navigation halfway through 100,000 matching files or diagnostics,
   navigation in a 25,000-item completion menu, and scrolling a detailed
   signature while completion documentation
   remains open. Each pair checks the total number of terminal bytes emitted.
