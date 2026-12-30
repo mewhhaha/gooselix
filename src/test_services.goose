@@ -3445,7 +3445,7 @@ fn test_breakpoint_revisions() {
     dap::set_breakpoints(a);
     assert(dap::wire().seq == 2 && dap::source_sync(a).queued);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
-    assert(dap::points.entries[0].line == 2 && dap::points.entries[0].id < 0);
+    assert(dap::points.entries[0].line == 2 && !dap::points.entries[0].has_id);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 2);
     assert(queued_contains(dap::wire(), "\"line\":3"));
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
@@ -3471,7 +3471,18 @@ fn test_breakpoint_revisions() {
     let _ = svc::present();
     assert(!svc::result.error && svc::result.status == "Breakpoint: Moved");
     svc::clear_result();
+    // A reply with a malformed trailing breakpoint must not apply the
+    // valid prefix. The failed request still leaves the queue.
+    dap::set_breakpoints(a);
+    assert(dap::source_sync(a).pending && dap::wire().seq == 5);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true},{\"id\":99}]}}");
+    assert(!dap::source_sync(a).pending && dap::points.entries[0] == point);
+    let _ = svc::present();
+    assert(svc::result.error && starts_with(svc::result.status,"Failed to set breakpoints: "));
+    svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25}}}");
+    assert(dap::points.entries.len == 2 && dap::points.entries[0] == point);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25,\"verified\":false}}}");
     assert(dap::points.entries.len == 1);
     dap::wire().handle = 0;
     dap::reset();
@@ -5746,7 +5757,7 @@ fn test_breakpoint_prompts() {
     dap::points.entries.clear();
     svc::update_buffer("/source.rs", "one\ntwo\n", "rust", "/", true);
     let source = dap::ensure_source("/source.rs");
-    dap::points.entries.push(dap::Breakpoint { source: source, line: 0, id: 5, .. });
+    dap::points.entries.push(dap::Breakpoint { source: source, line: 0, id: 5, has_id: true, .. });
     svc::clear_result();
     dap::prepare_breakpoint(true, 0);
     assert(svc::result.prompt_kind == "dap_edit_condition");
@@ -5756,8 +5767,8 @@ fn test_breakpoint_prompts() {
     assert(dap::breakpoint_value(true, 4) == "counter > 0");
     dap::prepare_breakpoint(false, 4);
     svc::clear_result();
-    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":5}}}");
-    dap::points.entries.push(dap::Breakpoint { source: source, line: 1, id: 6, .. });
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":5,\"verified\":false}}}");
+    dap::points.entries.push(dap::Breakpoint { source: source, line: 1, id: 6, has_id: true, .. });
     dap::edit_breakpoint("dap_edit_log", "wrong", 4);
     assert(dap::breakpoint_value(false, 4) == "");
     dap::points.entries.clear();
@@ -5785,9 +5796,9 @@ fn test_dap_restarts() {
     assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "restart");
     assert(queued_contains(dap::wire(), "\"arguments\":{\"pid\":7}"));
     dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5}]}}");
-    assert(dap::points.entries[0].id == -1 && dap::points.entries[0].line == 2);
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":3,\"body\":{\"breakpoints\":[{\"id\":44,\"line\":3}]}}");
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true}]}}");
+    assert(!dap::points.entries[0].has_id && dap::points.entries[0].line == 2);
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":3,\"body\":{\"breakpoints\":[{\"id\":44,\"line\":3,\"verified\":true}]}}");
     assert(dap::points.entries[0].id == 44);
     dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":2}");
     dap::dispatch("{\"type\":\"event\",\"event\":\"terminated\",\"body\":{\"restart\":{\"pid\":9}}}");
@@ -6702,6 +6713,64 @@ fn lsp_progress_cases() {
     assert_reusable(svc::work_bytes);
 }
 
+fn breakpoint_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    dap::session().stage = dap::Stage.Running;
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        if rpc::boolean(root,"clear") {
+            dap::points.data.clear();
+            dap::points.entries.clear();
+            dap::points.sources.clear();
+        }
+        let body .= json::member(root,"body");
+        let target,reply = json::as_string(json::member(root,"reply"));
+        if reply {
+            let index = dap::ensure_source(target);
+            let sync .= dap::source_sync(index);
+            sync.pending = true;
+            sync.requested_revision = dap::points.sources[index].revision;
+            dap::receive_breakpoints(rpc::Request { context:index, generation:sync.generation, .. },body);
+        } else { dap::dispatch_event("breakpoint",body); }
+        var status: u8[>..] = [];
+        let _,present = event::receive(svc::messages,status);
+        assert(event::pending(svc::messages) == 0);
+        var row: u8[>..] = [];
+        row.push('[');
+        if present && !reply { json::format_string(row,status); } else { row.append("null"); }
+        row.append(",[");
+        var key .= rpc::first(json::member(root,"paths"));
+        var index = 0;
+        var comma = false;
+        while key {
+            let source = dap::find_source(rpc::text(key));
+            for point in dap::points.entries {
+                if point.source != source { continue; }
+                if comma { row.push(','); }
+                comma = true;
+                format(row,"[",index,",");
+                if point.has_id { format(row,point.id); } else { row.append("null"); }
+                format(row,",",point.verified,",");
+                if point.has_message { json::format_string(row,dap::field(dap::points.data,point.message)); }
+                else { row.append("null"); }
+                format(row,",",point.line,",");
+                if point.has_column { format(row,point.column); } else { row.append("null"); }
+                row.push(']');
+            }
+            key .= key.next;
+            index++;
+        }
+        row.append("]]");
+        print(row);
+    }
+    dap::reset();
+}
+
 fn thread_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6823,6 +6892,7 @@ fn main() {
         let av = args();
         if av[1] == "--client-requests" { client_request_cases(); return; }
         if av[1] == "--lsp-progress" { lsp_progress_cases(); return; }
+        if av[1] == "--dap-breakpoints" { breakpoint_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }

@@ -3,6 +3,32 @@ namespace path;
 import os;
 import platform.linux;
 
+// std::path::Components retains a leading dot on relative paths.
+// Repeated separators and interior dots disappear, while ".." remains
+// a literal component. The caller handles the root separator.
+fn next_component(file: const u8[:], at: i64&) -> i64 {
+    while at < file.len {
+        if file[at] == '/' { at++; continue; }
+        let start = at;
+        while at < file.len && file[at] != '/' { at++; }
+        if start == 0 || file[start..at] != "." { return start; }
+    }
+    at
+}
+
+fn same_components(a: const u8[:], b: const u8[:]) -> bool {
+    if a == b { return true; }
+    if (a.len > 0 && a[0] == '/') != (b.len > 0 && b[0] == '/') { return false; }
+    var i = 0;
+    var j = 0;
+    loop {
+        let first = next_component(a,i);
+        let second = next_component(b,j);
+        if a[first..i] != b[second..j] { return false; }
+        if first == i { return true; }
+    }
+}
+
 // PathBuf's BTreeMap order compares path components. A separator ends
 // the component before any extension or suffix (a/b precedes a-z).
 fn component_order(a: const u8[:], b: const u8[:]) -> i64 {

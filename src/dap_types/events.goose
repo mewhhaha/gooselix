@@ -57,3 +57,30 @@ fn output_body(body: json::WireNode?) -> bool {
     let src .= rpc::field(body,"source",6);
     !rpc::nonnull(src) || source(src)
 }
+
+// Breakpoints accept both map and positional forms. Validate the entire
+// reply before applying even the first acknowledgement to editor state.
+fn breakpoint(n: json::WireNode?) -> bool {
+    if !rpc::layout(n,10) { return false; }
+    let _,verified = json::as_bool(rpc::field(n,"verified",1));
+    if !verified || !rpc::unsigned_field(rpc::field(n,"id",0)) ||
+       !rpc::string_field(rpc::field(n,"message",2)) || !rpc::unsigned_field(rpc::field(n,"line",4)) ||
+       !rpc::unsigned_field(rpc::field(n,"column",5)) || !rpc::unsigned_field(rpc::field(n,"endLine",6)) ||
+       !rpc::unsigned_field(rpc::field(n,"endColumn",7)) || !rpc::string_field(rpc::field(n,"instructionReference",8)) ||
+       !rpc::unsigned_field(rpc::field(n,"offset",9)) { return false; }
+    let src .= rpc::field(n,"source",3);
+    !rpc::nonnull(src) || source(src)
+}
+
+fn breakpoint_reply(body: json::WireNode?) -> bool {
+    if !rpc::layout(body,1) { return false; }
+    let list .= rpc::field(body,"breakpoints",0);
+    if !rpc::nonnull(list) { return true; }
+    if !rpc::array(list) { return false; }
+    var item .= rpc::first(list);
+    while item {
+        if !breakpoint(item) { return false; }
+        item .= item.next;
+    }
+    true
+}

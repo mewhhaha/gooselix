@@ -38,10 +38,11 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
     let source = dap::find_source(file);
     var has_breakpoint = false;
     for point in dap::points.entries {
-        if point.source != source { continue; }
-        tui::breakpoint(frame, point.line, point.verified, point.line == current,
+        if point.source != source || point.line > 0x7FFFFFFFFFFFFFFF { continue; }
+        let line = point.line as i64;
+        tui::breakpoint(frame, line, point.verified, line == current,
                         point.condition.end > point.condition.start, point.log.end > point.log.start);
-        if point.line == current { has_breakpoint = true; }
+        if line == current { has_breakpoint = true; }
     }
     if current >= 0 && !has_breakpoint { tui::breakpoint(frame, current, true, true, false, false, true); }
     for h in git_hunks(file) {

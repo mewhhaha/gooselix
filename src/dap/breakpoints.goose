@@ -11,13 +11,13 @@ fn source_path(source: i64) -> const u8[:] {
 }
 
 fn find_source(file: const u8[:]) -> i64 {
-    for i in points.sources.len { if source_path(i) == file { return i; } }
+    for i in points.sources.len { if path::same_components(source_path(i),file) { return i; } }
     -1
 }
 
 fn find_point(source: i64, line: i64) -> i64 {
     for entry, i in points.entries {
-        if entry.source == source && entry.line == line { return i; }
+        if entry.source == source && entry.line == (line as u64) { return i; }
     }
     -1
 }
@@ -31,7 +31,7 @@ fn ensure_source(file: const u8[:]) -> i64 {
 }
 
 struct BreakpointPrompt {
-    source: i64 = -1, line: i64 = -1, id: i64 = -1, condition: bool = false,
+    source: i64 = -1, line: i64 = -1, id: u64 = 0, has_id: bool = false, condition: bool = false,
 }
 var editing = BreakpointPrompt {};
 
@@ -42,7 +42,7 @@ fn prepare_breakpoint(condition: bool, cursor: i64) {
     let index = find_point(source, line);
     if index < 0 { return; }
     let point = points.entries[index];
-    editing = BreakpointPrompt { source, line, point.id, condition };
+    editing = BreakpointPrompt { source, line, point.id, point.has_id, condition };
     svc::result.prompt_kind.append(if condition { "dap_edit_condition" } else { "dap_edit_log" });
     svc::result.prompt.append(field(points.data, if condition { point.condition } else { point.log }));
     event::request_redraw(svc::redraw);
@@ -72,7 +72,7 @@ fn breakpoint_params(source: i64, params: u8[>..]&) {
         if !first { params.push(','); }
         first = false;
         format(params, "{\"line\":", entry.line + 1);
-        if entry.column >= 0 { format(params, ",\"column\":", entry.column); }
+        if entry.has_column { format(params, ",\"column\":", entry.column); }
         if entry.condition.start < entry.condition.end {
             params.append(",\"condition\":");
             json::format_string(params, field(points.data, entry.condition));
@@ -129,18 +129,30 @@ fn configure_breakpoints() {
     configured();
 }
 
-fn apply_breakpoint(index: i64, body: json::WireNode?, changed: bool = false) {
-    let line = rpc::integer(body, "line", -1);
-    if line >= 0 { points.entries[index].line = max(0, line - 1); }
-    points.entries[index].id = rpc::integer(body, "id", -1);
-    points.entries[index].verified = rpc::boolean(body, "verified");
-    if !changed || json::member(body, "column") { points.entries[index].column = rpc::integer(body, "column", -1); }
-    let message = rpc::string(body, "message");
-    if !changed || message.len > 0 {
-        let span = store(points.data, message);
-        points.entries[index].message = span;
+// An acknowledgement replaces the ID, column and message. A changed
+// event keeps omitted or null fields and accepts an explicit empty message.
+fn apply_breakpoint(index: i64, body: json::WireNode?, changed: bool = false) -> bool {
+    let line,has_line = json::as_u64(rpc::field(body,"line",4));
+    let column,has_column = json::as_u64(rpc::field(body,"column",5));
+    let message,has_message = json::as_string(rpc::field(body,"message",2));
+    let id,has_id = json::as_u64(rpc::field(body,"id",0));
+    let verified,_ = json::as_bool(rpc::field(body,"verified",1));
+    let previous = points.entries[index];
+    let point .= points.entries[index];
+    point.id = id;
+    point.has_id = has_id;
+    point.verified = verified;
+    if has_line { point.line = if line == 0 { 0 } else { line-1 }; }
+    if !changed || has_column {
+        point.column = column;
+        point.has_column = has_column;
+    }
+    if !changed || has_message {
+        point.has_message = has_message;
+        if field(points.data,point.message) != message { point.message = store(points.data,message); }
     }
     event::request_redraw(svc::redraw);
+    return point.line != previous.line || point.has_column != previous.has_column || point.column != previous.column;
 }
 
 fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u8[:] = "") {
@@ -158,18 +170,16 @@ fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u
             var line: u8[>..] = [];
             format(line, "Failed to set breakpoints: ", error);
             svc::status(line, event::Severity.Error);
-        }
-        var item .= rpc::first(json::member(body, "breakpoints"));
-        for i in points.entries.len {
-            if points.entries[i].source != source { continue; }
-            if item {
-                let previous = points.entries[i];
-                apply_breakpoint(i, item);
-                if previous.line != points.entries[i].line || previous.column != points.entries[i].column {
-                    points.sources[source].revision++;
-                }
+        } else if !msg::breakpoint_reply(body) {
+            svc::status("Failed to set breakpoints: invalid response",event::Severity.Error);
+        } else {
+            var item .= rpc::first(rpc::field(body,"breakpoints",0));
+            for i in points.entries.len {
+                if points.entries[i].source != source { continue; }
+                guard item else { break; }
+                if apply_breakpoint(i,item) { points.sources[source].revision++; }
                 item .= item.next;
-            } else { break; }
+            }
         }
     }
     configured();
@@ -181,41 +191,54 @@ fn remove_point(index: i64) {
     event::request_redraw(svc::redraw);
 }
 
+fn point_list_changed(source: i64) {
+    points.sources[source].revision++;
+    source_sync(source).generation++;
+}
+
 fn breakpoint_event(body: json::WireNode?) {
-    let value .= json::member(body, "breakpoint");
-    let id = rpc::integer(value, "id", -1);
-    let reason = rpc::string(body, "reason");
-    let path = rpc::string(json::member(value, "source"), "path");
-    let row = rpc::integer(value, "line", -1);
-    let line = if row >= 0 { max(0, row - 1) } else { -1 };
-    var index = -1;
-    if id >= 0 {
-        for point, i in points.entries {
-            if point.id == id { index = i; break; }
+    if !rpc::layout(body,2) { return; }
+    let value .= rpc::field(body,"breakpoint",1);
+    let reason = rpc::text(rpc::field(body,"reason",0));
+    if !msg::breakpoint(value) { return; }
+    if reason == "new" {
+        let src .= rpc::field(value,"source",3);
+        let file,has_file = json::as_string(rpc::field(src,"path",1));
+        if !has_file || !rpc::nonnull(rpc::field(value,"line",4)) { return; }
+        let source = ensure_source(file);
+        points.entries.push(Breakpoint { source:source, line:0, .. });
+        let _ = apply_breakpoint(points.entries.len-1,value);
+        point_list_changed(source);
+    } else if reason == "changed" || reason == "removed" {
+        let id,present = json::as_u64(rpc::field(value,"id",0));
+        if !present { return; }
+        // The fork visits the first matching ID in each source list.
+        // Compact removals in a single pass without changing source order.
+        var seen: bool[>..] = [];
+        seen.resize(points.sources.len,false);
+        var kept = 0;
+        for i in points.entries.len {
+            let point = points.entries[i];
+            if point.has_id && point.id == id && !seen[point.source] {
+                seen[point.source] = true;
+                if reason == "removed" { point_list_changed(point.source); continue; }
+                if apply_breakpoint(i,value,true) { point_list_changed(point.source); }
+            }
+            if kept != i { points.entries[kept] = points.entries[i]; }
+            kept++;
         }
-    }
-    if index < 0 && reason == "new" && path.len > 0 && line >= 0 {
-        let source = ensure_source(path);
-        index = points.entries.len;
-        points.entries.push(Breakpoint { source: source, line: line, .. });
-    }
-    if index < 0 { return; }
-    let point = points.entries[index];
-    if reason == "removed" { remove_point(index); }
-    else if reason == "new" || reason == "changed" {
-        apply_breakpoint(index, value, reason == "changed");
-        let text = rpc::string(value, "message");
-        if text.len > 0 {
-            var message: u8[>..] = [];
-            format(message, "Breakpoint: ", text);
-            svc::status(message);
+        if kept < points.entries.len {
+            points.entries.pop_n(points.entries.len-kept);
+            event::request_redraw(svc::redraw);
         }
-        // A verified flag alone is not part of the requested breakpoint list.
-        let current = points.entries[index];
-        if reason == "changed" && point.line == current.line && point.column == current.column { return; }
+        if reason == "removed" { return; }
     } else { return; }
-    points.sources[point.source].revision++;
-    source_sync(point.source).generation++;
+    let text,present = json::as_string(rpc::field(value,"message",2));
+    if present {
+        var message: u8[>..] = [];
+        format(message, "Breakpoint: ", text);
+        svc::status(message);
+    }
 }
 
 fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
@@ -233,15 +256,15 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
     let online = session().stage == Stage.Configuring || session().stage == Stage.Running ||
                  session().stage == Stage.Paused || session().stage == Stage.Resuming;
     var index = -1;
-    if prepared && target.id >= 0 {
+    if prepared && target.has_id {
         // The adapter may relocate or remove the breakpoint while the
         // prompt is open. Never edit a new point at the old coordinates.
         for point, i in points.entries {
-            if point.source == source && point.id == target.id { index = i; break; }
+            if point.source == source && point.has_id && point.id == target.id { index = i; break; }
         }
     } else { index = find_point(source, line); }
     if toggle {
-        if index < 0 { points.entries.push(Breakpoint { source: source, line: line, .. }); }
+        if index < 0 { points.entries.push(Breakpoint { source: source, line: line as u64, .. }); }
         else { remove_point(index); }
     } else {
         if index < 0 {

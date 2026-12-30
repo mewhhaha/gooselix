@@ -129,26 +129,13 @@ fn register(w: Watchers&, id: const u8[:], options: json::WireNode?) {
     }
 }
 
-// Path::strip_prefix compares components. Discard separators and dot
-// components at each edge of the remaining slice, preserving its interior
-// and treating ".." as a literal component.
-fn watch_component(file: const u8[:], at: i64&) -> i64 {
-    while at < file.len {
-        if file[at] == '/' { at++; continue; }
-        let start = at;
-        while at < file.len && file[at] != '/' { at++; }
-        if file[start..at] != "." { return start; }
-    }
-    at
-}
-
 // Normalize the base once. A suffix returned to the glob still has
 // to retain the file's own spelling, including interior separators.
 fn watch_base(base: u8[>..]&) {
     var at = 0;
     var end = 1;
     while at < base.len {
-        let start = watch_component(base,at);
+        let start = path::next_component(base,at);
         if start == at { break; }
         if end > 1 { base[end] = '/'; end++; }
         if start != end { base[end..end+at-start].move_from(base[start..at]); }
@@ -175,12 +162,12 @@ fn watch_suffix(file: const u8[:], base: const u8[:], simple: bool) -> const u8[
     var a = 0;
     var b = 0;
     while a < base.len {
-        let start = watch_component(base,a);
+        let start = path::next_component(base,a);
         if a == start { break; }
-        let part = watch_component(file,b);
+        let part = path::next_component(file,b);
         if base[start..a] != file[part..b] { return "",false; }
     }
-    let first = watch_component(file,b);
+    let first = path::next_component(file,b);
     var past = file.len;
     while past > first {
         if file[past-1] == '/' { past--; }

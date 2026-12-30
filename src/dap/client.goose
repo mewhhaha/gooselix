@@ -18,8 +18,10 @@ struct ThreadStack { thread: i64, first: i64, past: i64, valid: bool = true }
 struct Sync { generation: i64 = 0, requested_revision: i64 = 0, pending: bool = false, queued: bool = false }
 struct Source { path: Field, revision: i64 = 0 }
 struct Breakpoint {
-    source: i64, line: i64,
-    id: i64 = -1, verified: bool = false, column: i64 = -1, message: Field = Field {},
+    source: i64, line: u64,
+    id: u64 = 0, has_id: bool = false, verified: bool = false,
+    column: u64 = 0, has_column: bool = false,
+    message: Field = Field {}, has_message: bool = false,
     condition: Field = Field {}, log: Field = Field {},
 }
 
@@ -269,7 +271,7 @@ fn reset() {
     clear_stack();
     svc_pool::release(sync_pool, session().sync);
     if cleared {
-        for &entry in points.entries { entry.verified = false; entry.id = -1; entry.message = Field {}; }
+        for &entry in points.entries { entry.verified = false; entry.has_id = false; entry.has_message = false; entry.message = Field {}; }
     }
 }
 
