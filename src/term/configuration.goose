@@ -13,6 +13,7 @@ import loader.language_config;
 import loader.language_snapshot;
 import loader.toml_tree;
 import stdx.path;
+import stdx.fs;
 import view.editor;
 import view.workspace;
 import view.document;
@@ -61,7 +62,7 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     if !preserve {
         e.local_trust = false;
         var c = Config {};
-        config::paths(c,e.config.config_file,e.config.log_file);
+        config::copy_paths(c,e.config);
         config::install(e.config,c);
         var user = toml::Tree {};
         langconfig::publish(user);
@@ -75,11 +76,11 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     false
 }
 
-fn configure(e: Editor&, reload: bool = false) -> bool {
+fn configure(e: Editor&, reload: bool = false, changing_root: bool = false) -> bool {
     hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
     var err: u8[>..] = [];
-    config::paths(c,e.config.config_file,e.config.log_file);
+    config::copy_paths(c,e.config);
     config::terminal_defaults(c);
     c.view.cell_width = e.config.view.cell_width;
     c.view.cell_height = e.config.view.cell_height;
@@ -90,20 +91,29 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // Config::load_default reads the global file first. A missing file
     // selects defaults even for a trusted project with a local keymap.
     // The language loader below has its own startup path.
-    let global = file_exists(config_file);
+    // A directory change can alter project trust. It must not turn a
+    // file in the new directory into the user's configuration. Reuse
+    // the loaded bytes until an explicit configuration refresh.
+    var global = e.has_user_settings;
+    var meta = path::Metadata {};
+    var status = 0;
+    if changing_root { settings.append(e.user_settings); }
+    else {
+        meta,status = path::metadata_result(config_file);
+        global = meta.exists;
+    }
     var project = trust::Files { want_config:global, want_languages:true, .. };
     let state = trust::snapshot_status(e.root,project);
     if reload {
         // Startup can use defaults without a config. A refresh reports
         // the missing file and leaves the working configuration intact.
-        let meta,status = path::metadata_result(config_file);
         if status < 0 || path::directory(meta) {
             err.append("Failed to load config: ");
             path::os_error(err,if status < 0 { status } else { -21 });
             return invalid_config(e,err,!e.local_trust || state == trust::Status.Trusted);
         }
     }
-    if global && !read_file(config_file,settings) {
+    if !changing_root && global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
         format(err,"Failed to read ",config_file);
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
@@ -123,7 +133,8 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
         if !load_settings(c,file,project.config,err,true,settings) { return invalid_config(e,err,preserve); }
     }
     var user = toml::Tree {};
-    if !langconfig::read(user,e.cwd,"",false,err) {
+    if changing_root { langconfig::copy_tree(user,langconfig::user_snapshot); }
+    else if !langconfig::read(user,e.cwd,"",false,err) {
         return invalid_config(e,err,preserve);
     }
     var languages = toml::Tree {};
@@ -137,7 +148,12 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // publishing the new global enable flag. Pair maps use the new config.
     let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
     config::install(e.config,c);
-    langconfig::publish(user);
+    if !changing_root {
+        e.has_user_settings = global;
+        e.user_settings.clear();
+        e.user_settings.append(settings);
+        langconfig::publish(user);
+    }
     clear_status(e);
     apply_profiles(e,profiles,read_editor_config);
     // The terminal chooses the adaptive variant and handles the fallback

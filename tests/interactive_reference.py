@@ -26,13 +26,13 @@ def saved_text(exe, path, env, steps):
     return path.read_bytes()
 
 
-def terminal_exit(exe, path, env, steps, *, ready=None):
+def terminal_exit(exe, path, env, steps, *, ready=None, arguments=()):
     """Run the interactive editor until exit and return the process status."""
     master, slave = os.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
         process = subprocess.Popen(
-            [exe, path.name],
+            [exe, *arguments, path.name],
             cwd=path.parent,
             env=env,
             stdin=slave,

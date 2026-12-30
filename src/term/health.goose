@@ -18,6 +18,7 @@ import loader.language_config;
 import platform.linux;
 import platform.process;
 import stdx.path;
+import stdx.fs;
 import stdx.remove;
 import term.settings;
 import term.config;
@@ -222,8 +223,8 @@ fn general(cfg: const editor::Config&, out: u8[>..]&) {
     var lang_file: u8[>..] = [];
     config::user_dir(lang_file);
     lang_file.append("/languages.toml");
-    format(out,"Config file: ",if file_exists(cfg.config_file) { cfg.config_file[..] } else { "default" },"\n");
-    format(out,"Language file: ",if file_exists(lang_file) { lang_file[..] } else { "default" },"\n");
+    format(out,"Config file: ",if path::metadata(cfg.config_file).exists { cfg.config_file[..] } else { "default" },"\n");
+    format(out,"Language file: ",if path::metadata(lang_file).exists { lang_file[..] } else { "default" },"\n");
     format(out,"Log file: ",cfg.log_file,"\nRuntime directories: ");
     for &entry in runtime::roots() { format(out,entry.path,";"); }
     out.append("embedded\n");
@@ -255,8 +256,9 @@ fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
     var src: u8[>..] = [];
     var err: u8[>..] = [];
     var config = editor::Config {};
-    if file_exists(cfg.config_file) {
-        if !read_file(cfg.config_file,src) || !config::load(config,src,err) {
+    let meta = path::metadata(cfg.config_file);
+    if meta.exists {
+        if !path::regular(meta) || !disk::read(cfg.config_file,meta,src) || !config::load(config,src,err) {
             format(out,"Configuration file malformed\n",err,"\n");
             return;
         }

@@ -31,10 +31,10 @@ fn report(msg: const u8[:]) -> i32 {
 
 fn edit(a: const cli::Args&) -> i32 {
     var cfg = editor::Config {};
-    config::paths(cfg,a.config_file,a.log_file);
+    config::paths(cfg,a.config_file,a.log_file,a.config_given,a.log_given);
     if a.health { return cli::health(cfg,a.category,a.strict); }
     if a.grammar.len > 0 { return if grammar::run(a.grammar,"",a.strict) { 0 } else { 1 }; }
-    if !hxlog::init(cfg.log_file,a.verbose) && (a.log_file.len > 0 || a.verbose > 0) {
+    if !hxlog::init(cfg.log_file,a.verbose) && (a.log_given || a.verbose > 0) {
         return report("Failed to initialize logging");
     }
     defer { hxlog::close(); }

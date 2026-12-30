@@ -145,6 +145,8 @@ root struct Editor {
     dynamic_symbols: bool = false,
     config_changed: bool = false,
     root_changed: bool = false,
+    has_user_settings: bool = false,
+    user_settings: u8[>..] = [],
     synced_doc: i64 = -1,
     synced_revision: i64 = -1,
     request_count: i64 = 0,

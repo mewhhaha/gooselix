@@ -350,10 +350,10 @@ fn user_dir(out: u8[>..]&) {
     out.append("/helix");
 }
 
-fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
-    if config.len > 0 { c.config_file.append(config); }
+fn paths(c: editor::Config&, config: const u8[:], log: const u8[:], config_given: bool, log_given: bool) {
+    if config_given { c.config_file.append(config); }
     else { user_dir(c.config_file); c.config_file.append("/config.toml"); }
-    if log.len > 0 { c.log_file.append(log); }
+    if log_given { c.log_file.append(log); }
     else {
         if !env("XDG_CACHE_HOME",c.log_file) || c.log_file.len == 0 {
             let _ = env("HOME",c.log_file);
@@ -361,6 +361,11 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:]) {
         }
         c.log_file.append("/helix/gooselix.log");
     }
+}
+
+fn copy_paths(c: editor::Config&, src: const editor::Config&) {
+    c.config_file.clear(); c.config_file.append(src.config_file);
+    c.log_file.clear(); c.log_file.append(src.log_file);
 }
 
 // Publish a validated configuration only after both config files parsed.
@@ -374,8 +379,7 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
     c.layout_bytes.clear(); c.layout_bytes.append(src.layout_bytes);
     c.theme.clear(); c.theme.append(src.theme);
-    c.config_file.clear(); c.config_file.append(src.config_file);
-    c.log_file.clear(); c.log_file.append(src.log_file);
+    copy_paths(c,src);
     c.bindings.clear(); c.bindings.append(src.bindings);
     c.commands.clear(); c.commands.append(src.commands);
     c.pairs.clear(); c.pairs.append(src.pairs);

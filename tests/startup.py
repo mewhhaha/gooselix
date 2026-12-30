@@ -12,7 +12,7 @@ import termios
 import time
 
 from cli import EXE
-from interactive_reference import controlling_tty
+from interactive_reference import controlling_tty, terminal_exit
 
 EXPECTED = "ff42f4afcdb24148d6749ce6b2dab9099c3604cad12b580c7e017a61649ded85"
 FILES = {
@@ -103,6 +103,77 @@ def error(exe, argv, root, env):
     return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ")
 
 
+def configuration_paths(root, env, rust):
+    # The logger starts before -w. Configuration loading follows -w.
+    # A later :config-open or :log-open uses the then-current directory.
+    start = root / "start.txt"
+    start.write_text("start\n")
+    child = root / "child"
+    nested = root / "nested"
+    for folder, code in ((root, 31), (child, 32), (nested, 33), (root / "~", 34)):
+        folder.mkdir(exist_ok=True)
+        (folder / "cfg").write_text(f'keys.normal.h = ":cq! {code}"\n')
+    (child / "editor.log").write_text("child log\n")
+    (nested / "sub").mkdir()
+    (root / "link").symlink_to(nested / "sub")
+    (root / "sym").symlink_to(nested / "cfg")
+    config = root / "config/helix"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "config.toml").write_text('keys.normal.h = ":cq! 35"\n')
+    for count, (argv, command, expected) in enumerate((
+        (["-c", "cfg"], "", 31),
+        (["--config", "cfg", "-w", "child"], "", 32),
+        (["-w", "child", "-c", "../cfg"], "", 31),
+        (["-c", "cfg", "child"], "<esc>", 32),
+        (["-c", "cfg"], ":cd child<ret>", 31),
+        (["-c", "cfg"], ":cd child<ret>:config-reload<ret>", 32),
+        (["-c", "cfg"], ":pushd child<ret>:config-reload<ret>:popd<ret>", 32),
+        (["-c", "link/../cfg"], "", 33),
+        (["-c", "sym"], "", 33),
+        (["-c", "~/cfg"], "", 34),
+        (["-c", "cfg", "-c", ""], "", 19),
+        ([], "", 35),
+    ), 1):
+        p = subprocess.run([EXE, "--keys", command + "h:cq! 19<ret>", *argv, start.name],
+                           cwd=root, env=env, input=b"", capture_output=True, timeout=10)
+        assert p.returncode == expected, (argv, command, p.returncode, p.stderr)
+        if rust:
+            steps = []
+            for item in command.split("<ret>"):
+                if not item:
+                    continue
+                if item == "<esc>":
+                    steps.append((b"\x1b[27u", 0.1, None))
+                elif item == ":config-reload":
+                    # The next key must run after the async refresh event.
+                    steps.append((b":config-reload\r", 5, b"reshed"))
+                else:
+                    steps.append((item.encode() + b"\r", 0.12, None))
+            steps += [(b"h", 0.1, None), (b":cq! 19\r", 5, None)]
+            for exe in (rust, EXE):
+                code = terminal_exit(exe, start, env, steps, arguments=argv)
+                assert code == expected, (exe, argv, command, code)
+
+    for argv, keys, file in (
+        (["-c", "cfg", "-w", "child"], ":config-open\r", child / "cfg"),
+        (["-c", "cfg"], ":cd child\r:config-open\r", child / "cfg"),
+        (["-c", "link/../cfg"], ":config-open\r", root / "cfg"),
+        (["--log", "editor.log", "-w", "child"], ":log-open\r", child / "editor.log"),
+        (["--log", "editor.log"], ":cd child\r:log-open\r", child / "editor.log"),
+    ):
+        count += 1
+        argv = [*argv, start.name]
+        wanted = b"X" + file.read_bytes()[1:]
+        actual = subprocess.check_output([EXE, "--keys", keys.replace("\r", "<ret>") + "rX", *argv],
+                                         env=env, cwd=root, input=b"", timeout=10)
+        assert actual == wanted, (argv, keys, wanted, actual)
+        if rust:
+            assert reference(rust, argv, root, env, keys) == wanted, (argv, keys)
+    assert (root / "editor.log").exists()
+    assert (child / "editor.log").read_bytes() == b"child log\n"
+    print(f"{count} relative configuration and log path sessions passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
@@ -133,6 +204,7 @@ def main():
                 expected = error(rust, argv, root, env)
                 assert actual == expected, (argv, expected, actual)
             digest.update(actual + b"\0")
+        configuration_paths(root, env, rust)
     if EXPECTED != digest.hexdigest():
         raise AssertionError(f"Unexpected startup results {digest.hexdigest()}")
     print(f"{count} file placement and {failures} argument error cases passed")

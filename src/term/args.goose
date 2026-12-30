@@ -21,6 +21,7 @@ root struct Args {
     strict: bool = false,
     split: i64 = 0,
     verbose: i64 = 0,
+    config_given: bool = false, log_given: bool = false,
     config_file: u8[>..] = [],
     log_file: u8[>..] = [],
     working_dir: u8[>..] = [],
@@ -133,8 +134,17 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
                         a.error.append("--working-dir specified does not exist or is not a directory");
                         return false;
                     }
-                } else if item == "--log" { a.log_file.clear(); let _ = path::canonicalize(value,a.log_file); }
-                else { a.config_file.clear(); let _ = path::canonicalize(value,a.config_file); }
+                } else if item == "--log" {
+                    a.log_given = true;
+                    a.log_file.clear();
+                    a.log_file.append(value);
+                } else {
+                    // The initial working directory is applied before
+                    // Config::load_default opens a relative path.
+                    a.config_given = true;
+                    a.config_file.clear();
+                    a.config_file.append(value);
+                }
                 continue;
             }
             if starts_with(item,"--") { format(a.error,"unexpected double dash argument: ",item); return false; }
