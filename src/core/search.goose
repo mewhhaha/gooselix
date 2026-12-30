@@ -4,7 +4,6 @@ namespace hx;
 
 import std;
 import binary;
-import dictionary;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -580,39 +579,85 @@ fn keep_or_remove_matches(text: const u8[:], ranges: Range[>..]&, primary: i64&,
     return regex_selections(text,ranges,primary,pattern,action,smart_case,err,line_ending);
 }
 
+const REGEX_SPECIAL: const u8[:] = "\\.+*?()|[]{}^$#&-~";
+
 fn escape_pattern(text: const u8[:], out: u8[>..]&) {
-    for ch in text {
-        if contains("\\.+*?()|[]{}^$#&-~",ch) { out.push('\\'); }
-        out.push(ch);
+    var from = 0;
+    for ch,i in text {
+        if !contains(REGEX_SPECIAL,ch) { continue; }
+        out.append(text[from..i]);
+        out.push('\\');
+        from = i;
     }
+    out.append(text[from..]);
+}
+
+fn escaped_fits(text: const u8[:], available: i64) -> bool {
+    if text.len*2 <= available { return true; }
+    var extra = available-text.len;
+    if extra < 0 { return false; }
+    for ch in text {
+        if !contains(REGEX_SPECIAL,ch) { continue; }
+        if extra == 0 { return false; }
+        extra -= 1;
+    }
+    return true;
 }
 
 fn search_selection_pattern(text: const u8[:], ranges: const Range[:],
                             detect_boundaries: bool, out: u8[>..]&) {
-    // Escaping is reversible. Key by the source slice and remember which
-    // of its four boundary combinations have already been emitted. This
-    // keeps first-seen order and avoids rescanning every previous pattern.
-    var pieces = dictionary<const u8[:], i64> {};
+    let _ = selection_pattern_bounded(text,ranges,detect_boundaries,out,0x7fffffffffffffff);
+}
+
+fn selection_pattern_bounded(text: const u8[:], ranges: const Range[:],
+                             detect_boundaries: bool, out: u8[>..]&, limit: i64) -> bool {
+    // Each occupied slot holds a range index and the four possible
+    // word-boundary combinations for that fragment. Key by the original
+    // text, preserving the first occurrence of each escaped alternative.
+    // Even at half load this index fits in the same budget as the ranges.
+    var pieces: i64[>..] = [];
+    if ranges.len > 1 {
+        var size = 4;
+        while size < 2*ranges.len { size *= 2; }
+        pieces.resize(size,0);
+    }
+    let base = out.len;
     var emitted = false;
-    for r in ranges {
+    for r,i in ranges {
         let start = lo(r);
         let end = hi(r);
         let prefix = detect_boundaries && !char_is_word(char_before(text,start)) && char_is_word(char_at(text,start));
         let suffix = detect_boundaries && end < text.len && char_is_word(char_before(text,end)) &&
                      !char_is_word(char_at(text,end));
         let piece = text[start..end];
-        var variant = if prefix { 1 } else { 0 };
-        if suffix { variant += if start == end { 1 } else { 2 }; }
-        let mask = 1 << variant;
-        let flags .= pieces.get_or_insert(piece,0);
-        if (flags & mask) != 0 { continue; }
-        flags |= mask;
+        if pieces.len > 0 {
+            var variant = if prefix { 1 } else { 0 };
+            if suffix { variant += if start == end { 1 } else { 2 }; }
+            let flag = 1 << variant;
+            let mask = pieces.len-1;
+            var slot = (hash(piece) & (mask as u64)) as i64;
+            while pieces[slot] != 0 && fragment(text,ranges[pieces[slot] >> 4]) != piece {
+                slot = (slot+1)&mask;
+            }
+            if (pieces[slot] & flag) != 0 { continue; }
+            if pieces[slot] == 0 { pieces[slot] = i << 4; }
+            pieces[slot] |= flag;
+        }
+        var space = limit-out.len;
+        if emitted { space -= 1; }
+        if prefix { space -= 2; }
+        if suffix { space -= 2; }
+        if !escaped_fits(piece,space) {
+            out.pop_n(out.len-base);
+            return false;
+        }
         if emitted { out.push('|'); }
         emitted = true;
         if prefix { out.append("\\b"); }
         escape_pattern(piece,out);
         if suffix { out.append("\\b"); }
     }
+    return true;
 }
 
 fn append_capture(p: const hxre::Program&, m: const hxre::Machine&, text: const u8[:],

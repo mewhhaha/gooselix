@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "selection_history": "80248382eb007a8a4619da84c8c59a92e250ba408d540d4a4533ec62029a7207",
     "copy_short_lines": "f77e72f901d39c51490853252992a14676f1a8934ec8f54d42a268171bf03afa",
     "multi_copy": "2472c04222a75286f43f54fca80ff8e764617df612fed4435b8b240524fbe67c",
     "multi_paste": "7a790d7b31d70b59cc515e0af6a48c18ccdad59e276801479648016f88c4f886",
@@ -734,6 +735,35 @@ def multi_paste():
         }
 
 
+def selection_history():
+    rng = random.Random(679014)
+    # Every selection points at the same fragment, with identical
+    # boundaries. The native HashSet therefore has a stable output.
+    fragments = [
+        "a", "foo", "á", "a b", "zβK", "漢字", "ς", "🫠", "λ", "\\", r"\b",
+        "/*", "#", ".", "[a-z]", "a+b?", "x|y", "\r\n", "$()^", "*.rs", "&&-#~",
+    ]
+    for i in range(1536):
+        part = rng.choice(fragments)
+        sep = rng.choice([".", "\n", " ", "(", "_", "A", "\t", "\u2003"])
+        n = rng.randint(2, 24)
+        text = sep + (part + sep) * n
+        width = len(part.encode())
+        gap = len(sep.encode())
+        pairs = []
+        for j in sorted(rng.sample(range(n), rng.randint(2, n))):
+            a = gap + j*(width+gap)
+            pairs.append([a,a+width] if rng.randrange(2) else [a+width,a])
+        keys = rng.choice(["", '"x', '"a', '"s', '"@']) + rng.choice(["*", "<A-*>"])
+        keys += rng.choice(["", "", "N", "4n", "vn", "v2N", "*", "<A-*>", "*3n", "yN", "P", "R"])
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
 def multi_search():
     # Replacement/extension can jump across and absorb existing ranges.
     # Include partial graphemes, overlapping alternatives, nullable rows,
@@ -968,6 +998,7 @@ def main():
         for group in (
             search,
             multi_search,
+            selection_history,
             multi_copy,
             copy_short_lines,
             multi_paste,

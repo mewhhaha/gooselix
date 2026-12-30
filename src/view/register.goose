@@ -2,6 +2,9 @@
 namespace reg;
 import std;
 import slice_pool;
+import slice_pool_internal;
+import stdx.pool;
+import platform.linux;
 import core.selection;
 import view.clipboard;
 
@@ -44,6 +47,7 @@ struct Register {
 root struct Registers {
     list: Register[>..] = [],
     last_search: i64 = '/',
+    capacity_error: bool = false,
 }
 
 fn release(entry: Register&) {
@@ -76,29 +80,128 @@ fn slot(regs: Registers&, name: i64) -> i64 {
     return regs.list.len-1;
 }
 
+const SIZE_ERROR: const u8[:] = "Register exceeds the size limit for this build";
+
+// The data run grows to the right. Fragment descriptors grow to the
+// left so a prepended history entry does not move earlier items.
+fn run_info(entry: Register, data: bool) -> i64, i64, i64 {
+    if data { return entry.data.start,entry.data.end-entry.data.start,entry.data_capacity; }
+    return entry.items.end-entry.item_capacity,entry.items.end-entry.items.start,entry.item_capacity;
+}
+
+fn set_run(entry: Register&, data: bool, base: i64, used: i64, capacity: i64) {
+    if data {
+        entry.data = Span { start:base, end:base+used };
+        entry.data_capacity = capacity;
+    } else {
+        entry.items = Span { start:base+capacity-used, end:base+capacity };
+        entry.item_capacity = capacity;
+    }
+}
+
+// Registers from other sessions may still have live runs in the same
+// pool. Simulate freeing just this owner's runs before packing any of them.
+fn compact_registers<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: bool,
+                        needed: i64, limit: i64) -> bool {
+    var count = needed;
+    for entry,i in list {
+        if i != index {
+            let _,used,_ = run_info(entry,data);
+            count += used;
+        }
+    }
+    if count > limit { return false; }
+    var nodes: slice_pool_detail::node[>..] = [];
+    nodes.append(pool.nodes);
+    var tree = pool.tree;
+    for entry in list {
+        let start,_,capacity = run_info(entry,data);
+        if capacity > 0 { slice_pool_detail::release_run(nodes,tree,start,capacity); }
+    }
+    if nodes.len == 0 { return false; }
+    // A completely free backing region can be reused first and then
+    // extended, even when appending the whole run would exceed the limit.
+    let reused = min(count,pool.items.len);
+    let at = slice_pool_detail::place(nodes,tree,pool.items.len,reused);
+    if at < 0 || at > limit-count || (reused < count && at != 0) { return false; }
+
+    var packed: T[>..] = [];
+    for &entry,i in list {
+        let start,used,old = run_info(entry,data);
+        let capacity = if i == index { needed } else { used };
+        let base = packed.len;
+        let first = if data { start } else { start+old-used };
+        if !data { packed.resize(base+capacity-used,default<T>()); }
+        packed.append(pool.items[first..first+used]);
+        if data { packed.resize(base+capacity,default<T>()); }
+        if old > 0 { free_slice(pool,pool.items[start..start+old]); }
+        set_run(entry,data,at+base,used,capacity);
+    }
+    let _ = alloc_copy(pool,packed[..reused]);
+    if reused < count { let _ = alloc_copy(pool,packed[reused..]); }
+    return true;
+}
+
+fn reserve_run<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: bool,
+                  needed: i64, limit: i64, grow: bool) -> bool {
+    let base,used,old = run_info(list[index],data);
+    if needed <= old { return true; }
+    if needed > limit { return false; }
+    var capacity = if grow { max(needed,max(2*old,if data { 64 } else { 4 })) } else { needed };
+    if !pooled::fits(pool,capacity,limit,base,old) {
+        if capacity == needed || !pooled::fits(pool,needed,limit,base,old) {
+            return compact_registers(pool,list,index,data,needed,limit);
+        }
+        capacity = needed;
+    }
+    let run = realloc_slice(pool,pool.items[base..base+old],capacity);
+    if !data && used > 0 { run[capacity-used..].move_from(run[old-used..old]); }
+    set_run(list[index],data,pool.items.range_index(run),used,capacity);
+    return true;
+}
+
+fn reserve_register(regs: Registers&, index: i64, size: i64, count: i64, grow: bool) -> bool {
+    let limit = unix::document_limit();
+    return reserve_run(bytes,regs.list,index,true,size,limit,grow) &&
+           reserve_run(spans,regs.list,index,false,count,limit/16,grow);
+}
+
+fn drop_new_slot(regs: Registers&, previous: i64) {
+    if previous < regs.list.len {
+        release(regs.list[previous]);
+        regs.list.pop_n(1);
+    }
+}
+
 fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
+    regs.capacity_error = false;
     if name == '_' { return true; }
     if name == '.' || name == '#' || name == '%' { return false; }
-    if name == '*' || name == '+' {
+    let external = name == '*' || name == '+';
+    let previous = regs.list.len;
+    let index = slot(regs,name);
+    if (external && v.data.len+max(0,v.items.len-1) > unix::document_limit()) ||
+       !reserve_register(regs,index,v.data.len,v.items.len,false) {
+        regs.capacity_error = true;
+        drop_new_slot(regs,previous);
+        return false;
+    }
+    if external {
         var joined: u8[>..] = [];
         var out: u8[>..] = [];
         join(v,"\n",joined);
-        if !clipboard::transfer(name == '*',true,joined,out) { return false; }
+        if !clipboard::transfer(name == '*',true,joined,out) {
+            drop_new_slot(regs,previous);
+            return false;
+        }
     }
-    let index = slot(regs,name);
-    release(regs.list[index]);
-    if v.data.len > 0 {
-        let data = alloc_copy(bytes,v.data[..]);
-        let start = bytes.items.range_index(data);
-        regs.list[index].data = Span { start:start,end:start+data.len };
-        regs.list[index].data_capacity = data.len;
-    }
-    if v.items.len > 0 {
-        let items = alloc_copy(spans,v.items[..]);
-        let start = spans.items.range_index(items);
-        regs.list[index].items = Span { start:start,end:start+items.len };
-        regs.list[index].item_capacity = items.len;
-    }
+    let entry .= regs.list[index];
+    let start = entry.data.start;
+    let end = entry.items.end;
+    bytes.items[start..start+v.data.len].move_from(v.data[..]);
+    spans.items[end-v.items.len..end].move_from(v.items[..]);
+    entry.data.end = start+v.data.len;
+    entry.items.start = end-v.items.len;
     return true;
 }
 
@@ -179,32 +282,21 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
     else { add(out,got); }
 }
 
-// Prepending history entries is amortized constant time. Grow the byte run
-// towards the right and its span list towards the left. The first span
-// always identifies the most recent item regardless of allocation order.
-fn push_value(entry: Register&, value: const u8[:]) {
-    let used = entry.data.end-entry.data.start;
-    if used+value.len > entry.data_capacity {
-        let capacity = max(used+value.len,max(64,entry.data_capacity*2));
-        let base = entry.data.start;
-        let data = realloc_slice(bytes,bytes.items[base..base+entry.data_capacity],capacity);
-        let start = bytes.items.range_index(data);
-        entry.data = Span { start:start,end:start+used };
-        entry.data_capacity = capacity;
+// Reserve both arrays before changing the visible contents.
+fn push_value(regs: Registers&, index: i64, value: const u8[:], err: u8[>..]&) -> bool {
+    let before = regs.list[index];
+    let used = before.data.end-before.data.start;
+    let count = before.items.end-before.items.start;
+    if !reserve_register(regs,index,used+value.len,count+1,true) {
+        err.append(SIZE_ERROR);
+        return false;
     }
-    let count = entry.items.end-entry.items.start;
-    if count == entry.item_capacity {
-        let capacity = max(4,count*2);
-        let items = realloc_slice(spans,spans.items[entry.items.start..entry.items.end],capacity);
-        let end = spans.items.range_index(items)+capacity;
-        if count > 0 { items[capacity-count..].move_from(items[..count]); }
-        entry.items = Span { start:end-count,end:end };
-        entry.item_capacity = capacity;
-    }
-    for ch,i in value { bytes.items[entry.data.end+i] = ch; }
+    let entry .= regs.list[index];
+    bytes.items[entry.data.end..entry.data.end+value.len].move_from(value);
     entry.data.end += value.len;
     entry.items.start -= 1;
     spans.items[entry.items.start] = Span { start:used,end:used+value.len };
+    return true;
 }
 
 fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool {
@@ -232,12 +324,16 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
             err.append(": clipboard does not match register contents");
             return false;
         }
+        if got.len > 0 && value.len+1+got.len > unix::document_limit() {
+            err.append(SIZE_ERROR);
+            return false;
+        }
         var joined: u8[>..] = [];
         joined.append(value);
         if got.len > 0 { joined.push('\n'); joined.append(got); }
         // Register history is committed before the provider attempts to
         // write, even if the external process subsequently returns an error.
-        push_value(regs.list[index],value);
+        if !push_value(regs,index,value,err) { return false; }
         var out: u8[>..] = [];
         if !clipboard::transfer(name == '*',true,joined,out) {
             err.append("clipboard provider command failed");
@@ -245,9 +341,11 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         }
         return true;
     }
+    let previous = regs.list.len;
     let index = slot(regs,name);
-    push_value(regs.list[index],value);
-    return true;
+    if push_value(regs,index,value,err) { return true; }
+    drop_new_slot(regs,previous);
+    return false;
 }
 
 fn prepend(regs: Registers&, name: i64, value: const u8[:]) -> bool {

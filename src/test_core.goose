@@ -917,6 +917,13 @@ fn search_tests() {
     result.clear();
     hx::search_selection_pattern(words,pieces,false,result);
     assert(result == "a");
+    let term = "X.x.#";
+    let parts = [hx::range(0,1),hx::range(1,2),hx::range(3,4),hx::range(4,5)];
+    let pattern = "a\\bX\\b|\\.|\\#";
+    assert(!hx::selection_pattern_bounded(term,parts,true,result,pattern.len-1));
+    assert(result == "a");
+    assert(hx::selection_pattern_bounded(term,parts,true,result,pattern.len));
+    assert(result == pattern);
     result.clear();
     hx::search_selection_pattern(words,[hx::point(0),hx::point(1),hx::point(2)],true,result);
     assert(result == "\\b");

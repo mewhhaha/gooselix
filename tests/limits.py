@@ -83,6 +83,29 @@ def comment_limits(root):
     print("Line and block comments, joins and blank-line edits passed")
 
 
+def register_limits(root):
+    large = b"a" * (9 * MIB)
+    for keys in ['%y"ay', "%**"]:
+        check(root, keys, data=large, message=b"Register exceeds the size limit", expected=large)
+    escaped = b"." * (9 * MIB)
+    check(root, "%*", data=escaped, message=b"Search pattern exceeds the size limit", expected=escaped)
+
+    # A geometric growth step would exceed 16 MiB. All five patterns
+    # actually fit in 15 MiB plus the added word boundaries.
+    field = b"a" * (3 * MIB)
+    check(root, "%*****", data=field, expected=field)
+    # A fragmented register pool can be repacked without moving or
+    # discarding live items in registers that weren't cleared.
+    keys = '%"ay"by"cy"dy:clear-register b<ret>:clear-register d<ret>"a*"a*"cR'
+    check(root, keys, data=field, expected=field)
+
+    # Reuse selected ranges as keys. The string dictionary backing
+    # these alternatives used to exceed the reserve at 349,526 entries.
+    terms = b"".join(b"%d\n" % i for i in range(400000))
+    check(root, "%s[0-9]+<ret>*", data=terms, expected=terms)
+    print("Escaped selections, register capacities, history and fragmentation passed")
+
+
 def process_limits(root):
     original = b"a b c d\n"
     doc = root / "filter.txt"
@@ -265,6 +288,7 @@ if __name__ == "__main__":
         run(Path(work))
         counted_edits(Path(work))
         comment_limits(Path(work))
+        register_limits(Path(work))
         process_limits(Path(work))
         workspace_limits()
         git_limits(Path(work) / "repo")

@@ -14,6 +14,7 @@ import core.transaction;
 import view.document;
 import view.editor;
 import view.register;
+import platform.linux;
 import term.commands.insert;
 
 fn exit_select(e: Editor&) {
@@ -26,9 +27,13 @@ fn yank(e: Editor&, name: i64, primary_only: bool, joined: bool, sep: const u8[:
     else { for r in e.ranges { reg::add(values,hx::fragment(e.text,r)); } }
     if joined {
         var line: u8[>..] = [];
+        let limit = unix::document_limit();
         for _,i in values.items {
-            if line.len > 0 { line.append(sep); }
-            line.append(reg::get(values,i));
+            let item = reg::get(values,i);
+            let extra = if line.len > 0 { sep.len } else { 0 };
+            if item.len+extra > limit-line.len { fail(e,reg::SIZE_ERROR); return false; }
+            if extra > 0 { line.append(sep); }
+            line.append(item);
         }
         var single = reg::Values {};
         reg::add(single,line);

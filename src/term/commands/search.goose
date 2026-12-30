@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import core.search;
+import platform.linux;
 import core.line_ending;
 import core.position;
 import term.commands.movement;
@@ -183,7 +184,10 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
 fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
     if cmd == "search_selection" || cmd == "search_selection_detect_word_boundaries" {
         var pattern: u8[>..] = [];
-        hx::search_selection_pattern(e.text,e.ranges,ends_with(cmd,"boundaries"),pattern);
+        if !hx::selection_pattern_bounded(e.text,e.ranges,ends_with(cmd,"boundaries"),pattern,unix::document_limit()) {
+            fail(e,"Search pattern exceeds the size limit for this build");
+            return true;
+        }
         set_pattern(e,selected_register(e,'/'),pattern);
         return true;
     }
@@ -196,9 +200,18 @@ fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
     let query = reg::get(values,0);
     if cmd == "make_search_word_bounded" {
         var pattern: u8[>..] = [];
-        if !starts_with(query,"\\b") { pattern.append("\\b"); }
+        let prefix = !starts_with(query,"\\b");
+        let suffix = !ends_with(query,"\\b");
+        var size = query.len;
+        if prefix { size += 2; }
+        if suffix { size += 2; }
+        if size > unix::document_limit() {
+            fail(e,"Search pattern exceeds the size limit for this build");
+            return true;
+        }
+        if prefix { pattern.append("\\b"); }
         pattern.append(query);
-        if !ends_with(query,"\\b") { pattern.append("\\b"); }
+        if suffix { pattern.append("\\b"); }
         if pattern != query { set_pattern(e,name,pattern); }
     } else {
         var err: u8[>..] = [];

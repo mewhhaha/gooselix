@@ -22,6 +22,32 @@ fn error(e: const editor::Editor&, line: const u8[:], expected: const u8[:]) {
     assert(err == expected);
 }
 
+fn test_register_packing() {
+    var held = reg::Registers {};
+    var regs = reg::Registers {};
+    assert(reg::set(held,'x',"foreign"));
+    for ch in "abcd" { assert(reg::set(regs,ch,"01234567890123456789")); }
+    reg::clear(regs,'b');
+    reg::clear(regs,'d');
+    let index = reg::slot(regs,'a');
+    // Free space is split on either side of c. The other owner's
+    // register must stay live while a, c and their spans are repacked.
+    assert(reg::reserve_run(reg::bytes,regs.list,index,true,56,87,false));
+    assert(reg::reserve_run(reg::spans,regs.list,index,false,3,5,false));
+    assert(reg::prepend(regs,'a',"first"));
+    assert(reg::prepend(regs,'a',"second"));
+    assert(reg::stored_value(reg::stored(regs,'a'),0) == "second");
+    assert(reg::stored_value(reg::stored(regs,'a'),1) == "first");
+    assert(reg::stored_value(reg::stored(regs,'a'),2) == "01234567890123456789");
+    assert(!reg::reserve_run(reg::bytes,regs.list,index,true,61,87,true));
+    assert(!reg::reserve_run(reg::spans,regs.list,index,false,4,5,true));
+    assert(reg::stored_value(reg::stored(regs,'c'),0) == "01234567890123456789");
+    assert(reg::stored_value(reg::stored(held,'x'),0) == "foreign");
+    assert(reg::stored_value(reg::stored(regs,'a'),0) == "second");
+    reg::clear(regs,-1);
+    reg::clear(held,-1);
+}
+
 fn test_register_history() {
     var regs = reg::Registers {};
     var initial = reg::Values {};
@@ -134,6 +160,7 @@ fn test_register_history() {
 }
 
 fn main() {
+    test_register_packing();
     test_register_history();
     var registers = reg::Registers {};
     var config = editor::Config {};

@@ -156,7 +156,7 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
         return;
     }
     if !reg::set(e.registers,ch,value) {
-        register_write_error(ch,msg);
+        register_write_error(e,ch,msg);
         command_error(e,cmd,msg);
     }
 }

@@ -111,6 +111,7 @@ python3 scripts/differential.py ../helix --commands-only
 python3 scripts/differential.py ../helix --windows-only
 python3 scripts/differential.py ../helix --commands --windows --random 25000 --seed 13447 --insert 16000 --insert-seed 3905
 python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 223321 --insert 55000 --insert-seed 82941 --jobs 2
+python3 scripts/differential.py ../helix --commands --windows --random 74000 --seed 654211 --insert 65000 --insert-seed 278001 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -126,6 +127,8 @@ The same test replays 1,048 text transformation and argument-validation cases, 1
 The fifth command combines commands, window changes and a second seed for the generated edits. It produced 59,989 matching results, including the two adjacent-cursor regressions that motivated the insert tests. One more input triggered the Rust grapheme assertion described above. On the same CRLF text and starting point, the sequence was `2o<right><C-h><C-u><backspace><C-s><esc>`.
 
 The sixth command ran 118,986 comparisons with no differences. Four additional inputs triggered the same assertion in Rust.
+
+The seventh command produced 157,988 matching comparisons after fixing insertion next to another cursor that stepped over a closing pair. One match involved a variable Rust search result. Two additional inputs hit the Rust grapheme assertion.
 
 The offline suite also checks nine inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
