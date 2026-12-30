@@ -31,6 +31,12 @@ Give `:open`, `:vsplit` or `:hsplit` a directory to open its file picker. Press 
 
 Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
 
+### Reference tables
+
+- [Commands you can run with `:` and their aliases](book/src/generated/typable-cmd.md)
+- [Keybindable commands and their default keys by mode](book/src/generated/static-cmd.md)
+- [Language support and default language servers](book/src/generated/lang-support.md)
+
 ## Configuration and grammars
 
 The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it.
@@ -72,6 +78,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | Command | What it checks |
 | --- | --- |
 | `make check` | Goose type checking |
+| `make docgen` | Regenerate the command, keybinding and language tables from Goose |
 | `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
 | `make test-large` | Edit and verify a 96 MiB file on x86-64 or 32 MiB on AArch64, then exercise file, encoding and history limits on a reduced build |
@@ -90,4 +97,4 @@ The offline suite uses Git, a shell, a pseudo-terminal, and local loopback socke
 
 This is a working port under development. The Linux hosts target x86-64 and AArch64. macOS and Windows backends are outside the current build. The editor uses UTF-8 buffers with an incremental line index and transaction history. Performance on very large documents can differ from Helix’s Ropey implementation. The [build settings](docs/porting.md#building-and-debugging) determine the size limits for open buffers and undo history. Configuration, terminal protocols, syntax fallbacks, external tools and language-server extensions can also differ. Run `--health` to see which tools are available locally.
 
-The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [encoding tables](src/view/LICENSE-encoding_rs), [encoding detection](src/view/LICENSE-chardetng), [regex data](src/core/search/LICENSE.regex), [diff algorithms](src/core/diff/LICENSE-APACHE), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).
+The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [encoding tables](src/view/LICENSE-encoding_rs), [encoding detection](src/view/LICENSE-chardetng), [regex data](src/core/search/LICENSE.regex), [diff algorithms](src/core/diff/LICENSE-APACHE), [LSP types](src/lsp_types/LICENSE-MIT), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).

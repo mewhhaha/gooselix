@@ -30,7 +30,7 @@ UNITS := platform encoding transaction history languages core core_lines core_co
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services writer lsp_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
-.PHONY: FORCE all bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended install
+.PHONY: FORCE all xtask docgen bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -63,6 +63,18 @@ $(BUILD)/gooselix: scripts/gooselix $(BUILD)/gooselix.elf
 $(BUILD)/hx: $(BUILD)/gooselix
 	ln -sf gooselix $@
 
+$(BUILD)/xtask.wasm: src/xtask.goose $(SRC) | $(BUILD)
+	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
+
+$(BUILD)/xtask: $(BUILD)/xtask.wasm $(BUILD)/host.wasm
+	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@
+
+xtask: $(BUILD)/xtask
+	$< $(RUN_FLAGS) $(ARGS)
+
+docgen: $(BUILD)/xtask
+	$< $(RUN_FLAGS) docgen
+
 $(BUILD)/test_%.wasm: src/test_%.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
@@ -75,7 +87,8 @@ check:
 run: $(BUILD)/gooselix
 	$< $(ARGS)
 
-test: check all $(TESTS)
+test: check all $(TESTS) $(BUILD)/xtask
+	$(BUILD)/xtask $(RUN_FLAGS) docgen --check
 	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py

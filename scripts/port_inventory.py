@@ -17,6 +17,7 @@ REVISION = "a4148d280a6f63b36356db23088f70e09a43a406"
 # Targets under src/ use an implicit .goose extension. A leading @ selects
 # another file relative to the repository root.
 MOVED = {
+    "xtask/main": "xtask @Makefile",
     "core/config": "core/syntax/languages term/configuration",
     "core/doc_formatter": "term/ui/formatter core/wrap",
     "core/increment/mod": "core/increment",
@@ -103,10 +104,6 @@ OMITTED = {
     "core/macros": "Rust collection macro",
     "tui/backend/crossterm": "The Linux build uses the Termina backend",
     "view/macros": "Rust borrow and lookup macros",
-    "xtask/docgen": "Rust book generator",
-    "xtask/helpers": "Rust maintenance helpers",
-    "xtask/main": "Cargo maintenance CLI",
-    "xtask/path": "Rust maintenance paths",
 }
 for crate in ("stdx", "tui", "view"):
     OMITTED[crate + "/lib"] = "Rust crate exports"
