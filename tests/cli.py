@@ -237,6 +237,20 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertIn(b"System clipboard provider:", self.invoke("--health", "clipboard"))
         self.assertIn(b"Log file: ", self.invoke("--health", "all"))
 
+    def test_health_filter_uses_whole_language_names(self):
+        self.file("config/helix/languages.toml", """
+use-grammars.only = ["rust,go", "βeta", " ruby ", "text"]
+[[language]]
+name = "βeta"
+scope = "source.β"
+file-types = []
+""".encode())
+        table = self.invoke("--health", "languages").decode()
+        self.assertIn("βeta", table)
+        self.assertIn("use-grammars", table)
+        for excluded in ("rust", "go", "ruby", "ada"):
+            self.assertNotIn("\n" + excluded + " ", table)
+
     def test_command_flags(self):
         for command, expected in {
             ":sort -r --reverse": "'sort': flag '--reverse' specified more than once",

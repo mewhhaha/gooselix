@@ -4,6 +4,7 @@
 namespace grammar;
 import os;
 import stdx.path;
+import stdx.token_list;
 import loader.toml;
 import loader.workspace_trust;
 import platform.process;
@@ -73,7 +74,11 @@ fn member(filter: const u8[:], name: const u8[:]) -> bool {
 
 fn selected(plan: const Plan&, name: const u8[:], filter: const u8[:]) -> bool {
     if filter.len > 0 { return member(filter,name); }
-    return member(plan.selection,name) == plan.only;
+    var at = 0;
+    while at < plan.selection.len {
+        if token_list::next(plan.selection,at) == name { return plan.only; }
+    }
+    return !plan.only;
 }
 
 fn insert(plan: Plan&, source: const Source&) -> bool {
@@ -103,11 +108,10 @@ fn selection(plan: Plan&, raw: const u8[:], only: bool) -> bool {
         let end = toml::value_end(body,pos,true);
         if end <= pos || (body[pos] != '"' && body[pos] != '\'') { return false; }
         name.clear();
-        if !toml::decode(body[pos..end],name) || !identifier(name) { return false; }
-        if only == plan.only {
-            if plan.selection.len > 0 { plan.selection.push(','); }
-            plan.selection.append(name);
-        }
+        // Filter entries are names to compare, including arbitrary
+        // language IDs in --health. Paths only use validated sources.
+        if !toml::decode(body[pos..end],name) { return false; }
+        if only == plan.only { token_list::add(plan.selection,name); }
         pos = toml::advance(body,end);
         if pos < 0 { return false; }
     }

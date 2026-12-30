@@ -23,6 +23,12 @@ fn main() {
     assert(!grammar::configure(plan,"[[grammar]]\nname='one'\nname='two'\nsource={path='src'}"));
     assert(!grammar::configure(plan,"[[grammar]]\nname='two'\nsource={path='src',git='g',rev='abc'}"));
     assert(!grammar::configure(plan,"[[grammar]]\nname='two'\n[grammar.source]\ngit='g'\nrev='abc'\nrev='def'"));
+    var labels = grammar::Plan {};
+    assert(grammar::configure(labels,"use-grammars.only = ['βeta','rust,go',' x ','','---']"));
+    assert(grammar::selected(labels,"βeta","") && grammar::selected(labels," x ",""));
+    assert(grammar::selected(labels,"rust,go","") && grammar::selected(labels,"",""));
+    assert(!grammar::selected(labels,"rust","") && !grammar::selected(labels,"x",""));
+    assert(!grammar::identifier("βeta") && !grammar::identifier("---"));
     print("Grammar configuration tests passed");
     if arg_count() > 1 {
         var action: u8[>..] = [];
