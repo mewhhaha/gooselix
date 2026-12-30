@@ -30,6 +30,7 @@ import lsp.symbols;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     cancel_scan();
+    pick::cancel_filter();
     e.service_dialog = false;
     e.service_preview = false;
     e.dynamic_symbols = false;
@@ -72,36 +73,43 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.completion = false;
 }
 
-// Empty filters accept each streamed row in order. With a fuzzy filter,
-// publish complete ranked snapshots, keeping the cursor on the same row
-// between batches where possible.
-fn publish_rows(e: Editor&, reset: bool) {
-    let old = if reset { -1 } else { picker_index(e) };
-    if reset { reset_published(e); }
+// Empty filters accept each streamed row in order. As in render_picker,
+// retain the cursor's rank when a fresh snapshot changes which item is
+// at that rank. A changed query returns the cursor to the first row.
+fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
+    if reset {
+        reset_published(e);
+        pick::cancel_filter();
+    }
+    if e.picker_published == e.choices.len { return; }
     var path_query: u8[>..] = [];
     let files = e.picker == "file_picker" || e.picker == "file_explorer";
     if files { pick::file_query(e.query,path_query); }
     let query = if e.picker == "global_search" { e.picker_path[..] }
                 else if files { path_query[..] } else { e.query[..] };
-    if e.picker_published == e.choices.len { return; }
+    let has_query = query.len > 0;
     let from = e.picker_published;
-    if from == 0 { e.picker_total = 1; }
-    for ch in e.choices[from..] { if ch == '\n' { e.picker_total += 1; } }
-    e.picker_published = e.choices.len;
-    if query.len == 0 {
-        e.filtered.append(e.choices[from..]);
-        for i in e.candidates.len..e.picker_total { e.candidates.push(i); }
+    if has_query && (e.picker == "file_picker" || e.picker == "global_search") {
+        let start = reset || (from == 0 && !pick::filter_pending());
+        let deadline = if e.headless || e.replaying.len > 0 { 0 }
+                       else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
+        if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline) {
+            e.picker_busy = true;
+            return;
+        }
+        e.picker_total = pick::scored_rows();
     } else {
-        if e.picker == "file_picker" || e.picker == "global_search" {
-            pick::filter_changes(e.choices,query,e.candidates,e.filtered,reset || from == 0);
+        if from == 0 { e.picker_total = 1; }
+        e.picker_total += hx::count_newlines(e.choices[from..],e.choices.len-from);
+        if query.len == 0 {
+            e.filtered.append(e.choices[from..]);
+            for i in e.candidates.len..e.picker_total { e.candidates.push(i); }
         } else if e.picker == "command_palette" || e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
                   (e.picker == "service" && pick::service_columns(e.title)) {
             pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
         } else { pick::filter(e.choices,query,e.candidates,e.filtered,true,e.picker == "file_explorer"); }
-        if old >= 0 {
-            for id,i in e.candidates { if id == old { e.choice = i; break; } }
-        }
     }
+    e.picker_published = e.choices.len;
     e.choice = clamp(e.choice,0,max(0,e.candidates.len-1));
 }
 
@@ -143,15 +151,29 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
     if !e.picker_busy { return false; }
     let now = clock_ns();
     if !drain && now < e.picker_due { return false; }
+    let deadline = if drain { 0 } else { now+4000000 };
+    if pick::filter_pending() && e.picker == "global_search" {
+        let previous = e.choices.len;
+        refresh_search_source(e,scan);
+        if e.choices.len != previous { pick::cancel_filter(); }
+    }
+    // Complete the current ranking before appending more labels. Input
+    // events can replace the query between these passes.
+    if pick::filter_pending() {
+        publish_rows(e,false,deadline);
+        if pick::filter_pending() { return false; }
+        e.picker_refresh = now+50000000;
+        if !drain { return true; }
+    }
     if e.picker == "file_picker" {
         e.picker_busy = walk::next_files(e.choices,if drain { -1 } else { now+4000000 });
     } else if e.picker == "global_search" {
         if e.picker_due >= 0 && !start_scan(e) { e.picker_busy = false; return true; }
         e.picker_due = -1;
-        e.picker_busy = scan_files(e,if drain { 0 } else { now+4000000 });
+        e.picker_busy = scan_files(e,deadline);
     }
     if e.picker_busy && (now < e.picker_refresh || e.picker_published == e.choices.len) { return false; }
-    publish_rows(e,false);
+    publish_rows(e,false,deadline);
     e.picker_refresh = now+50000000;
     return true;
 }
@@ -168,7 +190,10 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
         if c.doc >= 0 { out.append(e.docs[c.doc].path); }
         else { out.append(e.choice_data[c.a..c.b]); }
     } else if e.picker == "file_picker" || e.picker == "file_explorer" {
-        path::join(e.picker_root,line::nth(e.choices,index),out);
+        // The visible rank is usually near the beginning, even if a
+        // fuzzy match came from the end of a large directory walk.
+        if index == picker_index(e) { path::join(e.picker_root,line::nth(e.filtered,e.choice),out); }
+        else { path::join(e.picker_root,line::nth(e.choices,index),out); }
     }
 }
 
@@ -343,6 +368,7 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
         e.title.clear();
         e.title.append(e.last_title);
         e.preview_index = -1;
+        if e.picker_published < e.choices.len { publish_rows(e,true); }
     } else { return false; }
     return true;
 }
@@ -353,6 +379,7 @@ fn hide_picker(e: Editor&) {
     e.dynamic_symbols = false;
     e.last_picker.clear();
     cancel_scan();
+    pick::cancel_filter();
     e.picker_busy = false;
     e.picker_accept = -1;
     e.picker_register = false;

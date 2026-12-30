@@ -30,6 +30,8 @@ fn score_inputs() {
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     stream_tests();
+    rank_tests();
+    cancel_tests();
     var prefix = fuzzy::Matcher { prefer_prefix:true, .. };
     fuzzy::parse(prefix,"md");
     assert(fuzzy::score(prefix,"Moby Dick") == 64);
@@ -69,6 +71,63 @@ fn main() {
     indices.clear();
     assert(fuzzy::indices(matcher,"éax",indices) < 0 && indices.len == 0);
     print("picker tests passed");
+}
+
+fn rank_tests() {
+    var actual: pick::Match[>..] = [];
+    var expected: pick::Match[>..] = [];
+    for mode in 5 {
+        actual.clear();
+        expected.clear();
+        for i in 2000 {
+            let idx = if mode == 4 { 2000-i } else { i };
+            let score = if mode == 0 { 0 } else { ((i*613)%23) << (mode*8) };
+            let length = if mode == 1 { 1 } else { ((i*19)%201) << (mode*7) };
+            actual.push(pick::Match { idx:idx,start:i,end:i+1,score:score,length:length });
+        }
+        expected.append(actual);
+        sort(expected) { a,b => pick::precedes(a,b) };
+        pick::rank(actual);
+        assert(actual == expected);
+    }
+}
+
+fn cancel_tests() {
+    var choices: u8[>..] = [];
+    var candidates: i64[>..] = [];
+    var out: u8[>..] = [];
+    var expected: i64[>..] = [];
+    var labels: u8[>..] = [];
+    for i in 5000 {
+        if i > 0 { choices.push('\n'); }
+        format(choices,"project",i%97,if i%3 == 0 { "/src/" } else { "/build/" },"child",i,".rs");
+    }
+    // Replacing an unfinished query must discard all its private scores.
+    assert(pick::filter_step(choices,"src",candidates,out,true,true,1));
+    assert(pick::filter_pending() && pick::scored_rows() == 64 && candidates.len == 0);
+    assert(pick::filter_step(choices,"build",candidates,out,false,true,1));
+    assert(pick::scored_rows() == 64);
+    var ticks = 1;
+    while pick::filter_step(choices,"build",candidates,out,false,true,1) {
+        ticks += 1;
+        assert(candidates.len == 0 && out.len == 0 && ticks < 80);
+    }
+    assert(!pick::filter_pending() && pick::scored_rows() == 5000);
+    pick::filter(choices,"build",expected,labels,true,true);
+    assert(candidates == expected && out == labels);
+
+    // A rescore of appended rows keeps the last snapshot on screen.
+    for i in 2500 { format(choices,"\nbuild",i); }
+    assert(pick::filter_step(choices,"build",candidates,out,false,true,1));
+    assert(candidates == expected && out == labels);
+    pick::filter_changes(choices,"build",candidates,out,false);
+    pick::filter(choices,"build",expected,labels,true,true);
+    assert(candidates == expected && out == labels);
+    assert(pick::filter_step(choices,"src",candidates,out,false,true,1));
+    pick::cancel_filter();
+    assert(!pick::filter_pending() && pick::scored_rows() == 0);
+    pick::filter_changes("src\nelsewhere","src",candidates,out,false);
+    assert(candidates == [0] && out == "src");
 }
 
 fn stream_tests() {

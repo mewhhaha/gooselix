@@ -3,6 +3,7 @@ namespace line;
 import std;
 import core.chars;
 import core.graphemes;
+import core.line_ending;
 import term.keymap;
 
 fn replace(s: u8[>..]&, pos: i64&, a: i64, b: i64, by: const u8[:]) {
@@ -66,18 +67,16 @@ fn edit(s: u8[>..]&, pos: i64&, key: const u8[:], insert: bool = true) -> bool {
 }
 
 fn nth(s: const u8[:], index: i64) -> const u8[:] {
-    var i = 0;
-    for part in split(s,'\n') {
-        if i == index { return part; }
-        i += 1;
-    }
-    return "";
+    if index < 0 { return ""; }
+    let start = hx::nth_newline(s,index);
+    var past = start;
+    while past < s.len && s[past] != '\n' { past += 1; }
+    return s[start..past];
 }
 
 fn count(s: const u8[:]) -> i64 {
-    var result = if s.len > 0 { 1 } else { 0 };
-    for ch in s { if ch == '\n' { result += 1; } }
-    return result;
+    if s.len == 0 { return 0; }
+    return hx::line_count(s);
 }
 
 fn add(s: u8[>..]&, part: const u8[:]) {

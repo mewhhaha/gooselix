@@ -6,6 +6,8 @@ import term.application;
 import term.application.handlers;
 import term.configuration;
 import term.input;
+import term.picker;
+import term.ui.picker_match;
 import term.commands;
 import term.prompt;
 import term.commands.typed;
@@ -33,7 +35,61 @@ import core.syntax;
 import core.history;
 import os;
 
+fn picker_rescore_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::picker_begin(e,"file_picker","Files");
+    for i in 4096 {
+        if i > 0 { e.choices.push('\n'); }
+        format(e.choices,if i%2 == 0 { "src/" } else { "tests/" },"file",i,".goose");
+    }
+    e.query.append("src");
+    editor::publish_rows(e,true,1);
+    assert(e.picker_busy && pick::filter_pending() && e.candidates.len == 0);
+    e.query.clear();
+    e.query.append("tests");
+    editor::publish_rows(e,true,1);
+    assert(pick::scored_rows() == 64 && e.picker_published == 0);
+    var action: u8[>..] = [];
+    editor::picker_key(e,"esc",action);
+    assert(!e.picker_busy && !pick::filter_pending() && e.picker.len == 0);
+    assert(editor::picker_command(e,"last_picker"));
+    let _ = editor::advance_picker(e,true);
+    assert(!e.picker_busy && e.candidates.len == 2048 && e.picker_total == 4096);
+    assert(e.candidates[0] == 1 && e.candidates[2047] == 4095);
+    e.choice = 100;
+    let selected = editor::picker_index(e);
+    for i in 200 { format(e.choices,"\ntests/a",i); }
+    editor::publish_rows(e,false,1);
+    assert(e.picker_busy && editor::picker_index(e) == selected);
+    while e.picker_busy { let _ = editor::picker_tick(e); }
+    // Rust's render_picker clamps the cursor rank when the new result
+    // snapshot places a better match above a previously selected file.
+    assert(e.choice == 100 && editor::picker_index(e) != selected && e.candidates.len == 2248);
+    e.picker_root.append("/repo");
+    var file: u8[>..] = [];
+    editor::picker_file(e,editor::picker_index(e),file);
+    assert(file == "/repo/tests/a100");
+    editor::hide_picker(e);
+
+    editor::picker_begin(e,"global_search","Search");
+    for i in 1024 {
+        if i > 0 { e.choices.push('\n'); }
+        format(e.choices,"src/file.rs:",i+1);
+    }
+    e.picker_path.append("file");
+    editor::publish_rows(e,true,1);
+    assert(pick::filter_pending());
+    e.headless = true;
+    editor::picker_key(e,"end",action);
+    assert(!e.picker_busy && !pick::filter_pending() && editor::picker_index(e) == 1023);
+    editor::hide_picker(e);
+}
+
 fn main() {
+    picker_rescore_tests();
     // Timestamp vectors from helix-term/src/logging.rs.
     var stamp: u8[>..] = [];
     hxlog::format_timestamp(0,0,stamp);
