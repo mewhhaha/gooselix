@@ -3,6 +3,7 @@
 namespace fuzzy;
 
 import std;
+import binary;
 import core.chars;
 import core.graphemes;
 import core.fuzzy_normalize;
@@ -32,6 +33,7 @@ root struct Matcher {
     classified: i64[>..] = [],
     bonus: i64[>..] = [],
     row: Score[>..] = [],
+    masks: u64[>..] = [], sparse: Sparse[>..] = [],
     parents: i64[>..] = [],
     positions: i64[>..] = [],
     paths: bool = false,
@@ -120,6 +122,8 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
 
 fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = true) {
     m.needle.clear();
+    m.masks.clear();
+    init_ascii();
     m.atoms.clear();
     m.paths = paths;
     if !syntax { add_atom(m,query,false); return; }
@@ -396,6 +400,107 @@ fn class_match(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     return optimal(m.classified,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths,m.prefer_prefix,0,false);
 }
 
+// Score short ASCII patterns by visiting only matching cells. The gap
+// from column p to i costs 3 on entry, then 1 per extra skipped byte.
+// max(score[p] + p) suffices to recover the best such predecessor. An
+// adjacent match always beats its own gapped score by at least 2.
+struct Sparse {
+    at: i64 = -2, adjacent: Score = Score {}, best: i64 = -1,
+}
+
+fn sparse_ascii(m: Matcher&, label: const u8[:], fold: bool, first: i64, past: i64) -> i64 {
+    // All needle scalars matched the ASCII prefilter. Build this only
+    // after callers have applied case folding and reuse across labels.
+    if m.masks.len == 0 {
+        m.masks.resize(128,0);
+        const HIGH: u64 = 0x8000000000000000;
+        for ch,i in m.needle { m.masks[ch] |= HIGH >> i; }
+    }
+    m.sparse.clear();
+    m.sparse.resize(m.needle.len,Sparse {});
+    let initial = if first == 0 { 16 } else { 14 };
+    var top = -1;
+    for i in first..past {
+        let byte = label[i];
+        let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
+        var hits = m.masks[c];
+        if hits == 0 { continue; }
+        let bonus = weight(label,i,m.paths);
+        // Consume high needle indices first so repeated letters cannot
+        // advance more than one position in this column.
+        while hits != 0 {
+            let k = 63-ctz(hits);
+            hits &= hits-1;
+            var cell = Score {};
+            if k == 0 {
+                let extra = if m.prefer_prefix { max(0,initial-i)/2 } else { 0 };
+                cell = Score { 16+2*bonus+extra,bonus };
+            } else {
+                let prev = m.sparse[k-1];
+                if prev.best < 0 { continue; }
+                if prev.at == i-1 { cell = consecutive(prev.adjacent,bonus); }
+                let gap = max(0,prev.best-i-1)+16+bonus;
+                if gap >= cell.value { cell = Score { gap,bonus }; }
+            }
+            if k+1 == m.needle.len { top = max(top,cell.value); }
+            else {
+                let slot .= m.sparse[k];
+                slot.at = i;
+                slot.adjacent = cell;
+                slot.best = max(slot.best,cell.value+i);
+            }
+        }
+    }
+    top
+}
+
+// Derive the ASCII lookups from the Unicode scorer so path separators
+// and boundary weights have one definition.
+var ascii_classes: u8[256] = [0;256];
+var ascii_weights: u8[128] = [0;128];
+var ascii_ready = false;
+
+fn init_ascii() {
+    if ascii_ready { return; }
+    let kinds = [Class.Space,Class.NonWord,Class.Delimiter,Class.Lower,Class.Upper,Class.Letter,Class.Number];
+    for p in 2 {
+        for c in 128 {
+            let category = classify(c,p == 1,false);
+            for kind,i in kinds {
+                if kind == category { ascii_classes[p*128+c] = i as u8; break; }
+            }
+        }
+        for left,i in kinds {
+            for right,j in kinds { ascii_weights[p*64+i*8+j] = bonus_for(left,right,p == 1) as u8; }
+        }
+    }
+    ascii_ready = true;
+}
+
+inline fn weight(label: const u8[:], at: i64, paths: bool) -> i64 {
+    let base = if paths { 128 } else { 0 };
+    let left = if at > 0 { label[at-1] } else if paths { '/' } else { ' ' };
+    return ascii_weights[base/2+8*ascii_classes[base+left]+ascii_classes[base+label[at]]];
+}
+
+// Once a prefix has reached the maximum score the suffix can only
+// affect the choice of Unicode matcher and the label's grapheme count.
+fn plain_suffix(label: const u8[:], start: i64) -> bool {
+    var p = start;
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    while p+8 <= label.len {
+        let bytes = binary::u64le(label,p);
+        let x = bytes ^ 0x0d0d0d0d0d0d0d0d;
+        if (bytes & ~LOW) != 0 || ~(((x & LOW)+LOW) | x | LOW) != 0 { return false; }
+        p += 8;
+    }
+    while p < label.len {
+        if label[p] >= 128 || label[p] == '\r' { return false; }
+        p++;
+    }
+    true
+}
+
 // Most paths are ASCII and a single fuzzy atom rejects most candidates.
 // Find the earliest usable first character and latest usable last one
 // before allocating matrix rows. Any non-ASCII byte defers to the Unicode
@@ -403,7 +508,6 @@ fn class_match(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
 fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
     let needle = m.needle[..];
     if needle.len > label.len { return -1; }
-    let initial = if m.paths { Class.Delimiter } else { Class.Space };
     let threshold = if m.paths { 8 } else { 10 };
     var first = -1;
     var past = 0;
@@ -415,8 +519,11 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
         let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
         if needle.len == 1 {
             if c == needle[0] && best < threshold {
-                let prev = if i == 0 { initial } else { classify(label[i-1],m.paths,false) };
-                best = max(best,bonus_for(prev,classify(byte,m.paths,false),m.paths));
+                best = max(best,weight(label,i,m.paths));
+                if best >= threshold {
+                    if !plain_suffix(label,i+1) { return -2; }
+                    break;
+                }
             }
         } else if at < needle.len {
             if c != needle[at] { continue; }
@@ -426,8 +533,14 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
                 past = i+1;
                 earliest_end = past;
                 if past-first == needle.len {
-                    let prev = if first == 0 { initial } else { classify(label[first-1],m.paths,false) };
-                    best = bonus_for(prev,classify(label[first],m.paths,false),m.paths);
+                    best = weight(label,first,m.paths);
+                    // A contiguous match at the strongest boundary attains
+                    // the upper bound on every subsequent transition.
+                    if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || first == 0) {
+                        if !plain_suffix(label,past) { return -2; }
+                        m.length = label.len;
+                        return needle.len*(16+best)+best+prefix_bonus(first,m.prefer_prefix);
+                    }
                 }
             }
         } else if c == needle[needle.len-1] { past = i + 1; }
@@ -437,21 +550,22 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool) -> i64 {
         return if best < 0 { -1 } else { 16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1) };
     }
     if at != needle.len { return -1; }
-    // A contiguous run at the highest possible boundary attains the upper
-    // bound on every transition. Only display tracing needs the winning path.
-    if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || first == 0) {
-        return needle.len*(16+best)+best+prefix_bonus(first,m.prefer_prefix);
+    if past-first == needle.len {
+        var cell = Score { 16+2*best,best };
+        for i in first+1..past { cell = consecutive(cell,weight(label,i,m.paths)); }
+        return cell.value+prefix_bonus(first,m.prefer_prefix);
     }
     let linear = !fits_matrix(past-first,needle.len,true);
+    if !linear && needle.len <= 64 {
+        return sparse_ascii(m,label,fold,first,past);
+    }
     if linear { past = earliest_end; }
     m.bonus.clear();
     m.normalized.clear();
-    var prev = if first == 0 { initial } else { classify(label[first-1],m.paths,false) };
-    for byte in label[first..past] {
-        let class = classify(byte,m.paths,false);
-        m.bonus.push(bonus_for(prev,class,m.paths));
+    for i in first..past {
+        let byte = label[i];
+        m.bonus.push(weight(label,i,m.paths));
         m.normalized.push(if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
-        prev = class;
     }
     if linear { return greedy(m.normalized,m.bonus,needle,past-first,false,m.positions,m.prefer_prefix,first); }
     return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,first);

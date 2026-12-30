@@ -53,8 +53,42 @@ fn score_inputs() {
     }
 }
 
+// The display scorer records a full traceback. Compare it with the
+// sparse scorer used to filter off-screen labels, reusing one matcher
+// through query, prefix and path changes.
+fn sparse_tests() {
+    var seed = rng { s: 71053 };
+    var m = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    var query: u8[>..] = [];
+    for i in 4096 {
+        let letters = if i%7 == 0 { "aaA" } else { "abAB0123/.;_ " };
+        query.clear();
+        let size = if i%64 == 0 { 62+rand_int(seed,5) } else { 1+rand_int(seed,8) };
+        for _ in size { query.push(letters[rand_int(seed,letters.len)]); }
+        m.prefer_prefix = i%2 == 0;
+        fuzzy::parse(m,query,i%3 == 0,false);
+        for j in 3 {
+            label.clear();
+            for c in query {
+                if j == 0 {
+                    for _ in rand_int(seed,6) { label.push(letters[rand_int(seed,letters.len)]); }
+                }
+                label.push(c);
+            }
+            for _ in rand_int(seed,32) { label.push(letters[rand_int(seed,letters.len)]); }
+            if j == 2 { label.append(if i%5 == 0 { "\r\n" } else { "á世界" }); }
+            label.append(query);
+            let fast = fuzzy::score(m,label);
+            let length = m.length;
+            assert(fuzzy::score(m,label,true) == fast && m.length == length);
+        }
+    }
+}
+
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
+    sparse_tests();
     stream_tests();
     rank_tests();
     cancel_tests();
