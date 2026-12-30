@@ -16,30 +16,40 @@ fn get_line_ending(line: const u8[:]) -> const u8[:] {
     return "\n";
 }
 
-fn auto_detect_line_ending(text: const u8[:]) -> const u8[:] {
-    for ch, i in text {
-        if ch == '\n' {
-            if i > 0 && text[i - 1] == '\r' { return "\r\n"; }
-            return "\n";
-        }
+// Find the nearest LF in eight-byte lanes. Checking the leading or
+// trailing bit picks the correct byte when several lines fit in one word.
+fn next_lf(text: const u8[:], pos: i64) -> i64 {
+    var p = clamp(pos,0,text.len);
+    while p+8 <= text.len {
+        let lanes = newline_mask(binary::u64le(text,p));
+        if lanes != 0 { return p+ctz(lanes)/8; }
+        p += 8;
     }
+    while p < text.len && text[p] != '\n' { p += 1; }
+    return p;
+}
+
+fn auto_detect_line_ending(text: const u8[:]) -> const u8[:] {
+    let i = next_lf(text,0);
+    if i < text.len && i > 0 && text[i-1] == '\r' { return "\r\n"; }
     return "\n";
 }
 
 fn line_start(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos, 0, text.len);
-    while p > 0 && text[p - 1] != '\n' { p -= 1; }
+    var p = clamp(pos,0,text.len);
+    while p >= 8 {
+        let lanes = newline_mask(binary::u64le(text,p-8));
+        if lanes != 0 { return p-clz(lanes)/8; }
+        p -= 8;
+    }
+    while p > 0 && text[p-1] != '\n' { p -= 1; }
     return p;
 }
 
 // First gap after the line containing pos, clamped to EOF.
 fn next_line(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos, 0, text.len);
-    while p < text.len {
-        p += 1;
-        if text[p - 1] == '\n' { break; }
-    }
-    return p;
+    let p = next_lf(text,pos);
+    return min(p+1,text.len);
 }
 
 fn prev_line(text: const u8[:], pos: i64) -> i64 {
@@ -48,8 +58,7 @@ fn prev_line(text: const u8[:], pos: i64) -> i64 {
 
 // The gap before the line ending, or EOF for an unterminated line.
 fn line_end(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos, 0, text.len);
-    while p < text.len && text[p] != '\n' { p += 1; }
+    let p = next_lf(text,pos);
     if p < text.len && p > 0 && text[p - 1] == '\r' { return p - 1; }
     return p;
 }

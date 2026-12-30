@@ -11,6 +11,34 @@ fn naive_row(text: const u8[:], pos: i64) -> i64 {
     return row;
 }
 
+// Exercise all alignments, including CRLF spanning two machine words
+// and arbitrary bytes with the high bit set on either side of an LF.
+fn verify_edges(text: const u8[:], pos: i64) {
+    let at = clamp(pos,0,text.len);
+    var before = at;
+    while before > 0 && text[before-1] != '\n' { before -= 1; }
+    var after = at;
+    while after < text.len && text[after] != '\n' { after += 1; }
+    let crlf = after > 0 && after < text.len && text[after-1] == '\r';
+    assert(hx::line_start(text,pos) == before);
+    assert(hx::next_lf(text,pos) == after);
+    assert(hx::next_line(text,pos) == min(after+1,text.len));
+    assert(hx::line_end(text,pos) == (if crlf { after-1 } else { after }));
+    if at == 0 { assert(hx::auto_detect_line_ending(text) == (if crlf { "\r\n" } else { "\n" })); }
+}
+
+fn boundary_tests() {
+    var text: u8[>..] = [];
+    for leading in 17 {
+        text.clear();
+        text.resize(leading,0x8a);
+        text.append("\r\n\xff\n\n\n\x01\x00\n\x8a\r\n\nabcdefghijk\n\r");
+        for size in text.len+1 {
+            for gap in size+4 { verify_edges(text[..size],gap-1); }
+        }
+    }
+}
+
 fn verify(text: const u8[:], revision: i64, seed: rng&) {
     let count = naive_row(text,text.len)+1;
     assert(hx::line_count(text) == count);
@@ -29,6 +57,7 @@ fn verify(text: const u8[:], revision: i64, seed: rng&) {
     assert(past == text.len);
     for _ in 12 {
         let p = rand_int(seed,text.len+1);
+        verify_edges(text,p);
         let row = naive_row(text,p);
         assert(hx::line_number(text,p,revision) == row);
         assert(hx::line_number(text,p) == row);
@@ -103,6 +132,7 @@ fn checkpoint_tests(seed: rng&) {
 
 fn main() {
     var seed = rng { s: 58954 };
+    boundary_tests();
     checkpoint_tests(seed);
     var text: u8[>..] = [];
     var t = hx::Transaction {};
