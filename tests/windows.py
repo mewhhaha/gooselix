@@ -71,7 +71,7 @@ def viewport_cases():
         yield case(pos, "".join(rng.choices(actions, k=rng.randint(2, 7))))
 
 
-def check(work, name, cases, oracle):
+def check(work, name, cases, oracle, expected=None):
     binary = ROOT / "build/test_cases"
     output = subprocess.check_output(
         [binary, "--allow-files", "/", "--allow-env", "*", "--"],
@@ -96,7 +96,7 @@ def check(work, name, cases, oracle):
     digest = hashlib.sha256(encoded).hexdigest()
     if oracle:
         print(f"Reference {name} digest: {digest}", flush=True)
-    assert digest == EXPECTED[name], (name, digest, "Use --reference for a direct comparison")
+    assert digest == (expected or EXPECTED[name]), (name, digest, "Use --reference for a direct comparison")
     print(f"{len(rows)} {name} sessions passed", flush=True)
     return rows
 

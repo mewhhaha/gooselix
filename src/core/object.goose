@@ -252,6 +252,13 @@ fn pairs_at_cursor(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64
     var remaining = max(count,1);
     if ch < 0 {
         var p = hi(r);
+        // The second search may choose an earlier identical delimiter.
+        // Follow the resulting pair even when that moves us backwards.
+        // Remember one checkpoint to detect cycles in ambiguous quotes.
+        var checkpoint = p;
+        var checkpoint_count = remaining;
+        var span = 0;
+        var period = 1;
         while p < text.len {
             let first = match_at_cursor(text,p,true);
             if first < 0 { break; }
@@ -263,7 +270,19 @@ fn pairs_at_cursor(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64
                 remaining -= 1;
                 if remaining == 0 { return a,b; }
             }
-            p = next_grapheme(text,max(p,b));
+            p = next_grapheme(text,b);
+            span += 1;
+            if p == checkpoint {
+                let found = checkpoint_count-remaining;
+                if found == 0 { break; }
+                remaining = (remaining-1)%found+1;
+            }
+            if span == period {
+                checkpoint = p;
+                checkpoint_count = remaining;
+                period *= 2;
+                span = 0;
+            }
         }
         return -1,-1;
     }

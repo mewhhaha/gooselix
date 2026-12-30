@@ -180,11 +180,12 @@ ALL_RUNTIME ?= $(abspath $(BUILD)/ts_all/runtime)
 test-grammars-all: export GOOSELIX_RUNTIME = $(ALL_RUNTIME)
 test-grammars-all: export XDG_CONFIG_HOME = $(abspath $(BUILD)/ts_all/config)
 test-grammars-all: export GOOSELIX_GRAMMARS =
-test-grammars-all: all $(BUILD)/xtask
+test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 	$(BUILD)/hx --strict -g fetch
 	$(BUILD)/hx --strict -g build
 	$(BUILD)/xtask $(RUN_FLAGS) query-check
 	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
+	$(PYTHON) -B tests/grammar_editing.py --runtime "$(ALL_RUNTIME)"
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"
