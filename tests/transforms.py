@@ -5,6 +5,7 @@ backend. Only literal shell commands and known fixture text are used.
 """
 from pathlib import Path
 import re
+import tomllib
 
 
 def selections(commands, *, pipes=False):
@@ -170,3 +171,43 @@ def adjacent_pairs():
                         yield dict(input=prefix + closing + following + "x\n",
                                    ranges=before + [[start + 1, start], [start + 1, end]],
                                    primary=primary, keys="i" + closing + rest)
+
+
+def language_commands():
+    """Language IDs, scopes and case variants entered in the prompt."""
+    with (Path(__file__).resolve().parents[1] / "languages.toml").open("rb") as source:
+        languages = tomllib.load(source)["language"]
+    for item in languages:
+        for label in (item["name"], item["scope"], item["name"].upper()):
+            yield dict(input="Hello world\n", ranges=[[0, 1]], primary=0,
+                       commands=True, keys=":lang " + label + "<ret>")
+    for label in [
+        '""', "''", "''''", "text", "Text", "source.rust", "text.html.basic",
+        "%sh{printf %s ''}", '"foo bar"', "--", "'--'", "-- foo", "--invalid",
+        "' - '", "a b", "Markdown", "λ", "'引号'",
+    ]:
+        yield dict(input="αβγ\n", ranges=[[0, 2]], primary=0,
+                   commands=True, keys=":lang rust<ret>:lang " + label + "<ret>")
+
+
+def argument_commands():
+    """Compare explicit empty arguments, flag handling and expansions."""
+    commands = [
+        "set-language", "theme", "indent-style", "line-ending", "encoding", "character-info",
+        "earlier", "later", "goto", "reflow", "set-option", "toggle-option", "get-option",
+        "sort", "yank-join", "clear-register", "set-register", "echo", "noop", "redraw",
+        "buffer-next", "buffer-previous", "hsplit", "vsplit", "vsplit-new", "hsplit-new",
+        "format", "reload", "reload-all", "new", "tree-sitter-scopes",
+        "tree-sitter-highlight-name", "tree-sitter-layers", "tree-sitter-subtree",
+    ]
+    values = [
+        "", " ", "''", '""', '" "', "  ''  ", "'' ''", "1 ''", "'' x", "x ''", "'' '' ''",
+        "--", "-- ''", "-- '' ''", "'' --", "--invalid", "-", "'--'", "--'x'", '-- ""',
+        "'' --flag", "x", "true", "1", "-1", "2 4", "1.5", "0", "9" * 52, "foo Ⅴ",
+        "漢字", '"δ"', "\\ ", "%{}", "%reg{x}", "%reg{}", "%{cursor_line}", "''%reg{x}",
+        "%reg{x}''", "''#hi", "''%{}", "''%", "''''", "''a", '""a', "\"'\"", "'\"'",
+    ]
+    for cmd in commands:
+        for value in values:
+            yield dict(input="Hello world\nb a c\n", ranges=[[0, 1]], primary=0,
+                       commands=True, keys=f":{cmd} {value}<ret>")

@@ -22,10 +22,13 @@ from registers import register_cases
 from settings import setting_groups
 from keymaps import keymaps
 from transforms import (
-    adjacent_pairs, command_previews, encoding_commands, insert_edges, shell_filters, transforms,
+    adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
+    language_commands, shell_filters, transforms,
 )
 
 EXPECTED = {
+    "argument_commands": "e227753cd20bde2c6fce7690b97848ceb37faf80d18932817c3d11855fa67a0b",
+    "language_commands": "28beb0c501c9eaeb3e2a1d902f72d7392ec3aada4208a9c0a66d75cc26f7ef8d",
     "typed_options": "21aea99a96642948d55b906eac2c84c2a404fdf3f554f2de45f7fd5620c1ea08",
     "group_options": "b71997388dab8ac69b1488be3dade9b173e0a9da27f47bfb7f1b955594e71f6a",
     "option_edges": "8b2fb748423ddcac1f6439bef6cb9ee5711beee18ed343d652cfa90c9442d381",
@@ -182,7 +185,8 @@ def main():
         check(work, "keymaps", list(keymaps()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges, adjacent_pairs]:
+        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
+                      adjacent_pairs, language_commands, argument_commands]:
             check(work, group.__name__, list(group()), oracle)
 
 
