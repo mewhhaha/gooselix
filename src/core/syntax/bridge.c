@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum { MAX_BYTES = 32 * 1024 * 1024, SLOTS = 16 };
 static char *buffer;
@@ -348,13 +349,57 @@ static void include_ranges(TSParser *parser, const char *text, uint32_t len, uin
     free(ranges);
 }
 
+/* Match the monotonic deadline passed to tree-house by helix-core. */
+typedef struct {
+    TSInput source;
+    struct timespec end;
+    bool cancelled;
+} Parse;
+
+static bool expired(Parse *p) {
+    if (p->cancelled) return true;
+    struct timespec now;
+    p->cancelled = clock_gettime(CLOCK_MONOTONIC, &now) ||
+                   now.tv_sec > p->end.tv_sec ||
+                   (now.tv_sec == p->end.tv_sec && now.tv_nsec >= p->end.tv_nsec);
+    return p->cancelled;
+}
+
+static bool timed_out(TSParseState *state) {
+    return expired(state->payload);
+}
+
+/* External scanners can read a long way between parser progress checks.
+ * Give them bounded chunks and discard any tree produced after cancellation. */
+static const char *read_input(void *payload, uint32_t byte, TSPoint pos, uint32_t *n) {
+    Parse *p = payload;
+    if (expired(p)) { *n = 0; return ""; }
+    const char *data = p->source.read(p->source.payload, byte, pos, n);
+    if (*n > 65536) *n = 65536;
+    return data;
+}
+
+static TSTree *parse_input(TSParser *parser, TSTree *old, TSInput src) {
+    Parse p = {.source = src};
+    if (clock_gettime(CLOCK_MONOTONIC, &p.end)) return NULL;
+    p.end.tv_nsec += 500000000L;
+    if (p.end.tv_nsec >= 1000000000L) {
+        ++p.end.tv_sec;
+        p.end.tv_nsec -= 1000000000L;
+    }
+    TSParseOptions options = {&p, timed_out};
+    TSInput input = {&p, read_input, TSInputEncodingUTF8, NULL};
+    TSTree *tree = ts_parser_parse_with_options(parser, old, input, options);
+    if (tree && p.cancelled) { ts_tree_delete(tree); tree = NULL; }
+    /* A cancelled parser would otherwise resume this input on the next request. */
+    if (!tree) ts_parser_reset(parser);
+    return tree;
+}
+
 static TSTree *parse(TSParser *parser, TSTree *old, const char *before, uint32_t old_len,
                      const char *text, uint32_t len) {
-    if (origin) {
-        Source src = {text, len};
-        TSInput input = {&src, read_slice, TSInputEncodingUTF8, NULL};
-        return ts_parser_parse(parser, NULL, input);
-    }
+    Source src = {text, len};
+    TSInput input = {&src, read_slice, TSInputEncodingUTF8, NULL};
     if (old) {
         uint32_t a = 0, b = old_len, c = len;
         while (a < b && a < c && before[a] == text[a]) ++a;
@@ -364,7 +409,7 @@ static TSTree *parse(TSParser *parser, TSTree *old, const char *before, uint32_t
         TSInputEdit edit = {a, b, c, start, point(start, before, a, b), point(start, text, a, c)};
         ts_tree_edit(old, &edit);
     }
-    TSTree *tree = ts_parser_parse_string(parser, old, text, len);
+    TSTree *tree = parse_input(parser, old, input);
     if (old) ts_tree_delete(old);
     return tree;
 }
@@ -424,7 +469,7 @@ static TSTree *apply_change(TSParser *parser, TSTree *tree, Document *d, uint32_
     d->len = length;
     ts_tree_edit(tree, &edit);
     TSInput input = {d, read_document, TSInputEncodingUTF8, NULL};
-    TSTree *result = ts_parser_parse(parser, tree, input);
+    TSTree *result = parse_input(parser, tree, input);
     ts_tree_delete(tree);
     return result;
 }

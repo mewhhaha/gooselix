@@ -478,7 +478,14 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     }
     let status = path::number(reply,0,4);
     if status != 0 {
-        if status == 2 {
+        if status == 1 {
+            // A timed-out tree would have to be reparsed for every query
+            // slot. Allow the same recovery window as a closed pipe.
+            proc::close(handle);
+            remember_failure(language,p.role,revision);
+            p.handle = 0;
+            format(last_error,"Tree-sitter timed out parsing ",language);
+        } else if status == 2 {
             p.unavailable |= flag;
             var r = Read {};
             let code = number(r);

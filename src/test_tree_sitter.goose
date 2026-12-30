@@ -278,6 +278,7 @@ fn main() {
     branch_nodes();
     session_reset();
     document_changes();
+    parse_deadline();
     interrupted_parser();
     retained_document();
     alternating_documents();
@@ -792,6 +793,47 @@ fn document_changes() {
     assert(ts::request("python",replacement,"nodes",0,replacement.len));
     assert(actual == ts::reply);
     editor::release(e);
+    ts::shutdown();
+}
+
+fn parse_deadline() {
+    ts::shutdown();
+    if !ts::installed() || !ts::incremental { return; }
+    // A name can cross the helper's 64 KiB input chunk boundary.
+    var text: u8[>..] = [];
+    text.push('#');
+    text.resize(65530,'x');
+    text.append("\ndef 猫():\n    pass\n");
+    var marks: ts::Mark[>..] = [];
+    ts::bind_document(7,211);
+    assert(ts::highlights("python",text,0,text.len,211,0,marks));
+    assert(scope_count(text,marks,"function","猫") == 1);
+
+    // In the pinned Python grammar the external scanner repeatedly
+    // scans the rest of the comment block after an expression. Check
+    // cancellation through the protocol, without timing the test driver.
+    text.clear();
+    var line: u8[>..] = [];
+    line.push('#');
+    line.resize(2047,'x');
+    line.push('\n');
+    for _ in 1024 { text.append(line); }
+    ts::bind_document(7,212);
+    assert(ts::request("python",text,"nodes",0,16,212));
+    var changed: u8[>..] = [];
+    changed.push('a');
+    changed.append(text);
+    ts::advance_document(212,213,text.len,changed.len,0,text.len);
+    ts::bind_document(7,213);
+    assert(!ts::request("python",changed,"nodes",0,16,213));
+    assert(ts::last_error == "Tree-sitter timed out parsing python");
+    assert(ts::parser_failures.len == 1 && ts::parser_for("python",ts::DOCUMENT,213) < 0);
+    ts::bind_document(8,214);
+    assert(ts::request("python","ok = 1","nodes",0,6,214));
+    ts::parser_failures[0].until = 0;
+    ts::bind_document(7,215);
+    assert(ts::request("python","ok = 2","nodes",0,6,215));
+    assert(ts::parser_failures.len == 0);
     ts::shutdown();
 }
 

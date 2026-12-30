@@ -565,6 +565,11 @@ examples and 128 KiB per page. When the pool fills, another example
 reuses a transient slot before displacing an edited document. A separate 16 MiB
 cache retains up to four sets of local declarations from before the
 viewport. It checks the source prefix and enclosing scopes after edits.
+Each parse uses Helix’s 500 ms deadline. The helper checks the deadline
+during parser progress and while supplying source in chunks of up to
+64 KiB. It discards incomplete trees. A timeout temporarily switches the
+affected document to lexical highlighting. A separate two-second guard
+covers unresponsive helpers while the editor waits for a response.
 If a native helper times out while displaying a suggestion, subsequent
 suggestions on the same document revision use the lexical fallback for
 five seconds. This delay leaves the underlying document, later revisions
