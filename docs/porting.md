@@ -239,6 +239,17 @@ make build/test_language_config
 python3 -B tests/language_config.py --reference-dir ../helix/target/debug/deps
 ```
 
+The lookup tests run the same 27,164 inputs through the generated profiles
+and the runtime TOML loader. They check filename globs and extension
+precedence, Unicode whitespace and digits in interpreter lines, `env`
+options, language IDs and scope names. To compare both paths directly
+with Helix's built-in syntax loader, run
+
+```sh
+make build/test_languages
+python3 -B tests/language_detection.py --reference-dir ../helix/target/debug/deps
+```
+
 When Cargo produces multiple copies of a library for host and target, the
 comparison script follows the dependency fingerprints of `helix_core` to
 select the matching libraries.

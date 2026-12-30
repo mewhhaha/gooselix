@@ -736,6 +736,21 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                 self.assertEqual(result["text"], text)
                 self.assertEqual(path.read_bytes(), expected)
 
+    def test_language_ids_and_interpreters(self):
+        for line, expected in [
+            ("#!/usr/bin/env -S python3.11", "python"),
+            ("#!/bin/env\u2007bash９", "bash"),
+            ("#!env python", "text"),
+            ("#!/usr/bin/env /usr/bin/python", "text"),
+        ]:
+            with self.subTest(line=line):
+                path = self.file("app", (line + "\n").encode())
+                self.assertEqual(self.snapshot("", path.name)["language"], expected)
+        result = self.snapshot(":lang rust<ret>:lang source.rust<ret>")
+        self.assertTrue(result["error"])
+        self.assertEqual(result["status"], "'set-language': invalid language id: source.rust")
+        self.assertEqual(result["language"], "rust")
+
     def test_detect_encoding(self):
         for codec, canonical, line in [
             ("cp1251", "windows-1251", "Привет мир! Как хорошо, что я знаю русский язык."),

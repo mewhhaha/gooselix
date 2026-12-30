@@ -2,6 +2,8 @@
 // extension, then the shebang. Later definitions win equal-priority ties.
 namespace syntax;
 import std;
+import core.search.compiler;
+import core.search.matcher;
 import core.syntax.config;
 import core.syntax.languages;
 import loader.glob;
@@ -92,8 +94,7 @@ fn index_languages() {
     for n in language_count() {
         let i = if profiles.order.len == 0 { n } else { profiles.order[n] };
         let lang = language(i);
-        insert(by_name,lang.name,i);
-        if lang.scope.len > 0 && lookup(by_name,lang.scope) < 0 { insert(by_name,lang.scope,i); }
+        if lookup(by_name,lang.name) < 0 { insert(by_name,lang.name,i); }
         for word in split(lang.extensions,'\n') {
             if word.len > 0 { insert(by_extension,word,i); }
         }
@@ -115,24 +116,44 @@ fn language_name(id: i64) -> const u8[:] {
     return if id < 0 { "text" } else { language(id).name };
 }
 
-fn shebang(text: const u8[:]) -> i64 {
-    if !starts_with(text,"#!") { return -1; }
-    let line,_,_ = split_once(text[2..],'\n');
-    var p = 0;
-    while p < line.len {
-        while p < line.len && is_space(line[p]) { p += 1; }
-        var start = p;
-        while p < line.len && !is_space(line[p]) {
-            if line[p] == '/' || line[p] == '\\' { start = p+1; }
-            p += 1;
-        }
-        let exe = line[start..p];
-        if exe.len == 0 || exe == "env" || exe[0] == '-' { continue; }
-        var end = 0;
-        while end < exe.len && !ascii::is_digit(exe[end]) && exe[end] != '.' { end += 1; }
-        return lookup(by_shebang,exe[..end]);
+// A scope such as "source.rust" does not name a language in :lang,
+// a Markdown fence or an injection. The loader exposes a separate lookup.
+fn language_for_scope(scope: const u8[:]) -> i64 {
+    for n in language_count() {
+        let id = if profiles.order.len == 0 { n } else { profiles.order[n] };
+        if language(id).scope == scope { return id; }
     }
     return -1;
+}
+
+var shebang_regex = hxre::Program {};
+
+fn shebang(text: const u8[:]) -> i64 {
+    if !starts_with(text,"#!") { return -1; }
+    if shebang_regex.ops.len == 0 {
+        // helix_core::syntax::Loader::language_for_shebang. The env
+        // option list only applies after a directory separator.
+        let pattern = "\\A#!\\s*(?:\\S*[/\\\\](?:env\\s+(?:\\-\\S+\\s+)*)?)?([^\\s\\.\\d]+)";
+        var err: u8[>..] = [];
+        if !hxre::compile(shebang_regex,pattern,false,false,err) { return -1; }
+    }
+    var machine = hxre::Machine {};
+    let hit = hxre::find_match(shebang_regex,machine,text,0,text.len,true);
+    if hit.start < 0 { return -1; }
+    hxre::capture_slots(machine,hit.trail,shebang_regex.groups.len);
+    return lookup(by_shebang,text[machine.slots[2]..machine.slots[3]]);
+}
+
+// Path::extension skips trailing separators and current-directory
+// components. File type globs above it use the original path bytes.
+fn filename_extension(name: const u8[:]) -> const u8[:] {
+    var end = name.len;
+    while end > 0 {
+        if name[end-1] == '/' { end -= 1; }
+        else if end >= 2 && name[end-1] == '.' && name[end-2] == '/' { end -= 2; }
+        else { break; }
+    }
+    return path::extension(name[..end]);
 }
 
 fn detect(name: const u8[:], text: const u8[:]) -> i64 {
@@ -149,8 +170,8 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
             }
         }
         if found >= 0 { return found; }
-        let id = lookup(by_extension,path::extension(file));
-        if id >= 0 { return id; }
     }
+    let id = lookup(by_extension,filename_extension(name));
+    if id >= 0 { return id; }
     return shebang(text);
 }

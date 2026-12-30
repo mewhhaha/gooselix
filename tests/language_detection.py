@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Compare filename, shebang and language ID lookup with Helix's syntax loader."""
+import argparse
+import hashlib
+from pathlib import Path
+import random
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import tomllib
+
+from core_reference import compile_adapter
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE = r"""
+use std::{io::{self, Read, Write}, path::Path};
+use helix_core::RopeSlice;
+
+fn main() -> io::Result<()> {
+    let loader = helix_core::config::default_lang_loader();
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for row in input.split_terminator('\0') {
+        let (name, text) = row[1..].split_once('\x1f').unwrap();
+        let id = match row.as_bytes()[0] {
+            b'n' => loader.language_for_name(name),
+            b's' => loader.language_for_scope(name),
+            _ => loader.language_for_filename(Path::new(name))
+                       .or_else(|| loader.language_for_shebang(RopeSlice::from(text))),
+        };
+        let name = id.map(|id| loader.language(id).config().language_id.as_str());
+        writeln!(out,"{}",name.unwrap_or("?"))?;
+    }
+    Ok(())
+}
+"""
+
+
+def expand(pattern, last, nested):
+    """Build matching paths for the glob constructs in languages.toml."""
+    pattern = re.sub(r"\{([^{}]*)\}", lambda m: m[1].split(",")[-int(last)], pattern)
+    pattern = re.sub(r"\[([^\]]*)\]", lambda m: m[1][-int(last)], pattern)
+    pattern = pattern.replace("**/", "one/two/" if nested else "")
+    return pattern.replace("*", "file" if nested else "x").replace("?", "x")
+
+
+def filenames(languages):
+    rng = random.Random(8022)
+    for lang in languages:
+        for ft in lang.get("file-types", []):
+            if isinstance(ft, str):
+                paths = [f"example.{ft}", f".{ft}", f"λ.β.{ft}", f"a.{ft.upper()}", ft]
+            else:
+                paths = [expand(ft["glob"], last, nested)
+                         for last in [False, True] for nested in [False, True]]
+            for path in dict.fromkeys(paths):
+                yield "f", path, ""
+                yield "f", "/" + path.lstrip("/"), ""
+                yield "f", "/tmp/dev/" + path, "#!/usr/bin/env " + rng.choice(["python", "sh", "ruby"])
+                yield "f", "lib/α/" + path, ""
+    for path in ("", ".", "..", ".rs", "a..rs", "...rs", "a.rs.", "/tmp/name.rs/", "a.rs/.",
+                 "a.rs/..", "a.rs//", "/tmp/.sh", "/tmp/.emacs", "lib/.git/config", "/app/BUILD",
+                 "x/y/bash-completion/completions/dir/test", "bin/test.ts.d.ts", "src/sub/foo.rs.html"):
+        yield "f", path, "#!/bin/sh\n"
+
+
+def shebangs(languages):
+    words = sorted({word for lang in languages for word in lang.get("shebangs", [])})
+    for word in words + ["", "env", "not-known", "uv run", "1sh", "py.thon"]:
+        for prefix in ("", " ", "/bin/", "/usr/bin/env ", "env ", "/usr/local/bin/env -S ",
+                       "/bin/env -i -S --debug ", "/bin/env  -  ", "env -S ", "-x ", "C:\\bin\\",
+                       "C:\\bin\\env  -S ", "/usr/bin/env /usr/bin/", "/usr/bin/env VAR=1 ",
+                       "/usr/bin/env\u00a0", "\t", "\u2007", "\n", "/usr/bin/\n", "\r\n/opt/"):
+            for suffix in ("", "\r\nnext", "3.11 -f\n", ".exe", "９", "\u2002more", "_test"):
+                yield "f", "/tmp/program", "#!" + prefix + word + suffix
+        for line in (" #!/bin/", "#!/usr/bin/other ", "#!", "#!\t/very/long/" + "p" * 2048 + "/"):
+            yield "f", "/tmp/code", line + word + "\n"
+        yield "f", "/usr/bin/program.rs", "#!" + word + "\n"
+
+
+def names(languages):
+    for lang in languages:
+        for name in (lang["name"], lang["name"].upper(), lang["scope"], lang["scope"] + ":extra"):
+            yield "n", name, ""
+            yield "s", name, ""
+
+
+SUITES = (
+    (filenames, "a090b6eb259019d218e3be1a034db260200e9643af64a342e3ce7a000d296137"),
+    (shebangs, "37bbb5d007b3acb093d922da9ed2db7fd98f36c1a3269bdd2c3ca9042858ddb9"),
+    (names, "abd2dae3cf9276a4615236125524724af9716bf03eba126f8fef67c1a784cc98"),
+)
+
+
+def verify(binary, reference):
+    with (ROOT / "languages.toml").open("rb") as f:
+        languages = tomllib.load(f)["language"]
+    for suite, digest in SUITES:
+        cases = list(suite(languages))
+        data = b"".join((mode + name + "\x1f" + text + "\0").encode() for mode, name, text in cases)
+        expected = subprocess.check_output([reference], input=data) if reference else None
+        for loader in ("generated", "runtime"):
+            actual = subprocess.check_output([binary, "--", loader], input=data)
+            if expected is not None and actual != expected:
+                for case, want, got in zip(cases, expected.splitlines(), actual.splitlines(), strict=True):
+                    if want != got:
+                        raise AssertionError((suite.__name__, loader, case, want, got))
+            checksum = hashlib.sha256(data + b"\1" + actual).hexdigest()
+            assert checksum == digest, (suite.__name__, loader, checksum)
+            expected = actual
+        print(f"{len(cases)} {suite.__name__} cases passed with generated and runtime profiles")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/test_languages")
+    parser.add_argument("--reference-dir", type=Path, help="debug/deps from the reference editor")
+    args = parser.parse_args()
+    with TemporaryDirectory() as work:
+        ref = None
+        if args.reference_dir:
+            ref = compile_adapter(args.reference_dir.resolve(), Path(work),
+                                  "language_reference", REFERENCE, ["helix_core"])
+        verify(args.binary, ref)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,6 @@
 // Compare the runtime TOML reader to the Python-generated Rust data port.
 import std;
+import os;
 import loader.toml_value;
 import loader.toml_tree;
 import loader.language_config;
@@ -87,7 +88,37 @@ fn test_service_options() {
     assert(syntax::load_profiles(p,t,err));
 }
 
+// Compare filename and shebang detection in the generated and live loaders.
+fn detection_cases(runtime: bool) {
+    var p = syntax::Profiles {};
+    if runtime {
+        var err: u8[>..] = [];
+        assert(syntax::load_profiles(p,SOURCE,err));
+        syntax::install_profiles(p);
+    }
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var out: u8[>..] = [];
+    for row in split(data,'\0') {
+        if row.len == 0 { continue; }
+        let name,text,_ = split_once(row[1..],31);
+        let id = if row[0] == 'n' { syntax::language_id(name) }
+                 else if row[0] == 's' { syntax::language_for_scope(name) }
+                 else { syntax::detect(name,text) };
+        if id < 0 { out.push('?'); }
+        else { out.append(syntax::language_name(id)); }
+        out.push('\n');
+    }
+    write_stdout(out);
+}
+
 fn main() {
+    if arg_count() > 1 {
+        var mode: u8[>..] = [];
+        arg(1,mode);
+        detection_cases(mode == "runtime");
+        return;
+    }
     test_language_layers();
     test_service_options();
     var p = syntax::Profiles {};
