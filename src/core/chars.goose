@@ -3,7 +3,57 @@
 namespace hx;
 
 import std;
+import binary;
 import core.unicode_tables;
+
+// Editor selections use UTF-8 byte offsets while Helix reports Unicode
+// scalar counts. A continuation byte has high bits 10. Identify all eight
+// lanes independently and subtract their count from the byte length.
+inline fn utf8_continuations(word: u64) -> u64 {
+    ((word & ~(word << 1)) >> 7) & 0x0101010101010101
+}
+
+fn utf8_length(text: const u8[:]) -> i64 {
+    var count = text.len;
+    var at = 0;
+    while at+8 <= text.len {
+        // Sum up to 248 bytes per batch so the horizontal sum fits
+        // in one byte even on a run of all continuation bytes.
+        let end = min(text.len,at+248);
+        var lanes: u64 = 0;
+        while at+32 <= end {
+            lanes += utf8_continuations(binary::u64le(text,at)) + utf8_continuations(binary::u64le(text,at+8));
+            lanes += utf8_continuations(binary::u64le(text,at+16)) + utf8_continuations(binary::u64le(text,at+24));
+            at += 32;
+        }
+        while at+8 <= end {
+            lanes += utf8_continuations(binary::u64le(text,at));
+            at += 8;
+        }
+        count -= ((lanes * 0x0101010101010101) >> 56) as i64;
+    }
+    while at < text.len {
+        if (text[at]&192) == 128 { count -= 1; }
+        at += 1;
+    }
+    count
+}
+
+// Advance through valid UTF-8 by a scalar count. A probe of n bytes
+// contains at most n leaders. Finish the last scalar, then advance by
+// the number of missing leaders. Each byte is visited at most once.
+fn utf8_offset(text: const u8[:], ordinal: i64) -> i64 {
+    var at = 0;
+    var left = ordinal;
+    while left > 0 {
+        if left > text.len-at { return -1; }
+        let end = at+left;
+        left -= utf8_length(text[at..end]);
+        at = end;
+        while at < text.len && (text[at]&192) == 128 { at += 1; }
+    }
+    return at;
+}
 
 fn decode_char(text: const u8[:], pos: i64) -> i64, i64 {
     if pos < 0 || pos >= text.len { return -1, clamp(pos, 0, text.len); }

@@ -23,6 +23,7 @@ import view.document;
 import view.graphics;
 import view.wrap;
 import view.jump;
+import view.object_selections;
 import view.register;
 import view.tree;
 import stdx.path;
@@ -55,6 +56,7 @@ struct FileEvent {
 struct Directory { name: u8[..4096] = "" }
 
 struct Visit { view: i64, doc: i64 }
+struct Expansion { view: i64, start: i64, count: i64, primary: i64 }
 
 // The position in the encoded key stream is a byte offset. The
 // replacement distances use Unicode scalar counts, like Ropey.
@@ -264,7 +266,8 @@ root struct Editor {
     alphabet: i64[>..] = [],
     label_first: i64 = -1,
     label_extend: bool = false,
-    syntax_stack: hx::State[>..] = [],
+    syntax_stack: Expansion[>..] = [],
+    syntax_ranges: hx::Range[>..] = [],
 }
 
 // Shared parser and search caches may outlive an Editor instance. Even
@@ -474,7 +477,6 @@ fn activate(e: Editor&, view: i64, doc: i64, source: i64 = -1) {
         e.tree.nodes[view].vp = tui::Viewport {};
         select(e,hx::point(0));
     }
-    e.syntax_stack.clear();
     e.mode = Mode.Normal;
     e.restore_cursor = false;
     e.follow = true;
@@ -557,6 +559,7 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
         clear_jumps(list);
         if source != 0 && doc == e.doc {
             clone_jumps(list,e.jumps[source],view);
+            clone_expansions(e,source,view);
             for i in e.visits.len {
                 let entry = e.visits[i];
                 if entry.view == source { e.visits.push(Visit { view:view,doc:entry.doc }); }
@@ -591,7 +594,6 @@ fn changed(e: Editor&) {
     e.docs[e.doc].last_edit = e.serial;
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
-    e.syntax_stack.clear();
     e.follow = true;
 }
 

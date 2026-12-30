@@ -51,7 +51,6 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: 
         hx::index_lines(active_text(e),e.docs[e.doc].revision);
         refresh_pairs(e);
     }
-    e.syntax_stack.clear();
     e.config_changed = true;
     e.redraw = true;
 }

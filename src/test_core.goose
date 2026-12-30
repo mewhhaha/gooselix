@@ -31,7 +31,28 @@ import core.unicode_tests;
 import core.chars;
 import core.line_ending;
 
+fn utf8_offset_tests() {
+    var text: u8[>..] = [];
+    assert(hx::utf8_length(text) == 0 && hx::utf8_offset(text,0) == 0);
+    for s in ["abcdefgh","ββββ","漢字人","🍎🐻🙂","é🇧🇪🥳x👩‍💻"] {
+        text.clear();
+        for _ in 120 { text.append(s); }
+        var byte = 0;
+        var count = 0;
+        while byte < text.len {
+            assert(hx::utf8_length(text[..byte]) == count);
+            assert(hx::utf8_offset(text,count) == byte);
+            byte = hx::next_char(text,byte);
+            count += 1;
+        }
+        assert(hx::utf8_length(text) == count);
+        assert(hx::utf8_offset(text,count) == text.len);
+        assert(hx::utf8_offset(text,count+1) == -1);
+    }
+}
+
 fn main() {
+    utf8_offset_tests();
     upstream_vectors();
     wrap_tests();
     date_tests();

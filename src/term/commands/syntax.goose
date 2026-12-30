@@ -2,7 +2,6 @@
 namespace editor;
 import std;
 import core.chars;
-import core.history;
 import core.match_brackets;
 import core.object;
 import core.selection;
@@ -11,6 +10,7 @@ import core.textobject;
 import core.transaction;
 import view.document;
 import view.editor;
+import view.object_selections;
 import term.commands.edit;
 import term.commands.insert;
 
@@ -110,17 +110,6 @@ fn object_key(name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn restore_expansion(e: Editor&) -> bool {
-    if e.syntax_stack.len == 0 { return false; }
-    let state = e.syntax_stack.pop();
-    if !hx::contains_selection(e.ranges,e.history.ranges[state.start..state.start+state.count]) {
-        e.syntax_stack.clear();
-        return false;
-    }
-    hx::restore(e.history,state,e.ranges,e.primary);
-    return true;
-}
-
 fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
     let syntax = e.docs[e.doc].language >= 0;
     let extend = e.mode == Mode.Select;
@@ -144,8 +133,8 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
         hx::select_children(active_text(e),e.ranges,e.primary,cmd == "select_all_siblings",e.docs[e.doc].revision);
     } else if cmd == "expand_selection" || cmd == "shrink_selection" ||
               cmd == "select_next_sibling" || cmd == "select_prev_sibling" {
-        if !syntax { return true; }
         if cmd == "shrink_selection" && restore_expansion(e) { return true; }
+        if !syntax { return true; }
         var original: hx::Range[>..] = [];
         if cmd == "expand_selection" { original.append(e.ranges); }
         for &r in e.ranges {
@@ -154,7 +143,7 @@ fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
             else { r = hx::select_sibling(active_text(e),r,cmd == "select_next_sibling",e.docs[e.doc].revision); }
         }
         if original.len > 0 && original[..] != e.ranges[..] {
-            e.syntax_stack.push(hx::snapshot(e.history,original,e.primary));
+            remember_expansion(e,original,e.primary);
         }
     } else if starts_with(cmd,"goto_next_") || starts_with(cmd,"goto_prev_") {
         let code = object_key(cmd[10..]);

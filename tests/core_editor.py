@@ -24,6 +24,7 @@ from core_syntax import EXAMPLES
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("text", "selections", "index", "mode", "status")
 EXPECTED = {
+    "syntax_history": "36f9acfbed3eac68b1eab4244ab097710f55a6f04dceec54e7e460f7ce27dfbc",
     "syntax_interactive": "52b8114629a4be39201c1a7028a905251838b03ba0bdca3874dad2b0f93d2afe",
     "syntax_repeat": "64d1cccc6c292d4704eab9cc73e7f7975a059a335450302953d9579d8141b3bc",
     "word": "322c9489701771602539665673d7bc7353857d4cd9ee3b6a621e11d9139cdd26",
@@ -204,6 +205,36 @@ def multi_ranges(rng, text, i, count):
 
 
 # fmt: off
+def syntax_history():
+    """An expansion stack survives edits and is copied when splitting a pane."""
+    rng = random.Random(310733)
+    examples = [
+        ("rust", 'fn foo(x:i32, y:&str) {\n    let answer = call(x, "ok", Bar(x+1));\n'
+                 '    if answer { yes(); }\n}\n'),
+        ("python", 'class Hello:\n    def msg(self, x, y):\n        return f"Hello {x}" + str(y)\n'),
+        ("javascript", 'const x = [a, b, f("🦦", emoji, { name: "β🍎" })];\nlet a = "y";\n'),
+        ("rust", 'fn ok(){ let f=|x: u8| x + 1; let names = ["βeta", "hello"]; }\n'),
+    ]
+    actions = [
+        "d", "cX<esc>", "u", "du", "dud", "i#<esc>", "i#<esc>u", "a!<esc>", "i🌞<esc>%",
+        "d%", "u%", "%", "%", "v<A-o>", ";", "v", "<esc>", "a<ret><esc>u",
+        ":vs<ret><C-w>w", ":hs<ret><C-w>w", ":vs<ret>:q<ret>", ":vs<ret><A-o><C-w>w",
+        ":vs<ret><A-o><C-w>w<A-i><C-w>w", ":lang text<ret>", ":lang python<ret>",
+        ":n<ret>gp", ":n<ret>iHELLO<esc>gp", ":new<ret>:buffer-previous<ret>",
+        ":vs<ret>", ":hs<ret>", ":vs<ret><A-o>:q<ret>", ":vs<ret>iABC<esc><C-w>w",
+        "gg<A-o>", "ge<A-o>", "igoo<esc>%", "iβ<esc>%", "iβ<esc>u", "i🙂<esc>u",
+        "iα<esc>uU%", "i🌞<esc>uU%",
+    ]
+    for lang, text in examples:
+        for i in range(768):
+            ranges = multi_ranges(rng, text, i, rng.choice([1, 1, 1, 2, 3]))
+            expand = "<A-o>" * rng.randrange(1, 5)
+            action = actions[i % len(actions)]
+            shrink = "<A-i>" * rng.randrange(1, 3)
+            yield dict(input=text, ranges=ranges, primary=rng.randrange(len(ranges)),
+                       keys=f":lang {lang}<ret>{expand}{action}{shrink}", commands=True)
+
+
 def syntax_interactive():
     rng = random.Random(938317)
     examples = [
@@ -415,6 +446,7 @@ def main():
             check(name, scenarios(count, documents, keys), differential, oracle, work)
         check("syntax_interactive", list(syntax_interactive()), differential, oracle, work)
         check("syntax_repeat", list(syntax_repeat()), differential, oracle, work)
+        check("syntax_history", list(syntax_history()), differential, oracle, work)
         check("comments", multi_comments(), differential, oracle, work)
 
 

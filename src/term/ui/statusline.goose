@@ -2,7 +2,7 @@
 // left, center and right buffers. Keep right-side priority in a narrow pane.
 namespace tui;
 import std;
-import binary;
+import core.chars;
 import stdx.path;
 import core.syntax;
 import tui.text;
@@ -56,39 +56,6 @@ fn status_diagnostics(f: const Frame&, parts: StatusParts&, base: Style,
     }
 }
 
-// Editor selections use UTF-8 byte offsets while Helix reports Unicode
-// scalar counts. A continuation byte has high bits 10. Identify all eight
-// lanes independently and subtract their count from the byte length.
-inline fn continuations(word: u64) -> u64 {
-    ((word & ~(word << 1)) >> 7) & 0x0101010101010101
-}
-
-fn count_selected(text: const u8[:]) -> i64 {
-    var count = text.len;
-    var at = 0;
-    while at+8 <= text.len {
-        // Sum up to 248 bytes per batch so the horizontal sum fits
-        // in one byte even on a run of all continuation bytes.
-        let end = min(text.len,at+248);
-        var lanes: u64 = 0;
-        while at+32 <= end {
-            lanes += continuations(binary::u64le(text,at)) + continuations(binary::u64le(text,at+8));
-            lanes += continuations(binary::u64le(text,at+16)) + continuations(binary::u64le(text,at+24));
-            at += 32;
-        }
-        while at+8 <= end {
-            lanes += continuations(binary::u64le(text,at));
-            at += 8;
-        }
-        count -= ((lanes * 0x0101010101010101) >> 56) as i64;
-    }
-    while at < text.len {
-        if (text[at]&192) == 128 { count -= 1; }
-        at += 1;
-    }
-    count
-}
-
 // The enclosing LineCache is fresh on any change of revision. For a
 // moving selection read its two changed edges, unless the new selection
 // itself is shorter. Repeated elements can share this result.
@@ -98,10 +65,10 @@ fn selected_length(m: SelectionLength&, text: const u8[:], first: i64, past: i64
     let c = min(m.past,past);
     let d = max(m.past,past);
     if b-a+d-c >= past-first {
-        m.count = count_selected(text[first..past]);
+        m.count = hx::utf8_length(text[first..past]);
     } else {
-        let left = count_selected(text[a..b]);
-        let right = count_selected(text[c..d]);
+        let left = hx::utf8_length(text[a..b]);
+        let right = hx::utf8_length(text[c..d]);
         m.count += if first < m.first { left } else { -left };
         m.count += if past > m.past { right } else { -right };
     }

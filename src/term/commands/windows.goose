@@ -10,6 +10,7 @@ import view.files;
 import view.writes;
 import view.graphics;
 import view.document;
+import view.object_selections;
 import view.jump;
 import view.tree;
 import stdx.path;
@@ -40,6 +41,7 @@ fn unsaved(e: Editor&, cmd: const u8[:]) -> bool {
 
 fn discard_view(e: Editor&, view: i64) {
     for &s in e.views { if s.view == view { release_state(s); } }
+    clear_expansions(e,view);
     clear_jumps(e.jumps[view]);
     forget_visits(e,view,-1);
 }

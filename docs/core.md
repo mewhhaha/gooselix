@@ -155,7 +155,9 @@ python3 -B tests/core_inspect.py
 python3 -B tests/core_inspect.py --reference-dir ../helix/target/debug/deps
 ```
 
-Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, 1,536 repeated syntax motions, 1,024 interactive character commands, 3,800 language-aware edits and 6,144 comment and line-join sequences through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.
+`Alt-o` stores the previous selection in the current pane. Splitting the same document copies this stack. `Alt-i` restores the latest selection if it fits within the current selection, even after editing or switching buffers. These entries keep character positions, so changing the UTF-8 width of earlier text has the same effect as in Helix. Closing the pane frees its entries independently of undo history.
+
+Run the command comparisons after installing the extended grammar set. They exercise 1,200 word jumps, 3,400 syntax selections and movements, 1,536 repeated syntax motions, 3,072 expansion and shrink sequences, 1,024 interactive character commands, 3,800 language-aware edits and 6,144 comment and line-join sequences through the terminal key dispatcher. Each scenario compares buffer text, directed ranges, primary selection, mode and status with Helix. The optional `--reference` run compiles an integration adapter in a temporary copy of the Rust checkout.
 
 ```sh
 python3 -B tests/core_editor.py

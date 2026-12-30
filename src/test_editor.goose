@@ -30,6 +30,7 @@ import term.commands.edit;
 import term.commands.insert;
 import term.commands.movement;
 import view.editor;
+import view.object_selections;
 import view.graphics;
 import view.sync;
 import term.settings;
@@ -692,7 +693,50 @@ fn theme_config_tests() {
     }
 }
 
+// Expanded selections belong to a view. Restoring one also needs the
+// old character coordinates if the new text has different UTF-8 widths.
+fn object_selection_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    let doc = editor::new_buffer(e,"","Aβ🍎Z\n");
+    editor::switch(e,doc);
+    let left = e.tree.focus;
+    let original = [hx::range(3,1),hx::range(7,8)];
+    editor::remember_expansion(e,original,1);
+    editor::switch(e,doc,1);
+    let right = e.tree.focus;
+    assert(e.syntax_stack.len == 2 && e.syntax_ranges.len == 4);
+    editor::remember_expansion(e,[hx::range(1,7)],0);
+    editor::focus(e,left);
+    editor::switch(e,editor::new_buffer(e,"","12345\n"));
+    editor::select(e,hx::range(0,6));
+    assert(editor::restore_expansion(e));
+    assert(e.primary == 1 && e.ranges[..] == [hx::range(2,1),hx::range(3,4)]);
+    assert(!editor::restore_expansion(e));
+    editor::focus(e,right);
+    editor::select(e,hx::range(0,9));
+    assert(editor::restore_expansion(e) && e.ranges[..] == [hx::range(1,7)]);
+    editor::select(e,hx::range(0,9));
+    assert(editor::restore_expansion(e) && e.ranges[..] == original[..] && e.primary == 1);
+    assert(e.syntax_stack.len == 0 && e.syntax_ranges.len == 0);
+    // An incompatible selection invalidates only the focused view.
+    editor::remember_expansion(e,original,1);
+    editor::switch(e,doc,2);
+    editor::select(e,hx::range(0,1));
+    assert(!editor::restore_expansion(e));
+    assert(e.syntax_stack.len == 1 && e.syntax_ranges.len == 2);
+    editor::close(e,false,false);
+    editor::close(e,false,false);
+    assert(e.syntax_stack.len == 0 && e.syntax_ranges.len == 0);
+    assert(e.history.ranges.len == 0);
+    editor::release(e);
+}
+
 fn main() {
+    object_selection_tests();
     theme_config_tests();
     wrap_edit_tests();
     macro_input_tests();
