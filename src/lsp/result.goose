@@ -145,6 +145,7 @@ root struct Menu {
     data: u8[>..] = [],
     version: i64 = -1,
     dynamic_symbols: bool = false,
+    syntax_search: bool = false,
 }
 
 var menu = Menu {};
@@ -156,6 +157,7 @@ fn dismiss() {
     menu.data.clear();
     menu.version = -1;
     menu.dynamic_symbols = false;
+    menu.syntax_search = false;
 }
 
 fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {

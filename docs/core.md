@@ -62,7 +62,7 @@ Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 d
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
 
-The offline suite includes 8,760 editor scenarios for incremental search, repeating a match, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
+The offline suite includes 9,368 editor scenarios for incremental search, repeating a match, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
 
 Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
 

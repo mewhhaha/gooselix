@@ -122,7 +122,7 @@ def server():
         elif method == "textDocument/definition":
             reply = {"uri": source, "range": span()}
         elif method == "textDocument/declaration":
-            reply = [{"targetUri": other, "targetRange": span(), "targetSelectionRange": span()}]
+            reply = [{"targetUri": other, "targetRange": span(), "targetSelectionRange": span(0, 4, 5)}]
         elif method == "textDocument/references":
             reply = [{"uri": source, "range": span(1, 0, 2)}]
             if p["context"]["includeDeclaration"]:

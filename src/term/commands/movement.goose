@@ -125,8 +125,7 @@ fn ensure_cursor(e: Editor&) {
     let at = cursor(e);
     let row = hx::line_number(e.text,at,opts.revision);
     if tui::wraps(vp.width,opts) {
-        var rows: tui::VisualLine[>..] = [];
-        let _ = tui::visible_rows(rows,e.text,vp,opts,at,row,hx::line_count(e.text,opts.revision),[]);
+        tui::follow_wrapped(e.text,vp,opts,at,row);
     } else {
         vp.wrap_offset = 0;
         vp.top = tui::scroll_to(vp.top,row,max(1,vp.height),opts.scrolloff);

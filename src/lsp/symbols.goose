@@ -3,8 +3,7 @@ namespace svc;
 
 import lsp.diagnostics;
 import lsp_types.document_symbols;
-import vcs.git;
-import core.structure;
+import lsp.tags;
 
 fn encoding_id(enc: lsp::OffsetEncoding) -> i64 {
     match enc { Utf8 => 8, Utf16 => 16, Utf32 => 32, }
@@ -134,7 +133,7 @@ fn begin_symbols(workspace: bool, refresh: bool) {
 
 fn start_workspace_symbols() {
     symbol_query.clear();
-    symbol_pending = true;
+    symbol_pending = false;
     symbol_generation++;
     event::dismiss(symbol_due);
     begin_symbols(true, true);
@@ -170,72 +169,14 @@ fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
     };
 }
 
-fn syntax_items(file: const u8[:], text: const u8[:], workspace: bool) {
-    var symbols: hx::Symbol[>..] = [];
-    hx::syntax_symbols(text, symbols);
-    var previous = 0;
-    var row = 0;
-    for symbol in symbols {
-        let p = symbol.name_start;
-        row += hx::line_number(text[previous..p], p - previous);
-        previous = p;
-        let kind = if symbol.kind == 'f' { "function" } else if symbol.kind == 't' { "type" } else { "constant" };
-        let name = text[p..symbol.name_end];
-        let item = Item { start: p, end: symbol.name_end, row: row, last_row: row, .. };
-        if workspace {
-            let relative = if file.len == 0 { "[scratch]" } else { path::relative(file, buffer.cwd) };
-            add_row([kind, name, relative], item, file);
-        } else { add_row([kind, name], item); }
-    }
-}
-
-fn walk_files(root: const u8[:], out: u8[>..]&) {
-    var dirs: u8[>..] = [];
-    dirs.append(root);
-    dirs.push(0);
-    var p = 0;
-    while p < dirs.len && out.len < 4 * 1024 * 1024 {
-        let end = p + find(dirs[p..], "\x00");
-        let dir = dirs[p..end];
-        var names: u8[>..] = [];
-        if list_dir(dir, names) {
-            for name in split(names, '\n') {
-                if name.len == 0 || name[0] == '.' || name == "node_modules" || name == "target" ||
-                   name == "build" || name == "dist" || name == "vendor" { continue; }
-                var full: u8[>..] = [];
-                path::join(dir, name, full);
-                let metadata = path::metadata(full, false);
-                if path::regular(metadata) { out.append(full); out.push(0); }
-                else if (metadata.mode & 0xf000) == 0x4000 { dirs.append(full); dirs.push(0); }
-            }
-        }
-        p = end + 1;
-    }
-}
-
 fn syntax_picker(workspace: bool) {
-    begin_menu(if workspace { "Syntax workspace symbols" } else { "Syntax symbols" }, buffer.version);
-    result.preview = true;
-    syntax_items(buffer.path, buffer.text, workspace);
+    stop_tags();
     if workspace {
-        var root: u8[>..] = [];
-        var files: u8[>..] = [];
-        if vcs::get_root(buffer.cwd, root) {
-            let _ = vcs::git(root, "ls-files\x00-z\x00--cached\x00--others\x00--exclude-standard", files);
-        } else {
-            root.append(buffer.cwd);
-            walk_files(root, files);
-        }
-        for file in split(files, '\x00') {
-            if file.len == 0 { continue; }
-            var full: u8[>..] = [];
-            path::join(root, file, full);
-            if full == buffer.path || syntax::detect(full, "") < 0 { continue; }
-            let metadata = path::metadata(full, false);
-            if !path::regular(metadata) || metadata.size > 1024 * 1024 { continue; }
-            var text: u8[>..] = [];
-            if read_target(full, text) && find(text, "\x00") < 0 { syntax_items(full, text, true); }
-        }
-    }
-    if menu.items.len == 0 { result.empty_menu = true; }
+        symbol_generation++;
+        symbol_pending = false;
+        symbol_query.clear();
+        event::dismiss(symbol_due);
+    } else { scan_tags(buffer.path, buffer.text, buffer.language, false); }
+    tag_menu(workspace, false);
+    stop_tags();
 }

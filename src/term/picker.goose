@@ -46,6 +46,10 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.title.clear();
     e.title.append(title);
     e.picker_reg = e.register;
+    if kind == "service" && title == "Syntax workspace symbols" {
+        e.picker_reg = if e.request_reg >= 0 { e.request_reg } else { '/' };
+        e.registers.last_search = e.picker_reg;
+    }
     e.picker_count = e.count;
     e.picker_pos = 0;
     e.picker_total = 0;
@@ -112,7 +116,7 @@ fn refilter(e: Editor&, paste: bool = false) {
         if e.picker_pattern != name {
             e.picker_pattern.clear();
             e.picker_pattern.append(name);
-            svc::workspace_query(name);
+            svc::workspace_query(name,paste);
         }
     }
     if e.picker == "global_search" {
@@ -173,7 +177,7 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
 
 fn picker_preview(e: Editor&) {
     let index = picker_index(e);
-    if index == e.preview_index && e.picker_preview { return; }
+    if index >= 0 && index == e.preview_index && e.picker_preview { return; }
     e.preview.clear();
     e.preview_name.clear();
     e.preview_line = -1;
@@ -386,10 +390,15 @@ fn hide_picker(e: Editor&) {
     e.preview_name.clear();
 }
 
+fn has_picker_history(e: const Editor&) -> bool {
+    e.picker == "global_search" || (e.picker == "service" && e.title == "Syntax workspace symbols")
+}
+
 fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     let index = picker_index(e);
-    if split == 0 && e.picker == "global_search" {
-        if !reg::prepend(e.registers,e.picker_reg,e.picker_pattern) { fail(e,"Register does not support writing"); }
+    if split == 0 && has_picker_history(e) {
+        var err: u8[>..] = [];
+        if !reg::push(e.registers,e.picker_reg,e.picker_pattern,err) { fail(e,err); }
     }
     if index < 0 {
         if split != 3 {
@@ -451,9 +460,9 @@ fn picker_tick(e: Editor&) -> bool {
 }
 
 fn picker_history(e: Editor&) -> bool {
-    if e.picker != "global_search" || e.query.len > 0 { return false; }
+    if !has_picker_history(e) || e.query.len > 0 { return false; }
     var values = reg::Values {};
-    read_register(e,e.picker_reg,values);
+    read_register(e,e.picker_reg,values,1);
     let value = reg::get(values,0);
     if value.len == 0 { return false; }
     for ch in value {

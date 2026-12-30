@@ -208,7 +208,15 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
     let service = pick::service_columns(title);
     var widths: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
     var offsets: i64[>..] = [];
-    for field,i in fields { widths[i] = pick::COLUMN_NAMES[field].len; }
+    // Rust keeps its measured widths across query edits and pages. This
+    // also keeps the headers aligned when a filter has no remaining hits.
+    if f.picker_table != title {
+        f.picker_table.clear();
+        f.picker_table.append(title);
+        f.picker_columns.clear();
+        for field in fields { f.picker_columns.push(pick::COLUMN_NAMES[field].len); }
+    }
+    f.picker_visible = true;
     for row,i in rows {
         let active = f.list_offset+i == selected;
         let line = rect(body.x,body.y+i,body.width,1);
@@ -218,10 +226,11 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         offsets.push(p);
         for _,j in fields {
             let end = pick::column_end(items[..row.end],p,j == fields.len-1);
-            widths[j] = max(widths[j],text_width(items[p..end]));
+            f.picker_columns[j] = max(f.picker_columns[j],text_width(items[p..end]));
             p = min(row.end,end+1);
         }
     }
+    for w,i in f.picker_columns { widths[i] = w; }
     // Reduce wide contents or paths first so short id and flag columns
     // survive on narrow screens. Account for the row marker and spaces.
     var budget = max(0,body.width-3-(fields.len-1));

@@ -97,17 +97,22 @@ fn set(regs: Registers&, name: i64, value: const u8[:]) -> bool {
     return write(regs,name,v);
 }
 
+fn stored(regs: const Registers&, name: i64) -> Register {
+    for entry in regs.list { if entry.name == name { return entry; } }
+    return Register { name:name, .. };
+}
+
+fn stored_value(entry: Register, index: i64) -> const u8[:] {
+    if index < 0 || index >= entry.items.end-entry.items.start { return ""; }
+    let item = spans.items[entry.items.start+index];
+    return bytes.items[entry.data.start+item.start..entry.data.start+item.end];
+}
+
 fn saved(regs: const Registers&, name: i64, out: Values&, limit: i64 = -1) {
-    for entry in regs.list {
-        if entry.name == name {
-            let end = if limit < 0 { entry.items.end }
-                      else { entry.items.start+min(limit,entry.items.end-entry.items.start) };
-            for s in spans.items[entry.items.start..end] {
-                add(out,bytes.items[entry.data.start+s.start..entry.data.start+s.end]);
-            }
-            break;
-        }
-    }
+    let entry = stored(regs,name);
+    let count = entry.items.end-entry.items.start;
+    let end = if limit < 0 { count } else { min(limit,count) };
+    for i in end { add(out,stored_value(entry,i)); }
 }
 
 // A clipboard can carry several fragments joined with native line endings.

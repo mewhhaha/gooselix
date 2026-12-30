@@ -210,16 +210,17 @@ fn refilter_completion(cursor: i64) -> bool {
     true
 }
 
-fn workspace_query(pattern: const u8[:]) {
+fn workspace_query(pattern: const u8[:], paste: bool = false) {
     if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_query { return; }
     symbol_generation++;
     symbol_query.clear();
     symbol_query.append(pattern);
     cancel_symbol_query();
-    event::schedule(symbol_due, rpc::now(), 100);
+    event::schedule(symbol_due, rpc::now(), if paste { 0 } else if menu.syntax_search { 275 } else { 100 });
 }
 
 fn cancel_symbol_query() {
+    if scan.running { stop_tags(); }
     event::dismiss(symbol_due);
     if !symbol_pending { return; }
     symbol_pending = false;
@@ -236,7 +237,13 @@ fn cancel_symbol_query() {
 
 fn poll_symbols() {
     if !current_symbols(symbol_generation) { cancel_symbol_query(); return; }
-    if busy() || !event::due(symbol_due, rpc::now()) { return; }
+    if busy() { return; }
+    if menu.syntax_search {
+        if event::due(symbol_due, rpc::now()) { start_tags(symbol_query); }
+        if scan.running { advance_tags(); }
+        return;
+    }
+    if !event::due(symbol_due, rpc::now()) { return; }
     var providers: Connection[..5] = [];
     for c in connections {
         if lsp::supports(c.client, req::WorkspaceSymbolRequest) { providers.push(c); }
@@ -586,7 +593,11 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             if !multiple(method) { break; }
         }
         if providers.len > 0 {
-            if method == req::WorkspaceSymbolRequest && arg.len == 0 { start_workspace_symbols(); }
+            if method == req::WorkspaceSymbolRequest && arg.len == 0 {
+                cancel_symbol_query();
+                start_workspace_symbols();
+                return true;
+            }
             discard_group(method);
             var group = 0;
             if providers.len > 1 { group = next_group; next_group++; }

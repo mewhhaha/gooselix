@@ -145,6 +145,10 @@ def run(log):
                 result = [dict(name="TargetInitial", kind=12, location=dict(uri=other, range=span()))]
             elif query == "tar":
                 result = [dict(name="TargetFinal", kind=12, location=dict(uri=other, range=span()))]
+            elif query == "needle":
+                result = [dict(name="WrongPath", kind=6, containerName="peer", location=dict(uri=uri, range=span())),
+                          dict(name="WrongKind", kind=5, containerName="peer", location=dict(uri=other, range=span())),
+                          dict(name="Chosen", kind=6, containerName="peer", location=dict(uri=other, range=span()))]
             elif query == "slow":
                 time.sleep(0.35)
                 result = [dict(name="SlowTarget", kind=12, location=dict(uri=other, range=span()))]
@@ -152,6 +156,11 @@ def run(log):
                 result = []
         elif method == "textDocument/documentSymbol":
             result = [dict(name="CurrentSymbol", kind=12, range=span(), selectionRange=span())]
+            if "PICKER_COLUMNS" in os.environ:
+                short = span()
+                short["start"]["character"] = 1
+                result = [dict(name="CurrentSymbol", kind=12, location=dict(uri=uri, range=span())),
+                          dict(name="Chosen", kind=5, containerName="support", location=dict(uri=uri, range=short))]
         elif method == "textDocument/documentHighlight":
             result = [dict(range=span())]
         elif method == "textDocument/references":
@@ -162,9 +171,14 @@ def run(log):
             versions[file] = doc["version"]
             texts[file] = doc["text"]
             if file == uri:
+                reports = [dict(range=span(), severity=2, message="Rename this call", source="lint", code=73)]
+                if "PICKER_COLUMNS" in os.environ:
+                    reports.append(dict(range=span(), severity=1, message="Adjacent failure", source="probe", code="E42"))
+                    write(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",
+                               params=dict(uri=other, diagnostics=[
+                                   dict(range=span(), severity=1, message="Other failure", source="probe", code="E42")])))
                 write(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",
-                           params=dict(uri=uri, diagnostics=[
-                               dict(range=span(), severity=2, message="Rename this call")])))
+                           params=dict(uri=uri, diagnostics=reports)))
             continue
         elif method == "textDocument/didChange":
             assert doc["version"] > versions[file]

@@ -56,13 +56,18 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     var cmd: u8[>..] = [];
     cmd.append(e.pending);
     e.pending.clear();
-    let ch = keys::character(key);
+    let ch = if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
+                starts_with(cmd,"surround_") || starts_with(cmd,"select_textobject_") {
+        keys::printable(key)
+    } else { keys::character(keys::code(key)) };
     if ch < 0 {
         if cmd == "surround_replace" && e.pending_ch >= 0 { let _ = restore_surround(e); }
         e.pending_ch = -1;
+        e.copy_items.clear();
+        e.copy_data.clear();
         return false;
     }
-    if cmd == "select_register" { e.register = ch; return true; }
+    if cmd == "select_register" { e.count = 0; e.register = ch; return true; }
     if cmd == "insert_register" { paste_register(e,ch,Paste.Cursor); }
     else if is_find(cmd) {
         find_motion(e,cmd,ch,count(e));
@@ -71,6 +76,23 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     else if cmd == "copy_between_registers" || cmd == "surround_replace" {
         if e.pending_ch < 0 {
             if cmd == "surround_replace" && !prepare_surround(e,ch,true) { return false; }
+            if cmd == "copy_between_registers" {
+                var values = reg::Values {};
+                read_register(e,ch,values);
+                if values.items.len == 0 {
+                    var msg: u8[>..] = [];
+                    msg.append("register ");
+                    push_utf8(msg,ch);
+                    msg.append(" is empty");
+                    fail(e,msg);
+                    return false;
+                }
+                // Clipboard contents can change before the destination key.
+                e.copy_data.clear();
+                e.copy_data.append(values.data);
+                e.copy_items.clear();
+                e.copy_items.append(values.items);
+            }
             e.pending_ch = ch;
             e.pending.append(cmd);
             return true;
@@ -80,9 +102,18 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         if cmd == "surround_replace" { surround(e,cmd,source,ch); }
         else {
             var values = reg::Values {};
-            read_register(e,source,values);
-            if values.items.len == 0 { fail(e,"Register is empty"); }
-            else { let _ = write_register(e,ch,values); }
+            values.data.append(e.copy_data);
+            values.items.append(e.copy_items);
+            e.copy_data.clear();
+            e.copy_items.clear();
+            if write_register(e,ch,values) {
+                var msg: u8[>..] = [];
+                format(msg,"yanked ",values.items.len,if values.items.len == 1 { " value" } else { " values" }," from register ");
+                push_utf8(msg,source);
+                msg.append(" to ");
+                push_utf8(msg,ch);
+                message(e,msg);
+            }
         }
     } else if starts_with(cmd,"surround_") { surround(e,cmd,ch); }
     else if starts_with(cmd,"select_textobject_") {

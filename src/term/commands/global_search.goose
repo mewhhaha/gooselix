@@ -5,7 +5,7 @@ namespace editor;
 import os;
 import core.chars;
 import core.line_ending;
-import core.search.compiler;
+import core.search.workspace;
 import core.search.matcher;
 import core.search.program;
 import loader.walk;
@@ -26,10 +26,8 @@ root struct WorkspaceScan {
     fd: i64 = -1,
     checked: i64 = 0,
     multiline: bool = false,
-    row: i64 = 0,
-    pos: i64 = 0,
     ref_start: i64 = -1,
-    it: hxre::Iter = hxre::Iter {},
+    cursor: hgrep::Scan = hgrep::Scan {},
 }
 
 var scan = WorkspaceScan {};
@@ -52,18 +50,13 @@ fn cancel_scan() {
 }
 
 fn start_scan(e: Editor&) -> bool {
-    var err: u8[>..] = [];
-    if !hxre::compile(workspace_regex,e.picker_pattern,e.config.smart_case,false,err) {
+    if !hgrep::compile(workspace_regex,e.picker_pattern,e.config.smart_case) {
         fail(e,"Failed to compile regex");
         return false;
     }
     clear_status(e);
-    // grep-searcher merges adjacent line ranges when the expression can
-    // consume a line terminator. Ordinary searches produce one row per line.
-    scan.multiline = false;
-    for op in workspace_regex.ops {
-        if hxre::consumes(workspace_regex,op,'\n') { scan.multiline = true; break; }
-    }
+    scan.multiline = hgrep::multiline(workspace_regex);
+    var err: u8[>..] = [];
     if !walk::begin_files(e.picker_root,e.config,err) { fail(e,err); return false; }
     scan.walking = true;
     return true;
@@ -77,9 +70,7 @@ fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
     path::join(e.picker_root,s.name,s.file);
     s.ref_start = -1;
     s.checked = 0;
-    s.row = 0;
-    s.pos = 0;
-    s.it = hxre::Iter {};
+    s.cursor = hgrep::Scan {};
     let id = document_id(e,s.file);
     if id == e.doc { s.text.append(e.text); }
     else if id >= 0 { s.text.append(stored_text(e.docs[id])); }
@@ -111,31 +102,19 @@ fn read_search_chunk(s: WorkspaceScan&) {
     s.checked = end;
 }
 
-fn record_match(e: Editor&, s: WorkspaceScan&, hit: hxre::Hit) {
-    let data = s.text[..];
-    if hit.start == data.len && (data.len == 0 || data[data.len-1] == '\n') { return; }
-    s.row += hx::count_newlines(data[s.pos..],hit.start-s.pos);
-    s.pos = hit.start;
-    let extent = if hit.end > hit.start { hit.end-1-hit.start } else { 0 };
-    let last = s.row+hx::count_newlines(data[hit.start..],extent);
-    if !s.multiline {
-        s.it.at = max(s.it.at,hit.start+hx::nth_newline(data[hit.start..],1));
-        if s.it.at == data.len { s.it.at += 1; }
+fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {
+    if rows.extend {
+        e.targets[e.targets.len-1].last_row = rows.last;
+        if e.preview_index == e.targets.len-1 { e.preview_last_line = rows.last; }
+        return;
     }
     if s.ref_start < 0 {
         s.ref_start = e.choice_data.len;
         e.choice_data.append(s.file);
-    } else {
-        let previous .= e.targets[e.targets.len-1];
-        if s.row <= previous.last_row+(if s.multiline { 1 } else { 0 }) {
-            previous.last_row = max(previous.last_row,last);
-            if e.preview_index == e.targets.len-1 { e.preview_last_line = previous.last_row; }
-            return;
-        }
     }
     if e.choices.len > 0 { e.choices.push('\n'); }
-    format(e.choices,s.name,":",s.row+1);
-    e.targets.push(Choice { a:s.ref_start, b:e.choice_data.len, row:s.row, last_row:last, .. });
+    format(e.choices,s.name,":",rows.first+1);
+    e.targets.push(Choice { a:s.ref_start,b:e.choice_data.len,row:rows.first,last_row:rows.last, .. });
 }
 
 // Zero deadline drains a scan for noninteractive key sequences.
@@ -154,10 +133,11 @@ fn scan_files(e: Editor&, deadline: i64) -> bool {
         } else if scan.fd >= 0 {
             read_search_chunk(scan);
         } else {
-            let hit = hxre::resume_match(workspace_regex,workspace_machine,scan.text,scan.it,deadline);
-            if hit.start == -2 { return true; }
-            if hit.start < 0 { end_search_file(scan); }
-            else { record_match(e,scan,hit); }
+            let rows = hgrep::next_rows(workspace_regex,workspace_machine,scan.text,
+                                        scan.cursor,scan.multiline,deadline);
+            if rows.first == -2 { return true; }
+            if rows.first < 0 { end_search_file(scan); }
+            else { record_match(e,scan,rows); }
         }
     }
     return true;

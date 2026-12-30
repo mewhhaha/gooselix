@@ -89,16 +89,20 @@ fn character(k: const u8[:]) -> i64 {
 
 // KeyEvent::char returns the printable code independently of modifiers.
 // Only use this as a fallback after the keymap has had a chance to match.
-fn printable(k: const u8[:]) -> i64 {
-    var p = 0;
+fn code(k: const u8[:]) -> const u8[:] {
+    var p = if starts_with(k,"Meta-") { 5 } else { 0 };
     while p+2 < k.len && k[p+1] == '-' {
         let prefix = k[p];
         if prefix != 'C' && prefix != 'S' && prefix != 'A' && prefix != 'D' { break; }
         p += 2;
     }
-    let code = k[p..];
-    if code == "tab" || code == "ret" { return -1; }
-    return character(code);
+    return k[p..];
+}
+
+fn printable(k: const u8[:]) -> i64 {
+    let base = code(k);
+    if base == "tab" || base == "ret" { return -1; }
+    return character(base);
 }
 
 // Read one macro key. The return value is the first unread byte or -1

@@ -52,7 +52,31 @@ fn main() {
     ts::shutdown();
     giant_line(false);
     giant_line(true);
+    wrapped_cursor();
     preview_frames();
+}
+
+fn wrapped_cursor() {
+    var data: u8[>..] = [];
+    let line = "fn sample() { let value = \"some words to cross the wrap column\"; }\n";
+    for _ in 500 { data.append(line); }
+    let opts = tui::Options { soft_wrap: true, revision: 1025, .. };
+    hx::index_lines(data,opts.revision);
+    for full in [true,false] {
+        var view = tui::Viewport { width: 30, height: 40, .. };
+        var rows: tui::VisualLine[>..] = [];
+        let start = clock_ns();
+        for i in 200 {
+            let row = 100+i;
+            let at = row*line.len+24;
+            if full {
+                rows.clear();
+                let _ = tui::visible_rows(rows,data,view,opts,at,row,501,[]);
+            } else { tui::follow_wrapped(data,view,opts,at,row); }
+        }
+        print(if full { "wrapped layout " } else { "wrapped follow " },
+              (clock_ns()-start)/200/1000," us/key  top ",view.top,"+",view.wrap_offset);
+    }
 }
 
 fn giant_line(wrapped: bool) {

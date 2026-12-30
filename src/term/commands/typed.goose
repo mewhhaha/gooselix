@@ -82,25 +82,41 @@ fn set_buffer_language(e: Editor&, name: const u8[:]) {
     hx::index_lines(e.text,e.docs[e.doc].revision);
 }
 
-fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:]) {
-    if cmd == "clear-register" && arg.len == 0 {
+fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:], n: i64) {
+    var msg: u8[>..] = [];
+    if cmd == "clear-register" && n == 0 {
         var ignored: u8[>..] = [];
         let _ = clipboard::transfer(false,true,"",ignored);
         let _ = clipboard::transfer(true,true,"",ignored);
         reg::clear(e.registers,-1);
+        message(e,"All registers cleared");
         return;
     }
     let ch,p = hx::decode_char(arg,0);
-    if ch < 0 || p != arg.len { fail(e,"Invalid register"); return; }
-    if cmd == "clear-register" {
-        if ch == '*' || ch == '+' {
-            var ignored: u8[>..] = [];
-            let _ = clipboard::transfer(ch == '*',true,"",ignored);
-        }
-        reg::clear(e.registers,ch);
+    if ch < 0 || p != arg.len {
+        format(msg,"Invalid register ",arg);
+        command_error(e,cmd,msg);
         return;
     }
-    if !reg::set(e.registers,ch,value) { fail(e,"Cannot write to register"); }
+    if cmd == "clear-register" {
+        var found = ch == '*' || ch == '+';
+        if found {
+            var ignored: u8[>..] = [];
+            let _ = clipboard::transfer(ch == '*',true,"",ignored);
+        } else {
+            for entry in e.registers.list {
+                if entry.name == ch && entry.items.end > entry.items.start { found = true; break; }
+            }
+        }
+        reg::clear(e.registers,ch);
+        format(msg,"Register ",arg,if found { " cleared" } else { " not found" });
+        if found { message(e,msg); } else { fail(e,msg); }
+        return;
+    }
+    if !reg::set(e.registers,ch,value) {
+        register_write_error(ch,msg);
+        command_error(e,cmd,msg);
+    }
 }
 
 fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom: bool) {
@@ -118,7 +134,7 @@ fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom:
     } else {
         let joined = ends_with(cmd,"join");
         let sep = if custom { separator } else { eol(e.docs[e.doc]) };
-        let _ = yank(e,name,!joined,joined,sep);
+        yank_to_register(e,name,!joined,joined,sep);
     }
 }
 
@@ -168,7 +184,7 @@ fn typed(e: Editor&, line: const u8[:]) {
     } else if cmd == "indent-style" { indent_style(e,arg); }
     else if cmd == "line-ending" { line_ending(e,arg); }
     else if cmd == "set-language" { set_buffer_language(e,arg); }
-    else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value); }
+    else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value,n); }
     else if cmd == "theme" {
         set_theme(e,arg);
         if arg.len > 0 && !e.error { tui::constant_theme(e.config.view); }

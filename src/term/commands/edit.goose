@@ -26,12 +26,28 @@ fn yank(e: Editor&, name: i64, primary_only: bool, joined: bool, sep: const u8[:
     else { for r in e.ranges { reg::add(values,hx::fragment(e.text,r)); } }
     if joined {
         var line: u8[>..] = [];
-        reg::join(values,sep,line);
+        for _,i in values.items {
+            if line.len > 0 { line.append(sep); }
+            line.append(reg::get(values,i));
+        }
         var single = reg::Values {};
         reg::add(single,line);
         return write_register(e,name,single);
     }
     return write_register(e,name,values);
+}
+
+fn yank_to_register(e: Editor&, name: i64, primary: bool, joined: bool, sep: const u8[:]) {
+    if !yank(e,name,primary,joined,sep) { return; }
+    var msg: u8[>..] = [];
+    if primary { msg.append("yanked primary selection"); }
+    else {
+        if joined { msg.append("joined and "); }
+        format(msg,"yanked ",e.ranges.len,if e.ranges.len == 1 { " selection" } else { " selections" });
+    }
+    msg.append(" to register ");
+    push_utf8(msg,name);
+    message(e,msg);
 }
 
 fn linewise(e: const Editor&) -> bool {
@@ -220,13 +236,8 @@ fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
         var name = selected_register(e,e.config.yank_register);
         if ends_with(cmd,"clipboard") { name = if find(cmd,"primary") >= 0 { '*' } else { '+' }; }
         let single = find(cmd,"main") >= 0;
-        if yank(e,name,single,find(cmd,"joined") >= 0,eol(e.docs[e.doc])) {
-            var msg: u8[>..] = [];
-            format(msg,"Yanked ",if single { 1 } else { e.ranges.len }," selection(s) to register ");
-            push_utf8(msg,name);
-            message(e,msg);
-            exit_select(e);
-        }
+        yank_to_register(e,name,single,find(cmd,"joined") >= 0,eol(e.docs[e.doc]));
+        exit_select(e);
     } else if starts_with(cmd,"paste_") || cmd == "replace_with_yanked" || starts_with(cmd,"replace_selections_with_") {
         var name = selected_register(e,e.config.yank_register);
         if find(cmd,"clipboard") >= 0 { name = if find(cmd,"primary") >= 0 { '*' } else { '+' }; }

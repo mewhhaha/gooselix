@@ -34,7 +34,10 @@ The `gt`, `gc`, and `gb` commands locate the top, center, and bottom of the
 current view. They use the same wrap points, inlay widths, tab stops, and
 horizontal scroll offset as the renderer. The `zt`, `zc`, and `zb` commands
 align the cursor's visual row within the view. Scrolling past the last
-visual row lands at the end of the document.
+visual row lands at the end of the document. Between keystrokes, the
+wrapped viewport follows the cursor by walking back only as far as the
+scroll margin. Lines that fit by byte count and have no tabs or inlays
+skip the line-break calculation.
 
 LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
 wrapped messages below source lines. By default, warnings and errors
@@ -94,7 +97,8 @@ there is room. The menu keeps its original column during previews on
 the same visual row.
 
 Hover and signature popups wrap documentation to the available space.
-Use `Ctrl-d` and `Ctrl-u` to scroll by half a page. When multiple language
+Use `Ctrl-d` and `Ctrl-u` or the mouse wheel inside a long popup to scroll
+by half a page. When multiple language
 servers answer `Space k`, the heading identifies the current server and
 its position in the response order. `Alt-n` and `Alt-p` cycle through
 these responses or through overloads in signature help. Signature help
@@ -117,6 +121,21 @@ by a space. The buffer picker searches paths by default and offers `%id` and
 `%flags`. The jump picker also accepts `%contents`. The heading follows the
 caret position, and matching graphemes use the same matcher that ranks rows.
 While new rows arrive, `(running)` appears next to the match count.
+
+Symbol and diagnostic pickers use the same column syntax. The table keeps
+the widest cells seen so far, so filtering preserves header positions.
+
+| Open | Default search | Additional filters |
+| --- | --- | --- |
+| `Space s` | Symbol name | `%kind`, `%container` |
+| `Space S` | Workspace symbol name | `%kind`, `%container`, `%path` |
+| `Space d` | Diagnostic message | `%severity`, `%source`, `%code` |
+| `Space D` | Workspace diagnostic message | `%severity`, `%source`, `%code`, `%path` |
+
+For example, `unused %sev warn %p src` narrows workspace warnings to
+matching messages in paths containing `src`. Workspace symbol names go
+to the language server or syntax search. Remaining column filters run
+locally. Syntax-based symbol pickers omit the container column.
 
 Use `Tab` and `Shift-Tab` to move by row, `Ctrl-d` and `Ctrl-u` to move by
 page, `Home` and `End` to jump to the first and last matches, and `Ctrl-t`

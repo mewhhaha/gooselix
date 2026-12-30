@@ -602,6 +602,26 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         for a, b in result["selections"]:
             self.assertLessEqual(max(a, b), len(result["text"].encode()))
 
+    def test_register_messages_and_copy(self):
+        self.file("config/helix/config.toml", b'[keys.normal]\nF3 = "copy_between_registers"\n')
+        def run(keys):
+            return self.snapshot(keys, data=b"one two\n")
+        self.assertEqual(run('y')["status"], 'yanked 1 selection to register "')
+        self.assertEqual(run('%s\\w+<ret>"ay')["status"], 'yanked 2 selections to register a')
+        self.assertEqual(run('%s\\w+<ret>:yank-join ,<ret>')["status"], 'joined and yanked 2 selections to register "')
+        self.assertEqual(run('"<C-a>y')["status"], 'yanked 1 selection to register a')
+        self.assertEqual(run('".y')["status"], 'Register . does not support writing')
+        self.assertEqual(run('<F3>a')["status"], 'register a is empty')
+        self.assertEqual(run('"ay<F3>ab')["status"], 'yanked 1 value from register a to b')
+        self.assertEqual(run('%s\\w+<ret>"ay<F3>ab"bp')["text"], "oneone twotwo\n")
+        self.assertEqual(run(':set-register a hello<ret>:clear-register a<ret>')["status"], 'Register a cleared')
+        self.assertEqual(run(':clear-register<ret>')["status"], 'All registers cleared')
+        self.assertEqual(run(':clear-register a<ret>')["status"], 'Register a not found')
+        self.assertEqual(run(':set-register . foo<ret>')["status"], "'set-register': Register . does not support writing")
+        self.assertEqual(run('"aq')["status"], 'Register [a] empty')
+        self.assertEqual(run('"aQix<esc>Q2"aq')["text"], "xxone two\n")
+        self.assertEqual(run('"aQix<esc>Q"a2q')["text"], "xxxone two\n")
+
     def test_clipboard_provider(self):
         self.file("config/helix/config.toml", b'''
 [editor.clipboard-provider.custom]

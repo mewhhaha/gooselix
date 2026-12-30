@@ -6,11 +6,13 @@ Use --reference for a Helix checkout or --oracle to reuse its compiled adapter.
 """
 
 import argparse
+import os
 import random
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from core_editor import ROOT, check, positions
 
@@ -18,6 +20,8 @@ EXPECTED = {
     "search": "a1357c672fb2ddef11d5323cb07ad62395f547dea70eb1cb2282e66ab341b922",
     "history": "a60d246f0f10ea86524f987fca39e5a5b49b5058aee912537cc3fa040db10161",
     "editing": "b0afc3641fb31cbc724b270eee9d47e8e8fb06a155915355710f981306f886fe",
+    "empty_history": "8ba4816b87b0888a503ef433400fa7c18949858789a03908fe229dd80d3245ef",
+    "clipboard": "b094ede9473e9379de8fcbba3b3bdf1bc45cf4fc227b5e918a75098af81b6652",
     "special": "8aec20c66d0d2b39557722209f1290018ba3a2805109d90c318028066327b65a",
     "registers": "794602e0a5ac844d2d78a5343abe42b85ac9f63921c7c656a6acdb66ea45889c",
 }
@@ -179,6 +183,32 @@ def editing():
                    "keys": f":echo<space>abc<{mod}-{char}>XYZ<ret>", "commands": True}
 
 
+def empty_history():
+    # Up and down first cancel the current preview. If no entry exists,
+    # cancellation is the final state until the next edit or validation.
+    for text in ["a abc\nabc\n", "a\n\nx\n", "123\r\nαα.\r\n", "foo\nxaabq\n"]:
+        for place in [[0, 1], [1, 2]]:
+            for command in ["/", "?", "v/", "v?", "%s", "%S", "K", "<A-K>"]:
+                for key in [
+                    "a<up>", "a<down>", "x<C-p>", "b<C-n>", ".<C-p>",
+                    "a<up><ret>", "a<up>y", "a<up><esc>",
+                ]:
+                    yield {"input": text, "ranges": [place], "primary": 0, "keys": command+key}
+
+
+def clipboard():
+    for provider in [
+        "", ":set<space>clipboard-provider<space>none<ret>", ":set<space>clipboard-provider<space>termcode<ret>",
+    ]:
+        for reg in ["*", "+"]:
+            for key in [
+                "*", "*n", "<A-*>", "/q<ret>n", "/q<ret>", "/a<ret>", "s.<ret>", "K.<ret>",
+                "S.<ret>", "y", "p", 'y"'+reg+'*', 'y"'+reg+'/a<ret>n', 'y"'+reg+'/q<ret>n', "d", "R",
+            ]:
+                yield {"input": "xyz xxy\n", "ranges": [[1, 2]], "primary": 0, "commands": True,
+                       "keys": provider+'"'+reg+key}
+
+
 def special():
     # Prompt movement uses GraphemeCursor in legacy mode. Check spacing
     # marks, Indic conjuncts, prepend characters, flags and ZWJ sequences.
@@ -249,9 +279,12 @@ def main():
             oracle = options.oracle.resolve()
         elif options.reference:
             oracle = differential.build(options.reference.resolve(), work)
-        for group in (search, history, editing, registers, special):
+        for group in (search, history, editing, registers, special, empty_history):
             name = group.__name__
             check(name, list(group()), differential, oracle, work, EXPECTED[name])
+        # Prevent provider discovery from accessing the host clipboard.
+        with patch.dict(os.environ, PATH=str(work), DISPLAY="", WAYLAND_DISPLAY="", TMUX=""):
+            check("clipboard", list(clipboard()), differential, oracle, work, EXPECTED["clipboard"])
 
 
 if __name__ == "__main__":

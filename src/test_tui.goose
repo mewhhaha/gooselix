@@ -1188,6 +1188,8 @@ fn test_lsp_popups() {
         tui::set_cursor(f,3,2,tui::BAR);
         tui::hover(f,"**Hello** world");
         tui::snapshot(f,f.bounds,out);
+        assert(!f.popup_scrollable && tui::inside(f.popup_area,3,3));
+        assert(!tui::inside(f.popup_area,3,2));
         assert(find(out,"Hello world") >= 0 && (find(out,"┌") >= 0) == popup);
         assert(find(out,"Hover") < 0);
         out.clear();
@@ -1201,6 +1203,7 @@ fn test_lsp_popups() {
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,3,2,tui::BAR);
         tui::completion(f,"one\ntwo",0,"**hello**");
+        assert(tui::area(f.popup_area) == 0 && !f.popup_scrollable);
         assert(tui::item_at(f,4,if menu { 4 } else { 3 }) == 0);
         let first = f.list_area.x;
         tui::snapshot(f,f.bounds,out);
@@ -1217,7 +1220,12 @@ fn test_lsp_popups() {
     tui::set_cursor(f,0,0,tui::BAR);
     tui::signature_help(f,"f()\n\none\ntwo\nthree\nfour\nfive\nsix\nseven","",0,1,0,1,999);
     tui::snapshot(f,f.bounds,out);
-    assert(find(out,"f()") < 0 && find(out,"seven") >= 0);
+    assert(find(out,"f()") < 0 && find(out,"seven") >= 0 && f.popup_scrollable);
+    assert(tui::inside(f.popup_area,0,1) && f.popup_pages == 1);
+    tui::begin_frame(f,30,10,"default");
+    tui::set_cursor(f,2,1,tui::BAR);
+    tui::hover(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",1);
+    assert(f.popup_scrollable && tui::inside(f.popup_area,2,2) && f.popup_pages == 1);
 }
 
 fn test_command_suggestions() {
@@ -1391,6 +1399,14 @@ fn check_visual_offsets(text: const u8[:], hints: const tui::Inlay[:], opts: con
     for source,i in rows {
         let vp = tui::Viewport { top: source.line, wrap_offset: source.part,
                                  width: width, height: height, .. };
+        if tui::wraps(width,opts) {
+            for dest,j in rows {
+                var view = vp;
+                tui::follow_wrapped(text,view,opts,dest.start,dest.line,hints);
+                let expected = rows[tui::scroll_to(i,j,height,opts.scrolloff)];
+                assert(view.top == expected.line && view.wrap_offset == expected.part);
+            }
+        }
         assert(tui::last_visual_line(text,vp,opts,hints) == min(height-1,rows.len-i-1));
         for delta in [-100000,-3,-1,0,1,2,5,100000] {
             let at = clamp(i+delta,0,rows.len-1);
@@ -1424,6 +1440,12 @@ fn test_visual_offsets() {
         }
     }
     let opts = tui::Options {};
+    for distance in [0,1,2,7] {
+        let wrapped = tui::Options { scrolloff: distance, soft_wrap: true, .. };
+        for height in [1,2,3,6,9,24] {
+            check_visual_offsets(source,hints,wrapped,11,height);
+        }
+    }
     var vp = tui::Viewport { left: 3, .. };
     tui::measure_viewport(source,vp,opts,tui::rect(0,0,80,24));
     assert(vp.gutter == 7 && vp.width == 73 && vp.height == 23);

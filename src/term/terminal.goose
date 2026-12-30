@@ -137,7 +137,7 @@ fn mouse_event(e: Editor&, f: const tui::Frame&, key: const u8[:]) {
     }
     if e.popup.len > 0 {
         if clicked { e.popup.clear(); }
-        else if f.popup_scrollable && tui::inside(f.popup_area,x,y) {
+        else if tui::inside(f.popup_area,x,y) {
             if kind == "scroll-down" { e.popup_offset += 1; return; }
             if kind == "scroll-up" { e.popup_offset = max(0,e.popup_offset-1); return; }
         }

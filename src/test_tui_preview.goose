@@ -254,8 +254,8 @@ fn filter_tables() {
     assert(candidates.len == 1 && candidates[0] == 1);
     pick::filter_columns("Syntax symbols","method\tshow_item\nfunction\tshow","item",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
-    pick::filter_columns("Syntax workspace symbols","method\tshow_item\tmenu.rs","other %p menu",candidates,filtered);
-    assert(candidates.len == 0);
+    pick::filter_columns("Syntax workspace symbols","method\tshow_item\tmenu.rs","^sh.* %p menu",candidates,filtered);
+    assert(candidates.len == 1 && candidates[0] == 0);
     pick::filter_columns("Diagnostics","ERROR\trc\tE112\tMissing item","missing %sev err %co 11",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
     pick::filter_columns("Workspace diagnostics",diagnostics,"item %s ra %sev WARN %p main %co 012",candidates,filtered);

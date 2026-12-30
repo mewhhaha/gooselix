@@ -210,7 +210,7 @@ exec "$ORIGINAL_GIT" "$@"
     def test_dynamic_symbols(self):
         self.begin()
         self.send(b" S")
-        self.expect(b"InitialSymbol")
+        self.expect(b"0/0")
         self.send(b"ta")
         self.expect(b"TargetInitial")
         self.send(b"r")
@@ -221,10 +221,101 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertEqual(self.source.read_text(), "pr\n")
         self.assertEqual(self.other.read_text(), "symbol();\n")
 
+    def test_empty_workspace_symbol_query(self):
+        self.begin()
+        self.send(b" S")
+        self.expect(b"0/0")
+        time.sleep(0.15)
+        self.assertNotIn("workspace/symbol", (self.root / "peer.log").read_text())
+        self.send(b"ta")
+        self.expect(b"TargetInitial")
+        self.send(b"\x7f\x7f")
+        self.expect(b"InitialSymbol")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        self.transcript("query=ta\n", "query=\n")
+
+    def test_syntax_workspace_symbols(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.source.write_text("fn alpha() {}\n")
+        target = self.file("src/selected.rs", b"fn workspace_hit() {}\n")
+        self.file(".ignore", b"ignored.rs\n")
+        self.file("ignored.rs", b"fn workspace_hidden() {}\n")
+        self.start(self.source.name)
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"workspace_(hit|hidden)")
+        self.expect(b"workspace_hit")
+        self.send(b"\rcfn selected() {}\x1b[27u:wqa\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "fn alpha() {}\n")
+        self.assertEqual(target.read_text(), "fn selected() {}\n")
+        self.assertEqual((self.root / "ignored.rs").read_text(), "fn workspace_hidden() {}\n")
+
+    def test_local_syntax_symbols(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.source.write_text("fn alpha() {}\nfn beta() {}\n")
+        self.start(self.source.name)
+        self.send(b" s")
+        self.expect(b"beta")
+        self.send(b"beta %kind function\rcfn selected() {}\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "fn alpha() {}\nfn selected() {}\n")
+
+    def test_workspace_symbol_columns(self):
+        self.begin()
+        self.send(b" S")
+        self.expect(b"0/0")
+        self.send(b"needle %kind method %path more")
+        self.expect(b"Chosen")
+        self.send(b"\rcsymbol\x1b[27u:wqa\r")
+        self.finish()
+        self.transcript("workspace/symbol", "query=needle\n")
+        self.assertNotIn("%kind", (self.root / "peer.log").read_text())
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.assertEqual(self.other.read_text(), "symbol();\n")
+
+    def test_symbol_columns(self):
+        self.env["PICKER_COLUMNS"] = "1"
+        self.begin()
+        self.send(b" s")
+        self.expect(b"CurrentSymbol")
+        self.send(b"%kind class %container support")
+        self.expect(b"1/2")
+        self.send(b"\rcclass\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("textDocument/documentSymbol")
+        self.assertEqual(self.source.read_text(), "pclass\n")
+
+    def test_diagnostic_columns(self):
+        self.env["PICKER_COLUMNS"] = "1"
+        self.begin()
+        self.send(b" d")
+        self.expect(b"Adjacent failure")
+        self.send(b"%severity warn %code 73 %source lint")
+        self.expect(b"1/2")
+        self.send(b"\rcfix\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("didSave")
+        self.assertEqual(self.source.read_text(), "fix\n")
+
+    def test_workspace_diagnostic_columns(self):
+        self.env["PICKER_COLUMNS"] = "1"
+        self.begin()
+        self.send(b" D")
+        self.expect(b"3/3")
+        self.send(b"%path more %code E42")
+        self.expect(b"1/3")
+        self.send(b"\rcfix\x1b[27u:wqa\r")
+        self.finish()
+        self.transcript("didSave")
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.assertEqual(self.other.read_text(), "fix();\n")
+
     def test_cancel_symbols(self):
         self.begin()
         self.send(b" S")
-        self.expect(b"InitialSymbol")
+        self.expect(b"0/0")
         self.send(b"slow")
         until = time.monotonic() + 2
         while "query=slow" not in (self.root / "peer.log").read_text() and time.monotonic() < until:

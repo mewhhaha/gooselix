@@ -81,22 +81,34 @@ fn prompt_register_id(e: const Editor&) -> i64 {
     return -1;
 }
 
-fn prompt_history(e: Editor&, direction: i64) {
-    var values = reg::Values {};
+fn prompt_history(e: Editor&, direction: i64) -> bool {
     let id = prompt_register_id(e);
-    if id < 0 { return; }
+    if id < 0 { return false; }
+    // Changing history first aborts the current preview. An empty history
+    // returns immediately and must not reapply the line as an update.
     if is_regex_prompt(e.prompt_kind) {
         restore_prompt_ranges(e);
         restore_prompt_view(e);
     }
-    read_register(e,id,values);
-    if values.items.len == 0 { return; }
+    let entry = reg::stored(e.registers,id);
+    var values = reg::Values {};
+    var length = entry.items.end-entry.items.start;
+    if id == '#' || id == '.' { length = e.ranges.len; }
+    else if id == '%' || id == '*' || id == '+' {
+        read_register(e,id,values);
+        length = values.items.len;
+    }
+    if length == 0 { return false; }
     if e.prompt_history < 0 {
-        e.prompt_history = if direction > 0 { 0 } else { values.items.len-1 };
-    } else { e.prompt_history = clamp(e.prompt_history+direction,0,values.items.len-1); }
+        e.prompt_history = if direction > 0 { 0 } else { length-1 };
+    } else { e.prompt_history = clamp(e.prompt_history+direction,0,length-1); }
     e.prompt.clear();
-    e.prompt.append(reg::get(values,e.prompt_history));
+    if id == '#' { format(e.prompt,e.prompt_history+1); }
+    else if id == '.' { e.prompt.append(hx::fragment(e.text,e.ranges[e.prompt_history])); }
+    else if values.items.len > 0 { e.prompt.append(reg::get(values,e.prompt_history)); }
+    else { e.prompt.append(reg::stored_value(entry,e.prompt_history)); }
     e.prompt_pos = e.prompt.len;
+    return true;
 }
 
 fn finish_prompt(e: Editor&, commit: bool) {
@@ -202,8 +214,8 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
         else if is_regex_prompt(e.prompt_kind) { query_regex(e,e.prompt_kind,e.prompt,false); }
         return;
     }
-    if key == "up" || key == "C-p" { prompt_history(e,1); }
-    else if key == "down" || key == "C-n" { prompt_history(e,-1); }
+    if key == "up" || key == "C-p" { if !prompt_history(e,1) { return; } }
+    else if key == "down" || key == "C-n" { if !prompt_history(e,-1) { return; } }
     else {
         let before = e.prompt.len;
         if !line::edit(e.prompt,e.prompt_pos,key,!e.prompt_register) {

@@ -101,6 +101,8 @@ root struct Editor {
     pending: u8[>..] = [],
     pending_keys: u8[>..] = [],
     pending_ch: i64 = -1,
+    copy_data: u8[>..] = [],
+    copy_items: reg::Span[>..] = [],
     surround_positions: i64[>..] = [],
     surround_saved: hx::Range[>..] = [],
     surround_primary: i64 = 0,
@@ -241,10 +243,20 @@ fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1
     reg::read(e.registers,name,e.text,e.ranges,path::relative(e.docs[e.doc].path,e.cwd),out,limit);
 }
 
+fn register_write_error(name: i64, out: u8[>..]&) {
+    if name == '+' || name == '*' { out.append("No working clipboard provider"); }
+    else {
+        out.append("Register ");
+        push_utf8(out,name);
+        out.append(" does not support writing");
+    }
+}
+
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     if reg::write(e.registers,name,values) { return true; }
-    if name == '+' || name == '*' { fail(e,"No working clipboard provider"); }
-    else { fail(e,"Register does not support writing"); }
+    var error: u8[>..] = [];
+    register_write_error(name,error);
+    fail(e,error);
     return false;
 }
 

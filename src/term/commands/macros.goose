@@ -12,7 +12,11 @@ fn record_macro(e: Editor&) {
         let name = e.recording;
         e.recording = -1;
         if e.record_start < e.macro_keys.len { e.macro_keys.pop_n(e.macro_keys.len-e.record_start); }
-        if !reg::set(e.registers,name,e.macro_keys) { fail(e,"Cannot record to this register"); return; }
+        if !reg::set(e.registers,name,e.macro_keys) {
+            register_write_error(name,msg);
+            fail(e,msg);
+            return;
+        }
         msg.append("Recorded to register [");
         push_utf8(msg,name);
     } else {
@@ -29,7 +33,13 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     if macro.len == 0 { return; }
     for frame in e.replaying {
         if frame.name == name {
-            fail(e,"Cannot replay from a register already being replayed");
+            var msg: u8[>..] = [];
+            if name >= 0 {
+                msg.append("Cannot replay from register [");
+                push_utf8(msg,name);
+                msg.append("] because already replaying from same register");
+            } else { msg.append("Cannot replay a recursive key mapping"); }
+            fail(e,msg);
             return;
         }
     }
@@ -48,7 +58,14 @@ fn replay_macro(e: Editor&) {
     let name = selected_register(e,'@');
     var values = reg::Values {};
     read_register(e,name,values);
-    if values.items.len != 1 { fail(e,"Register is empty or has multiple entries"); return; }
+    if values.items.len != 1 {
+        var msg: u8[>..] = [];
+        msg.append("Register [");
+        push_utf8(msg,name);
+        msg.append("] empty");
+        fail(e,msg);
+        return;
+    }
     queue_macro(e,name,reg::get(values,0),count(e));
 }
 

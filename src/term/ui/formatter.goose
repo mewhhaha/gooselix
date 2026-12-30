@@ -242,14 +242,17 @@ fn wrap_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i
 fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
                end: i64, width: i64, opts: const Options&, hints: const Inlay[:],
                target: i64 = -1, target_part: i64 = -1, radius: i64 = 0) {
-    if !wraps(width, opts) {
+    let available = wrap_width(width,opts);
+    // Apart from tabs and inlays, a grapheme takes at most its UTF-8 byte
+    // length in columns. Reserve one extra column for the line ending.
+    if !opts.soft_wrap || available <= 10 ||
+       (end-start < available && hints.len == 0 && find(text[start..end],"\t") < 0) {
         rows.push(VisualLine {
             line: line, part: 0, start: start, end: end + 1,
             line_start: start, line_end: end, prefix: 0, ..
         });
         return;
     }
-    let available = wrap_width(width,opts);
     let at_text_width = available < width;
     let indent = indent_columns(text,start,end,opts.tab_width,available);
     let retained = if indent <= min(opts.max_indent_retain, available * 2 / 5) { indent } else { 0 };
@@ -372,6 +375,48 @@ fn visible_line_end(text: const u8[:], row: i64, pos: i64, revision: i64) -> i64
     if !hx::lines_indexed(text.len,revision) { return hx::line_end(text,at); }
     let next = hx::line_pos(text,row+1,revision);
     pos+hx::end_without_line_ending(text[pos..next])
+}
+
+// Between keystrokes the viewport must follow the cursor even if another
+// key arrives before the next redraw. Walk backward only as far as the
+// scrolloff window, without formatting the rows below the cursor.
+fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
+                  cursor: i64, current: i64, hints: const Inlay[:] = []) {
+    let height = max(1,vp.height);
+    let before = clamp(opts.scrolloff,0,(height-1)/2);
+    let far = height-1-clamp(opts.scrolloff,0,height/2);
+    let top = max(0,vp.top);
+    let indexed = hx::lines_indexed(text.len,opts.revision);
+    var line = current;
+    var start = if indexed { hx::line_pos(text,line,opts.revision) } else { hx::line_start(text,cursor) };
+    var end = visible_line_end(text,line,start,opts.revision);
+    var point = cursor;
+    var crossed = 0;
+    var target = if top > line { before } else { far };
+    var rows: VisualLine[>..] = [];
+    loop {
+        rows.clear();
+        format_line(rows,text,line,start,end,vp.width,opts,hints,point,-1,1);
+        var part = rows[rows.len-1].part;
+        if point < end {
+            for row in rows { if in_row(row,point) { part = row.part; break; } }
+        }
+        if line == top {
+            let distance = crossed+part-clamp(vp.wrap_offset,0,part);
+            target = clamp(distance,before,far);
+        }
+        if crossed+part >= target || line == 0 {
+            vp.top = line;
+            vp.wrap_offset = max(0,crossed+part-target);
+            vp.left = 0;
+            return;
+        }
+        crossed += part+1;
+        line -= 1;
+        end = hx::prev_grapheme(text,start,true);
+        start = if indexed { hx::line_pos(text,line,opts.revision) } else { hx::line_start(text,end) };
+        point = end;
+    }
 }
 
 // Return the index of the first row to draw. Non-wrapped documents format

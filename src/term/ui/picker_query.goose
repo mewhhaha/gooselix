@@ -62,10 +62,14 @@ fn column_pattern(c: const Columns&, field: i64) -> const u8[:] {
     c.bytes[c.offsets[field]..c.offsets[field+1]]
 }
 
+fn dynamic_name(title: const u8[:]) -> bool {
+    title == "Workspace symbols" || title == "Syntax workspace symbols"
+}
+
 fn local_pattern(c: const Columns&, title: const u8[:], field: i64) -> const u8[:] {
-    // The language server owns workspace symbol matching and may return
+    // Both the language server and the syntax regex search can return
     // names which do not contain the query as a literal subsequence.
-    if title == "Workspace symbols" && field == NAME { return ""; }
+    if dynamic_name(title) && field == NAME { return ""; }
     column_pattern(c,field)
 }
 
@@ -193,7 +197,7 @@ fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
             var pos = m.start;
             for field,i in fields {
                 let end = column_end(choices[..m.end],pos,i == fields.len-1);
-                if title != "Workspace symbols" || field != NAME {
+                if field != NAME || !dynamic_name(title) {
                     while pos < end {
                         m.length += 1;
                         pos = hx::next_grapheme(choices,pos,true);

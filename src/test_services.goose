@@ -866,6 +866,7 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.selections[0] == hx::range(7, 5));
     issue("goto_declaration");
     assert(ends_with(svc::result.path, "second.rs") && svc::result.col == 5);
+    assert(svc::result.selections[0] == hx::range(7, 5));
     issue("goto_reference");
     assert(svc::menu.items.len == 2);
     svc::clear_result();
