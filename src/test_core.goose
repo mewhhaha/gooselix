@@ -22,6 +22,7 @@ import core.auto_pairs;
 import core.case_conversion;
 import core.match_brackets;
 import core.search;
+import core.search.preview;
 import core.surround;
 import core.textobject;
 import core.movement;
@@ -996,6 +997,7 @@ fn search_tests() {
     wildcard_search_tests();
     resume_search_tests();
     selection_scan_tests();
+    preview_run_tests();
     search_placement_tests();
     var err: u8[>..] = [];
     var result: u8[>..] = [];
@@ -1212,6 +1214,58 @@ fn wildcard_search_tests() {
                     "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "abc", "a(.{0,3})b"] {
         assert(hxre::compile(p,pattern,false,true,err));
         assert(p.wildcard.left == 0);
+    }
+}
+
+fn preview_run_tests() {
+    var text: u8[>..] = [];
+    var source: hx::Range[>..] = [];
+    for i in 144 {
+        let start = text.len;
+        text.append(if i%3 == 0 { "ab🦆éabc\r\n" } else if i%3 == 1 { "🇵🇱🇦🇺👩🏼‍💻\n" } else { "aa a1234!\n" });
+        var r = hx::with_direction(hx::range(start,text.len),i%2 == 0);
+        r.old_col = i+1;
+        r.old_row = i;
+        source.push(r);
+    }
+    source.push(hx::Range { anchor:text.len, head:text.len, old_col:5, old_row:1 });
+    var err: u8[>..] = [];
+    var expected: hx::Range[>..] = [];
+    var output: hx::Range[>..] = [];
+    var runs: hx::PreviewRun[>..] = [];
+    for pattern in [".","(?s:.)","\\w+","\\b","^|$","\\r|\\n","🇦|🇺","👩|💻","\\p{M}","\\pL?",
+                    "e|́a","(?:a?|b?)*","\\A|\\z","(?:.??)","[0-9]","a\\b","nope"] {
+        assert(hx::prepare_query(text,pattern,false,err,"\r\n"));
+        for action in [hx::RegexAction.Select,hx::RegexAction.Split,hx::RegexAction.Keep,hx::RegexAction.Remove] {
+            var primary = 1;
+            let matched,overflow = hx::regex_bounded(text,source,expected,primary,action,20000);
+            assert(!overflow);
+            runs.clear();
+            var state = hx::SelectionScan { action:action, .. };
+            var boundaries = hx::GraphemeBoundaryCursor {};
+            while hx::preview_matches(text,source,runs,state,boundaries,20000,1) == hx::MatchProgress.Pending {}
+            hx::publish_preview(source,runs,output);
+            assert((output.len > 0) == matched);
+            if matched { assert(output == expected && primary == 0); }
+        }
+    }
+    text.clear();
+    text.resize(65536,'x');
+    assert(hx::prepare_query(text,"x",false,err));
+    let one = [hx::range(text.len,0)];
+    for limit in [65535,65536] {
+        runs.clear();
+        var state = hx::SelectionScan {};
+        var boundaries = hx::GraphemeBoundaryCursor {};
+        var step = hx::MatchProgress.Pending;
+        while step == hx::MatchProgress.Pending {
+            step = hx::preview_matches(text,one,runs,state,boundaries,limit,1);
+        }
+        assert((step == hx::MatchProgress.Complete) == (limit == 65536));
+        assert(runs.len == 1 && runs[0] == hx::PreviewRun { 0,1,limit });
+        hx::publish_preview(one,runs,output);
+        assert(output.len == limit);
+        for r,i in output { assert(r == hx::range(i,i+1)); }
     }
 }
 

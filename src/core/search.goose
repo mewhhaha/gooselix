@@ -613,20 +613,21 @@ struct SelectionScan {
     action: RegexAction = RegexAction.Select,
     index: i64 = 0,
     segment: i64 = -1,
+    emitted: i64 = 0,
     iter: hxre::Iter = hxre::Iter {},
 }
 
 // Anchors see the full document. A split can pause inside a delimiter
 // match, so retain the previous delimiter's end separately from iter.at.
-fn scan_selections(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
-                   state: SelectionScan&, limit: i64, deadline_ns: i64 = 0) -> MatchProgress {
+fn scan_selection_ranges<F>(text: const u8[:], ranges: const Range[:], state: SelectionScan&,
+                            limit: i64, deadline_ns: i64) -> MatchProgress {
     let action = state.action;
     var steps = 0;
     while state.index < ranges.len {
         let r = ranges[state.index];
         let end = hi(r);
         if state.segment < 0 {
-            if result.len >= limit && action != RegexAction.Select { return MatchProgress.Overflow; }
+            if state.emitted >= limit && action != RegexAction.Select { return MatchProgress.Overflow; }
             state.segment = lo(r);
             state.iter = hxre::Iter { at:state.segment, .. };
         }
@@ -640,31 +641,43 @@ fn scan_selections(text: const u8[:], ranges: const Range[:], result: Range[>..]
             }
         }
         if action == RegexAction.Split && lo(r) == end {
-            result.push(r);
+            F(r,state.index);
+            state.emitted++;
         } else {
             let hit = hxre::next_match(search_program,search_machine,text,state.iter,end,false,deadline_ns);
             if hit.start == -2 { return MatchProgress.Pending; }
             if action == RegexAction.Keep || action == RegexAction.Remove {
-                if (hit.start >= 0) != (action == RegexAction.Remove) { result.push(r); }
+                if (hit.start >= 0) != (action == RegexAction.Remove) {
+                    F(r,state.index);
+                    state.emitted++;
+                }
             } else if hit.start >= 0 {
                 if action == RegexAction.Split {
-                    if result.len >= limit { return MatchProgress.Overflow; }
-                    result.push(range(state.segment,hit.start));
+                    if state.emitted >= limit { return MatchProgress.Overflow; }
+                    F(range(state.segment,hit.start),-1);
+                    state.emitted++;
                     state.segment = hit.end;
                 } else if hit.start != end || hit.end != end {
-                    if result.len >= limit { return MatchProgress.Overflow; }
-                    result.push(range(hit.start,hit.end));
+                    if state.emitted >= limit { return MatchProgress.Overflow; }
+                    F(range(hit.start,hit.end),-1);
+                    state.emitted++;
                 }
                 continue;
             } else if action == RegexAction.Split && state.segment < end {
-                if result.len >= limit { return MatchProgress.Overflow; }
-                result.push(range(state.segment,end));
+                if state.emitted >= limit { return MatchProgress.Overflow; }
+                F(range(state.segment,end),-1);
+                state.emitted++;
             }
         }
         state.index++;
         state.segment = -1;
     }
     MatchProgress.Complete
+}
+
+fn scan_selections(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
+                   state: SelectionScan&, limit: i64, deadline_ns: i64 = 0) -> MatchProgress {
+    scan_selection_ranges(text,ranges,state,limit,deadline_ns) { r,original => result.push(r); }
 }
 
 // Source is the immutable selection from the start of the prompt. Write

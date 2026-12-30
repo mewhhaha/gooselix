@@ -6,6 +6,7 @@ import term.logging;
 import os;
 import core.selection;
 import core.search;
+import core.search.preview;
 import core.editor_config;
 import core.graphemes;
 import core.position;
@@ -208,7 +209,8 @@ root struct Editor {
     scan_doc: i64 = -1,
     more_keys: bool = false,
     scan_revision: i64 = -1,
-    scan_ranges: hx::Range[>..] = [],
+    scan_ranges: hx::PreviewRun[>..] = [],
+    scan_bounds: hx::GraphemeBoundaryCursor = hx::GraphemeBoundaryCursor {},
     prompt_primary: i64 = 0,
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,

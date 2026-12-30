@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import core.search;
+import core.search.preview;
 import platform.linux;
 import core.line_ending;
 import core.position;
@@ -186,17 +187,14 @@ fn regex_preview_tick(e: Editor&, deadline: i64) -> bool {
         ensure_cursor(e);
         return true;
     }
-    let progress = hx::scan_selections(active_text(e),e.prompt_ranges,e.scan_ranges,
-                                        e.scan,selection_limit(),deadline);
+    let progress = hx::preview_matches(active_text(e),e.prompt_ranges,e.scan_ranges,
+                                       e.scan,e.scan_bounds,selection_limit(),deadline);
     if progress == hx::MatchProgress.Pending { return false; }
     if progress == hx::MatchProgress.Overflow || e.scan_ranges.len == 0 {
         restore_prompt_ranges(e);
     } else {
         e.primary = 0;
-        hx::normalize(e.scan_ranges,e.primary);
-        hx::ensure_invariants(active_text(e),e.scan_ranges,e.primary);
-        e.ranges.clear();
-        e.ranges.append(e.scan_ranges);
+        hx::publish_preview(e.prompt_ranges,e.scan_ranges,e.ranges);
     }
     cancel_regex_preview(e);
     e.follow = true;
@@ -227,7 +225,10 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
         if searching {
             let origin = e.prompt_ranges[e.prompt_primary];
             e.motion = hx::begin_motion(active_text(e),origin,direction,e.config.wrap_search);
-        } else { e.scan = hx::SelectionScan { action:action, .. }; }
+        } else {
+            e.scan = hx::SelectionScan { action:action, .. };
+            e.scan_bounds = hx::GraphemeBoundaryCursor {};
+        }
         e.scan_doc = e.doc;
         e.scan_revision = doc.revision;
         // Scripted input already has its next key. Keep short previews

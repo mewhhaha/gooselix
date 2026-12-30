@@ -90,3 +90,15 @@ def motion_previews():
         for command in ["/", "?", "ge/", "ge?", "v?", "gev?", NO_WRAP + "?", NO_WRAP + "ge/"]:
             for prompt in prompts:
                 yield dict(input=text, ranges=[[0, 0]], primary=0, keys=command + prompt)
+
+
+def open_regex_prompts(seed=38417, count=16384):
+    rng = random.Random(seed)
+    for i in range(count):
+        spec = state(rng, ALPHABETS)
+        command = rng.choice(["s", "S", "K", "<A-K>", "%s", "%S", "%<A-s>K", "%<A-s><A-K>",
+                              "vS", "vs", "vK", "v<A-K>"])
+        pattern = rng.choice(PATTERNS)
+        # A non-editing final key leaves the preview visible. It also
+        # forces the driver to finish any outstanding scan before return.
+        yield dict(spec, keys=command + pattern + "<left>")
