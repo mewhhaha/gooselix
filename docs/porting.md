@@ -194,6 +194,26 @@ field order. The offline digests include both documents and their results.
 The runner clears desktop environment variables and uses an empty search
 path so installed terminal and clipboard programs cannot change defaults.
 
+The language configuration suite checks 342 bundled language profiles,
+202 server definitions, and 1,992 overrides and malformed inputs. It compares
+the fields used for file detection, editing, formatting, language servers
+and debug launches. Each fixture identifies a language and optionally a
+server. The reference adapter keeps just those defaults, merges each file
+with `helix_loader::merge_toml_values` at depth three, and deserializes
+the resulting `helix_core::syntax::config::Configuration`. It checks the
+acceptance decision as well as the resolved fields. The pinned digests
+also cover the inputs.
+
+```sh
+make build/test_language_config
+python3 -B tests/language_config.py --reference-dir ../helix/target/debug/deps
+```
+
+When Cargo produces multiple copies of a library for host and target, the
+comparison script follows the dependency fingerprints of `helix_core` to
+select the matching libraries.
+
+
 ## File-backed comparisons
 
 `make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, status and resulting directory tree. The ordinary test suite runs 89 focused cases.

@@ -4,6 +4,7 @@ Each adapter only invokes the reference crate and serializes its public
 results. It runs in a temporary directory, using pre-built dependencies.
 """
 
+import json
 import os
 import subprocess
 
@@ -415,6 +416,30 @@ fn main() -> io::Result<()> {
 """
 
 
+def linked_libraries(deps, lib, entries, parents):
+    """Match the target dependency when Cargo also built a host copy."""
+    def fingerprint(path):
+        crate, suffix = path.stem[3:].rsplit("-", 1)
+        for package in (crate, crate.replace("_", "-")):
+            item = deps.parent / ".fingerprint" / f"{package}-{suffix}" / f"lib-{crate}"
+            if item.is_file():
+                return item
+
+    for parent in parents:
+        path = fingerprint(parent)
+        if path is None or not path.with_suffix(".json").exists():
+            continue
+        metadata = json.loads(path.with_suffix(".json").read_bytes())
+        for _, name, _, number in metadata.get("deps", []):
+            if name != lib:
+                continue
+            tag = number.to_bytes(8, "little").hex()
+            matched = [entry for entry in entries if (fp := fingerprint(entry)) and fp.read_text() == tag]
+            if matched:
+                return matched
+    return entries
+
+
 def compile_adapter(deps, tmp, name, source, libraries):
     path = tmp / f"{name}.rs"
     path.write_text(source)
@@ -424,10 +449,14 @@ def compile_adapter(deps, tmp, name, source, libraries):
         "-L",
         f"dependency={deps}",
     ]
+    selected = []
     for lib in libraries:
         entries = list(deps.glob(f"lib{lib}-*.rlib"))
+        if len(entries) > 1:
+            entries = linked_libraries(deps, lib, entries, selected)
         if len(entries) != 1:
             raise ValueError(f"{deps} needs exactly one compiled {lib} library")
+        selected.append(entries[0])
         cmd.extend(["--extern", f"{lib}={entries[0]}"])
     subprocess.run([*cmd, path, "-o", tmp / name], cwd=tmp, check=True)
     return tmp / name
