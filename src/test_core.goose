@@ -43,6 +43,7 @@ fn main() {
     pattern_tests();
     literal_tests();
     character_class_tests();
+    repetition_tests();
     var program = hxre::Program {};
     var err: u8[>..] = [];
     assert(hxre::compile(program,"(?i)A[0-9]+|b{3,5}",true,false,err));
@@ -509,6 +510,50 @@ fn character_class_tests() {
     assert(hx::compile_rope_regex(p,".{10121}",false,true,err));
     assert(!hx::compile_rope_regex(p,".{10122}",false,true,err));
     assert(err == "error building NFA");
+}
+
+fn repetition_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    // A failed end assertion just after the first character must not
+    // suppress a successful assertion on the next empty line.
+    let rows = "abc\n\na\n";
+    assert(hxre::compile(p,"^(.?)$",false,false,err) && p.run.atom < 0);
+    let empty = hxre::find_match(p,m,rows,0,rows.len,true);
+    assert(empty.start == 4 && empty.end == 4);
+    hxre::capture_slots(m,empty.trail,p.groups.len);
+    assert(m.slots[2] == 4 && m.slots[3] == 4);
+    assert(hxre::compile(p,"^.?$",false,false,err) && p.run.atom >= 0);
+    let same = hxre::find_match(p,m,rows,0,rows.len,false);
+    assert(same.start == empty.start && same.end == empty.end);
+    check_match("aβγδεζ!","\\w{2,4}\\b","γδεζ");
+    check_match("ab cd ef","(?s).{2,7}?\\b","ab");
+    check_match("ab cd ef","(?s).{2,7}\\b","ab cd ");
+
+    // A near miss reaches the maximum at 4096 characters. The left edge
+    // must then cross that window before the next possible line start.
+    var text: u8[>..] = [];
+    text.resize(4097,'x');
+    text.append("\r\n");
+    for _ in 4096 { text.append("π"); }
+    let end = text.len;
+    text.append("\r\n");
+    assert(hxre::compile(p,"^.{4096}$",false,true,err) && p.run.atom >= 0);
+    var it = hxre::Iter {};
+    var slides = 0;
+    loop {
+        let hit = hxre::resume_match(p,m,text,it,1);
+        if hit.start == -2 {
+            if it.sliding { slides += 1; }
+            continue;
+        }
+        assert(hit.start == 4099 && hit.end == end);
+        break;
+    }
+    assert(slides > 0);
+    assert(hxre::compile(p,"[a-z]{50000}",false,false,err));
+    assert(hxre::find_match(p,m,text,0,text.len,false).start == -1);
 }
 
 fn search_tests() {

@@ -97,7 +97,19 @@ struct Prefix {
 }
 struct Endings { ranks: i64[4] = [-1;4] }
 
+struct Run {
+    atom: i64 = -1,
+    low: i64 = 1,
+    high: i64 = 1,
+    greedy: bool = true,
+    before: i64 = -1,
+    before_flags: i64 = 0,
+    after: i64 = -1,
+    after_flags: i64 = 0,
+}
+
 root struct Program {
+    run: Run = Run {},
     at: i64 = 0,
     nodes: Node[>..] = [],
     members: Member[>..] = [],

@@ -179,6 +179,55 @@ fn literal_plan(p: Program&) -> bool {
     return true;
 }
 
+fn unwrap_group(p: const Program&, input: i64) -> i64 {
+    var id = input;
+    while id >= 0 {
+        let n = p.nodes[id];
+        if n.kind != Kind.Group || n.group != 0 || n.next >= 0 { break; }
+        id = n.value;
+    }
+    return id;
+}
+
+// A single scalar predicate, possibly repeated and anchored on either
+// side, needs just one active window rather than a thread per repetition.
+fn run_plan(p: Program&, expression: i64) -> bool {
+    if p.groups.len != 1 { return false; }
+    var id = unwrap_group(p,expression);
+    if id < 0 { return false; }
+    var run = Run {};
+    if p.nodes[id].kind == Kind.Look {
+        run.after = p.nodes[id].value;
+        run.after_flags = p.nodes[id].flags;
+        id = unwrap_group(p,p.nodes[id].next);
+        if id < 0 { return false; }
+    }
+    let item = p.nodes[id];
+    if item.next >= 0 {
+        let first = p.nodes[item.next];
+        if first.kind != Kind.Look || first.next >= 0 { return false; }
+        run.before = first.value;
+        run.before_flags = first.flags;
+    }
+    if item.kind == Kind.Repeat {
+        id = unwrap_group(p,item.value);
+        if id < 0 || p.nodes[id].next >= 0 || item.high == 0 { return false; }
+        run.low = item.low;
+        run.high = item.high;
+        run.greedy = item.greedy;
+    }
+    let kind = p.nodes[id].kind;
+    if kind != Kind.Literal && kind != Kind.Class && kind != Kind.Dot { return false; }
+    for op,i in p.ops {
+        if op.kind == kind {
+            run.atom = i;
+            p.run = run;
+            return true;
+        }
+    }
+    false
+}
+
 fn add_leading(p: Program&, op: Op) {
     let first = if (op.flags & BYTE_MATCH) != 0 { op.value } else { leading_byte(op.value) };
     p.leading[first] = true;
@@ -352,6 +401,7 @@ fn smart_literals(p: const Program&) -> bool {
 fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&,
            workspace: bool = false) -> bool {
     p.at = 0;
+    p.run = Run {};
     p.entry = 0;
     p.work = 0;
     p.nodes.clear();
@@ -410,7 +460,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     if literal_plan(p) { return true; }
     if p.error.len > 0 { err.append(p.error); return false; }
     if !alternative_plan(p) {
-        if p.ops.len > MAX_THREADS {
+        if !run_plan(p,expression_id) && p.ops.len > MAX_THREADS {
             fail_size(p);
             err.append(p.error);
             return false;

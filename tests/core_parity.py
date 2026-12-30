@@ -38,6 +38,7 @@ EXPECTED = {
     "paths": "203b43a05b2ecf15d28a3c5032a43b7482effdbee327062b3be41119ba6a2c02",
     "ranking": "91a711a162838241e44167bdf29ce31895d61348fd092e9a4345299bc67859cd",
     "fixed": "894a46e057c1219847b109ae8bb463639950105f93a6501db8139ae87184dfc1",
+    "runs": "77cef573248ad3b8b8687707ffa8a991b5fceef1beb7f3cac8249031d66e0b91",
     "classes": "7e682595bbf1fbb123be99aec722d73950fb90cbf886d014ac323ce886b6184a",
     "limits": "6cb2ead1918e18f2973f1f35330f651e54868fc3df1d3f9275b516c0bb8b0b3b",
 }
@@ -540,6 +541,55 @@ def regex_classes():
     return cases
 
 
+def regex_runs():
+    # Confirm the direct scalar-run scanner and the capture-preserving
+    # Thompson path handle skipped rows, overlapping windows and anchors.
+    rng = random.Random(1703)
+    cases = []
+    for pattern in [
+        "^.?$", "^(.?)$", "^(a?)$", "^(?:a?|b)$", "^([a-z]?)$", "^a{0,2}$",
+        "^(a{0,2})$", r"^(\w{0,2})$",
+    ]:
+        for i, body in enumerate([
+            "aa\n", "aaa\r\n", "aaa\n\n", "aaa\r\n\r\n", "abc\n\na\n", "abc\r\n\r\na\r\n",
+            "xβΣ\n\n\n", "abc\n\nb\nc\n",
+        ]):
+            cases.append(f"R\t{i % 2}\t{pattern}\t{body}")
+    looks = [
+        "", "", "", "", "", "^", "$", r"\A", r"\z", r"\b", r"\B", r"\b{start}",
+        r"\b{end}", r"\b{start-half}", r"\b{end-half}",
+    ]
+    atoms = [
+        ".", ".", "a", "Σ", "β", r"\w", r"\W", r"\d", r"\s", "[a-z]", "[[:lower:]]",
+        r"\pL", r"\p{Greek}", r"\P{scx=Greek}", "[α-ω]", r"[\w--\d]", "[^b]",
+    ]
+    repeats = [
+        "?", "??", "*", "*?", "+", "+?", "{0}", "{3}", "{0,}", "{1,}?",
+        "{0,3}?", "{2,4}", "{2,4}?", "{7,15}", "{0,1}", "{1,2}", "{1,}",
+    ]
+    inputs = [
+        "", "a" * 19, "abcde fgh", "ab\r\nabc\r\na\n", "aAaBb cKzⅠΩωKςΣσſİıμΜßẞµ",
+        "\r\n", "     a\n \r\n   b", "aβγδεζ!", "abaA 123 - ωΩ, 世😀\n\nΣΣΣσ",
+        "ΔδÉéẞſK 1-2\n🏳️‍🌈\nABCabc",
+    ]
+    while len(cases) < 2048:
+        atom = rng.choice(atoms)
+        if rng.random() < 0.2:
+            atom = rng.choice(["(?:", "(?i:", "(?-i:"]) + atom + ")"
+        flags = rng.choice(["", "(?i)", "(?-u)", "(?i-u)", "(?s)", "(?iUs)", "(?-m)", "(?-R)"])
+        pattern = flags + rng.choice(looks) + atom + rng.choice(repeats) + rng.choice(looks)
+        cases.append(f"R\t{len(cases) % 2}\t{pattern}\t{rng.choice(inputs)}")
+
+    for atom, maximum in [
+        (r"(?-u)\w", 109224), (r"(?-u)\s", 131069), (r"(?-u)\d", 145632),
+        ("[a-z]", 145632), ("[0-9_A-Z]", 119154), ("[a]", 327673), ("[é]", 163836),
+    ]:
+        cases.extend(f"R\t0\t{atom}{{{count}}}\tq" for count in (maximum, maximum + 1))
+    for atom, maximum in [(".", 10082), ("(?s).", 10443), ("(?R).", 9744), ("[a-z]", 93620)]:
+        cases.extend(f"R\t0\t{atom}{{0,{count}}}\tq" for count in (maximum, maximum + 1))
+    return cases
+
+
 def regex_limits():
     # Maximum exact-repeat count for the forward and reverse Thompson
     # builders in the fork. The target rejects each pattern immediately.
@@ -698,6 +748,7 @@ def main():
             ("regex", regex),
             ("fixed", fixed_literals),
             ("classes", regex_classes),
+            ("runs", regex_runs),
             ("limits", regex_limits),
             ("alternatives", alternatives),
             ("unicode", unicode_properties),

@@ -161,6 +161,15 @@ fn classes_fit(p: const Program&) -> bool {
     // terminal match state separately so cache keys start at state 3.
     var states = 3;
     var extra = 16+32;
+    // The forward prefix also saves both ends of the overall capture.
+    // For byte ranges and singleton classes, the forward body is the
+    // same size. A bounded quantifier adds one common exit and, when its
+    // required count is zero, an empty prefix.
+    var same = true;
+    if p.run.atom >= 0 && p.run.high > p.run.low {
+        states += 1;
+        if p.run.low == 0 && p.run.high > 1 { states += 1; }
+    }
     for op in p.ops {
         if op.kind == Kind.Class {
             let set = p.sets[op.value];
@@ -174,6 +183,7 @@ fn classes_fit(p: const Program&) -> bool {
                 states += 2;
                 extra += 8*spans.len;
             } else {
+                same = false;
                 if cache.len == 0 { cache.resize(1000,Suffix {}); }
                 let count,edges = unicode_cost(cache,spans,states);
                 states += count;
@@ -187,16 +197,18 @@ fn classes_fit(p: const Program&) -> bool {
                 states += 2;
                 extra += 8*(1+excluded);
             } else {
+                same = false;
                 states += 29+excluded;
                 extra += 4*(9+excluded);
             }
         } else if op.kind == Kind.Literal {
-            let _,cost = literal_cost(op.value,op.flags);
+            let forward,cost = literal_cost(op.value,op.flags);
+            if forward != cost { same = false; }
             states += cost/32;
             extra += cost%32;
         } else if op.kind == Kind.Look { states += 1; }
         else if op.kind == Kind.Split { states += 1; extra += 8; }
         if states*32+extra > limit { return false; }
     }
-    true
+    return !same || states*32+extra+64 <= limit;
 }

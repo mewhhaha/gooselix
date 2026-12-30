@@ -25,6 +25,7 @@ struct Iter {
     matched: i64 = 0,
     converted: i64 = 0,
     priority: i64 = -1,
+    sliding: bool = false,
 }
 
 root struct Machine {
@@ -346,12 +347,91 @@ fn scan_alternatives(p: const Program&, m: Machine&, text: const u8[:], it: Iter
     return best;
 }
 
+// Only the earliest eligible start can win. Extend it until the longest
+// admissible end is known (or the first one for a lazy quantifier). If a
+// bounded window reaches its maximum with no valid end, slide the start
+// over previously tested scalars. Each scalar enters and leaves at most
+// once, including near misses such as 2047 characters against .{2048}.
+fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    let run = p.run;
+    let op = p.ops[run.atom];
+    let byte = (op.flags & BYTE_MATCH) != 0;
+    var at = if it.resume < 0 { it.at } else { it.resume };
+    var start = if it.resume < 0 { it.at } else { it.converted };
+    var count = if it.resume < 0 { 0 } else { it.matched };
+    var best = if it.resume < 0 { Hit {} } else { it.best };
+    var sliding = it.resume >= 0 && it.sliding;
+    it.resume = -1;
+    var check = if deadline_ns > 0 { at+1024 } else { end+1 };
+    while at <= end {
+        if at >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = at;
+                it.converted = start;
+                it.matched = count;
+                it.best = best;
+                it.sliding = sliding;
+                return Hit { start:-2, .. };
+            }
+            check = at+1024;
+        }
+        if sliding {
+            start = if byte { start+1 } else { hx::next_char(text,start) };
+            count -= 1;
+            sliding = count > 0 && run.before >= 0 &&
+                      !check_assertion(text,start,run.before,run.before_flags);
+            // Advancing the left edge can traverse an entire bounded
+            // window while the right edge is fixed. Count both edges.
+            if deadline_ns > 0 { check -= 1; }
+            continue;
+        }
+        if count == 0 {
+            let limit = min(check,end);
+            if p.anchored && at > 0 {
+                if !p.multiline { break; }
+                while at < limit && text[at-1] != '\n' && (!p.crlf || text[at-1] != '\r') {
+                    at += 1;
+                }
+            } else if run.low > 0 && p.filter_start {
+                while at < limit && !p.leading[text[at]] { at += 1; }
+            }
+            start = at;
+            if at >= check { continue; }
+        }
+        let eligible = count > 0 || run.before < 0 || check_assertion(text,at,run.before,run.before_flags);
+        if eligible && count >= run.low &&
+           (run.after < 0 || check_assertion(text,at,run.after,run.after_flags)) {
+            best = Hit { start:start,end:at, .. };
+            if !run.greedy { return best; }
+        }
+        if at == end { break; }
+        if count == run.high {
+            if best.start >= 0 { break; }
+            sliding = true;
+            continue;
+        }
+        var ch: i64 = text[at];
+        var next = at+1;
+        if !byte && ch >= 128 { ch,next = hx::decode_char(text,at); }
+        if next > end { break; }
+        if eligible && (byte || text[at] < 128 || next > at+1) && consumes(p,op,ch) {
+            count += 1;
+        } else {
+            if best.start >= 0 { break; }
+            count = 0;
+        }
+        at = next;
+    }
+    return best;
+}
+
 fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
     if p.literal.len != 0 { return scan_literal(p,text,it,end,deadline_ns); }
     if p.symbols.len != 0 { return scan_symbols(p,m,text,it,end,deadline_ns); }
     if p.prefixes.len != 0 { return scan_alternatives(p,m,text,it,end,deadline_ns); }
+    if p.run.atom >= 0 { return scan_run(p,text,it,end,deadline_ns); }
     var at = it.at;
     var best = Hit {};
     if it.resume >= 0 {
@@ -381,6 +461,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         }
         if best.start < 0 {
             if m.queue.len == 0 && at < end {
+                let previous = at;
                 let limit = min(check,end);
                 if p.anchored && at > 0 {
                     if !p.multiline { break; }
@@ -390,6 +471,9 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                 } else if p.filter_start {
                     while at < limit && !p.leading[text[at]] { at += 1; }
                 }
+                // Failed assertions may have marked this epoch even with
+                // no live threads. A skipped position is a new closure.
+                if at != previous { m.epoch += 1; }
                 if at >= check { continue; }
             }
             enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
