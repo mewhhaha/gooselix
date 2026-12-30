@@ -28,6 +28,7 @@ struct Breakpoint {
 var stack_pool = slice_pool<ThreadStack> {};
 var frame_pool = slice_pool<Frame> {};
 var field_pool = slice_pool<Field> {};
+var scope_pool = slice_pool<u64> {};
 var sync_pool = slice_pool<Sync> {};
 
 struct Session {
@@ -175,7 +176,7 @@ fn invalidate() {
     next_generation++;
     svc_pool::release(svc_pool::byte_pool, session().vars);
     svc_pool::release(field_pool, session().var_rows);
-    svc_pool::release(svc_pool::integer_pool, session().scopes);
+    svc_pool::release(scope_pool, session().scopes);
     svc_pool::release(field_pool, session().scope_names);
     svc_pool::release(field_pool, session().scope_rows);
     session().scope_first = 0;

@@ -100,6 +100,12 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     if !current(meta) { return; }
     if meta.method == msg::SetBreakpoints { receive_breakpoints(meta, null, message); return; }
     if meta.method == msg::Initialize { fail_startup(message); return; }
+    // A failed variables request leaves the scope header in place.
+    // Other responses in the same four-request window still contribute.
+    if meta.method == msg::Variables && meta.context >= 0 {
+        receive_variables(null,meta.context);
+        return;
+    }
     var line: u8[>..] = [];
     if meta.method == msg::ConfigurationDone {
         if !active() { return; }
@@ -107,14 +113,14 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     } else if meta.method == msg::Launch || meta.method == msg::Attach {
         format(line, "Failed to start debugging session: ", message);
     } else if meta.method == msg::StackTrace { format(line, "Failed to get stack frames: ", message); }
+    else if meta.method == msg::Scopes { format(line, "Failed to get scopes: ", message); }
     else if meta.method == msg::Threads { format(line, "Failed to get threads: ", message); }
     else if meta.method == msg::Pause { format(line, "Failed to pause: ", message); }
     else if resumes(meta.method) && meta.method != msg::Restart {
         format(line, "Failed to resume debugger: ", message);
     } else { format(line, "Debug adapter ", meta.method, ": ", message); }
     svc::status(line, event::Severity.Error);
-    if meta.method == msg::Variables && meta.context >= 0 { receive_variables(null, meta.context); }
-    else if meta.method == msg::Launch || meta.method == msg::Attach || meta.method == msg::Disconnect {
+    if meta.method == msg::Launch || meta.method == msg::Attach || meta.method == msg::Disconnect {
         answer_parent(false, message);
         reset();
     } else if meta.method == msg::Terminate {
@@ -126,6 +132,10 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
 fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
     if !current(meta) { return; }
     let method = meta.method;
+    if method == msg::Scopes || method == msg::Variables {
+        let tag,optional = dap_wire::response_type(method);
+        if !dap_wire::decode(tag,body,optional) { dispatch_error(meta,"invalid response"); return; }
+    }
     if method == msg::Initialize { initialized(body); }
     else if method == msg::Launch || method == msg::Attach { answer_parent(true, ""); }
     else if method == msg::SetBreakpoints { receive_breakpoints(meta, body); }

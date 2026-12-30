@@ -6172,6 +6172,7 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(dap::stack_pool);
     assert_reusable(dap::field_pool);
     assert_reusable(dap::sync_pool);
+    assert_reusable(dap::scope_pool);
     print("Multiple server and adapter sessions passed (shutdown ", elapsed, " ms)");
 }
 
@@ -6251,7 +6252,7 @@ fn test_dap_lifecycle() {
     dap::begin_stop(5);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20}]}}");
     dap::request_variables();
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3}]}}");
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3,\"expensive\":false}]}}");
     let selected = dap::session().generation;
     let stopped = dap::session().stop_generation;
     assert(dap::session().scope_sent == 1);
@@ -6728,6 +6729,83 @@ fn lsp_progress_cases() {
     assert_reusable(svc::work_bytes);
 }
 
+// Read the actual frame and scope references from each outgoing packet.
+fn request_reference(packet: rpc::Packet, key: const u8[:], out: u8[>..]&) {
+    let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+    assert(ok);
+    var nodes: json::WireNode[>..] = [];
+    var strings: u8[>..] = [];
+    let root,error = json::parse(body,nodes,strings);
+    assert(error.len == 0);
+    rpc::value(out,json::member(json::member(root,"arguments"),key));
+}
+
+fn variable_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        var doc: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let root,err = json::parse(line,doc,decoded);
+        assert(err.len == 0);
+        let id,_ = json::as_u64(json::member(root,"frame"));
+        svc::clear_result();
+        let wire .= dap::wire();
+        wire.handle = 1;
+        wire.seq = 0;
+        dap::session().stage = dap::Stage.Paused;
+        dap::session().has_thread = true;
+        dap::session().selected = 0;
+        svc_pool::push(dap::frame_pool,dap::session().frames,dap::Frame {
+            id:id, name:dap::Field {}, path:dap::Field {}, line:0, col:0, ..
+        });
+        dap::request_variables();
+        var out: u8[>..] = [];
+        out.append("[[");
+        assert(wire.packets.len == 1);
+        request_reference(rpc::packets(wire)[0],"frameId",out);
+        let scope = rpc::take_request(wire,1);
+        let body .= json::member(root,"scopes");
+        if rpc::nonnull(body) { dap::dispatch_response(scope,body); }
+        else { dap::dispatch_error(scope,"scope unavailable"); }
+        let responses .= json::member(root,"responses");
+        var first = 1;
+        while first < wire.packets.len {
+            let end = wire.packets.len;
+            assert(end-first <= 4);
+            for i in first..end {
+                out.push(',');
+                request_reference(rpc::packets(wire)[i],"variablesReference",out);
+            }
+            for i in end-first {
+                let seq = rpc::packets(wire)[end-i-1].request;
+                let meta = rpc::take_request(wire,seq);
+                let result .= rpc::nth(responses,meta.context);
+                if rpc::nonnull(result) { dap::dispatch_response(meta,result); }
+                else { dap::dispatch_error(meta,"scope unavailable"); }
+            }
+            first = end;
+        }
+        assert(wire.pending.len == 0);
+        out.append("],");
+        var status: u8[>..] = [];
+        var failed = false;
+        while event::pending(svc::messages) > 0 {
+            let level,_ = event::receive(svc::messages,status);
+            if level == event::Severity.Error { failed = true; }
+        }
+        if failed { out.append("null"); }
+        else { json::format_string(out,svc::result.popup); }
+        out.push(']');
+        print(out);
+        wire.handle = 0;
+        dap::reset();
+    }
+    assert_reusable(dap::scope_pool);
+    assert_reusable(dap::field_pool);
+}
+
 fn position_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -6932,6 +7010,7 @@ fn main() {
         if av[1] == "--lsp-progress" { lsp_progress_cases(); return; }
         if av[1] == "--dap-breakpoints" { breakpoint_cases(); return; }
         if av[1] == "--dap-positions" { position_cases(); return; }
+        if av[1] == "--dap-variables" { variable_cases(); return; }
         if av[1] == "--dap-threads" { thread_cases(); return; }
         if av[1] == "--dap-progress" { progress_cases(); return; }
         if av[1] == "--file-interest" { file_interest_cases(); return; }

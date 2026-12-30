@@ -206,7 +206,7 @@ fn variable_popup() {
     svc::show("Variables", text);
 }
 
-fn fetch_variables(reference: i64, scope: i64) -> bool {
+fn fetch_variables(reference: u64, scope: i64) -> bool {
     var params: u8[>..] = [];
     format(params, "{\"variablesReference\":", reference, "}");
     guarded(msg::Variables, params, scope)
@@ -224,7 +224,7 @@ fn pump_variables() {
         let next = session().scope_sent;
         if next >= session().scopes.len || next >= session().scope_first + 4 { return; }
         session().scope_sent++;
-        if !fetch_variables(svc_pool::view(svc_pool::integer_pool, session().scopes)[next], next) { svc_pool::view(field_pool, session().scope_rows)[next] = Field {}; }
+        if !fetch_variables(svc_pool::view(scope_pool, session().scopes)[next], next) { svc_pool::view(field_pool, session().scope_rows)[next] = Field {}; }
     }
     variable_popup();
 }
@@ -232,13 +232,11 @@ fn pump_variables() {
 fn receive_scopes(body: json::WireNode?) {
     var item .= rpc::first(json::member(body, "scopes"));
     while item {
-        let reference = rpc::integer(item, "variablesReference");
-        if reference > 0 {
-            let key = store(session().vars, rpc::string(item, "name"));
-            svc_pool::push(svc_pool::integer_pool, session().scopes, reference);
-            svc_pool::push(field_pool, session().scope_names, key);
-            svc_pool::push(field_pool, session().scope_rows, Field { -1, 0 });
-        }
+        let reference,_ = json::as_u64(json::member(item,"variablesReference"));
+        let key = store(session().vars, rpc::string(item, "name"));
+        svc_pool::push(scope_pool, session().scopes, reference);
+        svc_pool::push(field_pool, session().scope_names, key);
+        svc_pool::push(field_pool, session().scope_rows, Field { -1, 0 });
         item .= item.next;
     }
     pump_variables();
@@ -251,8 +249,8 @@ fn receive_variables(body: json::WireNode?, scope: i64) {
     while item {
         var label: u8[>..] = [];
         label.append(rpc::string(item, "name"));
-        let typ = rpc::string(item, "type");
-        if typ.len > 0 { format(label, ": ", typ); }
+        let typ,typed = json::as_string(json::member(item,"type"));
+        if typed { format(label, ": ", typ); }
         format(label, " = ", rpc::string(item, "value"));
         let row = store(session().vars, label);
         svc_pool::push(field_pool, session().var_rows, row);
