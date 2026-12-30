@@ -114,6 +114,21 @@ ink="#001122"
         self.assertIn("rust/example.rs:1:4: expected not function but got function", output)
         self.assertIn("3 of 3 assertion(s) wrong", output)
 
+    @unittest.skipUnless(RUNTIME and (Path(RUNTIME) / "grammars/markdown_inline.so").exists(),
+                         "needs Markdown grammars")
+    def test_dump_complete_document(self):
+        (self.queries.parent / "markdown").mkdir()
+        (self.queries.parent / "markdown.inline").mkdir()
+        (self.queries.parent / "markdown/injections.scm").write_text(
+            '((inline) @injection.content (#set! injection.language "markdown.inline") (#set! injection.include-unnamed-children))\n')
+        (self.queries.parent / "markdown.inline/highlights.scm").write_text(
+            '(code_span) @markup.raw.inline\n')
+        src = self.root / "example.md"
+        src.write_text("".join(f"- text `tag{i}`.\n" for i in range(164)))
+        dump = self.invoke("highlight-check", "--dump", "markdown", src, native=True)
+        self.assertEqual(dump.count("markup.raw.inline\t"), 164)
+        self.assertIn('markup.raw.inline\t"`tag163`"', dump)
+
     def test_query_skip(self):
         self.assertIn("Skipped 1", self.invoke("query-check", "rust"))
 

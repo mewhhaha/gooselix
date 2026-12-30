@@ -7,7 +7,6 @@ import core.comment;
 import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.layers;
-import core.syntax.query_result;
 import core.syntax.transport;
 import core.unicode_tables;
 import stdx.path;
@@ -169,33 +168,16 @@ fn highlight_file(file: const u8[:], language: const u8[:], dump: bool,
         print(path,": skipped ('",language,"' grammar not built)");
         return true;
     }
-    if !ts::highlights(language,text,0,text.len,revision,0,marks) && ts::last_error.len > 0 {
-        print(file,": ",ts::last_error);
-        return false;
-    }
+    var stack: ts::Layer[>..] = [];
+    var ranges: ts::Span[>..] = [];
     var spans: Winning[>..] = [];
     var edges: i64[>..] = [];
-    if dump {
-        // Entering an injection splits a highlight even when the child
-        // language has no matching capture or its parser is unavailable.
-        var stack: ts::Layer[>..] = [];
-        var ranges: ts::Span[>..] = [];
-        if ts::layers(language,text,0,text.len,revision,stack,ranges,true) {
-            for layer in stack {
-                var caps: ts::Capture[>..] = [];
-                if ts::layer_query(layer,ranges,text,"highlights",0,text.len,revision,caps) {
-                    for &c in caps {
-                        if starts_with(c.name,"_") { edges.push(c.start); }
-                    }
-                }
-                for span in ranges[layer.first..layer.past] {
-                    edges.push(span.start);
-                    edges.push(span.end);
-                }
-            }
-        }
-        sort(edges) { a,b => a < b };
+    if !ts::layers(language,text,0,text.len,revision,stack,ranges,true) ||
+       (!ts::highlight_stack(stack,ranges,text,0,text.len,revision,0,marks,dump,edges) && ts::last_error.len > 0) {
+        print(file,": could not highlight ",ts::last_error);
+        return false;
     }
+    sort(edges) { a,b => a < b };
     winning_spans(marks,edges,spans);
     if dump {
         var escaped: u8[>..] = [];

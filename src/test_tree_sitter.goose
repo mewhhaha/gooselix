@@ -221,6 +221,11 @@ fn main() {
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
     assert(ts::installed());
+    let macros = "macro_rules! current { ($editor:expr) => {{ let view = $crate::view_mut!($editor); }}; }";
+    var macro_marks: ts::Mark[>..] = [];
+    assert(ts::highlights("rust",macros,0,macros.len,-1,0,macro_marks));
+    assert(scope_count(macros,macro_marks,"variable.parameter","$editor") == 2);
+    assert(scope_count(macros,macro_marks,"variable","editor") == 0);
     let rust = "fn sum(x: i32) -> i32 { x + 1 }";
     let js = "function add(x, y) { return x + y; }";
     let python = "def test_sum(a, b):\n    return a + b";

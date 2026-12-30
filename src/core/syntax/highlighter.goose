@@ -442,7 +442,7 @@ fn mark_before(a: const Mark&, b: const Mark&) -> bool {
 }
 
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
-               revision: i64, out: Mark[>..]&) -> bool {
+               revision: i64, out: Mark[>..]&, dump: bool, edges: i64[>..]&, child_spans: const Span[:]) -> bool {
     var highlights: Capture[>..] = [];
     if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
     var marks: Mark[>..] = [];
@@ -453,13 +453,17 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
+        if dump && starts_with(c.name,"_") { edges.push(c.start); }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
-    resolve_marks(marks,layer_ranges(layer,spans),out);
+    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans);
     true
 }
 
-fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&) {
+fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
+                 child_spans: const Span[:] = no_ranges) {
+    var child = 0;
+    var limit = 0;
     sort(marks) { a,b => mark_before(a,b) };
     var i = 0;
     while i < marks.len {
@@ -480,7 +484,14 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&) {
             if latest >= marks[best].index || marks[i].pattern > marks[best].pattern { best = i; }
             i += 1;
         }
-        if !starts_with(marks[best].name,"_") { include_mark(out,ranges,marks[best]); }
+        // The query iterator yields a host capture starting at the
+        // injection boundary, but consumes interior ones while the
+        // child layer owns their bytes.
+        while child < child_spans.len && child_spans[child].start < start {
+            limit = max(limit,child_spans[child].end);
+            child += 1;
+        }
+        if end > limit && !starts_with(marks[best].name,"_") { include_mark(out,ranges,marks[best]); }
     }
 }
 
@@ -513,12 +524,39 @@ fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
     if !layers(language,text,first,past,revision,stack,spans) { return false; }
+    var unused: i64[>..] = [];
+    return highlight_stack(stack,spans,text,first,past,revision,colors,out,false,unused);
+}
+
+// A full-file capture dump uses the metadata stack, which includes
+// injection boundaries even for a missing child parser. A viewport
+// only needs its visible layers and never collects event positions.
+fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:], first: i64,
+                   past: i64, revision: i64, colors: i64, out: Mark[>..]&,
+                   dump: bool, edges: i64[>..]&) -> bool {
     var parsed = false;
     let begin = out.len;
     var events: RainbowCapture[>..] = [];
     var captures: Capture[>..] = [];
+    var children: Span[>..] = [];
+    var next = 1;
     for layer,i in stack {
-        if layer_marks(layer,spans,text,first,past,revision,out) { parsed = true; }
+        children.clear();
+        // Layer construction visits parents breadth first. The ranges of
+        // a combined injection can interleave with other children.
+        while next < stack.len && stack[next].parent == i {
+            let item = stack[next];
+            children.append(spans[item.first..item.past]);
+            next += 1;
+        }
+        sort(children) { a,b => a.start < b.start };
+        if dump {
+            for span in spans[layer.first..layer.past] {
+                edges.push(span.start);
+                edges.push(span.end);
+            }
+        }
+        if layer_marks(layer,spans,text,first,past,revision,out,dump,edges,children) { parsed = true; }
         if colors <= 0 { continue; }
         captures.clear();
         if layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
