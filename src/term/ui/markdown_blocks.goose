@@ -217,8 +217,8 @@ fn md_code(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, c
     var tag = 0;
     if fenced {
         let language = trim(body[first.content+count..first.end]);
-        while tag < language.len && !is_space(language[tag]) && language[tag] != ',' { tag += 1; }
-        plan.source.append(language[..tag]);
+        tag = language.len;
+        plan.source.append(language);
     } else {
         md_strip(plan.source,body,first,need+4,true);
         any = true;

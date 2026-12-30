@@ -17,7 +17,7 @@ import core.syntax.transport;
 import core.syntax;
 
 struct FencedCode {
-    first: i64, past: i64, language: u8[..64] = "", language_id: i64 = -1,
+    first: i64, past: i64, language_id: i64 = -1, goose: bool = false,
     raw_start: i64 = 0, raw_end: i64 = 0,
     swatch_start: i64 = 0, swatch_end: i64 = 0,
     tab_start: i64 = 0, tab_end: i64 = 0,
@@ -131,10 +131,16 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
     markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles);
 }
 
-fn md_text(doc: Markdown&, text: const u8[:], style: Style) {
+fn md_text(doc: Markdown&, text: const u8[:], style: Style, info: bool = false) {
     var p = 0;
     var start = 0;
     while p < text.len {
+        if info && text[p] == '\\' && p+1 < text.len && text[p+1] < 128 && hx::char_is_punctuation(text[p+1]) {
+            append_markdown(doc,text[start..p],style);
+            start = p+1;
+            p += 2;
+            continue;
+        }
         if text[p] == '&' {
             let semi = find(text[p..min(p+34,text.len)],";");
             if semi > 1 {
@@ -145,7 +151,7 @@ fn md_text(doc: Markdown&, text: const u8[:], style: Style) {
                     if entity > 0x1fffff { push_utf8(bytes,entity >> 21); }
                     append_markdown(doc,text[start..p],style);
                     // A standalone zero-width entity produces no cell.
-                    if entity > 0x1fffff || entity < 128 || ((hx::unicode_attrs(entity)>>13)&3) != 0 {
+                    if info || entity > 0x1fffff || entity < 128 || ((hx::unicode_attrs(entity)>>13)&3) != 0 {
                         append_markdown(doc,bytes,style);
                     }
                     p += semi+1;
@@ -231,11 +237,20 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
 
 // highlighted_code_block uses normal text beneath a grammar's captures.
 // Unrecognized and plain code samples retain the raw Markdown style.
-fn code_base(theme: const Theme&, code: FencedCode&) -> Style {
-    if code.language.len > 0 && code.language != "plaintext" && code.language != "text" {
-        code.language_id = ts::injection_language(code.language);
-        if code.language_id >= 0 && ts::available(syntax::language_name(code.language_id)) {
+fn code_base(theme: const Theme&, code: FencedCode&, tag: const u8[:], word: const u8[:]) -> Style {
+    code.goose = word == "goose" || starts_with(word,"goose,");
+    if tag.len > 0 && !code.goose {
+        let hit = ts::injection_match(tag);
+        if hit.language >= 0 && ts::available(syntax::language_name(hit.language)) {
+            code.language_id = hit.language;
             return get_style(theme,"ui.text");
+        }
+        // The lexical fallback is useful for whole language IDs and
+        // aliases. A substring alone (e.g. "tex" within "plaintext")
+        // should not apply an unrelated lexer to an unparsed example.
+        if hit.start == 0 && (hit.length == word.len ||
+                             (hit.length < word.len && word[hit.length] == ',')) {
+            code.language_id = hit.language;
         }
     }
     get_style(theme,"markup.raw.inline")
@@ -243,17 +258,20 @@ fn code_base(theme: const Theme&, code: FencedCode&) -> Style {
 
 fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: const u8[:]) {
     var code = FencedCode { first: doc.text.len, past: 0, .. };
-    if tag.len > 0 && tag.len <= code.language.cap && doc.code.len < 16 {
-        code.language.append(tag);
-        to_lower(code.language);
-    }
+    // The syntax loader matches the full, case-sensitive info string.
+    // Only the color preview uses the first whitespace-delimited word.
+    let annotate = tag.len > 0 && doc.code.len < 16;
+    var past = 0;
+    while past < tag.len && !hx::char_is_space(hx::char_at(tag,past)) { past = hx::next_char(tag,past); }
+    let word = tag[..past];
     code.swatch_start = doc.offsets.len;
     code.tab_start = doc.tabs.len;
     // Both Markdown::dimensions and its syntax display replace tabs
     // by four spaces, independent of indentation and tab stops. Keep
     // the original source for grammars where a literal tab matters.
-    let style = code_base(theme,code);
-    if find(source,"\t") < 0 { color_code(doc,theme,source,tag,style,true); }
+    let style = if annotate { code_base(theme,code,tag,word) }
+                else { get_style(theme,"markup.raw.inline") };
+    if find(source,"\t") < 0 { color_code(doc,theme,source,word,style,true); }
     else {
         var expanded: u8[>..] = [];
         var start = 0;
@@ -265,9 +283,9 @@ fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: 
             start = i+1;
         }
         expanded.append(source[start..]);
-        color_code(doc,theme,expanded,tag,style,true);
+        color_code(doc,theme,expanded,word,style,true);
     }
-    if code.language.len > 0 && code.first < doc.text.len {
+    if annotate && code.first < doc.text.len {
         code.past = doc.text.len;
         code.swatch_end = doc.offsets.len;
         code.tab_end = doc.tabs.len;
@@ -342,7 +360,12 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
         } else if kind == BlockKind.Code {
             if pending.text.len == 0 { md_prefix(pending,depth); }
             if ev.value >= 0 {
-                markdown_code(doc,theme,content[ev.value..],content[..ev.value]);
+                let info = content[..ev.value];
+                if contains(info,'&') || contains(info,'\\') {
+                    var decoded = Markdown {};
+                    md_text(decoded,info,Style {},true);
+                    markdown_code(doc,theme,content[ev.value..],decoded.text);
+                } else { markdown_code(doc,theme,content[ev.value..],info); }
                 doc.text.push('\n');
             }
             let _ = md_pending(doc,pending,depth > 0);
@@ -421,12 +444,13 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
                    else { doc.text[code.first..code.past] };
         if i >= 16 || text.len > budget { break; }
         budget -= text.len;
-        if code.language == "plaintext" || code.language == "text" { continue; }
         var opts = Options {};
-        if code.language == "goose" { opts.language.append("goose"); }
+        if code.goose { opts.language.append("goose"); }
         else {
             if code.language_id < 0 { continue; }
-            opts.language.append(syntax::language_name(code.language_id));
+            let language = syntax::language_name(code.language_id);
+            if language.len > opts.language.cap { continue; }
+            opts.language.append(language);
         }
         opts.revision = preview_revision(f,text);
         var cache = LineCache {};

@@ -201,8 +201,16 @@ Popup Markdown handles nested emphasis and strikethrough,
 ATX and Setext headings, reference links, character references, block
 quotes, tight and loose lists, and indented and fenced code. Link and
 image labels are displayed without loading the destinations. The renderer
-keeps a single styled page and its line breaks in memory between frames.
-Theme and color setting changes invalidate the page. A resize reflows it.
+matches language IDs and injection expressions against the full decoded
+fence label, preserving case. The color preview uses the first word.
+Labels up to 64 KiB can select syntax, and the most common short labels
+use a bounded lookup table. Without a grammar, a complete language ID
+or alias at the start of the label can still select lexical highlighting.
+
+The renderer caches signature help separately so scrolling through it
+can reuse the completion documentation. Each cache retains up to 4 MiB
+of content, styles and line breaks. Theme, syntax and color settings
+invalidate the cached content. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. Very small viewports omit borders to conserve space.
 

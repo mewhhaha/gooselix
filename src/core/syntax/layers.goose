@@ -27,7 +27,8 @@ struct Candidate {
     start: i64, end: i64, index: i64, pattern: i64, used: bool = false,
     same_match: bool = false,
 }
-struct Alias { name: u8[..96] = "", language: i64 = -1 }
+struct InjectionMatch { language: i64 = -1, start: i64 = 0, length: i64 = 0 }
+struct Alias { name: u8[..96] = "", result: InjectionMatch = InjectionMatch {} }
 struct InjectionPattern { language: i64, starts: u64, first: i64, past: i64 }
 var aliases: Alias[>..] = [];
 var alias_patterns: InjectionPattern[>..] = [];
@@ -51,8 +52,7 @@ fn injection_patterns() {
         if !hxre::compile(regex,pattern,false,false,err) { continue; }
         let first = alias_literals.len;
         var starts: u64 = 0;
-        if regex.literal.len > 0 && !regex.ascii_fold && regex.boundaries == 0 {
-            if regex.literal.len > 96 { continue; }
+        if regex.literal.len > 0 && regex.literal.len <= 96 && !regex.ascii_fold && regex.boundaries == 0 {
             alias_literals.append(regex.literal);
             starts = 1 << (regex.literal[0]&63);
         } else if regex.filter_start || regex.prefixes.len > 0 || regex.symbols.len > 0 {
@@ -64,9 +64,15 @@ fn injection_patterns() {
 }
 
 fn injection_language(name: const u8[:]) -> i64 {
-    if name.len == 0 || name.len > 96 { return -1; }
+    injection_match(name).language
+}
+
+fn injection_match(name: const u8[:]) -> InjectionMatch {
+    // Fence info strings can include long option lists. Match the whole
+    // label without retaining oversized strings in the hot alias table.
+    if name.len == 0 || name.len > 65536 { return InjectionMatch {}; }
     let id = syntax::language_id(name);
-    if id >= 0 { return id; }
+    if id >= 0 { return InjectionMatch { language:id, length:name.len, .. }; }
     if alias_generation != syntax::generation { injection_patterns(); }
     // Keep accepting new aliases after a file with many distinct fences.
     let first = (hash(name)&511) as i64;
@@ -74,36 +80,40 @@ fn injection_language(name: const u8[:]) -> i64 {
     for offset in 4 {
         let i = (first+offset)&511;
         if aliases[i].name.len == 0 { slot = i; break; }
-        if aliases[i].name == name { return aliases[i].language; }
+        if aliases[i].name == name { return aliases[i].result; }
     }
     var bytes: u64 = 0;
     for b in name { bytes |= 1 << (b&63); }
     var regex = hxre::Program {};
     var machine = hxre::Machine {};
     var err: u8[>..] = [];
-    var best = -1;
-    var longest = 0;
+    var best = InjectionMatch {};
     for pattern in alias_patterns {
         if pattern.starts != 0 && (pattern.starts&bytes) == 0 { continue; }
+        var start = 0;
         var length = pattern.past-pattern.first;
         if length > 0 {
-            if length <= longest || find(name,alias_literals[pattern.first..pattern.past]) < 0 { continue; }
+            if length <= best.length { continue; }
+            start = find(name,alias_literals[pattern.first..pattern.past]);
+            if start < 0 { continue; }
         } else {
             err.clear();
             if !hxre::compile(regex,syntax::language(pattern.language).injection_regex,false,false,err) { continue; }
             let hit = hxre::find_match(regex,machine,name,0,name.len,false);
             if hit.start < 0 { continue; }
+            start = hit.start;
             length = hit.end-hit.start;
         }
-        if length > longest {
-            longest = length;
-            best = pattern.language;
-            if longest == name.len { break; }
+        if length > best.length {
+            best = InjectionMatch { language:pattern.language, start:start, length:length };
+            if length == name.len { break; }
         }
     }
-    aliases[slot].name.clear();
-    aliases[slot].name.append(name);
-    aliases[slot].language = best;
+    if name.len <= aliases[slot].name.cap {
+        aliases[slot].name.clear();
+        aliases[slot].name.append(name);
+        aliases[slot].result = best;
+    }
     best
 }
 

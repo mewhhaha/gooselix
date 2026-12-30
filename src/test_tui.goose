@@ -936,7 +936,15 @@ fn test_injection_aliases() {
     assert(syntax::language_name(ts::injection_language("zjsonc")) == "jsonc");
     assert(syntax::language_name(ts::injection_language("ck")) == "chuck");
     assert(syntax::language_name(ts::injection_language("ck-x")) == "c");
+    for _ in 2 {
+        let hit = ts::injection_match("rust python");
+        assert(hit.language == syntax::language_id("python") && hit.start == 5 && hit.length == 6);
+    }
     var label: u8[>..] = [];
+    for _ in 128 { label.push('z'); }
+    label.append(" rust");
+    let tail = ts::injection_match(label);
+    assert(tail.language == syntax::language_id("rust") && tail.start == 129 && tail.length == 4);
     for i in 550 {
         label.clear();
         format(label,"zzz",i);
@@ -1113,6 +1121,16 @@ fn test_markdown_syntax() {
     let paren = tui::overlay_at(code_cursor,doc.spans,find(doc.text,"("));
     let scope = if ts::available("rust") { "ui.text" } else { "markup.raw.inline" };
     assert(paren.fg == tui::get_style(f.theme,scope).fg);
+    // The full unescaped label controls syntax. Color previews consult
+    // only the first whitespace-delimited word, retaining punctuation.
+    tui::parse_markdown(doc,f.theme,"~~~r&#117;st,no_run\nx\n~~~\n~~~js\nx\n~~~\n~~~RUST\nx\n~~~\n~~~rust python\nx\n~~~");
+    assert(doc.code.len == 4);
+    assert(doc.code[0].language_id == syntax::language_id("rust"));
+    assert(doc.code[1].language_id == syntax::language_id("javascript"));
+    assert(doc.code[2].language_id == (if ts::available("r") { syntax::language_id("r") } else { -1 }));
+    assert(doc.code[3].language_id == (if ts::available("python") { syntax::language_id("python") } else { -1 }));
+    tui::parse_markdown(doc,f.theme,"~~~Css options\nx { color: #abc }\n~~~\n~~~css,options\ny { color: #abc }\n~~~",true,false);
+    assert(doc.text == "x { color: ■ #abc }\n\ny { color: #abc }");
 }
 
 fn test_example_pressure() {
