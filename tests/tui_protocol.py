@@ -379,8 +379,12 @@ render = true
         self.assertTrue("".join(rows[0]).rstrip().endswith("测"))
         self.assertIn("↪ 试 oui", "".join(rows[1]))
         self.assertIn("│   ↪ ", "".join(rows[3]))
-        self.send(b"jzt")
+        # The cursor location changes on j. Its status update need not
+        # share a terminal frame with the following viewport adjustment.
+        self.send(b"j")
         terminal.Terminal.expect(self, b"1:12")
+        self.send(b"zt")
+        terminal.Terminal.expect(self, "↪ 试 oui".encode())
         self.assertIn("↪ 试 oui", "".join(rows[0]))
         self.send(b":q!\r")
         self.finish()
