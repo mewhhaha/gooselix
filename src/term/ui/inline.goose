@@ -80,7 +80,7 @@ fn source_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, next: i64
 // final EOF cell. Even a single oversized grapheme makes progress.
 fn wrap_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
               at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:]) -> i64 {
-    let next,_ = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,tab_width,
+    let next,_,_ = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,tab_width,
                           hints,first_inlay(hints,first));
     next
 }
@@ -108,13 +108,15 @@ fn plain_break(text: const u8[:], first: i64, edge: i64, end: i64,
     edge
 }
 
+// Return the next source gap, hint index and end of the lookahead.
+// An edit inside the lookahead can move a word onto the previous row.
 fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
             at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:],
-            initial: i64) -> i64,i64 {
+            initial: i64) -> i64,i64,i64 {
     let room = available - prefix;
     if room >= 8 && room <= end - first && (initial >= hints.len || hints[initial].pos > first + room) {
         let stop = plain_break(text, first, first + room, end, at_text_width, max_wrap);
-        if stop >= 0 { return stop, initial; }
+        if stop >= 0 { return stop, initial, first + room; }
     }
     var p = first;
     var col = prefix;
@@ -140,14 +142,14 @@ fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64
             // inside the viewport can therefore end beyond the edge.
             if col < available && boundary {
                 if virtual { hint += 1; }
-                return after,hint;
+                return after,hint,after;
             }
             // Count a wide grapheme crossing the edge before deciding
             // whether the word should start on the next visual row.
             let extent = if col < available { col+width_here } else { col };
             if (word > first || word_hint > initial) && (word < p || word_hint < hint) &&
-               extent-word_col <= max_wrap { return word,word_hint; }
-            break;
+               extent-word_col <= max_wrap { return word,word_hint,after; }
+            return p,hint,after;
         }
         col += width_here;
         p = after;
@@ -155,5 +157,5 @@ fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64
         if ending { break; }
         if boundary { word = p; word_col = col; word_hint = hint; }
     }
-    return p,hint;
+    return p,hint,p;
 }

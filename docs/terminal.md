@@ -30,6 +30,10 @@ long wrapped lines, it retains up to 4,096 complete-row checkpoints across
 the formatter checks eight bytes at a time and looks back only far
 enough to find a word that can move to the next row. It checks for a
 combining mark beyond the edge before taking this shortcut.
+[Checkpoints](../src/view/wrap.goose) on lines without annotations
+survive edits, undo and redo if the formatter's word and grapheme
+lookahead stayed entirely before the first change. This lets typing near
+the end of a long line resume from an earlier row.
 A checkpoint inside an inlay stores the source byte,
 its place in the virtual text and the retained indentation. Unicode
 whitespace and leading hints contribute to that indentation. A newline

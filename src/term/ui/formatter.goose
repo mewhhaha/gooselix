@@ -10,6 +10,7 @@ import core.movement;
 import core.position;
 import core.selection;
 import view.graphics;
+import view.wrap;
 import view.gutter;
 import tui.buffer;
 import tui.text;
@@ -175,72 +176,6 @@ fn cached_line_at(text: const u8[:], cache: LineCache&, row: i64, revision: i64)
     cache.first_byte
 }
 
-// Port of helix-core/doc_formatter.rs's bounded checkpoint cache. A
-// checkpoint starts a complete visual row, after word-boundary lookahead.
-// Inline text can change independently of the document revision. Retain
-// an annotated checkpoint only while its exact layout is still available.
-const WRAP_INTERVAL = 1024;
-const WRAP_LINES = 16;
-const WRAP_POINTS = 256;
-struct WrapPoint { byte: i64 = 0, part: i64 = 0, hint: i64 = -1, retained: i64 = 0 }
-struct WrapIndex {
-    revision: i64 = -1, start: i64 = 0, end: i64 = 0,
-    geometry: WrapGeometry = WrapGeometry {},
-    count: i64 = 0, interval: i64 = WRAP_INTERVAL, used: i64 = 0,
-}
-var wrap_clock = 0;
-var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
-var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
-
-fn wrap_index(revision: i64, start: i64, end: i64, geometry: WrapGeometry, hint: i64) -> i64 {
-    wrap_clock += 1;
-    var oldest = 0;
-    for &entry,i in wrap_entries {
-        if entry.revision == revision && entry.start == start && entry.end == end && entry.geometry == geometry {
-            entry.used = wrap_clock;
-            return i;
-        }
-        if entry.used < wrap_entries[oldest].used { oldest = i; }
-    }
-    wrap_entries[oldest] = WrapIndex { revision: revision, start: start, end: end, geometry: geometry,
-                                       count: 1, used: wrap_clock, .. };
-    wrap_points[oldest*WRAP_POINTS] = WrapPoint { byte: start, hint: if geometry.hints > 0 { hint } else { -1 }, .. };
-    oldest
-}
-
-fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
-    let base = index*WRAP_POINTS;
-    var low = 0;
-    var high = wrap_entries[index].count;
-    while low < high {
-        let mid = low+(high-low)/2;
-        let p = wrap_points[base+mid];
-        if (part >= 0 && p.part <= part) || (part < 0 && p.byte <= byte) { low = mid+1; }
-        else { high = mid; }
-    }
-    var at = max(0,low-1);
-    let cutoff = wrap_points[base+at].part-radius;
-    while at > 0 && wrap_points[base+at].part > cutoff { at -= 1; }
-    wrap_points[base+at]
-}
-
-fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64) {
-    let row .= wrap_entries[index];
-    let base = index*WRAP_POINTS;
-    let prev = wrap_points[base+row.count-1];
-    let next = if row.geometry.hints > 0 { hint } else { -1 };
-    if byte-prev.byte+next-prev.hint < row.interval { return; }
-    if row.count == WRAP_POINTS {
-        // Preserve checkpoints all the way back to column zero, increasing
-        // their spacing instead of dropping the beginning of a long line.
-        row.count /= 2;
-        for i in row.count { wrap_points[base+i] = wrap_points[base+i*2]; }
-        row.interval *= 2;
-    }
-    wrap_points[base+row.count] = WrapPoint { byte: byte, part: part, hint: next, retained: retained };
-    row.count += 1;
-}
-
 // A hard line break in an annotation splits its document line even when
 // soft wrapping is disabled. None of the fragments has a wrap prefix.
 fn unwrapped_line(rows: VisualLine[>..]&, line: i64, start: i64, end: i64, hints: const Inlay[:]) {
@@ -302,6 +237,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     var part = initial.part;
     var hint = if initial.hint >= 0 { initial.hint } else { next };
     var retained = initial.retained;
+    var through = initial.through;
     var marker = 0;
     loop {
         let hard = hint > 0 && hints[hint-1].pos == first && hints[hint-1].newline;
@@ -309,9 +245,10 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
             if part == 0 || hard { retained = retained_indent(text,first,end,opts.tab_width,limit,hints,hint); }
             marker = min(text_width(opts.wrap_indicator,retained,opts.tab_width),available-1-retained);
         }
-        if index >= 0 { record_wrap(index,first,part,hint,retained); }
+        if index >= 0 { record_wrap(index,first,part,hint,retained,through); }
         let prefix = if part == 0 || hard { 0 } else { marker + retained };
-        let p,past = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints,hint);
+        let p,past,looked = wrap_gap(text,first,end,prefix,available,at_text_width,max_wrap,opts.tab_width,hints,hint);
+        through = max(through,looked);
         let row = VisualLine {
             line: line, part: part, start: first, end: p,
             line_start: start, line_end: end, prefix: prefix,

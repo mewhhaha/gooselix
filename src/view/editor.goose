@@ -20,6 +20,7 @@ import loader.walk;
 import term.settings;
 import view.document;
 import view.graphics;
+import view.wrap;
 import view.jump;
 import view.register;
 import view.tree;
@@ -662,6 +663,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     hx::apply_window(e.text_bytes,e.window,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
+        tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
         finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
     }
@@ -675,9 +677,14 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         return;
     }
     checkpoint(e);
+    let old = e.docs[e.doc].revision;
+    var first = active_text(e).len;
     let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,e.text_bytes,e.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
-            if before { map_view_positions(e.tree,e.views,e.doc,src,t,e.docs[e.doc].revision); }
+            if before {
+                if t.edits.len > 0 { first = min(first,t.edits[0].start); }
+                map_view_positions(e.tree,e.views,e.doc,src,t,old);
+            }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
     };
     if !moved || (require_all && !complete) {
@@ -685,6 +692,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         if !moved { return; }
     }
     changed(e);
+    tui::advance_wraps(first,old,e.docs[e.doc].revision);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);
     finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
 }

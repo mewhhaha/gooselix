@@ -1,6 +1,7 @@
 import term.logging;
 import term.terminal;
 import term.render;
+import term.ui.formatter;
 import tui.buffer;
 import term.application;
 import term.application.event_batch;
@@ -599,7 +600,85 @@ fn completion_capacity_tests() {
     svc::stop();
 }
 
+// A checkpoint before an edit can still depend on the word after it.
+// Compare retained windows with new layouts after edits and history travel.
+fn wrap_edit_tests() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config, history:history, registers:registers, .. };
+    editor::init(e);
+    var initial: u8[>..] = [];
+    for _ in 1200 { initial.append("one two three λ\té🍎abcdefghi + "); }
+    editor::switch(e,editor::new_buffer(e,"wrap.txt",initial));
+
+    fn check() {
+        let text = editor::active_text(e);
+        let rev = e.docs[e.doc].revision;
+        var cached: tui::VisualLine[>..] = [];
+        var full: tui::VisualLine[>..] = [];
+        for width in [13,43,117] {
+            var opts = tui::Options { soft_wrap: true, revision: rev, .. };
+            cached.clear();
+            full.clear();
+            tui::format_line(cached,text,0,0,text.len,width,opts,[],text.len,-1,12);
+            opts.revision = -1;
+            tui::format_line(full,text,0,0,text.len,width,opts,[],text.len,-1,12);
+            assert(cached[..] == full[..]);
+        }
+    }
+
+    fn insert(at: i64, data: const u8[:]) {
+        var t = hx::Transaction {};
+        hx::change(t,at,at,data);
+        assert(editor::apply(e,t));
+    }
+
+    fn retained() -> i64 {
+        for entry in tui::wrap_entries {
+            if entry.revision == e.docs[e.doc].revision && entry.geometry.width == 43 {
+                return entry.count;
+            }
+        }
+        0
+    }
+
+    check();
+    let count = retained();
+    assert(count > 20);
+    insert(initial.len,"tail");
+    insert(initial.len+4,"́");
+    assert(retained() >= count-1);
+    check();
+    editor::checkpoint(e);
+    // Mutate the lookahead of a saved row boundary. A combining
+    // scalar can extend the last grapheme examined by the old layout.
+    var pos = 0;
+    for entry,i in tui::wrap_entries {
+        if entry.revision == e.docs[e.doc].revision && entry.geometry.width == 43 {
+            let at = i*tui::WRAP_POINTS + 12;
+            pos = tui::wrap_points[at].through;
+            break;
+        }
+    }
+    assert(pos > 10000);
+    insert(pos,"́");
+    assert(retained() == 12);
+    check();
+    editor::checkpoint(e);
+    editor::travel(e,-2);
+    assert(editor::active_text(e) == initial && retained() == 12);
+    check();
+    editor::travel(e,2);
+    assert(retained() == 12);
+    check();
+    insert(0,"    ");
+    assert(retained() == 0);
+    check();
+}
+
 fn main() {
+    wrap_edit_tests();
     macro_input_tests();
     completion_capacity_tests();
     interactive_insert_tests();

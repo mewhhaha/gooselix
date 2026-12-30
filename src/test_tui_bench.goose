@@ -166,6 +166,8 @@ fn main() {
     giant_line(false);
     giant_line(true);
     wrapped_cursor();
+    wrapped_edits("alpha+beta+2+","ASCII",revision);
+    wrapped_edits("漢字の長い行","CJK",revision);
     annotated_frames(false);
     annotated_frames(true);
     annotated_line();
@@ -497,6 +499,27 @@ fn giant_line(wrapped: bool) {
         }
         print(if wrapped { "wrapped line " } else { "one long line " },label," ",(clock_ns()-start)/1000/frames," us/frame");
     }
+}
+
+fn wrapped_edits(fragment: const u8[:], label: const u8[:], revision: i64&) {
+    var data: u8[>..] = [];
+    while data.len < 1048576 { data.append(fragment); }
+    var rows: tui::VisualLine[>..] = [];
+    revision++;
+    var opts = tui::Options { soft_wrap: true, revision: revision, .. };
+    let start = clock_ns();
+    tui::format_line(rows,data,0,0,data.len,120,opts,[],data.len,-1,40);
+    let warm = clock_ns();
+    for _ in 24 {
+        rows.clear();
+        tui::advance_wraps(data.len,revision,revision+1);
+        data.push('b');
+        revision++;
+        opts.revision = revision;
+        tui::format_line(rows,data,0,0,data.len,120,opts,[],data.len,-1,40);
+        assert(rows.len > 0 && rows[rows.len-1].end == data.len+1);
+    }
+    print("wrapped ",label," 1 MiB ",(warm-start)/1000," us initially, ",(clock_ns()-warm)/24000," us/edit");
 }
 
 fn preview_frames() {
