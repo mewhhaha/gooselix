@@ -123,6 +123,24 @@ fn scalar(t: Tree&, id: i64, raw: const u8[:]) -> bool {
     return raw.len <= t.limit-t.data.len && datetime(raw,t.data);
 }
 
+// The TOML deserializer accepts comments and line breaks around the
+// equals sign in an inline table, even though a top-level assignment
+// must stay on one line. Dots within the key still follow the key grammar.
+fn inline_assignment(body: const u8[:], start: i64) -> i64,i64 {
+    var p = start;
+    while p < body.len {
+        let c = body[p];
+        if c == '=' || c == '#' || c == '\n' { break; }
+        if c == '"' || c == '\'' {
+            p = string_end(body,p);
+            if p < 0 { return -1,-1; }
+        } else { p += 1; }
+    }
+    let eq = skip(body,p);
+    if eq == body.len || body[eq] != '=' { return -1,-1; }
+    return p,skip(body,eq+1);
+}
+
 recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:]) -> bool {
     if id < 0 || raw.len == 0 { return false; }
     let map = raw[0] == '{';
@@ -136,16 +154,15 @@ recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:]) -> bool {
     let body = raw[1..raw.len-1];
     var p = skip(body,0);
     while p >= 0 && p < body.len {
-        let end = value_end(body,p,true);
-        if end <= p { return false; }
         var child = -1;
         if map {
-            let eq = key_end(body[..end],p,'=');
-            if eq < 0 { return false; }
-            child = path_entry(t,id,body[p..eq],false,false);
-            p = eq+1;
-            while p < end && (body[p] == ' ' || body[p] == '\t') { p += 1; }
+            let key,start = inline_assignment(body,p);
+            if key <= p { return false; }
+            child = path_entry(t,id,body[p..key],false,false);
+            p = start;
         } else { child = new_entry(t,id,"",Kind.Text); }
+        let end = value_end(body,p,true);
+        if end <= p { return false; }
         if !parse_value(t,child,body[p..end]) { return false; }
         p = advance(body,end);
     }
@@ -160,7 +177,7 @@ fn document(t: Tree&, text: const u8[:]) -> i64 {
     if root < 0 { return -1; }
     var parent = root;
     var r = Reader {};
-    while next(text,r) {
+    while next(text,r,false) {
         t.error = r.key_start;
         let key = text[r.key_start..r.key_end];
         if r.header {

@@ -896,6 +896,8 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             '[editor.gutter]\nlayout = []',
             '[editor.cursor-shape]\ninsert = "unknown"',
             '[keys.normal]\nx = "invalid_command"',
+            '[keys.normal]\nx = ": q"',
+            '[keys.normal]\nx = ":quit\\nignored"',
             '[keys.normal]\nF25 = "yank"',
             '[keys.normal]\nC-C-j = "yank"',
             '[keys.normal]\nC-unknown = "yank"',

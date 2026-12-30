@@ -2,6 +2,7 @@
 // typed visitor as :set. Preserve the distinction between 1 and 1.0.
 namespace toml;
 import std;
+import math;
 
 fn decimal_digits(raw: const u8[:], at: i64) -> i64 {
     if at >= raw.len || !ascii::is_digit(raw[at]) { return -1; }
@@ -19,7 +20,8 @@ fn decimal_digits(raw: const u8[:], at: i64) -> i64 {
 fn float_value(raw: const u8[:]) -> f64, bool {
     if raw.len == 0 { return 0.0,false; }
     let at = if raw[0] == '-' || raw[0] == '+' { 1 } else { 0 };
-    if raw[at..] == "nan" || raw[at..] == "inf" { return parse_flt(raw); }
+    if raw[at..] == "nan" { return if raw[0] == '-' { -NAN } else { NAN },true; }
+    if raw[at..] == "inf" { return parse_flt(raw); }
     var p = decimal_digits(raw,at);
     if p < 0 || p == raw.len || (raw[at] == '0' && p > at+1) { return 0.0,false; }
     if raw[p] == '.' {
@@ -32,10 +34,12 @@ fn float_value(raw: const u8[:]) -> f64, bool {
         p = decimal_digits(raw,p);
     }
     if p != raw.len { return 0.0,false; }
-    if !contains(raw,'_') { return parse_flt(raw); }
     var number: u8[>..] = [];
-    for c in raw { if c != '_' { number.push(c); } }
-    parse_flt(number)
+    if contains(raw,'_') {
+        for c in raw { if c != '_' { number.push(c); } }
+    }
+    let f,ok = parse_flt(if number.len == 0 { raw } else { number[..] });
+    return f,ok && is_finite(f);
 }
 
 fn two_digits(s: const u8[:], at: i64, maximum: i64) -> i64 {

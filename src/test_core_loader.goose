@@ -114,7 +114,18 @@ fn test_toml_tree() {
     let second,present = json::as_string(json::member(one.next,"value"));
     assert(present && second == "two");
 
-    for invalid in ["a=1\na=2", "[a]\n[a]", "a.b=1\n[a]", "a={b=1,b=2}", "a={}\na.x=1", "a=1\na.b=1",
+    var multiline = toml::Tree {};
+    let id = toml::document(multiline,"[a]\n''={x # comment\n= # next\n +nan, y=-nan, z=-inf,}\n");
+    assert(id == 0);
+    let empty = toml::member(multiline,toml::member(multiline,id,"a"),"");
+    assert(empty > 0 && multiline.entries[empty].count == 3);
+    let x = multiline.entries[toml::member(multiline,empty,"x")].number;
+    let y = multiline.entries[toml::member(multiline,empty,"y")].number;
+    let z = multiline.entries[toml::member(multiline,empty,"z")].number;
+    assert(x != x && y != y && z < -1e300);
+
+    for invalid in ["a=1e309", "a=-1e800", "a=\n1", "a={x= #no value\n}", "a={x\n.y=1}",
+                    "a=1\na=2", "[a]\n[a]", "a.b=1\n[a]", "a={b=1,b=2}", "a={}\na.x=1", "a=1\na.b=1",
                     "a.b=1\na=2", "a=[1,,2]", "a=0b10.1", "a=1_2e+", "a=-01.2", "a=2021-02-29", "a=25:30"] {
         var bad = toml::Tree {};
         assert(toml::document(bad,invalid) < 0);

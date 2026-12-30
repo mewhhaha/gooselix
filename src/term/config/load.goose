@@ -4,6 +4,7 @@
 namespace config;
 import os;
 import json;
+import core.command_line;
 import loader.toml_tree;
 import lsp.jsonrpc;
 import platform.process;
@@ -26,10 +27,8 @@ struct MapNode {
 fn valid_action(command: const u8[:]) -> bool {
     if command.len == 0 { return false; }
     if command[0] == ':' {
-        let line = trim(command[1..]);
-        var end = 0;
-        while end < line.len && line[end] > ' ' { end += 1; }
-        return keys::typed(line[..end]) >= 0;
+        let name,_,_ = cmdline::split_command(command[1..]);
+        return name.len > 0 && keys::typed(name) >= 0;
     }
     if command[0] != '@' { return keys::static_id(command) >= 0; }
     var key: u8[>..] = [];
