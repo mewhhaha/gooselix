@@ -50,14 +50,17 @@ fn identifier_bucket(text: const u8[:]) -> i64 {
     hash
 }
 
+// Return whether every visible reference is resolved independently of
+// declarations before the beginning of this query window.
 fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i64,
-              out: Mark[>..]&, locals: Span[>..]&) {
+              out: Mark[>..]&, locals: Span[>..]&, edge: i64 = 0) -> bool {
     var order: Ordered[>..] = [];
     source_order(captures,order);
     var scopes: Scope[>..] = [Scope { end: text.len, barrier: 0 }];
     var defs: Definition[>..] = [];
     var buckets: i64[1024] = [-1;1024];
     var i = 0;
+    var complete = true;
     while i < order.len {
         let start = order[i].start;
         let end = order[i].end;
@@ -88,18 +91,22 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
             buckets[bucket] = defs.len-1;
         } else {
             var n = buckets[bucket];
+            var covered = scope.barrier >= edge;
             while n >= 0 {
                 let def = defs[n];
                 if def.first < scope.barrier { break; }
                 if def.scope_end >= end && def.past <= start && text[def.first..def.past] == word {
                     locals.push(Span { start: start, end: end, .. });
                     mark(out,start,end,captures[def.kind].name[17..],1000000);
+                    covered = covered || def.first >= edge;
                     break;
                 }
                 n = def.next;
             }
+            if !covered { complete = false; }
         }
     }
+    complete
 }
 
 // helix-core/src/syntax.rs::rainbow_highlights_uncached runs a single
@@ -147,13 +154,14 @@ fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
 struct Prefix {
     language: u8[..64] = "",
     revision: i64,
-    start: i64, edge: i64,
+    start: i64, edge: i64, stored: i64,
     defs: i64, count: i64,
     scopes: i64, depth: i64,
     used: i64,
 }
 const PREFIX_BYTES = 16*1024*1024;
 const PREFIX_LIMIT = 4;
+const PREFIX_PAGE = 65536;
 var prefixes: Prefix[>..] = [];
 var prefix_source: u8[>..] = [];
 var prefix_generation: i64 = -1;
@@ -173,49 +181,62 @@ fn evict_prefix() {
     let old = prefixes[victim];
     prefixes[victim] = prefixes[prefixes.len-1];
     prefixes.pop_n(1);
-    prefix_source[old.start..prefix_source.len-old.edge].move_from(prefix_source[old.start+old.edge..]);
-    prefix_source.pop_n(old.edge);
+    prefix_source[old.start..prefix_source.len-old.stored].move_from(prefix_source[old.start+old.stored..]);
+    prefix_source.pop_n(old.stored);
     prefix_definitions[old.defs..prefix_definitions.len-old.count].move_from(prefix_definitions[old.defs+old.count..]);
     prefix_definitions.pop_n(old.count);
     prefix_scopes[old.scopes..prefix_scopes.len-old.depth].move_from(prefix_scopes[old.scopes+old.depth..]);
     prefix_scopes.pop_n(old.depth);
     for &entry in prefixes {
-        if entry.start > old.start { entry.start -= old.edge; }
+        if entry.start > old.start { entry.start -= old.stored; }
         if entry.defs > old.defs { entry.defs -= old.count; }
         if entry.scopes > old.scopes { entry.scopes -= old.depth; }
     }
 }
 
-fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i64,
-               caps: const Capture[:]) {
-    if edge > PREFIX_BYTES { return; }
-    var definitions: Capture[>..] = [];
-    var scopes: i64[>..] = [];
+// Queries for consecutive windows include their enclosing scopes. Use
+// those scopes to test visibility, but retain each declaration only in
+// the window containing its first byte.
+fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
+                       definitions: Capture[>..]&, scopes: i64[>..]&) {
     var order: Ordered[>..] = [];
-    source_order(caps,order);
+    for &c,i in caps {
+        if c.start < c.end && c.start < until &&
+           (c.name == "local.scope" || starts_with(c.name,"local.definition.")) {
+            order.push(Ordered { start: c.start, end: c.end, pattern: c.pattern, index: i });
+        }
+    }
+    sort(order) { a,b => ordered(a,b) };
     var ends: i64[>..] = [];
     for event in order {
-        if event.start >= edge { break; }
         let c .= caps[event.index];
         while ends.len > 0 && ends[ends.len-1] <= c.start { ends.pop_n(1); }
         if c.name == "local.scope" {
             ends.push(c.end);
-            if c.end > edge { scopes.push(c.start); }
-        } else if c.end <= edge && starts_with(c.name,"local.definition.") &&
+            if c.start >= from && c.end > edge { scopes.push(c.start); }
+        } else if c.start >= from && c.end <= edge && starts_with(c.name,"local.definition.") &&
                   (ends.len == 0 || ends[ends.len-1] > edge) {
             definitions.push(c);
         }
     }
-    let n = edge+bytes_of(definitions).len+bytes_of(scopes).len;
-    if n > PREFIX_BYTES { return; }
+}
+
+fn save_prefix(language: const u8[:], text: const u8[:], edge: i64, revision: i64,
+               definitions: const Capture[:], scopes: const i64[:], remember_text: bool = true) {
+    let metadata = bytes_of(definitions).len+bytes_of(scopes).len;
+    if metadata > PREFIX_BYTES { return; }
+    // Keep an exact-revision entry even if the source cannot be retained
+    // for a byte-for-byte comparison across edits.
+    let stored = if remember_text && edge+metadata <= PREFIX_BYTES { edge } else { 0 };
+    let n = stored+metadata;
     while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > PREFIX_BYTES { evict_prefix(); }
     prefix_clock += 1;
-    var entry = Prefix { revision: revision, start: prefix_source.len, edge: edge,
+    var entry = Prefix { revision: revision, start: prefix_source.len, edge: edge, stored: stored,
                          defs: prefix_definitions.len, count: definitions.len,
                          scopes: prefix_scopes.len, depth: scopes.len, used: prefix_clock, .. };
     entry.language.append(language);
     prefixes.push(entry);
-    prefix_source.append(text[..edge]);
+    prefix_source.append(text[..stored]);
     prefix_definitions.append(definitions);
     prefix_scopes.append(scopes);
 }
@@ -229,11 +250,13 @@ fn scopes_match(caps: const Capture[:], edge: i64, expected: const i64[:]) -> bo
     starts == expected
 }
 
-fn matching_prefix(language: const u8[:], text: const u8[:], first: i64, revision: i64) -> i64 {
+fn matching_prefix(language: const u8[:], text: const u8[:], first: i64, revision: i64,
+                   distance: i64 = 16384) -> i64 {
     var best = -1;
     for &entry,i in prefixes {
-        if entry.language != language || entry.edge > first || first-entry.edge > 16384 { continue; }
-        if entry.revision != revision && text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge] {
+        if entry.language != language || entry.edge > first || first-entry.edge > distance { continue; }
+        if entry.revision != revision && (entry.stored != entry.edge ||
+           text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge]) {
             continue;
         }
         if best < 0 || prefixes[best].edge < entry.edge ||
@@ -242,8 +265,46 @@ fn matching_prefix(language: const u8[:], text: const u8[:], first: i64, revisio
     best
 }
 
-fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
-                  past: i64, revision: i64, caps: Capture[>..]&) -> bool {
+// Query forward from a known prefix. The overlapping scopes in the first
+// page give the current ending of every earlier definition's scope.
+fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i64,
+                 revision: i64, slot: i64, definitions: Capture[>..]&, scopes: i64[>..]&) -> bool {
+    var page: Capture[>..] = [];
+    var from = 0;
+    if slot >= 0 && prefixes[slot].edge < edge {
+        let entry = prefixes[slot];
+        if layer_query(layer,spans,text,"locals",entry.edge,edge,revision,page) &&
+           scopes_match(page,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
+            // An enclosing pattern can return captures outside the query
+            // window. Earlier definitions already belong to the cache.
+            var count = 0;
+            for i in page.len {
+                if page[i].end <= entry.edge { continue; }
+                if count < i { page[count] = page[i]; }
+                count += 1;
+            }
+            page.pop_n(page.len-count);
+            page.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
+            prefix_declarations(page,0,edge,edge,definitions,scopes);
+            prefix_clock += 1;
+            prefixes[slot].used = prefix_clock;
+            return true;
+        }
+    }
+    while from < edge {
+        var until = min(edge,from+PREFIX_PAGE);
+        while until < edge && (text[until]&192) == 128 { until += 1; }
+        page.clear();
+        if !layer_query(layer,spans,text,"locals",from,until,revision,page) { return false; }
+        prefix_declarations(page,from,until,edge,definitions,scopes);
+        if definitions.len+scopes.len > 300000 { return false; }
+        from = until;
+    }
+    true
+}
+
+fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
+               past: i64, revision: i64, marks: Mark[>..]&, locals: Span[>..]&) {
     if prefix_generation != generation {
         prefixes.clear();
         prefix_source.clear();
@@ -251,6 +312,7 @@ fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: 
         prefix_scopes.clear();
         prefix_generation = generation;
     }
+    var caps: Capture[>..] = [];
     let large = layer.parent < 0 && revision >= 0 && first > 16384;
     let slot = if large { matching_prefix(layer.language,text,first,revision) } else { -1 };
     if slot >= 0 {
@@ -261,25 +323,59 @@ fn local_captures(layer: Layer, spans: const Span[:], text: const u8[:], first: 
             prefix_clock += 1;
             prefixes[slot].used = prefix_clock;
             prefixes[slot].revision = revision;
-            return true;
+            let _ = references(text,caps,first,past,marks,locals);
+            return;
         }
         caps.clear();
     }
-    if layer_query(layer,spans,text,"locals",layer.start,past,revision,caps) {
-        if large {
-            var next = first-4096;
-            while next > 0 && (text[next]&192) == 128 { next -= 1; }
-            save_prefix(layer.language,text,next,revision,caps);
+    if !large {
+        if layer_query(layer,spans,text,"locals",layer.start,past,revision,caps) {
+            let _ = references(text,caps,first,past,marks,locals);
         }
-        return true;
+        return;
     }
-    if large {
-        // A very large prefix may exceed the native response budget.
-        // Retain local highlighting in the viewport even in this case.
-        caps.clear();
-        return layer_query(layer,spans,text,"locals",first-4096,past,revision,caps);
+    var edge = first-4096;
+    while edge > 0 && (text[edge]&192) == 128 { edge -= 1; }
+    var definitions: Capture[>..] = [];
+    var scopes: i64[>..] = [];
+    if edge <= PREFIX_PAGE && layer_query(layer,spans,text,"locals",0,past,revision,caps) {
+        prefix_declarations(caps,0,edge,edge,definitions,scopes);
+        save_prefix(layer.language,text,edge,revision,definitions,scopes);
+        let _ = references(text,caps,first,past,marks,locals);
+        return;
     }
-    false
+
+    // A large document can have millions of local captures. Most visible
+    // names can be resolved within the enclosing function. In that case
+    // earlier declarations cannot change the result, even after an edit.
+    caps.clear();
+    if !layer_query(layer,spans,text,"locals",edge,past,revision,caps) { return; }
+    let before = marks.len;
+    if references(text,caps,first,past,marks,locals,edge) { return; }
+
+    // Otherwise scan the prefix in bounded windows. Keep the viewport's
+    // own result if any request fails. No unbounded response is required.
+    var nearby = matching_prefix(layer.language,text,edge,revision,2*PREFIX_PAGE);
+    if nearby < 0 && edge > 2*PREFIX_PAGE {
+        // A jump deep into the file often precedes a backward scroll.
+        // Retain a second checkpoint one page earlier without duplicating
+        // the source bytes.
+        var earlier = edge-PREFIX_PAGE;
+        while earlier > 0 && (text[earlier]&192) == 128 { earlier -= 1; }
+        if !gather_prefix(layer,spans,text,earlier,revision,-1,definitions,scopes) { return; }
+        save_prefix(layer.language,text,earlier,revision,definitions,scopes,false);
+        nearby = matching_prefix(layer.language,text,edge,revision,2*PREFIX_PAGE);
+        definitions.clear();
+        scopes.clear();
+    }
+    if !gather_prefix(layer,spans,text,edge,revision,nearby,definitions,scopes) { return; }
+    save_prefix(layer.language,text,edge,revision,definitions,scopes);
+    if definitions.len > 0 {
+        marks.pop_n(marks.len-before);
+        locals.clear();
+        caps.append(definitions);
+        let _ = references(text,caps,first,past,marks,locals);
+    }
 }
 
 fn local_identifier(locals: const Span[:], start: i64, end: i64) -> bool {
@@ -332,13 +428,10 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     var highlights: Capture[>..] = [];
     if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
     var marks: Mark[>..] = [];
-    var captures: Capture[>..] = [];
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
-    if local_captures(layer,spans,text,first,past,revision,captures) {
-        references(text,captures,first,past,marks,locals);
-    }
+    local_marks(layer,spans,text,first,past,revision,marks,locals);
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }

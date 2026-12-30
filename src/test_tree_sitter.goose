@@ -201,6 +201,7 @@ fn main() {
     rainbow_scopes();
     incremental();
     long_function();
+    paged_locals();
     partial_nodes();
     branch_nodes();
     session_reset();
@@ -249,6 +250,57 @@ fn rainbow_scopes() {
     assert(ts::highlights("python",python,0,python.len,1842,6,marks));
     assert(scope_count(python,marks,"rainbow.0","[") == 1);
     assert(scope_count(python,marks,"rainbow.1","(") == 1);
+}
+
+// A declaration on the first page can remain in scope several pages
+// later, while a parameter in a completed sibling must never escape.
+fn paged_locals() {
+    var text: u8[>..] = [];
+    text.append("import package\n");
+    for _ in 1200 { text.append("def earlier(hidden):\n    return hidden\n"); }
+    text.append("def current(outer):\n");
+    for _ in 4700 { text.append("    pass # é\n"); }
+    let previous = text.len;
+    text.append("    return outer + package.value + hidden\n");
+    let end = text.len;
+    for _ in 2000 { text.append("    pass # é\n"); }
+    let first = text.len;
+    assert(first > 2*ts::PREFIX_PAGE);
+    text.append("    return outer + package.value + hidden\n");
+    for i in 3 {
+        var marks: ts::Mark[>..] = [];
+        if i == 2 { text[7] = 'P'; }
+        assert(ts::highlights("python",text,first,text.len,2670+i,0,marks));
+        assert(scope_count(text,marks,"variable.parameter","outer") == 1);
+        assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
+        assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
+        let slot = ts::matching_prefix("python",text,first,2670+i);
+        assert(slot >= 0 && ts::prefixes[slot].count == 2);
+        // Moving back and forward by more than the cache's local window
+        // reuses the earlier checkpoint and keeps only open definitions.
+        marks.clear();
+        assert(ts::highlights("python",text,previous,end,2670+i,0,marks));
+        assert(scope_count(text,marks,"variable.parameter","outer") == 1);
+        assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
+        assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
+        let earlier = ts::matching_prefix("python",text,previous,2670+i);
+        assert(earlier >= 0 && ts::prefixes[earlier].count == 2);
+        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+    }
+
+    // When every visible reference is resolved in its own function,
+    // a distant jump and the next edit need no whole-prefix local scan.
+    text.clear();
+    let function = "fn plus_one(x: i32) -> i32 { x + 1 }\n";
+    for _ in 2100 { text.append(function); }
+    for i in 2 {
+        var marks: ts::Mark[>..] = [];
+        let start = text.len-function.len;
+        if i == 1 { text[text.len-4] = '2'; }
+        assert(ts::highlights("rust",text,start,text.len,2680+i,0,marks));
+        assert(scope_count(text,marks,"variable.parameter","x") == 2);
+        assert(ts::matching_prefix("rust",text,start,2680+i) < 0);
+    }
 }
 
 fn long_function() {

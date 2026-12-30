@@ -2,6 +2,7 @@
 // flaky thresholds. The synthetic input exercises real syntax and locals.
 import os;
 import core.syntax.tree_sitter;
+import core.syntax.highlighter;
 import core.syntax.transport;
 import core.selection;
 import core.graphemes;
@@ -32,6 +33,33 @@ fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool
     print(label," ",(clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
 }
 
+// A large prefix can exceed the response cap of one locals query. Visit
+// the same function and cross several checkpoints in both directions.
+fn local_windows(lines: i64) {
+    let sample = "fn plus_one(x: i32) -> i32 { x + GLOBAL }\n";
+    var data: u8[>..] = [];
+    for _ in lines { data.append(sample); }
+    let first = (lines-600)*sample.len;
+    var marks: ts::Mark[>..] = [];
+    let begin = clock_ns();
+    if !ts::highlights("rust",data,first,first+38*sample.len,800000,6,marks) { return; }
+    let cold = clock_ns()-begin;
+    let count = marks.len;
+    let start = clock_ns();
+    let jumps = [130,550,670,530,0,-410];
+    for offset in jumps {
+        let at = first-offset*sample.len;
+        marks.clear();
+        assert(ts::highlights("rust",data,at,at+38*sample.len,800000,6,marks));
+        assert(marks.len == count);
+        var parameters = 0;
+        for &m in marks { if m.name == "variable.parameter" { parameters += 1; } }
+        assert(parameters == 76);
+    }
+    print("Rust locals ",lines," lines, cold ",cold/1000000," ms, nearby jumps ",
+          (clock_ns()-start)/1000/jumps.len," us/frame  ",count," marks/frame");
+}
+
 fn main() {
     var lines = 10000;
     if arg_count() > 1 {
@@ -50,6 +78,8 @@ fn main() {
     measure("cursor ",12,lines,false,false,data,revision,view,f);
     measure("scroll ",12,lines,false,true,data,revision,view,f);
     measure("edit   ",5,lines,true,false,data,revision,view,f);
+    ts::shutdown();
+    if lines >= 2000 && ts::available("rust") { local_windows(lines); }
     ts::shutdown();
     if ts::parser_for("rust") >= 0 { rust_injections(lines); }
     ts::shutdown();
