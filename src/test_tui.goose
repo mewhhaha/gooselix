@@ -2085,6 +2085,24 @@ fn test_lsp_popups() {
     tui::set_cursor(f,2,1,tui::BAR);
     tui::hover(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",1);
     assert(f.popup_scrollable && tui::inside(f.popup_area,2,2) && f.popup_pages == 1);
+    // Hover measures at least ten columns even when the visible paragraph
+    // only has six. Preserve the measured height and reflow at six.
+    tui::begin_frame(f,10,12,"default");
+    tui::set_cursor(f,7,0,tui::BAR);
+    tui::hover(f,"a short example of text over two lines");
+    assert(f.popup_area == tui::rect(0,1,8,6) && !f.popup_scrollable);
+    out.clear();
+    tui::snapshot(f,f.popup_area,out);
+    assert(find(out," exampl ") >= 0 && find(out," e of ") >= 0);
+    // With just two rows below the cursor the signature's padding fills
+    // the card. Only the scrollbar remains visible.
+    tui::begin_frame(f,24,8,"default");
+    tui::set_cursor(f,7,5,tui::BAR);
+    tui::signature_help(f,"fn name(x: i32)\n\nDocumentation","rust");
+    assert(f.popup_area.y == 6 && f.popup_area.height == 2 && f.popup_scrollable);
+    out.clear();
+    tui::snapshot(f,f.popup_area,out);
+    assert(find(out,"fn") < 0 && find(out,"▐") >= 0);
 }
 
 fn test_signature_layout() {

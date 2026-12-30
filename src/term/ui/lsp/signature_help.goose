@@ -72,8 +72,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if body.len == 0 { return; }
     let limit,draw = popup_limits(f,true,popup_border());
     if area(limit) == 0 { return; }
-    let padding = if limit.width > 2 && limit.height > 2 { 1 } else { 0 };
-    let maximum = limit.width - 2*padding;
+    let maximum = max(0,limit.width-2);
     var sig = Markdown {};
     var doc = Markdown {};
     var label_rows: TextLine[>..] = [];
@@ -85,14 +84,14 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
                              active_start: active_start, active_end: active_end,
                              swatches: f.color_swatches, values: f.color_values, .. };
     if language.len <= key.language.cap { key.language.append(language); }
-    let width = signature_layout(f,body,key,sig,doc,label_rows,doc_rows);
+    let width = if maximum == 0 { 0 } else { signature_layout(f,body,key,sig,doc,label_rows,doc_rows) };
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
-    let height = label_rows.len + divider + doc_rows.len;
+    let height = label_rows.len + divider + doc_rows.len + 2;
     let style = popup_style(f);
-    let a = popup_panel(f,width+2*padding,height+2*padding,true,draw,style,PopupKind.Signature);
+    let a = popup_panel(f,width+2,height,true,draw,style,PopupKind.Signature);
     if area(a) == 0 { return; }
-    let viewport = inner(a,Margin { horizontal: padding, vertical: padding });
-    let offset = popup_scroll(f,height+2*padding,a.height,half_pages);
+    let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
+    let offset = popup_scroll(f,height,a.height,half_pages);
     if offset == 0 && viewport.width >= extra && count > 1 && viewport.height > 0 {
         let _ = set_string(f,right(viewport)-extra,viewport.y,counter,counter.len,style);
     }
@@ -105,5 +104,5 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
         let contents = clip_top(viewport,max(0,at+1));
         paragraph(f,contents,doc.text,doc_rows,max(0,-at-1),style,doc.spans);
     }
-    scrollbar(f,a,height+2*padding,offset,style,draw,draw);
+    scrollbar(f,a,height,offset,style,draw,draw);
 }

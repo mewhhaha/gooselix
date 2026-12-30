@@ -11,17 +11,19 @@ fn hover(f: Frame&, body: const u8[:], half_pages: i64 = 0, server: const u8[:] 
     if area(limit) == 0 { return; }
     var doc = Markdown {};
     var rows: TextLine[>..] = [];
-    let padding = if limit.width > 2 && limit.height > 2 { 1 } else { 0 };
-    let maximum = limit.width-2*padding;
+    // Hover::required_size measures at least ten columns. A very narrow
+    // compositor then clips that rectangle and reflows the visible text.
+    let maximum = clamp(limit.width-2,10,120);
     let width = layout_markdown(f,doc,body,maximum,rows);
     var heading: u8[>..] = [];
     if count > 1 { format(heading,"[",clamp(index+1,1,count),"/",count,"] ",server); }
     let extra = if count > 1 { 2 } else { 0 };
-    let size = max(width,min(maximum,text_width(heading)))+2*padding;
-    let height = doc.measured_rows+2*padding+extra;
+    let size = max(width,min(maximum,text_width(heading)))+2;
+    let height = doc.measured_rows+2+extra;
     let style = popup_style(f);
     let a = popup_panel(f,size,height,false,draw,style);
-    let viewport = inner(a,Margin { horizontal: padding, vertical: padding });
+    let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
+    if viewport.width < width { let _ = markdown_rows(doc.text,viewport.width,rows); }
     let offset = popup_scroll(f,height,a.height,half_pages);
     if extra > 0 && viewport.height > 0 {
         let header = patch(style,patch(get_style(f.theme,"ui.text"),Style { add: BOLD, .. }));
