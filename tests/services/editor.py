@@ -2101,13 +2101,13 @@ enable = {str(enabled).lower()}
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("didChange main.rs"), 1, log)
 
-    def held_completion(self, keys, expected, cancelled):
+    def held_completion(self, keys, expected, cancelled, tail=b"", initial=b"A"):
         self.env["HOLD_COMPLETION"] = "1"
         self.env["TEST_SNIPPET"] = "print()"
         self.file("config/helix/config.toml", b'[editor]\nauto-completion=false\n'
                   b'[keys.insert]\nz=["normal_mode","insert_mode"]\n')
         self.begin()
-        self.send(b"A\x18")
+        self.send(initial + b"\x18")
         self.expect(b"WAITING")
         self.send(keys)
         self.expect(b"\x1b[?2026l")
@@ -2115,7 +2115,7 @@ enable = {str(enabled).lower()}
         # The peer deliberately replies even to a cancelled request.
         self.file("release")
         self.expect(b"DONE")
-        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.send(b"\x0e\r\x1b[27u" + tail + b":wq\r")
         self.finish()
         self.assertEqual(self.source.read_text(), expected)
         self.transcript("textDocument/completion")
@@ -2144,6 +2144,18 @@ enable = {str(enabled).lower()}
 
     def test_completion_before_response_utf16(self):
         self.held_completion("🙂".encode(), "print()\n", False)
+
+    def test_completion_before_response_undo(self):
+        # The request sets the undo boundary. Filtering
+        # keystrokes belong to the same change as the accepted item.
+        self.held_completion(b"in", "pr\n", False, tail=b"u")
+
+    def test_completion_before_response_undo_typed_prefix(self):
+        self.source.write_text("\n")
+        self.held_completion(b"i", "pr\n", False, tail=b"u", initial=b"ipr")
+
+    def test_completion_before_response_redo(self):
+        self.held_completion("🙂".encode(), "print()\n", False, tail=b"uU")
 
     def start_completion_group(self):
         self.env.pop("GOOSELIX_LSP", None)

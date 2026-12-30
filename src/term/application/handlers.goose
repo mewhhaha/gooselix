@@ -149,7 +149,6 @@ fn service_result(e: Editor&) {
                 return;
             }
             let refresh = e.completion && svc::result.refresh_menu;
-            if !e.completion { completion_point(e); }
             e.completion_due = -1;
             e.completion = true;
             e.completion_items.clear();
@@ -186,6 +185,11 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     svc::focus(cursor(e),hx::lo(primary),hx::hi(primary),e.tree.focus);
     svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
+    // A provider can reply after more typing. Keep the undo checkpoint
+    // at its request, before any keys that filtered the pending results.
+    if e.mode == Mode.Insert && (cmd == "completion" || cmd == "auto_completion") {
+        completion_point(e);
+    }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
     if svc::poll() { service_result(e); }
