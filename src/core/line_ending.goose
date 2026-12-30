@@ -112,6 +112,9 @@ struct LineBoundary {
 }
 const LINE_CHUNK = 2048;
 var line_boundaries: LineBoundary[>..] = [];
+// Common displacement of the stored byte offsets and LF counts. Keep
+// the larger untouched run fixed when edits shift most chunk boundaries.
+var line_origin = LineBoundary {};
 var line_revision = -1;
 var line_epoch = 0;
 var line_size = 0;
@@ -119,12 +122,23 @@ var line_size = 0;
 fn invalidate_lines() {
     line_epoch += 1;
     line_boundaries.clear();
+    line_origin = LineBoundary {};
     line_revision = -1;
     line_size = 0;
 }
 
 fn lines_indexed(size: i64, revision: i64) -> bool {
     return revision >= 0 && revision == line_revision && size == line_size;
+}
+
+inline fn line_boundary(i: i64) -> LineBoundary {
+    let point = line_boundaries[i];
+    LineBoundary { past:point.past+line_origin.past, rows:point.rows+line_origin.rows }
+}
+
+inline fn before_chunk(i: i64) -> LineBoundary {
+    if i == 0 { return LineBoundary {}; }
+    line_boundary(i-1)
 }
 
 fn previous_boundary(boundaries: const LineBoundary[:], i: i64) -> LineBoundary {
@@ -160,9 +174,10 @@ fn index_lines(text: const u8[:], revision: i64) {
 fn chunk_at_byte(pos: i64) -> i64 {
     var low = 0;
     var high = line_boundaries.len;
+    let target = pos-line_origin.past;
     while low < high {
         let mid = low + (high - low) / 2;
-        if line_boundaries[mid].past <= pos { low = mid + 1; }
+        if line_boundaries[mid].past <= target { low = mid + 1; }
         else { high = mid; }
     }
     return low;
@@ -171,13 +186,13 @@ fn chunk_at_byte(pos: i64) -> i64 {
 fn line_number(text: const u8[:], pos: i64, revision: i64 = -1) -> i64 {
     if !lines_indexed(text.len,revision) { return count_newlines(text,pos); }
     let p = clamp(pos,0,text.len);
-    let b = previous_boundary(line_boundaries,chunk_at_byte(p));
+    let b = before_chunk(chunk_at_byte(p));
     return b.rows + count_newlines(text[b.past..p],p-b.past);
 }
 
 fn line_count(text: const u8[:], revision: i64 = -1) -> i64 {
     if lines_indexed(text.len,revision) {
-        return previous_boundary(line_boundaries,line_boundaries.len).rows + 1;
+        return before_chunk(line_boundaries.len).rows + 1;
     }
     return count_newlines(text, text.len) + 1;
 }
@@ -187,14 +202,15 @@ fn line_pos(text: const u8[:], row: i64, revision: i64 = -1) -> i64 {
     if !lines_indexed(text.len,revision) { return nth_newline(text,row); }
     var low = 0;
     var high = line_boundaries.len;
+    let target = row-line_origin.rows;
     while low < high {
         let mid = low + (high - low) / 2;
-        if line_boundaries[mid].rows < row { low = mid + 1; }
+        if line_boundaries[mid].rows < target { low = mid + 1; }
         else { high = mid; }
     }
     if low == line_boundaries.len { return text.len; }
-    let b = previous_boundary(line_boundaries,low);
-    return b.past + nth_newline(text[b.past..line_boundaries[low].past],row - b.rows);
+    let b = before_chunk(low);
+    return b.past + nth_newline(text[b.past..line_boundary(low).past],row - b.rows);
 }
 
 // Keep one of these per command over an immutable document. The interval

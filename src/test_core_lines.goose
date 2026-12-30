@@ -48,7 +48,8 @@ fn verify(text: const u8[:], revision: i64, seed: rng&) {
     assert(hx::line_pos(text,count,revision) == text.len);
     assert(hx::line_pos(text,-1,revision) == 0);
     var past = 0;
-    for item,i in hx::line_boundaries {
+    for i in hx::line_boundaries.len {
+        let item = hx::line_boundary(i);
         assert(item.past > past && item.past <= text.len);
         if i+1 < hx::line_boundaries.len { assert(item.past-past >= hx::LINE_CHUNK/2); }
         assert(item.past-past <= hx::LINE_CHUNK*2);
@@ -167,7 +168,76 @@ fn checkpoint_tests(seed: rng&) {
     hx::invalidate_lines();
 }
 
+// Verify every logical boundary in a large index against one scalar scan.
+// Alternate local and distant edits with batches that force a rebuild.
+fn shifted_chunks() {
+    var seed = rng { s: 708253 };
+    var text: u8[>..] = [];
+    for _ in 16384 { text.append("0123456789ab\nXYZ0123456789ABCD\r\n"); }
+    var revision = 5000;
+    hx::index_lines(text,revision);
+    var t = hx::Transaction {};
+    var starts: i64[>..] = [];
+    let values = ["", "q", "β", "🐈", "\n", "\r", "\r\n", "a\n\rb", "x\r\ny\nz"];
+    for step in 192 {
+        hx::reset(t);
+        let chunks = hx::line_boundaries.len;
+        let old = hx::line_boundaries[chunks/2];
+        if step%12 == 0 {
+            hx::change(t,1,1,"\na");
+            hx::change(t,7,7,"z");
+            hx::change(t,text.len-1,text.len,"b\nc");
+        } else if step%12 == 10 {
+            let at = hx::line_boundary(chunks/2).past;
+            hx::change(t,at-20,at+27,"\n");
+        } else if step%12 == 11 {
+            for i in 150 {
+                let at = hx::line_boundary(i).past-3;
+                hx::change(t,at,at+2,values[rand_int(seed,values.len)]);
+            }
+        } else {
+            for i in chunks {
+                if rand_int(seed,12) != 0 { continue; }
+                let start = hx::before_chunk(i).past;
+                let end = hx::line_boundary(i).past;
+                let at = min(end,start+rand_int(seed,128));
+                hx::change(t,at,min(end,at+rand_int(seed,7)),values[rand_int(seed,values.len)]);
+            }
+        }
+        assert(hx::prepare(t,text.len));
+        hx::apply_text(text,t);
+        hx::update_lines(text,t,revision,revision+1);
+        revision++;
+        if step%12 == 0 { assert(hx::line_boundaries[chunks/2] == old); }
+        var past = 0;
+        var rows = 0;
+        starts.clear();
+        starts.push(0);
+        for i in hx::line_boundaries.len {
+            let point = hx::line_boundary(i);
+            assert(point.past > past && point.past-past <= 2*hx::LINE_CHUNK);
+            if i+1 < hx::line_boundaries.len { assert(point.past-past >= hx::LINE_CHUNK/2); }
+            for j in past..point.past {
+                if text[j] == '\n' { rows++; starts.push(j+1); }
+            }
+            assert(point.rows == rows);
+            assert(hx::line_number(text,point.past,revision) == rows);
+            assert(hx::chunk_at_byte(point.past-1) == i && hx::chunk_at_byte(point.past) == i+1);
+            past = point.past;
+        }
+        assert(past == text.len && hx::line_count(text,revision) == starts.len);
+        for _ in 128 {
+            let row = rand_int(seed,starts.len);
+            assert(hx::line_pos(text,row,revision) == starts[row]);
+            assert(hx::line_number(text,starts[row],revision) == row);
+        }
+    }
+    hx::invalidate_lines();
+    assert(hx::line_origin == hx::LineBoundary {});
+}
+
 fn main() {
+    shifted_chunks();
     var seed = rng { s: 58954 };
     boundary_tests();
     cursor_tests();
@@ -188,7 +258,7 @@ fn main() {
                 var a = end+rand_int(seed,text.len-end+1);
                 if step % 5 == 0 { a = text.len; }
                 else if step % 7 == 0 && hx::line_boundaries.len > 0 {
-                    a = max(end,hx::line_boundaries[rand_int(seed,hx::line_boundaries.len)].past);
+                    a = max(end,hx::line_boundary(rand_int(seed,hx::line_boundaries.len)).past);
                 }
                 let b = a + rand_int(seed,min(5000,text.len-a)+1);
                 insert.clear();
@@ -213,5 +283,5 @@ fn main() {
     assert(hx::line_count("abcd",rev+2) == 1 && hx::line_count("abcd") == 1);
     hx::invalidate_lines();
     assert(hx::line_count("abcd",rev+1) == 1);
-    print("1000 randomized revisioned line index edits passed");
+    print("1000 randomized and 192 large revisioned line index edits passed");
 }
