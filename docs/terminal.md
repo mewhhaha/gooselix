@@ -178,6 +178,9 @@ to select a suggestion. The menu shows up to ten rows at once and keeps
 all matching language-server items available for navigation. Each response
 sets the menu's column widths, including labels hidden by the current
 filter. Changing the selection reuses that measurement and the row index.
+When a server resolves an item, its label, kind, deprecation styling and
+color swatch update without resetting the selection. Changed labels can
+grow or shrink the shared columns.
 The temporary view applies a replacement at each
 matching cursor and shows the first snippet placeholder. The normal
 pointer controls work in the temporary view, including selection inside

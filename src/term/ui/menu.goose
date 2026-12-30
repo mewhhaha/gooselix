@@ -10,9 +10,10 @@ import term.ui.popup;
 fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1) {
     if revision >= 0 && revision == f.menu_revision { return; }
     if revision < 0 && items.len > 0 && f.menu_source == items { return; }
-    if revision != f.menu_revision { f.menu_scroll = 0; }
+    let previous = f.menu_items.len;
     f.menu_revision = revision;
     item_lines(items,f.menu_items);
+    if previous != f.menu_items.len { f.menu_scroll = 0; }
     table_columns(items,f.menu_items,f.menu_columns);
     f.menu_source.clear();
     if revision < 0 && items.len <= 524288 && f.menu_items.len <= 16384 && f.menu_columns.len <= 256 {

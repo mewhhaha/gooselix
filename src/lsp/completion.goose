@@ -272,12 +272,11 @@ fn render_completions(cursor: i64, incremental: bool) {
             let queue .= completion_queues[-ranked.priority];
             let item = svc_pool::view(completion_items, queue.items)[ranked.order];
             let kind = lsp::completion_kind(item.kind);
-            add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
-                index: cursor, provider: queue.provider, completion_queue: -ranked.priority, .. });
             // Keep the entire match list navigable without copying every
             // label's documentation and edits again on each filter change.
-            menu.items[menu.items.len-1].a = item.encoded.a;
-            menu.items[menu.items.len-1].b = item.encoded.b;
+            add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
+                index: cursor, provider: queue.provider, completion_queue: -ranked.priority,
+                completion_option: ranked.order, resolved: item.resolved, .. });
             menu.styles.push(item.style);
             if kind.len > 0 { format(result.menu, "\t", kind); }
         }
@@ -325,12 +324,33 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
     if old.pending != r.id || old.provider != c.client.id { return; }
     menu.items[index].pending = 0;
     menu.items[index].resolved = true;
-    if rpc::string(value, "label").len == 0 { return; }
-    let at = menu.data.len;
-    rpc::value(menu.data, value);
-    menu.items[index].a = at;
-    menu.items[index].b = menu.data.len;
-    menu.items[index].completion_queue = -1;
+    if old.completion_queue < 0 || old.completion_queue >= completion_queues.len { return; }
+    let queue .= completion_queues[old.completion_queue];
+    let options = svc_pool::view(completion_items,queue.items);
+    if old.completion_option < 0 || old.completion_option >= options.len { return; }
+    let option .= options[old.completion_option];
+    option.resolved = true;
+    let label = rpc::string(value,"label");
+    if label.len == 0 { return; }
+    // Menu::replace_option preserves the selection and match order. A
+    // resolved color or deprecation tag can change the visible item even
+    // when the server keeps its label. Only send a changed row to the UI.
+    var data: u8[>..] = [];
+    let next = cache_option(data,value,label,queue.data.len,true);
+    let changed = next.kind != option.kind || cached_field(queue,option.label) != label;
+    if changed || (next.style >= 0) != (option.style >= 0) { completion_options_revision += 1; }
+    svc_pool::append(completion_data,queue.data,data);
+    option = next;
+    menu.styles[index] = next.style;
+    if changed {
+        menu.revision += 1;
+        result.completion = true;
+        result.completion_row = index;
+        result.menu.clear();
+        append_label(label);
+        let kind = lsp::completion_kind(next.kind);
+        if kind.len > 0 { format(result.menu,"\t",kind); }
+    }
     event::request_redraw(redraw);
 }
 

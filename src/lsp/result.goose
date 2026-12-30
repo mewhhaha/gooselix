@@ -34,6 +34,7 @@ root struct Result {
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
+    completion_row: i64 = -1,
     dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
     path: u8[>..] = [], url: u8[>..] = [],
     show_document: bool = false, take_focus: bool = false, external: bool = false,
@@ -70,6 +71,7 @@ fn clear_result() {
     result.yank.clear();
     result.title.clear();
     result.menu.clear();
+    result.completion_row = -1;
     result.empty_menu = false;
     result.dialog = false;
     result.dynamic_symbols = false;
@@ -166,9 +168,9 @@ struct Item {
     start: i64 = -1, end: i64 = -1,
     row: i64 = 0, col: i64 = 0, last_row: i64 = -1, last_col: i64 = -1,
     index: i64 = 0, provider: i64 = 0,
-    // For unresolved LSP completions a..b points into the retained server
-    // response. Other actions and resolved items own bytes in Menu.data.
-    completion_queue: i64 = -1,
+    // LSP completion items reference a retained response and option.
+    // Other actions own bytes in Menu.data.
+    completion_queue: i64 = -1, completion_option: i64 = -1,
     pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
 }
 
@@ -203,6 +205,7 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.title.clear();
     result.title.append(title);
     result.menu.clear();
+    result.completion_row = -1;
     result.empty_menu = false;
     result.dialog = false;
     result.dynamic_symbols = false;

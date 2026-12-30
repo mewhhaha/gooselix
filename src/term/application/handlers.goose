@@ -140,6 +140,14 @@ fn service_result(e: Editor&) {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
             if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
+            if svc::result.completion_row >= 0 {
+                if !e.completion { return; }
+                let at = hx::line_pos(e.completion_items,svc::result.completion_row);
+                let end = hx::line_end(e.completion_items,at);
+                var pos = at;
+                line::replace(e.completion_items,pos,at,end,svc::result.menu);
+                return;
+            }
             if !e.completion { completion_point(e); }
             e.completion = true;
             e.completion_items.clear();

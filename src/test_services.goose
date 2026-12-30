@@ -2939,6 +2939,43 @@ fn test_completion_styles() {
     assert(svc::completion_styles().len == 0);
 }
 
+fn test_resolved_completion() {
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)],0,false,1);
+    var peer = svc::Process {};
+    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    c.client.id = 31;
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]",nodes,decoded);
+    assert(err.len == 0);
+    svc::complete(root,2,false,31);
+    assert(tui::completion_columns() == [10,11]);
+    svc::clear_result();
+    var resolved: json::Node[>..] = [];
+    var bytes: u8[>..] = [];
+    let reply,problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}",resolved,bytes);
+    assert(problem.len == 0);
+    svc::menu.items[0].pending = 9;
+    var request = rpc::Request { id: 8, version: svc::menu.version, context: 1, .. };
+    svc::resolved_preview(c,request,reply);
+    assert(svc::result.menu.len == 0 && !svc::menu.items[0].resolved);
+    request.id = 9;
+    svc::resolved_preview(c,request,reply);
+    assert(svc::result.menu == "pr1\tcolor" && svc::result.completion_row == 0);
+    assert(svc::completion_styles() == [0x1123abc,-1]);
+    assert(tui::completion_columns() == [3,7]);
+    svc::clear_result();
+    svc::render_completions(2,true);
+    assert(svc::result.menu == "pr1\tcolor\npr2\tcolor" && svc::result.completion_row == -1);
+    assert(svc::menu.items[0].resolved && svc::completion_styles()[0] == 0x1123abc);
+    var docs: u8[>..] = [];
+    assert(svc::completion_documentation(0,docs) && docs == "Color #123abc");
+    svc::clear_result();
+    svc::dismiss();
+}
+
 fn test_completion_rank() {
     svc::clear_result();
     svc::update_buffer("", "PR", "text", "/", true);
@@ -4213,6 +4250,7 @@ fn main() {
     test_completion_rank();
     test_large_completion_menu();
     test_completion_styles();
+    test_resolved_completion();
     test_path_prefix();
     test_path_edits();
     test_refilter_completion();
