@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
+from search_commands import search_commands, search_selections
 from settings import setting_groups
 from keymaps import keymaps
 from transforms import (
@@ -27,6 +28,8 @@ from transforms import (
 )
 
 EXPECTED = {
+    "search_commands": "26179fc8e8754df8cbf9f803b5f9100674450baa8b4c6f7fa87263a44fa2eb09",
+    "search_selections": "9c20fcd064f02f1b658f7ad83351ccc57e81a6f373c69dab745198e8aec7d711",
     "argument_commands": "e227753cd20bde2c6fce7690b97848ceb37faf80d18932817c3d11855fa67a0b",
     "language_commands": "28beb0c501c9eaeb3e2a1d902f72d7392ec3aada4208a9c0a66d75cc26f7ef8d",
     "typed_options": "21aea99a96642948d55b906eac2c84c2a404fdf3f554f2de45f7fd5620c1ea08",
@@ -186,7 +189,7 @@ def main():
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
-                      adjacent_pairs, language_commands, argument_commands]:
+                      adjacent_pairs, language_commands, argument_commands, search_commands, search_selections]:
             check(work, group.__name__, list(group()), oracle)
 
 

@@ -1,0 +1,55 @@
+"""Exercise Helix's search commands on directed, multilingual selections."""
+
+import random
+
+from unicode_editing import GROUPS, state
+
+PATTERNS = [
+    r'needle', r'a', r'aa', r'a{1,4}', r'a{1,4}?', r'a*|b', r'aa|a', r'a|aa', r'b|ab',
+    r'[ab]+', r'[a-zA-Z]?', r'(?m)^|$', r'^', r'$', r'\b', r'\B', r'^.+$', r'^$',
+    r'\w+', r'\w+?', r'\S*', r'\s+', r'a\d*', r'\p{M}+', r'\pL+', r'α|e\p{M}*|🇵🇱',
+    r'e', r'e\p{M}*', r'🇦', r'👩', r'💻', r'\p{RI}', r'\p{Greek}', r'\x{200d}',
+    r'.', r'.+', r'.*', r'...', r'.{1,4}', r'(?s).', r'(?s).{1,4}', r'(?s).*?',
+    r'\n', r'\r', r'\r?\n', r'\n+', r'[^\n]*', r'(?:a|b)*a', r'(?i)ss|ß', r'(?-i)A',
+    r'a.*b', r'a.*?b', r'(?:ab|ac)(A?)', r'(\pL+)(\d*)', r'[1230a]+', r'\s', r'^[^X]+',
+    r'(?:.)?', r'(?m)^\w+|\W', r'\b\w+\b', r'\b\w*', r'(a+)?b', r'(?s)(\n|.){2}', r'\d+', r'\W+',
+]
+DENSE = ("a", "a", "b", "a", "A", "A", "c", "a", "b", " ", "\t", "\r\n", "\n", "\n", "\n",
+         "e\u0301", "e", "α", "α", "🇵🇱", "🇦🇺", "👩🏼‍💻", "👨‍👨‍👧‍👦", "♥️", "ß", "ẞ", "2")
+ALPHABETS = GROUPS + [DENSE, DENSE]
+# The first six texts come from commands/reverse_search.rs.
+TEXTS = ["needle x needle\nneedle\n", "aaaaa b aaaaaaaaa\n", "baa baab aaaaaa\n", "abc\r\ndef\nabc\n",
+         "αβ e\u0301 🇵🇱 α e\u0301\n", "aaaaa\n", "", "a", " \r\n\r\n\n", "a\n\n\n\n",
+         "\r\n\n👩🏼‍💻e\u0301🇦🇺", "\n\n\n"]
+NO_WRAP = ":set<space>search.wrap-around<space>false<ret>"
+CASE = ":set<space>search.smart-case<space>false<ret>"
+
+
+def search_commands(seed=60512, count=14400, filter_ranges=False):
+    rng = random.Random(seed)
+    for i in range(count):
+        spec = state(rng, ALPHABETS)
+        if i % 5 == 0:
+            spec = dict(input=rng.choice(TEXTS), ranges=[[0, 0]], primary=0)
+        prefix = rng.choice(["", "", "", NO_WRAP, CASE])
+        pattern = rng.choice(PATTERNS)
+        if filter_ranges:
+            command = rng.choice(["s", "S", "K", "<A-K>", "%s", "%S", "%<A-s>K", "%<A-s><A-K>",
+                                  "vS", "vs", "vK", "v<A-K>"])
+        else:
+            command = rng.choice(["/", "/", "?", "?", "v/", "v?"])
+        move = rng.choice(["", "", "gg", "ge", "ge", "<A-;>", "v", "", "he", "jh", "l", "lh",
+                           "iX<esc>u", "ix<esc>"])
+        # Counts around 32 exercise the wrap-cycle shortcut.
+        times = rng.choice(["", "2", "3", "4", "5", "8", "9", "11", "21", "31", "32", "47", "66"])
+        direction = rng.choice(["n", "N", "N", "N"])
+        suffix = rng.choice(["", "", "", "", "v3N", "4n", "nnNN", "NNnN", "n", "N", "u", "<esc>"])
+        follow = move + times + direction + suffix
+        if filter_ranges:
+            follow = rng.choice(["", "", "", "", "", follow, "cX<esc>u", "n", "zN", "v2n", "s<ret>",
+                                 "N", "3N", "C", "<A-;>"])
+        yield dict(spec, keys=prefix + command + pattern + "<ret>" + follow)
+
+
+def search_selections():
+    yield from search_commands(733239, 13200, True)

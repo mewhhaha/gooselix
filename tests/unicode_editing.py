@@ -42,8 +42,8 @@ SUITES = {
 }
 
 
-def state(rng):
-    group = rng.choice(GROUPS)
+def state(rng, groups=GROUPS):
+    group = rng.choice(groups)
     graphemes = [rng.choice(group) for _ in range(rng.randint(1, 85))]
     offsets = [0]
     for g in graphemes:
