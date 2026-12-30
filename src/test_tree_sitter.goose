@@ -37,7 +37,8 @@ fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
     assert(ts::highlights(language,text,0,text.len,-1,4,marks));
     assert(scope_count(text,marks,"function",name) == 1);
     assert(scope_count(text,marks,"variable.parameter",param) >= 2);
-    assert(scope_count(text,marks,"rainbow.0","(") >= 1);
+    let enclosing = if language == "html" { "rainbow.1" } else { "rainbow.0" };
+    assert(scope_count(text,marks,enclosing,"(") >= 1);
     var hits: hx::Range[>..] = [];
     hx::object_captures(text,'f',1,hits);
     assert(hits.len == 1 && text[hx::lo(hits[0])..hx::hi(hits[0])] == function);
@@ -197,6 +198,7 @@ fn main() {
     fixture("javascript",js,"program",js,"add","x");
     fixture("html","<script>function add(x, y) { return x + y; }</script>","document",js,"add","x");
     fixture("python",python,"module",python,"test_sum","a");
+    rainbow_scopes();
     incremental();
     long_function();
     partial_nodes();
@@ -210,6 +212,43 @@ fn main() {
     if arg_count() > 2 { additional_languages(); }
     ts::shutdown();
     print("Tree-sitter integration tests passed");
+}
+
+// A viewport starting inside an injected language still inherits every
+// enclosing rainbow scope. Its palette can change without reparsing.
+fn rainbow_scopes() {
+    let html = "<div><script>function f() { let x = [1, (2)]; }</script></div>";
+    let start = find(html,"[1");
+    var marks: ts::Mark[>..] = [];
+    for first in [0,start] {
+        marks.clear();
+        assert(ts::highlights("html",html,first,html.len,1840,6,marks));
+        assert(scope_count(html,marks,"rainbow.3","[") == 1);
+        assert(scope_count(html,marks,"rainbow.4","(") == 1);
+        if first == 0 {
+            assert(scope_count(html,marks,"rainbow.0","<") == 1);
+            assert(scope_count(html,marks,"rainbow.1","<") == 1);
+        }
+        marks.clear();
+        assert(ts::highlights("html",html,first,html.len,1840,3,marks));
+        assert(scope_count(html,marks,"rainbow.0","[") == 1);
+        assert(scope_count(html,marks,"rainbow.1","(") == 1);
+    }
+    if !ts::rainbow_parents { return; }
+    let rust = "fn f() { if a < b && b > c { g((a,b)) } let flags = i | j; }";
+    marks.clear();
+    assert(ts::highlights("rust",rust,0,rust.len,1841,6,marks));
+    for &m in marks {
+        if starts_with(m.name,"rainbow.") {
+            let token = rust[m.start..m.end];
+            assert(token != "<" && token != ">" && token != "|");
+        }
+    }
+    let python = "def f(x: tuple[int, str] = (1,'a')):\n    return x[0]";
+    marks.clear();
+    assert(ts::highlights("python",python,0,python.len,1842,6,marks));
+    assert(scope_count(python,marks,"rainbow.0","[") == 1);
+    assert(scope_count(python,marks,"rainbow.1","(") == 1);
 }
 
 fn long_function() {

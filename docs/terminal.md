@@ -422,9 +422,14 @@ keeps the first and last child in bounded mode and records the parser's
 child lookup result for hidden token gaps. Embedded syntax ranges exclude
 only nonempty children and merge adjacent pieces of the same capture.
 For identical ranges, the deepest embedded language supplies the highlight.
-Version 3 of the helper also reports subtree sizes so a child token can
-take precedence over its enclosing syntax node. Earlier version 2 helpers
-continue to work. Run `-g build` to enable the additional metadata.
+Version 4 of the helper reports the direct parent of each capture so
+rainbow queries can distinguish delimiters from comparison operators.
+A shared scope stack preserves the surrounding colors across language
+injections. A language entry in `languages.toml` may override the global
+`editor.rainbow-brackets` setting with `rainbow-brackets = true` or
+`rainbow-brackets = false`. Open buffers and file previews both honor it.
+Helpers built for versions 2 and 3 continue to work. Version 3 supports
+subtree sizes for highlight priority. Run `-g build` for parent metadata.
 
 ## Verification and limits
 

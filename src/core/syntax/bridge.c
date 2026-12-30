@@ -13,6 +13,8 @@
  * at the start byte. The low bits are the sibling limit (zero for all).
  * Responses contain status, byte count and node or query records.
  * Version 3 appends subtree size to each slot 1 (highlights) capture.
+ * Version 4 adds subtree size, parent start and parent subtree size to
+ * slot 7 (rainbows). A missing parent has subtree size zero.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -211,7 +213,12 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
             number(ts_node_start_point(node).row);
             number(ts_node_end_point(node).row);
             name(ts_node_type(node));
-            if (slot == 1) number(ts_node_descendant_count(node));
+            if (slot == 1 || slot == 7) number(ts_node_descendant_count(node));
+            if (slot == 7) {
+                TSNode parent = ts_node_parent(node);
+                number(ts_node_is_null(parent) ? 0 : ts_node_start_byte(parent));
+                number(ts_node_is_null(parent) ? 0 : ts_node_descendant_count(parent));
+            }
             if (slot == 4) {
                 uint32_t children = ts_node_child_count(node);
                 number(children);

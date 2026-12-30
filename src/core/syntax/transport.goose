@@ -71,6 +71,7 @@ var parsers: Parser[>..] = [];
 var helper: u8[>..] = [];
 var checked: bool = false;
 var subtree_sizes: bool = false;
+var rainbow_parents: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
@@ -107,18 +108,22 @@ fn shutdown() {
 fn installed() -> bool {
     if !checked {
         checked = true;
+        rainbow_parents = false;
+        subtree_sizes = false;
         if grammar::runtime(helper) {
             let base = helper.len;
-            format(helper,"/grammars/",grammar::EXECUTABLE);
-            subtree_sizes = unix::hx_access(helper,1) == 0;
-            if !subtree_sizes {
-                // Older grammar builds lack the highlight subtree sizes.
-                // Keep their parsers usable until the next -g build.
+            // Older parsers remain usable until the next -g build.
+            for name in [grammar::EXECUTABLE,grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
                 helper.pop_n(helper.len-base);
-                format(helper,"/grammars/",grammar::PREVIOUS_EXECUTABLE);
-                if unix::hx_access(helper,1) != 0 { helper.clear(); }
+                format(helper,"/grammars/",name);
+                if unix::hx_access(helper,1) == 0 {
+                    rainbow_parents = name == grammar::EXECUTABLE;
+                    subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
+                    return true;
+                }
             }
-        } else { helper.clear(); }
+        }
+        helper.clear();
     }
     helper.len > 0
 }

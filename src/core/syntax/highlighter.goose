@@ -102,20 +102,41 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
     }
 }
 
-fn rainbows(captures: const Capture[:], colors: i64, out: Mark[>..]&) {
-    var order: Ordered[>..] = [];
-    source_order(captures,order);
-    var ends: i64[>..] = [];
+// helix-core/src/syntax.rs::rainbow_highlights_uncached runs a single
+// query iterator across all injections. A script inside an HTML element,
+// for example, starts with both enclosing scopes already on the stack.
+struct RainbowCapture {
+    start: i64, end: i64, layer: i64, pattern: i64,
+    scope: bool, include_children: bool, subtree: i64,
+    parent_start: i64, parent_subtree: i64,
+}
+
+fn rainbow_before(a: const RainbowCapture&, b: const RainbowCapture&) -> bool {
+    if a.start != b.start { return a.start < b.start; }
+    if a.end != b.end { return a.end > b.end; }
+    if a.layer != b.layer { return a.layer < b.layer; }
+    if a.subtree != b.subtree { return a.subtree > b.subtree; }
+    a.pattern < b.pattern
+}
+
+fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
+    sort(captures) { a,b => rainbow_before(a,b) };
+    var stack: i64[>..] = [];
     var name: u8[>..] = [];
-    for entry in order {
-        let cap .= captures[entry.index];
-        while ends.len > 0 && ends[ends.len-1] <= cap.start { ends.pop_n(1); }
-        if cap.name == "rainbow.scope" { ends.push(cap.end); }
-        else if cap.name == "rainbow.bracket" && ends.len > 0 {
-            name.clear();
-            format(name,"rainbow.",(ends.len-1) % colors);
-            mark(out,cap.start,cap.end,name,2000000);
-        }
+    for &cap,i in captures {
+        while stack.len > 0 && captures[stack[stack.len-1]].end <= cap.start { stack.pop_n(1); }
+        if cap.scope { stack.push(i); continue; }
+        if stack.len == 0 { continue; }
+        let scope .= captures[stack[stack.len-1]];
+        // An ancestor with the same start cannot also have the same
+        // subtree size. This identifies a parent without exposing native
+        // pointers. Older adapters omit the parent metadata.
+        if !scope.include_children && cap.parent_subtree >= 0 &&
+           (cap.layer != scope.layer || cap.parent_start != scope.start ||
+            cap.parent_subtree != scope.subtree) { continue; }
+        name.clear();
+        format(name,"rainbow.",(stack.len-1) % colors);
+        mark(out,cap.start,cap.end,name,2000000);
     }
 }
 
@@ -297,7 +318,7 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
 // A parent and its only child can cover identical source bytes (for
 // example TypeScript predefined_type and its anonymous "void" token).
 // Visit the parent first, then the child. Multiple captures of a single
-// node use query order. Local names and rainbow overlays have size zero.
+// node use query order. Local names have size zero.
 fn mark_before(a: const Mark&, b: const Mark&) -> bool {
     if a.start != b.start { return a.start < b.start; }
     if a.end != b.end { return a.end > b.end; }
@@ -307,7 +328,7 @@ fn mark_before(a: const Mark&, b: const Mark&) -> bool {
 }
 
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
-               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
+               revision: i64, out: Mark[>..]&) -> bool {
     var highlights: Capture[>..] = [];
     if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
     var marks: Mark[>..] = [];
@@ -322,10 +343,6 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
-    }
-    captures.clear();
-    if colors > 0 && layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
-        rainbows(captures,colors,marks);
     }
     sort(marks) { a,b => mark_before(a,b) };
     let ranges = layer_ranges(layer,spans);
@@ -367,9 +384,28 @@ fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
     if !layers(language,text,first,past,revision,stack,spans) { return false; }
     var parsed = false;
     let begin = out.len;
-    for layer in stack {
-        if layer_marks(layer,spans,text,first,past,revision,colors,out) { parsed = true; }
+    var events: RainbowCapture[>..] = [];
+    var captures: Capture[>..] = [];
+    for layer,i in stack {
+        if layer_marks(layer,spans,text,first,past,revision,out) { parsed = true; }
+        if colors <= 0 { continue; }
+        captures.clear();
+        if layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
+            for &c in captures {
+                if c.start >= c.end || c.start >= past || c.end <= first { continue; }
+                let scope = c.name == "rainbow.scope";
+                if !scope && c.name != "rainbow.bracket" { continue; }
+                events.push(RainbowCapture {
+                    start: c.start, end: c.end, layer: i, pattern: c.pattern,
+                    scope: scope, include_children: c.include_children, subtree: c.subtree,
+                    parent_start: c.parent_start, parent_subtree: c.parent_subtree
+                });
+            }
+        }
     }
     if stack.len > 1 { merge_marks(out,begin); }
+    // A rainbow style patches the existing syntax style. Never discard an
+    // exact-span punctuation capture just because its color is overlaid.
+    if events.len > 0 { rainbows(events,colors,out); }
     parsed
 }

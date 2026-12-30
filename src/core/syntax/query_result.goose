@@ -29,16 +29,20 @@ struct Capture {
     child_first: i64 = 0,
     child_end: i64 = 0,
     subtree: i64 = 1,
+    parent_start: i64 = 0,
+    parent_subtree: i64 = -1,
 }
 
 fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
                   group: i64, id: i64, pattern: const Pattern&,
-                  child_first: i64 = 0, child_end: i64 = 0, subtree: i64 = 1) {
+                  child_first: i64 = 0, child_end: i64 = 0, subtree: i64 = 1,
+                  parent_start: i64 = 0, parent_subtree: i64 = -1) {
     if name.len == 0 || name.len > 96 { return; }
     var value = Capture { start: start, end: end, group: group, pattern: id,
         combined: pattern.combined, include_children: pattern.include_children,
         negative_local: pattern.negative_local, include_unnamed: pattern.include_unnamed,
-        child_first: child_first, child_end: child_end, subtree: subtree, .. };
+        child_first: child_first, child_end: child_end, subtree: subtree,
+        parent_start: parent_start, parent_subtree: parent_subtree, .. };
     value.name.append(name);
     if pattern.property.len <= value.property.cap { value.property.append(pattern.property); }
     out.push(value);
@@ -53,14 +57,15 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
     if !matches(text,names,patterns,raw,groups,kind == "injections",base,newline-base,
-                kind == "highlights" && subtree_sizes) { return false; }
+                kind == "highlights" && subtree_sizes,kind == "rainbows" && rainbow_parents) { return false; }
     for group,i in groups {
         if !group.keep { continue; }
         let pattern .= patterns[group.pattern];
         for j in group.first..group.past {
             let c = raw[j];
             if c.omit { continue; }
-            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,c.child_first,c.child_end,c.subtree);
+            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,
+                           c.child_first,c.child_end,c.subtree,c.parent_start,c.parent_subtree);
         }
         if group.range_start >= 0 && group.range_end >= group.range_start {
             append_capture(out,pattern.range,base+group.range_start,base+group.range_end,i,group.pattern,pattern);

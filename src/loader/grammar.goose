@@ -10,8 +10,9 @@ import platform.linux;
 
 let DEFAULTS: const u8[:] = embed_file("../../languages.toml");
 let BRIDGE: const u8[:] = embed_file("../core/syntax/bridge.c");
-const EXECUTABLE = "gooselix-tree-sitter-3";
-const PREVIOUS_EXECUTABLE = "gooselix-tree-sitter-2";
+const EXECUTABLE = "gooselix-tree-sitter-4";
+const PREVIOUS_EXECUTABLE = "gooselix-tree-sitter-3";
+const LEGACY_EXECUTABLE = "gooselix-tree-sitter-2";
 // Match the exact tree-house-bindings version in Helix's Cargo.lock. Its
 // vendor/ directory holds the C implementation used by the source editor.
 const BINDINGS = "tree-house-bindings-0.3.2";
