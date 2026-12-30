@@ -4,6 +4,7 @@ namespace rpc;
 
 import std;
 import stdx.json_tree;
+import stdx.serde;
 import lsp.json_string;
 
 let PARSE_ERROR = -32700;
@@ -89,7 +90,7 @@ fn value(out: u8[>..]&, n: json::WireNode?) {
             Null => { out.append("null"); },
             Int i => { format(out, i.v); },
             UInt i => { format_uint(out, i.v); },
-            Num f => { json::format_number(out, f.v); },
+            Num f => { serde::float_value(out, f.v); },
             Bool b => { json::format_bool(out, b.v); },
             Str t => { write_string(out, t.s); },
             _ => {

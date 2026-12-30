@@ -32,15 +32,6 @@ fn fields(kind: const u8[:]) -> const u8[:] {
     ""
 }
 
-fn location(text: const u8[:], end: i64, err: u8[>..]&) {
-    var line = 1;
-    var start = 0;
-    for b, i in text[..clamp(end, 0, text.len)] {
-        if b == '\n' { line++; start = i + 1; }
-    }
-    format(err, " at line ", line, " column ", end - start);
-}
-
 fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&) {
     guard node else { return; }
     let numeric = expected == "u32" || expected == "u64" || expected == "usize";
@@ -66,25 +57,10 @@ fn check_string(reader: json::Reader&, decoded: const u8[:], err: u8[>..]&) -> b
     json::skip(reader);
     if encoding::valid_utf8(decoded) { return true; }
     let end = reader.pos - 1;
-    while pos < end {
-        if reader.text[pos] != '\\' { pos++; continue; }
-        pos += 2;
-        if reader.text[pos - 1] != 'u' { continue; }
-        let cp, _ = parse_uint(reader.text[pos..pos + 4], 16);
-        pos += 4;
-        if cp < 0xd800 || cp > 0xdfff { continue; }
-        if cp < 0xdc00 {
-            if pos >= end || reader.text[pos] != '\\' || reader.text[pos + 1] != 'u' {
-                reader.pos = pos + (if reader.text[pos] == '\\' { 2 } else { 1 });
-                err.append("unexpected end of hex escape");
-                return false;
-            }
-            let low, _ = parse_uint(reader.text[pos + 2..pos + 6], 16);
-            pos += 6;
-            if low >= 0xdc00 && low <= 0xdfff { continue; }
-        }
-        reader.pos = pos;
-        err.append("lone leading surrogate in hex escape");
+    let why,at = json::surrogate_error(reader.text,pos,end);
+    if why.len > 0 {
+        reader.pos = at+1;
+        err.append(why);
         return false;
     }
     err.append("invalid unicode code point");
@@ -247,73 +223,6 @@ fn valid(input: const u8[:], root: json::WireNode?, kind: const u8[:], err: u8[>
     if check(reader, root, kind, message) { return true; }
     if kind != "Legacy" { err.append("Invalid review sidecar: "); }
     err.append(message);
-    location(input, reader.pos, err);
+    serde::location(input, reader.pos, err);
     false
-}
-
-// The standard parser reports either the beginning or end of a bad
-// string. Recover the exact offending byte for sidecar diagnostics.
-fn string_error(input: const u8[:], err: u8[>..]&) -> i64 {
-    var p = 0;
-    while p < input.len {
-        let start = p;
-        p++;
-        if input[start] != '"' { continue; }
-        while p < input.len {
-            let c = input[p];
-            p++;
-            if c == '"' { break; }
-            if c < 32 {
-                err.append("control character (\\u0000-\\u001F) found while parsing a string");
-                return if start == 0 { p } else { p - 1 };
-            }
-            if c != '\\' { continue; }
-            if p >= input.len { break; }
-            let esc = input[p];
-            p++;
-            if esc == '"' || esc == '\\' || esc == '/' || esc == 'b' || esc == 'f' ||
-                esc == 'n' || esc == 'r' || esc == 't' { continue; }
-            if esc == 'u' {
-                if p + 4 > input.len { break; }
-                let _, valid = parse_uint(input[p..p + 4], 16);
-                p += 4;
-                if valid && input[p - 4] != '+' { continue; }
-            }
-            err.append("invalid escape");
-            return p;
-        }
-    }
-    err.append("EOF while parsing a string");
-    input.len
-}
-
-fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&) {
-    err.append("Invalid review sidecar: ");
-    let pos = find(error, " at byte ");
-    if pos < 6 { err.append(error); return; }
-    let at, parsed = parse_int(error[pos + 9..]);
-    if !parsed || at < 0 || at > input.len { err.append(error); return; }
-    let why = error[6..pos];
-    var end = min(input.len, at + 1);
-    let next = if at < input.len { input[at] } else { 0 };
-    if why == "bad string" { end = string_error(input, err); }
-    else if why == "trailing input" { err.append("trailing characters"); }
-    else if why == "unclosed object" || (at == input.len && why == "expected ':'") {
-        err.append("EOF while parsing an object");
-    } else if why == "unclosed array" { err.append("EOF while parsing a list"); }
-    else if at == input.len { err.append("EOF while parsing a value"); }
-    else if (why == "expected a key" && next == '}') || (why == "expected a value" && next == ']') {
-        err.append("trailing comma");
-    } else if why == "expected a key" { err.append("key must be a string"); }
-    else if why == "expected ':'" { err.append("expected \x60:\x60"); }
-    else if why == "expected ',' or '}'" { err.append("expected \x60,\x60 or \x60}\x60"); }
-    else if why == "expected ',' or ']'" { err.append("expected \x60,\x60 or \x60]\x60"); }
-    else if why == "bad number" { err.append("invalid number"); }
-    else if next == 'f' || next == 't' || next == 'n' {
-        let word = if next == 'f' { "false" } else if next == 't' { "true" } else { "null" };
-        while end < input.len && end - at < word.len && input[end] == word[end - at] { end++; }
-        if end == input.len { err.append("EOF while parsing a value"); }
-        else { err.append("expected ident"); end++; }
-    } else { err.append("expected value"); }
-    location(input, end, err);
 }

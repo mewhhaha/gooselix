@@ -4,6 +4,7 @@
 namespace editor;
 import std;
 import json;
+import stdx.serde;
 import core.case_conversion;
 import core.command_line;
 import core.chars;
@@ -28,7 +29,7 @@ fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
 fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
-    let root,err = json::parse(value,nodes,strings);
+    let root,err = json::parse(value,nodes,strings,true);
     if err.len > 0 { return false; }
     json::order_objects(nodes);
     rpc::value(out,root);
@@ -233,7 +234,7 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
 fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[>..]&) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
-    let root,err = json::parse(value,nodes,strings);
+    let root,err = json::parse(value,nodes,strings,true);
     if err.len > 0 { return false; }
     json::order_objects(nodes);
     // Invalid nested keys or bad list elements must not publish half a change.
@@ -256,29 +257,18 @@ fn setting_type(value: const u8[:]) -> const u8[:] {
     return "number";
 }
 
-// StreamDeserializer accepts lists of JSON values. Keep whitespace inside
-// quoted strings and nested arrays, then validate each value with json::parse.
-fn json_end(input: const u8[:], pos: i64) -> i64 {
-    var p = pos;
-    var quote = false;
-    var bracket = 0;
-    while p < input.len {
-        let c = input[p];
-        if quote {
-            if c == '\\' { p = min(input.len,p+2); continue; }
-            if c == '"' {
-                quote = false;
-                if bracket == 0 { return p+1; }
-            }
-        } else if c == '"' { quote = true; }
-        else if c == '[' || c == '{' { bracket += 1; }
-        else if c == ']' || c == '}' {
-            bracket -= 1;
-            if bracket == 0 { return p+1; }
-        } else if bracket == 0 && (c <= ' ' || (p > pos && (c == '[' || c == '{'))) { break; }
-        p += 1;
+fn stream_option(input: const u8[:], p: i64&, item: u8[>..]&, err: u8[>..]&) -> bool {
+    var nodes: json::WireNode[>..] = [];
+    var strings: u8[>..] = [];
+    let root,error = json::parse_wire(input,nodes,strings,p,true,true);
+    if error.len > 0 {
+        err.append("failed to parse value: ");
+        serde::syntax_error(input,error,err);
+        return false;
     }
-    return p;
+    json::order_objects(nodes);
+    rpc::value(item,root);
+    return true;
 }
 
 fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
@@ -305,22 +295,22 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
             let t = cmdline::next_token(input,p,false,true,content,error);
             if t.kind == cmdline::TokenKind.Invalid { format(err,"failed to parse values: ",error); return false; }
             json::format_string(item,content);
-        } else {
-            let end = json_end(input,p);
-            if end <= p || !compact_json(input[p..end],item) {
-                format(err,"failed to parse value: expected value at line 1 column ",p+1);
-                return false;
-            }
-            if setting_type(item) != kind {
-                format(err,"value '",item,"' has a different type than '",current,"'");
-                return false;
-            }
-            p = end;
-        }
+        } else if !stream_option(input,p,item,err) { return false; }
         if found < 0 && item == current { found = values.items.len; }
         reg::add(values,item);
     }
     if values.items.len == 0 { return false; }
+    // The Rust command collects the entire stream before checking types.
+    // Syntax errors in later values take precedence over a wrong kind.
+    if kind != "string" {
+        for i in values.items.len {
+            let value = reg::get(values,i);
+            if setting_type(value) != kind {
+                format(err,"value '",value,"' has a different type than '",current,"'");
+                return false;
+            }
+        }
+    }
     out.append(reg::get(values,(found+1)%values.items.len));
     return true;
 }
@@ -340,7 +330,7 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
         return;
     }
     if cmd == "get-option" { message(e,current); return; }
-    let arg = trim(value);
+    let arg = if cmd == "toggle-option" { value } else { trim(value) };
     var updated: u8[>..] = [];
     if cmd == "toggle-option" {
         if !toggle_value(key,current,arg,updated,err) { command_error(e,cmd,err); return; }

@@ -2,6 +2,7 @@
 // JSON object keys and omission of absent optional fields follow the original
 // serde definitions, so both versions of the editor can use the sidecar.
 namespace review;
+import stdx.serde;
 
 import term.review.model;
 import term.review.schema;
@@ -137,7 +138,11 @@ fn from_bytes(s: Store&, bytes: const u8[:], err: u8[>..]&) -> bool {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
-    if error.len != 0 { review_schema::syntax_error(bytes, error, err); return false; }
+    if error.len != 0 {
+        err.append("Invalid review sidecar: ");
+        serde::syntax_error(bytes, error, err);
+        return false;
+    }
     if !review_schema::valid(bytes, root, "Version", err) { return false; }
     let version = read_number(root, "version", err);
     if version == 1 && !review_schema::valid(bytes, root, "Legacy", err) { return false; }

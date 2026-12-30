@@ -41,14 +41,53 @@ struct WireOpen { node: WireNode?, last: WireNode?, count: i64, is_obj: bool }
 // parse's result for text that stops being JSON at byte pos.
 fn wire_error(what: const u8[:], pos: i64) -> WireNode?, u8[>..] { return null, str("json: ", what, " at byte ", pos); }
 
+// An escaped surrogate pair decodes to one scalar. Goose also retains
+// lone halves for round-tripping protocol strings, but serde_json::Value
+// rejects them. Only inspect the raw escapes on this stricter path.
+fn surrogate_error(text: const u8[:], start: i64, end: i64) -> const u8[:], i64 {
+    var p = start;
+    while p < end {
+        if text[p] != '\\' { p += 1; continue; }
+        p += 2;
+        if text[p-1] != 'u' { continue; }
+        if p+4 > end { break; }
+        let cp,_ = parse_uint(text[p..p+4],16);
+        p += 4;
+        if cp < 0xd800 || cp > 0xdfff { continue; }
+        if cp < 0xdc00 {
+            if p >= end || text[p] != '\\' || text[p+1] != 'u' {
+                return "unexpected end of hex escape",p+(if p < end && text[p] == '\\' { 1 } else { 0 });
+            }
+            if p+6 > end { break; }
+            let low,_ = parse_uint(text[p+2..p+6],16);
+            p += 6;
+            if low >= 0xdc00 && low <= 0xdfff { continue; }
+        }
+        return "lone leading surrogate in hex escape",p-1;
+    }
+    return "",0;
+}
+
+fn stream_boundary(c: u8) -> bool {
+    is_space(c) || c == '"' || c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':'
+}
+
 // Parses text into doc and returns the root, or null and a message naming
 // the byte where the text stops being JSON. Strings with escapes are
 // decoded onto `decoded`. The parse is one loop over the values in text
 // order, with the innermost container in locals and the ones around it on
 // a stack. Each node is linked from its previous sibling, or its parent,
 // as it is pushed.
-fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>..] {
+fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = false) -> WireNode?, u8[>..] {
     var pos = 0;
+    return parse_wire(text,doc,decoded,pos,false,strict);
+}
+
+// StreamDeserializer stops after one complete value. Keep byte positions
+// relative to the entire input so errors in later values point at the
+// original command, including the spaces between values.
+fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
+              stream: bool, strict: bool) -> WireNode?, u8[>..] {
     var root:   WireNode? = null;
     var parent: WireNode? = null;       // the innermost container,
     var last:   WireNode? = null;       // its last child so far,
@@ -66,24 +105,28 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>
             pos = end + 1;
             if !escaped { return text[start..end]; }
             let s, ok = decode_string(text, start, end, decoded);
+            if strict && (!ok || contains(s,0xed)) {
+                let why,at = surrogate_error(text,start,end);
+                if why.len > 0 { return wire_error(why,at) from parse_wire; }
+            }
             if ok { return s; }
         }
-        return wire_error("bad string", pos) from parse;
+        return wire_error("bad string", start-1) from parse_wire;
     }
 
     // An object member's key and its colon.
     fn member_key() -> const u8[:] {
         pos = skip_space(text, pos);
-        guard pos < text.len && text[pos] == '"' else { return wire_error("expected a key", pos) from parse; }
+        guard pos < text.len && text[pos] == '"' else { return wire_error("expected a key", pos) from parse_wire; }
         let k = string();
         pos = skip_space(text, pos);
-        guard pos < text.len && text[pos] == ':' else { return wire_error("expected ':'", pos) from parse; }
+        guard pos < text.len && text[pos] == ':' else { return wire_error("expected ':'", pos) from parse_wire; }
         pos++;
         return k;
     }
 
     fn word(w: u8[:]) {
-        guard pos + w.len <= text.len && text[pos..pos + w.len] == w else { return wire_error("expected a value", pos) from parse; }
+        guard pos + w.len <= text.len && text[pos..pos + w.len] == w else { return wire_error("expected a value", pos) from parse_wire; }
         pos += w.len;
     }
 
@@ -99,7 +142,10 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>
         let n = scan_number(text, pos);
         guard n.end > pos else {
             let what = if c == '-' || ascii::is_digit(c) { "bad number" } else { "expected a value" };
-            return wire_error(what, pos) from parse;
+            return wire_error(what, pos) from parse_wire;
+        }
+        if strict && n.value - n.value != 0.0 {
+            return wire_error("number out of range", n.end-1) from parse_wire;
         }
         let token = text[pos..n.end];
         pos = n.end;
@@ -117,6 +163,7 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>
         last .= node;
         count++;
         if c == '{' || c == '[' {
+            if strict && outer.len >= 127 { return wire_error("recursion limit exceeded",pos); }
             outer.push(WireOpen { node: parent, last: last, count: count, is_obj: is_obj });
             parent .= node;
             last .= null;
@@ -128,6 +175,12 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>
                 continue;
             }
         } else {
+            if stream && outer.len == 0 {
+                if c != '"' && pos < text.len && !stream_boundary(text[pos]) {
+                    return wire_error("trailing input",pos);
+                }
+                return root,str("");
+            }
             pos = skip_space(text, pos);
         }
         // Past a value: each close bracket completes the innermost container,
@@ -147,6 +200,7 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>
             last .= o.last;
             count = o.count;
             is_obj = o.is_obj;
+            if stream && outer.len == 0 { return root,str(""); }
             pos = skip_space(text, pos);
         }
         if more { member = is_obj; continue; }

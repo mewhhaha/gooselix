@@ -918,6 +918,29 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
                     self.assertEqual(json.loads(result["status"]), marker)
             self.assertTrue(self.snapshot(f":set {key} e\u0301<ret>")["error"])
 
+    def test_toggle_json_stream(self):
+        for arg, reason, column in [
+            ('1a', 'trailing characters', 2),
+            ('01', 'invalid number', 2),
+            ('true xyz', 'expected value', 6),
+            ('[1] [2,]', 'trailing comma', 8),
+            ('1 {  ', 'EOF while parsing an object', 5),
+            ('{"x":01}', 'invalid number', 7),
+            ('"abc', 'EOF while parsing a string', 4),
+            ('1e1000', 'number out of range', 6),
+            (r'"\ud801"', 'unexpected end of hex escape', 8),
+            ('[' * 128 + '0' + ']' * 128, 'recursion limit exceeded', 128),
+        ]:
+            with self.subTest(arg=arg):
+                result = self.snapshot(f":toggle scrolloff {arg}<ret>")
+                self.assertEqual(result["status"], "'toggle-option': failed to parse value: "
+                                 f"{reason} at line 1 column {column}")
+        for arg in ("1[]", "1 {}", '1"2"'):
+            result = self.snapshot(f":toggle scrolloff {arg}<ret>")
+            self.assertIn("has a different type than '5'", result["status"])
+        for value in (r'"\ud801"', r'"\udc00"', '1e1000'):
+            self.assertTrue(self.snapshot(':set indent-guides {"extra":' + value + '}<ret>')["error"])
+
     def test_toggle_errors(self):
         for command, reason in [
             ("scrolloff -1", "invalid value: integer `-1`, expected usize"),
