@@ -23,6 +23,18 @@ def diagnostics(mode, uri, version):
     return dict(jsonrpc="2.0", method="textDocument/publishDiagnostics", params=params)
 
 
+def persistent_report(uri, version, updated=False):
+    message = diagnostics("persistent", uri, version)
+    rows = message["params"]["diagnostics"]
+    for i, item in enumerate(rows):
+        item["source"] = "clippy" if i % 2 else "rustc"
+        item["range"]["start"]["line"] = item["range"]["end"]["line"] = i * 2 + 1
+        item["data"] = dict(related=[i, 1 if updated and i == 1 else 0])
+    if updated:
+        rows.reverse()
+    return message
+
+
 def large_source():
     return "head\n" + (" " * 116 + 'x"\\🪿abc\\\n') * 16384
 
@@ -84,6 +96,7 @@ def server(mode, log):
         send(method="workspace/configuration", params=dict(items=[]), id=name)
 
     remaining = b""
+    published_update = False
     uri = None
     version = 0
     while message := read():
@@ -95,6 +108,10 @@ def server(mode, log):
         elif method == "textDocument/didOpen":
             doc = message["params"]["textDocument"]
             uri, version = doc["uri"], doc["version"]
+            if mode == "persistent":
+                write(persistent_report(uri, version))
+                barrier("original")
+                continue
             raw = json.dumps(diagnostics(mode, uri, version), separators=(",", ":")).encode()
             send(method="window/showMessage", params=dict(type=3, message="BURSTSTART"))
             # Split the frame inside the JSON payload. For edit and close,
@@ -108,6 +125,13 @@ def server(mode, log):
                 barrier("long")
             else:
                 remaining = raw[4096:]
+        elif method == "textDocument/didChange" and mode == "persistent" and not published_update:
+            params = message["params"]
+            if not params["contentChanges"][0]["text"].startswith("NEW\nhead\n"):
+                continue
+            published_update = True
+            write(persistent_report(uri, params["textDocument"]["version"], updated=True))
+            barrier("mixed")
         elif method == "textDocument/didChange" and remaining:
             assert mode == "edit"
             version = message["params"]["textDocument"]["version"]
@@ -119,7 +143,9 @@ def server(mode, log):
             barrier("old")
         elif method is None:
             assert message["result"] == [], message
-            if message["id"] == "old":
+            if message["id"] == "original":
+                send(method="window/showMessage", params=dict(type=3, message="BURSTSTART"))
+            elif message["id"] == "old":
                 write(diagnostics(mode, uri, version))
                 barrier("new")
             else:
@@ -153,6 +179,8 @@ class Bursts(terminal.Terminal):
         self.original = "head\n" + ("\n" * 34 + "bad " * COUNT + "\n" if mode == "long" else "bad\n" * COUNT)
         if mode == "save":
             self.original = large_source()
+        if mode == "persistent":
+            self.original = "head\n" + "bad\n" * (2 * COUNT)
         self.path = self.file("main.rs", self.original.encode())
         self.file("config/helix/config.toml", b"""[editor]
 auto-completion = false
@@ -203,6 +231,15 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
         self.assertIn("W ● 8000", "".join("".join(row) for row in self.frames.rows.values()))
         self.end(b"]dcfixed\x1b[27u:wq\r", "old", "new")
         self.assertEqual(self.path.read_text(), "NEW head\nfixed\n" + "bad\n" * (COUNT - 1))
+
+    def test_mapped_diagnostics(self):
+        self.begin("persistent")
+        self.send(b"iNEW\r\x1b[27u")
+        self.expect(b"BURSTEND", 15)
+        # Reordering rustc leaves the old byte ranges mapped through the
+        # new first line. A data change for Clippy replaces its whole group.
+        self.end(b"gg]dcfirst\x1b[27u]dcsecond\x1b[27u:wq\r", "original", "mixed")
+        self.assertEqual(self.path.read_text(), "NEW\nhead\nfirst\nsecond\n" + "bad\n" * (2 * COUNT - 2))
 
     def test_close_incomplete(self):
         self.begin("close")

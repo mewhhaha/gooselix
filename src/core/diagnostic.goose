@@ -64,28 +64,134 @@ fn includes(sources: const u8[:], source: const u8[:]) -> bool {
     sources[a..] == source
 }
 
-fn precedes(a: Diagnostic, b: Diagnostic) -> bool {
-    a.start < b.start || (a.start == b.start &&
-        (a.end < b.end || (a.end == b.end && a.level < b.level)))
+// Document::replace_diagnostics sorts by (range, optional Severity,
+// provider). Core Severity increases from hint to error, while protocol
+// levels run in the opposite direction. Equal tuples retain wire order.
+fn precedes(a: Diagnostic, b: Diagnostic, first: const u8[:], second: const u8[:]) -> bool {
+    if a.start != b.start { return a.start < b.start; }
+    if a.end != b.end { return a.end < b.end; }
+    if a.level_present != b.level_present { return !a.level_present; }
+    if a.level_present && a.level != b.level { return a.level > b.level; }
+    if a.server != b.server { return a.server < b.server; }
+    let left = first[a.identifier.a..a.identifier.b];
+    let right = second[b.identifier.a..b.identifier.b];
+    for i in min(left.len, right.len) {
+        if left[i] != right[i] { return left[i] < right[i]; }
+    }
+    left.len < right.len
+}
+
+// Stable merge passes operate on compact indices. Once sorted, walk the
+// permutation in place. Every phase, including a long cycle, can yield at
+// a deadline without keeping a reference into a document across calls.
+root struct Order {
+    checked: i64 = 1, width: i64 = 0, left: i64 = 0, right: i64 = 1,
+    start: i64 = 0, cursor: i64 = 0, done: bool = false,
+    indices: u32[>..] = [], merged: u32[>..] = [],
+}
+
+fn reset(ordering: Order&) {
+    ordering.checked = 1;
+    ordering.width = 0;
+    ordering.left = 0;
+    ordering.right = 1;
+    ordering.start = 0;
+    ordering.cursor = 0;
+    ordering.done = false;
+    ordering.indices.clear();
+    ordering.merged.clear();
+}
+
+fn order_until(d: Diagnostics&, state: Order&, deadline_ns: i64) -> bool {
+    if state.done { return true; }
+    let n = d.entries.len;
+    if state.width == 0 {
+        while state.checked < n {
+            let i = state.checked;
+            if precedes(d.entries[i], d.entries[i - 1], d.data, d.data) { break; }
+            state.checked++;
+            if deadline_ns >= 0 && (i & 511) == 0 && clock_ns() >= deadline_ns { return false; }
+        }
+        if state.checked >= n { state.done = true; return true; }
+        state.width = 1;
+    }
+    while state.indices.len < n {
+        let end = min(n, state.indices.len + 4096);
+        for i in state.indices.len..end { state.indices.push(i as u32); }
+        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    while state.width < n {
+        let mid = min(n, state.start + state.width);
+        let last = min(n, mid + state.width);
+        while state.merged.len < last {
+            if state.left < mid && (state.right >= last ||
+                !precedes(d.entries[state.indices[state.right]], d.entries[state.indices[state.left]], d.data, d.data)) {
+                state.merged.push(state.indices[state.left]);
+                state.left++;
+            } else {
+                state.merged.push(state.indices[state.right]);
+                state.right++;
+            }
+            if deadline_ns >= 0 && (state.merged.len & 511) == 0 && clock_ns() >= deadline_ns { return false; }
+        }
+        state.start = last;
+        if last == n {
+            state.indices[..].copy_from(state.merged);
+            state.merged.clear();
+            state.width *= 2;
+            state.start = 0;
+        }
+        state.left = state.start;
+        state.right = state.start + state.width;
+    }
+    while state.start < n {
+        for _ in 512 {
+            let p = state.cursor;
+            let q = state.indices[p] as i64;
+            state.indices[p] = p as u32;
+            if q != state.start {
+                swap_at(d.entries, p, q);
+                state.cursor = q;
+            } else {
+                state.start++;
+                if state.start == n { break; }
+                state.cursor = state.start;
+            }
+        }
+        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    state.done = true;
+    true
 }
 
 fn order(d: Diagnostics&) {
-    // The usual case is one provider publishing in source order. The
-    // positions mapped through normal insertions also remain monotonic.
-    for i in 1..d.entries.len {
-        if precedes(d.entries[i], d.entries[i - 1]) {
-            sort(d.entries) { a, b => precedes(a, b) };
-            break;
-        }
-    }
+    var state = Order {};
+    let _ = order_until(d, state, -1);
 }
 
 // Push and pull diagnostics must not clear one another. Keep the provider
 // (server and optional identifier) and document as separate namespaces.
-fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
-                    fresh: const Diagnostics&, unchanged: const u8[:] = "") {
-    var retained = Diagnostics {};
-    var headers = dictionary<u64,i64> {};
+enum Publication { Pending, Fresh, Combined, Overflow }
+root struct Merge {
+    previous: i64 = 0, incoming: i64 = 0, single: bool = true,
+    headers: dictionary<u64,i64> = dictionary<u64,i64> {},
+}
+
+fn reset(state: Merge&, combined: Diagnostics&) {
+    state.previous = 0;
+    state.incoming = 0;
+    state.single = true;
+    if state.headers.count != 0 { ::clear(state.headers); }
+    clear(combined);
+}
+
+// Both lists are sorted. When old entries are retained, merge them with
+// new entries in one pass, keeping old entries first for ties. If nothing
+// remains from the old list, the caller can directly exchange ownership.
+fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
+           fresh: const Diagnostics&, unchanged: const u8[:], state: Merge&, retained: Diagnostics&,
+           deadline_ns: i64) -> Publication {
+    let headers .= state.headers;
     let limit = unix::document_limit();
     fn copy(src: const Diagnostics&, entry: Diagnostic, batch: i64) -> bool {
         if retained.entries.len >= limit / 192 { return false; }
@@ -111,26 +217,56 @@ fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier:
         retained.entries.push(next);
         true
     }
-    for entry in d.entries {
-        if entry.server == server && field(d, entry.identifier) == identifier &&
-           field(d, entry.path) == path && !includes(unchanged, field(d, entry.source)) { continue; }
-        if !copy(d, entry, 0) { return; }
+    state.single = state.single && unchanged.len == 0;
+    var steps = 0;
+    loop {
+        if deadline_ns >= 0 && steps == 256 {
+            if clock_ns() >= deadline_ns { return Publication.Pending; }
+            steps = 0;
+        }
+        steps++;
+        let i = state.previous;
+        let j = state.incoming;
+        if i < d.entries.len {
+            let entry = d.entries[i];
+            if entry.server == server && field(d, entry.identifier) == identifier &&
+               field(d, entry.path) == path && !includes(unchanged, field(d, entry.source)) {
+                state.previous++;
+                continue;
+            }
+            state.single = false;
+        }
+        if state.single { return Publication.Fresh; }
+        if j < fresh.entries.len {
+            let entry = fresh.entries[j];
+            if includes(unchanged, field(fresh, entry.source)) { state.incoming++; continue; }
+            if i >= d.entries.len || precedes(entry, d.entries[i], fresh.data, d.data) {
+                if !copy(fresh, entry, 1) { return Publication.Overflow; }
+                state.incoming++;
+                continue;
+            }
+        }
+        if i >= d.entries.len { return Publication.Combined; }
+        if !copy(d, d.entries[i], 0) { return Publication.Overflow; }
+        state.previous++;
     }
-    if retained.entries.len == 0 && unchanged.len == 0 {
-        if fresh.data.len > limit || fresh.entries.len > limit / 192 { return; }
-        clear(d);
+}
+
+fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
+                    fresh: Diagnostics&, unchanged: const u8[:] = "") {
+    var retained = Diagnostics {};
+    var state = Merge {};
+    order(fresh);
+    let status = combine(d, path, server, identifier, fresh, unchanged, state, retained, -1);
+    if status == Publication.Overflow { return; }
+    clear(d);
+    if status == Publication.Fresh {
         d.entries.append(fresh.entries);
         if fresh.entries.len > 0 { d.data.append(fresh.data); }
     } else {
-        for entry in fresh.entries {
-            if includes(unchanged, field(fresh, entry.source)) { continue; }
-            if !copy(fresh, entry, 1) { return; }
-        }
-        clear(d);
         d.entries.append(retained.entries);
         d.data.append(retained.data);
     }
-    order(d);
 }
 
 fn contains(entry: Diagnostic, cursor: i64) -> bool {

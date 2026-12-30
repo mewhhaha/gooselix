@@ -155,7 +155,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
 }
 
 fn clear_server_state(provider: i64) {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= edit_diagnostics();
     remove_reports(provider);
     var count = 0;
     for entry in diagnostics.entries {
@@ -203,7 +203,7 @@ fn close_connections(clients: Connection[:], only: const u8[:] = "") {
 fn close_connection(c: Connection) { close_connections([c]); }
 
 fn stop_servers() {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= edit_diagnostics();
     close_connections(connections);
     for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);

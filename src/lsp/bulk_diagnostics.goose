@@ -6,6 +6,7 @@ namespace svc;
 
 import lsp.connections;
 import lsp.incoming;
+import lsp.persistent;
 
 struct DiagnosticWork {
     ticket: i64 = 0, index: i64 = -1, active: bool = false,
@@ -13,17 +14,21 @@ struct DiagnosticWork {
     path: diagnostic::Field = diagnostic::Field {},
     identifier: diagnostic::Field = diagnostic::Field {},
     next: i64 = 0, ready: bool = false, compare: bool = false,
-    failed: bool = false, counts: i64[4] = [0; 4],
+    failed: bool = false, only_persistent: bool = true, counts: i64[4] = [0; 4],
+    previous: i64 = 0, checked: i64 = 0, duplicate: bool = false,
+    mapped: i64 = -1, publication: diagnostic::Publication = diagnostic::Publication.Pending,
 }
 
 var work = DiagnosticWork {};
+var staged_merge = diagnostic::Merge {};
+var staged_order = diagnostic::Order {};
 var staged_cursor = lsp::DiagnosticCursor {};
 var staged_starts: i64[>..] = [];
 
-fn prepare_diagnostics(c: Connection, deadline_ns: i64) -> bool {
+fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     let staged_diagnostics .= pending_diagnostics();
     let report = incoming::reader.report;
-    if report < 0 || incoming::nodes[report].first == null { return true; }
+    if report < 0 { return true; }
     let root .= incoming::node(0);
     let kind = rpc::classify(root);
     var file: u8[>..] = [];
@@ -64,6 +69,8 @@ fn prepare_diagnostics(c: Connection, deadline_ns: i64) -> bool {
     if work.ticket != c.wire.decode_ticket || revision != work.revision || active != work.active ||
        work.index != index || work.maximum != maximum {
         diagnostic::clear(staged_diagnostics);
+        comparison.ticket = 0;
+        diagnostic::reset(staged_order);
         staged_starts.clear();
         staged_cursor.marks.clear();
         staged_cursor.line = -1;
@@ -72,7 +79,7 @@ fn prepare_diagnostics(c: Connection, deadline_ns: i64) -> bool {
         work = DiagnosticWork {
             ticket: c.wire.decode_ticket, index: index, active: active,
             revision: revision, maximum: maximum, path: batch.path, identifier: batch.identifier,
-            next: report + 1, ..
+            next: if incoming::nodes[report].first == null { -1 } else { report + 1 }, ..
         };
     }
     let batch = lsp::DiagnosticBatch { work.path, work.identifier, c.client.id, maximum };
@@ -83,9 +90,9 @@ fn prepare_diagnostics(c: Connection, deadline_ns: i64) -> bool {
     while work.next >= 0 {
         let item .= incoming::node(work.next);
         work.counts[report_level(item)]++;
-        if !work.compare && persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
+        if persistent.len > 0 && diagnostic::includes(persistent, rpc::string(item, "source")) {
             work.compare = true;
-        }
+        } else { work.only_persistent = false; }
         if (active || index >= 0) && !lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics) {
             work.failed = true;
             break;
@@ -97,38 +104,69 @@ fn prepare_diagnostics(c: Connection, deadline_ns: i64) -> bool {
             check = 0;
         }
     }
+    var compared = false;
+    let previous = report_for(file, c.client.id, identifier);
+    if previous >= 0 && !work.failed && reports[previous].encoding == c.client.encoding {
+        let d = reports[previous];
+        let before = report_body(d);
+        let body = payload[incoming::reader.report_start..incoming::reader.report_end];
+        if work.previous != d.generation {
+            work.previous = d.generation;
+            work.checked = if before.len == body.len { 0 } else { -1 };
+        }
+        // Equality of two large raw arrays can itself exceed one turn.
+        while work.checked >= 0 && work.checked < body.len {
+            let a = work.checked;
+            let b = min(a + incoming::QUANTUM, body.len);
+            if before[a..b] != body[a..b] { work.checked = -1; break; }
+            work.checked = b;
+            if clock_ns() >= deadline_ns { return false; }
+        }
+        work.duplicate = work.checked == body.len;
+        if !work.duplicate && work.compare {
+            if !compare_reports(d, body, persistent, deadline_ns) { return false; }
+            compared = true;
+        }
+    } else { work.duplicate = false; }
+    let keep_all = (work.duplicate && work.only_persistent) || (compared && !comparison.remap);
+    if !work.failed && (active || index >= 0) && !keep_all {
+        if !diagnostic::order_until(staged_diagnostics, staged_order, deadline_ns) { return false; }
+        // Edits, closes and other providers can change the retained records
+        // while this frame is being prepared. Restart only the affected merge.
+        if work.mapped != mapped_revision {
+            diagnostic::reset(staged_merge, combined_diagnostics());
+            work.mapped = mapped_revision;
+        }
+        let unchanged = if work.duplicate { persistent } else if compared { kept_sources[..] } else { "" };
+        work.publication = diagnostic::combine(diagnostic_records(), file, c.client.id, identifier,
+                                               staged_diagnostics, unchanged, staged_merge,
+                                               combined_diagnostics(), deadline_ns);
+        if work.publication == diagnostic::Publication.Pending { return false; }
+        if work.publication == diagnostic::Publication.Overflow { work.failed = true; }
+    }
     work.ready = true;
     true
 }
 
-fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], items: json::Node?,
-                    persistent: const u8[:]) -> bool {
-    let diagnostics .= diagnostic_records();
-    let staged_diagnostics .= pending_diagnostics();
+fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], items: json::Node?) -> bool {
     if !work.ready || work.ticket != c.wire.decode_ticket { return false; }
     work.ready = false;
     if work.failed { return true; }
     let at = c.wire.consumed - incoming::reader.length;
-    let body = rpc::input(c.wire)[at + incoming::reader.report_start..at + incoming::reader.report_end];
+    let body = if rpc::first(items) == null { "" }
+               else { rpc::input(c.wire)[at + incoming::reader.report_start..at + incoming::reader.report_end] };
     var unchanged: u8[>..] = [];
-    if !install_report(file, c.client.id, identifier, c.client.encoding, items,
-                       if work.compare { persistent } else { "" }, unchanged, body, work.counts) { return true; }
-    if work.active || work.index >= 0 {
-        var replace_all = unchanged.len == 0;
-        if replace_all {
-            for entry in diagnostics.entries {
-                if entry.server != c.client.id || diagnostic::field(diagnostics, entry.path) != file ||
-                   diagnostic::field(diagnostics, entry.identifier) != identifier { replace_all = false; break; }
-            }
-        }
-        if replace_all {
-            // Complete single-provider reports are already in the desired
-            // arena. Exchanging owners avoids another multi-megabyte copy.
-            diagnostic::order(staged_diagnostics);
-            using_primary = !using_primary;
-        } else {
-            diagnostic::replace_provider(diagnostics, file, c.client.id, identifier, staged_diagnostics, unchanged);
-        }
+    if !work.duplicate && !install_report(file, c.client.id, identifier, c.client.encoding, items,
+                                           "", unchanged, body, work.counts, true) { return true; }
+    let old = current_arena;
+    if work.publication == diagnostic::Publication.Fresh {
+        current_arena = staged_arena;
+        staged_arena = old;
+        mapped_revision++;
+    } else if work.publication == diagnostic::Publication.Combined {
+        current_arena = merged_arena;
+        merged_arena = old;
+        mapped_revision++;
     }
     event::request_redraw(redraw);
     true

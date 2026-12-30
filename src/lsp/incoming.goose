@@ -38,11 +38,15 @@ var buffer: u8[>..] = [];
 var scratch: u8[>..] = [];
 var frames: Container[>..] = [];
 var nodes: json::Node[>..] = [];
+// Array-relative byte starts allow comparing unchanged diagnostics directly
+// against the preceding publication without reparsing either JSON tree.
+var report_offsets: u32[>..] = [];
 
 fn claim(length: i64) -> i64 {
     if reader.ticket != 0 { return 0; }
     serial++;
     nodes.clear();
+    report_offsets.clear();
     frames.clear();
     reader = Reader { ticket: serial, length: length, limit: unix::document_limit() / 64, .. };
     serial
@@ -169,6 +173,9 @@ fn literal(word: const u8[:], value: json::Value) -> bool {
 }
 
 fn value_token(c: u8) -> bool {
+    if frames.len == 3 && frames[2].at == reader.report {
+        report_offsets.push((reader.pos - reader.report_start) as u32);
+    }
     if c == '"' { open_string(false); return string_part(); }
     if c == '{' || c == '[' {
         let index = nodes.len;

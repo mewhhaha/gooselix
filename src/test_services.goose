@@ -563,8 +563,14 @@ fn test_full_transport(arg: const u8[:]) {
     original.resize(original.len + 524288, 'z');
     assert(rpc::notification(wire, lsp_notification::DidOpenTextDocument, "{}"));
     assert(rpc::full_change(wire, a, 0, original));
-    assert(rpc::flush(wire));
-    assert(rpc::queued(wire) && rpc::packets(wire)[wire.next].offset > 0);
+    // Measurement can span multiple CPU slices on a busy or emulated
+    // machine. The 256 KiB output budget still guarantees a partial frame.
+    let first_chunk = rpc::now() + 20000;
+    loop {
+        assert(rpc::flush(wire) && rpc::queued(wire));
+        if rpc::packets(wire)[wire.next].offset > 0 { break; }
+        assert(rpc::now() < first_chunk);
+    }
     for version in 1..1000 {
         var text: u8[>..] = [];
         format(text, "a", version);
@@ -954,6 +960,130 @@ fn test_incoming_transport() {
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
     assert(incoming::reader.ticket == 0 && svc::transport_timeout(40) == 40);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
+fn test_diagnostic_order() {
+    var d = diagnostic::Diagnostics {};
+    let id_z = diagnostic::store(d, "zz");
+    let id_a = diagnostic::store(d, "aa");
+    // Interleaved cycles, odd-length passes and exact ties. Optional
+    // severities sort from None through Hint to Error, then provider.
+    for i in 1025 {
+        let start = (i * 17) % 1025;
+        for kind in [0, 1, 2, 3, 4, 5, 6, 7] {
+            d.entries.push(diagnostic::Diagnostic {
+                start: start, end: start + 1, line: kind,
+                level: if kind < 4 { kind + 1 } else { 1 }, level_present: kind != 4,
+                server: if kind < 5 { 9 } else { 4 },
+                identifier: if kind == 5 { id_z } else { id_a }, ..
+            });
+        }
+    }
+    var order = diagnostic::Order {};
+    var turns = 0;
+    while !diagnostic::order_until(d, order, 0) { turns++; assert(turns < 500); }
+    assert(turns > 100);
+    for i in 1025 {
+        for kind, j in [4, 3, 2, 1, 6, 7, 5, 0] {
+            let item = d.entries[i * 8 + j];
+            assert(item.start == i && item.line == kind);
+        }
+    }
+    diagnostic::reset(order);
+    assert(diagnostic::order_until(d, order, -1) && order.width == 0);
+}
+
+fn test_persistent_batches() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    var text: u8[>..] = [];
+    let file = "/checks.rs";
+    let uri = "file:///checks.rs";
+    let count = 1025;
+    for _ in count { text.append("abc xyz\n"); }
+    svc::sync(file, text, "rust", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 601;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+
+    fn start_report(n: i64, reversed: bool, changed: bool) {
+        var msg: u8[>..] = [];
+        format(msg, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",",
+               "\"params\":{\"uri\":\"", uri, "\",\"diagnostics\":[ ");
+        for i in n {
+            let line = if reversed { n - i - 1 } else { i };
+            for col in [0, 4] {
+                if i > 0 || col > 0 { msg.append(",\n "); }
+                format(msg, "{\"range\":{\"start\":{\"line\":", line, ",\"character\":", col,
+                       "},\"end\":{\"line\":", line, ",\"character\":", col + 3,
+                       "}},\"severity\":1,\"message\":\"", if col == 0 { "error" } else { "lint" },
+                       line, "\",\"source\":\"", if col == 0 { "rustc" } else { "clippy" },
+                       "\",\"data\":{\"related\":[", if changed && col > 0 && line == 1 { -1 } else { line },
+                       ",\"line\\n\\u00e9\"]}}");
+            }
+        }
+        msg.append(" ]}}");
+        var packet: u8[>..] = [];
+        rpc::frame(packet, msg);
+        rpc::restore_input(c.wire, packet);
+    }
+    start_report(count, false, false);
+    finish_large(c);
+    assert(svc::large_reports == 1 && svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
+    var shifted: u8[>..] = [];
+    shifted.append("new row\n");
+    shifted.append(text);
+    svc::sync(file, shifted, "rust", "/");
+    assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == "error0");
+    // Reordering different source positions preserves the entire mapped
+    // list. Cancellation midway through comparison cannot publish it.
+    start_report(count, true, false);
+    let version = svc::report_revision;
+    loop {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.cursor > 5000 { break; }
+    }
+    rpc::rewind_decode(c.wire);
+    assert(svc::report_revision == version && svc::diagnostic_at(12) == "lint0");
+    finish_large(c);
+    assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == "error0" && svc::diagnostic_at(12) == "lint0");
+    // Changing only one data field remaps the whole Clippy group. Replace
+    // a different provider during the merge to force a generation restart.
+    start_report(count, true, true);
+    loop {
+        let _ = svc::next_frame(c, 0);
+        assert(c.wire.decode_ticket > 0);
+        if svc::work.ticket == c.wire.decode_ticket && svc::work.mapped >= 0 &&
+           svc::staged_merge.previous > 0 { break; }
+    }
+    let extra = "[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":4}},\"message\":\"other\"}]";
+    publish_fixture(uri, extra, "different");
+    assert(svc::diagnostic_at(3) == "other" && svc::diagnostic_at(12) == "lint0");
+    finish_large(c);
+    assert(svc::diagnostic_at(3) == "other" && svc::diagnostic_at(4) == "lint0");
+    assert(svc::diagnostic_at(8) == "error0" && svc::diagnostic_at(12) == "lint1");
+    assert(svc::diagnostic_records().entries.len == 2 * count + 1);
+    // A small payload replacing a large publication still yields while
+    // checking the old data, and removes only its own provider.
+    start_report(1, false, false);
+    finish_large(c);
+    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 3);
+    assert(svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
+    start_report(count, true, false);
+    finish_large(c);
+    start_report(0, false, false);
+    finish_large(c);
+    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 1);
+    assert(svc::workspace_diagnostics() == [0, 0, 0, 1] && svc::diagnostic_at(3) == "other");
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
     svc::stop();
     svc::clear_result();
     svc::set_enabled(true);
@@ -4394,6 +4524,8 @@ fn main() {
     test_pool_replacement();
     test_incoming();
     test_incoming_transport();
+    test_diagnostic_order();
+    test_persistent_batches();
     test_dap_locations();
     test_breakpoint_prompts();
     test_dap_restarts();

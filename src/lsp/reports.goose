@@ -7,30 +7,44 @@ import lsp.documents;
 import lsp_types.document_diagnostic;
 import slice_pool;
 import stdx.pool;
+import lsp.incoming;
 
 struct Report {
     server: i64, encoding: lsp::OffsetEncoding,
-    file: i64, identifier: i64, body: i64, end: i64, counts: i64[4],
+    file: i64, identifier: i64, body: i64, end: i64, counts: i64[4], generation: i64,
 }
 
 var report_bytes = slice_pool<u8> {};
 var reports: Report[>..] = [];
+// A large frame builds a new provider list in isolation. If another
+// provider also contributes records, build their merge in the third arena.
+// Publication only swaps indices, so readers never see partial results.
 var primary_records = diagnostic::Diagnostics {};
 var pending_records = diagnostic::Diagnostics {};
-var using_primary = true;
+var combined_records = diagnostic::Diagnostics {};
+var current_arena = 0;
+var staged_arena = 1;
+var merged_arena = 2;
+var mapped_revision = 0;
 
-fn diagnostic_records() -> diagnostic::Diagnostics& {
-    if using_primary { return primary_records; }
-    pending_records
+fn records_in(arena: i64) -> diagnostic::Diagnostics& {
+    if arena == 0 { return primary_records; }
+    if arena == 1 { return pending_records; }
+    combined_records
 }
 
-fn pending_diagnostics() -> diagnostic::Diagnostics& {
-    if using_primary { return pending_records; }
-    primary_records
+fn diagnostic_records() -> diagnostic::Diagnostics& { records_in(current_arena) }
+fn pending_diagnostics() -> diagnostic::Diagnostics& { records_in(staged_arena) }
+fn combined_diagnostics() -> diagnostic::Diagnostics& { records_in(merged_arena) }
+
+fn edit_diagnostics() -> diagnostic::Diagnostics& {
+    mapped_revision++;
+    diagnostic_records()
 }
 
 var report_totals: i64[4] = [0; 4];
 var report_revision: i64 = 0;
+var large_reports = 0;
 
 fn workspace_diagnostics() -> i64[4] { report_totals }
 
@@ -38,7 +52,15 @@ fn report_file(d: Report) -> const u8[:] { report_bytes.items[d.file..d.identifi
 fn report_identifier(d: Report) -> const u8[:] { report_bytes.items[d.identifier..d.body] }
 fn report_body(d: Report) -> const u8[:] { report_bytes.items[d.body..d.end] }
 
+fn report_for(file: const u8[:], server: i64, identifier: const u8[:]) -> i64 {
+    for d, i in reports {
+        if d.server == server && report_file(d) == file && report_identifier(d) == identifier { return i; }
+    }
+    -1
+}
+
 fn release_report(d: Report) {
+    if d.end - d.body >= incoming::THRESHOLD { large_reports--; }
     for count, i in d.counts { report_totals[i] -= count; }
     report_revision++;
     free_slice(report_bytes, report_bytes.items[d.file..d.end]);
@@ -65,7 +87,7 @@ fn remove_file_reports(file: const u8[:]) {
 }
 
 fn remove_document_diagnostics(file: const u8[:]) {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= edit_diagnostics();
     var count = 0;
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) == file { continue; }
@@ -99,25 +121,40 @@ fn source_items(items: json::Node?, source: const u8[:], out: ReportItem[>..]&) 
     };
 }
 
+fn same_diagnostic(old: json::Node?, current: json::Node?) -> bool {
+    if rpc::integer(old, "severity") != rpc::integer(current, "severity") ||
+       lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) {
+        return false;
+    }
+    var a: u8[>..] = [];
+    var b: u8[>..] = [];
+    for key in ["code", "codeDescription", "message", "tags", "relatedInformation", "data"] {
+        let before .= json::member(old, key);
+        let after .= json::member(current, key);
+        if !rpc::nonnull(before) && !rpc::nonnull(after) { continue; }
+        let left, left_string = json::as_string(before);
+        let right, right_string = json::as_string(after);
+        if left_string || right_string {
+            if !left_string || !right_string || left != right { return false; }
+            continue;
+        }
+        a.clear();
+        b.clear();
+        rpc::value(a, before);
+        rpc::value(b, after);
+        if a != b { return false; }
+    }
+    true
+}
+
 fn same_source(previous: json::Node?, current: json::Node?, source: const u8[:]) -> bool {
     var before: ReportItem[>..] = [];
     var after: ReportItem[>..] = [];
     source_items(previous, source, before);
     source_items(current, source, after);
     if before.len != after.len { return false; }
-    var a: u8[>..] = [];
-    var b: u8[>..] = [];
     for old, i in before {
-        let next = after[i];
-        if old.severity != next.severity || lsp::read_range(json::member(old.node, "range")) !=
-           lsp::read_range(json::member(next.node, "range")) { return false; }
-        for key in ["code", "codeDescription", "message", "tags", "relatedInformation", "data"] {
-            a.clear();
-            b.clear();
-            rpc::value(a, json::member(old.node, key));
-            rpc::value(b, json::member(next.node, key));
-            if a != b { return false; }
-        }
+        if !same_diagnostic(old.node, after[i].node) { return false; }
     }
     true
 }
@@ -132,15 +169,15 @@ fn report_level(item: json::Node?) -> i64 {
 // earlier report if the new one cannot fit the shared storage arena.
 fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
                   items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&,
-                  body: const u8[:], counts: i64[4]) -> bool {
+                  body: const u8[:], counts: i64[4], checked: bool = false) -> bool {
     let prefix = file.len + identifier.len;
     let size = prefix + body.len;
-    var index = -1;
+    let index = report_for(file, server, identifier);
     var offset = 0;
     var old = 0;
-    for d, i in reports {
-        if d.server != server || report_file(d) != file || report_identifier(d) != identifier { continue; }
-        if report_body(d) == body && d.encoding == encoding {
+    if index >= 0 {
+        let d = reports[index];
+        if !checked && d.encoding == encoding && report_body(d) == body {
             unchanged.append(persistent);
             return true;
         }
@@ -156,10 +193,8 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
                 }
             }
         }
-        index = i;
         offset = d.file;
         old = d.end - offset;
-        break;
     }
     if body.len == 0 {
         if index >= 0 {
@@ -173,11 +208,13 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
     offset = pooled::replace_bytes(report_bytes, offset, old, [file, identifier, body], unix::document_limit());
     if offset < 0 { return false; }
     if index >= 0 {
+        if reports[index].end - reports[index].body >= incoming::THRESHOLD { large_reports--; }
         for count, i in reports[index].counts { report_totals[i] -= count; }
     }
     for count, i in counts { report_totals[i] += count; }
     report_revision++;
-    let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size, counts };
+    if body.len >= incoming::THRESHOLD { large_reports++; }
+    let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size, counts, report_revision };
     if index < 0 { reports.push(d); } else { reports[index] = d; }
     true
 }
@@ -201,7 +238,7 @@ fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encodi
 }
 
 fn restore_diagnostics(index: i64, text: const u8[:]) {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= edit_diagnostics();
     if reports.len == 0 || !documents[index].servers { return; }
     let document = documents[index];
     let path = stored(document.file);

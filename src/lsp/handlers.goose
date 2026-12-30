@@ -232,17 +232,41 @@ fn transport_timeout(timeout: i64) -> i64 {
     next
 }
 
+// A tiny update can still replace a large previous report. Route only
+// diagnostic publications through the resumable comparison path in that
+// case, so unrelated short messages continue to dispatch immediately.
+fn large_predecessor(c: Connection, root: json::Node?) -> bool {
+    if large_reports == 0 && diagnostic_records().entries.len < 4096 { return false; }
+    let kind = rpc::classify(root);
+    if kind == rpc::Kind.Notification {
+        if rpc::string(root, "method") != lsp_notification::PublishDiagnostics { return false; }
+    } else if kind == rpc::Kind.Success {
+        let id = rpc::integer(root, "id");
+        var pull = false;
+        for r in rpc::pending(c.wire) {
+            if r.id == id { pull = r.method == req::DocumentDiagnosticRequest; break; }
+        }
+        if !pull { return false; }
+    } else { return false; }
+    true
+}
+
 fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     let at, len = rpc::frame_range(c.wire);
     if at < 0 { return false; }
     let payload = rpc::input(c.wire)[at..at + len];
-    if len < incoming::THRESHOLD {
+    if len < incoming::THRESHOLD && c.wire.decode_ticket == 0 {
         if !rpc::fits_nodes(payload, unix::document_limit() / 64) { c.wire.failed = true; return false; }
         var body: u8[>..] = [];
         body.append(payload);
-        c.wire.consumed = at + len;
-        dispatch(c, body);
-        return true;
+        var parsed: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let root, _ = json::parse(body, parsed, decoded);
+        if !large_predecessor(c, root) {
+            c.wire.consumed = at + len;
+            dispatch_parsed(c, root);
+            return true;
+        }
     }
     if c.wire.decode_ticket == 0 {
         c.wire.decode_ticket = incoming::claim(len);
@@ -250,7 +274,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     }
     let state = incoming::step(payload, deadline_ns);
     if state == incoming::Result.Pending { return false; }
-    if state == incoming::Result.Ready && !prepare_diagnostics(c, deadline_ns) { return false; }
+    if state == incoming::Result.Ready && !prepare_diagnostics(c, payload, deadline_ns) { return false; }
     c.wire.consumed = at + len;
     if state == incoming::Result.Ready { dispatch_parsed(c, incoming::node(0)); }
     else if state == incoming::Result.Overflow { c.wire.failed = true; }

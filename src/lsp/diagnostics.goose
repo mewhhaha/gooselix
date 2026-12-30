@@ -8,7 +8,6 @@ import lsp.inlay_hints;
 
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
                        items: json::Node?) {
-    let diagnostics .= diagnostic_records();
     if !rpc::array(items) { return; }
     var file: u8[>..] = [];
     if !lsp::decode_uri(uri, file) { return; }
@@ -22,10 +21,11 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
         if index >= 0 && !active && version != documents[index].version { return; }
     }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
-    if publish_prepared(c, file, identifier, items, persistent) { return; }
+    if publish_prepared(c, file, identifier, items) { return; }
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     var unchanged: u8[>..] = [];
     if !update_report(file, c.client.id, identifier, c.client.encoding, items, persistent, unchanged) { return; }
+    let diagnostics .= edit_diagnostics();
     if active {
         lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics, maximum, unchanged);
     } else if index >= 0 {
@@ -221,6 +221,7 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
     if colored { map_colors(index, old, t); }
     if annotated { map_inlays(index, old, t); }
     if diagnostics.entries.len == 0 { return; }
+    mapped_revision++;
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);
     let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
