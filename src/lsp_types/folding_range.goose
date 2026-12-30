@@ -14,7 +14,6 @@ let FOLDING_RANGE_PROVIDER_CAPABILITY: Field[3] = [
     Field { "", Tag.StaticTextDocumentColorProviderOptions, Presence.Required, false },
 ];
 
-
 let FOLDING_RANGE_KIND_CAPABILITY: Field[1] = [
     Field { "valueSet", Tag.FoldingRangeKind, Presence.Skip, true },
 ];

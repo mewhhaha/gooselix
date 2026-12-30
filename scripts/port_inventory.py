@@ -101,7 +101,6 @@ MOVED = {
 # Generated method name constants alone do not count as a protocol client.
 OMITTED = {
     "core/macros": "Rust collection macro",
-    "lsp_types/lsif": "Protocol schema outside the editor command set",
     "tui/backend/crossterm": "The Linux build uses the Termina backend",
     "view/macros": "Rust borrow and lookup macros",
     "xtask/docgen": "Rust book generator",
@@ -183,7 +182,7 @@ GENERATED = {
 }
 for name in (
     "call_hierarchy code_lens folding_range inline_completion inline_value linked_editing "
-    "moniker selection_range trace type_hierarchy"
+    "lsif moniker selection_range trace type_hierarchy"
 ).split():
     GENERATED["lsp_types/" + name] = "lsp_types/codec @scripts/port_protocol.py"
 BUILD = {

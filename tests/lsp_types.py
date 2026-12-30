@@ -10,7 +10,7 @@ import tempfile
 from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = "3e8ab549ffe3b6c45bb1bbb50e2960ec04724d841c988e5087b7c112c81712c7"
+EXPECTED = "cc8c3ab6a95b9b74c7af7872b0ff259cf7aee06c037a54a2e8b533461fb90d90"
 REFERENCE = r"""
 use helix_lsp_types::*;
 use std::io::{self, BufRead};
@@ -198,10 +198,84 @@ def records():
     yield "SemanticTokensRangeParams", {**params, "range": span}
 
 
+def lsif_examples():
+    pos = {"line": 0, "character": 2}
+    span = {"start": pos, "end": {"line": 9, "character": 4}}
+    uri = "file:///workspace/λ.rs"
+    location = {"uri": uri, "range": span}
+    info = {"name": "indexer", "version": "0.1", "args": ["--lib", "a b"]}
+    meta = {"version": "0.5.0", "projectRoot": uri, "positionEncoding": "utf-16", "toolInfo": info}
+    project = {"resource": "untitled:hello", "content": "project", "kind": "rs"}
+    doc = {"uri": uri, "languageId": "rust"}
+    event = {"kind": "begin", "scope": "document", "data": "d"}
+    repo = {"type": "git", "url": "file:///tmp/git", "commitId": "abc"}
+    package = {"name": "abc", "manager": "cargo", "repository": repo,
+               "uri": uri, "content": "lib", "version": "2"}
+    moniker = {"scheme": "test", "identifier": "read", "unique": "document", "kind": "import"}
+    tag = {"text": "read", "kind": 9, "fullRange": span, "detail": "()", "deprecated": False}
+    based = {"id": 8, "children": [{"id": "abc", "children": []}, {"id": 4}]}
+    symbol = {"name": "read", "kind": 9, "range": span, "selectionRange": span, "tags": [1]}
+    hover = {"contents": [{"language": "goose", "value": "fn read()"}, "docs"], "range": span}
+    link = {"target": "foo:bar", "range": span, "tooltip": "open", "data": 3}
+    diagnostic = {
+        "range": span, "severity": 1, "code": "E0123", "message": "a",
+        "source": "lsp", "tags": [1, 2], "codeDescription": {"href": uri},
+        "relatedInformation": [{"location": location, "message": "b"}], "data": [None]}
+    edge = {"inV": 1, "outV": "from"}
+    many = {"inVs": [1, "x", -2], "outV": "from"}
+    item = {**many, "document": 1, "property": "referenceResults"}
+    for kind, body in [
+        ("Id", "a"), ("Encoding", "utf-16"), ("LocationOrRangeId", location),
+        ("DefinitionResultType", 4), ("ToolInfo", info), ("RangeBasedDocumentSymbol", based),
+        ("DocumentSymbolOrRangeBasedVec", [based]), ("DocumentSymbolOrRangeBasedVec", [symbol]),
+        ("DefinitionTag", tag), ("DeclarationTag", {**tag, "deprecated": True}),
+        ("ReferenceTag", {"text": "x"}), ("UnknownTag", {"text": "?"}),
+        ("EventKind", "end"), ("EventScope", "project"), ("Event", event),
+        ("ItemKind", "implementationResults"), ("Item", item), ("EdgeData", edge),
+        ("EdgeDataMultiIn", many), ("Document", doc), ("ResultSet", {"key": "xyz"}),
+        ("Project", project), ("MetaData", meta), ("PackageInformation", package),
+        ("Repository", repo),
+    ]:
+        yield "lsif::" + kind, body
+    for label in ["definition", "declaration", "reference", "unknown"]:
+        yield "lsif::RangeTag", {"type": label, **tag}
+    for kind, body in [
+        ("Location", location), ("Diagnostic", diagnostic), ("CodeDescription", {"href": uri}),
+        ("DiagnosticRelatedInformation", {"location": location, "message": "abc"}),
+        ("Hover", hover), ("HoverContents", {"kind": "markdown", "value": "x"}),
+        ("MarkedString", {"language": "rust", "value": "fn main()"}), ("LanguageString", "plain"),
+        ("MarkupContent", {"kind": "plaintext", "value": "text"}), ("MarkupKind", "markdown"),
+        ("DocumentLink", link), ("DocumentSymbol", {**symbol, "children": [symbol]}),
+    ]:
+        yield kind, body
+    vertices = [
+        ("$event", event), ("metaData", meta), ("project", project), ("document", doc),
+        ("range", {**span, "tag": {"type": "definition", **tag}}), ("resultSet", {"key": "k"}),
+        ("moniker", moniker), ("packageInformation", package),
+        ("foldingRangeResult", {"result": [{"startLine": 1, "endLine": 2}]}),
+        ("hoverResult", {"result": hover}), ("documentSymbolResult", {"result": [symbol]}),
+        ("documentSymbolResult", {"result": [based]}), ("documentLinkResult", {"result": [link]}),
+        ("diagnosticResult", {"result": [diagnostic]}),
+        *((k + "Result", {}) for k in ("definition", "declaration", "typeDefinition",
+                                      "reference", "implementation"))]
+    edges = [("contains", many), ("item", item),
+             *((k, edge) for k in ["moniker", "nextMoniker", "next", "packageInformation"]),
+             *(("textDocument/" + k, edge) for k in [
+                 "definition", "declaration", "hover", "references", "implementation",
+                 "typeDefinition", "foldingRange", "documentLink", "documentSymbol", "diagnostic"])]
+    for variant, values in [("Vertex", vertices), ("Edge", edges)]:
+        for index, (label, data) in enumerate(values):
+            variant_data = {"label": label, **data}
+            element = {"type": variant.lower(), **variant_data}
+            yield "lsif::" + variant, variant_data
+            yield "lsif::Element", element
+            yield "lsif::Entry", {"id": index, **element}
+
+
 def record_cases():
     probes = [None, 0, -1, 2**31, 2**32-1, 2**32, -(2**31)-1, 2.5, True, False, "", "x", {}, [],
               [None], [0], [1, 2], ["x"], ["imports"], [{}], {"name": 1}]
-    for name, value in records():
+    for name, value in [*records(), *lsif_examples()]:
         yield name, value
         for probe in probes:
             yield name, probe
@@ -219,6 +293,29 @@ def record_cases():
 
 def cases():
     yield from semantic_cases()
+    # Nested serde visitors can see numeric variant indices, and LSIF's
+    # internally tagged payloads can consume positional records.
+    for name, value in lsif_examples():
+        if name != "lsif::Entry":
+            continue
+        entry = {k: v for k, v in value.items() if k != "id"}
+        inner = {k: v for k, v in entry.items() if k != "type"}
+        payload = [v for k, v in inner.items() if k != "label"]
+        variant = "lsif::" + value["type"].title()
+        for index in range(-1, 19):
+            yield name, {**value, "label": index}
+            yield "lsif::Element", {**entry, "label": index}
+            yield variant, {**inner, "label": index}
+            yield "lsif::Element", [entry["type"], index, *payload]
+            yield variant, [index, *payload]
+        for kind in [0, 1]:
+            yield name, {**value, "type": kind}
+            yield "lsif::Element", {**entry, "type": kind}
+    for label in ["reference", "declaration", "definition", "unknown", "bad"]:
+        for deprecated in [None, True, False, "true"]:
+            yield "lsif::RangeTag", {"type": label, "text": "x", "deprecated": deprecated}
+    for tag in [["a"], ["a", [], None], ["a", None, "b"], {"name": "a", "args": None}]:
+        yield "lsif::ToolInfo", tag
     yield from record_cases()
     for name, items in [
         ("FoldingRangeKind", ["region", "comment", "other"]),

@@ -7,12 +7,12 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 | Same path | 105 | The crate-relative name is preserved in Goose |
 | Split | 23 | The matching module shares behavior with additional files |
 | Adapted | 78 | The implementation moved or uses a different abstraction |
-| Generated | 15 | A converter reads the original declarations or data |
+| Generated | 16 | A converter reads the original declarations or data |
 | Build | 2 | The Goose CLI and build handle versioning and grammar installation |
 | Extracted | 10 | The exporter captured cases from the original test generator |
 | Test | 30 | Related test coverage or support code, grouped by behavior |
 | Sample | 7 | Upstream input data with a Rust extension |
-| Omitted | 11 | No separate port for the reason shown |
+| Omitted | 10 | No separate port for the reason shown |
 
 The editor stores UTF-8 bytes in contiguous buffers, so rope readers and chunk iterators become byte slices and indexed operations. A Linux event loop, subprocesses and deferred work handle the tasks that use Tokio and thread pools in the Rust application. Protocol fields are decoded at their call sites when a standalone type is unnecessary.
 
@@ -137,7 +137,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/inline_value.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inline_value.rs) | Generated | [`lsp_types/inline_value.goose`](../src/lsp_types/inline_value.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/lib.rs) | Same path | [`lsp_types/lib.goose`](../src/lsp_types/lib.goose) |
 | [`src/linked_editing.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/linked_editing.rs) | Generated | [`lsp_types/linked_editing.goose`](../src/lsp_types/linked_editing.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
-| [`src/lsif.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/lsif.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/lsif.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/lsif.rs) | Generated | [`lsp_types/lsif.goose`](../src/lsp_types/lsif.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/moniker.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/moniker.rs) | Generated | [`lsp_types/moniker.goose`](../src/lsp_types/moniker.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/notification.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/notification.rs) | Generated | [`lsp_types/notification.goose`](../src/lsp_types/notification.goose), [`tests/services/generate.py`](../tests/services/generate.py) |
 | [`src/progress.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/progress.rs) | Same path | [`lsp_types/progress.goose`](../src/lsp_types/progress.goose) |

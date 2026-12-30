@@ -14,14 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src/lsp_types"
 MODULES = (
     "call_hierarchy code_lens folding_range inline_completion inline_value "
-    "linked_editing moniker selection_range trace type_hierarchy semantic_tokens"
+    "linked_editing moniker selection_range trace type_hierarchy semantic_tokens lsif"
 ).split()
 COMMON = set((
     "Position Range TextDocumentIdentifier TextDocumentPositionParams "
     "DynamicRegistrationClientCapabilities WorkDoneProgressParams WorkDoneProgressOptions "
     "PartialResultParams Command DocumentFilter TextDocumentRegistrationOptions "
     "StaticRegistrationOptions StaticTextDocumentRegistrationOptions "
-    "StaticTextDocumentColorProviderOptions NumberOrString"
+    "StaticTextDocumentColorProviderOptions NumberOrString Location Diagnostic CodeDescription "
+    "DiagnosticRelatedInformation Hover HoverContents MarkedString LanguageString MarkupContent "
+    "MarkupKind DocumentSymbol DocumentLink"
 ).split())
 # These use custom serde functions ported by hand in semantic_tokens.goose.
 CUSTOM = set((
@@ -30,6 +32,7 @@ CUSTOM = set((
 ).split())
 SCALARS = {
     "i32": "Signed", "u32": "Unsigned", "String": "Text", "Url": "Text", "bool": "Boolean",
+    "DiagnosticSeverity": "Signed", "DiagnosticTag": "Signed",
     "SymbolKind": "Signed", "SymbolTag": "Signed", "InsertTextFormat": "Signed",
     "Value": "Json", "LSPAny": "Json", "ProgressToken": "NumberOrString",
     "Cow<'static, str>": "Text",
@@ -57,6 +60,7 @@ class Rule:
     name: str
     form: str
     fields: list
+    discriminator: str = ""
 
 
 def camel(field):
@@ -76,7 +80,13 @@ def field(name, typ, attrs=""):
     many = typ.startswith("Vec<")
     if many:
         typ = typ[4:-1]
-    if attrs not in ("", "flatten", 'skip_serializing_if = "Option::is_none"'):
+    if attrs == 'default = "Default::default",skip_serializing_if = "Vec::is_empty"' and many:
+        presence = "SkipEmpty"
+    elif attrs == "default" and typ == "bool":
+        presence = "DefaultFalse"
+    elif attrs == 'default,skip_serializing_if = "std::ops::Not::not"' and typ == "bool":
+        presence = "SkipFalse"
+    elif attrs not in ("", "flatten", 'skip_serializing_if = "Option::is_none"'):
         raise ValueError(f"{name} has unexpected attributes {attrs}")
     return Field(camel(name), SCALARS.get(typ, typ), presence, many, attrs == "flatten")
 
@@ -89,11 +99,11 @@ def records(body):
         if not line:
             continue
         if declaration := re.fullmatch(r"#\[serde\((.*)\)\]", line):
-            if attrs:
-                raise ValueError(f"Unexpected attributes before {line}")
-            attrs = declaration[1]
+            attrs = ",".join(filter(None, (attrs, declaration[1])))
             continue
-        declaration = re.fullmatch(r"pub (\w+): ([\w<>]+),", line)
+        if line.startswith("#[deprecated"):
+            continue
+        declaration = re.fullmatch(r"(?:pub )?(?:r#)?(\w+): ([\w<>]+),", line)
         if not declaration:
             raise ValueError(f"Unsupported field {line}")
         fields.append(field(*declaration.groups(), attrs))
@@ -101,8 +111,34 @@ def records(body):
     return fields
 
 
+def tagged(module, name, body):
+    """LSIF entries nest the 'type' and 'label' tagged Rust enums."""
+    discriminator = "label" if name in {"Vertex", "Edge"} else "type"
+    content = body[1:-1]
+    variants = []
+    variant = re.compile(
+        r'(?:#\[serde\(rename = "([^"]+)"\)\]\s*)?'
+        r'(\w+)(?:\((\w+)\)|\s*\{([^}]*)\})?,', re.S
+    )
+    at = 0
+    for m in variant.finditer(content):
+        if content[at:m.start()].strip():
+            raise ValueError(content[at:m.start()])
+        at = m.end()
+        label, ident, target, payload = m.groups()
+        if payload is not None:
+            target = name + ident
+            yield Rule(module, target, "Record", records(payload))
+        key = label or ident[0].lower() + ident[1:]
+        variants.append(Field(key, target or "Unit"))
+    if content[at:].strip():
+        raise ValueError(content[at:])
+    yield Rule(module, name, "Tagged", variants, discriminator)
+
+
 def parse(module, text):
     text = re.sub(r"(?m)^\s*//[^\n]*", "", text)
+    text = text.replace("crate::", "").replace("serde_json::Value", "Value")
     pattern = r"^pub (struct|enum|type) (\w+)\s*(\{(?:\}|.*?^\})|\(.*?\);|= [^;]*;)"
     for decl in re.finditer(pattern, text, re.S | re.M):
         kind, name, body = decl.groups()
@@ -113,6 +149,10 @@ def parse(module, text):
             yield Rule(module, name, "Union", [field("", target)])
         elif kind == "struct":
             yield Rule(module, name, "Record", records(body[1:-1]))
+        elif name in {"Vertex", "Edge", "Element", "RangeTag"}:
+            yield from tagged(module, name, body)
+        elif name == "Encoding":
+            yield Rule(module, name, "Names", re.findall(r'rename = "([^"]+)"', body))
         elif name == "SemanticTokensFullOptions":
             # The only variant with a record payload in these modules.
             assert re.search(r"Delta\s*\{.*delta: Option<bool>", body, re.S)
@@ -122,7 +162,10 @@ def parse(module, text):
             body = re.sub(r"#\[default\]", "", body[1:-1])
             parts = [v.strip() for v in body.split(",") if v.strip()]
             if all(p.isidentifier() for p in parts):
-                yield Rule(module, name, "Names", [p[0].lower() + p[1:] for p in parts])
+                values = [p[0].lower() + p[1:] for p in parts]
+                if name == "MarkupKind":
+                    values = [v.lower() for v in values]
+                yield Rule(module, name, "Names", values)
             else:
                 types = []
                 for item in parts:
@@ -135,8 +178,8 @@ def parse(module, text):
 
 def load(repo):
     src = repo / "helix-lsp-types/src"
-    rules = {}
-    for module in [*MODULES, "lib", "progress", "color"]:
+    rules = {"Unit": Rule("lsif", "Unit", "Record", [])}
+    for module in [*MODULES, "lib", "progress", "color", "hover", "document_symbols", "document_link"]:
         text = (src / f"{module}.rs").read_text()
         group = module if module in MODULES else "common"
         typed = list(parse(group, text))
@@ -155,7 +198,9 @@ def flatten(rule, rules, seen=()):
     if rule.name in seen:
         raise ValueError(f"Recursive flatten in {rule.name}")
     for f in rule.fields:
-        if f.flatten:
+        if f.flatten and rules[f.type].form == "Tagged":
+            yield Field("", f.type, "Flatten")
+        elif f.flatten:
             yield from flatten(rules[f.type], rules, seen + (rule.name,))
         else:
             yield f
@@ -176,7 +221,8 @@ def generate(rules):
         lines = definitions[rule.module]
         name = rule.name
         ident = re.sub(r"(?<!^)([A-Z])", r"_\1", name).upper()
-        lines.append("")
+        if rule.fields:
+            lines.append("")
         if rule.form == "Names":
             options = ", ".join(f'"{item}"' for item in rule.fields)
             lines.append(f"let {ident}: const u8[:][{len(rule.fields)}] = [{options}];")
@@ -194,6 +240,8 @@ def generate(rules):
                 props = f"fields:{ident}[..], "
             if rule.name == "DeltaOptions" or any(f.flatten for f in rule.fields):
                 props += "object_only:true, "
+        if rule.discriminator:
+            props += f'discriminator:"{rule.discriminator}", '
         branches.append(f"        {name} => Definition {{ form:Form.{rule.form}, {props}.. }},")
     for group, body in definitions.items():
         filename = module_file(group)
@@ -204,7 +252,9 @@ def generate(rules):
         "fn definition(tag: Tag) -> Definition {", "    match tag {", *branches,
         "        _ => Definition { form:Form.Scalar, .. },", "    }", "}", "",
         "fn lookup(name: const u8[:]) -> Tag, bool {",
-        *(f'    if name == "{name}" {{ return Tag.{name},true; }}' for name in rules),
+        *(f'    if name == "{prefix}{name}" {{ return Tag.{name},true; }}'
+          for name, rule in rules.items()
+          for prefix in ["lsif::" if rule.module == "lsif" else ""]),
         "    return Tag.Json,false;", "}", ""
     ]
     yield "schema/registry", "\n".join(registry)

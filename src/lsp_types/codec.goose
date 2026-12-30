@@ -25,7 +25,8 @@ fn scalar(tag: Tag, n: json::Node?, out: u8[>..]&) -> bool {
     true
 }
 
-recursive fn encode(tag: Tag, many: bool, n: json::Node?, out: u8[>..]&, depth: i64) -> bool {
+recursive fn encode(tag: Tag, many: bool, n: json::Node?, out: u8[>..]&, depth: i64,
+                    flatten: bool = false, offset: i64 = 0) -> bool {
     if n == null || depth >= 128 { return false; }
     if many {
         if !rpc::array(n) { return false; }
@@ -58,25 +59,60 @@ recursive fn encode(tag: Tag, many: bool, n: json::Node?, out: u8[>..]&, depth: 
         }
         return false;
     }
+    if schema.form == Form.Tagged {
+        // An internally tagged enum may also arrive as a sequence with
+        // its discriminant before the variant's positional fields.
+        let seq = rpc::array(n);
+        let id .= if seq { rpc::nth(n,offset) } else { json::member(n,schema.discriminator) };
+        let label,named = json::as_string(id);
+        let index,numeric = json::as_i64(id);
+        if !named && (!numeric || (!flatten && depth == 0)) { return false; }
+        // LSIF's Entry, Element and Vertex/Edge fields share one object.
+        // Each inner tagged record contributes its own discriminant.
+        for variant,i in schema.fields {
+            if (named && label != variant.key) || (!named && index != i) { continue; }
+            out.push(if flatten { ',' } else { '{' });
+            json::format_key(out,schema.discriminator);
+            json::format_string(out,variant.key);
+            if !encode(variant.tag,false,n,out,depth,true,if seq { offset+1 } else { 0 }) { return false; }
+            if !flatten { out.push('}'); }
+            return true;
+        }
+        return false;
+    }
     let sequence = rpc::array(n) && !schema.object_only;
     if !sequence && !rpc::object(n) { return false; }
-    var next .= rpc::first(n);
-    var comma = false;
-    out.push('{');
+    var next .= rpc::nth(n,offset);
+    var comma = flatten;
+    if !flatten { out.push('{'); }
     for field in schema.fields {
-        if sequence && next == null { return false; }
+        if field.presence == Presence.Flatten {
+            if !encode(field.tag,false,n,out,depth,true) { return false; }
+            comma = true;
+            continue;
+        }
+        let defaulted = field.presence == Presence.SkipEmpty || field.presence == Presence.DefaultFalse ||
+                        field.presence == Presence.SkipFalse;
+        if sequence && next == null && !defaulted { return false; }
         let child .= if sequence { next } else { json::member(n,field.key) };
         if sequence && next != null { next .= next.next; }
         let missing = !rpc::nonnull(child);
         if missing && field.presence == Presence.Skip { continue; }
+        if field.presence == Presence.SkipEmpty &&
+           (child == null || (rpc::array(child) && rpc::first(child) == null)) { continue; }
+        if field.presence == Presence.SkipFalse {
+            let b,ok = json::as_bool(child);
+            if child == null || (ok && !b) { continue; }
+        }
         if comma { out.push(','); }
         json::format_key(out,field.key);
         if missing && field.presence == Presence.Nullable { out.append("null"); }
+        else if child == null && field.presence == Presence.DefaultFalse { out.append("false"); }
         else if !encode(field.tag,field.many,child,out,depth+1) { return false; }
         comma = true;
     }
     if sequence && next != null { return false; }
-    out.push('}');
+    if !flatten { out.push('}'); }
     true
 }
 

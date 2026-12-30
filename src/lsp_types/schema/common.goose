@@ -17,6 +17,32 @@ let RANGE: Field[2] = [
     Field { "end", Tag.Position, Presence.Required, false },
 ];
 
+let LOCATION: Field[2] = [
+    Field { "uri", Tag.Text, Presence.Required, false },
+    Field { "range", Tag.Range, Presence.Required, false },
+];
+
+let DIAGNOSTIC: Field[9] = [
+    Field { "range", Tag.Range, Presence.Required, false },
+    Field { "severity", Tag.Signed, Presence.Skip, false },
+    Field { "code", Tag.NumberOrString, Presence.Skip, false },
+    Field { "codeDescription", Tag.CodeDescription, Presence.Skip, false },
+    Field { "source", Tag.Text, Presence.Skip, false },
+    Field { "message", Tag.Text, Presence.Required, false },
+    Field { "relatedInformation", Tag.DiagnosticRelatedInformation, Presence.Skip, true },
+    Field { "tags", Tag.Signed, Presence.Skip, true },
+    Field { "data", Tag.Json, Presence.Skip, false },
+];
+
+let CODE_DESCRIPTION: Field[1] = [
+    Field { "href", Tag.Text, Presence.Required, false },
+];
+
+let DIAGNOSTIC_RELATED_INFORMATION: Field[2] = [
+    Field { "location", Tag.Location, Presence.Required, false },
+    Field { "message", Tag.Text, Presence.Required, false },
+];
+
 let COMMAND: Field[3] = [
     Field { "title", Tag.Text, Presence.Required, false },
     Field { "command", Tag.Text, Presence.Required, false },
@@ -59,6 +85,23 @@ let STATIC_TEXT_DOCUMENT_REGISTRATION_OPTIONS: Field[2] = [
     Field { "id", Tag.Text, Presence.Skip, false },
 ];
 
+let MARKED_STRING: Field[2] = [
+    Field { "", Tag.Text, Presence.Required, false },
+    Field { "", Tag.LanguageString, Presence.Required, false },
+];
+
+let LANGUAGE_STRING: Field[2] = [
+    Field { "language", Tag.Text, Presence.Required, false },
+    Field { "value", Tag.Text, Presence.Required, false },
+];
+
+let MARKUP_KIND: const u8[:][2] = ["plaintext", "markdown"];
+
+let MARKUP_CONTENT: Field[2] = [
+    Field { "kind", Tag.MarkupKind, Presence.Required, false },
+    Field { "value", Tag.Text, Presence.Required, false },
+];
+
 let PARTIAL_RESULT_PARAMS: Field[1] = [
     Field { "partialResultToken", Tag.NumberOrString, Presence.Skip, false },
 ];
@@ -70,4 +113,33 @@ let WORK_DONE_PROGRESS_PARAMS: Field[1] = [
 let STATIC_TEXT_DOCUMENT_COLOR_PROVIDER_OPTIONS: Field[2] = [
     Field { "documentSelector", Tag.DocumentFilter, Presence.Nullable, true },
     Field { "id", Tag.Text, Presence.Skip, false },
+];
+
+let HOVER: Field[2] = [
+    Field { "contents", Tag.HoverContents, Presence.Required, false },
+    Field { "range", Tag.Range, Presence.Skip, false },
+];
+
+let HOVER_CONTENTS: Field[3] = [
+    Field { "", Tag.MarkedString, Presence.Required, false },
+    Field { "", Tag.MarkedString, Presence.Required, true },
+    Field { "", Tag.MarkupContent, Presence.Required, false },
+];
+
+let DOCUMENT_SYMBOL: Field[8] = [
+    Field { "name", Tag.Text, Presence.Required, false },
+    Field { "detail", Tag.Text, Presence.Skip, false },
+    Field { "kind", Tag.Signed, Presence.Required, false },
+    Field { "tags", Tag.Signed, Presence.Skip, true },
+    Field { "deprecated", Tag.Boolean, Presence.Skip, false },
+    Field { "range", Tag.Range, Presence.Required, false },
+    Field { "selectionRange", Tag.Range, Presence.Required, false },
+    Field { "children", Tag.DocumentSymbol, Presence.Skip, true },
+];
+
+let DOCUMENT_LINK: Field[4] = [
+    Field { "range", Tag.Range, Presence.Required, false },
+    Field { "target", Tag.Text, Presence.Skip, false },
+    Field { "tooltip", Tag.Text, Presence.Skip, false },
+    Field { "data", Tag.Json, Presence.Skip, false },
 ];

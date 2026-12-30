@@ -2,8 +2,8 @@
 namespace protocol;
 import lsp_types.schema.tags;
 
-enum Form { Record, Union, Names, Scalar }
-enum Presence { Required, Skip, Nullable }
+enum Form { Record, Union, Names, Scalar, Tagged }
+enum Presence { Required, Skip, Nullable, Flatten, SkipEmpty, DefaultFalse, SkipFalse }
 
 struct Field {
     key: const u8[:],
@@ -19,5 +19,6 @@ struct Definition {
     form: Form,
     fields: const Field[:] = NO_FIELDS[..],
     names: const u8[:][:] = NO_NAMES[..],
+    discriminator: const u8[:] = "",
     object_only: bool = false,
 }
