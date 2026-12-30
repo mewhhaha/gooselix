@@ -94,6 +94,31 @@ C-A = ":echo alternate"
         self.send(b":q!\r")
         self.finish()
 
+    def test_fragmented_keys_and_paste(self):
+        path = self.file("fragmented.txt", b"tail\n")
+        self.start(path.name)
+        # A transport pause longer than the Escape key timeout can occur
+        # at any byte inside a character or terminal control sequence.
+        for chunk in (b"i\xc3", b"\xa9\xe6\x9c", b"\x88\xf0\x9f", b"\x90\xb1\x1b[97:",
+                      b"65;2u\x1bO", b"D\x1b[", b"200~:q!\n\x1b[20", b"1~\x1b[20"):
+            self.send(chunk)
+            time.sleep(0.06)
+        self.send(b"0~ok\x1b[201~\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), "é月🐱:q!\nokAtail\n".encode())
+
+    def test_fragmented_terminal_reports(self):
+        self.file("config/helix/config.toml", b'theme = "dark"\n')
+        self.start("report.txt")
+        for chunk in (b"\x1bP", b"1$r0;48:2::59:", b"34:76m\x1b\\\x1b]", b"11;rgb:0/1/aA23\x1b"):
+            self.send(chunk)
+            time.sleep(0.06)
+        self.send(b"\\")
+        self.expect(b"\x1b]11;#123456\x1b\\")
+        self.send(b":q!\r")
+        self.finish()
+        self.assertIn(b"\x1b]11;rgb:0/1/aA23\x1b\\", self.packet)
+
     def test_palette_binding_column_and_activation(self):
         self.file("config/helix/config.toml", b'[keys.normal]\nF8 = "move_line_down"\n')
         path = self.file("commands.txt", b"first\nsecond\n")

@@ -253,6 +253,13 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool) {
     key.append(name);
 }
 
+// Only an isolated Escape can be either a key or the start of another
+// event. Keep Alt-_ usable too, as it shares its prefix with Kitty graphics.
+// Other control sequences and UTF-8 scalars can span arbitrarily slow reads.
+fn escape_timeout(bytes: const u8[:]) -> bool {
+    bytes == "\x1b" || bytes == "\x1b_"
+}
+
 // Returns the byte count consumed, or zero when another read is required.
 // final resolves an isolated ESC on timeout. A bracketed paste always waits
 // for its closing delimiter so a stalled paste can never execute commands.

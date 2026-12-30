@@ -481,10 +481,10 @@ fn interactive(e: Editor&) -> bool {
             tui::animate(frame,out);
             if !unix::write_all(tty.output,out) { return false; }
         }
-        // Wait for the rest of a traditional ESC-prefixed key without
-        // ever treating a partial bracketed paste as editor commands.
-        let escape = input.len > 0 && !starts_with(input,tui::PASTE_START);
-        var timeout = if escape { 22 } else { 40 };
+        // A slow read can split the opening marker of a paste, a Kitty
+        // key report or a single character. Only time out ambiguous keys.
+        let escape = tui::escape_timeout(input);
+        var timeout = if escape { max(0,20-(clock_ns()-last_byte)/1000000) } else { 40 };
         timeout = save_timeout(e,timeout);
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);

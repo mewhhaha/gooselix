@@ -239,8 +239,19 @@ fn test_input() {
     check_key("\x1b[O", "blur");
     var key: u8[>..] = [];
     assert(tui::decode("\x1b[[",false,key) == 0 && key.len == 0);
+    assert(tui::escape_timeout("\x1b") && tui::escape_timeout("\x1b_"));
+    for event in ["é","月","🐱","\x1bé","\x1b[97:65;2u","\x1b[D","\x1bOD",
+                  "\x1b[M !!","\x1b[<65;4;3M","\x1b]11;rgb:0/a/4\x07","\x1bP0$r\x1b\\"] {
+        for i in event.len {
+            assert(tui::decode(event[..i],false,key) == 0 && key.len == 0);
+            assert(tui::escape_timeout(event[..i]) == (i == 1 && event[0] == 27));
+        }
+    }
     let paste: const u8[:] = "\x1b[200~a\x1b:b\r😺\x1b[201~";
-    for i in paste.len { assert(tui::decode(paste[..i],false,key) == 0 && key.len == 0); }
+    for i in paste.len {
+        assert(tui::decode(paste[..i],false,key) == 0 && key.len == 0);
+        assert(tui::escape_timeout(paste[..i]) == (i == 1));
+    }
     assert(tui::decode(paste,true,key) == paste.len && key == "paste");
     assert(tui::decode("\x1b[200~:q\r",true,key) == 0);
     assert(tui::decode("\x1b[4",false,key) == 0);
