@@ -118,7 +118,15 @@ struct Run {
     after_flags: i64 = 0,
 }
 
+struct Wildcard {
+    left: i64 = 0,
+    minimum: i64 = 0,
+    greedy: bool = false,
+    flags: i64 = 0,
+}
+
 root struct Program {
+    wildcard: Wildcard = Wildcard {},
     run: Run = Run {},
     at: i64 = 0,
     nodes: Node[>..] = [],

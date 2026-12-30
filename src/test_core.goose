@@ -970,6 +970,7 @@ fn search_placement_tests() {
 }
 
 fn search_tests() {
+    wildcard_search_tests();
     resume_search_tests();
     search_placement_tests();
     var err: u8[>..] = [];
@@ -1152,6 +1153,44 @@ fn find_tests() {
 
 // Deadline 1 has already elapsed. Each pass is forced through one polling
 // interval, including while a higher-priority branch remains undecided.
+// Compare every bounded subrange with the prioritized machine, including
+// partial suffixes, captures spanning the gap and variable-width folds.
+fn wildcard_search_tests() {
+    var p = hxre::Program {};
+    var fast = hxre::Machine {};
+    var full = hxre::Machine {};
+    var err: u8[>..] = [];
+    let text = "aabaabaaab\rab\nKſ猫KſkSs猫λa猫";
+    for pattern in ["(a)(.*)(aab)", "((a.*?)(ab))", "(a){2}(.+?)(b)", "(a)(b){0}.*(a)",
+                    "(?i)((K)(s))(.{1,})((k)S)", "(?i)k(.*?)(s)", "(?s)(a)(.*)(猫)", "猫(.+)猫"] {
+        assert(hxre::compile(p,pattern,false,true,err));
+        assert(p.wildcard.left > 0 && hx::disjoint_width(p) == 0);
+        var start = 0;
+        while start < text.len {
+            var end = start;
+            while end <= text.len {
+                let found = hxre::find_match(p,fast,text,start,end,true);
+                var it = hxre::Iter { at:start, .. };
+                let expected = hxre::scan_nfa(p,full,text,it,end,true,0);
+                assert(found.start == expected.start && found.end == expected.end);
+                if found.start >= 0 {
+                    hxre::capture_slots(fast,found.trail,p.groups.len);
+                    hxre::capture_slots(full,expected.trail,p.groups.len);
+                    assert(fast.slots == full.slots);
+                }
+                if end == text.len { break; }
+                end = hx::next_char(text,end);
+            }
+            start = hx::next_char(text,start);
+        }
+    }
+    for pattern in ["a(.*)\\nb", "a\\r.*b", "a(?s:.).*b", "a.*b.*c", "(a.)(.*)b", "a(.)*b",
+                    "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "abc", "a(.{0,3})b"] {
+        assert(hxre::compile(p,pattern,false,true,err));
+        assert(p.wildcard.left == 0);
+    }
+}
+
 fn resume_search_tests() {
     var p = hxre::Program {};
     var m = hxre::Machine {};
@@ -1164,6 +1203,8 @@ fn resume_search_tests() {
     text.append("\r\nFirst line has 123 5678\r\nLast line 789\n");
     for pattern in ["kstar","star","kstar|k|ks","\\bfirst\\b|123|789","猫λ猫λ猫λ!","\\d+","^first","^last.*$","(?s:x.+z|x.+3|x)",
                     "\\A(x.+z|x)","(?s:x.*)","x+|\\z","x+|\\d+|$","\\p{Han}+",".{100,500}",
+                    "(?-i:猫.*?line)", "(?s-i:(x)(.*?)(789))", "(?s-i)(x)(.{4200,})(猫λ)",
+                    "(?s-i)(x)(.*)(猫λ)", "(?i)(K)(.*?)(star)", "(?is)(k)(.{5000,})(line)",
                     "http|https?://","(?:a?|b?)*k","(ab)?foo|[1-3]+","(?:cat|猫)+\\d",
                     "[猫λ]{1025,2049}","[猫λ]{1025,2049}?","[猫λ]{6001,}","([a-z0-9_]{3100,})","(\\w+)","[0-9]+|\\r?\\n"] {
         assert(hxre::compile(p,pattern,true,true,err));

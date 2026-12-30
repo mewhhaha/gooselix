@@ -149,7 +149,47 @@ def class_runs():
                 yield i % 2, f"(({atom}){repeat})", text
 
 
+def wildcard_spans():
+    rng = random.Random(11123)
+    literals = ["a", "b", "ab", "abab", "aba", "aa", "aab", "xy", "foo", "BAR", "z", "🐍", "日本", "Σ", "λ"]
+    flags = ["", "(?i)", "(?s)", "(?U)", "(?si)", "(?-u:i){0}", "(?i-u:a){0}"]
+    repeats = ["*", "+", "*?", "+?", "{0,}", "{2,}", "{3,}?", "{17,}", "{0,5}", "{4}"]
+    middle = ["", "\r", "\n", "\r\n", "a", "λ", "🦆", "a\na", "λ" * 17, "abaaba"]
+    for i in range(16000):
+        a = rng.choice(literals)
+        b = rng.choice(literals)
+        atom = rng.choice([".", ".", ".", "(?s:.)", "(?-s:.)", "(?R:.)", "(.)"])
+        gap = atom + rng.choice(repeats)
+        pattern = rng.choice([f"{a}{gap}{b}", f"({a})({gap})({b})", f"(({a}){gap}{b})",
+                              f"{a}({gap}{b})", f"({a}{gap}){b}", f"(?i:{a}){gap}(?-i:{b})"])
+        if i % 2:
+            pattern = rng.choice(flags) + pattern
+        pieces = [a, b, a + b, a + a, b + b, a.swapcase(), b.swapcase(), rng.choice(middle), rng.choice(middle)]
+        text = "".join(rng.choices(pieces, k=rng.randrange(1, 16)))
+        yield rng.randrange(2), pattern, text
+    for p in ["a.*a", "((a.*?)(a))", "(?s)(a)(.+)(aa)", "(?i)((ab){2})(.*)(ab)",
+              "a(.{23,}?)b", "a(.*)(aab)", "(a.)(.*)b", "(?i)k(.*)s", "猫(.*?)(猫)", "(?i:a)(.+)(?-i:b)"]:
+        for size in (1, 6, 8, 15, 970, 979, 981, 4095, 4096, 4097, 8194):
+            for ch in ("a", "x", "λ"):
+                yield size % 2, p, "abab猫aK" + ch * size + "aaaaaabſ猫\r\nabba\nababab"
+
+
+def folded_wildcards():
+    rng = random.Random(30017)
+    pieces = ["K", "k", "K", "s", "S", "ſ", "kS", "Kſ", "ſK", "", "猫", "Å", "λ", "\r", "\n"]
+    for _ in range(3000):
+        left = rng.choice(["K", "ſ", "(s)(k)", "(K){2}", "sk", "ksk", "KkkK"])
+        right = rng.choice(["S", "K", "(K)(S)", "((s){2})", "ks", "sks", "kSKk"])
+        gap = rng.choice([".*", ".+?", ".{2,}", "(?s:.)*", "(?-s:.)+?", "(?R:.)+"])
+        flags = rng.choice(["(?i)", "(?i)", "(?i)", "(?is)", "(?i-u)"])
+        pattern = rng.choice([f"({left})({gap})({right})", f"({left}({gap}{right}))",
+                              f"(({left}){gap})(){right}", f"{left}{gap}{right}"])
+        yield rng.randrange(2), flags + pattern, "".join(rng.choices(pieces, k=rng.randrange(1, 120)))
+
+
 SUITES = {
+    "folded wildcards": (folded_wildcards, "089660da0e8bb46652da55dae71c5a208ac614a2990fd535e94a026c910b63b1"),
+    "wildcard spans": (wildcard_spans, "f2cb611aa6fe6cc062294b937788fa0699e97a9275ca3b601f8582498d390182"),
     "class runs": (class_runs, "35793ced995e4f990792425ac0b0582e8dac8017793429e36278b13f96841bd4"),
     "prefix offsets": (prefix_offsets, "a49b51785bff1a5e77c89d9d6a6b83c980f52de838319a60a0a2076237dd85a6"),
     "branches": (branches, "5930dc667da72a68caa2ae53bf880055f54a8e1bba239b055863dd9f6bda21b7"),

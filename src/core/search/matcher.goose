@@ -291,6 +291,106 @@ fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
     return Hit {};
 }
 
+// Only these two non-ASCII scalars fold to an ASCII byte.
+inline fn folded_byte(text: const u8[:], at: i64, end: i64) -> u8,i64 {
+    let b = text[at];
+    if b == 0xC5 && at+1 < end && text[at+1] == 0xBF { return 's',at+2; }
+    if b == 0xE2 && at+2 < end && text[at+1] == 0x84 && text[at+2] == 0xAA { return 'k',at+3; }
+    return b,at+1;
+}
+
+inline fn folded_start(first: u8, special: bool) -> u64 {
+    if special {
+        if first == 's' { return 0xC5C5C5C5C5C5C5C5; }
+        if first == 'k' { return 0xE2E2E2E2E2E2E2E2; }
+    }
+    return 0;
+}
+
+// On a line the first prefix can reach every suffix that a later
+// prefix could reach. Keep the last complete suffix for a greedy loop,
+// including overlaps. A lazy loop stops at the first one. In dot-all
+// mode the entire search range is one line.
+fn scan_wildcard(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    let plan = p.wildcard;
+    let lines = (plan.flags & DOT_ALL) == 0;
+    let crlf = (plan.flags & CRLF) != 0;
+    let first = p.literal[plan.left];
+    let needle = (first as u64) * 0x0101010101010101;
+    let bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
+    let alt = folded_start(first,p.extended_fold);
+    var best = if it.resume < 0 { Hit {} } else { it.best };
+    var n = if it.resume < 0 { 0 } else { it.matched };
+    var remaining = if it.resume < 0 { 0 } else { it.priority };
+    var i = if it.resume < 0 { it.at } else { it.resume };
+    it.resume = -1;
+    var check = if deadline_ns > 0 { i+4096 } else { end+1 };
+    while i < end {
+        if i >= check {
+            if clock_ns() >= deadline_ns {
+                it.resume = i;
+                it.matched = n;
+                it.best = best;
+                it.priority = remaining;
+                return Hit { start:-2, .. };
+            }
+            check = i+4096;
+        }
+        let right = best.start >= 0;
+        let base = if right { plan.left } else { 0 };
+        let size = if right { p.literal.len-plan.left } else { plan.left };
+        if n == 0 && !right {
+            i = skip_to_prefix(p,text,i,min(end,check));
+            if i >= end || i >= check { continue; }
+        } else if n == 0 && remaining == 0 && i+8 <= end {
+            let word = binary::u64le(text,i);
+            var candidates = lanes::zero((word | bits) ^ needle);
+            if alt != 0 { candidates |= lanes::zero(word ^ alt); }
+            if lines {
+                candidates |= lanes::zero(word ^ 0x0A0A0A0A0A0A0A0A);
+                if crlf { candidates |= lanes::zero(word ^ 0x0D0D0D0D0D0D0D0D); }
+            }
+            if candidates == 0 { i += 8; continue; }
+            i += ctz(candidates) / 8;
+        }
+        var b = text[i];
+        if right && lines && (b == '\n' || (crlf && b == '\r')) {
+            if best.end >= 0 { return best; }
+            best = Hit {};
+            remaining = 0;
+            n = 0;
+            i += 1;
+            continue;
+        }
+        if remaining > 0 {
+            i = hx::next_char(text,i);
+            remaining -= 1;
+            continue;
+        }
+        if p.extended_fold && b >= 128 { b,i = folded_byte(text,i,end); }
+        else { i += 1; }
+        if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
+        while n > 0 && b != p.literal[base+n] { n = p.failures[base+n-1]; }
+        if b == p.literal[base+n] { n += 1; }
+        if n != size { continue; }
+        if right {
+            best.end = i;
+            if !plan.greedy { return best; }
+            n = p.failures[base+n-1];
+        } else {
+            best.start = i-plan.left;
+            if p.extended_fold {
+                best.start = i;
+                for _ in plan.left { best.start = hx::prev_char(text,best.start); }
+            }
+            remaining = plan.minimum;
+            n = 0;
+        }
+    }
+    if best.end >= 0 { return best; }
+    return Hit {};
+}
+
 fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     var n = if it.resume < 0 { 0 } else { it.matched };
     var i = if it.resume < 0 { it.at } else { it.resume };
@@ -300,11 +400,7 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
     let first = p.literal[0];
     let needle = (first as u64) * 0x0101010101010101;
     let fold_bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
-    var alt: u64 = 0;
-    if p.extended_fold {
-        if first == 's' { alt = 0xC5C5C5C5C5C5C5C5; }
-        if first == 'k' { alt = 0xE2E2E2E2E2E2E2E2; }
-    }
+    let alt = folded_start(first,p.extended_fold);
     while i < end {
         if i >= check {
             if clock_ns() >= deadline_ns {
@@ -323,18 +419,10 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
             i += ctz(candidates) / 8;
         }
         var b = text[i];
-        i += 1;
         if p.extended_fold && b >= 128 {
-            if b == 0xC5 && i < end && text[i] == 0xBF {
-                b = 's';
-                i += 1;
-                converted = i;
-            } else if b == 0xE2 && i+1 < end && text[i] == 0x84 && text[i+1] == 0xAA {
-                b = 'k';
-                i += 2;
-                converted = i;
-            }
-        }
+            b,i = folded_byte(text,i,end);
+            if b < 128 { converted = i; }
+        } else { i += 1; }
         if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
         while n > 0 && b != p.literal[n] { n = p.failures[n - 1]; }
         if b == p.literal[n] { n += 1; }
@@ -568,8 +656,25 @@ fn captured_hit(p: const Program&, m: Machine&, text: const u8[:], hit: Hit, ori
         last = if (p.ops[p.run.atom].flags & BYTE_MATCH) != 0 { hit.end-1 }
                else { hx::prev_char(text,hit.end) };
     }
-    let map = p.capture_offsets.len > 0 && p.run.atom >= 0 && hit.end-hit.start != p.run.high;
-    if map {
+    let folded_gap = p.wildcard.left > 0 && p.extended_fold;
+    let map = p.capture_offsets.len > 0 &&
+              (folded_gap || (p.run.atom >= 0 && hit.end-hit.start != p.run.high));
+    if map && folded_gap {
+        // Only visit the two literals. The gap may span the document.
+        m.starts.resize(p.literal.len+2,0);
+        var left = hit.start;
+        var right = hit.end;
+        for i in p.wildcard.left {
+            m.starts[i] = left;
+            left = hx::next_char(text,left);
+        }
+        m.starts[p.wildcard.left] = left;
+        for i in p.literal.len-p.wildcard.left {
+            m.starts[p.literal.len+1-i] = right;
+            right = hx::prev_char(text,right);
+        }
+        m.starts[p.wildcard.left+1] = right;
+    } else if map {
         m.starts.clear();
         var at = hit.start;
         while at < hit.end {
@@ -584,7 +689,9 @@ fn captured_hit(p: const Program&, m: Machine&, text: const u8[:], hit: Hit, ori
             let offset = p.capture_offsets[slot];
             if offset < 0 { continue; }
             if map { pos = m.starts[offset]; }
-            else if p.symbols.len == 0 { pos = hit.start+offset; }
+            else if p.wildcard.left > 0 && offset > p.wildcard.left {
+                pos = hit.end-(p.literal.len+1-offset);
+            } else if p.symbols.len == 0 { pos = hit.start+offset; }
             else if offset == p.symbols.len { pos = hit.end; }
             else { pos = m.starts[(origin+offset)%p.symbols.len]; }
         } else if p.run.last_group >= 0 && slot/2 >= p.run.last_group {
@@ -600,7 +707,8 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
     if p.literal.len != 0 || p.symbols.len != 0 || p.prefixes.len != 0 || p.run.atom >= 0 {
-        let hit = if p.literal.len != 0 { scan_literal(p,text,it,end,deadline_ns) }
+        let hit = if p.wildcard.left > 0 { scan_wildcard(p,text,it,end,deadline_ns) }
+                  else if p.literal.len != 0 { scan_literal(p,text,it,end,deadline_ns) }
                   else if p.symbols.len != 0 { scan_symbols(p,m,text,it,end,deadline_ns) }
                   else if p.prefixes.len != 0 { scan_alternatives(p,m,text,it,end,deadline_ns) }
                   else if p.filter_start && p.run.low > 0 && p.run.before < 0 &&

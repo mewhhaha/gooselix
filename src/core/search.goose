@@ -229,6 +229,7 @@ fn cache_hit(cache: ReverseSearchCache&, hit: hxre::Hit) {
 // All other patterns must preserve forward find_iter's alignment.
 fn disjoint_width(p: const hxre::Program&) -> i64 {
     if p.run.atom >= 0 && p.run.low == 1 && p.run.high == 1 { return 4; }
+    if p.wildcard.left > 0 { return 0; }
     if p.failures.len == 0 || p.failures[p.failures.len-1] != 0 { return 0; }
     if p.symbols.len > 0 || p.extended_fold { return p.failures.len*4; }
     return p.literal.len;

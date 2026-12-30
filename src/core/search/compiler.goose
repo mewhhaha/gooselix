@@ -116,10 +116,11 @@ fn has_uppercase(text: const u8[:]) -> bool {
 }
 
 fn failure_links<T>(pattern: const T[:], failures: i64[>..]&) {
+    let base = failures.len;
     failures.push(0);
     var n = 0;
     for i in 1..pattern.len {
-        while n > 0 && pattern[n] != pattern[i] { n = failures[n-1]; }
+        while n > 0 && pattern[n] != pattern[i] { n = failures[base+n-1]; }
         if pattern[n] == pattern[i] { n += 1; }
         failures.push(n);
     }
@@ -196,6 +197,72 @@ fn literal_plan(p: Program&) -> bool {
     if symbols { failure_links(p.symbols[..],p.failures); }
     else { failure_links(p.literal[..],p.failures); }
     return true;
+}
+
+// Two nonempty literals separated by one unbounded dot loop. Captures
+// may surround either literal or the gap, but cannot repeat in the loop
+// or split up the required dots. Recognize the compiled instructions so
+// flags, nested non-capturing groups and expanded repeats are resolved.
+fn wildcard_plan(p: Program&) {
+    var pc = skip_saves(p,p.entry);
+    if p.ops[pc].kind != Kind.Literal { return; }
+    let flags = p.ops[pc].flags & (IGNORE_CASE|ASCII);
+    let fold_case = (flags & IGNORE_CASE) != 0;
+    var special = false;
+    var plan = Wildcard {};
+    var gap = -1;
+    var stop = -1;
+    for side in 2 {
+        if p.ops[pc].kind != Kind.Literal { return; }
+        while p.ops[pc].kind == Kind.Literal {
+            let op = p.ops[pc];
+            if op.value == '\n' || op.value == '\r' { return; }
+            if (op.flags & (IGNORE_CASE|ASCII)) != flags { return; }
+            if fold_case && op.value > 127 { return; }
+            if flags == IGNORE_CASE && (op.value == 'k' || op.value == 's') { special = true; }
+            pc = skip_saves(p,op.next);
+        }
+        if side == 1 { break; }
+        gap = pc;
+        while p.ops[pc].kind == Kind.Dot {
+            if ((p.ops[pc].flags ^ p.ops[gap].flags) & (CRLF|DOT_ALL)) != 0 { return; }
+            plan.minimum += 1;
+            pc = p.ops[pc].next;
+        }
+        let split = p.ops[pc];
+        if split.kind != Kind.Split { return; }
+        let preferred = p.ops[split.next];
+        plan.greedy = preferred.kind == Kind.Dot && preferred.next == pc;
+        let dot = if plan.greedy { preferred } else { p.ops[split.value] };
+        if dot.kind != Kind.Dot || dot.next != pc { return; }
+        plan.flags = dot.flags & (CRLF|DOT_ALL);
+        if plan.minimum > 0 && (p.ops[gap].flags & (CRLF|DOT_ALL)) != plan.flags { return; }
+        stop = if plan.greedy { split.value } else { split.next };
+        pc = skip_saves(p,stop);
+    }
+    if p.ops[pc].kind != Kind.Accept { return; }
+
+    // One virtual byte separates offsets relative to the start from
+    // offsets relative to the end, even when the gap can be empty.
+    if p.groups.len > 1 { p.capture_offsets.resize(p.groups.len*2,-1); }
+    pc = p.entry;
+    while p.ops[pc].kind != Kind.Accept {
+        if pc == gap {
+            plan.left = p.literal.len;
+            pc = stop;
+            continue;
+        }
+        let op = p.ops[pc];
+        if op.kind == Kind.Save {
+            p.capture_offsets[op.value] = p.literal.len + (if plan.left > 0 { 1 } else { 0 });
+        } else { push_utf8(p.literal,op.value); }
+        pc = op.next;
+    }
+    failure_links(p.literal[..plan.left],p.failures);
+    failure_links(p.literal[plan.left..],p.failures);
+    p.wildcard = plan;
+    p.ascii_fold = fold_case;
+    p.extended_fold = special;
 }
 
 // Alternative branches can recover enclosing captures from the match
@@ -597,6 +664,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
            workspace: bool = false, multiline: bool = true) -> bool {
     p.at = 0;
     p.run = Run {};
+    p.wildcard = Wildcard {};
     p.entry = 0;
     p.work = 0;
     p.exits = 0;
@@ -669,6 +737,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         if !classes_fit(p) { fail_size(p); err.append(p.error); return false; }
         if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
         start_plan(p);
+        if p.run.atom < 0 && !p.byte_mode { wildcard_plan(p); }
     }
     return true;
 }
