@@ -2,11 +2,12 @@
 // transaction with scalar scans independent of the incremental index.
 import std;
 import core.chars;
+import core.diff;
 import core.transaction;
 import lsp.buffer;
 
 fn check_lines(text: const u8[:], sample: i64) {
-    assert(svc::buffer.text == text);
+    assert(svc::snapshot_text() == text);
     let starts = svc::buffer.starts[..];
     var lines: i64[>..] = [0];
     for c,i in text {
@@ -62,7 +63,31 @@ fn batch(seed: rng&, sample: i64) {
     }
 }
 
+fn large_snapshot() {
+    var base: u8[>..] = [];
+    base.resize(hx::LARGE_DOCUMENT,'x');
+    base.append("\r\ntail\n");
+    svc::refresh_snapshot(base,[]);
+    var text: u8[>..] = [];
+    text.append("β");
+    text.append(base);
+    svc::refresh_snapshot(text,[diff::Change { start:0,end:0,a:0,b:2 }]);
+    assert(svc::buffer.window.start > 0 && svc::snapshot_text() == text);
+    let bytes = svc::buffer.text_bytes.len;
+    text.clear();
+    text.append("β🐈\n");
+    text.append(base);
+    svc::refresh_snapshot(text,[diff::Change { start:2,end:2,a:2,b:7 }]);
+    assert(svc::buffer.text_bytes.len == bytes && svc::snapshot_text() == text);
+    assert(lsp::indexed_start(svc::snapshot_text(),svc::buffer.starts,1) == 7);
+    svc::refresh_snapshot(base,[diff::Change { start:0,end:7,a:0,b:0 }]);
+    assert(svc::snapshot_text() == base);
+    svc::refresh_snapshot("short",[]);
+    assert(svc::buffer.window.start == 0 && svc::snapshot_text() == "short");
+}
+
 fn main() {
+    large_snapshot();
     var seed = rng { s: 365459 };
     for sample in [0,8,35] {
         for _ in 250 { batch(seed,sample); }

@@ -2177,7 +2177,7 @@ fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd
 }
 
 fn saved() {
-    svc::wrote(svc::writing(svc::buffer.path, svc::buffer.text), true);
+    svc::wrote(svc::writing(svc::buffer.path, svc::snapshot_text()), true);
     svc::file_written(svc::buffer.path);
 }
 
@@ -3395,9 +3395,9 @@ fn test_save_chain(root: const u8[:]) {
         let expected = ["fixed", "fixed2", "ordered", "ORDERED"];
         assert(svc::result.data[edit.a..edit.b] == expected[edits]);
         var updated: u8[>..] = [];
-        updated.append(svc::buffer.text[..edit.start]);
+        updated.append(svc::snapshot_text()[..edit.start]);
         updated.append(svc::result.data[edit.a..edit.b]);
-        updated.append(svc::buffer.text[edit.end..]);
+        updated.append(svc::snapshot_text()[edit.end..]);
         if edits == 0 {
             assert(svc::result.files.len == 1);
             let extra = svc::result.files[0];
@@ -3408,7 +3408,7 @@ fn test_save_chain(root: const u8[:]) {
         if edits == 0 { svc::sync_hidden(helper, "fixedhelper\n", "rust", root); }
         edits++;
     }
-    assert(edits == 4 && svc::buffer.text == "ORDERED\n");
+    assert(edits == 4 && svc::snapshot_text() == "ORDERED\n");
     svc::begin_save(false, false, 4, true);
     assert(!svc::save_step());
     saved();
@@ -3485,7 +3485,7 @@ fn test_async_save(root: const u8[:]) {
         sleep_ms(1);
     }
     assert(accepted && applied && done && !svc::save_pending());
-    assert(edits == 3 && svc::buffer.text == "updated\n");
+    assert(edits == 3 && svc::snapshot_text() == "updated\n");
     saved_hidden(file, "ORDERED\n", "rust", root);
     wait_save_status("SAVEDMAIN");
     // A user formatting the active document must not cancel a save's

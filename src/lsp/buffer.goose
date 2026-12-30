@@ -4,10 +4,12 @@ namespace svc;
 
 import lsp.lib;
 import core.transaction;
+import platform.linux;
 
 root struct Buffer {
     path: u8[>..] = [], uri: u8[>..] = [], language: u8[>..] = [], cwd: u8[>..] = [],
-    text: u8[>..] = [], starts: i64[>..] = [],
+    text_bytes: u8[>..] = [], starts: i64[>..] = [],
+    window: hx::TextWindow = hx::TextWindow {},
     version: i64 = 0,
     encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
     tab_width: i64 = 4, spaces: bool = true,
@@ -17,6 +19,10 @@ root struct Buffer {
 
 var buffer = Buffer {};
 var next_revision: i64 = 1;
+
+inline fn snapshot_text() -> const u8[:] {
+    return buffer.text_bytes[buffer.window.start..];
+}
 
 fn revision() -> i64 {
     let v = next_revision;
@@ -64,55 +70,47 @@ fn valid_transaction(text: const u8[:], editor_revision: i64 = -1) -> bool {
     var previous = 0;
     var current = 0;
     for h in pending_changes {
-        if h.start < previous || h.end < h.start || h.end > buffer.text.len ||
+        if h.start < previous || h.end < h.start || h.end > snapshot_text().len ||
            h.a < current || h.b < h.a || h.b > text.len ||
-           !lsp::valid_boundary(buffer.text, h.start) || !lsp::valid_boundary(buffer.text, h.end) ||
+           !lsp::valid_boundary(snapshot_text(), h.start) || !lsp::valid_boundary(snapshot_text(), h.end) ||
            !lsp::valid_boundary(text, h.a) || !lsp::valid_boundary(text, h.b) ||
            h.start-previous != h.a-current ||
-           (!exact && buffer.text[previous..h.start] != text[current..h.a]) { return false; }
+           (!exact && snapshot_text()[previous..h.start] != text[current..h.a]) { return false; }
         previous = h.end;
         current = h.b;
     }
-    buffer.text.len-previous == text.len-current && (exact || buffer.text[previous..] == text[current..])
+    snapshot_text().len-previous == text.len-current && (exact || snapshot_text()[previous..] == text[current..])
 }
 
 fn unchanged(text: const u8[:], editor_revision: i64) -> bool {
-    if buffer.text.len != text.len { return false; }
+    if snapshot_text().len != text.len { return false; }
     if pending_revision == buffer.version && pending_changes.len == 1 &&
        editor_revision >= 0 && editor_revision == pending_editor_revision {
         let h = pending_changes[0];
         if h.start == h.a && h.end == h.b && h.end <= text.len {
-            return buffer.text[h.start..h.end] == text[h.a..h.b];
+            return snapshot_text()[h.start..h.end] == text[h.a..h.b];
         }
     }
-    buffer.text == text
+    snapshot_text() == text
 }
 
 fn refresh_snapshot(text: const u8[:], edits: const diff::Change[:], compact_at: i64 = 0) {
     if edits.len == 0 {
-        buffer.text.clear();
-        buffer.text.append(text);
+        buffer.window = hx::TextWindow { limit:unix::document_limit(), .. };
+        buffer.text_bytes.clear();
+        buffer.text_bytes.append(text);
         lsp::index_document(text,buffer.starts,compact_at);
         return;
     }
     let start = edits[0].start;
     let last = edits[edits.len-1];
     let end = last.b;
-    let n = buffer.text.len;
-    if !lsp::patch_rows(buffer.text,text,buffer.starts,start,last.end,end,compact_at) {
+    if !lsp::patch_rows(snapshot_text(),text,buffer.starts,start,last.end,end,compact_at) {
         lsp::index_document(text,buffer.starts,compact_at);
     }
-    // Preserve the unchanged prefix and shift the suffix only once.
-    // In particular, appending near EOF never copies the rest of the file.
-    if last.end == n {
-        buffer.text.pop_n(n-start);
-        buffer.text.append(text[start..]);
-        return;
-    }
-    if text.len > n { buffer.text.resize(text.len,0); }
-    if end != last.end { buffer.text[end..text.len].move_from(buffer.text[last.end..n]); }
-    if text.len < n { buffer.text.pop_n(n-text.len); }
-    buffer.text[start..end].move_from(text[start..end]);
+    // Replace the span from the first edit to the last. The active
+    // service snapshot has its own storage and may use a different start.
+    hx::replace_span(buffer.text_bytes,buffer.window,start,last.end,text[start..end]);
 }
 
 fn begin_transaction(text: const u8[:], switched: bool, editor_revision: i64 = -1) {

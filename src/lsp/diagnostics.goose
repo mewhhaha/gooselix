@@ -181,7 +181,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
     let last = name == "goto_last_diag";
     if !first && !last && name != "goto_next_diag" && name != "goto_prev_diag" { return false; }
     let forward = first || name == "goto_next_diag";
-    var position = if first { -1 } else if last { buffer.text.len + 1 } else { cursor };
+    var position = if first { -1 } else if last { snapshot_text().len + 1 } else { cursor };
     var index = -1;
     for _ in (if first || last { 1 } else { min(buffer.count, diagnostics.entries.len) }) {
         let hit = diagnostic::nearest(diagnostics, buffer.path, position, forward);
@@ -201,7 +201,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
 // Keep diagnostic boundaries attached to words between server updates.
 // Input offsets are old document bytes and must be mapped before sync.
 fn map_diagnostics(text: const u8[:]) {
-    map_document_diagnostics(buffer.path, buffer.text, text, current_changes);
+    map_document_diagnostics(buffer.path, snapshot_text(), text, current_changes);
 }
 
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],

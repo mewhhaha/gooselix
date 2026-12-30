@@ -84,7 +84,7 @@ fn select_frame(index: i64) {
     event::request_redraw(svc::redraw);
     if path.len == 0 { return; }
     if path == svc::buffer.path {
-        svc::select(frame_range(frame, svc::buffer.text, svc::buffer.starts));
+        svc::select(frame_range(frame, svc::snapshot_text(), svc::buffer.starts));
     } else {
         var text: u8[>..] = [];
         svc::jump(path, frame.line, 0);

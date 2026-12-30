@@ -50,7 +50,7 @@ fn advance_tag_walk(until: i64) -> bool {
     while clock_ns() < until {
         if ts::cancelled() || scan.truncated { return true; }
         if scan.document == -1 {
-            if !scan_tags(buffer.path, buffer.text, buffer.language, true) { return true; }
+            if !scan_tags(buffer.path, snapshot_text(), buffer.language, true) { return true; }
             scan.document++;
         } else if scan.document < documents.len {
             let i = scan.document;

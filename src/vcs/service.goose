@@ -154,7 +154,7 @@ fn poll_git(flush: bool) {
         }
     }
     let now = rpc::now();
-    if vcs::poll(active_diff(), buffer.text, now, flush, git_async) { event::request_redraw(redraw); }
+    if vcs::poll(active_diff(), snapshot_text(), now, flush, git_async) { event::request_redraw(redraw); }
     // Diff at most one hidden document per turn. Its snapshot includes
     // unsaved edits from any source, including workspace/applyEdit.
     if !flush {
@@ -191,13 +191,13 @@ fn git_line_starts() -> const i64[:] {
             // Git lines. Valid diffs always fit in the full LF-only index.
             let bound = unix::document_limit() / 8;
             git_lines.push(0);
-            for c, i in buffer.text {
+            for c, i in snapshot_text() {
                 if c == '\n' && git_lines.len < bound { git_lines.push(i + 1); }
             }
             return git_lines[..];
         }
         for p, i in buffer.starts {
-            if p > 0 && buffer.text[p - 1] != '\n' {
+            if p > 0 && snapshot_text()[p - 1] != '\n' {
                 if git_lines.len == 0 { git_lines.append(buffer.starts[..i]); }
             } else if git_lines.len > 0 { git_lines.push(p); }
         }
@@ -209,7 +209,7 @@ fn git_line_starts() -> const i64[:] {
 fn git_line_pos(row: i64) -> i64 {
     let offsets = git_line_starts();
     if row < 0 { return 0; }
-    if row >= offsets.len { return buffer.text.len; }
+    if row >= offsets.len { return snapshot_text().len; }
     offsets[row]
 }
 
@@ -232,13 +232,13 @@ fn git_line_range(r: hx::Range) -> vcs::LineRange {
 
 fn hunk_selection(h: vcs::Hunk) -> hx::Range {
     let a = git_line_pos(h.after_start);
-    let b = if h.after_start == h.after_end { hx::next_grapheme(buffer.text, a) }
+    let b = if h.after_start == h.after_end { hx::next_grapheme(snapshot_text(), a) }
             else { git_line_pos(h.after_end) };
     hx::range(a, b)
 }
 
 fn move_change(range: hx::Range, forward: bool) -> hx::Range {
-    let line = git_line_index(hx::cursor(buffer.text, range));
+    let line = git_line_index(hx::cursor(snapshot_text(), range));
     let i = if forward { vcs::next_hunk(vcs::hunks(active_diff()), line) } else { vcs::prev_hunk(vcs::hunks(active_diff()), line) };
     if i < 0 { return range; }
     let count = min(buffer.count - 1, vcs::hunks(active_diff()).len);
@@ -251,7 +251,7 @@ fn move_change(range: hx::Range, forward: bool) -> hx::Range {
 }
 
 fn select_change(r: hx::Range) -> hx::Range {
-    let line = git_line_index(hx::cursor(buffer.text, r));
+    let line = git_line_index(hx::cursor(snapshot_text(), r));
     let idx = vcs::hunk_at(vcs::hunks(active_diff()), line, false);
     if idx < 0 { return r; }
     hx::with_direction(hunk_selection(vcs::hunks(active_diff())[idx]), r.anchor <= r.head)

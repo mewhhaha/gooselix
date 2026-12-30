@@ -122,7 +122,7 @@ fn collect_shifts(queue: const CompletionQueue&, cursor: i64, reset: bool,
     var positions = lsp::PositionCursor {};
     var previous = 0;
     for i in count {
-        let at = if i == buffer.primary { cursor } else { hx::cursor(buffer.text, buffer.ranges[i]) };
+        let at = if i == buffer.primary { cursor } else { hx::cursor(snapshot_text(), buffer.ranges[i]) };
         if at < previous || !lsp::valid_boundary(doc.text, at) { return false; }
         let pos = if count == 1 { lsp::pos_to_lsp_pos(doc, at) }
                   else { lsp::cached_protocol_position(doc, at, positions) };
@@ -204,7 +204,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         // The user can keep typing while the initial completion response
         // is being scored. Retain the wire bytes, order and rendered labels
         // and restart just the scores for the new prefix.
-        let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+        let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
         completion::prepare_filter(staged_matcher, prefix);
         completion_batch.version = buffer.version;
         completion_batch.cursor = cursor;
@@ -332,8 +332,8 @@ fn filter_active() -> bool {
 
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
-    if cursor <= 0 || cursor > buffer.text.len || filter_version == buffer.version { return false; }
-    let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+    if cursor <= 0 || cursor > snapshot_text().len || filter_version == buffer.version { return false; }
+    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     if prefix.len == 0 || prefix == filter_text ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
     // A provider with an incomplete list may have a newer base revision.

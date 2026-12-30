@@ -93,7 +93,7 @@ fn poll_action_hints() {
             event::request_redraw(redraw);
         }
     }
-    if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > buffer.text.len { return; }
+    if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > snapshot_text().len { return; }
     let method = lsp_request::CodeActionRequest;
     if servers.len == 0 { return; }
     for c in connections {

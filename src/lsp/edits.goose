@@ -141,7 +141,7 @@ fn external_edits(file: const u8[:], encoding: lsp::OffsetEncoding, edits: const
 }
 
 fn stage_active(changes: const diff::Change[:], text: const u8[:]) -> bool {
-    if changed_size(buffer.text.len, changes) > unix::document_limit() { return false; }
+    if changed_size(snapshot_text().len, changes) > unix::document_limit() { return false; }
     result.edits.clear();
     result.data.clear();
     for change in changes { edit(change.start, change.end, text[change.a..change.b]); }
@@ -158,13 +158,13 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
     var original: u8[>..] = [];
     var last = 0;
     for change in result.edits {
-        original.append(buffer.text[last..change.start]);
+        original.append(snapshot_text()[last..change.start]);
         original.append(result.data[change.a..change.b]);
         last = change.end;
     }
-    original.append(buffer.text[last..]);
+    original.append(snapshot_text()[last..]);
     if !apply_to_text(original, c.client.encoding, edits, updated) { return false; }
-    diff::compare_ropes(buffer.text, updated, changes);
+    diff::compare_ropes(snapshot_text(), updated, changes);
     stage_active(changes, updated)
 }
 

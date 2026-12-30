@@ -104,10 +104,10 @@ fn prepare_word_index() -> bool {
         if !word_work::invalid { return true; }
         stop_word_index();
     }
-    var bytes = if source < 0 { buffer.text.len } else { 0 };
+    var bytes = if source < 0 { snapshot_text().len } else { 0 };
     for doc, i in documents {
         if doc.version >= 0 && index_enabled(doc) {
-            bytes += if i == source { buffer.text.len } else { doc.text.b-doc.text.a };
+            bytes += if i == source { snapshot_text().len } else { doc.text.b-doc.text.a };
         }
     }
     if background_words && bytes >= 256*1024 {
@@ -118,11 +118,11 @@ fn prepare_word_index() -> bool {
             word_index::clear();
             for doc, i in documents {
                 if doc.version < 0 || !index_enabled(doc) { continue; }
-                if i == source { word_index::adjust(buffer.text,1); }
+                if i == source { word_index::adjust(snapshot_text(),1); }
                 else { word_index::adjust(stored(doc.text),1); }
                 word_delay::rewind(i);
             }
-            if source < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
+            if source < 0 { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
         };
         if started {
             word_index::clear();
@@ -137,11 +137,11 @@ fn prepare_word_index() -> bool {
 fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
     let source = word_document();
     if !words_enabled() { return; }
-    let edit = completion::word_edit(buffer.text, cursor);
+    let edit = completion::word_edit(snapshot_text(), cursor);
     if edit.anchor >= cursor { return; }
     // Complete word responses are filtered locally as additional characters
     // are typed, just like complete lists returned by a language server.
-    let query = buffer.text[edit.anchor..cursor];
+    let query = snapshot_text()[edit.anchor..cursor];
     if have_word_options {
         for label in split(word_options,0) {
             if label.len > 0 { local_item(items,label,edit.anchor,cursor); }
@@ -156,18 +156,18 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         have_word_options = false;
         while items.items.len > 0 && items.items[items.items.len-1].row == 1 { items.items.pop(); }
     }
-    if auto && !enough_words(buffer.text, cursor, word_threshold()) { return; }
+    if auto && !enough_words(snapshot_text(), cursor, word_threshold()) { return; }
     if prepare_word_index() {
         word_incremental = divisor == 2;
         if word_work::request(query,divisor) || !word_work::invalid { return; }
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
-    if source < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
+    if source < 0 { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
     word_index::suggestions(query,divisor) { word =>
         local_item(items, word, edit.anchor, cursor);
     };
-    if source < 0 { word_delay::replay(-1); word_index::adjust(buffer.text,-1); }
+    if source < 0 { word_delay::replay(-1); word_index::adjust(snapshot_text(),-1); }
 }
 
 fn poll_words() {
@@ -280,7 +280,7 @@ fn completion_styles() -> const i64[:] { menu.styles[..] }
 
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
-    let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     filter_text.clear();
     filter_text.append(prefix);
     filter_version = buffer.version;
@@ -461,17 +461,17 @@ struct SnippetPosition {
 fn render_at(source: const u8[:], at: i64, pos: SnippetPosition&, dst: snippet::Rendered&,
              newline: const u8[:]) -> bool {
     if at < pos.start || at > pos.end {
-        pos.start = hx::line_start(buffer.text, at);
-        pos.end = hx::line_end(buffer.text, at);
+        pos.start = hx::line_start(snapshot_text(), at);
+        pos.end = hx::line_end(snapshot_text(), at);
         pos.content = pos.start;
-        while pos.content < pos.end && (buffer.text[pos.content] == ' ' || buffer.text[pos.content] == '\t') {
+        while pos.content < pos.end && (snapshot_text()[pos.content] == ' ' || snapshot_text()[pos.content] == '\t') {
             pos.content++;
         }
     }
-    let indent = buffer.text[pos.start..min(at, pos.content)];
+    let indent = snapshot_text()[pos.start..min(at, pos.content)];
     let leading = at <= pos.content;
     if pos.indent >= 0 && pos.leading == leading &&
-       buffer.text[pos.indent..pos.indent + pos.length] == indent { return pos.parsed; }
+       snapshot_text()[pos.indent..pos.indent + pos.length] == indent { return pos.parsed; }
     pos.indent = pos.start;
     pos.length = indent.len;
     pos.leading = leading;
@@ -512,8 +512,8 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
     // WordEditContext computes each prefix independently. Translating an
     // equal suffix (as for an LSP TextEdit) leaves part of longer prefixes.
     if row == 1 && buffer.primary >= 0 && buffer.primary < buffer.ranges.len &&
-       hx::cursor(buffer.text, buffer.ranges[buffer.primary]) == cursor {
-        completion::word_edits(buffer.text, buffer.ranges, buffer.primary, out);
+       hx::cursor(snapshot_text(), buffer.ranges[buffer.primary]) == cursor {
+        completion::word_edits(snapshot_text(), buffer.ranges, buffer.primary, out);
         return target.anchor;
     }
     if buffer.primary < 0 || buffer.primary >= buffer.ranges.len {
@@ -526,9 +526,9 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
     var primary = target.anchor;
     var last = 0;
     for r, i in buffer.ranges {
-        let at = hx::cursor(buffer.text, r);
+        let at = hx::cursor(snapshot_text(), r);
         let candidate = if i == buffer.primary { target } else {
-            lsp::completion_range(buffer.text, cursor, target, replace_completion, at)
+            lsp::completion_range(snapshot_text(), cursor, target, replace_completion, at)
         };
         if candidate.anchor < last {
             if i == buffer.primary && out.len > 0 { primary = out[out.len - 1].anchor; }
@@ -554,13 +554,13 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
     var stops = snippet::Active {};
     var rendered = snippet::Rendered {};
     var pos = SnippetPosition {};
-    let newline = if is_snippet { hx::auto_detect_line_ending(buffer.text) } else { "\n" };
+    let newline = if is_snippet { hx::auto_detect_line_ending(snapshot_text()) } else { "\n" };
     var delta = 0;
     var selected = -1;
     var last = 0;
     if ranges.len > limit / 32 - edits.len { return -1; }
     for r in ranges {
-        if r.anchor < last || r.head < r.anchor || r.head > buffer.text.len { continue; }
+        if r.anchor < last || r.head < r.anchor || r.head > snapshot_text().len { continue; }
         let start = out.len;
         if is_snippet && render_at(text, r.anchor, pos, rendered, newline) {
             if rendered.text.len > limit - start ||
@@ -575,7 +575,7 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
         edits.push(Edit { r.anchor, r.head, start, out.len });
         last = r.head;
     }
-    if selected < 0 || delta > limit - buffer.text.len || stops.stops.len > limit / 32 - selections.len {
+    if selected < 0 || delta > limit - snapshot_text().len || stops.stops.len > limit / 32 - selections.len {
         return -1;
     }
     ready = true;
@@ -684,7 +684,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     var inserted = snippet::Active {};
     var rendered = snippet::Rendered {};
     var pos = SnippetPosition {};
-    let newline = if is_snippet { hx::auto_detect_line_ending(buffer.text) } else { "\n" };
+    let newline = if is_snippet { hx::auto_detect_line_ending(snapshot_text()) } else { "\n" };
     for e in edits {
         if e.start < last { continue; }
         last = e.end;
@@ -710,7 +710,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         }
         index++;
     }
-    if delta > limit - buffer.text.len { return; }
+    if delta > limit - snapshot_text().len { return; }
     if budget.bytes >= 0 {
         if delta > budget.bytes { return; }
         if 2 * (result.data.len - data_start) - delta > budget.history ||
@@ -739,7 +739,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             for change in result.edits {
                 changes.push(diff::Change { change.start, change.end, change.a, change.b });
             }
-            snippet::map_changes(active, buffer.text, changes, result.data);
+            snippet::map_changes(active, snapshot_text(), changes, result.data);
         }
         snippet::insert_subsnippet(active, inserted);
         result.primary = snippet::initial_primary(inserted, result.primary);

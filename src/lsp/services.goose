@@ -160,7 +160,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false, editor_revision);
-        track_words(word_document(),buffer.text,text,current_changes);
+        track_words(word_document(),snapshot_text(),text,current_changes);
         map_diagnostics(text);
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
@@ -273,8 +273,8 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
     method.append(name);
     var value: u8[>..] = [];
     value.append(arg);
-    language_command(method, value, clamp(cursor, 0, buffer.text.len),
-                     clamp(start, 0, buffer.text.len), clamp(end, 0, buffer.text.len))
+    language_command(method, value, clamp(cursor, 0, snapshot_text().len),
+                     clamp(start, 0, snapshot_text().len), clamp(end, 0, snapshot_text().len))
 }
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {

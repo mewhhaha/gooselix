@@ -58,7 +58,7 @@ fn snippet_selection(ranges: const hx::Range[:]) {
         var expected: hx::Range[>..] = [];
         snippet::selections(active, expected);
         var primary = 0;
-        hx::ensure_invariants(buffer.text, expected, primary);
+        hx::ensure_invariants(snapshot_text(), expected, primary);
         if expected.len == ranges.len {
             var same = true;
             for r, i in ranges {
@@ -84,7 +84,7 @@ fn before_insert(ranges: const hx::Range[:], printable: bool) -> bool {
     if stops.len != ranges.len || stops.len == 0 { return false; }
     var previous = 0;
     for stop, i in stops {
-        if stop.anchor < previous || stop.head > buffer.text.len { return false; }
+        if stop.anchor < previous || stop.head > snapshot_text().len { return false; }
         if hx::lo(ranges[i]) != stop.anchor { return false; }
         if stop.head > stop.anchor && hx::hi(ranges[i]) != stop.head { return false; }
         previous = stop.head;
@@ -99,7 +99,7 @@ fn before_insert(ranges: const hx::Range[:], printable: bool) -> bool {
 }
 
 fn document() -> lsp::Document {
-    lsp::Document { buffer.text, buffer.starts, buffer.encoding }
+    lsp::Document { snapshot_text(), buffer.starts, buffer.encoding }
 }
 
 fn indentation(tab_width: i64, spaces: bool) {
@@ -135,11 +135,11 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     } else if snippet::running(active) && inserted_version != buffer.version {
         placeholder_pending = false;
         snippet_boundary = false;
-        if edits.len > 0 { snippet::map_changes(active, buffer.text, edits, text); }
+        if edits.len > 0 { snippet::map_changes(active, snapshot_text(), edits, text); }
         else {
             var changes: diff::Change[>..] = [];
-            diff::compare_ropes(buffer.text, text, changes);
-            snippet::map_changes(active, buffer.text, changes, text);
+            diff::compare_ropes(snapshot_text(), text, changes);
+            snippet::map_changes(active, snapshot_text(), changes, text);
         }
     }
     inserted_version = -1;

@@ -96,7 +96,7 @@ var staged_targets: u8[>..] = [];
 var staged_hints = lsp::Inlays {};
 
 fn annotation_document(index: i64, encoding: lsp::OffsetEncoding) -> lsp::Document {
-    if index == foreground { return lsp::Document { buffer.text, buffer.starts, encoding }; }
+    if index == foreground { return lsp::Document { snapshot_text(), buffer.starts, encoding }; }
     let text = stored(documents[index].text);
     if annotation_starts.len == 0 { lsp::index_document(text, annotation_starts); }
     lsp::Document { text, annotation_starts, encoding }

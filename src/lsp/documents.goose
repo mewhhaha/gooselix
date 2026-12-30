@@ -173,7 +173,7 @@ fn document_index(path: const u8[:]) -> i64 {
 }
 
 fn document_snapshot(index: i64, encoding: lsp::OffsetEncoding, starts: i64[>..]&) -> lsp::Document {
-    if index == foreground { return lsp::Document { buffer.text, buffer.starts, encoding }; }
+    if index == foreground { return lsp::Document { snapshot_text(), buffer.starts, encoding }; }
     let text = stored(documents[index].text);
     lsp::index_document(text, starts);
     lsp::Document { text, starts, encoding }
@@ -273,7 +273,7 @@ fn index_document_words(index: i64, enable: bool) {
     if !enable { publish_words(index); }
     if doc.indexed == enable || doc.version < 0 { return; }
     let delta = if enable { 1 } else { -1 };
-    if index == word_document() { word_work::adjust(buffer.text, delta); }
+    if index == word_document() { word_work::adjust(snapshot_text(), delta); }
     else { word_work::adjust(stored(doc.text), delta); }
     if enable { word_delay::rewind(index,!word_work::active()); }
     documents[index].indexed = enable;
@@ -379,7 +379,7 @@ fn unblock_provider(name: const u8[:]) {
 fn cached_text(path: const u8[:], out: u8[>..]&) -> bool {
     let index = document_index(path);
     if index < 0 { return false; }
-    if index == foreground { out.append(buffer.text); }
+    if index == foreground { out.append(snapshot_text()); }
     else { out.append(stored(documents[index].text)); }
     true
 }

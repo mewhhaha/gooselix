@@ -75,7 +75,7 @@ fn diagnostic_at(cursor: i64) -> const u8[:] {
 }
 
 fn current_document(c: Connection) -> lsp::Document {
-    return lsp::Document { buffer.text, buffer.starts, c.client.encoding };
+    return lsp::Document { snapshot_text(), buffer.starts, c.client.encoding };
 }
 
 fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:], named: bool) -> bool {
@@ -215,7 +215,7 @@ fn stop_servers() {
 fn open_document(c: Connection) {
     if foreground < 0 || !c.client.focused { return; }
     let id = stored(documents[foreground].language_id);
-    if lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version, true) {
+    if lsp::did_open(c.client, c.wire, buffer.uri, id, snapshot_text(), buffer.version, true) {
         schedule_pull(c.client, c.wire, foreground);
         schedule_details(c.client, c.wire, foreground);
     }
@@ -279,14 +279,14 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 fn send_changes(c: Connection) {
     if c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
         let edits = changes_since(c.client.version);
-        let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version, edits, buffer.starts, true);
+        let _ = lsp::did_change(c.client, c.wire, snapshot_text(), buffer.version, edits, buffer.starts, true);
     }
 }
 
 fn suspend_current() -> bool {
     let index = word_document();
     if index >= 0 {
-        if !store_snapshot(index, buffer.text) { return false; }
+        if !store_snapshot(index, snapshot_text()) { return false; }
         documents[index].version = buffer.version;
     }
     for c in connections {

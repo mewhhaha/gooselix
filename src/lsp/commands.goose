@@ -141,7 +141,7 @@ var signature_docs = true;
 
 fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.signature_triggers), '\x00') {
-        if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
+        if ch.len > 0 && ends_with(snapshot_text()[..cursor], ch) { return ch; }
     }
     ""
 }
@@ -163,7 +163,7 @@ fn cancel_signature() {
 
 fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
     signature_docs = show_docs;
-    if !enabled || cursor < 0 || cursor > buffer.text.len { cancel_signature(); return; }
+    if !enabled || cursor < 0 || cursor > snapshot_text().len { cancel_signature(); return; }
     for c in connections {
         if !lsp::supports(c.client, req::SignatureHelpRequest) { continue; }
         let now = rpc::now();
@@ -199,13 +199,13 @@ fn retrigger_signature() {
 
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.triggers), '\x00') {
-        if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
+        if ch.len > 0 && ends_with(snapshot_text()[..cursor], ch) { return ch; }
     }
     ""
 }
 
 fn completion_trigger(cursor: i64, min_length: i64) -> bool {
-    if cursor <= 0 || cursor > buffer.text.len { return false; }
+    if cursor <= 0 || cursor > snapshot_text().len { return false; }
     var server = false;
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
@@ -213,10 +213,10 @@ fn completion_trigger(cursor: i64, min_length: i64) -> bool {
         if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
     if awaiting_completion() { return false; }
-    if paths_enabled() && find(completion::path_prefix(buffer.text, cursor), "/") >= 0 { return true; }
+    if paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0 { return true; }
     if !server && !words_enabled() { return false; }
     let needed = if server { min_length } else { max(min_length, word_threshold()) };
-    enough_words(buffer.text, cursor, needed)
+    enough_words(snapshot_text(), cursor, needed)
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -317,7 +317,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     if !change_filter(cursor,waiting) { return false; }
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
-    let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+    let fresh = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     render_completions(cursor, fresh.len > filter_text.len);
     if menu.items.len == 0 && !awaiting_words() { return false; }
     for queue in completion_queues {
@@ -403,9 +403,9 @@ fn rename_prompt(text: const u8[:]) {
 
 fn rename_word() -> const u8[:] {
     let target = rename_target;
-    if hx::next_char(buffer.text, target.start) < target.end { return buffer.text[target.start..target.end]; }
-    let range = hx::textobject_word(buffer.text, hx::point(target.cursor), false, false);
-    return hx::fragment(buffer.text, range);
+    if hx::next_char(snapshot_text(), target.start) < target.end { return snapshot_text()[target.start..target.end]; }
+    let range = hx::textobject_word(snapshot_text(), hx::point(target.cursor), false, false);
+    return hx::fragment(snapshot_text(), range);
 }
 
 fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
@@ -444,7 +444,7 @@ fn prepared(c: Connection, value: json::Node?) {
         status("lsp sent invalid selection range for rename", event::Severity.Error);
         return;
     }
-    rename_prompt(hx::fragment(buffer.text, range));
+    rename_prompt(hx::fragment(snapshot_text(), range));
 }
 
 fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
@@ -603,7 +603,7 @@ fn clear_highlights() {
 
 fn poll_highlights() {
     if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
-    let at = clamp(focus_cursor, 0, buffer.text.len);
+    let at = clamp(focus_cursor, 0, snapshot_text().len);
     var index = highlight_window(foreground, focus_view);
     let chosen = document_provider(foreground, req::DocumentHighlightRequest);
     if chosen >= 0 {
@@ -707,8 +707,8 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             discard_group(method);
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_words &&
-                        ((words_enabled() && enough_words(buffer.text, cursor, if auto { word_threshold() } else { 1 })) ||
-                         (paths_enabled() && find(completion::path_prefix(buffer.text, cursor), "/") >= 0));
+                        ((words_enabled() && enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 })) ||
+                         (paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0));
             var group = 0;
             if providers.len > 1 || local { group = next_group; next_group++; }
             var sent = 0;

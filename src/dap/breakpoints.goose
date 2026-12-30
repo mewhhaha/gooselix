@@ -38,7 +38,7 @@ var editing = BreakpointPrompt {};
 fn prepare_breakpoint(condition: bool, cursor: i64) {
     editing = BreakpointPrompt {};
     let source = find_source(svc::buffer.path);
-    let line = hx::line_number(svc::buffer.text, cursor);
+    let line = hx::line_number(svc::snapshot_text(), cursor);
     let index = find_point(source, line);
     if index < 0 { return; }
     let point = points.entries[index];
@@ -228,7 +228,7 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
         svc::status("Can't set breakpoint: document has no path", event::Severity.Error);
         return;
     }
-    let line = if prepared { target.line } else { hx::line_number(svc::buffer.text, cursor) };
+    let line = if prepared { target.line } else { hx::line_number(svc::snapshot_text(), cursor) };
     let source = if prepared { target.source } else { ensure_source(svc::buffer.path) };
     let online = session().stage == Stage.Configuring || session().stage == Stage.Running ||
                  session().stage == Stage.Paused || session().stage == Stage.Resuming;
@@ -260,7 +260,7 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
 
 fn breakpoint_value(condition: bool, cursor: i64) -> const u8[:] {
     let source = find_source(svc::buffer.path);
-    let line = hx::line_number(svc::buffer.text, cursor);
+    let line = hx::line_number(svc::snapshot_text(), cursor);
     let index = find_point(source, line);
     if index < 0 { return ""; }
     let entry = points.entries[index];
