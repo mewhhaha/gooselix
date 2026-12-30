@@ -18,6 +18,13 @@ def server(log):
     name = os.environ["TEST_NAME"]
     first = name == "First"
     pos = 5 if first else 3
+    expected = None
+    if not first:
+        assert sys.argv[1:] == ["--server", "", "two words", ""]
+        assert os.environ["GOOSELIX_TEST.SCOPE"] == "new"
+        assert "GOOSELIX_TEST_OLD" not in os.environ
+        expected = {"a.b": 64, "a": {"b": "new"}, "flags": [False, 1.5, None, "1979-05-27"],
+                    "plugins": [{"name": "alpha"}, {"name": "beta"}]}
 
     def span(line=0):
         at = pos if line == 0 else 0
@@ -32,11 +39,14 @@ def server(log):
         p = request.get("params")
         print(method, file=log, flush=True)
         if method == "initialize":
+            assert p["initializationOptions"] == expected
             reply(dict(capabilities=dict(positionEncoding="utf-8" if first else "utf-16",
                                          textDocumentSync=1, hoverProvider=True,
                                          definitionProvider=True, referencesProvider=True,
                                          codeActionProvider=True, documentFormattingProvider=True,
                                          documentSymbolProvider=True, completionProvider={})))
+        elif method == "workspace/didChangeConfiguration":
+            assert not first and p["settings"] == expected
         elif method == "textDocument/didOpen":
             doc = p["textDocument"]
             assert doc["languageId"] == "pair-id"
@@ -85,6 +95,8 @@ def main():
         config.write_text(f"""
 [[language]]
 name = "paired"
+scope = "source.paired"
+file-types = []
 language-id = "pair-id"
 roots = ["main.test"]
 language-servers = [
@@ -94,6 +106,8 @@ language-servers = [
 ]
 [[language]]
 name = "reversed"
+scope = "source.reversed"
+file-types = []
 language-id = "pair-id"
 roots = ["main.test"]
 language-servers = [
@@ -109,7 +123,28 @@ environment = {{TEST_NAME = 'First'}}
 command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server"]
 [language-server.second.environment]
-TEST_NAME = 'Second'
+GOOSELIX_TEST_OLD = 'old'
+[language-server.second.config]
+old = true
+""")
+        other = root / "gooselix" / "languages.toml"
+        other.parent.mkdir()
+        # The command is inherited, while environment, args and config
+        # are each replaced in full by the second layer.
+        other.write_text(f"""
+[language-server.second]
+args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server", "", "two words", ""]
+[language-server.second.environment]
+TEST_NAME = "Second"
+"GOOSELIX_TEST.SCOPE" = "new"
+[language-server.second.config]
+"a.b" = 0x40
+a.b = "new"
+flags = [false, 1.5, nan, 1979-05-27]
+[[language-server.second.config.plugins]]
+name = "alpha"
+[[language-server.second.config.plugins]]
+name = "beta"
 """)
         env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_PAIR=directory)
         env.pop("GOOSELIX_LSP", None)
@@ -119,6 +154,8 @@ TEST_NAME = 'Second'
             log = root / (name + ".log")
             trace = log.read_text() if log.exists() else ""
             assert trace.count("exit") == count and "Traceback" not in trace, (name, trace)
+            if name == "Second":
+                assert trace.count("workspace/didChangeConfiguration") == count
         result.check_returncode()
 
 

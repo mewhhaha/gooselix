@@ -2,6 +2,8 @@
 // Keep the language's configured order when choosing a feature provider.
 namespace svc;
 
+import loader.toml_tree;
+
 import lsp.client;
 import lsp.reports;
 import lsp.file_event;
@@ -110,7 +112,7 @@ fn configured_names(out: u8[>..]&) {
         if override.len > 0 { out.append(buffer.language); }
         return;
     }
-    var user: u8[>..] = [];
+    var user = toml::Tree {};
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     lsp::server_names(user, buffer.language, out);
 }
@@ -251,9 +253,8 @@ fn open_associated(c: Connection) {
     var name: u8[>..] = [];
     name.append(svc_pool::bytes(c.client.name));
     name.push(0);
-    var user: u8[>..] = [];
+    var user = toml::Tree {};
     for i in separate {
-        user.clear();
         let doc = documents[i];
         lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         bind_document(i, user, name, true);
@@ -351,7 +352,7 @@ fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
     c.wire.handle > 0 && svc_pool::bytes(c.client.name) == plan.name &&
     svc_pool::bytes(c.client.program) == plan.program && svc_pool::bytes(c.client.arguments) == plan.arguments &&
     svc_pool::bytes(c.client.environment) == plan.environment && svc_pool::bytes(c.client.settings) == plan.settings &&
-    svc_pool::bytes(c.client.only) == plan.only && svc_pool::bytes(c.client.excluded) == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
+    svc_pool::bytes(c.client.only) == plan.only && svc_pool::bytes(c.client.excluded) == plan.excluded && c.wire.timeout_ms == lsp::timeout_ms(plan.timeout)
 }
 
 // :lsp-restart reports every startup failure together. Ignore absent
@@ -431,12 +432,12 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     } else if c.client.initialized && !linked { open_hidden(c, index); }
 }
 
-fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) {
+fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: bool) {
     var report = RestartReport {};
     bind_document(index, user, only, spawn, report);
 }
 
-fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool, report: RestartReport&) {
+fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: bool, report: RestartReport&) {
     if !lsp_enabled || index < 0 || !documents[index].servers { return; }
     if spawn { documents[index].bound = true; }
     let doc = documents[index];
@@ -498,7 +499,7 @@ fn prioritize_providers() {
 
 fn start_servers(only: const u8[:] = "", restart: bool = false, explicit: bool = false) {
     if foreground < 0 || !lsp_enabled || !documents[foreground].servers { return; }
-    var user: u8[>..] = [];
+    var user = toml::Tree {};
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     if restart && only.len > 0 {
         var report = RestartReport { enabled: true, explicit: explicit, .. };
@@ -513,12 +514,11 @@ fn start_servers(only: const u8[:] = "", restart: bool = false, explicit: bool =
 }
 
 fn bind_hidden(only: const u8[:], restart: bool = false) {
-    var user: u8[>..] = [];
+    var user = toml::Tree {};
     // A restart refreshes open documents in all workspaces. During normal
     // focus changes reuse existing connections without extra launches.
     for doc, i in documents {
         if i == foreground || doc.version < 0 || !doc.servers { continue; }
-        user.clear();
         lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         bind_document(i, user, only, restart);
     }

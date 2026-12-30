@@ -3,6 +3,9 @@
 // resulting text before the next kind is requested, then writes the final text.
 namespace svc;
 
+import loader.toml_tree;
+import lsp.language_options;
+
 import lsp.requests;
 
 namespace req = lsp_request;
@@ -28,12 +31,6 @@ fn action_matches(kind: const u8[:], requested: const u8[:]) -> bool {
         (kind.len == requested.len || kind[requested.len] == '.')
 }
 
-fn configured_save_actions(user: const u8[:], language: const u8[:], out: u8[>..]&) {
-    let raw = lsp::language_option(user, language, "code-actions-on-save");
-    if raw.len == 0 { out.append(lsp::language(language).save_actions); }
-    else { let _ = toml::array(raw, out, 0); }
-}
-
 fn save_client() -> i64 {
     for c, i in connections {
         if c.client.id == saving.provider && c.client.initialized { return i; }
@@ -47,7 +44,7 @@ fn eligible_save(index: i64, format: bool, actions: bool, kinds: u8[>..]&) -> bo
     if !lsp_enabled || index < 0 || !documents[index].servers { return false; }
     if actions && document_provider(index, req::CodeActionRequest) >= 0 {
         let doc = documents[index];
-        var user: u8[>..] = [];
+        var user = toml::Tree {};
         lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         configured_save_actions(user, stored(doc.language), kinds);
     }

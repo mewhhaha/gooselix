@@ -3,6 +3,7 @@ namespace lsp;
 
 import version;
 import lsp.config;
+import stdx.string_list;
 import lsp.transport;
 import lsp_types.client_capabilities;
 import event.debounce;
@@ -181,7 +182,9 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
 
 fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd: const u8[:],
          named_root: bool = true) -> bool {
-    if plan.program.len == 0 { return false; }
+    if plan.program.len == 0 || !string_list::usable(plan.arguments) || !string_list::usable(plan.environment) {
+        return false;
+    }
     if plan.environment.len == 0 {
         if !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
     } else {
@@ -214,7 +217,7 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     svc_pool::add(client.settings, plan.settings);
     svc_pool::add(client.only, plan.only);
     svc_pool::add(client.excluded, plan.excluded);
-    wire.timeout_ms = plan.timeout * 1000;
+    wire.timeout_ms = timeout_ms(plan.timeout);
     return initialize(client, wire) && rpc::flush(wire);
 }
 

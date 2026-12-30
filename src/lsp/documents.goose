@@ -3,6 +3,9 @@
 // per inactive document so edits and diagnostics never consult stale disk data.
 namespace svc;
 
+import loader.toml_tree;
+import lsp.language_options;
+
 import slice_pool;
 import platform.linux;
 import stdx.pool;
@@ -180,42 +183,11 @@ fn document_snapshot(index: i64, encoding: lsp::OffsetEncoding, starts: i64[>..]
     lsp::Document { text, starts, encoding }
 }
 
-fn toggle(value: const u8[:]) -> i64 {
-    if value == "true" { return 1; }
-    if value == "false" { return 0; }
-    -1
-}
-
-fn completion_options(user: const u8[:], lang: const u8[:]) -> i64, i64, i64 {
-    let path = toggle(lsp::language_option(user, lang, "path-completion"));
-    let options = lsp::language_option(user, lang, "word-completion");
-    var words = toggle(lsp::language_option(user, lang, "word-completion.enable"));
-    if words < 0 { words = toggle(toml::field(options, "enable")); }
-    var raw = lsp::language_option(user, lang, "word-completion.trigger-length");
-    if raw.len == 0 { raw = toml::field(options, "trigger-length"); }
-    let trigger, ok = parse_int(raw);
-    let minimum = if ok && trigger > 0 && trigger <= 255 { trigger } else { lsp::language(lang).word_trigger };
-    return words, path, minimum;
-}
-
-fn diagnostic_options(user: const u8[:], lang: const u8[:], persistent: u8[>..]&) -> i64 {
-    if !toml::array(lsp::language_option(user, lang, "persistent-diagnostic-sources"), persistent, 0) {
-        persistent.append(lsp::language(lang).persistent_diagnostics);
-    }
-    var severity: u8[>..] = [];
-    let _ = toml::decode(lsp::language_option(user, lang, "diagnostic-severity"), severity);
-    for level in 1..5 { if severity == diagnostic::label(level) { return level; } }
-    4
-}
-
-fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const u8[:], version: i64,
+fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: const toml::Tree&, version: i64,
                 local: bool = false, servers: bool = true, scratch: i64 = -1) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
-    var language_id: u8[>..] = [];
-    if !toml::decode(lsp::language_option(user, lang, "language-id"), language_id) {
-        language_id.append(lsp::language(lang).id);
-    }
+    let language_id = lsp::language_id(user,lang);
     let words, paths, trigger = completion_options(user, lang);
     var persistent: u8[>..] = [];
     let severity = diagnostic_options(user, lang, persistent);
@@ -259,7 +231,7 @@ fn open_scratch(owner: i64, language: const u8[:], cwd: const u8[:], local: bool
         let doc = documents[index];
         if stored(doc.language) == language && stored(doc.cwd) == cwd && doc.local == local { return index; }
     }
-    var user: u8[>..] = [];
+    var user = toml::Tree {};
     if language.len > 0 { lsp::language_config(cwd,"",local,user); }
     let words,paths,trigger = completion_options(user,language);
     let doc = OpenDocument {

@@ -10,8 +10,12 @@ import loader.toml_value;
 
 fn usable(data: const u8[:]) -> bool { !contains(data,255) }
 
-fn add(out: u8[>..]&, item: const u8[:]) {
+fn escape(out: u8[>..]&, item: const u8[:]) {
     for c in item { out.push(if c == 0 { 255 } else { c }); }
+}
+
+fn add(out: u8[>..]&, item: const u8[:]) {
+    escape(out,item);
     out.push(0);
 }
 

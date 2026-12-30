@@ -49,7 +49,7 @@ fn probe(kind: const u8[:], program: const u8[:], out: u8[>..]&, configured: boo
     binary_status("",program,out);
 }
 
-fn language_status(language: const u8[:], settings: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
+fn language_status(language: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
     let id = syntax::language_id(language);
     if id < 0 {
         format(out,"Language '",language,"' not found\n");
@@ -66,13 +66,13 @@ fn language_status(language: const u8[:], settings: const u8[:], tree: const tom
     }
     let lang = syntax::language(id);
     var names: u8[>..] = [];
-    lsp::server_names(settings,lang.name,names);
+    lsp::server_names(tree,lang.name,names);
     out.append("Configured language servers:");
     var first = true;
     for name in split(names,0) {
         if name.len == 0 { continue; }
         var plan = lsp::ServerConfig {};
-        lsp::configure(settings,name,plan);
+        lsp::configure(tree,name,plan);
         if plan.program.len == 0 { continue; }
         if first { out.push('\n'); first = false; }
         binary_status(name,plan.program,out);
@@ -115,17 +115,17 @@ fn program_cell(table: HealthTable, out: u8[>..]&, name: const u8[:], program: c
     column(table,out,value,if found { "92" } else { "91" });
 }
 
-fn table_row(table: HealthTable, id: i64, user: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
+fn table_row(table: HealthTable, id: i64, tree: const toml::Tree&, out: u8[>..]&) {
     let lang = syntax::language(id);
     column(table,out,lang.name);
     var names: u8[>..] = [];
     var more: u8[>..] = [];
-    lsp::server_names(user,lang.name,names);
+    lsp::server_names(tree,lang.name,names);
     var first = true;
     for name in split(names,0) {
         if name.len == 0 { continue; }
         var plan = lsp::ServerConfig {};
-        lsp::configure(user,name,plan);
+        lsp::configure(tree,name,plan);
         if plan.program.len == 0 { continue; }
         if first { program_cell(table,out,name,plan.program); first = false; }
         else {
@@ -155,7 +155,7 @@ fn included(plan: const grammar::Plan&, name: const u8[:]) -> bool {
     return false;
 }
 
-fn languages(user: const u8[:], tree: const toml::Tree&, all: bool, out: u8[>..]&) {
+fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
     var size: u8[8] = [0;8];
     let color = unix::hx_tty(size[..],1,0x5413) == 0;
     let cols = if color { path::number(size,2,2) } else { 80 };
@@ -170,7 +170,7 @@ fn languages(user: const u8[:], tree: const toml::Tree&, all: bool, out: u8[>..]
         if !filtered || included(plan,syntax::language_name(i)) { ids.push(i); }
     }
     sort(ids) { a,b => compare(syntax::language_name(a),syntax::language_name(b)) < 0 };
-    for id in ids { table_row(table,id,user,tree,out); }
+    for id in ids { table_row(table,id,tree,out); }
     if filtered {
         out.append("\nThis list is filtered according to the 'use-grammars' option in languages.toml file.\n");
         out.append("To see the full list, use the '--health all' or '--health all-languages' option.\n");
@@ -219,7 +219,6 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
     if category == "clipboard" || summary { check_clipboard(cfg,out); }
     if summary { out.push('\n'); }
     if category != "clipboard" {
-        var user: u8[>..] = [];
         var tree = toml::Tree {};
         var profiles = syntax::Profiles {};
         var err: u8[>..] = [];
@@ -233,11 +232,10 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
             tree.data.clear();
         } else {
             syntax::install_profiles(profiles);
-            lsp::user_languages(user);
         }
         if summary || category == "languages" || category == "all-languages" {
-            languages(user,tree,category == "all" || category == "all-languages",out);
-        } else { language_status(category,user,tree,out); }
+            languages(tree,category == "all" || category == "all-languages",out);
+        } else { language_status(category,tree,out); }
     }
     write_stdout(out);
     return 0;

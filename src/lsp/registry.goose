@@ -7,22 +7,22 @@ struct Server {
 }
 
 fn server(name: const u8[:]) -> Server {
-    if name == "ada-gpr-language-server" { return Server { name: name, program: "ada_language_server", args: "--language-gpr", .. }; }
+    if name == "ada-gpr-language-server" { return Server { name: name, program: "ada_language_server", args: "--language-gpr\x00", .. }; }
     if name == "ada-language-server" { return Server { name: name, program: "ada_language_server", .. }; }
     if name == "als" { return Server { name: name, program: "als", .. }; }
     if name == "amber-lsp" { return Server { name: name, program: "amber-lsp", .. }; }
     if name == "ameba-ls" { return Server { name: name, program: "ameba-ls", .. }; }
-    if name == "angular" { return Server { name: name, program: "ngserver", args: "--stdio\x00--tsProbeLocations\x00.\x00--ngProbeLocations\x00.", .. }; }
+    if name == "angular" { return Server { name: name, program: "ngserver", args: "--stdio\x00--tsProbeLocations\x00.\x00--ngProbeLocations\x00.\x00", .. }; }
     if name == "asm-lsp" { return Server { name: name, program: "asm-lsp", .. }; }
     if name == "awk-language-server" { return Server { name: name, program: "awk-language-server", .. }; }
-    if name == "bash-language-server" { return Server { name: name, program: "bash-language-server", args: "start", .. }; }
-    if name == "bass" { return Server { name: name, program: "bass", args: "--lsp", .. }; }
+    if name == "bash-language-server" { return Server { name: name, program: "bash-language-server", args: "start\x00", .. }; }
+    if name == "bass" { return Server { name: name, program: "bass", args: "--lsp\x00", .. }; }
     if name == "beancount-language-server" { return Server { name: name, program: "beancount-language-server", .. }; }
     if name == "bicep-langserver" { return Server { name: name, program: "bicep-langserver", .. }; }
-    if name == "biome-lsp-proxy" { return Server { name: name, program: "biome", args: "lsp-proxy", .. }; }
+    if name == "biome-lsp-proxy" { return Server { name: name, program: "biome", args: "lsp-proxy\x00", .. }; }
     if name == "bitbake-language-server" { return Server { name: name, program: "bitbake-language-server", .. }; }
-    if name == "buck2" { return Server { name: name, program: "buck2", args: "lsp", .. }; }
-    if name == "buf" { return Server { name: name, program: "buf", args: "lsp\x00serve\x00--timeout\x000", .. }; }
+    if name == "buck2" { return Server { name: name, program: "buck2", args: "lsp\x00", .. }; }
+    if name == "buf" { return Server { name: name, program: "buf", args: "lsp\x00serve\x00--timeout\x000\x00", .. }; }
     if name == "c3-lsp" { return Server { name: name, program: "c3-lsp", .. }; }
     if name == "cairo-language-server" { return Server { name: name, program: "cairo-language-server", .. }; }
     if name == "circom-lsp" { return Server { name: name, program: "circom-lsp", .. }; }
@@ -30,182 +30,182 @@ fn server(name: const u8[:]) -> Server {
     if name == "clangd" { return Server { name: name, program: "clangd", .. }; }
     if name == "clojure-lsp" { return Server { name: name, program: "clojure-lsp", .. }; }
     if name == "cmake-language-server" { return Server { name: name, program: "cmake-language-server", .. }; }
-    if name == "codeql" { return Server { name: name, program: "codeql", args: "execute\x00language-server\x00--check-errors=ON_CHANGE", .. }; }
-    if name == "commit-lsp" { return Server { name: name, program: "commit-lsp", args: "run", .. }; }
-    if name == "crystalline" { return Server { name: name, program: "crystalline", args: "--stdio", .. }; }
-    if name == "cs" { return Server { name: name, program: "cs", args: "launch\x00--contrib\x00smithy-language-server\x00--\x000", .. }; }
+    if name == "codeql" { return Server { name: name, program: "codeql", args: "execute\x00language-server\x00--check-errors=ON_CHANGE\x00", .. }; }
+    if name == "commit-lsp" { return Server { name: name, program: "commit-lsp", args: "run\x00", .. }; }
+    if name == "crystalline" { return Server { name: name, program: "crystalline", args: "--stdio\x00", .. }; }
+    if name == "cs" { return Server { name: name, program: "cs", args: "launch\x00--contrib\x00smithy-language-server\x00--\x000\x00", .. }; }
     if name == "csharp-ls" { return Server { name: name, program: "csharp-ls", .. }; }
-    if name == "cuelsp" { return Server { name: name, program: "cue", args: "lsp\x00serve", .. }; }
-    if name == "dart" { return Server { name: name, program: "dart", args: "language-server\x00--client-id=helix", .. }; }
+    if name == "cuelsp" { return Server { name: name, program: "cue", args: "lsp\x00serve\x00", .. }; }
+    if name == "dart" { return Server { name: name, program: "dart", args: "language-server\x00--client-id=helix\x00", .. }; }
     if name == "debian-lsp" { return Server { name: name, program: "debian-lsp", .. }; }
-    if name == "deno" { return Server { name: name, program: "deno", args: "lsp", config: "{\"deno\":{\"enable\":true}}", .. }; }
+    if name == "deno" { return Server { name: name, program: "deno", args: "lsp\x00", config: "{\"deno\":{\"enable\":true}}", .. }; }
     if name == "dhall-lsp-server" { return Server { name: name, program: "dhall-lsp-server", .. }; }
     if name == "djlsp" { return Server { name: name, program: "djlsp", .. }; }
-    if name == "docker-langserver" { return Server { name: name, program: "docker-langserver", args: "--stdio", .. }; }
-    if name == "docker-compose-langserver" { return Server { name: name, program: "docker-compose-langserver", args: "--stdio", .. }; }
-    if name == "dot-language-server" { return Server { name: name, program: "dot-language-server", args: "--stdio", .. }; }
+    if name == "docker-langserver" { return Server { name: name, program: "docker-langserver", args: "--stdio\x00", .. }; }
+    if name == "docker-compose-langserver" { return Server { name: name, program: "docker-compose-langserver", args: "--stdio\x00", .. }; }
+    if name == "dot-language-server" { return Server { name: name, program: "dot-language-server", args: "--stdio\x00", .. }; }
     if name == "dts-lsp" { return Server { name: name, program: "dts-lsp", .. }; }
     if name == "earthlyls" { return Server { name: name, program: "earthlyls", .. }; }
     if name == "eiffel-language-server" { return Server { name: name, program: "eiffel-language-server", .. }; }
     if name == "elixir-ls" { return Server { name: name, program: "elixir-ls", config: "{\"elixirLS\":{\"dialyzerEnabled\":false}}", .. }; }
     if name == "elm-language-server" { return Server { name: name, program: "elm-language-server", .. }; }
-    if name == "elp" { return Server { name: name, program: "elp", args: "server", .. }; }
-    if name == "elvish" { return Server { name: name, program: "elvish", args: "-lsp", .. }; }
+    if name == "elp" { return Server { name: name, program: "elp", args: "server\x00", .. }; }
+    if name == "elvish" { return Server { name: name, program: "elvish", args: "-lsp\x00", .. }; }
     if name == "erlang-ls" { return Server { name: name, program: "erlang_ls", .. }; }
-    if name == "expert" { return Server { name: name, program: "expert", args: "--stdio", .. }; }
+    if name == "expert" { return Server { name: name, program: "expert", args: "--stdio\x00", .. }; }
     if name == "fennel-ls" { return Server { name: name, program: "fennel-ls", .. }; }
-    if name == "fish-lsp" { return Server { name: name, program: "fish-lsp", args: "start", .. }; }
-    if name == "forc" { return Server { name: name, program: "forc", args: "lsp", .. }; }
+    if name == "fish-lsp" { return Server { name: name, program: "fish-lsp", args: "start\x00", .. }; }
+    if name == "forc" { return Server { name: name, program: "forc", args: "lsp\x00", .. }; }
     if name == "forth-lsp" { return Server { name: name, program: "forth-lsp", .. }; }
-    if name == "fortls" { return Server { name: name, program: "fortls", args: "--lowercase_intrinsics", .. }; }
+    if name == "fortls" { return Server { name: name, program: "fortls", args: "--lowercase_intrinsics\x00", .. }; }
     if name == "fsharp-ls" { return Server { name: name, program: "fsautocomplete", config: "{\"AutomaticWorkspaceInit\":true}", .. }; }
     if name == "ghostty-ls" { return Server { name: name, program: "ghostty-ls", .. }; }
     if name == "gitlab-ci-ls" { return Server { name: name, program: "gitlab-ci-ls", .. }; }
-    if name == "gleam" { return Server { name: name, program: "gleam", args: "lsp", .. }; }
+    if name == "gleam" { return Server { name: name, program: "gleam", args: "lsp\x00", .. }; }
     if name == "glsl_analyzer" { return Server { name: name, program: "glsl_analyzer", .. }; }
-    if name == "glsld" { return Server { name: name, program: "glsld", args: "--stdio", .. }; }
-    if name == "graphql-language-service" { return Server { name: name, program: "graphql-lsp", args: "server\x00-m\x00stream", .. }; }
-    if name == "hare-lsp" { return Server { name: name, program: "hare-lsp", args: "-S", .. }; }
-    if name == "harper-ls" { return Server { name: name, program: "harper-ls", args: "--stdio", .. }; }
-    if name == "haskell-language-server" { return Server { name: name, program: "haskell-language-server-wrapper", args: "--lsp", .. }; }
+    if name == "glsld" { return Server { name: name, program: "glsld", args: "--stdio\x00", .. }; }
+    if name == "graphql-language-service" { return Server { name: name, program: "graphql-lsp", args: "server\x00-m\x00stream\x00", .. }; }
+    if name == "hare-lsp" { return Server { name: name, program: "hare-lsp", args: "-S\x00", .. }; }
+    if name == "harper-ls" { return Server { name: name, program: "harper-ls", args: "--stdio\x00", .. }; }
+    if name == "haskell-language-server" { return Server { name: name, program: "haskell-language-server-wrapper", args: "--lsp\x00", .. }; }
     if name == "hdls" { return Server { name: name, program: "hdls", .. }; }
     if name == "hyprls" { return Server { name: name, program: "hyprls", .. }; }
     if name == "hyuga" { return Server { name: name, program: "hyuga", .. }; }
     if name == "idris2-lsp" { return Server { name: name, program: "idris2-lsp", .. }; }
-    if name == "intelephense" { return Server { name: name, program: "intelephense", args: "--stdio", .. }; }
+    if name == "intelephense" { return Server { name: name, program: "intelephense", args: "--stdio\x00", .. }; }
     if name == "jdtls" { return Server { name: name, program: "jdtls", .. }; }
     if name == "jedi" { return Server { name: name, program: "jedi-language-server", .. }; }
     if name == "jq-lsp" { return Server { name: name, program: "jq-lsp", .. }; }
-    if name == "jsonnet-language-server" { return Server { name: name, program: "jsonnet-language-server", args: "-t\x00--lint", .. }; }
-    if name == "julia" { return Server { name: name, program: "julia", args: "--startup-file=no\x00--history-file=no\x00--quiet\x00-e\x00using LanguageServer; runserver()", timeout: 60, .. }; }
+    if name == "jsonnet-language-server" { return Server { name: name, program: "jsonnet-language-server", args: "-t\x00--lint\x00", .. }; }
+    if name == "julia" { return Server { name: name, program: "julia", args: "--startup-file=no\x00--history-file=no\x00--quiet\x00-e\x00using LanguageServer; runserver()\x00", timeout: 60, .. }; }
     if name == "just-lsp" { return Server { name: name, program: "just-lsp", .. }; }
-    if name == "koka" { return Server { name: name, program: "koka", args: "--language-server\x00--lsstdio", .. }; }
+    if name == "koka" { return Server { name: name, program: "koka", args: "--language-server\x00--lsstdio\x00", .. }; }
     if name == "koto-ls" { return Server { name: name, program: "koto-ls", .. }; }
-    if name == "kotlin-lsp" { return Server { name: name, program: "kotlin-lsp", args: "--stdio", .. }; }
+    if name == "kotlin-lsp" { return Server { name: name, program: "kotlin-lsp", args: "--stdio\x00", .. }; }
     if name == "kotlin-language-server" { return Server { name: name, program: "kotlin-language-server", .. }; }
-    if name == "lean" { return Server { name: name, program: "lake", args: "serve", .. }; }
+    if name == "lean" { return Server { name: name, program: "lake", args: "serve\x00", .. }; }
     if name == "ltex-ls" { return Server { name: name, program: "ltex-ls", .. }; }
     if name == "ltex-ls-plus" { return Server { name: name, program: "ltex-ls-plus", .. }; }
-    if name == "markdoc-ls" { return Server { name: name, program: "markdoc-ls", args: "--stdio", .. }; }
+    if name == "markdoc-ls" { return Server { name: name, program: "markdoc-ls", args: "--stdio\x00", .. }; }
     if name == "markdown-oxide" { return Server { name: name, program: "markdown-oxide", .. }; }
-    if name == "marksman" { return Server { name: name, program: "marksman", args: "server", .. }; }
+    if name == "marksman" { return Server { name: name, program: "marksman", args: "server\x00", .. }; }
     if name == "metals" { return Server { name: name, program: "metals", config: "{\"isHttpEnabled\":true,\"metals\":{\"inlayHints\":{\"typeParameters\":{\"enable\":true},\"hintsInPatternMatch\":{\"enable\":true}}}}", .. }; }
-    if name == "mesonlsp" { return Server { name: name, program: "mesonlsp", args: "--lsp", .. }; }
-    if name == "mint" { return Server { name: name, program: "mint", args: "tool\x00ls", .. }; }
-    if name == "mojo-lsp-server" { return Server { name: name, program: "pixi", args: "run\x00mojo-lsp-server", .. }; }
-    if name == "mm0-rs" { return Server { name: name, program: "mm0-rs", args: "server", .. }; }
+    if name == "mesonlsp" { return Server { name: name, program: "mesonlsp", args: "--lsp\x00", .. }; }
+    if name == "mint" { return Server { name: name, program: "mint", args: "tool\x00ls\x00", .. }; }
+    if name == "mojo-lsp-server" { return Server { name: name, program: "pixi", args: "run\x00mojo-lsp-server\x00", .. }; }
+    if name == "mm0-rs" { return Server { name: name, program: "mm0-rs", args: "server\x00", .. }; }
     if name == "mm-lsp-server" { return Server { name: name, program: "mm-lsp-server", .. }; }
-    if name == "neocmakelsp" { return Server { name: name, program: "neocmakelsp", args: "stdio", .. }; }
+    if name == "neocmakelsp" { return Server { name: name, program: "neocmakelsp", args: "stdio\x00", .. }; }
     if name == "nginx-language-server" { return Server { name: name, program: "nginx-language-server", .. }; }
     if name == "nil" { return Server { name: name, program: "nil", .. }; }
     if name == "nimlangserver" { return Server { name: name, program: "nimlangserver", .. }; }
     if name == "nimlsp" { return Server { name: name, program: "nimlsp", .. }; }
     if name == "nixd" { return Server { name: name, program: "nixd", .. }; }
     if name == "nls" { return Server { name: name, program: "nls", .. }; }
-    if name == "nu-lint" { return Server { name: name, program: "nu-lint", args: "--lsp", .. }; }
-    if name == "nu-lsp" { return Server { name: name, program: "nu", args: "--lsp", .. }; }
+    if name == "nu-lint" { return Server { name: name, program: "nu-lint", args: "--lsp\x00", .. }; }
+    if name == "nu-lsp" { return Server { name: name, program: "nu", args: "--lsp\x00", .. }; }
     if name == "ocamllsp" { return Server { name: name, program: "ocamllsp", .. }; }
     if name == "ols" { return Server { name: name, program: "ols", .. }; }
-    if name == "oxlint-language-server" { return Server { name: name, program: "oxlint", args: "--lsp", .. }; }
-    if name == "omnisharp" { return Server { name: name, program: "OmniSharp", args: "--languageserver", .. }; }
-    if name == "openscad-lsp" { return Server { name: name, program: "openscad-lsp", args: "--stdio", .. }; }
+    if name == "oxlint-language-server" { return Server { name: name, program: "oxlint", args: "--lsp\x00", .. }; }
+    if name == "omnisharp" { return Server { name: name, program: "OmniSharp", args: "--languageserver\x00", .. }; }
+    if name == "openscad-lsp" { return Server { name: name, program: "openscad-lsp", args: "--stdio\x00", .. }; }
     if name == "pasls" { return Server { name: name, program: "pasls", .. }; }
-    if name == "pbkit" { return Server { name: name, program: "pb", args: "lsp", .. }; }
-    if name == "perlnavigator" { return Server { name: name, program: "perlnavigator", args: "--stdio", .. }; }
+    if name == "pbkit" { return Server { name: name, program: "pb", args: "lsp\x00", .. }; }
+    if name == "perlnavigator" { return Server { name: name, program: "perlnavigator", args: "--stdio\x00", .. }; }
     if name == "pest-language-server" { return Server { name: name, program: "pest-language-server", .. }; }
     if name == "pkl-lsp" { return Server { name: name, program: "pkl-lsp", .. }; }
-    if name == "pony-lsp" { return Server { name: name, program: "pony-lsp", args: "--stdio", config: "{\"defines\":[],\"ponypath\":[]}", .. }; }
-    if name == "prisma-language-server" { return Server { name: name, program: "prisma-language-server", args: "--stdio", config: "{\"prisma\":{\"enableDiagnostics\":true}}", .. }; }
-    if name == "puppet-languageserver" { return Server { name: name, program: "puppet-languageserver", args: "--stdio", .. }; }
-    if name == "purescript-language-server" { return Server { name: name, program: "purescript-language-server", args: "--stdio", .. }; }
+    if name == "pony-lsp" { return Server { name: name, program: "pony-lsp", args: "--stdio\x00", config: "{\"defines\":[],\"ponypath\":[]}", .. }; }
+    if name == "prisma-language-server" { return Server { name: name, program: "prisma-language-server", args: "--stdio\x00", config: "{\"prisma\":{\"enableDiagnostics\":true}}", .. }; }
+    if name == "puppet-languageserver" { return Server { name: name, program: "puppet-languageserver", args: "--stdio\x00", .. }; }
+    if name == "purescript-language-server" { return Server { name: name, program: "purescript-language-server", args: "--stdio\x00", .. }; }
     if name == "pylsp" { return Server { name: name, program: "pylsp", .. }; }
-    if name == "pyrefly" { return Server { name: name, program: "pyrefly", args: "lsp", .. }; }
-    if name == "pyright" { return Server { name: name, program: "pyright-langserver", args: "--stdio", config: "{}", .. }; }
+    if name == "pyrefly" { return Server { name: name, program: "pyrefly", args: "lsp\x00", .. }; }
+    if name == "pyright" { return Server { name: name, program: "pyright-langserver", args: "--stdio\x00", config: "{}", .. }; }
     if name == "protols" { return Server { name: name, program: "protols", .. }; }
-    if name == "basedpyright" { return Server { name: name, program: "basedpyright-langserver", args: "--stdio", config: "{}", .. }; }
-    if name == "pylyzer" { return Server { name: name, program: "pylyzer", args: "--server", .. }; }
+    if name == "basedpyright" { return Server { name: name, program: "basedpyright-langserver", args: "--stdio\x00", config: "{}", .. }; }
+    if name == "pylyzer" { return Server { name: name, program: "pylyzer", args: "--server\x00", .. }; }
     if name == "pytest-language-server" { return Server { name: name, program: "pytest-language-server", .. }; }
     if name == "qmlls" { return Server { name: name, program: "qmlls", .. }; }
-    if name == "quint-language-server" { return Server { name: name, program: "quint-language-server", args: "--stdio", .. }; }
-    if name == "r" { return Server { name: name, program: "R", args: "--vanilla\x00--no-echo\x00-e\x00languageserver::run()", .. }; }
-    if name == "racket" { return Server { name: name, program: "racket", args: "-l\x00racket-langserver", .. }; }
+    if name == "quint-language-server" { return Server { name: name, program: "quint-language-server", args: "--stdio\x00", .. }; }
+    if name == "r" { return Server { name: name, program: "R", args: "--vanilla\x00--no-echo\x00-e\x00languageserver::run()\x00", .. }; }
+    if name == "racket" { return Server { name: name, program: "racket", args: "-l\x00racket-langserver\x00", .. }; }
     if name == "regols" { return Server { name: name, program: "regols", .. }; }
-    if name == "rescript-language-server" { return Server { name: name, program: "rescript-language-server", args: "--stdio", .. }; }
-    if name == "ripple-lsp" { return Server { name: name, program: "ripple-language-server", args: "--stdio", .. }; }
-    if name == "robotcode" { return Server { name: name, program: "robotcode", args: "language-server\x00--stdio", .. }; }
+    if name == "rescript-language-server" { return Server { name: name, program: "rescript-language-server", args: "--stdio\x00", .. }; }
+    if name == "ripple-lsp" { return Server { name: name, program: "ripple-language-server", args: "--stdio\x00", .. }; }
+    if name == "robotcode" { return Server { name: name, program: "robotcode", args: "language-server\x00--stdio\x00", .. }; }
     if name == "robotframework_ls" { return Server { name: name, program: "robotframework_ls", .. }; }
     if name == "ron-lsp" { return Server { name: name, program: "ron-lsp", .. }; }
-    if name == "roslyn-language-server" { return Server { name: name, program: "roslyn-language-server", args: "--stdio\x00--autoLoadProjects", .. }; }
-    if name == "ruff" { return Server { name: name, program: "ruff", args: "server", .. }; }
+    if name == "roslyn-language-server" { return Server { name: name, program: "roslyn-language-server", args: "--stdio\x00--autoLoadProjects\x00", .. }; }
+    if name == "ruff" { return Server { name: name, program: "ruff", args: "server\x00", .. }; }
     if name == "ruby-lsp" { return Server { name: name, program: "ruby-lsp", .. }; }
-    if name == "rshtml-analyzer" { return Server { name: name, program: "rshtml-analyzer", args: "--stdio", .. }; }
-    if name == "rumdl" { return Server { name: name, program: "rumdl", args: "server", .. }; }
+    if name == "rshtml-analyzer" { return Server { name: name, program: "rshtml-analyzer", args: "--stdio\x00", .. }; }
+    if name == "rumdl" { return Server { name: name, program: "rumdl", args: "server\x00", .. }; }
     if name == "serve-d" { return Server { name: name, program: "serve-d", .. }; }
     if name == "slangd" { return Server { name: name, program: "slangd", .. }; }
     if name == "slint-lsp" { return Server { name: name, program: "slint-lsp", .. }; }
     if name == "smalisp" { return Server { name: name, program: "smalisp", .. }; }
     if name == "systemd-lsp" { return Server { name: name, program: "systemd-lsp", .. }; }
-    if name == "solargraph" { return Server { name: name, program: "solargraph", args: "stdio", .. }; }
-    if name == "solc" { return Server { name: name, program: "solc", args: "--lsp", .. }; }
+    if name == "solargraph" { return Server { name: name, program: "solargraph", args: "stdio\x00", .. }; }
+    if name == "solc" { return Server { name: name, program: "solc", args: "--lsp\x00", .. }; }
     if name == "sourcekit-lsp" { return Server { name: name, program: "sourcekit-lsp", .. }; }
-    if name == "spade-language-server" { return Server { name: name, program: "swim", args: "lsp", .. }; }
+    if name == "spade-language-server" { return Server { name: name, program: "swim", args: "lsp\x00", .. }; }
     if name == "starpls" { return Server { name: name, program: "starpls", .. }; }
-    if name == "styx" { return Server { name: name, program: "styx", args: "lsp", .. }; }
+    if name == "styx" { return Server { name: name, program: "styx", args: "lsp\x00", .. }; }
     if name == "svlangserver" { return Server { name: name, program: "svlangserver", config: "{\"systemverilog\":{\"includeIndexing\":[\"*.{v,vh,sv,svh}\",\"**/*.{v,vh,sv,svh}\"]}}", .. }; }
-    if name == "swipl" { return Server { name: name, program: "swipl", args: "-g\x00use_module(library(lsp_server))\x00-g\x00lsp_server:main\x00-t\x00halt\x00--\x00stdio", .. }; }
-    if name == "superhtml" { return Server { name: name, program: "superhtml", args: "lsp", .. }; }
-    if name == "tailwindcss-ls" { return Server { name: name, program: "tailwindcss-language-server", args: "--stdio", .. }; }
-    if name == "taplo" { return Server { name: name, program: "taplo", args: "lsp\x00stdio", config: "{}", .. }; }
-    if name == "templ" { return Server { name: name, program: "templ", args: "lsp", .. }; }
-    if name == "terraform-ls" { return Server { name: name, program: "terraform-ls", args: "serve", .. }; }
+    if name == "swipl" { return Server { name: name, program: "swipl", args: "-g\x00use_module(library(lsp_server))\x00-g\x00lsp_server:main\x00-t\x00halt\x00--\x00stdio\x00", .. }; }
+    if name == "superhtml" { return Server { name: name, program: "superhtml", args: "lsp\x00", .. }; }
+    if name == "tailwindcss-ls" { return Server { name: name, program: "tailwindcss-language-server", args: "--stdio\x00", .. }; }
+    if name == "taplo" { return Server { name: name, program: "taplo", args: "lsp\x00stdio\x00", config: "{}", .. }; }
+    if name == "templ" { return Server { name: name, program: "templ", args: "lsp\x00", .. }; }
+    if name == "terraform-ls" { return Server { name: name, program: "terraform-ls", args: "serve\x00", .. }; }
     if name == "texlab" { return Server { name: name, program: "texlab", .. }; }
-    if name == "tilt" { return Server { name: name, program: "tilt", args: "lsp\x00start", .. }; }
-    if name == "tombi" { return Server { name: name, program: "tombi", args: "lsp", .. }; }
-    if name == "ty" { return Server { name: name, program: "ty", args: "server", .. }; }
-    if name == "typespec" { return Server { name: name, program: "tsp-server", args: "--stdio", .. }; }
+    if name == "tilt" { return Server { name: name, program: "tilt", args: "lsp\x00start\x00", .. }; }
+    if name == "tombi" { return Server { name: name, program: "tombi", args: "lsp\x00", .. }; }
+    if name == "ty" { return Server { name: name, program: "ty", args: "server\x00", .. }; }
+    if name == "typespec" { return Server { name: name, program: "tsp-server", args: "--stdio\x00", .. }; }
     if name == "vala-language-server" { return Server { name: name, program: "vala-language-server", .. }; }
     if name == "vale-ls" { return Server { name: name, program: "vale-ls", .. }; }
     if name == "varlink-language-server" { return Server { name: name, program: "varlink-language-server", .. }; }
     if name == "verible-verilog-ls" { return Server { name: name, program: "verible-verilog-ls", .. }; }
     if name == "vhdl_ls" { return Server { name: name, program: "vhdl_ls", .. }; }
     if name == "vlang-language-server" { return Server { name: name, program: "v-analyzer", .. }; }
-    if name == "vscode-css-language-server" { return Server { name: name, program: "vscode-css-language-server", args: "--stdio", config: "{\"provideFormatter\":true,\"css\":{\"validate\":{\"enable\":true}}}", .. }; }
-    if name == "vscode-html-language-server" { return Server { name: name, program: "vscode-html-language-server", args: "--stdio", config: "{\"provideFormatter\":true}", .. }; }
-    if name == "vscode-json-language-server" { return Server { name: name, program: "vscode-json-language-server", args: "--stdio", config: "{\"provideFormatter\":true,\"json\":{\"validate\":{\"enable\":true}}}", .. }; }
-    if name == "vuels" { return Server { name: name, program: "vue-language-server", args: "--stdio", config: "{\"typescript\":{\"tsdk\":\"node_modules/typescript/lib/\"}}", .. }; }
+    if name == "vscode-css-language-server" { return Server { name: name, program: "vscode-css-language-server", args: "--stdio\x00", config: "{\"provideFormatter\":true,\"css\":{\"validate\":{\"enable\":true}}}", .. }; }
+    if name == "vscode-html-language-server" { return Server { name: name, program: "vscode-html-language-server", args: "--stdio\x00", config: "{\"provideFormatter\":true}", .. }; }
+    if name == "vscode-json-language-server" { return Server { name: name, program: "vscode-json-language-server", args: "--stdio\x00", config: "{\"provideFormatter\":true,\"json\":{\"validate\":{\"enable\":true}}}", .. }; }
+    if name == "vuels" { return Server { name: name, program: "vue-language-server", args: "--stdio\x00", config: "{\"typescript\":{\"tsdk\":\"node_modules/typescript/lib/\"}}", .. }; }
     if name == "wgsl-analyzer" { return Server { name: name, program: "wgsl-analyzer", .. }; }
-    if name == "wikitext-lsp" { return Server { name: name, program: "wikitext-lsp", args: "--stdio", .. }; }
-    if name == "yaml-language-server" { return Server { name: name, program: "yaml-language-server", args: "--stdio", .. }; }
+    if name == "wikitext-lsp" { return Server { name: name, program: "wikitext-lsp", args: "--stdio\x00", .. }; }
+    if name == "yaml-language-server" { return Server { name: name, program: "yaml-language-server", args: "--stdio\x00", .. }; }
     if name == "yamma-server" { return Server { name: name, program: "yamma-server", .. }; }
-    if name == "yls" { return Server { name: name, program: "yls", args: "-vv", .. }; }
+    if name == "yls" { return Server { name: name, program: "yls", args: "-vv\x00", .. }; }
     if name == "zls" { return Server { name: name, program: "zls", .. }; }
-    if name == "zuban" { return Server { name: name, program: "zuban", args: "server", .. }; }
-    if name == "blueprint-compiler" { return Server { name: name, program: "blueprint-compiler", args: "lsp", .. }; }
+    if name == "zuban" { return Server { name: name, program: "zuban", args: "server\x00", .. }; }
+    if name == "blueprint-compiler" { return Server { name: name, program: "blueprint-compiler", args: "lsp\x00", .. }; }
     if name == "tinymist" { return Server { name: name, program: "tinymist", .. }; }
     if name == "ts_query_ls" { return Server { name: name, program: "ts_query_ls", .. }; }
     if name == "termux-language-server" { return Server { name: name, program: "termux-language-server", .. }; }
-    if name == "helm_ls" { return Server { name: name, program: "helm_ls", args: "serve", .. }; }
-    if name == "ember-language-server" { return Server { name: name, program: "ember-language-server", args: "--stdio", .. }; }
+    if name == "helm_ls" { return Server { name: name, program: "helm_ls", args: "serve\x00", .. }; }
+    if name == "ember-language-server" { return Server { name: name, program: "ember-language-server", args: "--stdio\x00", .. }; }
     if name == "teal-language-server" { return Server { name: name, program: "teal-language-server", .. }; }
     if name == "wasm-language-tools" { return Server { name: name, program: "wat_server", .. }; }
     if name == "sourcepawn-studio" { return Server { name: name, program: "sourcepawn-studio", .. }; }
-    if name == "luau" { return Server { name: name, program: "luau-lsp", args: "lsp", .. }; }
+    if name == "luau" { return Server { name: name, program: "luau-lsp", args: "lsp\x00", .. }; }
     if name == "ebnfer" { return Server { name: name, program: "ebnfer", .. }; }
-    if name == "zizmor" { return Server { name: name, program: "zizmor", args: "--lsp", .. }; }
-    if name == "godot" { return Server { name: name, program: "ncat", args: "127.0.0.1\x006005", .. }; }
-    if name == "actions-language-server" { return Server { name: name, program: "actions-languageserver", args: "--stdio", config: "{\"actions-language-server\":{\"sessionToken\":\"\"}}", .. }; }
-    if name == "ansible-language-server" { return Server { name: name, program: "ansible-language-server", args: "--stdio", .. }; }
-    if name == "astro-ls" { return Server { name: name, program: "astro-ls", args: "--stdio", config: "{\"typescript\":{\"tsdk\":\"node_modules/typescript/lib\"}}", .. }; }
+    if name == "zizmor" { return Server { name: name, program: "zizmor", args: "--lsp\x00", .. }; }
+    if name == "godot" { return Server { name: name, program: "ncat", args: "127.0.0.1\x006005\x00", .. }; }
+    if name == "actions-language-server" { return Server { name: name, program: "actions-languageserver", args: "--stdio\x00", config: "{\"actions-language-server\":{\"sessionToken\":\"\"}}", .. }; }
+    if name == "ansible-language-server" { return Server { name: name, program: "ansible-language-server", args: "--stdio\x00", .. }; }
+    if name == "astro-ls" { return Server { name: name, program: "astro-ls", args: "--stdio\x00", config: "{\"typescript\":{\"tsdk\":\"node_modules/typescript/lib\"}}", .. }; }
     if name == "lua-language-server" { return Server { name: name, program: "lua-language-server", config: "{\"Lua\":{\"hint\":{\"enable\":true,\"arrayIndex\":\"Enable\",\"setType\":true,\"paramName\":\"All\",\"paramType\":true,\"await\":true}}}", .. }; }
     if name == "gopls" { return Server { name: name, program: "gopls", config: "{\"hints\":{\"assignVariableTypes\":true,\"compositeLiteralFields\":true,\"constantValues\":true,\"functionTypeParameters\":true,\"parameterNames\":true,\"rangeVariableTypes\":true}}", .. }; }
     if name == "golangci-lint-lsp" { return Server { name: name, program: "golangci-lint-langserver", config: "{\"command\":[\"golangci-lint\",\"run\",\"--output.json.path=stdout\",\"--show-stats=false\",\"--issues-exit-code=1\"]}", .. }; }
     if name == "rust-analyzer" { return Server { name: name, program: "rust-analyzer", config: "{\"inlayHints\":{\"bindingModeHints\":{\"enable\":false},\"closingBraceHints\":{\"minLines\":10},\"closureReturnTypeHints\":{\"enable\":\"with_block\"},\"discriminantHints\":{\"enable\":\"fieldless\"},\"lifetimeElisionHints\":{\"enable\":\"skip_trivial\"},\"typeHints\":{\"hideClosureInitialization\":false}},\"files\":{\"watcher\":\"server\"}}", .. }; }
-    if name == "typescript-language-server" { return Server { name: name, program: "typescript-language-server", args: "--stdio", config: "{\"hostInfo\":\"helix\",\"typescript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}},\"javascript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}}}", .. }; }
-    if name == "svelteserver" { return Server { name: name, program: "svelteserver", args: "--stdio", config: "{\"configuration\":{\"typescript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}},\"javascript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}}}}", .. }; }
-    if name == "vscode-eslint-language-server" { return Server { name: name, program: "vscode-eslint-language-server", args: "--stdio", config: "{\"validate\":\"on\",\"experimental\":{\"useFlatConfig\":false},\"rulesCustomizations\":[],\"run\":\"onType\",\"problems\":{\"shortenToSingleLine\":false},\"nodePath\":\"\",\"codeAction\":{\"disableRuleComment\":{\"enable\":true,\"location\":\"separateLine\"},\"showDocumentation\":{\"enable\":true}},\"workingDirectory\":{\"mode\":\"location\"}}", .. }; }
-    if name == "clarinet" { return Server { name: name, program: "clarinet", args: "lsp", .. }; }
-    if name == "docker-language-server" { return Server { name: name, program: "docker-language-server", args: "start\x00--stdio", .. }; }
-    if name == "kcl-lsp" { return Server { name: name, program: "kcl-language-server", args: "server\x00--stdio", .. }; }
+    if name == "typescript-language-server" { return Server { name: name, program: "typescript-language-server", args: "--stdio\x00", config: "{\"hostInfo\":\"helix\",\"typescript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}},\"javascript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}}}", .. }; }
+    if name == "svelteserver" { return Server { name: name, program: "svelteserver", args: "--stdio\x00", config: "{\"configuration\":{\"typescript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}},\"javascript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}}}}", .. }; }
+    if name == "vscode-eslint-language-server" { return Server { name: name, program: "vscode-eslint-language-server", args: "--stdio\x00", config: "{\"validate\":\"on\",\"experimental\":{\"useFlatConfig\":false},\"rulesCustomizations\":[],\"run\":\"onType\",\"problems\":{\"shortenToSingleLine\":false},\"nodePath\":\"\",\"codeAction\":{\"disableRuleComment\":{\"enable\":true,\"location\":\"separateLine\"},\"showDocumentation\":{\"enable\":true}},\"workingDirectory\":{\"mode\":\"location\"}}", .. }; }
+    if name == "clarinet" { return Server { name: name, program: "clarinet", args: "lsp\x00", .. }; }
+    if name == "docker-language-server" { return Server { name: name, program: "docker-language-server", args: "start\x00--stdio\x00", .. }; }
+    if name == "kcl-lsp" { return Server { name: name, program: "kcl-language-server", args: "server\x00--stdio\x00", .. }; }
     if name == "drools-lsp" { return Server { name: name, program: "drools-lsp", .. }; }
     if name == "moonbit-lsp" { return Server { name: name, program: "moonbit-lsp", .. }; }
     if name == "millet" { return Server { name: name, program: "millet-ls", .. }; }

@@ -49,7 +49,7 @@ def registry(root):
     for name, cfg in defs.items():
         fields = ["name: name", f'program: {goose(cfg["command"])}']
         if cfg.get("args"):
-            fields.append("args: " + goose("\0".join(cfg["args"])))
+            fields.append("args: " + goose("".join(arg + "\0" for arg in cfg["args"])))
         if "config" in cfg:
             fields.append("config: " + goose(compact(cfg["config"])))
         if "timeout" in cfg:

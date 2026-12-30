@@ -59,8 +59,8 @@ import dap_types.lib;
 
 fn test_registry() {
     assert(lsp::language("rust").servers == "rust-analyzer");
-    assert(lsp::server("typescript-language-server").args == "--stdio");
-    assert(lsp::server("buf").args == "lsp\x00serve\x00--timeout\x000");
+    assert(lsp::server("typescript-language-server").args == "--stdio\0");
+    assert(lsp::server("buf").args == "lsp\x00serve\x00--timeout\x000\0");
     assert(dap::adapter("rust").program == "lldb-dap");
     assert(dap_types::StepIn == "stepIn");
     assert(lsp_request::GotoDefinition == "textDocument/definition");
@@ -326,12 +326,14 @@ fn test_repository(dir: const u8[:]) {
     format(sub, dir, "/sub");
     assert(workspace == sub);
     workspace.clear();
-    lsp::workspace("[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n",
-                   "test", file, dir, workspace, "sub");
+    var no_roots = toml::Tree {};
+    service_source(no_roots,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n");
+    lsp::workspace(no_roots, "test", file, dir, workspace, "sub");
     assert(workspace == dir);
     workspace.clear();
-    lsp::workspace("[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n",
-                   "test", file, dir, workspace);
+    var sub_root = toml::Tree {};
+    service_source(sub_root,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n");
+    lsp::workspace(sub_root, "test", file, dir, workspace);
     assert(workspace == sub);
     base.clear();
     var revision = vcs::ReviewRevision {};
@@ -2686,19 +2688,36 @@ fn test_completions() {
 }
 
 fn test_server_config() {
-    let user = "[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n";
+    var user = toml::Tree {};
+    service_source(user,"[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
     var names: u8[>..] = [];
     lsp::server_names(user, "foo", names);
     assert(names == "my-lsp\x00second");
     var plan = lsp::ServerConfig {};
     lsp::configure(user, "my-lsp", plan);
     assert(plan.name == "my-lsp" && plan.program == "fake");
-    assert(plan.arguments == "--stdio\x00foo bar" && plan.timeout == 11);
+    assert(plan.arguments == "--stdio\x00foo bar\0" && plan.timeout == 11);
     assert(plan.settings == "{\"editor\":{\"check\":true,\"rules\":[1,2,3]}}");
     var inline_plan = lsp::ServerConfig {};
-    lsp::configure("[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }", "hello", inline_plan);
-    assert(inline_plan.program == "example" && inline_plan.arguments == "ok");
+    var inline_server = toml::Tree {};
+    service_source(inline_server,"[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }");
+    lsp::configure(inline_server, "hello", inline_plan);
+    assert(inline_plan.program == "example" && inline_plan.arguments == "ok\0");
     assert(inline_plan.settings == "{\"one\":\"foo\"}");
+
+    var layers = toml::Tree {};
+    service_source(layers,"[language-server.'tool.v1']\ncommand='run'\nargs=['old']\nconfig.removed=true\ntimeout=9223372036854775807\n");
+    service_source(layers,"[language-server.'tool.v1']\nargs=['']\nconfig.'a.b'=0xA\nconfig.a.b=1.5\n");
+    var dotted = lsp::ServerConfig {};
+    lsp::configure(layers,"tool.v1",dotted);
+    assert(dotted.program == "run" && dotted.arguments == "\0");
+    assert(dotted.settings == "{\"a.b\":10,\"a\":{\"b\":1.5}}");
+    assert(dotted.timeout == 9223372036854775807 && lsp::timeout_ms(dotted.timeout) > 0);
+    assert(lsp::timeout_ms(0) == 0 && lsp::timeout_ms(7200) == 7200000);
+    service_source(layers,"[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
+    let words,paths,trigger = svc::completion_options(layers,"markdown");
+    assert(words == 1 && paths == 1 && trigger == 0);
+
     var workspace: u8[>..] = [];
     lsp::find_workspace("/a/b/file.txt", "/a", "", workspace);
     assert(workspace == "/a");
@@ -2800,8 +2819,8 @@ fn test_work_done() {
     var second = lsp::Client { id: 402, .. };
     svc_pool::set(first.name, "rust");
     svc_pool::set(second.name, "lint");
-    let file = svc::new_document("/app.rs", "/", "rust", "", 4);
-    let helper = svc::new_document("/lib.rs", "/", "rust", "", 5);
+    let file = svc::new_document("/app.rs", "/", "rust", default_services, 4);
+    let helper = svc::new_document("/lib.rs", "/", "rust", default_services, 5);
     svc::associate(file, first.id, 0);
     svc::associate(file, second.id, 1);
     svc::associate(helper, second.id, 0);
@@ -3504,10 +3523,11 @@ fn test_reverse_dap(arg: const u8[:]) {
 
 fn test_language_filters() {
     var builtin = lsp::ServerConfig {};
-    lsp::configure("", "hare-lsp", builtin);
-    lsp::language_features("", "hare", builtin);
+    lsp::configure(default_services, "hare-lsp", builtin);
+    lsp::language_features(default_services, "hare", builtin);
     assert(starts_with(builtin.excluded, "code-action\x00completion"));
-    let user = "[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\nenvironment={EXAMPLE='two words'}\n[language-server.paired.environment]\nN='9'\n";
+    var user = toml::Tree {};
+    service_source(user,"[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\n[language-server.paired.environment]\nEXAMPLE='two words'\nN='9'\n");
     var paired = lsp::ServerConfig {};
     lsp::configure(user, "paired", paired);
     lsp::language_features(user, "foo", paired);
@@ -3517,8 +3537,10 @@ fn test_language_filters() {
     svc_pool::add(client.only, paired.only);
     svc_pool::add(client.excluded, paired.excluded);
     var required = lsp::ServerConfig {};
-    lsp::configure("[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']", "gopls", required);
-    assert(required.require_root && required.required_roots == "go.mod\x00go.*");
+    var root_patterns = toml::Tree {};
+    service_source(root_patterns,"[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
+    lsp::configure(root_patterns, "gopls", required);
+    assert(required.require_root && required.required_roots == "go.mod\x00go.*\0");
     assert(!lsp::has_feature(client, "hover") && !lsp::has_feature(client, "diagnostics"));
     assert(lsp::has_feature(client, "completion"));
 }
@@ -3713,9 +3735,9 @@ fn test_saved_documents() {
     // Keep an unrelated snapshot between two holes. A larger revision
     // must fit after repacking while the next over-budget edit must fail
     // without replacing either retained snapshot.
-    let a = svc::new_document("/a", "/", "text", "", 4);
-    let b = svc::new_document("/b", "/", "text", "", 5);
-    let c = svc::new_document("/c", "/", "text", "", 6);
+    let a = svc::new_document("/a", "/", "text", default_services, 4);
+    let b = svc::new_document("/b", "/", "text", default_services, 5);
+    let c = svc::new_document("/c", "/", "text", default_services, 6);
     assert(svc::store_snapshot(a, "aaa", 9));
     assert(svc::store_snapshot(b, "bbb", 9));
     assert(svc::store_snapshot(c, "ccc", 9));
@@ -4024,10 +4046,13 @@ fn test_document_words() {
     svc::stop();
     svc::set_enabled(true);
     assert(word_index::distinct == 0);
-    let config = "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n";
+    var config = toml::Tree {};
+    service_source(config,"[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
     let w, p, k = svc::completion_options(config, "custom");
     assert(w == 1 && p == 0 && k == 6);
-    let a, b, c = svc::completion_options("[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}", "custom");
+    var word_settings = toml::Tree {};
+    service_source(word_settings,"[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}");
+    let a, b, c = svc::completion_options(word_settings, "custom");
     assert(a == 0 && b == 1 && c == 3);
 }
 
@@ -4325,10 +4350,12 @@ fn test_async_save(root: const u8[:]) {
 
 fn test_save_options() {
     var kinds: u8[>..] = [];
-    svc::configured_save_actions("", "go", kinds);
+    svc::configured_save_actions(default_services, "go", kinds);
     assert(kinds == "source.organizeImports");
     kinds.clear();
-    svc::configured_save_actions("[[language]]\nname='go'\ncode-actions-on-save=[]", "go", kinds);
+    var no_actions = toml::Tree {};
+    service_source(no_actions,"[[language]]\nname='go'\ncode-actions-on-save=[]");
+    svc::configured_save_actions(no_actions, "go", kinds);
     assert(kinds.len == 0);
     assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
     assert(!svc::action_matches("source.fixAllExtra", "source.fixAll"));
@@ -5270,14 +5297,17 @@ fn test_diagnostic_picker_merge() {
 
 fn test_persistent_diagnostics() {
     var config: u8[>..] = [];
-    assert(svc::diagnostic_options("", "rust", config) == 4 && config == "rustc\x00clippy");
+    assert(svc::diagnostic_options(default_services, "rust", config) == 4 && config == "rustc\x00clippy");
     config.clear();
-    assert(svc::diagnostic_options("", "haxe", config) == 4 && config == "haxe");
+    assert(svc::diagnostic_options(default_services, "haxe", config) == 4 && config == "haxe");
     config.clear();
-    let user = "[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n";
+    var user = toml::Tree {};
+    service_source(user,"[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
     assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check");
     config.clear();
-    assert(svc::diagnostic_options("[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n", "rust", config) == 4);
+    var no_sources = toml::Tree {};
+    service_source(no_sources,"[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");
+    assert(svc::diagnostic_options(no_sources, "rust", config) == 4);
     assert(config.len == 0);
 
     svc::stop();
@@ -6361,4 +6391,11 @@ fn configure_adapter(c: dap::Config&, name: const u8[:], source: const u8[:]) {
     var err: u8[>..] = [];
     assert(langconfig::add(user,source,err));
     dap::configure(c,name,user);
+}
+
+var default_services = toml::Tree {};
+
+fn service_source(user: toml::Tree&, source: const u8[:]) {
+    var err: u8[>..] = [];
+    assert(langconfig::add(user,source,err));
 }

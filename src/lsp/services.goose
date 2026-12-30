@@ -2,6 +2,8 @@
 // keeps a reference into an editor buffer between calls.
 namespace svc;
 
+import loader.toml_tree;
+
 import lsp.handlers;
 import lsp.file_requests;
 import lsp.save_notifications;
@@ -91,7 +93,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         index = -1;
     }
     if index < 0 {
-        var user: u8[>..] = [];
+        var user = toml::Tree {};
         lsp::language_config(cwd, file, local, user);
         let scratch = scratch_index(owner);
         index = new_document(file, cwd, language, user, revision(), local, servers, scratch);
@@ -119,7 +121,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     // A global capability change can stop every session. Rebind this
     // hidden document only after its current policy and text are known.
     if lsp_enabled && servers && !doc.bound {
-        var user: u8[>..] = [];
+        var user = toml::Tree {};
         lsp::language_config(cwd, file, local, user);
         bind_document(index, user, "", true);
     }
@@ -172,7 +174,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     deferred.version = -1;
     if switched {
         if file.len > 0 {
-            var user: u8[>..] = [];
+            var user = toml::Tree {};
             lsp::language_config(cwd, file, trusted, user);
             foreground = document_index(file);
             if foreground < 0 {
