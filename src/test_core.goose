@@ -44,6 +44,7 @@ fn main() {
     find_tests();
     pattern_tests();
     literal_tests();
+    literal_capture_tests();
     character_class_tests();
     repetition_tests();
     var program = hxre::Program {};
@@ -401,6 +402,38 @@ fn literal_tests() {
     assert(hit.start == 25000 && hit.end == input.len);
 }
 
+fn literal_capture_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var text: u8[>..] = [];
+    text.resize(4093,'x');
+    text.append("KſKſKx");
+    // The folded symbols are ASCII, yet the captured scalar boundaries
+    // are three and two bytes apart. Suspend partway through the match.
+    assert(hxre::compile(p,"(?i)((k)(s)){2}(k)x",false,false,err));
+    assert(p.symbols.len == 6);
+    var it = hxre::Iter {};
+    var hit = hxre::next_match(p,m,text,it,text.len,true,1);
+    assert(hit.start == -2);
+    hit = hxre::next_match(p,m,text,it,text.len,true,1);
+    assert(hit.start == 4093 && hit.end == text.len);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,4098,4103,4098,4101,4101,4103,4103,4106]);
+    var out: u8[>..] = [];
+    assert(hx::substitute("Ks kſ KſKſ","(?i)(k)(s)","$2/$1",true,false,out,err) == 4);
+    assert(out == "s/K ſ/k ſ/Kſ/K");
+    assert(hxre::compile(p,"((?:a){2})(x){0}()",false,false,err));
+    assert(p.literal == "aa");
+    hit = hxre::find_match(p,m,"baaa",0,4,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,1,3,-1,-1,3,3]);
+    assert(hxre::compile(p,"((\\w{128}))",false,false,err) && p.run.atom >= 0);
+    hit = hxre::find_match(p,m,text,123,text.len,true);
+    hxre::capture_slots(m,hit.trail,p.groups.len);
+    assert(m.slots == [-1,-1,123,251,123,251]);
+}
+
 fn pattern_tests() {
     check_match("a β","\\p{Scx=Greek}+","β");
     check_match("ー カ","\\p{Script_Extensions=Hira}","ー");
@@ -724,6 +757,11 @@ fn resume_search_tests() {
     let longer = hxre::resume_match(p,m,text,it,1);
     assert(longer.start == 4093 && text[longer.start..longer.end] == "Kſtar");
     assert(hxre::compile(p,"(foo|bar)",true,true,err));
+    assert(p.prefixes.len > 0);
+    let captured = hxre::find_match(p,m,"a Bar",0,5,true);
+    hxre::capture_slots(m,captured.trail,p.groups.len);
+    assert(m.slots == [-1,-1,2,5]);
+    assert(hxre::compile(p,"(foo)|(bar)",true,true,err));
     assert(p.prefixes.len == 0);
     var pattern: u8[>..] = [];
     for i in 500 {

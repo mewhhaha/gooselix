@@ -63,6 +63,7 @@ fn literal_fits(p: const Program&, flags: i64) -> bool {
     var r = 0;
     for op in p.ops {
         if op.kind == Kind.Accept { continue; }
+        if op.kind == Kind.Save { forward += 32; continue; }
         if op.kind == Kind.Look { forward += 32; reverse += 32; continue; }
         if op.value != last {
             last = op.value;
@@ -72,7 +73,7 @@ fn literal_fits(p: const Program&, flags: i64) -> bool {
         reverse += r;
         if forward > NFA_LIMIT || reverse > NFA_LIMIT { return false; }
     }
-    return true;
+    return forward <= NFA_LIMIT && reverse <= NFA_LIMIT;
 }
 
 fn leading_byte(ch: i64) -> i64 {

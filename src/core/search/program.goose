@@ -124,6 +124,7 @@ root struct Program {
     work: i64 = 0,
     literal: u8[>..] = [],
     symbols: i64[>..] = [],
+    capture_offsets: i64[>..] = [],
     boundaries: i64 = 0,
     failures: i64[>..] = [],
     prefixes: Prefix[>..] = [],

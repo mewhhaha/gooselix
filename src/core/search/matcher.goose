@@ -201,6 +201,7 @@ fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         if value == p.symbols[n] { n += 1; }
         if n == p.symbols.len {
             if valid_boundaries(p,text,m.starts[slot],at) {
+                it.converted = slot;
                 return Hit { start:m.starts[slot], end:at, .. };
             }
             n = p.failures[n-1];
@@ -425,13 +426,35 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
     return best;
 }
 
+// Materialize the same capture trail as the Thompson machine. Folded
+// scalar offsets use the original UTF-8 positions from the KMP ring.
+fn captured_hit(p: const Program&, m: Machine&, hit: Hit, origin: i64) -> Hit {
+    m.saved.clear();
+    for slot in 2..p.groups.len*2 {
+        var pos = if slot%2 == 0 { hit.start } else { hit.end };
+        if p.capture_offsets.len > 0 {
+            let offset = p.capture_offsets[slot];
+            if offset < 0 { continue; }
+            if p.symbols.len == 0 { pos = hit.start+offset; }
+            else if offset == p.symbols.len { pos = hit.end; }
+            else { pos = m.starts[(origin+offset)%p.symbols.len]; }
+        }
+        m.saved.push(Capture { slot:slot,pos:pos,prev:m.saved.len-1 });
+    }
+    return Hit { start:hit.start,end:hit.end,trail:m.saved.len-1 };
+}
+
 fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
-    if p.literal.len != 0 { return scan_literal(p,text,it,end,deadline_ns); }
-    if p.symbols.len != 0 { return scan_symbols(p,m,text,it,end,deadline_ns); }
-    if p.prefixes.len != 0 { return scan_alternatives(p,m,text,it,end,deadline_ns); }
-    if p.run.atom >= 0 { return scan_run(p,text,it,end,deadline_ns); }
+    if p.literal.len != 0 || p.symbols.len != 0 || p.prefixes.len != 0 || p.run.atom >= 0 {
+        let hit = if p.literal.len != 0 { scan_literal(p,text,it,end,deadline_ns) }
+                  else if p.symbols.len != 0 { scan_symbols(p,m,text,it,end,deadline_ns) }
+                  else if p.prefixes.len != 0 { scan_alternatives(p,m,text,it,end,deadline_ns) }
+                  else { scan_run(p,text,it,end,deadline_ns) };
+        if capture && p.groups.len > 1 && hit.start >= 0 { return captured_hit(p,m,hit,it.converted); }
+        return hit;
+    }
     var at = it.at;
     var best = Hit {};
     if it.resume >= 0 {

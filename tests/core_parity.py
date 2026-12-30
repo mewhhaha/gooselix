@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 EXPECTED = {
+    "captures": "32c324331fb4054c18919bb0faf68fab8103a3f6e6d6e675189e55b90eca5d4c",
     "nesting": "e3aafc6eb7f332ff6e9ca34b71e1cadf537dafefc77f2108bab2ffb378f2a9c2",
     "alternatives": "6e6aadf79e2f48f68d92912926802af44ea4c89f891608df372b0a2e7b5c8bdd",
     "grammar": "b79914af478cf9df42f055cbab91ed7103cde1519f5d271781fcd7d4832885c4",
@@ -608,6 +609,43 @@ def regex_limits():
     return [f"R\t0\t{pat}{{{n + i}}}\tq" for pat, n in limits for i in [0, 1]]
 
 
+def regex_captures():
+    rng = random.Random(18399)
+    patterns = [
+        r"(a)", r"(\b)((a)(a))(\b)", r"((a){3})", r"((a{2})(b))", r"()a()",
+        r"(a){0}(b)(c){0}", r"((a)|(ab))", r"((?:a|ab|b))", r"((a|ab))",
+        r"(?P<whole>\bfoo\b|foo1|foo)", r"(?P<one>k)(s)", r"(?P<one>K)(ſ)",
+        r"(?:((ẞ|ß|ss)))", r"(σ)(Σ)", r"(ẞ)(ß)", r"(𐐒)(𐐺)", r"((k)(s)){2}",
+        r"(k()s)", r"((Σ){2})", r"((?:k|s){2})", r"((ab){0}k)(s)",
+        r"(\w+)", r"(\w{0,3}?)", r"(\W+?)", r"(?:((a+)))", r"(^.*$)", r"(.{2})",
+        r"((\b.{2,4}\b))", r"(\p{Greek}{1,3})", r"(([^a-z]+))", r"((?i:σ+))",
+    ]
+    texts = [
+        "", "a", "aaaaa", "aabbaba", "A AaAA ab aa bbaba", "a\r\nb\r\n", "aΣσςβ\n",
+        "Ks kſ KſKſ", "ſkkſ KSKs", "ßẞ ẞßẞ ss", "𐐒𐐺𐐺𐐒", "foo1 foox foo foo",
+    ]
+    cases = []
+    for i in range(4096):
+        if i < 2048:
+            pattern = patterns[i % len(patterns)]
+            text = rng.choice(texts)
+        else:
+            pieces = rng.choices(["a", "b", "s", "k", "Σ", "ß", "𐐒", "文"], k=rng.randint(1, 5))
+            pattern = "".join("(" + p + ")" for p in pieces)
+            repeat = rng.randint(1, 4)
+            pattern = f"({pattern}){{{repeat}}}"
+            variants = {"s": "ſ", "k": "K", "Σ": "ς", "ß": "ẞ", "𐐒": "𐐺"}
+            word = "".join(rng.choice([p, variants.get(p, p)]) for p in pieces * repeat)
+            text = rng.choice(texts) + word + " " + word + rng.choice(texts)
+        flags = rng.choice(["(?i)", "(?i)", "", "(?iU)"])
+        cases.append(f"R\t{i % 2}\t{flags}{pattern}\t{text}")
+    for n in [109224, 109225]:
+        cases.append(f"R\t0\t(x){{{n}}}\tq")
+    for n in [327671, 327672]:
+        cases.append(f"R\t0\t(x{{{n}}})\tq")
+    return cases
+
+
 def regex_nesting():
     patterns = []
     for p in [
@@ -782,6 +820,7 @@ def main():
             ("extended", extended),
             ("grammar", grammar),
             ("nesting", regex_nesting),
+            ("captures", regex_captures),
             ("fuzzy", fuzzy),
             ("paths", fuzzy),
             ("ranking", ranking),

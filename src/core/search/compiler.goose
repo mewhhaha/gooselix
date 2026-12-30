@@ -118,16 +118,22 @@ fn failure_links<T>(pattern: const T[:], failures: i64[>..]&) {
     }
 }
 
+fn skip_saves(p: const Program&, input: i64) -> i64 {
+    var pc = input;
+    while p.ops[pc].kind == Kind.Save { pc = p.ops[pc].next; }
+    return pc;
+}
+
 // Use Knuth–Morris–Pratt for a uniform literal with optional word
 // boundaries. Unicode-insensitive patterns may match scalars with
 // different UTF-8 lengths. Preserve a scalar plan for those searches.
 fn literal_plan(p: Program&) -> bool {
-    var pc = p.entry;
+    var pc = skip_saves(p,p.entry);
     let initial = p.ops[pc];
     var boundaries = 0;
     if initial.kind == Kind.Look && initial.value == BOUNDARY {
         boundaries = 1;
-        pc = initial.next;
+        pc = skip_saves(p,initial.next);
     }
     let first = pc;
     if p.ops[pc].kind != Kind.Literal { return false; }
@@ -145,39 +151,61 @@ fn literal_plan(p: Program&) -> bool {
             // that fold to ASCII with Unicode simple case folding.
             if op.value == 'k' || op.value == 's' { special = true; }
         }
-        pc = op.next;
+        pc = skip_saves(p,op.next);
     }
     let last = p.ops[pc];
     if last.kind == Kind.Look && last.value == BOUNDARY && (flags & ASCII) == (last.flags & ASCII) {
         boundaries |= 2;
-        pc = last.next;
+        pc = skip_saves(p,last.next);
     }
     if p.ops[pc].kind != Kind.Accept { return false; }
     if !literal_fits(p,flags) { fail_size(p); return false; }
 
     p.literal_flags = flags;
     p.boundaries = boundaries;
-    pc = first;
-    if scalar || (special && boundaries != 0) {
+    let symbols = scalar || (special && (boundaries != 0 || p.groups.len > 1));
+    if symbols {
         p.leading = [false;256];
         add_leading(p,p.ops[first]);
-        while p.ops[pc].kind == Kind.Literal {
-            p.symbols.push(p.ops[pc].value);
-            pc = p.ops[pc].next;
-        }
-        failure_links(p.symbols[..],p.failures);
     } else {
         p.ascii_fold = (flags & IGNORE_CASE) != 0;
         p.extended_fold = special;
-        while p.ops[pc].kind == Kind.Literal {
-            let op = p.ops[pc];
-            if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
-            else { push_utf8(p.literal,op.value); }
-            pc = op.next;
-        }
-        failure_links(p.literal[..],p.failures);
     }
+    // A literal has just one path. Capture positions are fixed offsets
+    // along that path. The final copy of a repeated capture wins.
+    if p.groups.len > 1 { p.capture_offsets.resize(p.groups.len*2,-1); }
+    pc = p.entry;
+    while p.ops[pc].kind != Kind.Accept {
+        let op = p.ops[pc];
+        if op.kind == Kind.Save {
+            p.capture_offsets[op.value] = if symbols { p.symbols.len } else { p.literal.len };
+        } else if op.kind == Kind.Literal {
+            if symbols { p.symbols.push(op.value); }
+            else if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
+            else { push_utf8(p.literal,op.value); }
+        }
+        pc = op.next;
+    }
+    if symbols { failure_links(p.symbols[..],p.failures); }
+    else { failure_links(p.literal[..],p.failures); }
     return true;
+}
+
+// Other scanners can reconstruct captures only when every group wraps
+// the whole match. Leave branch-specific and repeated groups to the NFA.
+fn outer_captures(p: const Program&, input: i64) -> i64, bool {
+    var id = input;
+    var next = 1;
+    while id >= 0 {
+        let n = p.nodes[id];
+        if n.kind != Kind.Group || n.next >= 0 { break; }
+        if n.group != 0 {
+            if n.group != next { return input,false; }
+            next += 1;
+        }
+        id = n.value;
+    }
+    return id,next == p.groups.len;
 }
 
 fn unwrap_group(p: const Program&, input: i64) -> i64 {
@@ -193,7 +221,6 @@ fn unwrap_group(p: const Program&, input: i64) -> i64 {
 // A single scalar predicate, possibly repeated and anchored on either
 // side, needs just one active window rather than a thread per repetition.
 fn run_plan(p: Program&, expression: i64) -> bool {
-    if p.groups.len != 1 { return false; }
     var id = unwrap_group(p,expression);
     if id < 0 { return false; }
     var run = Run {};
@@ -306,8 +333,8 @@ struct Alternative { first: i64, boundaries: i64 }
 // alternatives. Validate the entire shape before allocating a trie.
 // Other expressions keep using the prioritized Thompson program.
 fn alternative_plan(p: Program&) -> bool {
-    if p.groups.len != 1 || p.byte_mode { return false; }
-    var branch = p.entry;
+    if p.byte_mode { return false; }
+    var branch = skip_saves(p,p.entry);
     let initial = p.ops[branch];
     let anchored = initial.kind == Kind.Look && initial.value == BOUNDARY;
     if anchored { branch = initial.next; }
@@ -342,7 +369,7 @@ fn alternative_plan(p: Program&) -> bool {
             mask |= 2;
             at = last.next;
         }
-        if p.ops[at].kind != Kind.Accept { return false; }
+        if p.ops[skip_saves(p,at)].kind != Kind.Accept { return false; }
         arms.push(Alternative { first:first,boundaries:mask });
         if split.kind != Kind.Split { break; }
         branch = split.value;
@@ -416,6 +443,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.size_error = false;
     p.literal.clear();
     p.symbols.clear();
+    p.capture_offsets.clear();
     p.boundaries = 0;
     p.failures.clear();
     p.prefixes.clear();
@@ -461,8 +489,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     }
     if literal_plan(p) { return true; }
     if p.error.len > 0 { err.append(p.error); return false; }
-    if !alternative_plan(p) {
-        if !run_plan(p,expression_id) && p.ops.len > MAX_THREADS {
+    let inner,whole = outer_captures(p,expression_id);
+    if !whole || !alternative_plan(p) {
+        if (!whole || !run_plan(p,inner)) && p.ops.len > MAX_THREADS {
             fail_size(p);
             err.append(p.error);
             return false;
