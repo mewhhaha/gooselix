@@ -88,7 +88,7 @@ fn discard_group(method: const u8[:], keep_window: bool = false) {
     answers.pop_n(answers.len - count);
 }
 
-fn collect(c: Connection, meta: rpc::Request, value: json::Node?) {
+fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
     var item = Answer { meta: meta, provider: c.client.id, .. };
     if meta.method == req::Completion {
         if rpc::nonnull(value) && !cache_response(item.queue, Response { c.client.id, value }, meta.cursor) {

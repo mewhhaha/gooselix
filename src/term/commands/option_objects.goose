@@ -120,7 +120,7 @@ fn variant_json(c: const Config&, name: const u8[:], out: u8[>..]&) -> bool, boo
         data.append("null");
     } else { return false,false; }
     if name.len == prefix { out.append(data); return true,true; }
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(data,nodes,strings);
     if err.len > 0 { return true,false; }

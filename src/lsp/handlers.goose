@@ -10,7 +10,7 @@ import lsp_types.signature_help;
 
 namespace req = lsp_request;
 
-fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::Node?, error: json::Node?) {
+fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, error: json::WireNode?) {
     let index = r.context - 1;
     let slot = pull_slot(index, c.client.id);
     if slot < 0 || r.id <= 0 || providers(documents[index])[slot].pull.pending != r.id { return; }
@@ -54,7 +54,7 @@ var signature_count: i64 = 0;
 fn signature_parameter() -> i64, i64 { return signature_start, signature_end; }
 fn signature_index() -> i64, i64 { return signature_selected, signature_count; }
 
-fn render_signature(value: json::Node?, out: u8[>..]&) {
+fn render_signature(value: json::WireNode?, out: u8[>..]&) {
     let signatures .= json::member(value, "signatures");
     let sig .= rpc::nth(signatures, signature_selected);
     let a, b = lsp::parameter_span(value, sig);
@@ -63,7 +63,7 @@ fn render_signature(value: json::Node?, out: u8[>..]&) {
     lsp::signature_help(value, out, signature_docs, signature_selected);
 }
 
-fn receive_signature(value: json::Node?, out: u8[>..]&, preserve: bool = false) {
+fn receive_signature(value: json::WireNode?, out: u8[>..]&, preserve: bool = false) {
     signature_source.clear();
     signature_version = buffer.version;
     signature_count = 0;
@@ -85,7 +85,7 @@ fn receive_signature(value: json::Node?, out: u8[>..]&, preserve: bool = false) 
 
 fn move_signature(delta: i64) -> bool {
     if (signature_version != buffer.version && !signature.active) || signature_count < 2 || busy() { return false; }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let value, err = json::parse(signature_source, parsed, decoded);
     if err.len > 0 { return false; }
@@ -97,7 +97,7 @@ fn move_signature(delta: i64) -> bool {
     true
 }
 
-fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
+fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
     if annotation_request(r.method) { receive_annotations(c, r, value); return; }
     if r.id == 0 || stale_request(r) { return; }
@@ -153,7 +153,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     }
 }
 
-fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
+fn language_error(c: Connection, r: rpc::Request, error: json::WireNode?) {
     if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
     if annotation_request(r.method) && (r.method != req::DocumentHighlightRequest || r.context > 0) {
         receive_annotations(c, r, null, true);
@@ -183,13 +183,13 @@ fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
 }
 
 fn dispatch(c: Connection, bytes: const u8[:]) {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, _ = json::parse(bytes, parsed, decoded);
     dispatch_parsed(c, root);
 }
 
-fn dispatch_parsed(c: Connection, root: json::Node?) {
+fn dispatch_parsed(c: Connection, root: json::WireNode?) {
     guard root else {
         let _ = rpc::reply(c.wire, null, "Parse error", rpc::PARSE_ERROR);
         return;
@@ -236,7 +236,7 @@ fn transport_timeout(timeout: i64) -> i64 {
 // A tiny update can still replace a large previous report. Route only
 // diagnostic publications through the resumable comparison path in that
 // case, so unrelated short messages continue to dispatch immediately.
-fn large_predecessor(c: Connection, root: json::Node?) -> bool {
+fn large_predecessor(c: Connection, root: json::WireNode?) -> bool {
     if large_reports == 0 && diagnostic_records().entries.len < 4096 { return false; }
     let kind = rpc::classify(root);
     if kind == rpc::Kind.Notification {
@@ -291,7 +291,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
         if !rpc::fits_nodes(payload, unix::document_limit() / 64) { c.wire.failed = true; return false; }
         var body: u8[>..] = [];
         body.append(payload);
-        var parsed: json::Node[>..] = [];
+        var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let root, _ = json::parse(body, parsed, decoded);
         diagnostic_batch::coalesce(c.wire.reports, root, tail);
@@ -379,7 +379,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
     for c in connections {
         if c.client.id != item.provider || !c.client.initialized { continue; }
         if item.kind == ItemKind.Execute { execute(c, bytes, null); return true; }
-        var parsed: json::Node[>..] = [];
+        var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let value, _ = json::parse(bytes, parsed, decoded);
         guard value else { return true; }
@@ -393,7 +393,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
                          else { rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta) };
                 var answer: u8[>..] = [];
                 if wait_response(c, id, rpc::now() + 1000, answer) {
-                    var nodes: json::Node[>..] = [];
+                    var nodes: json::WireNode[>..] = [];
                     var strings: u8[>..] = [];
                     let resolved, err = json::parse(answer, nodes, strings);
                     if err.len == 0 && rpc::string(resolved, "label").len > 0 {
@@ -415,7 +415,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
                 let seq = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
                 var answer: u8[>..] = [];
                 if wait_response(c, seq, rpc::now() + c.wire.timeout_ms, answer) {
-                    var nodes: json::Node[>..] = [];
+                    var nodes: json::WireNode[>..] = [];
                     var strings: u8[>..] = [];
                     let resolved, err = json::parse(answer, nodes, strings);
                     if err.len == 0 && rpc::object(resolved) {

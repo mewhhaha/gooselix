@@ -127,7 +127,7 @@ fn param(args: const Params&, i: i64) -> const u8[:] {
     return args.data[span.a..span.b];
 }
 
-fn prepare_dap_params(choices: json::Node?, words: const Params&, start: i64,
+fn prepare_dap_params(choices: json::WireNode?, words: const Params&, start: i64,
                       cwd: const u8[:], args: Params&) {
     var option .= rpc::first(choices);
     var i = start;
@@ -168,7 +168,7 @@ fn substitute(text: const u8[:], values: const Params&, out: u8[>..]&) {
     }
 }
 
-recursive fn map_value(value: json::Node?, args: const Params&, out: u8[>..]&, depth: i64 = 0) {
+recursive fn map_value(value: json::WireNode?, args: const Params&, out: u8[>..]&, depth: i64 = 0) {
     if depth > 64 { out.append("null"); return; }
     let text, string = json::as_string(value);
     if string {
@@ -229,7 +229,7 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
         }
     }
     let raw = trim(input[pos..]);
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     c.params.append("{\"cwd\":");
     json::format_string(c.params, cwd);

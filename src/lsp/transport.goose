@@ -397,7 +397,7 @@ fn notification(t: Transport&, method: const u8[:], params: const u8[:]) -> bool
     enqueue(t, body)
 }
 
-fn reply(t: Transport&, id: json::Node?, result: const u8[:], code: i64 = 0) -> bool {
+fn reply(t: Transport&, id: json::WireNode?, result: const u8[:], code: i64 = 0) -> bool {
     var body: u8[>..] = [];
     response(body, id, result, code);
     enqueue(t, body)

@@ -427,7 +427,7 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
     true
 }
 
-fn prepared(c: Connection, value: json::Node?) {
+fn prepared(c: Connection, value: json::WireNode?) {
     if !rename_target.pending || rename_target.provider != c.client.id ||
        rename_target.version != buffer.version { return; }
     rename_target.pending = false;
@@ -458,7 +458,7 @@ fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
     status("Rename language server is no longer available", event::Severity.Error);
 }
 
-fn execute(c: Connection, command: const u8[:], args: json::Node?) {
+fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
     if command.len == 0 { return; }
     var p: u8[>..] = [];
     p.append("{\"command\":");
@@ -514,7 +514,7 @@ fn prompt_names(kind: const u8[:], out: u8[>..]&) {
         if kind == "active_language_servers" { prompt_name(svc_pool::bytes(c.client.name), out); }
         else if kind == "lsp_workspace_command" && c.client.initialized &&
                 lsp::has_feature(c.client, "workspace-command") {
-            var parsed: json::Node[>..] = [];
+            var parsed: json::WireNode[>..] = [];
             var decoded: u8[>..] = [];
             let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
             let options .= json::member(caps, "executeCommandProvider");
@@ -532,7 +532,7 @@ fn workspace_commands(arg: const u8[:]) {
     var duplicates = false;
     for c, i in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
-        var parsed: json::Node[>..] = [];
+        var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
         let options .= json::member(caps, "executeCommandProvider");
@@ -565,7 +565,7 @@ fn workspace_commands(arg: const u8[:]) {
         status("Failed to parse arguments", event::Severity.Error);
         return;
     }
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let args, err = json::parse(values, nodes, strings);
     if err.len > 0 { status(err, event::Severity.Error); return; }
@@ -573,13 +573,13 @@ fn workspace_commands(arg: const u8[:]) {
     else { execute(connections[provider], name, args); }
 }
 
-fn action_picker(c: Connection, items: json::Node?) {
+fn action_picker(c: Connection, items: json::WireNode?) {
     var choices = Actions {};
     append_actions(c, items, choices);
     display_actions(choices);
 }
 
-fn perform_action(c: Connection, action: json::Node?) {
+fn perform_action(c: Connection, action: json::WireNode?) {
     let changes .= json::member(action, "edit");
     if rpc::nonnull(changes) && !workspace_edit(c, changes) {
         status("Failed to apply workspace edit", event::Severity.Error);

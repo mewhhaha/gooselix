@@ -115,7 +115,7 @@ fn answer_parent(success: bool, reason: const u8[:]) {
     session().reverse_seq = -1;
 }
 
-fn start_child(incoming: json::Node?) {
+fn start_child(incoming: json::WireNode?) {
     if session().host.len == 0 || session().port <= 0 {
         let _ = reply(wire(), incoming, false, "Child debugger requires a TCP parent");
         return;
@@ -435,7 +435,7 @@ fn try_connect() {
     fail_startup(message);
 }
 
-fn capabilities(body: json::Node?) {
+fn capabilities(body: json::WireNode?) {
     session().can_condition = rpc::boolean(body, "supportsConditionalBreakpoints", session().can_condition);
     session().can_log = rpc::boolean(body, "supportsLogPoints", session().can_log);
     session().can_configure = rpc::boolean(body, "supportsConfigurationDoneRequest", session().can_configure);
@@ -455,7 +455,7 @@ fn capabilities(body: json::Node?) {
     }
 }
 
-fn initialized(body: json::Node?) {
+fn initialized(body: json::WireNode?) {
     capabilities(body);
     if session().parent < 0 { activate(current_adapter); }
     session().stage = Stage.Launching;

@@ -71,7 +71,7 @@ fn map_highlights(index: i64, old: const u8[:], transaction: const hx::Transacti
     }
 }
 
-fn append_highlight(doc: lsp::Document, item: json::Node?, cursor: lsp::PositionCursor&,
+fn append_highlight(doc: lsp::Document, item: json::WireNode?, cursor: lsp::PositionCursor&,
                     automatic: bool, out: hx::Range[>..]&) {
     let span = lsp::cached_range(doc, lsp::read_range(json::member(item, "range")), cursor);
     if span.anchor < 0 { return; }

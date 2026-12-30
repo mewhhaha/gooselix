@@ -16,7 +16,7 @@ root struct Actions {
     bytes: u8[>..] = [],
 }
 
-fn action_priority(item: json::Node?) -> i64 {
+fn action_priority(item: json::WireNode?) -> i64 {
     let kind = rpc::string(item, "kind");
     let category, rest, _ = split_once(kind, '.');
     var priority = 0;
@@ -34,7 +34,7 @@ fn action_priority(item: json::Node?) -> i64 {
 
 // Large responses already expose each item's original bytes. Preserve
 // opaque extension fields exactly for a later codeAction/resolve request.
-fn append_actions(c: Connection, items: json::Node?, choices: Actions&) {
+fn append_actions(c: Connection, items: json::WireNode?, choices: Actions&) {
     let use_wire = c.wire.decode_ticket != 0 && c.wire.decode_ticket == incoming::packet.state.ticket &&
                    incoming::packet.state.report >= 0 && incoming::member(0, "result") == incoming::packet.state.report;
     let payload = if use_wire { rpc::input(c.wire)[c.wire.consumed - incoming::packet.state.length..c.wire.consumed] }

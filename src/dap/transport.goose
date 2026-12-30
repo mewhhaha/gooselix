@@ -17,7 +17,7 @@ fn request(t: rpc::Transport&, command: const u8[:], arguments: const u8[:],
     t.seq
 }
 
-fn reply(t: rpc::Transport&, incoming: json::Node?, success: bool, result: const u8[:]) -> bool {
+fn reply(t: rpc::Transport&, incoming: json::WireNode?, success: bool, result: const u8[:]) -> bool {
     reply_to(t, rpc::integer(incoming, "seq"), rpc::string(incoming, "command"), success, result)
 }
 

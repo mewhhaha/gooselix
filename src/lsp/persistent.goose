@@ -30,7 +30,7 @@ var compared_items = dictionary<SourceKey,ItemList> {};
 var source_links: SourceLink[>..] = [];
 var kept_sources: u8[>..] = [];
 
-fn track_source(item: json::Node?, persistent: const u8[:]) -> i64 {
+fn track_source(item: json::WireNode?, persistent: const u8[:]) -> i64 {
     let source = rpc::string(item, "source");
     for &name, i in compared_sources {
         if source == persistent[name.a..name.b] { name.present = true; return i; }
@@ -39,7 +39,7 @@ fn track_source(item: json::Node?, persistent: const u8[:]) -> i64 {
     -1
 }
 
-fn source_key(item: json::Node?, persistent: const u8[:]) -> SourceKey {
+fn source_key(item: json::WireNode?, persistent: const u8[:]) -> SourceKey {
     let source = track_source(item, persistent);
     if source < 0 { return SourceKey { -1, 0, lsp::Position {} }; }
     let range = lsp::read_range(json::member(item, "range"));
@@ -58,7 +58,7 @@ fn add_source_item(index: i64, persistent: const u8[:]) {
     compared_sources[key.source].missing++;
 }
 
-fn compare_item(item: json::Node?, persistent: const u8[:]) -> bool {
+fn compare_item(item: json::WireNode?, persistent: const u8[:]) -> bool {
     let key = source_key(item, persistent);
     if comparison.paired {
         let other .= incoming::node(comparison.next);

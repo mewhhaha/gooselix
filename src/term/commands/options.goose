@@ -25,7 +25,7 @@ fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
 }
 
 fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(value,nodes,strings);
     if err.len > 0 { return false; }
@@ -78,7 +78,7 @@ fn indexed_option(c: Config&, key: const u8[:], split: i64, index: i64,
                   value: const u8[:], out: u8[>..]&) -> bool {
     var raw: u8[>..] = [];
     if !option_json(c,key[..split],raw) { return false; }
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let arr,err = json::parse(raw,nodes,strings);
     if err.len > 0 || !rpc::array(arr) { return false; }
@@ -97,10 +97,10 @@ fn indexed_option(c: Config&, key: const u8[:], split: i64, index: i64,
     return index < n;
 }
 
-recursive fn write_setting(c: Config&, name: const u8[:], value: json::Node?, depth: i64 = 0) -> bool {
+recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?, depth: i64 = 0) -> bool {
     guard value else { return false; }
     if depth > 4 || name.len >= 512 { return false; }
-    if value.val == json::Value.Null {
+    if value.val == json::WireValue.Null {
         let bit = config::optional_wrap(name);
         if bit != 0 { config::reset_wrap(c,bit); return true; }
         if name == "terminal" {
@@ -191,7 +191,7 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::Node?, de
 }
 
 fn apply_setting(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(value,nodes,strings);
     if err.len > 0 { return false; }

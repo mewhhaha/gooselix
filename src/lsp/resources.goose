@@ -160,7 +160,7 @@ fn add_resource(file: const u8[:], create: bool, overwrite: bool, directory: boo
     true
 }
 
-fn stage_resource(record: json::Node?, create: bool) -> bool {
+fn stage_resource(record: json::WireNode?, create: bool) -> bool {
     var file: u8[>..] = [];
     if !file_name(rpc::string(record,"uri"),file,!create) { return false; }
     let options .= json::member(record,"options");
@@ -194,7 +194,7 @@ fn stage_resource(record: json::Node?, create: bool) -> bool {
     add_resource(file,false,false,directory,recurse,prior)
 }
 
-fn stage_rename(record: json::Node?) -> bool {
+fn stage_rename(record: json::WireNode?) -> bool {
     var old: u8[>..] = [];
     var dest: u8[>..] = [];
     if !file_name(rpc::string(record,"oldUri"),old,true) ||

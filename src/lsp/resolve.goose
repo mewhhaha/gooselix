@@ -6,7 +6,7 @@ import lsp.filter;
 import lsp.path;
 import lsp_types.hover;
 
-fn resolved_contents(item: json::Node?) -> bool {
+fn resolved_contents(item: json::WireNode?) -> bool {
     if rpc::string(item, "detail").len == 0 { return false; }
     let docs .= json::member(item, "documentation");
     if rpc::text(docs).len == 0 && rpc::string(docs, "value").len == 0 { return false; }
@@ -57,7 +57,7 @@ fn poll_resolution(now: i64) {
     }
 }
 
-fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
+fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
     let index = r.context - 1;
     if index < 0 || index >= menu_count() || menu.version != r.version { return; }
     let old = menu_item(index);
@@ -116,7 +116,7 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
         out.append(option_docs.text);
         return option_docs.text.len > 0;
     }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let value, err = json::parse(completion_payload(item), parsed, decoded);
     if err.len > 0 { return false; }

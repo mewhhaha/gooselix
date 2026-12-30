@@ -21,7 +21,7 @@ fn glob(pattern: const u8[:], name: const u8[:], ignore_case: bool, watcher: boo
     ok && glob::matches(set, code, if ignore_case { s[..] } else { name })
 }
 
-fn has_interest(options: json::Node?, file: const u8[:], directory: bool) -> bool {
+fn has_interest(options: json::WireNode?, file: const u8[:], directory: bool) -> bool {
     var filter .= rpc::first(json::member(options, "filters"));
     while filter {
         let scheme = rpc::string(filter, "scheme");

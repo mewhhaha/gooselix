@@ -18,15 +18,15 @@ fn offset_encoding(name: const u8[:]) -> OffsetEncoding {
     OffsetEncoding.Utf16
 }
 
-fn read_position(n: json::Node?) -> Position {
+fn read_position(n: json::WireNode?) -> Position {
     Position { rpc::integer(n, "line", -1), rpc::integer(n, "character", -1) }
 }
 
-fn read_range(n: json::Node?) -> Range {
+fn read_range(n: json::WireNode?) -> Range {
     Range { read_position(json::member(n, "start")), read_position(json::member(n, "end")) }
 }
 
-fn read_location(n: json::Node?) -> Location {
+fn read_location(n: json::WireNode?) -> Location {
     if json::member(n, "targetUri") != null {
         let range .= json::member(n, "targetRange");
         return Location { rpc::string(n, "targetUri"), read_range(if range != null { range }

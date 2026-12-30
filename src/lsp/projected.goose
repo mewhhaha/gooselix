@@ -98,7 +98,7 @@ fn push_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Connecti
 }
 
 fn project_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Connection,
-               node: json::Node?, symbols: bool, workspace: bool) -> bool {
+               node: json::WireNode?, symbols: bool, workspace: bool) -> bool {
     var file: u8[>..] = [];
     if !symbols {
         let loc = lsp::read_location(node);
@@ -117,7 +117,7 @@ fn project_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Conne
 
 // A short answer can arrive on another connection between polls of a
 // large frame. Build its rows in a separate arena and release it at once.
-fn collect_rows(c: Connection, r: rpc::Request, value: json::Node?, storage: RowStorage&) {
+fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage: RowStorage&) {
     if has_rows(c, r) {
         rows.ready = false;
         retain_rows(storage, staged_rows);

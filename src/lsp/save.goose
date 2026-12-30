@@ -139,7 +139,7 @@ fn request_save_actions(c: Connection) -> bool {
     send_on_save(c, SaveRequest.Actions, req::CodeActionRequest, p)
 }
 
-fn prepare_save_actions(c: Connection, value: json::Node?) {
+fn prepare_save_actions(c: Connection, value: json::WireNode?) {
     var item .= rpc::first(value);
     while item {
         let edit .= json::member(item, "edit");
@@ -158,7 +158,7 @@ fn prepare_save_actions(c: Connection, value: json::Node?) {
     }
 }
 
-fn save_response(c: Connection, value: json::Node?) {
+fn save_response(c: Connection, value: json::WireNode?) {
     if saving.version != documents[saving.index].version { clear_save_actions(); return; }
     if saving.request == SaveRequest.Actions {
         prepare_save_actions(c, value);
@@ -175,7 +175,7 @@ fn save_response(c: Connection, value: json::Node?) {
 // The normal event loop owns the wire between asynchronous save steps.
 // Hold a reply separately from interactive results until the save driver
 // can apply it. Nested applyEdit requests still go to the normal handler.
-fn queue_save_reply(c: Connection, id: i64, value: json::Node?) {
+fn queue_save_reply(c: Connection, id: i64, value: json::WireNode?) {
     if !saving.active || id != saving.waiting || c.client.id != saving.provider { return; }
     saving.reply.clear();
     rpc::value(saving.reply, value);
@@ -183,7 +183,7 @@ fn queue_save_reply(c: Connection, id: i64, value: json::Node?) {
 }
 
 fn take_save_reply(c: Connection) {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let value, _ = json::parse(saving.reply, parsed, decoded);
     save_response(c, value);
@@ -193,7 +193,7 @@ fn take_save_reply(c: Connection) {
 }
 
 fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(bytes, parsed, decoded);
     if err.len > 0 { return false; }
@@ -236,7 +236,7 @@ fn await_save(c: Connection) {
 
 fn apply_save_edit(c: Connection, action: SaveAction) {
     if action.start == action.end || action.resolve { return; }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let edit, err = json::parse(saving.data[action.start..action.end], parsed, decoded);
     if err.len == 0 { let _ = workspace_edit(c, edit); }

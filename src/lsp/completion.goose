@@ -200,7 +200,7 @@ fn path_items(items: LocalItems&, cursor: i64) {
     }
 }
 
-fn complete(items: json::Node?, cursor: i64, auto: bool = false, provider: i64 = 0) {
+fn complete(items: json::WireNode?, cursor: i64, auto: bool = false, provider: i64 = 0) {
     let source = [Response { provider, items }];
     completions(source, cursor, auto);
 }
@@ -398,7 +398,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     event::request_redraw(redraw);
 }
 
-fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
+fn replace_incomplete(provider: i64, cursor: i64, value: json::WireNode?) {
     if !filter_active() || filter_version != buffer.version || filter_cursor != cursor { return; }
     for &queue in completion_queues {
         if queue.provider != provider || !queue.incomplete { continue; }
@@ -560,7 +560,7 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
         let primary = completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);
         return render_preview(ranges, bytes, false, primary, out, edits, selections, select_stops);
     }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let value, err = json::parse(bytes, parsed, decoded);
     if err.len > 0 { return -1; }
@@ -590,7 +590,7 @@ fn completion_preview(index: i64, out: u8[>..]&) -> i64, i64 {
 }
 
 fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool,
-                     extra: json::Node?, row: i64 = 0, provider: i64 = -1,
+                     extra: json::WireNode?, row: i64 = 0, provider: i64 = -1,
                      budget: hx::EditBudget = hx::EditBudget {}) {
     // A single replacement can expand at every cursor. Keep the entire
     // service action private until it fits the document, undo and snippet
@@ -728,7 +728,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     }
 }
 
-fn apply_completion(item: json::Node?, cursor: i64, provider: i64 = -1,
+fn apply_completion(item: json::WireNode?, cursor: i64, provider: i64 = -1,
                     budget: hx::EditBudget = hx::EditBudget {}) {
     let target, text = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
     insert_completion(cursor, target, text, rpc::integer(item, "insertTextFormat") == 2,

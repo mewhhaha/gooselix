@@ -42,13 +42,13 @@ root struct SemanticTokens {
     edits: SemanticTokensEdit[>..] = [],
 }
 
-fn token_uint(n: json::Node?) -> u32, bool {
+fn token_uint(n: json::WireNode?) -> u32, bool {
     let v,ok = json::as_i64(n);
     if !ok || v < 0 || v > 4294967295 { return 0,false; }
     return v as u32,true;
 }
 
-fn read_tokens(n: json::Node?, out: SemanticToken[>..]&) -> bool {
+fn read_tokens(n: json::WireNode?, out: SemanticToken[>..]&) -> bool {
     if !rpc::array(n) { return false; }
     var item .= rpc::first(n);
     let at = out.len;
@@ -68,7 +68,7 @@ fn read_tokens(n: json::Node?, out: SemanticToken[>..]&) -> bool {
     true
 }
 
-fn read_token_edit(n: json::Node?, out: SemanticTokens&) -> bool {
+fn read_token_edit(n: json::WireNode?, out: SemanticTokens&) -> bool {
     let start,found = token_uint(json::member(n,"start"));
     let count,ok = token_uint(json::member(n,"deleteCount"));
     if !found || !ok { return false; }
@@ -82,7 +82,7 @@ fn read_token_edit(n: json::Node?, out: SemanticTokens&) -> bool {
 
 enum TokenResponse { Full, Partial, Delta, Result, FullDeltaResult }
 
-fn read_semantic_tokens(n: json::Node?, shape: TokenResponse, out: SemanticTokens&) -> bool {
+fn read_semantic_tokens(n: json::WireNode?, shape: TokenResponse, out: SemanticTokens&) -> bool {
     out.result_id.clear();
     out.data.clear();
     out.edits.clear();

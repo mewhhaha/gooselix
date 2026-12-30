@@ -19,7 +19,7 @@ import term.state;
 import lsp.jsonrpc;
 
 fn fixture(s: const u8[:]) {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(s,nodes,strings);
     assert(err.len == 0);

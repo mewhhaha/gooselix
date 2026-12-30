@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
-EXPECTED = "0de30cc9f3bbd23d43537b9251b10063bc2aa8ce48952c2b84afbe652922fe19"
+EXPECTED = "43129bbd4006e6e712ef6a214f9162bf5fcc4afc9c649d1373a89ce273dbc470"
 REFERENCE = r"""
 use helix_lsp_types::Diagnostic;
 use std::io::{self, BufRead};
@@ -59,7 +59,9 @@ def cases():
         "relatedInformation": [None, [], [note], [dict(reversed(note.items()))],
                                [{**note, "other": 1}], [note, note]],
         "data": [None, "abc", 1, 1.0, False, [], {}, [1, {"b": True, "a": []}],
-                 [1, {"a": [], "b": True}], {"x": None}, {"a": None}, {"a": [1, 2]}],
+                 [1, {"a": [], "b": True}], {"x": None}, {"a": None}, {"a": [1, 2]},
+                 -(2**63), 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1,
+                 float(2**63), {"id": 2**64 - 2}, {"id": 2**64 - 1}],
     }.items():
         values = [simple] + [{**simple, field: value} for value in variants]
         for a in values:

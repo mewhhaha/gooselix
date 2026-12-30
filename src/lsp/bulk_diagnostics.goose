@@ -172,7 +172,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     true
 }
 
-fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], items: json::Node?) -> bool {
+fn publish_prepared(c: Connection, file: const u8[:], identifier: const u8[:], items: json::WireNode?) -> bool {
     if !work.ready || work.ticket != c.wire.decode_ticket { return false; }
     work.ready = false;
     if work.failed { return true; }

@@ -128,7 +128,7 @@ fn label_until(t: DiagnosticTable&, value: const u8[:], deadline_ns: i64) -> boo
 // server is distinct from an absent severity in the Rust picker.
 const MISSING_LEVEL: i64 = -2147483649;
 
-fn add_diagnostic_row(t: DiagnosticTable&, node: json::Node?, deadline_ns: i64 = -1) -> svc_pool::Copy {
+fn add_diagnostic_row(t: DiagnosticTable&, node: json::WireNode?, deadline_ns: i64 = -1) -> svc_pool::Copy {
     let r = lsp::read_range(json::member(node, "range"));
     if r.start.line < 0 || r.start.character < 0 || r.end.line < 0 || r.end.character < 0 {
         return svc_pool::Copy.Ready;

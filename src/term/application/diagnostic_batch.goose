@@ -20,29 +20,29 @@ fn consumed(batch: Batch&) {
     }
 }
 
-fn signed(n: json::Node?) -> bool {
+fn signed(n: json::WireNode?) -> bool {
     let v, ok = json::as_i64(n);
     ok && v >= -2147483648 && v <= 2147483647
 }
 
-fn text(n: json::Node?) -> bool {
+fn text(n: json::WireNode?) -> bool {
     let _, ok = json::as_string(n);
     ok
 }
 
-fn position(n: json::Node?) -> bool {
+fn position(n: json::WireNode?) -> bool {
     let row, line = json::as_i64(json::member(n, "line"));
     let col, character = json::as_i64(json::member(n, "character"));
     line && character && row >= 0 && col >= 0 && row <= 4294967295 && col <= 4294967295
 }
 
-fn range(n: json::Node?) -> bool {
+fn range(n: json::WireNode?) -> bool {
     position(json::member(n, "start")) && position(json::member(n, "end"))
 }
 
 // A malformed replacement must never discard the report before it.
 // Opaque diagnostic data has no shape restrictions.
-fn valid(item: json::Node?) -> bool {
+fn valid(item: json::WireNode?) -> bool {
     if !range(json::member(item, "range")) || !text(json::member(item, "message")) { return false; }
     let level .= json::member(item, "severity");
     if rpc::nonnull(level) && !signed(level) { return false; }
@@ -71,7 +71,7 @@ fn valid(item: json::Node?) -> bool {
     true
 }
 
-fn valid_items(list: json::Node?) -> bool {
+fn valid_items(list: json::WireNode?) -> bool {
     if !rpc::array(list) { return false; }
     var item .= rpc::first(list);
     while item {
@@ -84,13 +84,13 @@ fn valid_items(list: json::Node?) -> bool {
 // Absence and null are equivalent, distinct from every signed i32.
 const UNVERSIONED: i64 = 2147483648;
 
-fn version(params: json::Node?) -> i64, bool {
+fn version(params: json::WireNode?) -> i64, bool {
     let value .= json::member(params, "version");
     if !rpc::nonnull(value) { return UNVERSIONED, true; }
     return rpc::number(value), signed(value);
 }
 
-fn include(batch: Batch&, keys: Key[..64]&, names: u8[>..]&, root: json::Node?) -> bool {
+fn include(batch: Batch&, keys: Key[..64]&, names: u8[>..]&, root: json::WireNode?) -> bool {
     if rpc::classify(root) != rpc::Kind.Notification ||
        rpc::string(root, "method") != lsp_notification::PublishDiagnostics { return false; }
     let params .= json::member(root, "params");
@@ -121,7 +121,7 @@ fn include(batch: Batch&, keys: Key[..64]&, names: u8[>..]&, root: json::Node?) 
 // the application, cap a ready batch at 64 messages. The leading frame
 // can be large and uses the incremental decoder. Bound the lookahead to
 // 64 KiB so a following large response can yield on its own turn.
-fn coalesce(batch: Batch&, head: json::Node?, tail: const u8[:]) {
+fn coalesce(batch: Batch&, head: json::WireNode?, tail: const u8[:]) {
     if batch.remaining > 0 || tail.len == 0 { return; }
     var keys: Key[..64] = [];
     var names: u8[>..] = [];
@@ -133,7 +133,7 @@ fn coalesce(batch: Batch&, head: json::Node?, tail: const u8[:]) {
         if at <= 0 { break; }
         let payload = input[pos + at..pos + at + len];
         if !rpc::fits_nodes(payload, unix::document_limit() / 64) { break; }
-        var nodes: json::Node[>..] = [];
+        var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let root, err = json::parse(payload, nodes, decoded);
         if err.len > 0 || !include(batch, keys, names, root) { break; }

@@ -218,7 +218,7 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     return initialize(client, wire) && rpc::flush(wire);
 }
 
-fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> bool {
+fn initialized(client: Client&, wire: rpc::Transport&, result: json::WireNode?) -> bool {
     let caps .= json::member(result, "capabilities");
     if !rpc::object(caps) { return false; }
     var encoded: u8[>..] = [];
@@ -336,7 +336,7 @@ fn supports_document(client: const Client&, method: const u8[:]) -> bool {
     else if method == req::DocumentDiagnosticRequest { return client.diagnostic; }
     else if method == req::DocumentColor { return client.colors; }
     else { return true; }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let caps, _ = json::parse(svc_pool::bytes(client.capabilities), parsed, decoded);
     return rpc::enabled(caps, key);
@@ -589,9 +589,9 @@ fn shutdown(client: Client&, wire: rpc::Transport&) {
     reset(client);
 }
 
-fn config_value(settings: json::Node?, section: const u8[:]) -> json::Node? {
+fn config_value(settings: json::WireNode?, section: const u8[:]) -> json::WireNode? {
     if section.len == 0 { return settings; }
-    var group: json::Node? = settings;
+    var group: json::WireNode? = settings;
     for name in split(section, '.') { group .= json::member(group, name); }
     return group;
 }
@@ -599,7 +599,7 @@ fn config_value(settings: json::Node?, section: const u8[:]) -> json::Node? {
 // helix-lsp/src/client.rs::get_merged_formatting_options. Deserialize
 // the entire format map as FormattingProperty values before merging it.
 // Flattened keys matching tabSize and insertSpaces override those defaults.
-fn formatting_properties(settings: json::Node?) -> json::Node? {
+fn formatting_properties(settings: json::WireNode?) -> json::WireNode? {
     let properties .= json::member(settings, "format");
     if !rpc::object(properties) { return null; }
     var item .= rpc::first(properties);
@@ -616,7 +616,7 @@ fn formatting_properties(settings: json::Node?) -> json::Node? {
 }
 
 fn formatting_options(client: const Client&, tab_width: i64, spaces: bool, out: u8[>..]&) {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let settings, _ = json::parse(svc_pool::bytes(client.settings), parsed, decoded);
     let properties .= formatting_properties(settings);
@@ -643,8 +643,8 @@ fn formatting_options(client: const Client&, tab_width: i64, spaces: bool, out: 
     out.push('}');
 }
 
-fn configuration(client: const Client&, params: json::Node?, out: u8[>..]&) {
-    var parsed: json::Node[>..] = [];
+fn configuration(client: const Client&, params: json::WireNode?, out: u8[>..]&) {
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let settings, _ = json::parse(svc_pool::bytes(client.settings), parsed, decoded);
     out.push('[');

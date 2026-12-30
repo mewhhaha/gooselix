@@ -105,10 +105,10 @@ fn remove_document_diagnostics(file: const u8[:]) {
 // Rust compares the complete sequence for each persistent source after a
 // stable sort by optional severity and start. Keep wire order for ties.
 struct ReportItem {
-    severity: i64, row: i64, col: i64, index: i64, node: json::Node?,
+    severity: i64, row: i64, col: i64, index: i64, node: json::WireNode?,
 }
 
-fn source_items(items: json::Node?, source: const u8[:], out: ReportItem[>..]&) {
+fn source_items(items: json::WireNode?, source: const u8[:], out: ReportItem[>..]&) {
     var item .= rpc::first(items);
     while item {
         if rpc::string(item, "source") == source {
@@ -125,12 +125,12 @@ fn source_items(items: json::Node?, source: const u8[:], out: ReportItem[>..]&) 
     };
 }
 
-// Diagnostic.data is a serde_json::Value. Array order matters, object
+// Diagnostic.data is a serde_json::WireValue. Array order matters, object
 // key order does not, and the final occurrence of a repeated key wins.
 // Compare the two trees directly without serializing them or recursing.
-struct ValuePair { left: json::Node?, right: json::Node? }
+struct ValuePair { left: json::WireNode?, right: json::WireNode? }
 
-fn same_value(old: json::Node?, current: json::Node?) -> bool {
+fn same_value(old: json::WireNode?, current: json::WireNode?) -> bool {
     if !rpc::nonnull(old) || !rpc::nonnull(current) { return rpc::nonnull(old) == rpc::nonnull(current); }
     var pending: ValuePair[>..<] = [];
     pending.push(ValuePair { old, current });
@@ -169,7 +169,7 @@ fn same_value(old: json::Node?, current: json::Node?) -> bool {
     true
 }
 
-fn same_related(old: json::Node?, current: json::Node?) -> bool {
+fn same_related(old: json::WireNode?, current: json::WireNode?) -> bool {
     if rpc::nonnull(old) != rpc::nonnull(current) { return false; }
     var a .= rpc::first(old);
     var b .= rpc::first(current);
@@ -185,7 +185,7 @@ fn same_related(old: json::Node?, current: json::Node?) -> bool {
     a == null && b == null
 }
 
-fn same_diagnostic(old: json::Node?, current: json::Node?) -> bool {
+fn same_diagnostic(old: json::WireNode?, current: json::WireNode?) -> bool {
     if rpc::integer(old, "severity", MISSING_LEVEL) != rpc::integer(current, "severity", MISSING_LEVEL) ||
        lsp::read_range(json::member(old, "range")) != lsp::read_range(json::member(current, "range")) ||
        rpc::string(old, "message") != rpc::string(current, "message") { return false; }
@@ -201,7 +201,7 @@ fn same_diagnostic(old: json::Node?, current: json::Node?) -> bool {
     true
 }
 
-fn same_source(previous: json::Node?, current: json::Node?, source: const u8[:]) -> bool {
+fn same_source(previous: json::WireNode?, current: json::WireNode?, source: const u8[:]) -> bool {
     var before: ReportItem[>..] = [];
     var after: ReportItem[>..] = [];
     source_items(previous, source, before);
@@ -213,7 +213,7 @@ fn same_source(previous: json::Node?, current: json::Node?, source: const u8[:])
     true
 }
 
-fn report_level(item: json::Node?) -> i64 {
+fn report_level(item: json::WireNode?) -> i64 {
     let level = rpc::integer(item, "severity");
     if level >= 1 && level <= 3 { level - 1 } else { 3 }
 }
@@ -245,7 +245,7 @@ fn stage_report_body(file: const u8[:], identifier: const u8[:], body: const u8[
 // and mapped ranges become visible on the same editor turn. Keep a complete
 // earlier report if the new one cannot fit the shared storage arena.
 fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
-                  items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&,
+                  items: json::WireNode?, persistent: const u8[:], unchanged: u8[>..]&,
                   body: const u8[:], counts: i64[4], table: DiagnosticTable&, checked: bool = false) -> bool {
     let prefix = file.len + identifier.len;
     let size = prefix + body.len;
@@ -259,7 +259,7 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
             return true;
         }
         if persistent.len != 0 && body.len > 0 && d.encoding == encoding {
-            var nodes: json::Node[>..] = [];
+            var nodes: json::WireNode[>..] = [];
             var decoded: u8[>..] = [];
             let previous, err = json::parse(report_body(d), nodes, decoded);
             if err.len == 0 {
@@ -308,7 +308,7 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
 }
 
 fn update_report(file: const u8[:], server: i64, identifier: const u8[:], encoding: lsp::OffsetEncoding,
-                 items: json::Node?, persistent: const u8[:], unchanged: u8[>..]&) -> bool {
+                 items: json::WireNode?, persistent: const u8[:], unchanged: u8[>..]&) -> bool {
     var bytes: u8[>..] = [];
     var table = DiagnosticTable {};
     var node .= rpc::first(items);
@@ -338,7 +338,7 @@ fn restore_diagnostics(index: i64, text: const u8[:]) {
     for d in reports {
         if report_file(d) != path { continue; }
         if starts.len == 0 { lsp::index_document(text, starts); }
-        var nodes: json::Node[>..] = [];
+        var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let items, err = json::parse(report_body(d), nodes, decoded);
         if err.len != 0 { continue; }

@@ -8,7 +8,7 @@ import stdx.uri;
 // helix-term/src/ui/completion.rs renders either form of deprecation.
 // A color completion can carry its swatch as the last seven bytes in a
 // plain string or MarkupContent. Keep textual labels unchanged for filtering.
-fn completion_style(item: json::Node?, kind: i64) -> i64 {
+fn completion_style(item: json::WireNode?, kind: i64) -> i64 {
     var deprecated = rpc::boolean(item, "deprecated");
     var tag .= rpc::first(json::member(item, "tags"));
     while tag {
@@ -68,7 +68,7 @@ fn shifted_completion(range: Range, offsets: const CompletionShift[:]) -> Range 
     Range { completion_position(range.start, offsets, false), completion_position(range.end, offsets, true) }
 }
 
-fn completion_edit(doc: Document, item: json::Node?, cursor: i64, replace: bool,
+fn completion_edit(doc: Document, item: json::WireNode?, cursor: i64, replace: bool,
                    offsets: const CompletionShift[:] = []) -> hx::Range, const u8[:] {
     let edit .= json::member(item, "textEdit");
     let new_text, ok = json::as_string(json::member(edit, "newText"));
@@ -85,7 +85,7 @@ fn completion_edit(doc: Document, item: json::Node?, cursor: i64, replace: bool,
     return fallback, rpc::string(item, "label");
 }
 
-fn read_edits(nodes: json::Node?, out: TextEdit[>..]&) -> bool {
+fn read_edits(nodes: json::WireNode?, out: TextEdit[>..]&) -> bool {
     var valid = true;
     var entry .= rpc::first(nodes);
     while entry {

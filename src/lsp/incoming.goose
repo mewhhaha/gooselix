@@ -64,10 +64,10 @@ var prior = Decoder {};
 
 // Each self-referencing tree needs a separate allocation root. Its
 // strings always point into the corresponding decoder's byte buffer.
-var nodes: json::Node[>..] = [];
-var prior_nodes: json::Node[>..] = [];
+var nodes: json::WireNode[>..] = [];
+var prior_nodes: json::WireNode[>..] = [];
 
-fn values(d: const Decoder&) -> json::Node[>..]& {
+fn values(d: const Decoder&) -> json::WireNode[>..]& {
     if d.state.ticket == 0 { return prior_nodes; }
     nodes
 }
@@ -100,7 +100,7 @@ fn release(ticket: i64) {
     if packet.state.ticket == ticket { packet.state.ticket = 0; }
 }
 
-fn node(at: i64) -> json::Node? {
+fn node(at: i64) -> json::WireNode? {
     if at < 0 || at >= nodes.len { return null; }
     nodes[at]
 }
@@ -134,12 +134,12 @@ fn option_field(key: const u8[:]) -> bool {
     key == "preselect" || key == "deprecated" || key == "tags" || key == "documentation"
 }
 
-fn append_value(d: Decoder&, value: json::Value) {
+fn append_value(d: Decoder&, value: json::WireValue) {
     if d.state.ticket == 0 { append_node(d, prior_nodes, value); }
     else { append_node(d, nodes, value); }
 }
 
-fn append_node(d: Decoder&, tree: json::Node[>..]&, value: json::Value) {
+fn append_node(d: Decoder&, tree: json::WireNode[>..]&, value: json::WireValue) {
     let reader .= d.state;
     let index = tree.len;
     let key = d.buffer[reader.key..reader.key_end];
@@ -160,7 +160,7 @@ fn append_node(d: Decoder&, tree: json::Node[>..]&, value: json::Value) {
         }
     }
     if index >= reader.limit { reader.status = Result.Overflow; return; }
-    let child .= tree.push(json::Node { next: null, first: null, key: key, val: value });
+    let child .= tree.push(json::WireNode { next: null, first: null, key: key, val: value });
     if d.frames.len > 0 {
         let parent .= d.frames[d.frames.len - 1];
         if parent.last < 0 { tree[parent.at].first .= child; }
@@ -180,8 +180,8 @@ fn close_container(d: Decoder&) {
             reader.field_depth = 0;
             reader.diagnostic_depth = 0;
         }
-        tree[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
-                               else { json::Value.Arr { count: parent.count } };
+        tree[parent.at].val = if parent.object { json::WireValue.Obj { count: parent.count } }
+                               else { json::WireValue.Arr { count: parent.count } };
     }
     d.frames.pop_n(1);
     reader.phase = Phase.Between;
@@ -249,12 +249,12 @@ fn string_part(d: Decoder&) -> bool {
         reader.key_end = reader.write_at;
         reader.phase = Phase.Colon;
     } else {
-        append_value(d, json::Value.Str { s: d.buffer[reader.begin..reader.write_at] });
+        append_value(d, json::WireValue.Str { s: d.buffer[reader.begin..reader.write_at] });
     }
     true
 }
 
-fn literal(d: Decoder&, word: const u8[:], value: json::Value) -> bool {
+fn literal(d: Decoder&, word: const u8[:], value: json::WireValue) -> bool {
     let reader .= d.state;
     let end = reader.pos + word.len;
     if end > reader.length || d.buffer[reader.pos..end] != word { return false; }
@@ -301,7 +301,7 @@ fn value_token(d: Decoder&, c: u8, raw: const u8[:]) -> bool {
         let index = tree.len;
         // Make an earlier id available through json::member while the
         // root envelope is still being parsed.
-        append_value(d, if c == '{' { json::Value.Obj { count: 0 } } else { json::Value.Null });
+        append_value(d, if c == '{' { json::WireValue.Obj { count: 0 } } else { json::WireValue.Null });
         if reader.status == Result.Overflow { return true; }
         // Both CompletionItem[] and CompletionList.items are valid wire
         // shapes. Pull diagnostics use the latter and push notifications
@@ -329,14 +329,14 @@ fn value_token(d: Decoder&, c: u8, raw: const u8[:]) -> bool {
         reader.pos++;
         return true;
     }
-    if c == 't' { return literal(d, "true", json::Value.Bool { v: true }); }
-    if c == 'f' { return literal(d, "false", json::Value.Bool { v: false }); }
-    if c == 'n' { return literal(d, "null", json::Value.Null); }
+    if c == 't' { return literal(d, "true", json::WireValue.Bool { v: true }); }
+    if c == 'f' { return literal(d, "false", json::WireValue.Bool { v: false }); }
+    if c == 'n' { return literal(d, "null", json::WireValue.Null); }
     let n = json::scan_number(raw, reader.pos);
     if n.end <= reader.pos { return false; }
+    let value = json::wire_number(raw[reader.pos..n.end], n);
     reader.pos = n.end;
-    if n.is_int { append_value(d, json::Value.Int { v: n.int }); }
-    else { append_value(d, json::Value.Num { v: n.value }); }
+    append_value(d, value);
     true
 }
 

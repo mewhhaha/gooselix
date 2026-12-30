@@ -14,7 +14,7 @@ import core.completion;
 import lsp_types.completion;
 import tui.text;
 
-struct Response { provider: i64, value: json::Node? }
+struct Response { provider: i64, value: json::WireNode? }
 struct CompletionQueue {
     provider: i64 = 0, incomplete: bool = false,
     data: svc_pool::Span = svc_pool::Span {},
@@ -44,7 +44,7 @@ fn retain_field(data: u8[>..]&, text: const u8[:], base: i64) -> CompletionSpan 
     CompletionSpan { base+a, base+data.len }
 }
 
-fn cache_option(data: u8[>..]&, item: json::Node?, label: const u8[:],
+fn cache_option(data: u8[>..]&, item: json::WireNode?, label: const u8[:],
                 base: i64 = 0, resolved: bool = false, raw: const u8[:] = "") -> CachedCompletion {
     let name = retain_field(data,label,base);
     let custom,has_filter = json::as_string(json::member(item,"filterText"));

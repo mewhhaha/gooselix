@@ -21,7 +21,7 @@ var prompting = false;
 
 fn prompt_active(active: bool) { prompting = active; }
 
-fn work_index(provider: i64, token: json::Node?, create: bool) -> i64 {
+fn work_index(provider: i64, token: json::WireNode?, create: bool) -> i64 {
     let name, string = json::as_string(token);
     let id, numeric = json::as_i64(token);
     if !string && (!numeric || id < -2147483648 || id > 2147483647) { return -1; }
@@ -78,7 +78,7 @@ fn spinner_ms(file: const u8[:]) -> i64 {
 
 // Only workDoneProgress/create starts a spinner. A concurrent token keeps
 // the same start time even after the first token finishes.
-fn create_progress(provider: i64, token: json::Node?) {
+fn create_progress(provider: i64, token: json::WireNode?) {
     let index = work_index(provider, token, true);
     if index < 0 { return; }
     progress[index].begun = false;
@@ -113,7 +113,7 @@ fn progress_status(client: const lsp::Client&, index: i64, message: const u8[:],
     status(line);
 }
 
-fn work_done(client: lsp::Client&, params: json::Node?) {
+fn work_done(client: lsp::Client&, params: json::WireNode?) {
     if prompting { return; }
     let value .= json::member(params, "value");
     let kind = rpc::string(value, "kind");

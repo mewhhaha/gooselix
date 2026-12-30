@@ -3,7 +3,7 @@ namespace lsp;
 
 import lsp.jsonrpc;
 
-fn markup(value: json::Node?, out: u8[>..]&) {
+fn markup(value: json::WireNode?, out: u8[>..]&) {
     let source, simple = json::as_string(value);
     if simple { out.append(source); return; }
     let body = rpc::string(value, "value");
@@ -14,7 +14,7 @@ fn markup(value: json::Node?, out: u8[>..]&) {
     if language.len > 0 { out.append("\n\x60\x60\x60"); }
 }
 
-fn hover(result: json::Node?, out: u8[>..]&) {
+fn hover(result: json::WireNode?, out: u8[>..]&) {
     let contents .= json::member(result, "contents");
     if !rpc::array(contents) { markup(contents, out); return; }
     var item .= rpc::first(contents);

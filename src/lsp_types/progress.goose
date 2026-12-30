@@ -27,7 +27,7 @@ fn create_progress(tasks: Progress[>..]&, token: const u8[:]) -> i64 {
 }
 
 fn update_progress(tasks: Progress[>..]&, token: const u8[:], kind: const u8[:],
-                   value: json::Node?, out: u8[>..]&, debug: bool = false) {
+                   value: json::WireNode?, out: u8[>..]&, debug: bool = false) {
     let i = if kind == "begin" { create_progress(tasks, token) } else { progress_index(tasks, token) };
     if i < 0 { return; }
     var task = tasks[i];

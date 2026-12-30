@@ -19,7 +19,7 @@ fn diagnostic_batch(fresh: diagnostic::Diagnostics&, path: const u8[:], identifi
 
 // Keep one copy of the URI and identifier for each provider, regardless of
 // the number of messages. An oversized provider leaves the previous list intact.
-fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
+fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
                      fresh: diagnostic::Diagnostics&, partial: i64&, deadline_ns: i64,
                      unchanged: const u8[:] = "", wire_code: const u8[:] = "",
                      wire_data: const u8[:] = "") -> diagnostic::Stored {
@@ -90,7 +90,7 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
     diagnostic::Stored.Ready
 }
 
-fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64, identifier: const u8[:],
+fn diagnostics(items: json::WireNode?, doc: Document, path: const u8[:], server: i64, identifier: const u8[:],
                out: diagnostic::Diagnostics&, maximum: i64 = 4, unchanged: const u8[:] = "") {
     var fresh = diagnostic::Diagnostics {};
     let batch = diagnostic_batch(fresh, path, identifier, server, maximum);

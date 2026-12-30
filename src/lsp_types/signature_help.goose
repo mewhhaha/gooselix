@@ -6,7 +6,7 @@ import lsp.lib;
 
 // Parameter offsets always count UTF-16 code units, even if the server
 // negotiated UTF-8 positions for document edits.
-fn parameter_offsets(label: const u8[:], value: json::Node?) -> i64, i64 {
+fn parameter_offsets(label: const u8[:], value: json::WireNode?) -> i64, i64 {
     let a = rpc::number(rpc::nth(value, 0), -1);
     let b = rpc::number(rpc::nth(value, 1), -1);
     if a < 0 || b <= a { return -1, -1; }
@@ -26,14 +26,14 @@ fn parameter_offsets(label: const u8[:], value: json::Node?) -> i64, i64 {
     return -1, -1;
 }
 
-fn parameter_label(label: const u8[:], value: json::Node?) -> const u8[:] {
+fn parameter_label(label: const u8[:], value: json::WireNode?) -> const u8[:] {
     if !rpc::array(value) { return rpc::text(value); }
     let a, b = parameter_offsets(label, value);
     if a < 0 { return ""; }
     label[a..b]
 }
 
-fn parameter_span(result: json::Node?, sig: json::Node?) -> i64, i64 {
+fn parameter_span(result: json::WireNode?, sig: json::WireNode?) -> i64, i64 {
     let label = rpc::string(sig, "label");
     let active = rpc::integer(sig, "activeParameter", rpc::integer(result, "activeParameter", 0));
     if active < 0 { return -1, -1; }
@@ -49,7 +49,7 @@ fn parameter_span(result: json::Node?, sig: json::Node?) -> i64, i64 {
     return start, start + text.len;
 }
 
-fn signature_help(result: json::Node?, out: u8[>..]&, show_docs: bool = true, selected: i64 = -1) {
+fn signature_help(result: json::WireNode?, out: u8[>..]&, show_docs: bool = true, selected: i64 = -1) {
     let signatures .= json::member(result, "signatures");
     let index = if selected >= 0 { selected } else { rpc::integer(result, "activeSignature") };
     var sig .= rpc::nth(signatures, index);

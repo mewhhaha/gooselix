@@ -7,7 +7,7 @@ import lsp.symbols;
 
 namespace msg = dap_types;
 
-fn receive_threads(body: json::Node?, context: i64) {
+fn receive_threads(body: json::WireNode?, context: i64) {
     var thread .= rpc::first(json::member(body, "threads"));
     guard thread else { svc::status("No debug threads"); return; }
     let first = rpc::integer(thread, "id", -1);
@@ -115,7 +115,7 @@ fn select_thread(id: i64) {
     stack_trace(id);
 }
 
-fn receive_stack(body: json::Node?, thread: i64) {
+fn receive_stack(body: json::WireNode?, thread: i64) {
     let first = session().cached_frames.len;
     var item .= rpc::first(json::member(body, "stackFrames"));
     while item {
@@ -204,7 +204,7 @@ fn pump_variables() {
     variable_popup();
 }
 
-fn receive_scopes(body: json::Node?) {
+fn receive_scopes(body: json::WireNode?) {
     var item .= rpc::first(json::member(body, "scopes"));
     while item {
         let reference = rpc::integer(item, "variablesReference");
@@ -219,7 +219,7 @@ fn receive_scopes(body: json::Node?) {
     pump_variables();
 }
 
-fn receive_variables(body: json::Node?, scope: i64) {
+fn receive_variables(body: json::WireNode?, scope: i64) {
     if scope < 0 || scope >= session().scope_rows.len { return; }
     let from = session().var_rows.len;
     var item .= rpc::first(json::member(body, "variables"));

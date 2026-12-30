@@ -5,7 +5,7 @@ namespace protocol;
 import lsp.jsonrpc;
 import lsp_types.schema.registry;
 
-fn scalar(tag: Tag, n: json::Node?, out: u8[>..]&) -> bool {
+fn scalar(tag: Tag, n: json::WireNode?, out: u8[>..]&) -> bool {
     if tag == Tag.Text {
         let text,ok = json::as_string(n);
         if !ok { return false; }
@@ -25,7 +25,7 @@ fn scalar(tag: Tag, n: json::Node?, out: u8[>..]&) -> bool {
     true
 }
 
-recursive fn encode(tag: Tag, many: bool, n: json::Node?, out: u8[>..]&, depth: i64,
+recursive fn encode(tag: Tag, many: bool, n: json::WireNode?, out: u8[>..]&, depth: i64,
                     flatten: bool = false, offset: i64 = 0) -> bool {
     if n == null || depth >= 128 { return false; }
     if many {
@@ -116,7 +116,7 @@ recursive fn encode(tag: Tag, many: bool, n: json::Node?, out: u8[>..]&, depth: 
     true
 }
 
-fn transcode(tag: Tag, n: json::Node?, out: u8[>..]&) -> bool {
+fn transcode(tag: Tag, n: json::WireNode?, out: u8[>..]&) -> bool {
     let at = out.len;
     if encode(tag,false,n,out,0) { return true; }
     out.pop_n(out.len-at);

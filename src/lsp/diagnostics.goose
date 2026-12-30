@@ -7,7 +7,7 @@ import core.transaction;
 import lsp.inlay_hints;
 
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
-                       items: json::Node?) {
+                       items: json::WireNode?) {
     if !rpc::array(items) { return; }
     var file: u8[>..] = [];
     if !lsp::decode_uri(uri, file) { return; }

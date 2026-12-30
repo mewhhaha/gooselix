@@ -20,7 +20,7 @@ var prepared_provider: i64 = 0;
 
 fn edits_applied(ok: bool) {
     if result.workspace_provider > 0 {
-        var parsed: json::Node[>..] = [];
+        var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let id, _ = json::parse(result.workspace_id, parsed, decoded);
         for c in connections {
@@ -168,7 +168,7 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
     stage_active(changes, updated)
 }
 
-fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::Node?,
+fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::WireNode?,
                   before_operation: bool = false) -> bool {
     var name: u8[>..] = [];
     if !rpc::array(items) || !file_name(uri, name) { return false; }
@@ -197,7 +197,7 @@ fn document_edits(c: Connection, uri: const u8[:], version: i64, items: json::No
 
 var failed_change: i64 = -1;
 
-fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
+fn workspace_edit(c: Connection, changes: json::WireNode?) -> bool {
     failed_change = -1;
     if !rpc::object(changes) || busy() { return false; }
     if merge_workspace_edit(c, changes, false) { return true; }
@@ -215,7 +215,7 @@ fn workspace_edit(c: Connection, changes: json::Node?) -> bool {
     false
 }
 
-fn merge_workspace_edit(c: Connection, changes: json::Node?, before_operation: bool) -> bool {
+fn merge_workspace_edit(c: Connection, changes: json::WireNode?, before_operation: bool) -> bool {
     let documents .= json::member(changes, "documentChanges");
     let files .= json::member(changes, "changes");
     var ok = true;

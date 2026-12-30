@@ -166,7 +166,7 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
 
 // Small packets on another connection can arrive during an unfinished
 // projection. Their temporary rows must be independent of that scratch.
-fn receive_annotations(c: Connection, r: rpc::Request, value: json::Node?, failed: bool = false) {
+fn receive_annotations(c: Connection, r: rpc::Request, value: json::WireNode?, failed: bool = false) {
     let target = annotation_target(c.client, r, true);
     if target.index < 0 || (failed && r.method == req::DocumentHighlightRequest) { return; }
     let provider = c.client.id;

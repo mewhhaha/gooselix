@@ -1,0 +1,222 @@
+// Document tree adapted from goose-to-wasm stdlib/json.goose at
+// ad1e5a32. Copyright (c) 2026 Jacob Torrång. See LICENSE-goose.
+// The standard token scanner and string codec serve both readers.
+// WireNode keeps server data and review IDs exact through u64::MAX.
+namespace json;
+import json;
+
+struct WireNode { next: WireNode&<u32>?, first: WireNode&<u32>?, key: const u8[:], val: WireValue }
+
+enum WireValue {
+    Null,
+    Bool { v: bool },
+    Int { v: i64 },
+    UInt { v: u64 },
+    Num { v: f64 },
+    Str { s: const u8[:] },
+    Arr { count: i64 },
+    Obj { count: i64 },
+}
+
+// serde_json represents the full positive u64 range as integers.
+// scan_number classifies values beyond i64::MAX as floats. Re-read
+// only the unsigned candidates, before their token bytes are released.
+// Negative zero is a float in serde_json even without a decimal point.
+fn wire_number(token: const u8[:], number: Number) -> WireValue {
+    if number.is_int {
+        if number.int == 0 && token[0] == '-' { return WireValue.Num { v: -0.0 }; }
+        return WireValue.Int { v: number.int };
+    }
+    if token.len >= 19 && token.len <= 20 {
+        let v, ok = parse_uint(token);
+        if ok { return WireValue.UInt { v: v }; }
+    }
+    WireValue.Num { v: number.value }
+}
+
+// A container the parser is inside of: its node, its last child so far and
+// how many it has, and whether it is an object.
+struct WireOpen { node: WireNode?, last: WireNode?, count: i64, is_obj: bool }
+
+// parse's result for text that stops being JSON at byte pos.
+fn wire_error(what: const u8[:], pos: i64) -> WireNode?, u8[>..] { return null, str("json: ", what, " at byte ", pos); }
+
+// Parses text into doc and returns the root, or null and a message naming
+// the byte where the text stops being JSON. Strings with escapes are
+// decoded onto `decoded`. The parse is one loop over the values in text
+// order, with the innermost container in locals and the ones around it on
+// a stack. Each node is linked from its previous sibling, or its parent,
+// as it is pushed.
+fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&) -> WireNode?, u8[>..] {
+    var pos = 0;
+    var root:   WireNode? = null;
+    var parent: WireNode? = null;       // the innermost container,
+    var last:   WireNode? = null;       // its last child so far,
+    var count = 0;                  // how many it has,
+    var is_obj = false;             // and whether it is an object
+    var outer: WireOpen[>..<] = [];     // the containers around it, innermost last
+    var member = false;             // whether the value at the cursor has a key
+
+    // The string whose opening quote is at pos: a slice of the text, or of
+    // `decoded` when it holds escapes.
+    fn string() -> const u8[:] {
+        let start = pos + 1;
+        let end, escaped = scan_string(text, start);
+        if end >= 0 {
+            pos = end + 1;
+            if !escaped { return text[start..end]; }
+            let s, ok = decode_string(text, start, end, decoded);
+            if ok { return s; }
+        }
+        return wire_error("bad string", pos) from parse;
+    }
+
+    // An object member's key and its colon.
+    fn member_key() -> const u8[:] {
+        pos = skip_space(text, pos);
+        guard pos < text.len && text[pos] == '"' else { return wire_error("expected a key", pos) from parse; }
+        let k = string();
+        pos = skip_space(text, pos);
+        guard pos < text.len && text[pos] == ':' else { return wire_error("expected ':'", pos) from parse; }
+        pos++;
+        return k;
+    }
+
+    fn word(w: u8[:]) {
+        guard pos + w.len <= text.len && text[pos..pos + w.len] == w else { return wire_error("expected a value", pos) from parse; }
+        pos += w.len;
+    }
+
+    // The value at pos, c its first byte; a container's count is filled in
+    // when it closes.
+    fn value(c: u8) -> WireValue {
+        if c == '{' { return WireValue.Obj { count: 0 }; }
+        if c == '[' { return WireValue.Arr { count: 0 }; }
+        if c == '"' { return WireValue.Str { s: string() }; }
+        if c == 't' { word("true"); return WireValue.Bool { v: true }; }
+        if c == 'f' { word("false"); return WireValue.Bool { v: false }; }
+        if c == 'n' { word("null"); return WireValue.Null; }
+        let n = scan_number(text, pos);
+        guard n.end > pos else {
+            let what = if c == '-' || ascii::is_digit(c) { "bad number" } else { "expected a value" };
+            return wire_error(what, pos) from parse;
+        }
+        let token = text[pos..n.end];
+        pos = n.end;
+        return wire_number(token, n);
+    }
+
+    loop {
+        let key = if member { member_key() } else { "" };
+        pos = skip_space(text, pos);
+        guard pos < text.len else { return wire_error("unexpected end of input", pos); }
+        let c = text[pos];
+        let val = value(c);
+        let node .= doc.push(WireNode { next: null, first: null, key: key, val: val });
+        if last { last.next .= node; } else if parent { parent.first .= node; } else { root .= node; }
+        last .= node;
+        count++;
+        if c == '{' || c == '[' {
+            outer.push(WireOpen { node: parent, last: last, count: count, is_obj: is_obj });
+            parent .= node;
+            last .= null;
+            count = 0;
+            is_obj = c == '{';
+            pos = skip_space(text, pos + 1);
+            if pos >= text.len || text[pos] != (if is_obj { '}' } else { ']' }) {
+                member = is_obj;
+                continue;
+            }
+        } else {
+            pos = skip_space(text, pos);
+        }
+        // Past a value: each close bracket completes the innermost container,
+        // and a comma starts the next value.
+        var more = false;
+        while outer.len > 0 && pos < text.len {
+            let d = text[pos];
+            if d == ',' { pos++; more = true; break; }
+            guard d == (if is_obj { '}' } else { ']' }) else {
+                return wire_error(if is_obj { "expected ',' or '}'" } else { "expected ',' or ']'" }, pos);
+            }
+            pos++;
+            if parent { parent.val = if is_obj { WireValue.Obj { count: count } } else { WireValue.Arr { count: count } }; }
+            let o = outer[outer.len - 1];
+            outer.pop();
+            parent .= o.node;
+            last .= o.last;
+            count = o.count;
+            is_obj = o.is_obj;
+            pos = skip_space(text, pos);
+        }
+        if more { member = is_obj; continue; }
+        guard outer.len == 0 else { return wire_error(if is_obj { "unclosed object" } else { "unclosed array" }, pos); }
+        guard pos == text.len else { return wire_error("trailing input", pos); }
+        return root, str("");
+    }
+}
+
+// The first member of object n named key; null if there is none, or if n
+// is no object or null itself, so that lookups chain.
+fn member(n: WireNode?, key: u8[:]) -> WireNode? {
+    guard n else { return null; }
+    match n.val {
+        Obj => {},
+        _ => { return null; },
+    }
+    var c = n.first;
+    while c {
+        if c.key == key { return c; }
+        c .= c.next;
+    }
+    return null;
+}
+
+// A number's value as an f64; false for anything else.
+fn as_f64(n: WireNode?) -> f64, bool {
+    guard n else { return 0.0, false; }
+    match n.val {
+        Num x => { return x.v, true; },
+        Int i => { return i.v, true; },
+        UInt i => { return i.v, true; },
+        _ => { return 0.0, false; },
+    }
+}
+
+// An integer's value; false for anything else, a number with a fraction or
+// an exponent included.
+fn as_i64(n: WireNode?) -> i64, bool {
+    guard n else { return 0, false; }
+    match n.val {
+        Int i => { return i.v, true; },
+        _ => { return 0, false; },
+    }
+}
+
+fn as_u64(n: WireNode?) -> u64, bool {
+    guard n else { return 0, false; }
+    match n.val {
+        UInt i => { return i.v, true; },
+        Int i => { if i.v >= 0 { return i.v as u64, true; } },
+        _ => {},
+    }
+    return 0, false;
+}
+
+fn as_bool(n: WireNode?) -> bool, bool {
+    guard n else { return false, false; }
+    match n.val {
+        Bool b => { return b.v, true; },
+        _ => { return false, false; },
+    }
+}
+
+// A string's text, a view of the parsed text or of `decoded`; false for
+// anything else.
+fn as_string(n: WireNode?) -> const u8[:], bool {
+    guard n else { return "", false; }
+    match n.val {
+        Str t => { return t.s, true; },
+        _ => { return "", false; },
+    }
+}

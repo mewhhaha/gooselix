@@ -92,7 +92,7 @@ fn map_links(index: i64, old: const u8[:], transaction: const hx::Transaction&) 
     if changed { link_dirty = true; }
 }
 
-fn append_link(doc: lsp::Document, link: json::Node?, server: i64, index: i64, cursor: lsp::PositionCursor&,
+fn append_link(doc: lsp::Document, link: json::WireNode?, server: i64, index: i64, cursor: lsp::PositionCursor&,
                out: DocumentLink[>..]&, data: u8[>..]&, raw: const u8[:] = "") {
     let span = lsp::cached_range(doc, lsp::read_range(json::member(link, "range")), cursor);
     let target = rpc::string(link, "target");

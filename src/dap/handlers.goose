@@ -5,7 +5,7 @@ import dap.stack;
 
 namespace msg = dap_types;
 
-fn dispatch_event(name: const u8[:], body: json::Node?) {
+fn dispatch_event(name: const u8[:], body: json::WireNode?) {
     if session().stage == Stage.Ending { return; }
     if name == msg::Initialized {
         activate(current_adapter);
@@ -125,7 +125,7 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     } else if resumes(meta.method) && session().stage == Stage.Resuming { session().stage = Stage.Paused; }
 }
 
-fn dispatch_response(meta: rpc::Request, body: json::Node?) {
+fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
     if !current(meta) { return; }
     let method = meta.method;
     if method == msg::Initialize { initialized(body); }
@@ -163,7 +163,7 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
 }
 
 fn dispatch(bytes: const u8[:]) {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(bytes, parsed, decoded);
     if err.len > 0 { svc::status("Invalid debug adapter message", event::Severity.Warning); return; }

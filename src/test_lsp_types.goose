@@ -5,7 +5,7 @@ import json;
 import lsp_types.semantic_tokens;
 import lsp_types.codec;
 
-fn roundtrip(typename: const u8[:], n: json::Node?, out: u8[>..]&) -> bool {
+fn roundtrip(typename: const u8[:], n: json::WireNode?, out: u8[>..]&) -> bool {
     let tag,known = protocol::lookup(typename);
     if known { return protocol::transcode(tag,n,out); }
     var tokens = lsp::SemanticTokens {};
@@ -29,7 +29,7 @@ fn roundtrip(typename: const u8[:], n: json::Node?, out: u8[>..]&) -> bool {
 fn fixture(line: const u8[:]) {
     let name,text,found = split_once(line,'\t');
     assert(found);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root,err = json::parse(text,nodes,strings);
     var out: u8[>..] = [];

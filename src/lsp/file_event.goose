@@ -41,7 +41,7 @@ fn unregister(w: Watchers&, id: const u8[:]) {
     svc_pool::resize(svc_pool::byte_pool, w.bytes, at);
 }
 
-fn register(w: Watchers&, id: const u8[:], options: json::Node?) {
+fn register(w: Watchers&, id: const u8[:], options: json::WireNode?) {
     if id.len > 256 { return; }
     unregister(w, id);
     var watch .= rpc::first(json::member(options, "watchers"));
@@ -101,7 +101,7 @@ fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u
 
 fn operation_params(capabilities: const u8[:], key: const u8[:], target: const u8[:],
                     origin: const u8[:], directory: bool, params: u8[>..]&) -> bool {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(capabilities, parsed, decoded);
     if err.len > 0 { return false; }

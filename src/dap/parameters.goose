@@ -52,7 +52,7 @@ fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
 }
 
 fn next_parameter() {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let list, err = json::parse(parameters.options, parsed, decoded);
     if err.len > 0 {
@@ -83,7 +83,7 @@ fn next_parameter() {
 }
 
 fn choose_template(raw: const u8[:]) {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let item, err = json::parse(raw, parsed, decoded);
     cancel_parameters();

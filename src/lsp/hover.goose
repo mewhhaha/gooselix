@@ -20,7 +20,7 @@ fn begin_hover() {
     hover_version = buffer.version;
 }
 
-fn append_hover(name: const u8[:], value: json::Node?) {
+fn append_hover(name: const u8[:], value: json::WireNode?) {
     if !rpc::nonnull(json::member(value, "contents")) { return; }
     var body: u8[>..] = [];
     lsp::hover(value, body);

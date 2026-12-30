@@ -9,7 +9,7 @@ namespace req = lsp_request;
 
 fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..]&,
                   out: u8[>..]&) -> bool {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(bytes, nodes, decoded);
     if err.len > 0 { return false; }

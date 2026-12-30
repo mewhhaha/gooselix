@@ -44,7 +44,7 @@ fn action_hint(enabled: bool) -> bool {
            automatic_action.end == focus_end && automatic_action.version == buffer.version;
 }
 
-fn receive_action_hint(r: rpc::Request, items: json::Node?) {
+fn receive_action_hint(r: rpc::Request, items: json::WireNode?) {
     if !automatic_action.waiting || r.context != automatic_action.context { return; }
     var item .= rpc::first(items);
     while item {

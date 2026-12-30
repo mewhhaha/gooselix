@@ -11,7 +11,7 @@ fn invalid(err: u8[>..]&, key: const u8[:]) {
     if err.len == 0 { format(err, "Invalid review sidecar: missing or invalid field '", key, "'"); }
 }
 
-fn read_string(s: Store&, node: json::Node?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> Field {
+fn read_string(s: Store&, node: json::WireNode?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> Field {
     let v .= json::member(node, key);
     if optional && !rpc::nonnull(v) { return Field {}; }
     let raw, ok = json::as_string(v);
@@ -19,13 +19,13 @@ fn read_string(s: Store&, node: json::Node?, key: const u8[:], err: u8[>..]&, op
     put(s, raw)
 }
 
-fn read_number(node: json::Node?, key: const u8[:], err: u8[>..]&) -> u64 {
-    let n, ok = json::as_i64(json::member(node, key));
+fn read_number(node: json::WireNode?, key: const u8[:], err: u8[>..]&) -> u64 {
+    let n, ok = json::as_u64(json::member(node, key));
     if !ok { invalid(err, key); return 0; }
-    n as! u64
+    n
 }
 
-fn read_bool(node: json::Node?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> bool {
+fn read_bool(node: json::WireNode?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> bool {
     let value .= json::member(node, key);
     if optional && value == null { return false; }
     let b, ok = json::as_bool(value);
@@ -33,14 +33,14 @@ fn read_bool(node: json::Node?, key: const u8[:], err: u8[>..]&, optional: bool 
     b
 }
 
-fn elements(node: json::Node?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> json::Node? {
+fn elements(node: json::WireNode?, key: const u8[:], err: u8[>..]&, optional: bool = false) -> json::WireNode? {
     let list .= json::member(node, key);
     if optional && list == null { return null; }
     if !rpc::array(list) { invalid(err, key); return null; }
     return rpc::first(list);
 }
 
-fn read_snapshot(s: Store&, node: json::Node?, err: u8[>..]&) -> Snapshot {
+fn read_snapshot(s: Store&, node: json::WireNode?, err: u8[>..]&) -> Snapshot {
     Snapshot {
         target_commit: read_string(s, node, "target_commit", err, true),
         base_commit: read_string(s, node, "base_commit", err, true),
@@ -50,7 +50,7 @@ fn read_snapshot(s: Store&, node: json::Node?, err: u8[>..]&) -> Snapshot {
     }
 }
 
-fn read_anchor(s: Store&, node: json::Node?, err: u8[>..]&) -> Anchor {
+fn read_anchor(s: Store&, node: json::WireNode?, err: u8[>..]&) -> Anchor {
     let range .= json::member(node, "range");
     let side = rpc::string(node, "side");
     if side != "base" && side != "current" { invalid(err, "side"); }
@@ -63,7 +63,7 @@ fn read_anchor(s: Store&, node: json::Node?, err: u8[>..]&) -> Anchor {
     }
 }
 
-fn read_session(s: Store&, node: json::Node?, err: u8[>..]&) {
+fn read_session(s: Store&, node: json::WireNode?, err: u8[>..]&) {
     let start = s.aliases.len;
     var alias .= elements(node, "aliases", err, true);
     while alias {
@@ -82,7 +82,7 @@ fn read_session(s: Store&, node: json::Node?, err: u8[>..]&) {
     s.reviews.push(entry);
 }
 
-fn read_thread(s: Store&, node: json::Node?, err: u8[>..]&) {
+fn read_thread(s: Store&, node: json::WireNode?, err: u8[>..]&) {
     let first = s.messages.len;
     var item .= elements(node, "messages", err);
     while item {
@@ -106,7 +106,7 @@ fn read_thread(s: Store&, node: json::Node?, err: u8[>..]&) {
     s.threads.push(value);
 }
 
-fn read_legacy(s: Store&, root: json::Node?, err: u8[>..]&) {
+fn read_legacy(s: Store&, root: json::WireNode?, err: u8[>..]&) {
     let head = put(s, "HEAD");
     let unknown = put(s, "unknown");
     let empty = put(s, "");
@@ -134,11 +134,10 @@ fn read_legacy(s: Store&, root: json::Node?, err: u8[>..]&) {
 }
 
 fn from_bytes(s: Store&, bytes: const u8[:], err: u8[>..]&) -> bool {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
     if error.len != 0 { review_schema::syntax_error(bytes, error, err); return false; }
-    review_schema::retain_unsigned(bytes, parsed);
     if !review_schema::valid(bytes, root, "Version", err) { return false; }
     let version = read_number(root, "version", err);
     if version == 1 && !review_schema::valid(bytes, root, "Legacy", err) { return false; }
@@ -257,24 +256,22 @@ fn indent(out: u8[>..]&, depth: i64) {
 }
 
 // Format compact output from our writers. Keep key order for sidecars and
-// sort CLI object keys like serde_json::Value. No changes inside quoted text.
-recursive fn pretty_value(node: json::Node?, out: u8[>..]&, depth: i64, sorted: bool) {
+// sort CLI object keys like serde_json::WireValue. No changes inside quoted text.
+recursive fn pretty_value(node: json::WireNode?, out: u8[>..]&, depth: i64, sorted: bool) {
     let object = rpc::object(node);
     if !object && !rpc::array(node) {
-        let n, ok = json::as_i64(node);
-        if ok { format_uint(out, n as! u64); }
-        else { rpc::value(out, node); }
+        rpc::value(out, node);
         return;
     }
     out.push(if object { '{' } else { '[' });
     var item .= rpc::first(node);
     if item {
-        var previous: json::Node? = null;
+        var previous: json::WireNode? = null;
         while item {
             var next .= item.next;
             if sorted && object {
                 var candidate .= rpc::first(node);
-                var best: json::Node? = null;
+                var best: json::WireNode? = null;
                 while candidate {
                     if (previous == null || compare(json_key(previous), candidate.key) < 0) &&
                        (best == null || compare(candidate.key, json_key(best)) < 0) {
@@ -301,17 +298,16 @@ recursive fn pretty_value(node: json::Node?, out: u8[>..]&, depth: i64, sorted: 
     out.push(if object { '}' } else { ']' });
 }
 
-fn json_key(node: json::Node?) -> const u8[:] {
+fn json_key(node: json::WireNode?) -> const u8[:] {
     guard node else { return ""; }
     node.key
 }
 
 fn pretty(bytes: const u8[:], out: u8[>..]&, sorted: bool) -> bool {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, error = json::parse(bytes, parsed, decoded);
     if error.len != 0 { return false; }
-    review_schema::retain_unsigned(bytes, parsed);
     pretty_value(root, out, 0, sorted);
     out.push('\n');
     true

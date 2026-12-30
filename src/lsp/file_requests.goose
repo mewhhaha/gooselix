@@ -7,7 +7,7 @@ import lsp.blocking;
 
 namespace req = lsp_request;
 
-fn merge_before_operation(c: Connection, changes: json::Node?) {
+fn merge_before_operation(c: Connection, changes: json::WireNode?) {
     if !rpc::object(changes) { return; }
     var edits: Edit[>..] = [];
     var files: FileEdit[>..] = [];
@@ -43,7 +43,7 @@ fn request_operation(c: Connection, method: const u8[:], params: const u8[:], de
     let seq = rpc::request(c.wire, name, data);
     var response: u8[>..] = [];
     if !wait_response(c, seq, deadline, response) { return; }
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let value, err = json::parse(response, nodes, decoded);
     if err.len == 0 { merge_before_operation(c, value); }

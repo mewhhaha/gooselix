@@ -20,7 +20,7 @@ fn terminal(command: const u8[:], arguments: const u8[:]) {
 
 fn terminal_available() -> bool { terminal_command.len > 0 }
 
-fn run_terminal(t: rpc::Transport&, message: json::Node?, directory: const u8[:]) {
+fn run_terminal(t: rpc::Transport&, message: json::WireNode?, directory: const u8[:]) {
     if !terminal_available() {
         let _ = reply(t, message, false, "No external terminal defined");
         return;

@@ -31,12 +31,12 @@ fn remove_hints(hints: Inlays&, server: i64, view: i64 = -1) {
     hints.labels.resize(at, 0);
 }
 
-fn inlay_hints(doc: Document, result: json::Node?, server: i64, out: Inlays&, limit: i64 = 0) {
+fn inlay_hints(doc: Document, result: json::WireNode?, server: i64, out: Inlays&, limit: i64 = 0) {
     remove_hints(out, server);
     append_inlay_hints(doc, result, server, out, limit);
 }
 
-fn append_inlay_hints(doc: Document, result: json::Node?, server: i64, out: Inlays&, limit: i64) {
+fn append_inlay_hints(doc: Document, result: json::WireNode?, server: i64, out: Inlays&, limit: i64) {
     var item .= rpc::first(result);
     var cursor = PositionCursor {};
     while item {
@@ -45,7 +45,7 @@ fn append_inlay_hints(doc: Document, result: json::Node?, server: i64, out: Inla
     }
 }
 
-fn append_inlay(doc: Document, item: json::Node?, server: i64, out: Inlays&, limit: i64, cursor: PositionCursor&) {
+fn append_inlay(doc: Document, item: json::WireNode?, server: i64, out: Inlays&, limit: i64, cursor: PositionCursor&) {
     let pos = cached_position(doc, read_position(json::member(item, "position")), cursor);
     if pos >= 0 {
         let start = out.labels.len;

@@ -129,7 +129,7 @@ fn configure_breakpoints() {
     configured();
 }
 
-fn apply_breakpoint(index: i64, body: json::Node?, changed: bool = false) {
+fn apply_breakpoint(index: i64, body: json::WireNode?, changed: bool = false) {
     let line = rpc::integer(body, "line", -1);
     if line >= 0 { points.entries[index].line = max(0, line - 1); }
     points.entries[index].id = rpc::integer(body, "id", -1);
@@ -143,7 +143,7 @@ fn apply_breakpoint(index: i64, body: json::Node?, changed: bool = false) {
     event::request_redraw(svc::redraw);
 }
 
-fn receive_breakpoints(meta: rpc::Request, body: json::Node?, error: const u8[:] = "") {
+fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u8[:] = "") {
     let source = meta.context;
     if source < 0 || source >= points.sources.len || !source_sync(source).pending { return; }
     source_sync(source).pending = false;
@@ -181,7 +181,7 @@ fn remove_point(index: i64) {
     event::request_redraw(svc::redraw);
 }
 
-fn breakpoint_event(body: json::Node?) {
+fn breakpoint_event(body: json::WireNode?) {
     let value .= json::member(body, "breakpoint");
     let id = rpc::integer(value, "id", -1);
     let reason = rpc::string(body, "reason");

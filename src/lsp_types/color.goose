@@ -26,7 +26,7 @@ fn before_color(a: DocumentColor, b: DocumentColor) -> bool {
     a.order < b.order
 }
 
-fn append_color(doc: Document, item: json::Node?, server: i64, document: i64,
+fn append_color(doc: Document, item: json::WireNode?, server: i64, document: i64,
                 priority: i64, order: i64, cursor: PositionCursor&, out: DocumentColor[>..]&) {
     let range = read_range(json::member(item, "range"));
     let span = cached_range(doc, range, cursor, true);
@@ -42,7 +42,7 @@ fn append_color(doc: Document, item: json::Node?, server: i64, document: i64,
     }
 }
 
-fn document_colors(doc: Document, body: json::Node?, server: i64, out: DocumentColor[>..]&,
+fn document_colors(doc: Document, body: json::WireNode?, server: i64, out: DocumentColor[>..]&,
                    document: i64 = -1, priority: i64 = 0) {
     var cursor = PositionCursor {};
     var item .= rpc::first(body);

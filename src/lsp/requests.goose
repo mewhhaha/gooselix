@@ -12,7 +12,7 @@ var prompt_id: u8[>..] = [];
 
 fn answer_prompt(choice: const u8[:]) {
     if prompt_provider == 0 { return; }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let id, _ = json::parse(prompt_id, parsed, decoded);
     for c in connections {
@@ -25,7 +25,7 @@ fn answer_prompt(choice: const u8[:]) {
     prompt_provider = 0;
 }
 
-fn show_message(c: Connection, id: json::Node?, params: json::Node?) -> bool {
+fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
     var title: u8[>..] = [];
     title.append(rpc::string(params, "message"));
     var action .= rpc::first(json::member(params, "actions"));
@@ -50,7 +50,7 @@ fn show_message(c: Connection, id: json::Node?, params: json::Node?) -> bool {
     false
 }
 
-fn register_capabilities(c: Connection, params: json::Node?, enable: bool) {
+fn register_capabilities(c: Connection, params: json::WireNode?, enable: bool) {
     var entries .= json::member(params, if enable { "registrations" } else { "unregisterations" });
     if entries == null && !enable { entries .= json::member(params, "unregistrations"); }
     var entry .= rpc::first(entries);
@@ -68,7 +68,7 @@ fn register_capabilities(c: Connection, params: json::Node?, enable: bool) {
 // only after the editor has loaded it or handed it to the external opener.
 fn document_shown(success: bool) {
     if !result.show_document { return; }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let id, _ = json::parse(result.show_id, parsed, decoded);
     for c in connections {
@@ -80,7 +80,7 @@ fn document_shown(success: bool) {
     result.show_document = false;
 }
 
-fn show_document(c: Connection, id: json::Node?, params: json::Node?) -> bool {
+fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
     let target = rpc::string(params, "uri");
     if uri::scheme(target).len == 0 || contains(target, 0) { return false; }
     let external = rpc::boolean(params, "external");
@@ -105,7 +105,7 @@ fn show_document(c: Connection, id: json::Node?, params: json::Node?) -> bool {
     true
 }
 
-fn language_request(c: Connection, id: json::Node?, method: const u8[:], params: json::Node?) {
+fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], params: json::WireNode?) {
     var reply: u8[>..] = [];
     var error: i64 = 0;
     if method == req::WorkspaceConfiguration { lsp::configuration(c.client, params, reply); }
@@ -143,7 +143,7 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
     let _ = rpc::reply(c.wire, id, reply, error);
 }
 
-fn language_notification(c: Connection, method: const u8[:], params: json::Node?) {
+fn language_notification(c: Connection, method: const u8[:], params: json::WireNode?) {
     if method == notify::PublishDiagnostics && lsp::has_feature(c.client, "diagnostics") {
         let version, valid = diagnostic_batch::version(params);
         if !valid { return; }

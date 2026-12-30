@@ -89,13 +89,13 @@ fn open_location(item: Item, path: const u8[:]) {
     jump(path, item.row, col);
 }
 
-fn goto_locations(c: Connection, items: json::Node?, method: const u8[:] = "") {
+fn goto_locations(c: Connection, items: json::WireNode?, method: const u8[:] = "") {
     begin_menu("Locations", buffer.version);
     append_locations(c, items);
     finish_locations(method);
 }
 
-fn append_locations(c: Connection, items: json::Node?) {
+fn append_locations(c: Connection, items: json::WireNode?) {
     var cursor = lsp::PositionCursor {};
     let is_array = rpc::array(items);
     var node .= if is_array { rpc::first(items) } else { items };
@@ -170,14 +170,14 @@ fn finish_symbols() {
     result.empty_menu = true;
 }
 
-fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i64 = 0) {
+fn symbol_picker(c: Connection, items: json::WireNode?, workspace: bool, context: i64 = 0) {
     if !current_symbols(context) { return; }
     begin_symbols(workspace, context != 0);
     append_symbols(c, items, workspace);
     finish_symbols();
 }
 
-fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
+fn append_symbols(c: Connection, items: json::WireNode?, workspace: bool) {
     var cursor = lsp::PositionCursor {};
     lsp::each_symbol(items, buffer.uri) { name, kind, container, loc =>
         var file: u8[>..] = [];

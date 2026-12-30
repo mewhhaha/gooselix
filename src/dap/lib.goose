@@ -16,7 +16,7 @@ fn launch_picker() {
         svc::status("No debug adapter available for language", event::Severity.Error);
         return;
     }
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let list, _ = json::parse(config.templates, parsed, decoded);
     var item .= rpc::first(list);

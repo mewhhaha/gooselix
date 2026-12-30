@@ -363,13 +363,49 @@ fn test_repository(dir: const u8[:]) {
 }
 
 fn check_kind(s: const u8[:], expected: rpc::Kind) {
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(s, doc, decoded);
     assert(err.len == 0 && rpc::classify(root) == expected);
 }
 
+fn test_wire_numbers() {
+    // Opaque JSON data may contain adjacent u64 IDs that round to the
+    // same IEEE double. Keep both integer variants distinct from floats.
+    let values = "[-9223372036854775808,-1,0,1,1.0,9223372036854775807,9223372036854775808,9223372036854775809,18446744073709551614,18446744073709551615]";
+    var nodes: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(values, nodes, decoded);
+    assert(err.len == 0);
+    var out: u8[>..] = [];
+    rpc::value(out, root);
+    assert(out == values);
+    for a in 10 {
+        for b in 10 { assert(svc::same_value(rpc::nth(root, a), rpc::nth(root, b)) == (a == b)); }
+        let _, signed = json::as_i64(rpc::nth(root, a));
+        let _, unsigned = json::as_u64(rpc::nth(root, a));
+        assert(signed == (a < 6 && a != 4));
+        assert(unsigned == (a >= 2 && a != 4));
+    }
+    let largest, valid = json::as_u64(rpc::nth(root, 9));
+    assert(valid && largest == 18446744073709551615);
+    compare_incoming(values);
+    let extra = "[-0,18446744073709551616,-9223372036854775809,9223372036854775808.0,18446744073709551615e-19]";
+    var more: json::WireNode[>..] = [];
+    let numbers, error = json::parse(extra, more, decoded);
+    assert(error.len == 0);
+    for i in 5 {
+        let _, ok = json::as_u64(rpc::nth(numbers, i));
+        assert(!ok);
+    }
+    out.clear();
+    rpc::value(out, rpc::first(numbers));
+    assert(out == "-0.0");
+    compare_incoming(extra);
+}
+
 fn test_jsonrpc() {
+    test_wire_numbers();
     check_kind("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null,\"extra\":true}", rpc::Kind.Success);
     check_kind("{\"id\":4.0,\"result\":[{\"label\":\"résumé\",\"data\":[1,2]}]}", rpc::Kind.Success);
     check_kind("{\"id\":null,\"method\":\"request\",\"params\":{\"value\":3}}", rpc::Kind.Request);
@@ -380,7 +416,7 @@ fn test_jsonrpc() {
     check_kind("{\"id\":3,\"method\":\"invalid\",\"params\":42}", rpc::Kind.Invalid);
     check_kind("{\"jsonrpc\":\"bad\",\"id\":3,\"method\":\"invalid\"}", rpc::Kind.Invalid);
     check_kind("{}", rpc::Kind.Invalid);
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let s = "{\"id\":4.0,\"more\":[true,null,{},[],{\"title\":\"résumé\\n文\"}]}";
     let root, err = json::parse(s, doc, decoded);
@@ -792,7 +828,7 @@ fn test_edits() {
     }
     check_edits(text, edits, expected);
 
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let list, err = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":2},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"discard\"},{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"B\"}]", nodes, decoded);
     assert(err.len == 0);
@@ -860,7 +896,7 @@ fn test_pool_replacement() {
 }
 
 fn compare_incoming(data: const u8[:]) {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     let id = incoming::claim(data.len);
@@ -1556,7 +1592,7 @@ fn test_large_persistent_value() {
 fn diagnostic_source_case(line: const u8[:]) {
     let a, b, ok = split_once(line, '\t');
     assert(ok);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let left, err = json::parse(a, nodes, strings);
     assert(err.len == 0);
@@ -1946,7 +1982,7 @@ fn test_completion_order() {
     svc::clear_result();
     svc::update_buffer("", "ab", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let list, err = json::parse("[{\"label\":\"Later\",\"filterText\":\"ab\",\"sortText\":\"z\"},{\"label\":\"Same\",\"filterText\":\"ab\",\"sortText\":\"a\"},{\"label\":\"First\",\"filterText\":\"ab\",\"sortText\":\"a\"}]", nodes, decoded);
     assert(err.len == 0);
@@ -2235,7 +2271,7 @@ fn test_diagnostic_viewport() {
 
 fn test_diagnostics() {
     var records = diagnostic::Diagnostics {};
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"message\":\"broken\",\"severity\":1,\"tags\":[1,2],\"code\":9,\"source\":\"test\",\"data\":{\"a\":true}}]", doc, decoded);
     assert(err.len == 0);
@@ -2256,7 +2292,7 @@ fn test_diagnostics() {
     var out: u8[>..] = [];
     lsp::diagnostic_to_lsp_diagnostic(out, text, records, d);
     assert(find(out, "\"tags\":[1,2]") > 0 && find(out, "\"data\":{\"a\":true}") > 0);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let metadata, error = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"message\":\"warning\",\"tags\":[2,1,7,2],\"source\":\"\"}]", nodes, strings);
     assert(error.len == 0);
@@ -2464,7 +2500,7 @@ fn test_completions() {
 
     svc::update_buffer("/test.rs", "pr pr", "rust", "/", true);
     svc::selections([hx::point(2), hx::point(5)], 0, false, 1);
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"kind\":3,\"insertTextFormat\":2,\"insertText\":\"print(${1:arg})$0\"}]}", doc, decoded);
     assert(err.len == 0);
@@ -2511,7 +2547,7 @@ fn test_client() {
     let first = rpc::packet_data(rpc::packets(wire)[0]);
     let p, len = rpc::read_frame(first);
     check_kind(first[p..p + len], rpc::Kind.Request);
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
     assert(lsp::initialized(client, wire, init));
@@ -2531,7 +2567,7 @@ fn test_client() {
         let body = data[start..];
         check_kind(body, if packet.request > 0 { rpc::Kind.Request } else { rpc::Kind.Notification });
     }
-    var params: json::Node[>..] = [];
+    var params: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     let query, _ = json::parse("{\"items\":[{\"section\":\"editor.check\"},{\"section\":\"missing\"}]}", params, bytes);
     var out: u8[>..] = [];
@@ -2548,7 +2584,7 @@ fn test_file_events() {
     assert(lsp::glob("src/??.rs", "src/π.rs", false, true));
     assert(!lsp::glob("src/?.rs", "src/π.rs", false, true));
     assert(!lsp::glob("[broken", "[broken", false));
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"watchers\":[{\"globPattern\":{\"baseUri\":\"file:///src\",\"pattern\":\"**/*.{rs,toml}\"},\"kind\":3}],\"filters\":[{\"scheme\":\"file\",\"pattern\":{\"glob\":\"**/*.rs\",\"matches\":\"file\",\"options\":{\"ignoreCase\":true}}}]}", doc, decoded);
     assert(err.len == 0 && lsp::has_interest(root, "src/MAIN.RS", false));
@@ -2571,7 +2607,7 @@ fn test_file_events() {
 
 fn test_progress() {
     var tasks: rpc::Progress[>..] = [];
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, _ = json::parse("{\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
     var message: u8[>..] = [];
@@ -2583,7 +2619,7 @@ fn test_progress() {
 }
 
 fn notify_work(client: lsp::Client&, data: const u8[:]) {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     assert(err.len == 0);
@@ -2652,7 +2688,7 @@ fn test_connections() {
 }
 
 fn test_service_responses() {
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     let root, err = json::parse("{\"contents\":[{\"language\":\"rust\",\"value\":\"fn aa()\"},\"doc\"],\"signatures\":[{\"label\":\"abc()\"}],\"hints\":[{\"position\":{\"line\":0,\"character\":2},\"label\":[{\"value\":\": int\"}]}],\"changes\":{\"file:///test\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"xy\"}]}}", doc, bytes);
     assert(err.len == 0);
@@ -2684,7 +2720,7 @@ fn test_service_responses() {
     var staged: u8[>..] = [];
     format(staged, "{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///test\"},\"edits\":[", operation,
            "]},{\"textDocument\":{\"uri\":\"file:///one\"},\"edits\":[", operation, "]},{\"kind\":\"create\"}]}");
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let changes, error = json::parse(staged, parsed, decoded);
     assert(error.len == 0);
@@ -2701,7 +2737,7 @@ fn test_symbols() {
     svc::syntax_picker(false);
     assert(svc::result.menu == "function\tabc");
     svc::clear_result();
-    var doc: json::Node[>..] = [];
+    var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"abc\",\"kind\":12,\"selectionRange\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"location\":{\"uri\":\"file:///test.rs\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}}}]", doc, decoded);
     assert(err.len == 0);
@@ -3634,7 +3670,7 @@ fn test_pull(root: const u8[:]) {
 }
 
 fn test_signature_labels() {
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"signatures\":[{\"label\":\"f(💡, name)\",\"documentation\":\"Call docs\",\"parameters\":[{\"label\":[2,4]},{\"label\":[6,10],\"documentation\":\"User\"}],\"activeParameter\":1}]}", parsed, decoded);
     assert(err.len == 0);
@@ -3653,7 +3689,7 @@ fn test_signature_labels() {
 fn test_terminal_disabled() {
     dap::terminal("", "");
     assert(!dap::terminal_available());
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, _ = json::parse("{\"seq\":9,\"type\":\"request\",\"command\":\"runInTerminal\",\"arguments\":{\"args\":[\"test\"]}}", parsed, decoded);
     var t = rpc::Transport {};
@@ -3671,7 +3707,7 @@ fn test_language_options() {
     assert(lsp::initialize(client, wire));
     assert(queued_contains(wire, "\"snippetSupport\":false"));
     assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\"a\"},{\"value\":\"💡b\"}],\"paddingLeft\":true,\"paddingRight\":true}]", nodes, decoded);
     assert(err.len == 0);
@@ -3874,7 +3910,7 @@ fn check_rename(old: const u8[:], dest: const u8[:], options: const u8[:], expec
     p.append("\",\"options\":");
     p.append(options);
     p.append("}]}");
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(p, parsed, decoded);
     assert(err.len == 0);
@@ -3900,7 +3936,7 @@ fn check_resource(file: const u8[:], kind: const u8[:], options: const u8[:], ex
     p.append("\",\"options\":");
     p.append(options);
     p.append("}]}");
-    var parsed: json::Node[>..] = [];
+    var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(p, parsed, decoded);
     assert(err.len == 0);
@@ -4116,7 +4152,7 @@ fn test_save_options() {
 fn test_apply_results() {
     svc::clear_result();
     svc::update_buffer("/test", "abc", "rust", "/", true);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root, err = json::parse("{\"id\":\"a/1\",\"edit\":{\"changes\":{\"file:///test\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"X\"}]}},\"command\":{\"command\":\"after\",\"arguments\":[4]}}", nodes, strings);
     assert(err.len == 0);
@@ -4151,7 +4187,7 @@ fn test_apply_results() {
 fn test_language_previews() {
     svc::clear_result();
     svc::update_buffer("/test.rs", "pr", "rust", "/", true);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"detail\":\"fn print()\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"A **line**\"}}],\"signatures\":[{\"label\":\"x(💡)\",\"parameters\":[{\"label\":[2,4]}]},{\"label\":\"x(item, item)\",\"parameters\":[{\"label\":\"item\"},{\"label\":\"item\"}]}],\"activeSignature\":1,\"activeParameter\":1}", nodes, strings);
     assert(err.len == 0);
@@ -4182,7 +4218,7 @@ fn test_preview_replacement() {
     svc::clear_result();
     svc::update_buffer("/test.rs", "prEnd prEnd", "rust", "/", true);
     svc::selections([hx::point(2), hx::point(8)], 1, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"print\",\"insertTextFormat\":2,\"textEdit\":{\"insert\":{\"start\":{\"line\":0,\"character\":6},\"end\":{\"line\":0,\"character\":8}},\"replace\":{\"start\":{\"line\":0,\"character\":6},\"end\":{\"line\":0,\"character\":11}},\"newText\":\"print(${1:input})$0\"}}]", nodes, strings);
     assert(err.len == 0);
@@ -4245,7 +4281,7 @@ fn test_dialog_menu() {
     assert(svc::result.empty_menu && svc::busy() && svc::result.title == "Workspace commands");
     svc::clear_result();
     assert(!svc::result.empty_menu && !svc::busy());
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"id\":12,\"message\":\"Pick a target\",\"actions\":[{\"title\":\"first\"},{\"title\":\"second\",\"data\":42}]}", nodes, decoded);
     assert(err.len == 0);
@@ -4294,7 +4330,7 @@ fn test_completion_styles() {
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#a0ff0c\"},{\"label\":\"pr2\",\"deprecated\":true},{\"label\":\"pr3\",\"tags\":[7,1]},{\"label\":\"pr4\",\"kind\":16,\"documentation\":{\"value\":\"#010203\"},\"deprecated\":true},{\"label\":\"pr5\",\"kind\":16,\"documentation\":\"#xyzzyz\"}]", nodes, decoded);
     assert(err.len == 0);
@@ -4321,7 +4357,7 @@ fn test_resolution_debounce() {
         c.client.initialized = true;
         c.client.resolve_completion = true;
     }
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let list, err = json::parse("[[{\"label\":\"pr0\"}],[{\"label\":\"pr1\"}]]", nodes, decoded);
     assert(err.len == 0);
@@ -4364,7 +4400,7 @@ fn test_resolved_completion() {
     var peer = svc::Process {};
     let c = svc::Connection { peer.client,peer.wire,peer.files };
     c.client.id = 31;
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root,err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]",nodes,decoded);
     assert(err.len == 0);
@@ -4372,7 +4408,7 @@ fn test_resolved_completion() {
     assert(tui::completion_columns() == [10,11]);
     svc::select_completion(0);
     svc::clear_result();
-    var resolved: json::Node[>..] = [];
+    var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     let reply,problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}",resolved,bytes);
     assert(problem.len == 0);
@@ -4409,7 +4445,7 @@ fn test_completion_rank() {
     svc::clear_result();
     svc::update_buffer("", "PR", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"prefix\",\"sortText\":\"02\"},{\"label\":\"printer\",\"sortText\":\"01\"},{\"label\":\"hidden\",\"filterText\":\"pr\",\"preselect\":true},{\"label\":\"prompt\",\"filterText\":\"abc\"}]", nodes, decoded);
     assert(err.len == 0);
@@ -4437,7 +4473,7 @@ fn test_completion_widths() {
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
     svc::set_completion(true, false);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
@@ -4463,7 +4499,7 @@ fn test_completion_pages() {
     svc::set_completion(false, false);
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     var source: u8[>..] = [];
     source.append("[{\"label\":\"hidden界label\",\"kind\":25}");
@@ -4515,7 +4551,7 @@ fn test_completion_pages() {
     var peer = svc::Process {};
     let c = svc::Connection { peer.client,peer.wire,peer.files };
     c.client.id = 31;
-    var resolved: json::Node[>..] = [];
+    var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}",resolved,bytes);
     assert(problem.len == 0);
@@ -4548,7 +4584,7 @@ fn test_large_completion_menu() {
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     var source: u8[>..] = [];
     source.append("[{\"label\":\"hidden界label\",\"kind\":25},");
@@ -4725,7 +4761,7 @@ fn test_refilter_completion() {
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)], 0, false, 1);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"textEdit\":{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"print()\"}},{\"label\":\"property\"}],\"isIncomplete\":true}", nodes, decoded);
     assert(err.len == 0);
@@ -4745,7 +4781,7 @@ fn test_refilter_completion() {
     assert(svc::refilter_completion(2));
     assert(svc::menu.items.len == 2);
     svc::clear_result();
-    var other_nodes: json::Node[>..] = [];
+    var other_nodes: json::WireNode[>..] = [];
     var other_strings: u8[>..] = [];
     let replacement, bad = json::parse("[{\"label\":\"problem\"}]", other_nodes, other_strings);
     assert(bad.len == 0);
@@ -4886,7 +4922,7 @@ fn test_dynamic_symbols() {
     svc::clear_result();
     svc::workspace_query("two");
     assert(svc::symbol_generation != stale && svc::symbol_due.deadline > 0);
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"two\",\"kind\":12,\"location\":{\"uri\":\"file:///work/main.rs\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":3}}}},{\"name\":\"second\",\"kind\":16,\"location\":{\"uri\":\"file:///work/second.rs\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":4,\"character\":0}}}}]", nodes, decoded);
     assert(err.len == 0);
@@ -4934,7 +4970,7 @@ fn hunk_cases(chars: bool) {
 }
 
 fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = -1) {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);
     assert(err.len == 0);
@@ -4959,7 +4995,7 @@ fn test_diagnostic_picker_merge() {
         }
         // An invalid range still contributes to workspace counts.
         packet.append(",{\"severity\":2,\"message\":\"malformed\"}]");
-        var nodes: json::Node[>..] = [];
+        var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let items, err = json::parse(packet, nodes, decoded);
         assert(err.len == 0);
@@ -5703,7 +5739,7 @@ fn test_document_colors() {
         raw.append(",\"color\":{\"red\":1,\"green\":0,\"blue\":0,\"alpha\":0.75}}");
     }
     raw.push(']');
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let entries, err = json::parse(raw, nodes, decoded);
     assert(err.len == 0);
@@ -5737,7 +5773,7 @@ fn test_document_colors() {
 }
 
 fn test_inlay_views() {
-    var nodes: json::Node[>..] = [];
+    var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let items, err = json::parse("[{\"position\":{\"line\":0,\"character\":3},\"label\":\"late\",\"kind\":2},{\"position\":{\"line\":0,\"character\":1},\"label\":\"early\",\"kind\":1,\"paddingRight\":true}]", nodes, decoded);
     assert(err.len == 0);
@@ -5804,7 +5840,7 @@ fn test_save_capabilities() {
         wire.handle = 1;
         var caps: u8[>..] = [];
         format(caps, "{\"capabilities\":{", fields, "}}");
-        var doc: json::Node[>..] = [];
+        var doc: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
         let root, _ = json::parse(caps, doc, bytes);
         assert(lsp::initialized(client, wire, root));
@@ -5889,7 +5925,7 @@ fn test_incremental_stream() {
         }
         let offset, n = rpc::read_frame(payload, true);
         assert(offset > 0 && n == payload.len - offset);
-        var nodes: json::Node[>..] = [];
+        var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let root, err = json::parse(payload[offset..], nodes, decoded);
         assert(err.len == 0);
@@ -5930,7 +5966,7 @@ fn test_transactions() {
         body.append("[{");
         assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts));
         body.append("}]");
-        var nodes: json::Node[>..] = [];
+        var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
         let root, err = json::parse(body, nodes, bytes);
         assert(err.len == 0);

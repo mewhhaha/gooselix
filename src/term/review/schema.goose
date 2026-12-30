@@ -8,35 +8,6 @@ import view.encoding;
 import core.chars;
 import core.unicode_tables;
 
-// json::parse represents numbers above i64::MAX as approximate floating
-// point values. Sidecar IDs, dates and offsets must instead round-trip as
-// u64. Recover those digits before reading fields or sorting the CLI JSON.
-// The original token sign is checked separately when validating input.
-fn retain_unsigned(input: const u8[:], nodes: json::Node[:]) {
-    var reader = json::reader(input);
-    var index = 0;
-    for i in nodes.len {
-        match nodes[i].val { Num => {}, _ => { continue; } }
-        // Parsed nodes are in preorder. Keys and delimiters take no slot.
-        while index <= i {
-            let c = json::peek(reader);
-            if c == 0 { return; }
-            if c == '}' || c == ']' || c == ',' { reader.pos++; continue; }
-            let start = reader.pos;
-            if c == '{' || c == '[' { reader.pos++; }
-            else {
-                json::skip(reader);
-                if c == '"' && json::peek(reader) == ':' { reader.pos++; continue; }
-            }
-            if index == i {
-                let n, ok = parse_uint(input[start..reader.pos]);
-                if ok { nodes[i].val = json::Value.Int { v: n as! i64 }; }
-            }
-            index++;
-        }
-    }
-}
-
 fn float_value(err: u8[>..]&, value: f64) {
     var digits: u8[>..] = [];
     json::format_number(digits, value);
@@ -107,20 +78,16 @@ fn debug_string(out: u8[>..]&, value: const u8[:]) {
     out.push('"');
 }
 
-fn unexpected(node: json::Node?, expected: const u8[:], negative: bool, err: u8[>..]&) {
+fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&) {
     guard node else { return; }
     let numeric = expected == "u32" || expected == "u64" || expected == "usize";
-    let n, integer = json::as_i64(node);
-    let neg_zero = negative && integer && n == 0;
-    err.append(if numeric && integer && !neg_zero { "invalid value: " } else { "invalid type: " });
+    let integer = match node.val { Int => true, UInt => true, _ => false, };
+    err.append(if numeric && integer { "invalid value: " } else { "invalid type: " });
     match node.val {
         Null => { err.append("null"); },
         Bool b => { format(err, "boolean \x60", if b.v { "true" } else { "false" }, "\x60"); },
-        Int value => {
-            if neg_zero { err.append("floating point \x60-0.0\x60"); }
-            else if negative { format(err, "integer \x60", value.v, "\x60"); }
-            else { format(err, "integer \x60", value.v as! u64, "\x60"); }
-        },
+        Int value => { format(err, "integer \x60", value.v, "\x60"); },
+        UInt value => { err.append("integer \x60"); format_uint(err, value.v); err.push(96); },
         Num n => { err.append("floating point \x60"); float_value(err, n.v); err.push(96); },
         Str s => { err.append("string "); debug_string(err, s.s); },
         Arr => { err.append("sequence"); },
@@ -185,7 +152,7 @@ fn variant(side: const u8[:], err: u8[>..]&) -> bool {
 // The JSON parser has already checked delimiters. Advance a parallel
 // reader over the original spelling so diagnostics retain byte columns,
 // including in escaped keys and multi-line sidecars.
-recursive fn check(reader: json::Reader&, node: json::Node?, spec: const u8[:], err: u8[>..]&) -> bool {
+recursive fn check(reader: json::Reader&, node: json::WireNode?, spec: const u8[:], err: u8[>..]&) -> bool {
     let optional = spec[0] == '?' || spec[0] == '+';
     let kind = if optional { spec[1..] } else { spec };
     let token = json::peek(reader);
@@ -221,7 +188,7 @@ recursive fn check(reader: json::Reader&, node: json::Node?, spec: const u8[:], 
             sequence_length(kind, count, size, err);
             return false;
         }
-        node.val = json::Value.Obj { count: count };
+        node.val = json::WireValue.Obj { count: count };
         return true;
     }
     if shape.len > 0 && token == '{' {
@@ -301,7 +268,7 @@ recursive fn check(reader: json::Reader&, node: json::Node?, spec: const u8[:], 
         let _ = json::peek(reader);
         if child.next != null { err.append("expected value"); return false; }
         reader.pos++;
-        node.val = json::Value.Str { s: child.key };
+        node.val = json::WireValue.Str { s: child.key };
         return true;
     }
     if token == '"' {
@@ -312,14 +279,14 @@ recursive fn check(reader: json::Reader&, node: json::Node?, spec: const u8[:], 
     if kind == "bool" && (token == 't' || token == 'f') { return true; }
     if kind == "side" { return variant(rpc::text(node), err); }
     if kind == "u32" || kind == "u64" || kind == "usize" {
-        let n, ok = json::as_i64(node);
-        if ok && token != '-' && (kind != "u32" || (n as! u64) <= 4294967295) { return true; }
+        let n, ok = json::as_u64(node);
+        if ok && token != '-' && (kind != "u32" || n <= 4294967295) { return true; }
     }
-    unexpected(node, kind, token == '-', err);
+    unexpected(node, kind, err);
     false
 }
 
-fn valid(input: const u8[:], root: json::Node?, kind: const u8[:], err: u8[>..]&) -> bool {
+fn valid(input: const u8[:], root: json::WireNode?, kind: const u8[:], err: u8[>..]&) -> bool {
     var reader = json::reader(input);
     var message: u8[>..] = [];
     if check(reader, root, kind, message) { return true; }
