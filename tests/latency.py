@@ -74,8 +74,8 @@ def measure_selection(master, screen, length, count):
     return first, samples
 
 
-def measure_regex(master, screen, count):
-    """Time a complete select prompt, including broad intermediate matches."""
+def measure_regex(master, screen, count, place):
+    """Time a complete regex prompt, including broad intermediate matches."""
     def mode(keys, wanted):
         start = time.monotonic()
         frame(master, keys, screen)
@@ -85,11 +85,12 @@ def measure_regex(master, screen, count):
             frame(master, screen=screen)
         raise RuntimeError(f"Missing {wanted} after {keys!r}")
 
+    keys = {"regex": br"%s\A.|.\n\z", "forward": br"gg/.Z\n\z", "reverse": br"gg?\A.|.\n\z"}
     samples = []
     for i in range(count):
         if i:
             mode(b"\x1b[27u", "NOR")
-        samples.append(mode(br"%s\A.|.\n\z" + b"\ri", "INS"))
+        samples.append(mode(keys[place] + b"\ri", "INS"))
     return samples
 
 
@@ -107,20 +108,22 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
         process = subprocess.Popen([editor, "-c", root / "config.toml", filename],
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
         multi = place == "edges" or place.startswith("top-")
-        screen = Frames() if length is not None or multi or place == "regex" else None
+        search = place in {"regex", "forward", "reverse"}
+        screen = Frames() if length is not None or multi or search else None
         frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
-        if place == "regex":
-            samples = measure_regex(master, screen, count)
+        if search:
+            samples = measure_regex(master, screen, count, place)
             os.write(master, b"Q\x1b[27u:wq!\r")
             if process.wait(timeout=30):
                 raise RuntimeError(f"Editor failed with exit status {process.returncode}")
             with (root / filename).open("rb") as f:
-                assert os.fstat(f.fileno()).st_size == size * len(MIB) + 2
-                assert f.read(2) == b"Qx"
+                edges = place == "regex"
+                assert os.fstat(f.fileno()).st_size == size * len(MIB) + (2 if edges else 1)
+                assert f.read(2) == (b"Qx" if edges else b"xx")
                 f.seek(-4, os.SEEK_END)
-                assert f.read() == b"xQx\n"
-            print(f"{editor}  {size:3d} MiB regex  median {statistics.median(samples):7.2f} ms  "
+                assert f.read() == (b"QxZ\n" if place == "forward" else b"xQx\n")
+            print(f"{editor}  {size:3d} MiB {place:7}  median {statistics.median(samples):7.2f} ms  "
                   f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
             return True
         if length is not None:
@@ -217,7 +220,7 @@ def main():
     syntax.add_argument("--history", action="store_true",
                         help="Measure alternating two-step undo and redo at the multi-cursor sites")
     syntax.add_argument("--regex", action="store_true",
-                        help="Measure the time to select both edges through the regex prompt")
+                        help="Measure select, search and reverse search prompt latency")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -240,7 +243,7 @@ def main():
         block = PYTHON_MIB if python else MIB
         scenarios = [("end", block), ("start", block)]
         if args.regex:
-            scenarios = [("regex", MIB)]
+            scenarios = [(p, MIB) for p in ("regex", "forward", "reverse")]
         if args.multi or args.history:
             scenarios = [("top-8", MIB), ("top-256", MIB), ("edges", MIB)]
         if args.selection:
@@ -250,6 +253,9 @@ def main():
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
                         file.write(data)
+                    if place == "forward":
+                        file.seek(-2, os.SEEK_END)
+                        file.write(b"Z")
                     if place == "edges":
                         file.seek(0)
                         file.write(b"@")

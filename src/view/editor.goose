@@ -203,6 +203,7 @@ root struct Editor {
     prompt_kind: u8[>..] = [],
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
+    motion: hx::MotionScan = hx::MotionScan {},
     scan: hx::SelectionScan = hx::SelectionScan {},
     scan_doc: i64 = -1,
     more_keys: bool = false,

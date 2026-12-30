@@ -65,6 +65,7 @@ fn main() {
     assert(symbols.len == 1 && symbols[0].name_start == 3);
     reverse_tests();
     reverse_window_tests();
+    motion_scan_tests();
     search_tests();
     find_tests();
     motion_tests();
@@ -1381,6 +1382,74 @@ fn counted_reverse(text: const u8[:], pattern: const u8[:], n: i64, wrap: bool, 
     let _ = hx::search(text,actual,a,pattern,-n,extend,wrap,true,err);
     assert(err.len == 0);
     assert(expected == actual && e == a);
+}
+
+fn motion_scan_tests() {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var reference = hxre::Machine {};
+    var cache = hx::ReverseSearchCache { capacity:11, .. };
+    var err: u8[>..] = [];
+    var text: u8[>..] = [];
+    text.append("head\n");
+    for _ in 1200 { text.append("ab aba👋Kα\r\n"); }
+    text.append("Tail\n");
+    var pauses = 0;
+    for pattern in ["ab","aba","(?i:Kα)","[αa]","\\b","^","$","q","a.+?b","(?s:a.*Z)",
+                    ".*","\\A.|.\\n\\z","(?:a?|b?)*k","a.{1,4}","Tail","absent","head"] {
+        assert(hxre::compile(p,pattern,false,true,err));
+        hx::clear_reverse(cache);
+        for direction in [-1,1] {
+            for wrap in [false,true] {
+                for at in [text.len,text.len-1,text.len-7,5600,5,0,13339] {
+                    var state = hx::begin_motion(text,hx::point(at),direction,wrap);
+                    let origin = state.origin;
+                    var expected = if direction > 0 { hxre::find_match(p,reference,text,origin,text.len,false) }
+                                   else { hx::last_match(p,reference,text,0,origin) };
+                    let wrapped = wrap && expected.start < 0;
+                    if wrapped {
+                        expected = if direction > 0 { hxre::find_match(p,reference,text,0,text.len,false) }
+                                   else { hx::last_match(p,reference,text,origin,text.len) };
+                    }
+                    hx::search_wrapped = false;
+                    hx::search_exhausted = false;
+                    var yielded = 0;
+                    loop {
+                        let hit = hx::motion_hit(text,p,m,cache,state,1);
+                        if hit.start != -2 {
+                            assert(hit == expected && state.wrapped == wrapped);
+                            assert(hx::search_wrapped == (wrapped && expected.start >= 0));
+                            assert(hx::search_exhausted == (expected.start < 0));
+                            break;
+                        }
+                        if direction < 0 { assert(cache.end < 0); }
+                        yielded++;
+                        assert(yielded < 4096);
+                    }
+                    pauses += yielded;
+                }
+            }
+        }
+    }
+    assert(pauses > 0);
+    // Cancel after partial collection and restart from the same boundary.
+    // The incomplete ring must not be used as if it held the final hit.
+    hx::clear_reverse(cache);
+    assert(hxre::compile(p,"a.",false,true,err));
+    var scan = hx::begin_motion(text,hx::point(text.len),-1,false);
+    assert(hx::motion_hit(text,p,m,cache,scan,1).start == -2);
+    assert(cache.size > 0 && cache.end < 0);
+    assert(hx::reverse_find(cache,p,m,text,text.len) == hx::last_match(p,reference,text,0,text.len));
+    // The cached seed is itself a long greedy match. Resume its replay
+    // before admitting later hits at the new upper boundary.
+    hx::clear_reverse(cache);
+    assert(hxre::compile(p,"(?s:head.*α)",false,true,err));
+    let full = hx::reverse_find(cache,p,m,text,text.len);
+    assert(full.end > 16384);
+    scan = hx::begin_motion(text,hx::point(text.len-1),-1,false);
+    assert(hx::motion_hit(text,p,m,cache,scan,1).start == -2);
+    assert(scan.scan.phase == hx::ReversePhase.Seed);
+    assert(hx::motion_hit(text,p,m,cache,scan,0) == full);
 }
 
 fn reverse_window_tests() {

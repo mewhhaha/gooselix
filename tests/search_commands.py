@@ -55,14 +55,16 @@ def search_selections():
     yield from search_commands(733239, 13200, True)
 
 
+PREVIEW_TEXTS = [
+    "a😀alpha light\r\n" * 75 + "Tail\r\n", "a" * 1024 + "x\n", "x\n" * 512 + "a",
+    "cat bat sat\n" * 144 + "alpha\n", ("a🌍a\ne\u0301 a b\n" * 99) + "xyz",
+    "猫" * 550 + "ABC猫xy\n", "ab\n" * 1470 + "XY\n", "head\n" + "aa end\n" * 306,
+]
+
+
 def selection_previews():
     # The first update matches hundreds of positions, then the user edits,
     # reads or cancels that result while typing a second expression.
-    texts = [
-        "a😀alpha light\r\n" * 75 + "Tail\r\n", "a" * 1024 + "x\n", "x\n" * 512 + "a",
-        "cat bat sat\n" * 144 + "alpha\n", ("a🌍a\ne\u0301 a b\n" * 99) + "xyz",
-        "猫" * 550 + "ABC猫xy\n", "ab\n" * 1470 + "XY\n", "head\n" + "aa end\n" * 306,
-    ]
     prompts = [
         "a", ".", "a<left>", ".<home><right>", ".<backspace>", ".<C-s>", "a<C-s><ret>",
         ".<C-r>.<ret>", ".<C-r>#<ret>", ".<up>", ".<down>", ".<C-a><C-k>", ".<esc>",
@@ -70,7 +72,21 @@ def selection_previews():
         r"\A.|.\n\z<ret>", ".+<ret>", ".b<ret>H", "a.<ret>M", ".x<ret>L", ".x<ret>iQ<esc>u",
         ".<tab><ret>", ".<C-h>ab<ret>", ".<C-u>q<ret>", ".x<esc>L", "a<backspace>.<C-s><ret>",
     ]
-    for text in texts:
+    for text in PREVIEW_TEXTS:
         for command in ["%s", "%S", "%<A-;>s", "%<A-;>S", "%<A-s>K", "%<A-s><A-K>"]:
+            for prompt in prompts:
+                yield dict(input=text, ranges=[[0, 0]], primary=0, keys=command + prompt)
+
+
+def motion_previews():
+    prompts = [
+        ".", ".<left>", r"\A.|.\n\z", r"\A.|.\n\z<ret>", r"\A.|.\n\z<ret>NN", "xy<ret>",
+        ".<backspace>", ".<C-s>", "a<C-s><ret>", ".<C-r>.<ret>", ".<C-r>#<ret>",
+        ".<up>", ".<C-a><C-k>", ".<esc>", ".<backspace><ret>", ".x<ret>", ".x<ret><C-o>",
+        ".+<ret>N", ".b<ret>H", "a.<ret>M", ".x<ret>L", ".x<ret>iQ<esc>u", "a<backspace>.<C-s><ret>",
+        r"(?s:a.*z)<ret>", r"[a-z]{3}<ret>nN", r".*\n<ret>nn", ".x<esc>L", "a.<C-r>.<ret>",
+    ]
+    for text in PREVIEW_TEXTS:
+        for command in ["/", "?", "ge/", "ge?", "v?", "gev?", NO_WRAP + "?", NO_WRAP + "ge/"]:
             for prompt in prompts:
                 yield dict(input=text, ranges=[[0, 0]], primary=0, keys=command + prompt)

@@ -494,7 +494,7 @@ fn interactive(e: Editor&) -> bool {
         // Drain queued keys first. A newer pattern can supersede an
         // expensive preview without exposing a partial selection.
         if !dirty && !input.pending && e.scan_doc >= 0 {
-            dirty = selection_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
+            dirty = regex_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
         }
         if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
         if dirty || e.redraw {

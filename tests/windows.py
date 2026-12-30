@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
-from search_commands import search_commands, search_selections, selection_previews
+from search_commands import search_commands, search_selections, selection_previews, motion_previews
 from settings import setting_groups
 from keymaps import keymaps
 from transforms import (
@@ -28,6 +28,7 @@ from transforms import (
 )
 
 EXPECTED = {
+    "motion_previews": "ac461611dfe18738ac2246ea2bf73bfde9889f29a28f47c2b141c3cea5ce222e",
     "selection_previews": "f387823e7de07e923e56af7b1adb047ed124183a2049e6ebbaa1768f3df75d13",
     "search_commands": "26179fc8e8754df8cbf9f803b5f9100674450baa8b4c6f7fa87263a44fa2eb09",
     "search_selections": "9c20fcd064f02f1b658f7ad83351ccc57e81a6f373c69dab745198e8aec7d711",
@@ -208,7 +209,7 @@ def main():
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
                       adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
-                      selection_previews]:
+                      selection_previews, motion_previews]:
             check(work, group.__name__, list(group()), oracle)
 
 

@@ -795,6 +795,20 @@ exit 9
         self.send(b":q\r")
         self.finish()
 
+    def test_search_motion_previews(self):
+        original = b"start\n" + (b"x" * 63 + b"\n") * 16384 + b"ENDPOINT\n"
+        path = self.file("motions.txt", original)
+        self.start(path.name)
+        for key in [b"/", b"?"]:
+            self.send(key + b"\x1b[200~[A-Z]+POINT\x1b[201~")
+            self.expect(b"ENDPOINT")
+            self.send(b"\x1b[27u")
+            self.expect(b"start")
+        # A partial reverse pass must not populate the completed-hit cache.
+        self.send(br"?\A.|.\n\z" + b"\riQ\x1b[27u:wq!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), original[:-2] + b"QT\n")
+
     def test_dynamic_search_accept(self):
         self.file("source.txt", b"original\n")
         target = self.file("found.txt", b"before\nmatch me\nafter\n")

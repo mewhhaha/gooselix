@@ -159,9 +159,11 @@ and a click are ready in the same poll, the editor draws the new layout
 before dispatching the click. It still processes the input in that poll
 so continuous resizing cannot block typing.
 
-Regex previews for selecting, splitting, keeping and removing selections
-scan in 2 ms slices. A new pattern discards the unfinished scan. The editor
-keeps the previous complete selection visible until the next one is ready.
+Regex previews for `/`, `?`, `s`, `S`, `K` and `Alt-K` scan in 2 ms slices.
+Reverse searches can pause inside a cache lookup, a backwards search
+window or a forward scan for the last match. A new pattern discards the
+unfinished scan. The previous complete selection remains visible until
+the next one is ready.
 Escape restores the opening selection and viewport. Confirming a pattern
 always evaluates it against the original ranges. Reading the current
 selection into the prompt waits for any pending scan. The `--keys` driver
@@ -820,6 +822,8 @@ to use the latest helper.
   the time from `%s\A.|.\n\z<ret>i` to the first Insert frame. It checks
   both edit locations in the saved file. The incomplete expression matches
   almost every character before the final anchor limits it to two ranges.
+  The benchmark also exercises forward and reverse searches for a match
+  at the end of the document and verifies the edited bytes.
 - Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
   time selecting a whole file and moving the head of the selection.
   The benchmark checks the scalar count on every status line for both

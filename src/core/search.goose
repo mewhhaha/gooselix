@@ -235,63 +235,122 @@ fn disjoint_width(p: const hxre::Program&) -> i64 {
     return p.literal.len;
 }
 
+// A reverse search replays matches in forward order. Keep the window,
+// seed and last complete hit while the matcher yields inside a long run.
+enum ReversePhase { Start, Seed, Probe, Collect }
+struct ReverseScan {
+    phase: ReversePhase = ReversePhase.Start,
+    span: i64 = 0, past: i64 = 0, width: i64 = 0,
+    iter: hxre::Iter = hxre::Iter {},
+    last: hxre::Hit = hxre::Hit {},
+}
+
+fn begin_window(state: ReverseScan&, end: i64, width: i64) {
+    state.phase = ReversePhase.Probe;
+    state.past = end;
+    state.width = width;
+    state.span = max(1024,2*width);
+}
+
 // Locate the final matching window by expanding toward the beginning.
 // A match starting one byte before a failed window can extend at most
 // width-1 bytes into it. Retain that overlap for the next scan.
+fn probe_window(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
+                start: i64, end: i64, state: ReverseScan&, deadline: i64) -> bool {
+    var first = start;
+    while state.width > 0 && end-state.span > start {
+        let at = max(start,floor_char(text,end-state.span));
+        if state.iter.resume < 0 { state.iter = hxre::Iter { at:at, .. }; }
+        let hit = hxre::scan_match(p,m,text,state.iter,state.past,false,deadline);
+        if hit.start == -2 { return false; }
+        if hit.start >= 0 { first = hit.start; break; }
+        state.past = at+state.width-1;
+        state.span *= 2;
+    }
+    state.iter = hxre::Iter { at:first, .. };
+    state.phase = ReversePhase.Collect;
+    true
+}
+
 fn reverse_window(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
                   start: i64, end: i64, width: i64) -> i64, i64 {
-    if width == 0 { return start,end; }
-    var span = max(1024,2*width);
-    var past = end;
-    while end-span > start {
-        let at = max(start,floor_char(text,end-span));
-        let hit = hxre::find_match(p,m,text,at,past,false);
-        if hit.start >= 0 { return hit.start,past; }
-        past = at+width-1;
-        span *= 2;
-    }
-    return start,past;
+    var state = ReverseScan {};
+    begin_window(state,end,width);
+    let _ = probe_window(p,m,text,start,end,state,0);
+    return state.iter.at,state.past;
 }
 
 // A smaller end can truncate a greedy match or create an empty one.
 // Replay the latest match ending before that boundary, falling back
-// to the beginning if the seed cannot be reproduced.
+// to the beginning if the seed cannot be reproduced. A wrapped suffix
+// never populates the cache for searches from document start.
+fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::Machine&,
+                 text: const u8[:], start: i64, end: i64, wrapped: bool,
+                 state: ReverseScan&, deadline: i64) -> hxre::Hit {
+    if state.phase == ReversePhase.Start {
+        if !wrapped && cache.end == end { return reverse_hit(cache,cache.size-1); }
+        cache.capacity = clamp(cache.capacity, 2, MAX_REVERSE_MATCHES);
+        if !wrapped && end < cache.end {
+            while cache.size > 0 {
+                let item = reverse_hit(cache,cache.size-1);
+                cache.size--;
+                if item.end <= end { state.last = item; break; }
+            }
+        }
+        // Until collection completes a cancelled scan cannot be reused.
+        cache.end = -1;
+        let width = disjoint_width(p);
+        if state.last.start >= 0 {
+            if width > 0 {
+                cache_hit(cache,state.last);
+                cache.end = end;
+                return state.last;
+            }
+            state.iter.at = state.last.start;
+            state.past = end;
+            state.phase = ReversePhase.Seed;
+        } else {
+            clear_reverse(cache);
+            begin_window(state,end,width);
+        }
+    }
+    if state.phase == ReversePhase.Seed {
+        let hit = hxre::next_match(p,m,text,state.iter,end,false,deadline);
+        if hit.start == -2 { return hit; }
+        if hit.start == state.last.start && hit.end == state.last.end { cache_hit(cache,hit); }
+        else {
+            clear_reverse(cache);
+            state.iter = hxre::Iter {};
+            state.last = hxre::Hit {};
+        }
+        state.phase = ReversePhase.Collect;
+    }
+    if state.phase == ReversePhase.Probe && !probe_window(p,m,text,start,end,state,deadline) {
+        return hxre::Hit { start:-2, .. };
+    }
+    var steps = 0;
+    while state.iter.at <= state.past {
+        let hit = hxre::next_match(p,m,text,state.iter,state.past,false,deadline);
+        if hit.start == -2 { return hit; }
+        if hit.start < 0 { break; }
+        state.last = hit;
+        if !wrapped { cache_hit(cache,hit); }
+        if deadline > 0 {
+            steps++;
+            if steps == 256 {
+                if clock_ns() >= deadline { return hxre::Hit { start:-2, .. }; }
+                steps = 0;
+            }
+        }
+    }
+    if !wrapped { cache.end = end; }
+    return state.last;
+}
+
 fn reverse_find(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::Machine&,
                 text: const u8[:], end: i64) -> hxre::Hit {
-    if cache.end == end { return reverse_hit(cache,cache.size-1); }
-    cache.capacity = clamp(cache.capacity, 2, MAX_REVERSE_MATCHES);
-    var seed = hxre::Hit {};
-    if end < cache.end {
-        while cache.size > 0 {
-            let item = reverse_hit(cache,cache.size-1);
-            cache.size -= 1;
-            if item.end <= end { seed = item; break; }
-        }
-    }
-    let width = disjoint_width(p);
-    var past = end;
-    var it = hxre::Iter {};
-    if seed.start >= 0 {
-        if width > 0 {
-            cache_hit(cache,seed);
-            cache.end = end;
-            return seed;
-        }
-        it.at = seed.start;
-        let first = hxre::next_match(p,m,text,it,end,false);
-        if first.start == seed.start && first.end == seed.end { cache_hit(cache,first); }
-        else { clear_reverse(cache); it = hxre::Iter {}; }
-    } else {
-        clear_reverse(cache);
-        it.at,past = reverse_window(p,m,text,0,end,width);
-    }
-    while it.at <= past {
-        let hit = hxre::next_match(p,m,text,it,past,false);
-        if hit.start < 0 { break; }
-        cache_hit(cache,hit);
-    }
-    cache.end = end;
-    return reverse_hit(cache,cache.size-1);
+    var state = ReverseScan {};
+    return reverse_until(cache,p,m,text,0,end,false,state,0);
 }
 
 fn last_match(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
@@ -467,6 +526,62 @@ fn place_search_hit(text: const u8[:], ranges: Range[>..]&, primary: i64&,
     primary = a;
 }
 
+struct MotionScan {
+    direction: i64 = 0,
+    origin: i64 = 0,
+    wrap: bool = false,
+    wrapped: bool = false,
+    scan: ReverseScan = ReverseScan {},
+}
+
+fn begin_motion(text: const u8[:], r: Range, direction: i64, wrap: bool) -> MotionScan {
+    let origin = if direction > 0 { ceil_grapheme(text,hi(r)) } else { floor_grapheme(text,lo(r)) };
+    var state = MotionScan { direction:direction, origin:origin, wrap:wrap, .. };
+    if direction > 0 { state.scan.iter.at = origin; }
+    return state;
+}
+
+// Forward wrap retries the full document. Reverse wrap searches the
+// suffix after the original cursor, preserving find_iter's alignment.
+fn motion_hit(text: const u8[:], program: const hxre::Program&, machine: hxre::Machine&,
+              cache: ReverseSearchCache&, state: MotionScan&, deadline: i64) -> hxre::Hit {
+    loop {
+        var hit = hxre::Hit {};
+        if state.direction > 0 {
+            hit = hxre::scan_match(program,machine,text,state.scan.iter,text.len,false,deadline);
+        } else {
+            let start = if state.wrapped { state.origin } else { 0 };
+            let end = if state.wrapped { text.len } else { state.origin };
+            hit = reverse_until(cache,program,machine,text,start,end,state.wrapped,state.scan,deadline);
+        }
+        if hit.start == -2 { return hit; }
+        if hit.start >= 0 {
+            if state.wrapped { search_wrapped = true; }
+            return hit;
+        }
+        if !state.wrap || state.wrapped { search_exhausted = true; return hit; }
+        clear_reverse(cache);
+        state.wrapped = true;
+        state.scan = ReverseScan {};
+    }
+}
+
+fn accept_motion(text: const u8[:], ranges: Range[>..]&, primary: i64&, hit: hxre::Hit,
+                 extend: bool, displaced: Range[>..]&, normalized: bool) {
+    let r = ranges[primary];
+    let next = with_direction(range(hit.start,hit.end),r.anchor <= r.head);
+    if normalized {
+        place_search_hit(text,ranges,primary,next,extend,displaced);
+    } else {
+        if extend {
+            primary = ranges.len;
+            ranges.push(next);
+        } else { ranges[primary] = next; }
+        normalize(ranges,primary);
+        ensure_invariants(text,ranges,primary);
+    }
+}
+
 fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
                    delta: i64, extend: bool, wrap: bool, program: const hxre::Program&,
                    machine: hxre::Machine&, cache: ReverseSearchCache&,
@@ -477,32 +592,10 @@ fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
     while n != 0 {
         let r = ranges[primary];
         let length = ranges.len+displaced.len;
-        let start = if forward { ceil_grapheme(text,hi(r)) } else { floor_grapheme(text,lo(r)) };
-        var hit = hxre::Hit {};
-        if forward { hit = hxre::find_match(program,machine,text,start,text.len,false); }
-        else { hit = reverse_find(cache,program,machine,text,start); }
-        if hit.start < 0 && wrap {
-            clear_reverse(cache);
-            if forward { hit = hxre::find_match(program,machine,text,0,text.len,false); }
-            else {
-                let at,past = reverse_window(program,machine,text,start,text.len,disjoint_width(program));
-                hit = last_match(program,machine,text,at,past);
-            }
-            if hit.start >= 0 { search_wrapped = true; }
-        }
-        if hit.start < 0 { search_exhausted = true; }
+        var state = begin_motion(text,r,delta,wrap);
+        let hit = motion_hit(text,program,machine,cache,state,0);
         if hit.end <= 0 { break; }
-        let next = with_direction(range(hit.start,hit.end),r.anchor <= r.head);
-        if normalized || moved {
-            place_search_hit(text,ranges,primary,next,extend,displaced);
-        } else {
-            if extend {
-                primary = ranges.len;
-                ranges.push(next);
-            } else { ranges[primary] = next; }
-            normalize(ranges,primary);
-            ensure_invariants(text,ranges,primary);
-        }
+        accept_motion(text,ranges,primary,hit,extend,displaced,normalized || moved);
         moved = true;
         if ranges.len+displaced.len == length && ranges[primary] == r { break; }
         n += if forward { -1 } else { 1 };

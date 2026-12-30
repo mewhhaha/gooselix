@@ -168,11 +168,11 @@ fn preview_selection_tests() {
         e.scan = hx::SelectionScan {};
         e.scan_doc = e.doc;
         e.scan_revision = e.docs[e.doc].revision;
-        assert(!editor::selection_preview_tick(e,1));
+        assert(!editor::regex_preview_tick(e,1));
         assert(e.ranges == [original] && e.scan_ranges.len > 0 && e.scan_ranges.len < 8192);
         if action == "change" {
             editor::dispatch(e,"s");
-            let _ = editor::selection_preview_tick(e,0);
+            let _ = editor::regex_preview_tick(e,0);
             assert(e.ranges == [hx::range(8194,8196)]);
         } else if action == "register" {
             e.prompt_register = true;
@@ -180,14 +180,14 @@ fn preview_selection_tests() {
             assert(e.prompt == "aa");
         } else if action == "stale" {
             e.scan_revision--;
-            assert(!editor::selection_preview_tick(e,0));
+            assert(!editor::regex_preview_tick(e,0));
             assert(e.ranges == [original] && e.scan_doc < 0);
         } else if action == "empty" {
             editor::dispatch(e,"backspace");
-            assert(e.prompt.len == 0 && editor::selection_preview_tick(e,0));
+            assert(e.prompt.len == 0 && editor::regex_preview_tick(e,0));
             assert(e.ranges.len == 8193);
         } else if action == "complete" {
-            while e.scan_doc >= 0 { let _ = editor::selection_preview_tick(e,1); }
+            while e.scan_doc >= 0 { let _ = editor::regex_preview_tick(e,1); }
             assert(e.ranges.len == 8193 && e.ranges[8192] == hx::range(8194,8195));
         } else if action == "commit" {
             editor::dispatch(e,"ret");

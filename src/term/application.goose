@@ -239,7 +239,7 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
     e.more_keys = false;
     // A key stream can end with an open prompt or a cursor motion.
     // The returned selection must reflect the last complete preview.
-    if e.headless { let _ = selection_preview_tick(e,0); }
+    if e.headless { let _ = regex_preview_tick(e,0); }
     return p >= 0;
 }
 
