@@ -194,7 +194,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
 fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd.len == 0 || cmd == "no_op" { return; }
     if cmd[0] == ':' { typed(e,cmd[1..]); return; }
-    if cmd[0] == '@' { queue_macro(e,-2,cmd[1..],count(e)); return; }
+    if cmd[0] == '@' { queue_macro(e,-2,cmd[1..],1); return; }
     hxlog::record(hxlog::TRACE,"helix_term::commands",cmd);
     if needs_char(cmd) {
         e.pending.clear();

@@ -2,6 +2,7 @@
 // stack: a macro invoked by a macro runs before its caller resumes.
 namespace editor;
 import std;
+import platform.linux;
 import view.editor;
 import view.document;
 import term.keymap.default;
@@ -31,19 +32,34 @@ fn record_macro(e: Editor&) {
     message(e,msg);
 }
 
-fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
-    if macro.len == 0 && name != -3 { return; }
+// MappableCommand::Macro shares the @ guard with replay_macro. It
+// always schedules its keys once, independently of a command count.
+fn macro_active(e: Editor&, name: i64) -> bool {
+    let reg = if name == -2 { '@' } else { name };
     for frame in e.replaying {
-        if frame.name == name {
-            var msg: u8[>..] = [];
-            if name >= 0 {
-                msg.append("Cannot replay from register [");
-                push_utf8(msg,name);
-                msg.append("] because already replaying from same register");
-            } else { msg.append("Cannot replay a recursive key mapping"); }
-            fail(e,msg);
-            return;
-        }
+        let active = if frame.name == -2 { '@' } else { frame.name };
+        if active != reg { continue; }
+        var msg: u8[>..] = [];
+        if name == -2 {
+            msg.append("Cannot execute macro because the [@] register is already playing a macro");
+        } else if name >= 0 {
+            msg.append("Cannot replay from register [");
+            push_utf8(msg,name);
+            msg.append("] because already replaying from same register");
+        } else { msg.append("Cannot replay a recursive key mapping"); }
+        fail(e,msg);
+        return true;
+    }
+    false
+}
+
+fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
+    if macro_active(e,name) || (macro.len == 0 && name != -3) { return; }
+    // A nested macro may read the entire selection through the virtual
+    // dot register even when the caller already owns that many bytes.
+    if macro.len > unix::document_limit()-e.queued.len || e.replaying.len >= unix::document_limit()/48 {
+        fail(e,"Macro replay exceeds the size limit for this build");
+        return;
     }
     var key: u8[>..] = [];
     var pos = 0;
@@ -59,11 +75,24 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     }
     let a = e.queued.len;
     e.queued.append(macro);
-    e.replaying.push(Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n, enter:name == -3 });
+    let index = e.replaying.len;
+    let frame = Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n, enter:name == -3 };
+    e.replaying.push(frame);
+    // Mapped macros are compositor callbacks. Dot, including its whole
+    // count, is one editor event. Defer its callbacks in registration
+    // order while leaving their registers marked as active.
+    if index > 0 && e.replaying[index-1].name == -3 {
+        let start = e.replaying[index-1].first;
+        var pos = index-1;
+        while pos > 0 && e.replaying[pos-1].first > start { pos -= 1; }
+        for j in index-pos { e.replaying[index-j] = e.replaying[index-j-1]; }
+        e.replaying[pos] = frame;
+    }
 }
 
 fn replay_macro(e: Editor&) {
     let name = selected_register(e,'@');
+    if macro_active(e,name) { return; }
     var values = reg::Values {};
     read_register(e,name,values);
     if values.items.len != 1 {
@@ -124,8 +153,11 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
                 if frame.name == -3 && e.last_insert.len == 0 { e.replaying[i].end = frame.first; }
                 e.replaying[i].remaining -= 1;
             } else {
-                e.queued.pop_n(e.queued.len-frame.first);
                 let _ = e.replaying.pop();
+                // Deferred callbacks own later slices in the same arena.
+                var end = 0;
+                for active in e.replaying { end = max(end,active.end); }
+                e.queued.pop_n(e.queued.len-end);
             }
             continue;
         }

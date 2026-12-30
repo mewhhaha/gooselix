@@ -18,6 +18,8 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_mapped_macro": "f9d290cac8efde93c50111ba5f11187fada678d2a922c12ed37a3c3bf690a6af",
+    "multi_mapped_callbacks": "b808564eb4d721e48539345516d9e64f7b9c9114a0f98ce1797030963283dde1",
     "multi_dot": "741aea1be75755f3fd191e7bd02ccd4a23d7867d5d49c38997ddb53f8c3aff8e",
     "multi_movement_macro": "67403d8f62a1c7200e96f6e7fe7fb867bf60e42ed9bd2ac830eef99154c3f037",
     "multi_history": "0ab81024b7d787dc4a0ed8b7f464ea3629665368209de7d4612b169ff315bda8",
@@ -355,6 +357,78 @@ def multi_reorder():
             "keys": keys,
             "keymap": keymap,
         }
+
+
+def multi_mapped_macro():
+    rng = random.Random(971127)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    normal = [
+        "@l", "@2l", "@h", "@miw", "@f<space>", "@iX<esc>", "@aA<esc>",
+        "@i<C-r>a<esc>", "@f", "@mi", "@r", "@q", "@z", "@zz", "@x", "@<A-.>",
+    ]
+    insert = ["@x","@<esc>","@<C-r>a","@<C-r>","@<left>!","@q","@z","@iX<esc>","@<esc>l","@<esc>q"]
+    for i in range(1536):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1,4))
+        keys = rng.choice(['"ay', 'y', ''])
+        if i%2 == 0:
+            cmd = rng.choice(normal)
+            keymap = f"[keys.normal]\nz='{cmd}'\n"
+            keys += rng.choice(["z", "z", "2z", "5z", "QzQq", '"bQzQ"bq', "v2z", "QllQz"])
+        else:
+            cmd = rng.choice(insert)
+            keymap = f"[keys.insert]\nz='{cmd}'\n"
+            keys += rng.choice(["iz","az","iBz","iza<esc>", "iz<esc>.", "iz<esc>2.", "Qiz<esc>Qq", 'i<C-r>az<esc>.'])
+        if i%3 == 2:
+            keys += rng.choice(["d","u","uU","<esc>","i!<esc>","a!<esc>","w","zX",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+def mapped_callback_inputs():
+    rng = random.Random(138829)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    normal = [
+        "@l","@2l","@z","@iX<esc>","@a<space><esc>","@<A-.>","@i<C-r>a<esc>","@f","@mi",
+        "@q","@2q",'@"bq','@iz<esc>',"@<esc>","@u","@X","@rX","@v",
+    ]
+    insert = ["@A","@<C-r>a","@<C-r>",'@<esc>"bq',"@z","@<backspace>","@Z","@<esc>q","@<left>!"]
+    before = [
+        "", "QllQ", '"bQhlQ', '"bQia<esc>Q', '"bQzQ', "QzQ", "y","\"ay",
+    ]
+    events = [
+        'z','3z','QzQq','zz','z<esc>','za','z2q','z"bq','q','"bq','"b3q',
+        'iza<esc>.','iz<esc>.','iz<esc>2.','iz<esc>.<esc>q','iz<esc>2.z',
+        'i<C-r>az<esc>.','i<C-r>az<esc>2.','Qiz<esc>Qq','"bQiz<esc>Q"bq',
+    ]
+    for i in range(1024):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        keymap = f"[keys.normal]\nz='{rng.choice(normal)}'\n[keys.insert]\nz='{rng.choice(insert)}'\n"
+        keys = rng.choice(before) + rng.choice(events)
+        if i%3:
+            keys += rng.choice(["q","u","uU","<esc>","d","<esc>.","zX",".","2.",'"bq'])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+            "keymap": keymap,
+        }
+
+
+# Two mapped Backspace inputs panic on out-of-bounds grapheme positions
+# in the pinned Rust debug build. Check their invariants separately.
+CALLBACK_RECOVERY = {366, 378}
+
+
+def multi_mapped_callbacks():
+    return (case for i, case in enumerate(mapped_callback_inputs()) if i not in CALLBACK_RECOVERY)
 
 
 def multi_dot():
@@ -1424,8 +1498,9 @@ def registers():
 # fmt: on
 
 
-def flag_recovery(adapter, work):
+def backspace_recovery(adapter, work):
     cases = [case for i, case in enumerate(flag_cases(True)) if i in FLAG_RECOVERY]
+    cases.extend(case for i, case in enumerate(mapped_callback_inputs()) if i in CALLBACK_RECOVERY)
     # Two flips restore the direction and also re-run grapheme alignment.
     flips = [dict(case, keys=case["keys"] + "<A-;><A-;>") for case in cases]
     data = subprocess.check_output(
@@ -1435,7 +1510,7 @@ def flag_recovery(adapter, work):
     )
     states = [json.loads(line) for line in data.splitlines()]
     for case, state, flipped in zip(cases, states[: len(cases)], states[len(cases) :], strict=True):
-        assert "<backspace>" in case["keys"]
+        assert "<backspace>" in case["keys"] or "<backspace>" in case.get("keymap", "")
         assert state["mode"] == "normal" and not state["error"], (case, state)
         for field in ("text", "selections", "index"):
             assert state[field] == flipped[field], (case, state, flipped)
@@ -1447,7 +1522,7 @@ def flag_recovery(adapter, work):
             text[:anchor].decode()
             text[:head].decode()
             previous = max(anchor, head)
-    print(f"{len(cases)} flag Backspace recovery checks passed", flush=True)
+    print(f"{len(cases)} Backspace recovery checks passed", flush=True)
 
 
 def main():
@@ -1487,6 +1562,8 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_mapped_macro,
+            multi_mapped_callbacks,
             multi_dot,
             multi_movement_macro,
             multi_history,
@@ -1510,7 +1587,7 @@ def main():
         ):
             name = group.__name__
             check(name, list(group()), differential, oracle, work, EXPECTED[name])
-        flag_recovery(differential, work)
+        backspace_recovery(differential, work)
         # Prevent provider discovery from accessing the host clipboard.
         with patch.dict(
             os.environ, PATH=str(work), DISPLAY="", WAYLAND_DISPLAY="", TMUX=""

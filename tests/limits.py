@@ -22,6 +22,16 @@ def check(root, keys, *paths, data=None, message=None, expected=None):
         assert process.stdout == expected, (keys, len(process.stdout), len(expected))
 
 
+def macro_limits(root):
+    # The virtual dot register reads the selection while the @ register
+    # already owns one copy of it. Padding F1 keeps dispatch time constant.
+    for size, message in [(4, b"already replaying from same register"),
+                          (9*MIB, b"Macro replay exceeds the size limit")]:
+        data = b'<F'+b'0'*size+b'1>".q'
+        check(root, '%"@yq', data=data, message=message, expected=data)
+    print("Nested macro replay limits passed")
+
+
 def repeat_limits(root):
     data = b"a\n"
     for keys in [
@@ -402,6 +412,7 @@ if __name__ == "__main__":
         counted_edits(Path(work))
         interactive_edits(Path(work))
         repeat_limits(Path(work))
+        macro_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
         transform_limits(Path(work))
