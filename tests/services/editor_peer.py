@@ -137,6 +137,10 @@ def run(log):
                 assert p == dict(command="fixture.after", arguments=[777]), p
                 assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
                 result = "AFTERRENAME"
+        elif not method and message["id"] == "display":
+            assert message["result"] == {"success": os.environ["SHOW_DOCUMENT"] != "directory"}, message
+            print("DOCUMENT-REPLIED", file=log, flush=True)
+            continue
         elif not method and message["id"] == "select":
             assert message["result"] == (choices[1] if dialog == "accept" else None), message
             write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="DIALOGREPLIED")))
@@ -287,6 +291,15 @@ def run(log):
         elif "id" not in message:
             continue
         write(dict(jsonrpc="2.0", id=message["id"], result=result))
+        if method == "textDocument/hover" and "SHOW_DOCUMENT" in os.environ:
+            mode = os.environ["SHOW_DOCUMENT"]
+            params = dict(uri=other, takeFocus=mode == "focus",
+                          selection=dict(start=dict(line=0, character=3), end=dict(line=0, character=5)))
+            if mode == "directory":
+                params = dict(uri=Path.cwd().as_uri())
+            elif mode == "external":
+                params = dict(uri="https://example.invalid/foo?name=a%20b#frag", external=True)
+            write(dict(jsonrpc="2.0", id="display", method="window/showDocument", params=params))
         if method == "textDocument/documentLink":
             if dialog:
                 write(dict(jsonrpc="2.0", method="window/showMessageRequest", id="select",

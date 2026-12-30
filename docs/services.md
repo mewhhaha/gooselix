@@ -72,7 +72,9 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, scoped variable display, evaluation, stepping, pause, restart and termination |
 | Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
 
-Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. A restart reopens associated files using their current contents.
+Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. Servers that support multiple workspace folders share a process across roots and receive folder change notifications when requested. A file without a project root uses the working directory for startup and an empty initial folder list.
+
+Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents.
 
 The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per server and open document. It requests diagnostics on open, debounces edits for 250 milliseconds and refreshes all associated files after one second when the server declares inter-file dependencies. A server can request an immediate workspace refresh. Responses to canceled or superseded requests are ignored.
 
@@ -81,6 +83,8 @@ The [diagnostic store](../src/lsp/reports.goose) keeps the original server repor
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
 When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. In a signature popup, the same keys cycle overloads. Location pickers show a preview of the target and select the returned range with the cursor at its start.
+
+A server can request `window/showDocument` to open a location, including a selection. The editor replies after opening the file. If a popup has focus and the server requests a background open, the selection follows the new buffer. External targets use the desktop opener in interactive sessions.
 
 Use `gf` to follow [document links](../src/lsp/links.goose) across all selections. Each open document keeps its [highlighted link ranges](../src/lsp/link_cache.goose) mapped through edits until the server refreshes them. Gooselix opens distinct known targets in selection order and requests missing targets in the background. The resolved links open in request order, including when a previous link has already changed the active buffer. Selections without links use the editor's path and URL detection.
 
@@ -149,7 +153,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, debugger variables, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, workspace folder registration and restarts with shared or independent servers, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including foreground, background and external `showDocument` requests, multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, debugger variables, column filters, Git reloads in split views and worktree renames. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py

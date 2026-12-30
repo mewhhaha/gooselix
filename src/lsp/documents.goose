@@ -21,7 +21,8 @@ struct LinkState { deadline: i64 = -1, pending: i64 = 0 }
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
-    text: SavedSpan = SavedSpan {}, blocked: SavedSpan = SavedSpan {}, version: i64 = -1,
+    root: SavedSpan = SavedSpan {}, named_root: bool = false,
+    text: SavedSpan = SavedSpan {}, version: i64 = -1,
     providers: i64[5] = [0; 5],
     pulls: PullState[5] = [PullState {}; 5],
     links: LinkState[5] = [LinkState {}; 5],
@@ -121,8 +122,8 @@ fn release_document(index: i64) {
     release_bytes(doc.uri);
     release_bytes(doc.language);
     release_bytes(doc.language_id);
+    release_bytes(doc.root);
     release_bytes(doc.text);
-    release_bytes(doc.blocked);
     release_bytes(doc.persistent);
     for state in doc.pulls { release_bytes(state.previous); }
     vcs::release_cache(documents[index].git);
@@ -161,40 +162,32 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
     }
 }
 
-// An explicit :lsp-stop removes the server from the affected documents.
-// Merely changing focus must not start that process again.
-fn blocked(doc: OpenDocument, name: const u8[:]) -> bool {
+// helix-lsp/src/lib.rs::Registry::stop keeps a tombstone for a stopped
+// server name. It applies to future documents and all workspace instances,
+// including those which were unfocused when the command ran.
+var stopped_servers: u8[>..] = [];
+
+fn blocked(name: const u8[:]) -> bool {
     if name.len == 0 { return false; }
-    for entry in split(stored(doc.blocked), '\x00') { if entry == name { return true; } }
+    for entry in split(stopped_servers, '\x00') { if entry == name { return true; } }
     false
 }
 
-fn block_provider(provider: i64, name: const u8[:]) {
-    if name.len == 0 { return; }
-    for doc, i in documents {
-        if !associated(doc, provider) || blocked(doc, name) { continue; }
-        var entries: u8[>..] = [];
-        entries.append(stored(doc.blocked));
-        entries.append(name);
-        entries.push(0);
-        release_bytes(doc.blocked);
-        documents[i].blocked = retain_bytes(entries);
-    }
+fn block_provider(name: const u8[:]) {
+    if name.len == 0 || blocked(name) { return; }
+    stopped_servers.append(name);
+    stopped_servers.push(0);
 }
 
-fn unblock_providers(only: const u8[:]) {
-    for doc, i in documents {
-        if doc.blocked.a == doc.blocked.b { continue; }
-        var entries: u8[>..] = [];
-        for entry in split(stored(doc.blocked), '\x00') {
-            if entry.len == 0 { continue; }
-            var restart = only.len == 0;
-            for name in split(only, ' ') { if name == entry { restart = true; break; } }
-            if !restart { entries.append(entry); entries.push(0); }
-        }
-        release_bytes(doc.blocked);
-        documents[i].blocked = retain_bytes(entries);
+fn unblock_provider(name: const u8[:]) {
+    var keep: u8[>..] = [];
+    for entry in split(stopped_servers, '\x00') {
+        if entry.len == 0 || entry == name { continue; }
+        keep.append(entry);
+        keep.push(0);
     }
+    stopped_servers.clear();
+    stopped_servers.append(keep);
 }
 
 fn cached_text(path: const u8[:], out: u8[>..]&) -> bool {

@@ -373,10 +373,8 @@ fn prompt_name(name: const u8[:], out: u8[>..]&) {
 
 fn prompt_names(kind: const u8[:], out: u8[>..]&) {
     if kind == "configured_language_servers" {
-        var user: u8[>..] = [];
         var names: u8[>..] = [];
-        lsp::language_config(buffer.cwd, buffer.path, trusted, user);
-        lsp::server_names(user, buffer.language, names);
+        configured_names(names);
         for name in split(names, '\x00') { prompt_name(name, out); }
         return;
     }
@@ -548,18 +546,23 @@ fn initializing() -> bool {
 
 fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if name == "lsp-restart" || name == "lsp-stop" {
-        if unknown_servers(arg, name == "lsp-restart") { return true; }
+        let restart = name == "lsp-restart";
+        var selected: u8[>..] = [];
+        if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
         deferred.version = -1;
+        for id in split(selected, '\x00') {
+            if id.len == 0 { continue; }
+            if restart { unblock_provider(id); }
+            else { block_provider(id); }
+        }
         for c in connections {
-            if !c.client.focused || c.wire.handle <= 0 || !matches_server(arg, c.client.name) { continue; }
-            if name == "lsp-stop" { block_provider(c.client.id, c.client.name); }
+            if c.wire.handle <= 0 || !matches_server(selected, c.client.name) { continue; }
             lsp::clear_colors(colors, c.client.id);
             lsp::remove_hints(hints, c.client.id);
             close_connection(c);
         }
-        if name == "lsp-restart" {
-            unblock_providers(arg);
-            start_servers(arg);
+        if restart {
+            start_servers(selected, true);
             status("Language servers restarted");
         } else {
             status("Language servers stopped");

@@ -15,6 +15,7 @@ root struct Client {
     id: i64 = 0, focused: bool = true, last_used: i64 = 0, priority: i64 = 0,
     program: u8[>..] = [], arguments: u8[>..] = [], environment: u8[>..] = [],
     name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
+    additional_folders: u8[>..] = [], multiple_folders: bool = false, notify_folders: bool = false,
     settings: u8[>..] = [],
     only: u8[>..] = [], excluded: u8[>..] = [],
     capabilities: u8[>..] = [],
@@ -45,6 +46,9 @@ fn reset(client: Client&) {
     client.name.clear();
     client.cwd.clear();
     client.folder.clear();
+    client.additional_folders.clear();
+    client.multiple_folders = false;
+    client.notify_folders = false;
     client.settings.clear();
     client.only.clear();
     client.excluded.clear();
@@ -77,18 +81,57 @@ fn reset(client: Client&) {
     event::dismiss(client.refresh);
 }
 
-fn workspace_folders(client: const Client&, out: u8[>..]&) {
-    out.append("[{\"uri\":");
-    json::format_string(out, client.folder);
+// helix-lsp/src/client.rs::add_workspace_folder. A server may request the
+// complete list even if it explicitly opted out of folder notifications.
+fn workspace_entry(uri: const u8[:], out: u8[>..]&) {
+    out.append("{\"uri\":");
+    json::format_string(out, uri);
     out.append(",\"name\":");
-    json::format_string(out, path::basename(client.cwd));
-    out.append("}]");
+    json::format_string(out, path::basename(uri));
+    out.push('}');
+}
+
+fn workspace_folders(client: const Client&, out: u8[>..]&) {
+    out.push('[');
+    var first = true;
+    if client.folder.len > 0 {
+        workspace_entry(client.folder, out);
+        first = false;
+    }
+    for uri in split(client.additional_folders, '\x00') {
+        if uri.len == 0 { continue; }
+        if !first { out.push(','); }
+        workspace_entry(uri, out);
+        first = false;
+    }
+    out.push(']');
+}
+
+fn add_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:], named: bool) -> bool {
+    if directory == client.cwd { return true; }
+    if !client.multiple_folders { return false; }
+    if !named { return true; }
+    var folder: u8[>..] = [];
+    encode_uri(directory, folder);
+    if folder.len == 0 { return false; }
+    for uri in split(client.additional_folders, '\x00') { if uri == folder { return true; } }
+    if client.notify_folders {
+        var params: u8[>..] = [];
+        params.append("{\"event\":{\"added\":[");
+        workspace_entry(folder, params);
+        params.append("],\"removed\":[]}}");
+        if !rpc::notification(wire, notify::DidChangeWorkspaceFolders, params) { return false; }
+    }
+    client.additional_folders.append(folder);
+    client.additional_folders.push(0);
+    true
 }
 
 fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     var p: u8[>..] = [];
     format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\"},\"rootUri\":");
-    json::format_string(p, client.folder);
+    if client.folder.len > 0 { json::format_string(p, client.folder); }
+    else { p.append("null"); }
     p.append(",\"rootPath\":");
     json::format_string(p, client.cwd);
     p.append(",\"workspaceFolders\":");
@@ -124,7 +167,8 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     return rpc::request(wire, req::Initialize, p) > 0;
 }
 
-fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd: const u8[:]) -> bool {
+fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd: const u8[:],
+         named_root: bool = true) -> bool {
     if plan.program.len == 0 { return false; }
     if plan.environment.len == 0 {
         if !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
@@ -146,7 +190,7 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     client.environment.append(plan.environment);
     client.name.append(plan.name);
     client.cwd.append(cwd);
-    encode_uri(cwd, client.folder);
+    if named_root { encode_uri(cwd, client.folder); }
     client.settings.append(plan.settings);
     client.only.append(plan.only);
     client.excluded.append(plan.excluded);
@@ -158,6 +202,9 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     let caps .= json::member(result, "capabilities");
     if !rpc::object(caps) { return false; }
     rpc::value(client.capabilities, caps);
+    let folders .= json::member(json::member(caps, "workspace"), "workspaceFolders");
+    client.multiple_folders = rpc::boolean(folders, "supported");
+    client.notify_folders = rpc::boolean(folders, "changeNotifications", true);
     client.encoding = offset_encoding(rpc::string(caps, "positionEncoding"));
     let sync .= json::member(caps, "textDocumentSync");
     client.sync_kind = if rpc::object(sync) { rpc::integer(sync, "change", 1) } else { rpc::number(sync, 1) };

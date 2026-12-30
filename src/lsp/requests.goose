@@ -2,6 +2,7 @@
 namespace svc;
 
 import lsp.commands;
+import stdx.uri;
 
 namespace req = lsp_request;
 namespace notify = lsp_notification;
@@ -63,6 +64,47 @@ fn register_capabilities(c: Connection, params: json::Node?, enable: bool) {
     }
 }
 
+// A file URI can be valid but unreadable. Acknowledge window/showDocument
+// only after the editor has loaded it or handed it to the external opener.
+fn document_shown(success: bool) {
+    if !result.show_document { return; }
+    var parsed: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let id, _ = json::parse(result.show_id, parsed, decoded);
+    for c in connections {
+        if c.client.id != result.show_provider || c.wire.handle <= 0 { continue; }
+        let answer = if success { "{\"success\":true}" } else { "{\"success\":false}" };
+        let _ = rpc::reply(c.wire, id, answer);
+        break;
+    }
+    result.show_document = false;
+}
+
+fn show_document(c: Connection, id: json::Node?, params: json::Node?) -> bool {
+    let target = rpc::string(params, "uri");
+    if uri::scheme(target).len == 0 || contains(target, 0) { return false; }
+    let external = rpc::boolean(params, "external");
+    if external {
+        result.url.append(target);
+        event::request_redraw(redraw);
+    } else {
+        var file: u8[>..] = [];
+        if !lsp::decode_uri(target, file) { return false; }
+        let selection .= json::member(params, "selection");
+        if rpc::nonnull(selection) {
+            let loc = lsp::Location { target, lsp::read_range(selection) };
+            open_location(location_item(c, loc, file), file);
+        }
+        if result.path.len == 0 { jump(file, 0, 0); }
+    }
+    result.show_document = true;
+    result.take_focus = rpc::boolean(params, "takeFocus");
+    result.external = external;
+    result.show_provider = c.client.id;
+    rpc::value(result.show_id, id);
+    true
+}
+
 fn language_request(c: Connection, id: json::Node?, method: const u8[:], params: json::Node?) {
     var reply: u8[>..] = [];
     var error: i64 = 0;
@@ -91,16 +133,8 @@ fn language_request(c: Connection, id: json::Node?, method: const u8[:], params:
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
         register_capabilities(c, params, method == req::RegisterCapability);
     } else if method == req::ShowDocument {
-        var file: u8[>..] = [];
-        let uri = rpc::string(params, "uri");
-        if !rpc::boolean(params, "external") && lsp::decode_uri(uri, file) {
-            let selection .= json::member(params, "selection");
-            if rpc::nonnull(selection) {
-                let loc = lsp::Location { uri, lsp::read_range(selection) };
-                open_location(location_item(c, loc, file), file);
-            } else { jump(file, 0, 0); }
-            reply.append("{\"success\":true}");
-        } else { reply.append("{\"success\":false}"); }
+        if show_document(c, id, params) { return; }
+        reply.append("{\"success\":false}");
     } else if method == req::WorkspaceDiagnosticRefresh {
         if c.client.diagnostic { event::schedule(c.client.all_pulls, rpc::now(), 0); }
     } else if method == req::InlayHintRefreshRequest {

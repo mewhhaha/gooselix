@@ -109,13 +109,18 @@ fn language_features(user: const u8[:], lang: const u8[:], plan: ServerConfig&) 
 
 fn workspace(user: const u8[:], lang: const u8[:], file: const u8[:], cwd: const u8[:],
              out: u8[>..]&, root_dirs: const u8[:] = "") {
+    let _ = workspace_info(user, lang, file, cwd, out, root_dirs);
+}
+
+fn workspace_info(user: const u8[:], lang: const u8[:], file: const u8[:], cwd: const u8[:],
+                  out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
     var roots: u8[>..] = [];
     if !toml::array(language_option(user, lang, "roots"), roots, 0) { roots.append(language(lang).roots); }
     var configured: u8[>..] = [];
     if !toml::array(language_option(user, lang, "workspace-lsp-roots"), configured, 0) {
         configured.append(root_dirs);
     }
-    find_workspace(file, cwd, roots, out, configured);
+    find_workspace_info(file, cwd, roots, out, configured)
 }
 
 fn write_scalar(out: u8[>..]&, raw: const u8[:]) {
@@ -301,9 +306,21 @@ fn matches_roots(dir: const u8[:], roots: const u8[:]) -> bool {
 
 fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                   out: u8[>..]&, root_dirs: const u8[:] = "") {
+    let _ = find_workspace_info(file, cwd, roots, out, root_dirs);
+}
+
+// find_lsp_workspace distinguishes the directory used to launch a process
+// from the optional root URI sent to it. Files outside the workspace and
+// projects without any markers leave the root choice to the server.
+fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
+                       out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
     let dir = path::parent(file);
     var workspace: u8[>..] = [];
-    path::workspace(if path::relative(dir, cwd).len < dir.len || dir == cwd { cwd } else { dir }, workspace);
+    path::workspace(cwd, workspace);
+    if dir != workspace && path::relative(dir, workspace).len == dir.len {
+        out.append(workspace);
+        return false;
+    }
     // A configured subworkspace stops the marker search before it reaches
     // the root of a monorepo. Prefer the outermost marker below that limit.
     var limit: u8[>..] = [];
@@ -326,5 +343,7 @@ fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
         if path == limit || path == workspace || path == "." || path == "/" { break; }
         path = path::parent(path);
     }
-    if found { out.append(top); } else { out.append(workspace); }
+    if found { out.append(top); return true; }
+    out.append(workspace);
+    limit.len > 0 || workspace != cwd || matches_roots(workspace, ".git\x00.jj\x00.svn\x00.helix")
 }

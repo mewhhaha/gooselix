@@ -13,6 +13,7 @@ import documents
 import multiple
 from review import Repo
 import save
+import workspaces
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -136,6 +137,7 @@ def main():
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
     multiple.main()
     documents.main()
+    workspaces.main()
     diagnostics.main()
     save.main()
 

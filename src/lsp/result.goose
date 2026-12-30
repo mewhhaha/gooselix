@@ -20,6 +20,8 @@ root struct Result {
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
     dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
     path: u8[>..] = [], url: u8[>..] = [],
+    show_document: bool = false, take_focus: bool = false, external: bool = false,
+    show_provider: i64 = 0, show_id: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false,
     edits: Edit[>..] = [],
@@ -53,6 +55,11 @@ fn clear_result() {
     result.preview = false;
     result.path.clear();
     result.url.clear();
+    result.show_document = false;
+    result.take_focus = false;
+    result.external = false;
+    result.show_provider = 0;
+    result.show_id.clear();
     result.row = 0;
     result.col = 0;
     result.split = 0;

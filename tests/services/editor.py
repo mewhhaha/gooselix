@@ -1119,6 +1119,51 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), "print(value)!\n")
 
+    def shown(self, mode):
+        self.env["SHOW_DOCUMENT"] = mode
+        self.other.write_text("💡 pr(x)\n")
+        self.begin()
+        self.send(b" k")
+        self.expect(b"Display the argument")
+        deadline = time.monotonic() + 4
+        while "DOCUMENT-REPLIED" not in (self.root / "peer.log").read_text():
+            self.assertLess(time.monotonic(), deadline, (self.root / "peer.log").read_text())
+            time.sleep(0.01)
+
+    def test_show_document_background(self):
+        self.shown("background")
+        self.send(b"\x1b[27u:bn\r")
+        self.expect(b"more text.rs")
+        self.send(b"d:wqa!\r")
+        self.finish()
+        self.assertEqual(self.other.read_text(), "💡 (x)\n")
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.transcript("reply:display")
+
+    def test_show_document_take_focus(self):
+        self.shown("focus")
+        self.send(b"\x1b[27ud:wqa!\r")
+        self.finish()
+        self.assertEqual(self.other.read_text(), "💡 (x)\n")
+        self.assertEqual(self.source.read_text(), "pr\n")
+        self.transcript("reply:display")
+
+    def test_show_document_rejected(self):
+        self.shown("directory")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+        self.transcript("reply:display")
+
+    def test_show_document_external(self):
+        self.isolate_openers()
+        (self.root / "python3").symlink_to(sys.executable)
+        self.file("xdg-open", b'#!/bin/sh\nprintf "%s\\n" "$@" > opened\n').chmod(0o755)
+        self.shown("external")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+        self.assertEqual((self.root / "opened").read_text(), "https://example.invalid/foo?name=a%20b#frag\n")
+        self.transcript("reply:display")
+
     def test_deferred_document_links(self):
         self.env["LINK_RESOLVE"] = "1"
         self.file("renamed helper.rs", b"deferred target\n")

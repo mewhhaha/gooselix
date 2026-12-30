@@ -200,6 +200,7 @@ fn stop() {
     answer_prompt("");
     stop_servers();
     close_documents();
+    stopped_servers.clear();
     lsp::remove_hints(hints, -1);
     colors.clear();
     deferred.version = -1;

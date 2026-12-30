@@ -15,6 +15,7 @@ import dap.terminal;
 import lsp.services;
 import lsp.connections;
 import lsp.result;
+import lsp.requests;
 import lsp.edits;
 import lsp.state;
 import lsp.commands;
@@ -27,6 +28,8 @@ import view.register;
 import stdx.path;
 import term.commands.typed;
 import term.commands.goto_file;
+import term.commands.movement;
+import term.handlers.shell;
 import term.picker;
 import term.prompt;
 import term.ui.line;
@@ -42,8 +45,48 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     return true;
 }
 
+// helix-term/src/application.rs::handle_show_document. A local
+// showDocument request may arrive while the user is typing into a
+// picker or prompt. Load in the background unless takeFocus overrides
+// the overlay, and keep the server selection for a later activation.
+fn show_document(e: Editor&) -> bool {
+    if svc::result.external {
+        return !e.headless && shell::open_external(svc::result.url);
+    }
+    let id = load_document(e,svc::result.path);
+    if id < 0 { return false; }
+    let overlay = e.ask_trust || e.service_dialog || e.picker.len > 0 ||
+                  e.popup.len > 0 || e.prompt_kind.len > 0 || e.completion;
+    let replace = svc::result.take_focus || !overlay;
+    if replace && id != e.doc { switch(e,id); }
+    if svc::result.selections.len == 0 { return true; }
+    let r = svc::result.selections[0];
+    if id == e.doc {
+        select(e,r);
+        if replace { let _ = scroll(e,"align_view_center"); }
+    } else {
+        let view = e.tree.focus;
+        var index = state_index(e,view,id);
+        if index < 0 {
+            index = e.views.len;
+            e.views.push(ViewState { view:view, doc:id, .. });
+        }
+        var ranges: hx::Range[>..] = [];
+        ranges.push(r);
+        var primary = 0;
+        hx::ensure_invariants(stored_text(e.docs[id]),ranges,primary);
+        store_selection(e.views[index],ranges,primary);
+    }
+    return true;
+}
+
 fn service_result(e: Editor&) {
     defer { svc::clear_result(); }
+    if svc::result.show_document {
+        let success = show_document(e);
+        svc::document_shown(success);
+        return;
+    }
     if svc::result.status.len > 0 {
         if svc::result.error { fail(e,svc::result.status); }
         else { message(e,svc::result.status); }

@@ -83,8 +83,8 @@ fn current_document(c: Connection) -> lsp::Document {
     return lsp::Document { buffer.text, buffer.starts, c.client.encoding };
 }
 
-fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:]) -> bool {
-    if !lsp::start(c.client, c.wire, plan, dir) {
+fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:], named: bool) -> bool {
+    if !lsp::start(c.client, c.wire, plan, dir, named) {
         rpc::disconnect(c.wire);
         lsp::reset(c.client);
         c.client.id = 0;
@@ -99,39 +99,60 @@ var activity_clock: i64 = 0;
 
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     if only.len == 0 { return true; }
-    for entry in split(only, ' ') { if entry == name { return true; } }
+    for entry in split(only, if contains(only, 0) { '\x00' } else { ' ' }) {
+        if entry == name { return true; }
+    }
     false
 }
 
-fn unknown_servers(arg: const u8[:], restart: bool) -> bool {
-    if arg.len == 0 { return false; }
+fn configured_names(out: u8[>..]&) {
+    for entry in overrides {
+        if override_bytes[entry.a..entry.program] == buffer.language {
+            out.append(buffer.language);
+            return;
+        }
+    }
+    var override: u8[>..] = [];
+    if env("GOOSELIX_LSP", override) {
+        if override.len > 0 { out.append(buffer.language); }
+        return;
+    }
     var user: u8[>..] = [];
+    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    lsp::server_names(user, buffer.language, out);
+}
+
+fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     var names: u8[>..] = [];
-    if restart {
-        lsp::language_config(buffer.cwd, buffer.path, trusted, user);
-        lsp::server_names(user, buffer.language, names);
+    if restart { configured_names(names); }
+    else {
+        for c in connections {
+            if !c.client.focused || c.wire.handle <= 0 { continue; }
+            names.append(c.client.name);
+            names.push(0);
+        }
+    }
+    if arg.len == 0 {
+        out.append(names);
+        if out.len > 0 && out[out.len - 1] != 0 { out.push(0); }
+        return true;
     }
     var missing: u8[>..] = [];
     var count = 0;
     for name in split(arg, ' ') {
         if name.len == 0 { continue; }
-        var found = restart && foreground >= 0 && blocked(documents[foreground], name);
-        for c in connections {
-            if c.client.focused && c.wire.handle > 0 && c.client.name == name { found = true; break; }
-        }
-        if !found {
-            for entry in split(names, '\x00') { if entry == name { found = true; break; } }
-        }
-        if found { continue; }
+        var found = false;
+        for entry in split(names, '\x00') { if entry == name { found = true; break; } }
+        if found { out.append(name); out.push(0); continue; }
         if count > 0 { missing.append(", "); }
         count++;
         missing.append(name);
     }
-    if count == 0 { return false; }
+    if count == 0 { return true; }
     var message: u8[>..] = [];
     format(message, if count > 1 { "Unknown language servers: " } else { "Unknown language server: " }, missing);
     status(message, event::Severity.Error);
-    true
+    false
 }
 
 fn clear_server_state(provider: i64) {
@@ -203,12 +224,32 @@ fn open_hidden(c: Connection, index: i64) {
 // Startup may complete after several buffer switches. The server sees the
 // latest revision of each associated document exactly once at initialization.
 fn open_associated(c: Connection) {
+    var separate: i64[>..] = [];
     for doc, i in documents {
-        if i != foreground && associated(doc, c.client.id) { open_hidden(c, i); }
+        let slot = pull_slot(i, c.client.id);
+        if slot < 0 { continue; }
+        if !lsp::add_workspace(c.client, c.wire, stored(doc.root), doc.named_root) {
+            // A second document arrived before initialize completed and
+            // this server needs a separate process for its workspace.
+            documents[i].providers[slot] = 0;
+            if i == foreground { c.client.focused = false; }
+            separate.push(i);
+        } else if i != foreground { open_hidden(c, i); }
     }
     if c.client.focused {
         open_document(c);
         event::schedule(c.client.refresh, rpc::now(), 25);
+    }
+    if separate.len == 0 { return; }
+    var name: u8[>..] = [];
+    name.append(c.client.name);
+    name.push(0);
+    var user: u8[>..] = [];
+    for i in separate {
+        user.clear();
+        let doc = documents[i];
+        lsp::language_config(stored(doc.cwd), stored(doc.file), trusted, user);
+        bind_document(i, user, name, true);
     }
 }
 
@@ -252,24 +293,37 @@ fn closed(file: const u8[:]) {
     release_document(index);
 }
 
-fn matches_plan(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:]) -> bool {
-    c.wire.handle > 0 && c.client.name == plan.name && c.client.cwd == dir &&
+fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
+    c.wire.handle > 0 && c.client.name == plan.name &&
     c.client.program == plan.program && c.client.arguments == plan.arguments &&
     c.client.environment == plan.environment && c.client.settings == plan.settings &&
     c.client.only == plan.only && c.client.excluded == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
 }
 
 fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool, rank: i64 = 0) {
-    if plan.program.len == 0 || blocked(documents[index], plan.name) { return; }
+    if plan.program.len == 0 || blocked(plan.name) { return; }
     if plan.require_root && !lsp::matches_roots(dir, plan.required_roots) { return; }
     var slot = -1;
+    var shared = -1;
     var free = -1;
     var oldest = -1;
     for c, i in connections {
-        if matches_plan(c, plan, dir) { slot = i; break; }
+        if matches_plan(c, plan) {
+            if c.client.cwd == dir { slot = i; break; }
+            if (!c.client.initialized || c.client.multiple_folders) &&
+               (shared < 0 || c.client.id < connections[shared].client.id) { shared = i; }
+        }
         if c.wire.handle <= 0 && free < 0 { free = i; }
         if c.wire.handle > 0 && !c.client.focused &&
            (oldest < 0 || c.client.last_used < connections[oldest].client.last_used) { oldest = i; }
+    }
+    if slot < 0 && shared >= 0 {
+        let c = connections[shared];
+        // While initializing, remember the association but delay didOpen
+        // until we know whether the process accepts a second workspace.
+        if !c.client.initialized || lsp::add_workspace(c.client, c.wire, dir, documents[index].named_root) {
+            slot = shared;
+        }
     }
     if slot < 0 {
         if !spawn { return; }
@@ -283,7 +337,7 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
             slot = oldest;
             close_connection(connections[slot]);
         }
-        if !start_connection(connections[slot], plan, dir) { return; }
+        if !start_connection(connections[slot], plan, dir, documents[index].named_root) { return; }
         connections[slot].client.focused = index == foreground;
     }
     let c = connections[slot];
@@ -310,7 +364,12 @@ fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) 
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
     var dir: u8[>..] = [];
-    lsp::workspace(user, lang, stored(doc.file), stored(doc.cwd), dir, root_directories);
+    let named = lsp::workspace_info(user, lang, stored(doc.file), stored(doc.cwd), dir, root_directories);
+    documents[index].named_root = named;
+    if stored(doc.root) != dir {
+        release_bytes(doc.root);
+        documents[index].root = retain_bytes(dir);
+    }
     // Session-local overrides outrank user config and the default registry.
     for j in overrides.len {
         let o = overrides[overrides.len - j - 1];
@@ -358,23 +417,23 @@ fn prioritize_providers() {
     sort(connections[..]) { a, b => weight(a) < weight(b) };
 }
 
-fn start_servers(only: const u8[:] = "") {
+fn start_servers(only: const u8[:] = "", restart: bool = false) {
     if foreground < 0 || !lsp_enabled { return; }
     var user: u8[>..] = [];
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     bind_document(foreground, user, only, true);
-    bind_hidden(only);
+    bind_hidden(only, restart);
 }
 
-fn bind_hidden(only: const u8[:]) {
+fn bind_hidden(only: const u8[:], restart: bool = false) {
     var user: u8[>..] = [];
-    // Re-associate already open buffers after restarting a server. Limit this
-    // pass to existing connections so hidden files never displace active ones.
+    // A restart refreshes open documents in all workspaces. During normal
+    // focus changes reuse existing connections without extra launches.
     for doc, i in documents {
         if i == foreground || doc.version < 0 { continue; }
         user.clear();
         lsp::language_config(stored(doc.cwd), stored(doc.file), trusted, user);
-        bind_document(i, user, only, false);
+        bind_document(i, user, only, restart);
     }
 }
 

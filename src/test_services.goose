@@ -1345,7 +1345,15 @@ fn test_multiple_providers(directory: const u8[:]) {
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
     issue("hover");
     assert(svc::result.popup == "First");
+    // A name stopped before a new document is opened stays stopped.
+    var fresh: u8[>..] = [];
+    format(fresh, directory, "/third.test");
+    svc::sync(fresh, "💡 pr\npr\n", "paired", directory);
+    issue("hover");
+    assert(svc::result.popup == "First");
+    assert(svc::blocked("second"));
     svc::stop();
+    assert(!svc::blocked("second"));
     print("Multiple language server integration passed");
 }
 
@@ -2437,12 +2445,58 @@ fn test_link_ranges() {
     assert(current.len == 0);
 }
 
+fn test_workspaces(root: const u8[:]) {
+    var mode: u8[>..] = [];
+    assert(env("GOOSELIX_TEST_WORKSPACE_MODE", mode));
+    let solo = mode == "solo";
+    var a: u8[>..] = [];
+    var b: u8[>..] = [];
+    var c: u8[>..] = [];
+    var d: u8[>..] = [];
+    format(a, root, "/alpha/a.ws");
+    format(b, root, "/beta space/b.ws");
+    format(c, root, "/gamma/c.ws");
+    format(d, root, "/d.ws");
+    // Open two workspaces before the first server has sent capabilities.
+    svc::sync(a, "one\n", "roots", root);
+    svc::sync(b, "one\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "b.ws" } else { "a.ws,b.ws" }));
+    svc::sync(c, "one\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws" }));
+    svc::sync(a, "one\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "a.ws" } else { "a.ws,b.ws,c.ws" }));
+    svc::clear_result();
+    assert(svc::command("lsp-stop", "session", 0, 0, 0));
+    for connection in svc::connections { assert(connection.wire.handle <= 0); }
+    // A fourth file with no root markers must respect the stop tombstone.
+    svc::sync(d, "one\n", "roots", root);
+    for connection in svc::connections { assert(connection.wire.handle <= 0); }
+    assert(svc::command("lsp-restart", "session", 0, 0, 0));
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "d.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
+    svc::sync(b, "one\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "b.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
+    svc::sync(a, "one\n", "roots", root);
+    issue("hover", "", 0);
+    svc::sync(c, "one\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
+    svc::stop();
+    print("Workspace folder integration passed (", mode, ")");
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
+    var workspaces: u8[>..] = [];
+    if env("GOOSELIX_TEST_WORKSPACES", workspaces) { test_workspaces(workspaces); return; }
     var pull: u8[>..] = [];
     if env("GOOSELIX_TEST_PULL", pull) { test_pull(pull); return; }
     var save: u8[>..] = [];
