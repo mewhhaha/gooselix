@@ -147,7 +147,35 @@ fn highlight_precedence() {
     }
 }
 
+// Go inserts invisible terminators. A byte seek into one of these
+// gaps can fail while many later siblings still overlap the request.
+fn hidden_terminators() {
+    var text: u8[>..] = [];
+    text.append("package main\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\n");
+    for _ in 12 { text.append("type Point struct {\n\tX int\n\tY int\n}\n\n"); }
+    var layers: ts::Layer[>..] = [];
+    var spans: ts::Span[>..] = [];
+    var nodes: ts::Node[>..] = [];
+    var window: ts::Node[>..] = [];
+    assert(ts::layers("go",text,0,text.len,2450,layers,spans));
+    assert(ts::layer_nodes(layers[0],spans,text,nodes,0,text.len,2450));
+    for first in text.len {
+        let past = min(text.len,first+64);
+        window.clear();
+        assert(ts::layer_nodes(layers[0],spans,text,window,first,past,2450));
+        var n = 0;
+        for &node in nodes {
+            if node.start >= past || node.end <= first { continue; }
+            while n < window.len && window[n].end <= first { n += 1; }
+            assert(n < window.len);
+            assert(window[n].kind == node.kind && window[n].start == node.start && window[n].end == node.end);
+            n += 1;
+        }
+    }
+}
+
 fn additional_languages() {
+    hidden_terminators();
     combined_layers();
     indexed_combined();
     highlight_precedence();

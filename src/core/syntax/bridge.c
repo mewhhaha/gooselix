@@ -136,8 +136,20 @@ static bool first_child(TSTreeCursor *cursor, TSNode node, uint32_t first, uint3
     if (ts_node_start_byte(node) > past) return false;
     if (ts_node_end_byte(node) < first) return ts_tree_cursor_goto_last_child(cursor);
     if (ts_node_start_byte(node) >= first) return ts_tree_cursor_goto_first_child(cursor);
-    if (ts_tree_cursor_goto_first_child_for_byte(cursor, first - 1) < 0)
-        return ts_tree_cursor_goto_last_child(cursor);
+    if (ts_tree_cursor_goto_first_child_for_byte(cursor, first - 1) < 0) {
+        if (!ts_tree_cursor_goto_last_child(cursor)) return false;
+        if (ts_node_end_byte(ts_tree_cursor_current_node(cursor)) < first) return true;
+        /* A hidden subtree may end with an invisible terminator. A seek
+         * into that gap fails even when later visible siblings exist.
+         * Back up to a visible predecessor before resuming preorder. */
+        ts_tree_cursor_goto_parent(cursor);
+        uint32_t start = ts_node_start_byte(node);
+        for (uint32_t step = 2; step && step < first - start; step *= 2) {
+            if (ts_tree_cursor_goto_first_child_for_byte(cursor, first - step) >= 0)
+                return true;
+        }
+        return ts_tree_cursor_goto_first_child(cursor);
+    }
     ts_tree_cursor_goto_previous_sibling(cursor);
     return true;
 }
