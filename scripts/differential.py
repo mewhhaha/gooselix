@@ -353,7 +353,11 @@ def compare(args, work, oracle):
                           timeout=300, check=True)
     actual = [json.loads(line) for line in proc.stdout.splitlines()]
     assert len(actual) == len(cases)
-    chunks = [cases[i:i+100] for i in range(0, len(cases), 100)]
+    # A heavily loaded reference process can stall after about 50
+    # Application instances accumulate global handlers. Keep a margin
+    # below that point instead of retrying full 30-second timeouts.
+    batch = 32
+    chunks = [cases[i:i+batch] for i in range(0, len(cases), batch)]
     with ThreadPoolExecutor(args.jobs) as pool:
         groups = pool.map(lambda group: reference(oracle, group, work), chunks)
         expected = [entry for group in groups for entry in group]

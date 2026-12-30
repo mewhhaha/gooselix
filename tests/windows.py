@@ -105,6 +105,11 @@ def check_boundaries(work):
         ([[2, 0], [3, 6]], "2o<A-d>é<down><backspace>X<C-w><esc>u"),
         ([[2, 0], [3, 6]], "2o<A-del><space><C-w><down><backspace><A-d>中<C-w><esc>"),
         ([[17, 0]], '2o<down><backspace><A-d><A-del>"<esc>'),
+        ([[17, 17]], "2o<right>u<A-backspace><backspace>u<C-u>,X<C-d><esc>uuU"),
+        ([[2, 0], [3, 6]], "2o<end><A-del><right><C-h><right>*<up><esc>uuU"),
+        ([[8, 8]], "n<A-C>2wmmi<backspace><esc>y"),
+        ([[17, 0]], "2o,<C-w><down>]<A-backspace><S-backspace><esc>u"),
+        ([[17, 17]], "2o<down><S-backspace><right><left><C-s><tab><esc>"),
     ]:
         cases.append(dict(input=text, ranges=ranges, primary=len(ranges) - 1, keys=keys))
     cases.append(dict(input="one\n👩‍💻", ranges=[[4, 15], [15, 15]], primary=0, keys="i<backspace><esc>"))

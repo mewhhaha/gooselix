@@ -112,6 +112,8 @@ python3 scripts/differential.py ../helix --windows-only
 python3 scripts/differential.py ../helix --commands --windows --random 25000 --seed 13447 --insert 16000 --insert-seed 3905
 python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 223321 --insert 55000 --insert-seed 82941 --jobs 2
 python3 scripts/differential.py ../helix --commands --windows --random 74000 --seed 654211 --insert 65000 --insert-seed 278001 --jobs 2
+python3 scripts/differential.py ../helix --commands --windows --random 54000 --seed 9876512 --insert 34000 --insert-seed 77192 --jobs 2
+python3 scripts/differential.py ../helix --commands --windows --random 43000 --seed 920661 --insert 55000 --insert-seed 191830 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares final text, directed ranges, primary selection and mode on 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -130,7 +132,9 @@ The sixth command ran 118,986 comparisons with no differences. Four additional i
 
 The seventh command produced 157,988 matching comparisons after fixing insertion next to another cursor that stepped over a closing pair. One match involved a variable Rust search result. Two additional inputs hit the Rust grapheme assertion.
 
-The offline suite also checks nine inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
+The last two commands produced 106,988 and 116,987 matching comparisons. One result from the eighth run matched on retry due to the order of alternatives in Rust's search. Two further inputs in that run and three in the ninth triggered the same grapheme assertion.
+
+The offline suite also checks fourteen inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
 The startup tests exercise 142 file placements and 15 argument errors. The file cases cover alternate spellings of a path, multiple cursor positions, line numbers, UTF-8 data, split windows and literal filenames that resemble options. To run both executables use `python3 -B tests/startup.py --reference ../helix/target/debug/hx` with an interactive Helix build. The test edits the selections and verifies the saved file in a temporary directory.
 
