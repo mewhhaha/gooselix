@@ -174,12 +174,16 @@ Control bytes such as ESC and backspace appear as visible symbols so
 command output cannot change the terminal state.
 
 In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
-to select a suggestion. The temporary view applies a replacement at each
+to select a suggestion. The menu shows up to ten rows at once and keeps
+all matching language-server items available for navigation. Each response
+sets the menu's column widths, including labels hidden by the current
+filter. Changing the selection reuses that measurement and the row index.
+The temporary view applies a replacement at each
 matching cursor and shows the first snippet placeholder. The normal
 pointer controls work in the temporary view, including selection inside
 inserted text. The preview leaves history and the language server's
-document unchanged. `Ctrl-c` restores the selection and viewport from
-before the preview. Typing
+document unchanged. `Ctrl-c` restores the original selection. Horizontal
+scrolling follows the cursor through previews and cancellation. Typing
 accepts the item and then inserts the typed character. Set
 `editor.preview-completion-insert = false` to disable the preview.
 Completion documentation uses the area to the right of the menu when
@@ -554,7 +558,8 @@ subtree sizes for highlight priority. Run `-g build` for parent metadata.
   An optional second argument such as `src/term/ui/document.goose`
   supplies a real source file for the split tests. The paired timings
   compare full redraws with cached redraws, cold and warm picker rows,
-  and scrolling a detailed signature while completion documentation
+  navigation in a 25,000-item completion menu, and scrolling a detailed
+  signature while completion documentation
   remains open. Each pair checks the total number of terminal bytes emitted.
   Timings depend on the machine and the selected runtime.
 

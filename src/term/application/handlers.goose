@@ -212,7 +212,9 @@ fn dismiss_completion(e: Editor&) {
 }
 
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
-    let n = line::count(e.completion_items);
+    // Completion labels and actions are built together. Counting the
+    // rendered label bytes on every Ctrl-N would scan the whole response.
+    let n = svc::menu.items.len;
     if n < 1 { dismiss_completion(e); return false; }
     if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
         e.completion_selected = (e.completion_selected+1)%n;

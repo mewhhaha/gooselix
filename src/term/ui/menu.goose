@@ -7,57 +7,58 @@ import term.ui.popup;
 
 // All rows contribute to column widths, even outside the viewport.
 // Reuse that measurement while moving through an unchanged candidate set.
-fn menu_metrics(f: Frame&, items: const u8[:], rows: TextLine[>..]&, widths: i64[>..]&) {
-    if items.len > 0 && f.menu_source == items {
-        rows.append(f.menu_items);
-        widths.append(f.menu_columns);
-        return;
-    }
-    item_lines(items,rows);
-    table_columns(items,rows,widths);
+fn menu_metrics(f: Frame&, items: const u8[:], revision: i64 = -1) {
+    if revision >= 0 && revision == f.menu_revision { return; }
+    if revision < 0 && items.len > 0 && f.menu_source == items { return; }
+    if revision != f.menu_revision { f.menu_scroll = 0; }
+    f.menu_revision = revision;
+    item_lines(items,f.menu_items);
+    table_columns(items,f.menu_items,f.menu_columns);
     f.menu_source.clear();
-    if items.len <= 524288 && rows.len <= 16384 && widths.len <= 256 {
+    if revision < 0 && items.len <= 524288 && f.menu_items.len <= 16384 && f.menu_columns.len <= 256 {
         f.menu_source.append(items);
-        f.menu_items.clear();
-        f.menu_items.append(rows);
-        f.menu_columns.clear();
-        f.menu_columns.append(widths);
     }
 }
 
 fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = false,
-        styles: const i64[:] = []) -> Rect {
-    var rows: TextLine[>..] = [];
+        styles: const i64[:] = [], columns: i64[2] = [0;2], revision: i64 = -1) -> Rect {
+    menu_metrics(f,items,revision);
+    if f.menu_items.len == 0 { return Rect {}; }
     var widths: i64[>..] = [];
-    menu_metrics(f,items,rows,widths);
-    if rows.len == 0 { return Rect {}; }
-    if completion_items && widths.len >= 2 && widths[1] < 7 {
+    widths.append(f.menu_columns);
+    if completion_items {
+        // Even a server that omits the kind supplies two logical cells.
+        if widths.len == 1 { widths.push(0); }
+        widths[0] = max(widths[0],columns[0]);
+        widths[1] = max(widths[1],columns[1]);
+    }
+    if completion_items && revision < 0 && widths.len >= 2 && widths[1] < 7 {
         // The extra space and swatch count toward the shared kind column,
         // even if the corresponding color is currently off-screen.
         for value in styles { if value >= 0 { widths[1] = 7; break; } }
     }
     let limit,draw = popup_limits(f,false,menu_border());
-    let height = min(min(10,rows.len),limit.height);
-    let overflow = rows.len > height;
+    let height = min(min(10,f.menu_items.len),limit.height);
+    let overflow = f.menu_items.len > height;
     let width = min(limit.width,table_width(widths)+2+(if overflow { 1 } else { 0 }));
     let border = if draw { 2 } else { 0 };
     let a = popup_area(f,width+border,height+border,false);
     let base = themed(f,"ui.menu");
     let contents = if draw { bordered(f,a,"",base,base) } else { a };
     if area(contents) == 0 { return a; }
-    menu_rows(f,contents,items,rows,widths,selected,draw,completion_items,styles);
+    menu_rows(f,contents,items,widths,selected,draw,completion_items,styles);
     a
 }
 
-fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], rows: const TextLine[:],
-             widths: const i64[:], selected: i64, draw: bool, completion_items: bool = false,
+fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], widths: const i64[:],
+             selected: i64, draw: bool, completion_items: bool = false,
              styles: const i64[:] = []) {
     let base = themed(f,"ui.menu");
     fill(f,contents,base);
     let focus = patch(base,get_style(f.theme,"ui.menu.selected"));
-    let first = list_bounds(f,contents,rows.len,selected,false);
-    for i in first..min(first+contents.height,rows.len) {
-        let row = rows[i];
+    let first = list_bounds(f,contents,f.menu_items.len,selected,false);
+    for i in first..min(first+contents.height,f.menu_items.len) {
+        let row = f.menu_items[i];
         let value = items[row.start..row.end];
         let y = contents.y+i-first;
         let line = rect(contents.x,y,contents.width,1);
@@ -71,7 +72,7 @@ fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], rows: const TextLine
             completion_row(f,text,value,widths,base,focus_style,metadata);
         }
     }
-    if rows.len > contents.height { scrollbar(f,contents,rows.len,first,base,draw); }
+    if f.menu_items.len > contents.height { scrollbar(f,contents,f.menu_items.len,first,base,draw); }
 }
 
 // CompletionItem::format in helix-term/src/ui/completion.rs. Plain and

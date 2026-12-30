@@ -273,11 +273,14 @@ fn render_completions(cursor: i64, incremental: bool) {
             let item = svc_pool::view(completion_items, queue.items)[ranked.order];
             let kind = lsp::completion_kind(item.kind);
             add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
-                index: cursor, provider: queue.provider, .. }, cached_field(queue, item.encoded));
+                index: cursor, provider: queue.provider, completion_queue: -ranked.priority, .. });
+            // Keep the entire match list navigable without copying every
+            // label's documentation and edits again on each filter change.
+            menu.items[menu.items.len-1].a = item.encoded.a;
+            menu.items[menu.items.len-1].b = item.encoded.b;
             menu.styles.push(item.style);
             if kind.len > 0 { format(result.menu, "\t", kind); }
         }
-        if menu.items.len == 512 { break; }
     }
 }
 
@@ -308,7 +311,7 @@ fn preview_resolution(index: i64, item: Item) {
             let _ = rpc::cancel(c.wire, r.id);
         }
         let meta = rpc::Request { cursor: item.index, version: buffer.version, context: index + 1, .. };
-        let request = rpc::request(c.wire, lsp_request::ResolveCompletionItem, menu.data[item.a..item.b], meta);
+        let request = rpc::request(c.wire, lsp_request::ResolveCompletionItem, completion_payload(item), meta);
         if request > 0 { menu.items[index].pending = request; }
         else { menu.items[index].resolved = true; }
         return;
@@ -327,6 +330,7 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::Node?) {
     rpc::value(menu.data, value);
     menu.items[index].a = at;
     menu.items[index].b = menu.data.len;
+    menu.items[index].completion_queue = -1;
     event::request_redraw(redraw);
 }
 
@@ -340,7 +344,7 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     preview_resolution(index, item);
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let value, err = json::parse(menu.data[item.a..item.b], parsed, decoded);
+    let value, err = json::parse(completion_payload(item), parsed, decoded);
     if err.len > 0 { return false; }
     let detail = rpc::string(value, "detail");
     let start = out.len;
@@ -444,7 +448,7 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
        (menu.version >= 0 && menu.version != buffer.version) { return -1; }
     let item = menu.items[index];
     if item.kind != ItemKind.Completion { return -1; }
-    let bytes = menu.data[item.a..item.b];
+    let bytes = completion_payload(item);
     var ranges: hx::Range[>..] = [];
     if item.row != 0 {
         let primary = completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);

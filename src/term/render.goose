@@ -22,6 +22,7 @@ import term.commands.complete;
 import term.commands.movement;
 import term.ui.bufferline;
 import term.ui.lsp.hover;
+import term.ui.lsp.completion;
 import lsp.hover;
 import term.ui.lsp.signature_help;
 import lsp.decorations;
@@ -225,7 +226,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     } else if e.completion {
         var docs: u8[>..] = [];
         let _ = svc::completion_documentation(e.completion_selected,docs);
-        tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles());
+        tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles(),
+                        tui::completion_columns(),svc::menu.revision);
         e.completion_height = max(1,f.list_area.height);
     }
     if e.picker.len == 0 && !e.service_dialog && e.popup.len > 0 &&

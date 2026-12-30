@@ -11,6 +11,7 @@ import stdx.pool;
 import core.transaction;
 import lsp.reports;
 import lsp.filter;
+import term.ui.lsp.completion;
 import lsp.path;
 import lsp.save;
 import lsp.word_index;
@@ -2725,6 +2726,39 @@ fn test_completion_rank() {
     svc::dismiss();
 }
 
+fn test_large_completion_menu() {
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    var source: u8[>..] = [];
+    source.append("[{\"label\":\"hidden界label\",\"kind\":25},");
+    for i in 2500 {
+        if i > 0 { source.push(','); }
+        format(source,"{\"label\":\"pr",10000+i,"\",\"kind\":2,\"documentation\":\"help ",i,"\"}");
+    }
+    source.push(']');
+    let root, err = json::parse(source,nodes,decoded);
+    assert(err.len == 0);
+    svc::complete(root,2);
+    assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
+    assert(svc::completion_styles().len == 2500);
+    assert(tui::completion_columns() == [13,10]);
+    var docs: u8[>..] = [];
+    assert(svc::completion_documentation(2499,docs) && docs == "help 2499");
+    var preview: u8[>..] = [];
+    let first,last = svc::completion_preview(2499,preview);
+    assert(first == 0 && last == 2 && preview == "pr12499");
+    let old = svc::menu.revision;
+    svc::render_completions(2,true);
+    assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
+    assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
+    svc::clear_result();
+    svc::dismiss();
+    assert(tui::completion_columns() == [0;2]);
+}
+
 fn test_path_prefix() {
     assert(completion::path_prefix("abc ./folder/file", 17) == "./folder/file");
     assert(completion::path_prefix("foo=/bar/é", 11) == "/bar/é");
@@ -3450,7 +3484,7 @@ fn test_sessions(root: const u8[:]) {
         let n = 6 - i;
         expected.clear();
         format(expected, "\"label\":\"peer", n, "\"");
-        assert(find(svc::menu.data[item.a..item.b], expected) >= 0);
+        assert(find(svc::completion_payload(item), expected) >= 0);
         let style = 0xff00 + n + (if n % 2 == 1 { 0x1000000 } else { 0 });
         assert(svc::completion_styles()[i] == style);
         assert(svc::completion_offsets(item.provider).len == 1);
@@ -3950,6 +3984,7 @@ fn main() {
     test_dialog_menu();
     test_word_preview();
     test_completion_rank();
+    test_large_completion_menu();
     test_completion_styles();
     test_path_prefix();
     test_path_edits();

@@ -175,8 +175,42 @@ fn main() {
     if arg_count() > 2 { arg(2,source); }
     split_frames(source);
     picker_frames();
+    completion_frames(25000);
     popup_frames();
     ts::shutdown();
+}
+
+// Changing the selection leaves the full provider response in place.
+// Compare the cost of rebuilding the row index with ten-row repaints.
+fn completion_frames(count: i64) {
+    let frames = 32;
+    var labels: u8[>..] = [];
+    for i in count {
+        if i > 0 { labels.push('\n'); }
+        format(labels,"generated_method_",i,"\tmethod");
+    }
+    var baseline = 0;
+    var out: u8[>..] = [];
+    for cached in [false,true] {
+        var f = tui::Frame {};
+        var start = 0;
+        var emitted = 0;
+        for i in frames+1 {
+            tui::begin_frame(f,144,36,"default");
+            tui::set_cursor(f,14,6,tui::BAR);
+            let revision = if cached { 0 } else { i };
+            tui::completion(f,labels,i+10,"",[],[28,10],revision);
+            assert(f.list_count == count && f.list_offset == i+1);
+            out.clear();
+            tui::end_frame(f,out);
+            if i == 0 { start = clock_ns(); }
+            else { emitted += out.len; }
+        }
+        if cached { assert(emitted == baseline); }
+        else { baseline = emitted; }
+        print("Completion ",count," rows, cached ",cached," ",
+              (clock_ns()-start)/1000/frames," us/frame  ",emitted/frames," bytes/frame");
+    }
 }
 
 // The two simultaneously visible cards have different widths and content.

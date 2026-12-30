@@ -258,7 +258,7 @@ fn accept(index: i64) {
     }
     let item = menu.items[index];
     var bytes: u8[>..] = [];
-    bytes.append(menu.data[item.a..item.b]);
+    bytes.append(completion_payload(item));
     dismiss();
     if !language_item(item, bytes) { dap::accept(item, bytes); }
 }

@@ -155,6 +155,9 @@ struct Item {
     start: i64 = -1, end: i64 = -1,
     row: i64 = 0, col: i64 = 0, last_row: i64 = -1, last_col: i64 = -1,
     index: i64 = 0, provider: i64 = 0,
+    // For unresolved LSP completions a..b points into the retained server
+    // response. Other actions and resolved items own bytes in Menu.data.
+    completion_queue: i64 = -1,
     pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
 }
 
@@ -162,6 +165,7 @@ root struct Menu {
     styles: i64[>..] = [],
     items: Item[>..] = [],
     data: u8[>..] = [],
+    revision: i64 = 0,
     version: i64 = -1,
     dynamic_symbols: bool = false,
     syntax_search: bool = false, changed_files: bool = false,
@@ -183,6 +187,7 @@ fn dismiss() {
 
 fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     dismiss();
+    menu.revision += 1;
     menu.version = version;
     result.title.clear();
     result.title.append(title);

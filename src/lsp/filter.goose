@@ -23,6 +23,7 @@ struct CompletionQueue {
 }
 
 var completion_queues: CompletionQueue[>..] = [];
+var completion_options_revision: i64 = 0;
 var completion_data = slice_pool<u8> {};
 var completion_items = slice_pool<CachedCompletion> {};
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
@@ -41,6 +42,24 @@ fn cached_field(queue: const CompletionQueue&, span: CompletionSpan) -> const u8
     svc_pool::view(completion_data, queue.data)[span.a..span.b]
 }
 
+// Enumerate the unfiltered set just once per provider update. The
+// frontend measures labels even if the current filter hides them.
+fn each_completion_option<F>() {
+    for &queue in completion_queues {
+        for item in svc_pool::view(completion_items, queue.items) {
+            F(cached_field(queue,item.label),lsp::completion_kind(item.kind),item.style);
+        }
+    }
+}
+
+fn completion_payload(item: Item) -> const u8[:] {
+    if item.completion_queue < 0 { return menu.data[item.a..item.b]; }
+    if item.completion_queue >= completion_queues.len { return ""; }
+    let queue .= completion_queues[item.completion_queue];
+    if queue.provider != item.provider { return ""; }
+    cached_field(queue,CompletionSpan { item.a,item.b })
+}
+
 fn reset_queue(queue: CompletionQueue&) {
     svc_pool::release(completion_data, queue.data);
     svc_pool::release(completion_items, queue.items);
@@ -49,6 +68,7 @@ fn reset_queue(queue: CompletionQueue&) {
 }
 
 fn clear_completion_cache() {
+    completion_options_revision += 1;
     for &queue in completion_queues { reset_queue(queue); }
     completion_queues.clear();
     filter_version = -1;
@@ -77,6 +97,7 @@ fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
 }
 
 fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) {
+    completion_options_revision += 1;
     queue.provider = source.provider;
     queue.incomplete = rpc::boolean(source.value, "isIncomplete");
     queue.encoding = buffer.encoding;

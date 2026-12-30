@@ -74,6 +74,7 @@ fn main() {
     test_command_suggestions();
     test_bufferline();
     test_modal_select();
+    test_menu_metrics();
     test_completion_preview();
     test_queries();
     test_injection_aliases();
@@ -2386,6 +2387,34 @@ fn test_modal_select() {
     assert(f.list_count == 2 && f.list_area == tui::rect(15,3,18,2));
     assert(tui::item_at(f,16,4) == 1 && tui::cell_at(f,16,4).glyph == 'E');
     assert(tui::cell_at(f,16,4).style.bg == selected.style.bg);
+}
+
+fn test_menu_metrics() {
+    var f = tui::Frame {};
+    var items: u8[>..] = [];
+    for i in 2500 {
+        if i > 0 { items.push('\n'); }
+        format(items,"entry",i,"\tmethod");
+    }
+    // An option hidden by the fuzzy query determines both column widths.
+    // Moving the cursor should only reformat the ten displayed entries.
+    for selected in [0,2499,2498,1] {
+        tui::begin_frame(f,92,24,"default");
+        tui::set_cursor(f,5,0,tui::BLOCK);
+        tui::completion(f,items,selected,"",[],[26,10],100);
+        assert(f.list_count == 2500 && f.list_area.width == 40 && f.list_area.height == 10);
+        assert(f.menu_source.len == 0 && f.menu_revision == 100);
+        let line = f.list_area.y+selected-f.list_offset;
+        assert(tui::cell_at(f,f.list_area.x+28,line).glyph == 'm');
+        assert(tui::item_at(f,6,line) == selected);
+    }
+    // A replacement from the server invalidates the original offsets.
+    // Completion items with no reported kind retain an empty second cell.
+    tui::begin_frame(f,92,24,"default");
+    tui::set_cursor(f,5,0,tui::BLOCK);
+    tui::completion(f,"foo\nfood",1,"",[],[0;2],101);
+    assert(f.list_count == 2 && f.list_area.width == 7 && f.list_offset == 0);
+    assert(tui::item_at(f,6,2) == 1 && tui::cell_at(f,9,2).glyph == 'd');
 }
 
 fn check_visual_offsets(text: const u8[:], hints: const tui::Inlay[:], opts: const tui::Options&,

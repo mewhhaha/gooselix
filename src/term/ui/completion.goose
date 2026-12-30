@@ -5,7 +5,7 @@ import std;
 import term.ui.menu;
 
 fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:] = "",
-              styles: const i64[:] = []) {
+              styles: const i64[:] = [], columns: i64[2] = [0;2], revision: i64 = -1) {
     if items.len == 0 { return; }
     // The trigger column survives provisional insertion on this row.
     // Moving to a different visual line reanchors the popup.
@@ -16,10 +16,12 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     f.completion_visible = true;
     f.completion_index = selected;
     f.cursor = f.completion_anchor;
-    let a = menu(f,items,selected,true,styles);
+    let a = menu(f,items,selected,true,styles,columns,revision);
     f.completion_area = a;
     f.cursor = actual;
-    if documentation.len == 0 || area(a) == 0 { return; }
+    // On a very short terminal the menu can have zero rows while
+    // documentation still fits below the cursor.
+    if documentation.len == 0 || f.bounds.width <= 2 { return; }
     let available = clip_bottom(f.bounds,1);
     let right_space = right(available) - right(a);
     var doc = Markdown {};

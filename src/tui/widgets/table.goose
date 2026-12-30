@@ -17,7 +17,11 @@ fn table_columns(items: const u8[:], rows: const TextLine[:], widths: i64[>..]&)
         for i in row.start..row.end + 1 {
             if i == row.end || items[i] == '\t' {
                 if widths.len == col { widths.push(0); }
-                widths[col] = max(widths[col], text_width(items[start..i]));
+                // Cells contain no tabs. Their UTF-8 byte length bounds
+                // their display width, even for wide graphemes.
+                if i-start > widths[col] {
+                    widths[col] = max(widths[col],text_width(items[start..i]));
+                }
                 start = i + 1;
                 col += 1;
             }

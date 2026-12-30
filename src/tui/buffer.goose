@@ -225,6 +225,7 @@ root struct Frame {
     menu_scroll: i64 = 0,
     menu_visible: bool = false,
     menu_source: u8[>..] = [],
+    menu_revision: i64 = -1,
     menu_items: TextLine[>..] = [],
     menu_columns: i64[>..] = [],
     picker_table: u8[..64] = "",
@@ -416,7 +417,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.completion_area = Rect {};
     f.cursor = Cursor {};
     f.cursor_target = CursorTarget {};
-    if !f.menu_visible { f.menu_scroll = 0; f.menu_source.clear(); }
+    if !f.menu_visible { f.menu_scroll = 0; f.menu_source.clear(); f.menu_revision = -1; }
     f.menu_visible = false;
     if !f.picker_visible {
         f.picker_table.clear();

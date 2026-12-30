@@ -139,6 +139,10 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         f.provisional_primary = active;
     }
     draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
+    // The savepoint restores text and selection. Its horizontal viewport
+    // still tracks the preview cursor, including between a long suggestion
+    // and a short one. Explicit mouse scrolling stays in the virtual view.
+    if !f.provisional_mouse && options.follow_cursor { vp.left = transient.left; }
     f.provisional = true;
     f.provisional_view = transient;
     f.provisional_revision = opts.revision;

@@ -14,15 +14,13 @@ fn select_dialog(f: Frame&, message: const u8[:], options: const u8[:], selected
         let _ = menu(f,options,selected);
         return;
     }
-    var choices: TextLine[>..] = [];
-    var widths: i64[>..] = [];
-    menu_metrics(f,options,choices,widths);
-    if choices.len == 0 { return; }
+    menu_metrics(f,options);
+    if f.menu_items.len == 0 { return; }
     let room = min(80,max(1,min(a.width-4,a.width*80/100)));
     var rows: TextLine[>..] = [];
     let message_width = plain_layout(message,room,rows);
     let width = min(a.width,message_width+4);
-    let menu_height = min(choices.len,min(10,max(1,a.height-3)));
+    let menu_height = min(f.menu_items.len,min(10,max(1,a.height-3)));
     let height = min(a.height,rows.len+2+menu_height);
     let x = a.x+a.width/2-width/2;
     let y = a.y+a.height/2-height/2;
@@ -33,7 +31,7 @@ fn select_dialog(f: Frame&, message: const u8[:], options: const u8[:], selected
         plain_text(f,text,message,rows,f.base);
     }
     let menu_area = rect(x,bottom(box),width,menu_height);
-    menu_rows(f,menu_area,options,choices,widths,clamp(selected,0,choices.len-1),menu_border());
+    menu_rows(f,menu_area,options,f.menu_columns,clamp(selected,0,f.menu_items.len-1),menu_border());
 }
 
 fn workspace_trust(f: Frame&, selected: i64) {
