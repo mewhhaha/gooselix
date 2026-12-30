@@ -17,12 +17,17 @@ fn diagnostic_batch(fresh: diagnostic::Diagnostics&, path: const u8[:], identifi
     DiagnosticBatch { diagnostic::store(fresh, path), diagnostic::store(fresh, identifier), server, maximum }
 }
 
+struct PreparedTags {
+    supplied: bool = false, values: const u8[:] = "",
+    unnecessary: bool = false, deprecated: bool = false,
+}
+
 // Keep one copy of the URI and identifier for each provider, regardless of
 // the number of messages. An oversized provider leaves the previous list intact.
 fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatch, cursor: PositionCursor&,
                      fresh: diagnostic::Diagnostics&, partial: i64&, deadline_ns: i64,
                      unchanged: const u8[:] = "", wire_code: const u8[:] = "",
-                     wire_data: const u8[:] = "") -> diagnostic::Stored {
+                     wire_data: const u8[:] = "", tags: PreparedTags = PreparedTags {}) -> diagnostic::Stored {
     let level = rpc::integer(item, "severity");
     if level > batch.maximum && level <= 4 { return diagnostic::Stored.Ready; }
     let source, present = json::as_string(json::member(item, "source"));
@@ -40,7 +45,7 @@ fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatc
     if partial < 0 { partial = fresh.data.len; }
     var at = partial;
     if fresh.entries.len >= unix::document_limit() / 192 ||
-       at + message.len + source.len + encoded_code.len + encoded_data.len > unix::document_limit() {
+       at + message.len + source.len + encoded_code.len + encoded_data.len + tags.values.len > unix::document_limit() {
         return diagnostic::Stored.Overflow;
     }
     var d = diagnostic::Diagnostic {
@@ -59,21 +64,29 @@ fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatc
        !diagnostic::store_until(fresh, encoded_data, at, d.data, deadline_ns) {
         return diagnostic::Stored.Pending;
     }
-    partial = -1;
     // Rendering uses the two flags. A code action also needs the
     // recognized tags in their original order, including duplicates.
-    let first_tag = fresh.data.len;
-    var tag .= rpc::first(json::member(item, "tags"));
-    while tag {
-        let kind = rpc::number(tag);
-        if kind == 1 || kind == 2 {
-            if fresh.data.len == unix::document_limit() { return diagnostic::Stored.Overflow; }
-            fresh.data.push(kind as u8);
-            if kind == 1 { d.unnecessary = true; } else { d.deprecated = true; }
+    if tags.supplied {
+        if !diagnostic::store_until(fresh, tags.values, at, d.tags, deadline_ns) {
+            return diagnostic::Stored.Pending;
         }
-        tag .= tag.next;
+        d.unnecessary = tags.unnecessary;
+        d.deprecated = tags.deprecated;
+    } else {
+        let first_tag = fresh.data.len;
+        var tag .= rpc::first(json::member(item, "tags"));
+        while tag {
+            let kind = rpc::number(tag);
+            if kind == 1 || kind == 2 {
+                if fresh.data.len == unix::document_limit() { return diagnostic::Stored.Overflow; }
+                fresh.data.push(kind as u8);
+                if kind == 1 { d.unnecessary = true; } else { d.deprecated = true; }
+            }
+            tag .= tag.next;
+        }
+        d.tags = diagnostic::Field { first_tag, fresh.data.len };
     }
-    d.tags = diagnostic::Field { first_tag, fresh.data.len };
+    partial = -1;
     // A small synchronous report has no wire offsets. Keep its original
     // serialization path, including when restoring a stored report.
     if encoded_code.len == 0 && rpc::nonnull(code) {

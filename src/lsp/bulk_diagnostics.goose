@@ -10,7 +10,13 @@ import lsp.incoming;
 import stdx.order;
 import lsp.persistent;
 
+struct MetadataScan {
+    started: bool = false, tag: i64 = -1, note: i64 = -1,
+    unnecessary: bool = false, deprecated: bool = false,
+}
+
 struct DiagnosticWork {
+    metadata: MetadataScan = MetadataScan {},
     ticket: i64 = 0, index: i64 = -1, active: bool = false,
     revision: i64 = -1, maximum: i64 = 4,
     path: diagnostic::Field = diagnostic::Field {},
@@ -26,6 +32,45 @@ var staged_merge = diagnostic::Merge {};
 var staged_order = ordering::Order {};
 var staged_cursor = lsp::PositionCursor {};
 var staged_starts: i64[>..] = [];
+
+// A single diagnostic can carry more tags and related locations than
+// an ordinary report has rows. Retain the next node in each list across
+// turns. Keep only the recognized tags needed for code actions.
+var staged_tags: u8[>..] = [];
+
+fn prepare_metadata(check: bool, deadline_ns: i64) -> bool {
+    let scan .= work.metadata;
+    if !scan.started {
+        if check && !diagnostic_batch::valid_fields(incoming::node(work.next)) {
+            work.failed = true;
+            return true;
+        }
+        scan.started = true;
+        staged_tags.clear();
+        scan.tag = incoming::first(incoming::member(work.next, "tags"));
+        if check { scan.note = incoming::first(incoming::member(work.next, "relatedInformation")); }
+    }
+    var steps = 0;
+    while scan.tag >= 0 {
+        let tag .= incoming::node(scan.tag);
+        if check && !diagnostic_batch::signed(tag) { work.failed = true; return true; }
+        let kind = rpc::number(tag);
+        if kind == 1 || kind == 2 {
+            staged_tags.push(kind as u8);
+            if kind == 1 { scan.unnecessary = true; } else { scan.deprecated = true; }
+        }
+        scan.tag = incoming::following(scan.tag);
+        steps++;
+        if (steps & 255) == 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    while scan.note >= 0 {
+        if !diagnostic_batch::valid_note(incoming::node(scan.note)) { work.failed = true; return true; }
+        scan.note = incoming::following(scan.note);
+        steps++;
+        if (steps & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+    }
+    true
+}
 
 fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
     let staged_diagnostics .= pending_diagnostics();
@@ -93,11 +138,8 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     while work.next >= 0 {
         let item .= incoming::node(work.next);
         if work.partial < 0 {
-            if kind == rpc::Kind.Notification && staged_table.label.part == LabelPart.Start &&
-               !diagnostic_batch::valid(item) {
-                work.failed = true;
-                break;
-            }
+            if !prepare_metadata(kind == rpc::Kind.Notification, deadline_ns) { return false; }
+            if work.failed { break; }
             let row = add_diagnostic_row(staged_table, item, deadline_ns);
             if row == svc_pool::Copy.Pending { return false; }
             if row == svc_pool::Copy.NoSpace { work.failed = true; break; }
@@ -108,12 +150,14 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         }
         if active || index >= 0 {
             let fields = incoming::packet.fields[work.ordinal];
+            let tags = lsp::PreparedTags { true, staged_tags, work.metadata.unnecessary, work.metadata.deprecated };
             let copied = lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics,
                                                 work.partial, deadline_ns, "",
-                                                payload[fields.code..fields.code_end], payload[fields.data..fields.data_end]);
+                                                payload[fields.code..fields.code_end], payload[fields.data..fields.data_end], tags);
             if copied == diagnostic::Stored.Pending { return false; }
             if copied == diagnostic::Stored.Overflow { work.failed = true; break; }
         }
+        work.metadata = MetadataScan {};
         work.next = incoming::following(work.next);
         work.ordinal++;
         check++;

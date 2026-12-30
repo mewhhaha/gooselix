@@ -42,7 +42,7 @@ fn range(n: json::WireNode?) -> bool {
 
 // A malformed replacement must never discard the report before it.
 // Opaque diagnostic data has no shape restrictions.
-fn valid(item: json::WireNode?) -> bool {
+fn valid_fields(item: json::WireNode?) -> bool {
     if !range(json::member(item, "range")) || !text(json::member(item, "message")) { return false; }
     let level .= json::member(item, "severity");
     if rpc::nonnull(level) && !signed(level) { return false; }
@@ -54,18 +54,26 @@ fn valid(item: json::WireNode?) -> bool {
     if rpc::nonnull(description) && uri::scheme(rpc::string(description, "href")).len == 0 { return false; }
     let tags .= json::member(item, "tags");
     if rpc::nonnull(tags) && !rpc::array(tags) { return false; }
-    var tag .= rpc::first(tags);
+    let related .= json::member(item, "relatedInformation");
+    !rpc::nonnull(related) || rpc::array(related)
+}
+
+fn valid_note(note: json::WireNode?) -> bool {
+    let location .= json::member(note, "location");
+    text(json::member(note, "message")) && range(json::member(location, "range")) &&
+    uri::scheme(rpc::string(location, "uri")).len > 0
+}
+
+fn valid(item: json::WireNode?) -> bool {
+    if !valid_fields(item) { return false; }
+    var tag .= rpc::first(json::member(item, "tags"));
     while tag {
         if !signed(tag) { return false; }
         tag .= tag.next;
     }
-    let related .= json::member(item, "relatedInformation");
-    if rpc::nonnull(related) && !rpc::array(related) { return false; }
-    var note .= rpc::first(related);
+    var note .= rpc::first(json::member(item, "relatedInformation"));
     while note {
-        let location .= json::member(note, "location");
-        if !text(json::member(note, "message")) || !range(json::member(location, "range")) ||
-           uri::scheme(rpc::string(location, "uri")).len == 0 { return false; }
+        if !valid_note(note) { return false; }
         note .= note.next;
     }
     true

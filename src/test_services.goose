@@ -1508,6 +1508,78 @@ fn test_large_diagnostic_label() {
     svc::set_enabled(true);
 }
 
+fn test_large_diagnostic_metadata() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(false);
+    svc::sync("/notes.txt", "abc xyz\n", "text", "/");
+    var one = svc::Process {};
+    let c = svc::Connection { one.client, one.wire, one.files };
+    c.client.id = 690;
+    c.client.encoding = lsp::OffsetEncoding.Utf16;
+    c.wire.handle = 1;
+    fn queue(text: const u8[:], count: i64, bad_tag: bool, bad_note: bool) {
+        let span = "{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":3}}";
+        var body: u8[>..] = [];
+        body.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",");
+        body.append("\"params\":{\"uri\":\"file:///notes.txt\",\"diagnostics\":[{\"range\":");
+        format(body, span, ",\"message\":\"", text, "\",\"tags\":[");
+        for i in count {
+            if i > 0 { body.push(','); }
+            body.push(('1' + i % 3) as u8);
+        }
+        if bad_tag { body.append(",true"); }
+        body.append("],\"relatedInformation\":[");
+        for i in 701 {
+            if i > 0 { body.push(','); }
+            let uri = if bad_note && i == 700 { "no scheme" } else { "file:///related.txt" };
+            format(body, "{\"message\":\"example\",\"location\":{\"uri\":\"", uri, "\",\"range\":", span, "}}");
+        }
+        body.append("]}]}}");
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+    }
+    queue("old", 3, false, false);
+    finish_large(c);
+    assert(svc::diagnostic_at(0) == "old");
+    let version = svc::report_revision;
+    queue("bad tag", 512, true, false);
+    finish_large(c);
+    queue("bad location", 3, false, true);
+    finish_large(c);
+    assert(svc::report_revision == version && svc::diagnostic_at(0) == "old");
+    queue("new", 99003, false, false);
+    for pause in 3 {
+        var reached = false;
+        for _ in 3000 {
+            let _ = svc::next_frame(c, 0);
+            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+            if svc::work.ticket != c.wire.decode_ticket || !svc::work.metadata.started { continue; }
+            let scan = svc::work.metadata;
+            if (pause == 0 && scan.tag >= 0) || (pause == 1 && scan.tag < 0 && scan.note >= 0) ||
+               (pause == 2 && svc::work.partial >= 0) {
+                reached = true;
+                break;
+            }
+        }
+        assert(reached && svc::diagnostic_at(0) == "old");
+        rpc::rewind_decode(c.wire);
+    }
+    finish_large(c);
+    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == "new");
+    let records .= svc::diagnostic_records();
+    let row = records.entries[0];
+    let tags = diagnostic::field(records, row.tags);
+    assert(row.deprecated && row.unnecessary && tags.len == 66002);
+    for tag, i in tags { assert(tag == 1 + i % 2); }
+    c.wire.handle = 0;
+    rpc::disconnect(c.wire);
+    svc::stop();
+    svc::clear_result();
+    svc::set_enabled(true);
+}
+
 fn test_large_persistent_value() {
     svc::stop();
     svc::clear_result();
@@ -6104,6 +6176,7 @@ fn main() {
     test_diagnostic_order();
     test_large_diagnostic_merge();
     test_large_diagnostic_label();
+    test_large_diagnostic_metadata();
     test_large_persistent_value();
     test_persistent_batches();
     test_large_provider_lists();
