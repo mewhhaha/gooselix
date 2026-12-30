@@ -55,13 +55,22 @@ fn restore_prompt_view(e: Editor&) {
 // View::ensure_cursor_in_view_center uses the full viewport for each
 // individual hit. Normal scrolloff is applied after the command. Keep
 // the offset current even when the next key arrives before a redraw.
-fn center_search_hit(e: Editor&) {
+struct SearchLine { bounds: hx::LineCursor = hx::LineCursor {}, row: i64 = -1 }
+
+fn center_search_hit(e: Editor&, opts: const tui::Options&, line: SearchLine&) {
     if e.tree.focus == 0 { return; }
-    let opts = display_options(e.config,e.docs[e.doc]);
     let node .= e.tree.nodes[e.tree.focus];
-    tui::measure_viewport(e.text,node.vp,opts,node.area);
+    if line.row < 0 { tui::measure_viewport(e.text,node.vp,opts,node.area); }
     let at = cursor(e);
-    let row = hx::line_number(e.text,at,opts.revision);
+    // Geometry and document text stay fixed throughout a counted search.
+    // Reuse the current line and recognize adjacent rows by their LF gap.
+    let before = line.bounds;
+    if hx::seek_line(e.text,line.bounds,at,opts.revision) {
+        if line.row >= 0 && before.lf+1 == line.bounds.start { line.row += 1; }
+        else if line.row >= 0 && line.bounds.lf+1 == before.start { line.row -= 1; }
+        else { line.row = hx::line_number(e.text,at,opts.revision); }
+    }
+    let row = line.row;
     let vp = node.vp;
     let height = max(1,vp.height);
     let wrapped = tui::wraps(vp.width,opts);
@@ -73,7 +82,7 @@ fn center_search_hit(e: Editor&) {
     }
     if outside { tui::align_view(e.text,node.vp,opts,at,(height-1)/2); }
     else if !wrapped {
-        let column = hx::visual_col(e.text,at,opts.tab_width,opts.revision);
+        let column = hx::column_at_byte(e.text,line.bounds.start,at,opts.tab_width,opts.revision).visual;
         node.vp.left = tui::scroll_to(vp.left,column,max(1,vp.width),0);
     }
 }
@@ -89,6 +98,8 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
         saved.append(e.ranges);
         if e.tree.focus != 0 { viewport = e.tree.nodes[e.tree.focus].vp; }
     }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    var line = SearchLine {};
     var displaced: hx::Range[>..] = [];
     var remaining = times;
     var previous = 0;
@@ -108,7 +119,7 @@ fn move_search(e: Editor&, direction: i64, extend: bool, times: i64) -> bool {
             fail(e,"Too many selections for this build");
             return false;
         }
-        center_search_hit(e);
+        center_search_hit(e,opts,line);
         let after = e.ranges[e.primary];
         if e.ranges.len+displaced.len == length && after == before { break; }
         // Large counts can wrap millions of times. At a wrap the reverse

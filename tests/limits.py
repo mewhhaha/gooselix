@@ -44,6 +44,12 @@ def counted_edits(root):
         # These copies reuse the same 4096 target positions.
         check(root, "%sa<ret>1000000000" + direction + "d", data=many, expected=b"\n"*4096)
 
+    # Different starting columns share the same 20,000 short rows.
+    wide = b"a" * 2048
+    short = b"\n" * 20000
+    check(root, "%sa<ret>Cd", data=wide+short, expected=short[1:])
+    check(root, "%sa<ret><A-C>d", data=short+wide, expected=short[1:])
+
     # Entry counts, undo snapshots and text bytes have separate limits.
     check(root, "600000o", data=original, message=b"Too many selections", expected=original)
     check(root, "300000o<esc>u", data=original, expected=original)

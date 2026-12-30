@@ -197,6 +197,9 @@ fn copy_height(src: CopySource) -> i64 {
 }
 
 fn copy_less(a: CopySource, b: CopySource, forward: bool) -> bool {
+    let max_a = max(a.anchor,a.head);
+    let max_b = max(b.anchor,b.head);
+    if max_a != max_b { return max_a < max_b; }
     if a.anchor != b.anchor { return a.anchor < b.anchor; }
     if a.head != b.head { return a.head < b.head; }
     if a.delta != b.delta { return a.delta < b.delta; }
@@ -217,12 +220,52 @@ fn copy_start(text: const u8[:], state: CopyLine&, row: i64, revision: i64) -> i
     return state.byte;
 }
 
+// The source groups are sorted by their furthest column. A line
+// ending before this column cannot supply a copy in any later group.
+// Mark those rows and compress chains of fully excluded 64-row blocks.
+// A position inside a tab or wide grapheme is not an end-of-line miss.
+struct ShortRows { mask: u64 = 0, skip: i32 = 1 }
+
+fn short_column(text: const u8[:], c: hx::Column, target: i64) -> bool {
+    if c.visual >= target { return false; }
+    return c.byte == text.len || text[c.byte] == '\n' ||
+        (text[c.byte] == '\r' && c.byte+1 < text.len && text[c.byte+1] == '\n');
+}
+
+fn copy_candidate(blocks: ShortRows[:], row: i64, forward: bool) -> i64 {
+    const ALL: u64 = 0xffffffffffffffff;
+    let index = row>>6;
+    let bit = row&63;
+    let mask = if forward { ALL<<bit } else { ALL>>(63-bit) };
+    let available = ~blocks[index].mask & mask;
+    if available != 0 {
+        return index*64+(if forward { ctz(available) } else { 63-clz(available) });
+    }
+    let step = if forward { 1 } else { -1 };
+    let first = index+step;
+    var at = first;
+    while at >= 0 && at < blocks.len && blocks[at].mask == ALL {
+        at += step*blocks[at].skip;
+    }
+    var i = first;
+    while i != at {
+        let next = i+step*blocks[i].skip;
+        blocks[i].skip = abs(at-i) as i32;
+        i = next;
+    }
+    if at < 0 || at >= blocks.len { return -1; }
+    let bits = ~blocks[at].mask;
+    return at*64+(if forward { ctz(bits) } else { 63-clz(bits) });
+}
+
 fn copy_targets(text: const u8[:], sources: const CopySource[:], forward: bool, n: i64,
                 tab: i64, revision: i64, selected: hx::Range&, limit: i64,
                 out: hx::Range[>..]&) -> bool {
     let lines = hx::line_count(text,revision);
     var a = CopyLine {};
     var b = CopyLine {};
+    var short: ShortRows[>..] = [];
+    var misses = 0;
     var i = 0;
     while i < sources.len {
         let src = sources[i];
@@ -246,6 +289,10 @@ fn copy_targets(text: const u8[:], sources: const CopySource[:], forward: bool, 
                 i += 1;
             }
             row += step;
+            if src.delta == 0 && short.len > 0 && row < lines {
+                row = copy_candidate(short,max(0,row),forward);
+                if row < 0 { break; }
+            }
             let ar = max(0,row);
             let hr = max(0,row+src.delta);
             if ar >= lines || hr >= lines { break; }
@@ -264,6 +311,13 @@ fn copy_targets(text: const u8[:], sources: const CopySource[:], forward: bool, 
                 out.push(r);
                 pending -= 1;
                 if primary > 0 { selected = r; primary -= 1; }
+            } else if src.delta == 0 && past < sources.len &&
+                      (short_column(text,left,src.anchor) || short_column(text,right,src.head)) {
+                // Avoid allocating a document-wide index for a handful
+                // of short lines. Earlier misses can be learned later.
+                misses += 1;
+                if misses == 64 { short.resize((lines+63)/64,ShortRows {}); }
+                if short.len > 0 { short[ar>>6].mask |= 1 << (ar&63); }
             }
             if ar == 0 && hr == 0 { break; }
         }

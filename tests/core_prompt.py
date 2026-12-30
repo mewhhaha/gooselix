@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "copy_short_lines": "f77e72f901d39c51490853252992a14676f1a8934ec8f54d42a268171bf03afa",
     "multi_copy": "2472c04222a75286f43f54fca80ff8e764617df612fed4435b8b240524fbe67c",
     "multi_paste": "7a790d7b31d70b59cc515e0af6a48c18ccdad59e276801479648016f88c4f886",
     "search_cycles": "a27a7e9e659e46f6810d30908b5a4708dce6ae618111f24131b6c5abbc5023a4",
@@ -681,6 +682,35 @@ def multi_copy():
         }
 
 
+def copy_short_lines():
+    rng = random.Random(9713)
+    # Copy a row of cursors across partially and completely short blocks.
+    # A target inside a tab or a wide character can become valid at the
+    # next requested column. The surrounding short rows stay ineligible.
+    for i in range(256):
+        count = rng.choice([65, 129, 193, 258, 391])
+        lines = [""] * count
+        source = "0123456789abcdef"
+        for row in [1, 62, 63, 64, 65, 190, 191, 192, 193, count-2]:
+            if row < count:
+                lines[row] = rng.choice(["\t", "一", "β", "🙂\tabc", "áβ\txyz", "xx xx", source])
+        forward = i % 2 == 0
+        lines[0 if forward else -1] = source
+        text = rng.choice(["\r\n", "\n"]).join(lines)
+        base = 0 if forward else len(text.encode()) - len(source)
+        indexes = sorted(rng.sample(range(1, len(source)), 8))
+        pairs = [[base + j, base + j + 1] for j in indexes]
+        keys = str(rng.randint(1, 8)) + ("C" if forward else "<A-C>")
+        if i % 5 == 0:
+            keys += "k" if forward else "j"
+        yield {
+            "input": text,
+            "ranges": pairs,
+            "primary": rng.randrange(len(pairs)),
+            "keys": keys,
+        }
+
+
 def multi_paste():
     # Normalize register line endings before repeating each fragment.
     examples = [
@@ -939,6 +969,7 @@ def main():
             search,
             multi_search,
             multi_copy,
+            copy_short_lines,
             multi_paste,
             search_cycles,
             reverse_windows,
