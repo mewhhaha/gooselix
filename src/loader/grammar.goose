@@ -38,6 +38,7 @@ struct Source {
     remote: u8[..1024] = "",
     rev: u8[..128] = "",
     subpath: u8[..512] = "",
+    is_local: bool = false,
     local: u8[..4096] = "",
 }
 
@@ -73,8 +74,8 @@ fn selected(plan: const Plan&, name: const u8[:], filter: const u8[:]) -> bool {
 
 fn insert(plan: Plan&, source: const Source&) -> bool {
     if !identifier(source.name) { return false; }
-    if source.local.len > 0 && (source.remote.len != 0 || source.rev.len != 0 || source.subpath.len != 0) { return false; }
-    if source.local.len == 0 {
+    if source.is_local && (source.remote.len != 0 || source.rev.len != 0 || source.subpath.len != 0) { return false; }
+    if !source.is_local {
         if source.remote.len == 0 || source.rev.len == 0 || source.remote[0] == '-' ||
            source.rev[0] == '-' || starts_with(source.subpath,"/") { return false; }
         for part in split(source.subpath,'/') { if part == ".." { return false; } }
@@ -86,13 +87,8 @@ fn insert(plan: Plan&, source: const Source&) -> bool {
     true
 }
 
-// GrammarSelection is untagged. After merging arrays from all layers,
-// the source editor checks "only" before "except".
-fn selection(plan: Plan&, t: const toml::Tree&, id: i64) -> bool {
-    if id < 0 { return true; }
-    let only = toml::member(t,id,"only");
-    plan.only = only >= 0;
-    let list = if plan.only { only } else { toml::member(t,id,"except") };
+fn selection_list(plan: Plan&, t: const toml::Tree&, list: i64) -> bool {
+    plan.selection.clear();
     if !toml::is_array(t,list) { return false; }
     var i = toml::first(t,list);
     while i >= 0 {
@@ -105,26 +101,36 @@ fn selection(plan: Plan&, t: const toml::Tree&, id: i64) -> bool {
     true
 }
 
+// GrammarSelection is untagged. After merging arrays from all layers,
+// the source editor accepts the first complete variant in declaration
+// order. An ill-typed "only" can still leave a valid "except".
+fn selection(plan: Plan&, t: const toml::Tree&, id: i64) -> bool {
+    if id < 0 { return true; }
+    plan.only = selection_list(plan,t,toml::member(t,id,"only"));
+    return plan.only || selection_list(plan,t,toml::member(t,id,"except"));
+}
+
 fn read_source(t: const toml::Tree&, id: i64, entry: Source&) -> bool {
     if !toml::record(t,id,2,"name source") { return false; }
     let name = toml::text(t,toml::field(t,id,"name",0));
     if !identifier(name) { return false; }
     entry.name.append(name);
     let source = toml::field(t,id,"source",1);
-    if !toml::record(t,source,3) { return false; }
-    let sequence = toml::is_array(t,source);
-    let local = if sequence { t.entries[source].count == 1 } else { toml::member(t,source,"path") >= 0 };
-    if local {
-        if !sequence && (toml::member(t,source,"git") >= 0 || toml::member(t,source,"rev") >= 0 ||
-                         toml::member(t,source,"subpath") >= 0) { return false; }
-        let path = toml::text(t,toml::field(t,source,"path",0));
-        if path.len == 0 || path.len > entry.local.cap || contains(path,0) { return false; }
+    if !toml::is_table(t,source) { return false; }
+    // GrammarSource is also untagged. A string path selects Local even
+    // when other keys are present. An empty path is a local source too.
+    // Fetch skips it, and build reports the failed directory lookup.
+    let local = toml::member(t,source,"path");
+    if toml::is_string(t,local) {
+        let path = toml::text(t,local);
+        if path.len > entry.local.cap || contains(path,0) { return false; }
+        entry.is_local = true;
         entry.local.append(path);
         return true;
     }
-    let remote = toml::text(t,toml::field(t,source,"git",0));
-    let rev = toml::text(t,toml::field(t,source,"rev",1));
-    let subpath = toml::field(t,source,"subpath",2);
+    let remote = toml::text(t,source,"git");
+    let rev = toml::text(t,source,"rev");
+    let subpath = toml::member(t,source,"subpath");
     if remote.len > entry.remote.cap || rev.len > entry.rev.cap || contains(remote,0) || contains(rev,0) { return false; }
     entry.remote.append(remote);
     entry.rev.append(rev);
@@ -297,7 +303,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     var inputs = Inputs {};
     input_name(inputs,parser);
     // A local path may already point at the dialect subdirectory.
-    let header_root = if source.local.len > 0 { path::parent(dir) } else { dir };
+    let header_root = if source.is_local { path::parent(dir) } else { dir };
     shared_headers(inputs,src,header_root);
     var args: u8[>..] = [];
     format(args,"-fPIC\0-shared\0-O2\0-std=c11\0-I\0",src,
@@ -336,7 +342,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
 
 fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) -> bool {
     var cwd: u8[>..] = [];
-    if source.local.len > 0 {
+    if source.is_local {
         // GrammarSource::Local uses std::fs::canonicalize directly.
         // Tildes are literal and ".." follows the previous component,
         // which may itself be a symlink.
@@ -361,7 +367,7 @@ fn run_parallel(action: const u8[:], plan: const Plan&, filter: const u8[:],
             let i = next;
             next += 1;
             let source .= plan.grammars[i];
-            if action == "fetch" && source.local.len > 0 { continue; }
+            if action == "fetch" && source.is_local { continue; }
             if !selected(plan,source.name,filter) { continue; }
             total += 1;
             print(action," ",source.name);

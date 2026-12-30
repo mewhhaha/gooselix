@@ -193,6 +193,18 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertIn("0/0 grammars ready", self.command("--strict", "-g", "fetch"))
         self.assertFalse((self.sources / "sample").exists())
 
+    def test_untagged_sources(self):
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        for path in ["", "local"]:
+            self.config.write_text('[[grammar]]\nname="sample"\n'
+                                   f'source={{path="{path}", git="{self.remote}", rev="{self.revision}"}}\n')
+            self.assertIn("0/0 grammars ready", self.command("--strict", "-g", "fetch"))
+            self.assertFalse((self.sources / "sample").exists())
+        self.config.write_text('[[grammar]]\nname="sample"\n'
+                               f'source={{path=1, git="{self.remote}", rev="{self.revision}"}}\n')
+        self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertEqual((self.sources / "sample/version").read_text(), "first\n")
+
     def test_dotted_git_source_and_long_branch(self):
         branch = "nonhex-" + "x" * 57
         self.git("branch", branch)
@@ -206,7 +218,11 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
     def test_malformed_grammar_source(self):
         self.env["GOOSELIX_GRAMMARS"] = "sample"
-        for text in ['use-grammars = {only = [1]}', 'use-grammars.only = false',
+        # Invalid "only" alone leaves the bundled "except" list intact.
+        for text in ['use-grammars = {only = [1]}', 'use-grammars.only = false']:
+            self.config.write_text(text + "\n" + self.grammar())
+            self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
+        for text in ['use-grammars = {only = [1], except = false}', 'use-grammars = false',
                      '[use-grammars]\nonly = ["a",, "b"]',
                      '[[grammar]]\nname="sample"\nsource={path=1234}',
                      '[[grammar]]\nname=7\nsource={path="."}',

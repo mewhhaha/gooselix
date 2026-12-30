@@ -1,4 +1,6 @@
 import os;
+import json;
+import lsp.jsonrpc;
 import loader.grammar;
 import loader.language_config;
 import loader.toml_tree;
@@ -15,7 +17,53 @@ fn valid(source: const u8[:]) -> bool {
     return more(plan,tree,source);
 }
 
+// Parse and merge configuration files without running external commands.
+fn configuration(input: const u8[:]) {
+    var nodes: json::WireNode[>..] = [];
+    var strings: u8[>..] = [];
+    let request,err = json::parse(input,nodes,strings);
+    assert(err.len == 0);
+    var tree = toml::Tree {};
+    var plan = grammar::Plan {};
+    var msg: u8[>..] = [];
+    assert(toml::document(tree,"grammar=[]") == 0);
+    var file .= rpc::first(request);
+    while file {
+        if !langconfig::add(tree,rpc::text(file),msg) { print("null"); return; }
+        file .= file.next;
+    }
+    if !grammar::configure(plan,tree) { print("null"); return; }
+    var out: u8[>..] = [];
+    out.push('[');
+    for &source,i in plan.grammars {
+        if i > 0 { out.push(','); }
+        out.push('[');
+        json::format_string(out,source.name);
+        out.push(',');
+        json::format_bool(out,grammar::selected(plan,source.name,""));
+        if source.is_local {
+            out.push(',');
+            json::format_string(out,source.local);
+        } else {
+            for field in [source.remote[..],source.rev[..],source.subpath[..]] {
+                out.push(',');
+                json::format_string(out,field);
+            }
+        }
+        out.push(']');
+    }
+    out.push(']');
+    print(out);
+}
+
 fn main() {
+    let av = args();
+    if av.len > 1 && av[1] == "--configs" {
+        var input: u8[>..] = [];
+        read_stdin(input);
+        for line in split(input,'\n') { if line.len > 0 { configuration(line); } }
+        return;
+    }
     var plan = grammar::Plan {};
     var tree = toml::Tree {};
     assert(toml::document(tree,grammar::DEFAULTS) == 0);
@@ -37,12 +85,13 @@ fn main() {
     assert(!valid("[[grammar]]\nname='../bad'\nsource={path='src'}"));
     assert(!valid("[[grammar]]\nname='bad'\nsource={git='g',rev='abc',subpath='../bad'}"));
     assert(!valid("[[grammar]]\nname='one'\nname='two'\nsource={path='src'}"));
-    assert(!valid("[[grammar]]\nname='two'\nsource={path='src',git='g',rev='abc'}"));
+    assert(valid("[[grammar]]\nname='two'\nsource={path='src',git='g',rev='abc'}"));
     assert(!valid("[[grammar]]\nname='two'\n[grammar.source]\ngit='g'\nrev='abc'\nrev='def'"));
     assert(more(plan,tree,"grammar = [{name='rust'}]"));
     assert(plan.grammars[302].local == "~/src/tree-sitter-rust");
     assert(valid("grammar = [{name='ruby', source={path='d'}}]"));
-    assert(valid("grammar = [['sample',['src']]]"));
+    assert(!valid("grammar = [['sample',['src']]]"));
+    assert(valid("grammar = [['sample',{path='src'}]]"));
     assert(!valid("grammar = [{name='x', source='src'}]"));
     assert(!valid("grammar = [{name='x', source={git='xyz',rev=2}}]"));
     assert(!valid("grammar = [{name='x', source={git='u',rev='abc',subpath=false}}]"));

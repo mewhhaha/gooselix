@@ -571,7 +571,12 @@ arrays and `[[grammar]]` tables are supported.
 A local grammar `source.path` is a filesystem path relative to the build
 process's working directory unless absolute. The filesystem resolves
 symbolic links before a following `..`. A leading `~` is a literal directory
-name here.
+name here. A string `path` selects a local grammar even when the table
+contains Git fields. A malformed `only` filter falls back to `except`
+if that list is valid. Run `python3 -B tests/grammar_config.py
+--reference-dir ../helix/target/debug/deps` after `make build/test_grammar`
+to compare 2,686 layered configurations with the Rust loader.
+
 Grammar library identifiers allow ASCII letters, digits, `_`, `+`, `-` and
 `.`. They must not start with a dot or a hyphen. They can use up to 252
 bytes, leaving room for `.so`. A language name can contain Unicode and
