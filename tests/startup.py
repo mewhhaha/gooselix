@@ -2,6 +2,7 @@
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import select
@@ -101,6 +102,69 @@ def error(exe, argv, root, env):
     if proc.returncode != 1:
         raise AssertionError((argv, proc.returncode, proc.stderr))
     return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ")
+
+
+def tutor_paths(root, env, rust):
+    # Explicit runtimes and config overlays are checked before the
+    # embedded tutor. Preserve both the source bytes and an open edit.
+    initial = root / "start.txt"
+    initial.write_text("begin\n")
+    runtime = root / "custom"
+    runtime.mkdir()
+    env = dict(env, HELIX_RUNTIME=str(runtime))
+    tutor = runtime / "tutor"
+    tutor.write_bytes(b"Welcome\n")
+    user = root / "config/helix/runtime"
+    user.mkdir(parents=True)
+    (user / "tutor").symlink_to(root / "lesson")
+    overlay = root / "lesson"
+    overlay.write_bytes(b"\xff\xfe" + "User copy\r\n".encode("utf-16-le"))
+    count = 0
+
+    def exercise(args, command, expected):
+        nonlocal count
+        count += 1
+        output = root / "result.txt"
+        before = tutor.read_bytes(), overlay.read_bytes() if overlay.exists() else None
+        for exe in ([None, rust, EXE] if rust else [None]):
+            output.unlink(missing_ok=True)
+            if exe is None:
+                keys = command + "rX:w result.txt<ret>"
+                p = subprocess.run([EXE, "--keys", keys, *args, initial.name], check=True, capture_output=True,
+                                   cwd=root, env=env, input=b"", timeout=10)
+                decoded = expected.decode("utf-16").encode() if expected.startswith(b"\xff\xfe") else expected
+                assert p.stdout == decoded, (p.stdout, decoded)
+            else:
+                steps = []
+                if command:
+                    keys = command.replace("<ret>", "\r").replace("<esc>", "\x1b[27u")
+                    steps.append((keys.encode(), 0.18, None))
+                steps.extend([(b"rX:w result.txt\r", 5, b"written"), (b":qa!\r", 5, None)])
+                code = terminal_exit(exe, initial, env, steps, arguments=args,
+                                     ready=b"[scratch]" if args else None)
+                assert code == 0, (exe, args, command, code)
+            assert output.read_bytes() == expected, (exe, command, output.read_bytes(), expected)
+            assert (tutor.read_bytes(), overlay.read_bytes() if overlay.exists() else None) == before
+
+    for args, command in ((["--tutor"], ""), ([], ":tutor<ret>")):
+        exercise(args, command, b"\xff\xfe" + "Xser copy\r\n".encode("utf-16-le"))
+    overlay.unlink()
+    for args, command, expected in (
+        (["--tutor"], "", b"Xelcome\n"),
+        ([], ":tutor<ret>", b"Xelcome\n"),
+        ([], ":tutor<ret>iA<esc>:tutor<ret>:bp<ret>", b"AXelcome\n"),
+        ([], ":o custom/tutor<ret>iA<esc>:tutor<ret>", b"AXelcome\n"),
+        ([], ":tutor<ret>:tutor<ret>:bp<ret>", b"Xegin\n"),
+    ):
+        exercise(args, command, expected)
+    for args, command in ((["--tutor"], ""), ([], ":tutor<ret>")):
+        keys = command + "iA<esc>:w<ret>"
+        proc = subprocess.run([EXE, "--keys", keys, "--json", *args, initial.name], cwd=root,
+                              env=env, input=b"", capture_output=True, timeout=10, check=True)
+        state = json.loads(proc.stdout)
+        assert state["error"] and state["file"] == "" and state["text"] == "AWelcome\n", state
+        assert tutor.read_bytes() == b"Welcome\n"
+    print(f"{count} tutor sessions and two scratch save protections passed")
 
 
 def configuration_paths(root, env, rust):
@@ -204,6 +268,7 @@ def main():
                 expected = error(rust, argv, root, env)
                 assert actual == expected, (argv, expected, actual)
             digest.update(actual + b"\0")
+        tutor_paths(root, env, rust)
         configuration_paths(root, env, rust)
     if EXPECTED != digest.hexdigest():
         raise AssertionError(f"Unexpected startup results {digest.hexdigest()}")

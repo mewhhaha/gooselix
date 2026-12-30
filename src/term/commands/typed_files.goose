@@ -8,10 +8,13 @@ import core.position;
 import core.selection;
 import core.transaction;
 import stdx.path;
+import loader.runtime;
+import lsp.services;
 import view.document;
 import view.editor;
 import view.files;
 import view.writes;
+import view.workspace;
 import view.register;
 import term.args;
 import term.commands.windows;
@@ -19,6 +22,30 @@ import term.commands.options;
 import term.commands.movement;
 
 let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
+
+// Both --tutor and :tutor open the first runtime copy like an ordinary
+// document. Preserve its encoding, language, selection and any unsaved
+// changes, then detach its path so a simple :write cannot modify it.
+fn open_tutor(e: Editor&) -> bool {
+    var file: u8[>..] = [];
+    if !runtime::locate("tutor",file) {
+        let id = new_buffer(e,"",TUTOR);
+        if id < 0 { return false; }
+        switch(e,id);
+        return true;
+    }
+    if !open_path(e,file,hx::Position {}) { return false; }
+    if e.service_active { svc::closed(file); }
+    let workspace = remember_workspace(e,"");
+    let doc .= e.docs[e.doc];
+    doc.path.clear();
+    doc.workspace = workspace;
+    doc.last_disk = path::Metadata {};
+    doc.readonly = false;
+    e.synced_doc = -1;
+    e.hidden_changed = true;
+    true
+}
 
 // helix-view/src/editor.rs::DIR_STACK_CAP. pushd records the old
 // directory even if the subsequent change fails. Keep the newest ten.
@@ -237,7 +264,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });
     } else if cmd == "buffer-close" || cmd == "buffer-close-others" || cmd == "buffer-close-all" {
         close_buffers(e,cmd,args,force,skip_visible);
-    } else if cmd == "tutor" { switch(e,new_buffer(e,"",TUTOR)); }
+    } else if cmd == "tutor" { let _ = open_tutor(e); }
     else if cmd == "move" { let _ = move_file(e,arg,force); }
     else if cmd == "read" { read_into_selection(e,arg); }
     else if cmd == "reload" { let _ = reload(e); }
