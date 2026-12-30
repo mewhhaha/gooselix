@@ -544,8 +544,17 @@ the checksum in the original Helix lockfile. The Goose side sends source
 bytes, included ranges, and query text over local pipes. It receives byte
 offsets and capture metadata. Language selection, query inheritance,
 predicate evaluation, nested injections, local names, rainbow brackets,
-and styling run in Goose. The adapter can reuse the previous tree after
-an edit. A pool retains up to six active parser processes. Injected code
+and styling run in Goose.
+
+Version 7 of the helper accepts a replacement for a known source revision.
+Goose tracks the unchanged prefix and suffix through transactions, undo and
+redo. It sends the intervening bytes and the starting row and byte column
+on the next syntax request. The helper edits its previous tree and reads
+the new source through a gap buffer. A fresh parser, an untracked change,
+an injection or an older helper still receives the full source. Rebuild
+the helper with `hx -g build` after updating the editor.
+
+A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
 example, parsing a Rust macro's arguments no longer replaces the tree of
 the containing Rust file. Multiple documents in the same language can
@@ -639,6 +648,10 @@ to use the latest helper.
   `build/ts_check`. `make test-grammars-extended` adds TypeScript, TSX,
   Markdown, Markdown inline, CSS, JSON, Go, Bash, TOML, YAML, Lua, and regex.
   Both targets require network access on the first run.
+- After building the grammars, run
+  `python3 -B tests/latency.py --grammar-runtime build/ts_check/runtime --size-mib 8 24`.
+  This measures inserts inside Python comments near both ends of a file and
+  verifies that a native parser started and the saved edits are correct.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`

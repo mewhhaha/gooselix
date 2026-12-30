@@ -4,6 +4,7 @@
 namespace ts;
 import os;
 import core.syntax;
+import core.line_ending;
 import core.syntax.query;
 import platform.process;
 import platform.linux;
@@ -110,7 +111,16 @@ fn parser_role(revision: i64, injected: bool = false) -> i64 {
 struct Span { start: i64, end: i64, named: bool = false }
 var no_ranges: Span[>..] = [];
 var children: Span[>..] = [];
+struct SourceChange {
+    revision: i64 = -1,
+    size: i64 = 0,
+    first: i64 = 0,
+    tail: i64 = 0,
+}
+
 struct Parser {
+    source_size: i64 = -1,
+    change: SourceChange = SourceChange {},
     language: u8[..64] = "",
     role: i64 = DOCUMENT,
     document: i64 = -1,
@@ -126,6 +136,7 @@ var parsers: Parser[>..] = [];
 var helper: u8[>..] = [];
 var checked: bool = false;
 struct Origin { row: i64 = 0, column: i64 = 0 }
+var incremental: bool = false;
 var capture_order: bool = false;
 var document_coordinates: bool = false;
 var subtree_sizes: bool = false;
@@ -150,6 +161,8 @@ fn invalidate() {
     parser_failures.clear();
     for &parser in parsers {
         parser.document = -1;
+        parser.change = SourceChange {};
+        parser.source_size = -1;
         parser.revision = -1;
         parser.layer_id = -1;
     }
@@ -169,6 +182,7 @@ fn shutdown() {
 fn installed() -> bool {
     if !checked {
         checked = true;
+        incremental = false;
         capture_order = false;
         document_coordinates = false;
         rainbow_parents = false;
@@ -177,12 +191,14 @@ fn installed() -> bool {
         if grammar::runtime(helper) {
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
-            for name in [grammar::EXECUTABLE,grammar::POSITION_EXECUTABLE,grammar::PARENT_EXECUTABLE,
+            for name in [grammar::EXECUTABLE,grammar::CAPTURE_EXECUTABLE,grammar::POSITION_EXECUTABLE,
+                         grammar::PARENT_EXECUTABLE,
                          grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
                 helper.pop_n(helper.len-base);
                 format(helper,"/grammars/",name);
                 if unix::hx_access(helper,1) == 0 {
-                    capture_order = name == grammar::EXECUTABLE;
+                    incremental = name == grammar::EXECUTABLE;
+                    capture_order = incremental || name == grammar::CAPTURE_EXECUTABLE;
                     document_coordinates = capture_order || name == grammar::POSITION_EXECUTABLE;
                     rainbow_parents = document_coordinates || name == grammar::PARENT_EXECUTABLE;
                     subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
@@ -357,6 +373,27 @@ fn receive(handle: i64) -> bool {
     false
 }
 
+// An editor transaction preserves every byte before the first edit
+// and after the last edit. Across a burst, intersect those regions.
+// The tree in the helper still belongs to p.revision until the next
+// query actually sends the changed span and receives a reply.
+fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
+    if !incremental || before < 0 || revision < 0 || revision == before ||
+       first < 0 || tail < 0 || first+tail > min(old_size,size) { return; }
+    for &p in parsers {
+        if p.handle <= 0 || p.role != DOCUMENT || p.revision < 0 { continue; }
+        if p.change.revision == before && p.change.size == old_size {
+            p.change.first = min(p.change.first,first);
+            p.change.tail = min(p.change.tail,tail);
+        } else if p.revision == before && p.source_size == old_size {
+            p.change.first = first;
+            p.change.tail = tail;
+        } else { continue; }
+        p.change.size = size;
+        p.change.revision = revision;
+    }
+}
+
 fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
            branch_limit: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
@@ -381,13 +418,19 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
     // parsed tree throughout, even if the outer buffer has no revision.
     let reuse = (revision >= 0 && p.revision == revision && ranges.len == 0) ||
                 (layer_id >= 0 && p.layer_id == layer_id);
+    let change = p.change;
+    let patch = incremental && !reuse && p.role == DOCUMENT && p.revision >= 0 &&
+                revision >= 0 && change.revision == revision && change.size == text.len &&
+                ranges.len == 0 && base == 0 && change.first+change.tail > 20;
+    let start = if patch { change.first } else { 0 };
+    let end = if patch { text.len-change.tail } else { text.len };
     var header: u8[>..] = [];
     put_u32(header,id);
     put_u32(header,first);
     // Source payloads are capped at 32 MiB. Slot zero uses the otherwise
     // unused high bit to distinguish a branch from a full/ranged tree.
     put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
-    put_u32(header,if reuse { 4294967295 } else { text.len });
+    put_u32(header,if reuse { 4294967295 } else if patch { 2147483648 + end-start } else { text.len });
     put_u32(header,query.len);
     // Give embedded parsers absolute document coordinates without
     // transmitting any source outside this layer. Even a single included
@@ -402,6 +445,18 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
         put_u32(encoded,origin.column);
         if ranges.len == 0 { put_u32(encoded,0); put_u32(encoded,text.len); }
     } else { put_u32(header,if reuse { 0 } else { ranges.len }); }
+    if patch {
+        // Tree-sitter counts LF rows and byte columns. Both points before
+        // the replacement are identical in the old and new snapshots.
+        let row = hx::line_number(text,start,revision);
+        let line = if hx::lines_indexed(text.len,revision) { hx::line_pos(text,row,revision) }
+                   else { hx::line_start(text,start) };
+        put_u32(header,p.source_size);
+        put_u32(header,start);
+        put_u32(header,change.tail);
+        put_u32(header,row);
+        put_u32(header,start-line);
+    }
     var last = base;
     for span in ranges {
         if reuse { break; }
@@ -411,7 +466,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
         last = span.end;
     }
     let handle = p.handle;
-    if !proc::send(handle,header,cancel_fd) || (!reuse && !proc::send(handle,text,cancel_fd)) ||
+    if !proc::send(handle,header,cancel_fd) || (!reuse && !proc::send(handle,text[start..end],cancel_fd)) ||
        !proc::send(handle,encoded,cancel_fd) || !proc::send(handle,query,cancel_fd) || !receive(handle) {
         proc::close(handle);
         remember_failure(language,p.role,revision);
@@ -433,6 +488,10 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
         p.revision = -1;
         p.layer_id = -1;
         return false;
+    }
+    if !reuse {
+        p.source_size = text.len;
+        p.change = SourceChange {};
     }
     p.loaded |= flag;
     p.layer_id = layer_id;

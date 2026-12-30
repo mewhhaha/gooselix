@@ -649,6 +649,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     e.reserved_bytes += growth;
     e.docs[e.doc].reserved_bytes += growth;
     let before = e.docs[e.doc].revision;
+    let old_size = active_text(e).len;
     if t.edits.len > 0 {
         hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
@@ -663,6 +664,8 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     hx::apply_window(e.text_bytes,e.window,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
+        ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
+                             t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
         tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
         finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
@@ -678,11 +681,16 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
     }
     checkpoint(e);
     let old = e.docs[e.doc].revision;
-    var first = active_text(e).len;
+    let old_size = active_text(e).len;
+    var first = old_size;
+    var tail = old_size;
     let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,e.text_bytes,e.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before {
-                if t.edits.len > 0 { first = min(first,t.edits[0].start); }
+                if t.edits.len > 0 {
+                    first = min(first,t.edits[0].start);
+                    tail = min(tail,src.len-t.edits[t.edits.len-1].end);
+                }
                 map_view_positions(e.tree,e.views,e.doc,src,t,old);
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
@@ -692,6 +700,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         if !moved { return; }
     }
     changed(e);
+    ts::advance_document(old,e.docs[e.doc].revision,old_size,active_text(e).len,first,tail);
     tui::advance_wraps(first,old,e.docs[e.doc].revision);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);
     finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);

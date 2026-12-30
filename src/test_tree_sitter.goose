@@ -1,4 +1,9 @@
 import os;
+import core.history;
+import core.transaction;
+import view.editor;
+import view.register;
+import term.settings;
 import core.syntax.transport;
 import core.syntax.highlighter;
 import core.syntax.tree_sitter;
@@ -272,6 +277,7 @@ fn main() {
     partial_nodes();
     branch_nodes();
     session_reset();
+    document_changes();
     interrupted_parser();
     retained_document();
     alternating_documents();
@@ -708,6 +714,85 @@ fn branch_nodes() {
         }
         assert(n == branch.len);
     }
+}
+
+// Compare the native tree's entire node stream with a separate parser
+// given the latest full source after an empty tree.
+fn compare_document(e: const editor::Editor&, edited: bool) {
+    let source = editor::active_text(e);
+    let revision = e.docs[e.doc].revision;
+    ts::bind_document(e.doc,revision);
+    let parser = ts::parser_for("python",ts::DOCUMENT,revision);
+    assert(parser >= 0);
+    if edited && ts::incremental {
+        let change = ts::parsers[parser].change;
+        assert(change.revision == revision && change.size == source.len);
+        assert(change.first + change.tail > 20);
+    }
+    assert(ts::request("python",source,"nodes",0,source.len,revision));
+    assert(ts::parsers[parser].source_size == source.len);
+    assert(ts::parsers[parser].change.revision == -1);
+    var nodes: u8[>..] = [];
+    nodes.append(ts::reply);
+    assert(ts::request("python","","nodes",0,0));
+    assert(ts::request("python",source,"nodes",0,source.len));
+    assert(nodes == ts::reply);
+}
+
+fn document_changes() {
+    ts::shutdown();
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    editor::init(e);
+    let source = "# 界é\r\ndef original():\r\n    value = 42\r\n    return value\r\n# unchanged suffix\n";
+    editor::switch(e,editor::new_buffer(e,"",source));
+    compare_document(e,false);
+    var t = hx::Transaction {};
+    let start = find(source,"value");
+    let last = find(source,"return value")+7;
+    hx::change(t,last,last+5,"result_猫");
+    hx::change(t,start,start+5,"result_猫");
+    assert(editor::apply(e,t));
+    editor::checkpoint(e);
+    compare_document(e,true);
+    // Several revisions before the next request, with changes on both
+    // sides of the previous edit and a growing replacement.
+    for text in ["name","_a","_b"] {
+        hx::reset(t);
+        let at = find(editor::active_text(e),"original");
+        hx::change(t,at,at,text);
+        assert(editor::apply(e,t));
+    }
+    var extra: u8[>..] = [];
+    for _ in 500 { extra.append("    # changed line\r\n"); }
+    hx::reset(t);
+    let before = find(editor::active_text(e),"    return");
+    hx::change(t,before,before,extra);
+    assert(editor::apply(e,t));
+    editor::checkpoint(e);
+    compare_document(e,true);
+    editor::travel(e,-1);
+    compare_document(e,true);
+    editor::travel(e,-1);
+    assert(editor::active_text(e) == source);
+    compare_document(e,true);
+    editor::travel(e,2);
+    compare_document(e,true);
+    // A replacement without a tracked transaction must send full text,
+    // even if its length is unchanged.
+    var replacement: u8[>..] = [];
+    replacement.append("# a completely different document\nvalue = 1\n");
+    replacement.resize(editor::active_text(e).len,' ');
+    ts::bind_document(e.doc,1234567);
+    assert(ts::request("python",replacement,"nodes",0,replacement.len,1234567));
+    var actual: u8[>..] = [];
+    actual.append(ts::reply);
+    assert(ts::request("python",replacement,"nodes",0,replacement.len));
+    assert(actual == ts::reply);
+    editor::release(e);
+    ts::shutdown();
 }
 
 fn interrupted_parser() {

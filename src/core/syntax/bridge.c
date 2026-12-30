@@ -22,6 +22,10 @@
  * count locates the current capture within the predicate operands.
  * A pattern word with bit 31 set reuses an earlier operand group.
  * Its remaining bits are the zero-based group number, excluding links.
+ * Version 7 marks a replacement with bit 31 of the source length. The
+ * low bits give the replacement size. The previous length, retained
+ * prefix and suffix lengths, starting row and byte column precede the
+ * replacement. Only complete document trees accept replacements.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -365,6 +369,66 @@ static TSTree *parse(TSParser *parser, TSTree *old, const char *before, uint32_t
     return tree;
 }
 
+/* Keep the previous source around the edit position. A TSInput read
+ * exposes one contiguous side of the gap. It never includes unused bytes. */
+typedef struct {
+    char *bytes;
+    uint32_t len, capacity, gap;
+} Document;
+
+static void move_gap(Document *d, uint32_t at) {
+    uint32_t free_bytes = d->capacity - d->len;
+    if (free_bytes && at < d->gap)
+        memmove(d->bytes + at + free_bytes, d->bytes + at, d->gap - at);
+    else if (free_bytes && at > d->gap)
+        memmove(d->bytes + d->gap, d->bytes + d->gap + free_bytes, at - d->gap);
+    d->gap = at;
+}
+
+static const char *read_document(void *payload, uint32_t byte, TSPoint pos, uint32_t *n) {
+    (void)pos;
+    Document *d = payload;
+    if (byte >= d->len) { *n = 0; return ""; }
+    if (byte < d->gap) {
+        *n = d->gap - byte;
+        return d->bytes + byte;
+    }
+    *n = d->len - byte;
+    return d->bytes + (d->capacity - d->len) + byte;
+}
+
+static TSTree *apply_change(TSParser *parser, TSTree *tree, Document *d, uint32_t inserted) {
+    uint32_t update[5];
+    if (fread(update, sizeof(update), 1, stdin) != 1) exit(4);
+    uint32_t first = update[1], tail = update[2];
+    if (!tree || update[0] != d->len || first > d->len || tail > d->len - first ||
+        inserted > MAX_BYTES - first - tail || update[3] > first || update[4] > first) exit(4);
+
+    move_gap(d, first);
+    TSPoint start = {update[3], update[4]};
+    TSPoint before = point(start, d->bytes, first + d->capacity - d->len, d->capacity - tail);
+    uint32_t length = first + inserted + tail;
+    if (length > d->capacity) {
+        uint32_t cap = length > MAX_BYTES - 8192 ? MAX_BYTES : length + 8192;
+        char *next = realloc(d->bytes, (size_t)cap + 1);
+        if (!next) exit(3);
+        memmove(next + cap - tail, next + d->capacity - tail, tail);
+        d->bytes = next;
+        d->capacity = cap;
+        d->bytes[cap] = 0;
+    }
+    if (fread(d->bytes + first, 1, inserted, stdin) != inserted) exit(4);
+    d->gap = first + inserted;
+    TSInputEdit edit = {first, d->len - tail, d->gap, start, before,
+                        point(start, d->bytes, first, d->gap)};
+    d->len = length;
+    ts_tree_edit(tree, &edit);
+    TSInput input = {d, read_document, TSInputEncodingUTF8, NULL};
+    TSTree *result = ts_parser_parse(parser, tree, input);
+    ts_tree_delete(tree);
+    return result;
+}
+
 static char *read_bytes(uint32_t n) {
     if (n > MAX_BYTES) exit(4);
     char *bytes = malloc(n + 1);
@@ -383,15 +447,18 @@ int main(int argc, char **argv) {
 
     TSQuery *queries[SLOTS] = {0};
     TSTree *tree = NULL;
-    char *text = NULL;
-    uint32_t len = 0, msg[6];
+    Document document = {0};
+    uint32_t msg[6];
     bool layered = false;
     while (fread(msg, sizeof(msg), 1, stdin) == 1) {
         uint32_t slot = msg[0], status = 0;
         if (slot >= SLOTS) return 2;
         size = 0;
         full = false;
-        if (msg[3] != UINT32_MAX) {
+        if (msg[3] != UINT32_MAX && (msg[3] >> 31)) {
+            if (layered || msg[5]) return 4;
+            tree = apply_change(parser, tree, &document, msg[3] & 0x7fffffffu);
+        } else if (msg[3] != UINT32_MAX) {
             char *current = read_bytes(msg[3]);
             if (layered || msg[5]) {
                 if (tree) ts_tree_delete(tree);
@@ -399,10 +466,10 @@ int main(int argc, char **argv) {
                 include_ranges(parser, current, msg[3], msg[5]);
                 layered = msg[5] != 0;
             }
-            tree = parse(parser, tree, text, len, current, msg[3]);
-            free(text);
-            text = current;
-            len = msg[3];
+            if (tree) move_gap(&document, document.len);
+            tree = parse(parser, tree, document.bytes, document.len, current, msg[3]);
+            free(document.bytes);
+            document = (Document){current, msg[3], msg[3], msg[3]};
         }
         if (msg[4]) {
             uint32_t offset;
@@ -429,7 +496,7 @@ int main(int argc, char **argv) {
     if (tree) ts_tree_delete(tree);
     ts_parser_delete(parser);
     dlclose(lib);
-    free(text);
+    free(document.bytes);
     free(buffer);
     return 0;
 }
