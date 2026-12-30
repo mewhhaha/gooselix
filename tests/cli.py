@@ -487,6 +487,13 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             self.assertEqual(result["views"], 2)
             self.assertEqual(result["language"], "python")
             self.assertEqual(result["text"], "pass\n")
+            left = "<C-w>h" if split == "--vsplit" else "<C-w>k"
+            args = (split, "src/a.txt:2:2", "src/b.py", "src/./a.txt:1:2")
+            first = self.snapshot(left, *args)
+            self.assertEqual((first["views"], first["buffers"]), (2, 2))
+            self.assertEqual(first["selections"], [[1, 2], [5, 6]])
+            self.assertEqual(first["index"], 1)
+            self.assertEqual(self.snapshot(":bp<ret>", *args)["selections"], [[0, 1]])
 
     def test_review_routing(self):
         self.assertIn(b"review list", self.invoke("review", "--help"))

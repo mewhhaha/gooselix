@@ -1,0 +1,142 @@
+"""Replay file argument order, split selection placement and parser errors."""
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+from cli import EXE
+from repeat import controlling_tty
+
+EXPECTED = "ff42f4afcdb24148d6749ce6b2dab9099c3604cad12b580c7e017a61649ded85"
+FILES = {
+    "a.txt": "abcde\nABCDEF\none two three\n",
+    "b.txt": "hello\nworld\n",
+    "c.txt": "hello\n😅你好語言\n",
+    "ñ.txt": "a\r\néßϜ\r\n木\r\n",
+    "a.txt:4:2": "literal position\n",
+    "-": "dash\n",
+    "+2": "plus\n",
+    "--health": "health\n",
+}
+
+
+def cases():
+    for tail in [
+        "", ":0", ":1:1", ":2", ":3:4", ":1:99999", ":50", ":2:++3", ":+2:+3", ":-0", ":2:-0",
+        ": 2", ":2:", ":2:3::", ":-1", ":18446744073709551615", ":18446744073709551616",
+        ":9223372036854775808", ":0:18446744073709551615", ":4:2", ":3:2:1", ":0002:00004",
+        ":1:+", ":2:0", ":0:2", ":1_0", "::", ":2:01:::", ":+0:+1",
+    ]:
+        yield ["a.txt" + tail], ""
+    for row in ["+", "+0", "+1", "+2", "+-0", "++2", "+18446744073709551615", "+18446744073709551616"]:
+        yield [row, "a.txt:1:2"], ""
+    for prefix in [[], ["--vsplit"], ["--hsplit"]]:
+        for files in [
+            ["a.txt:2", "a.txt:3"], ["a.txt:3", "a.txt:1", "a.txt:2:4"],
+            ["a.txt:1:2", "b.txt:1:3", "a.txt:3:3"], ["b.txt:1:2", "a.txt:2:4", "b.txt:2:3"],
+            ["a.txt:2", "b.txt:1:2", "c.txt:2:4", "a.txt:3", "b.txt:2"],
+            ["c.txt:2:3", "ñ.txt:2:1", "./c.txt:2:1", "ñ.txt:2:3"],
+            ["+2", "a.txt:1:2", "b.txt:1:3", "dir/../a.txt:3:3"],
+            ["ñ.txt:2:2", "c.txt:2:1", "ñ.txt:2:2", "./ñ.txt:3:1"],
+        ]:
+            for keys in ["", ":bn\r", ":bp\r", "\x17h" if prefix == ["--vsplit"] else "\x17k"]:
+                yield prefix + files, keys
+    for args in [
+        ["a.txt", "-"], ["-", "b.txt"], ["--", "-"], ["--", "+2"], ["--", "--health"],
+        ["a.txt:4", "a.txt:2", "b.txt", "+2"], ["+2", "+1", "a.txt:3:2"],
+        ["-w", "dir", "-w", ".", "a.txt:3:2"], ["a.txt", "--", "-"],
+    ]:
+        yield args, ""
+
+
+def errors():
+    for flag in ["-g", "--grammar", "-w", "--working-dir", "-c", "--config", "--log",
+                 "-vx", "-vé", "--unknown", "--help=1"]:
+        yield [flag]
+    for args in [["--vsplit", "--hsplit"], ["--hsplit", "--hsplit"], ["-g", "missing"], ["-w", "a.txt"]]:
+        yield args
+
+
+def reference(exe, argv, root, env, keys):
+    """Replace each selected character with X and save from a real terminal."""
+    path = root / "rust.txt"
+    path.unlink(missing_ok=True)
+    master, slave = os.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+        process = subprocess.Popen([exe, *argv], cwd=root, env=env, stdin=slave, stdout=slave,
+                                   stderr=slave, preexec_fn=controlling_tty)
+        try:
+            sent = False
+            data = bytearray()
+            end = time.monotonic() + 10
+            while process.poll() is None and time.monotonic() < end:
+                if select.select([master], [], [], .01)[0]:
+                    data.extend(os.read(master, 65536))
+                    if not sent and (b"Loaded" in data or b"\x1b[?2026l" in data):
+                        os.write(master, keys.encode() + b"rX:w! " + os.fsencode(path) + b"\r:qa!\r")
+                        sent = True
+            if process.returncode != 0 or not path.exists():
+                raise RuntimeError((argv, keys, process.returncode, data[-300:]))
+            return path.read_bytes()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def error(exe, argv, root, env):
+    proc = subprocess.run([exe, *argv], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=10)
+    if proc.returncode != 1:
+        raise AssertionError((argv, proc.returncode, proc.stderr))
+    return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
+    args = parser.parse_args()
+    rust = args.reference.absolute() if args.reference else None
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, TERM="xterm-256color", LANG="C.UTF-8",
+                   XDG_CONFIG_HOME=f"{tmp}/config", XDG_CACHE_HOME=f"{tmp}/cache", XDG_DATA_HOME=f"{tmp}/data")
+        if "HELIX_RUNTIME" in os.environ:
+            env["HELIX_RUNTIME"] = os.environ["HELIX_RUNTIME"]
+        (root / "dir").mkdir()
+        for name, text in FILES.items():
+            (root / name).write_text(text)
+        for count, (argv, keys) in enumerate(cases(), 1):
+            macro = keys.replace("\x17", "<C-w>").replace("\r", "<ret>") + "rX:w! goose.txt<ret>"
+            actual = subprocess.check_output([EXE, "--keys", macro, *argv], cwd=root, env=env,
+                                             stdin=subprocess.DEVNULL, timeout=10)
+            assert actual == (root / "goose.txt").read_bytes()
+            if rust:
+                expected = reference(rust, argv, root, env, keys)
+                assert actual == expected, (argv, keys, expected, actual)
+            digest.update(actual + b"\0")
+        for failures, argv in enumerate(errors(), 1):
+            actual = error(EXE, argv, root, env)
+            if rust:
+                expected = error(rust, argv, root, env)
+                assert actual == expected, (argv, expected, actual)
+            digest.update(actual + b"\0")
+    if EXPECTED != digest.hexdigest():
+        raise AssertionError(f"Unexpected startup results {digest.hexdigest()}")
+    print(f"{count} file placement and {failures} argument error cases passed")
+
+
+if __name__ == "__main__":
+    main()

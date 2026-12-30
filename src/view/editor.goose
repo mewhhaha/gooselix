@@ -142,6 +142,7 @@ root struct Editor {
     headless: bool = false,
     suspended: bool = false,
     redraw: bool = true,
+    center_startup: bool = false,
     follow: bool = true,
     count: i64 = 0,
     register: i64 = -1,

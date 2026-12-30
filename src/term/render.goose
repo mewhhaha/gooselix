@@ -18,6 +18,7 @@ import term.ui.completion_preview;
 import lsp.handlers;
 import term.commands.signature;
 import term.commands.complete;
+import term.commands.movement;
 import term.ui.bufferline;
 import term.ui.lsp.hover;
 import lsp.hover;
@@ -157,6 +158,13 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         e.redraw = false;
     }
     tui::begin_frame(f,cols,rows,if e.prompt_theme.len > 0 { e.prompt_theme[..] } else { e.config.theme[..] });
+    // Application::new aligns the focused view with the real terminal
+    // dimensions before the first render reserves a bufferline row.
+    if e.center_startup {
+        e.center_startup = false;
+        tui::resize(e.tree,tui::screen(cols,rows));
+        let _ = scroll(e,"align_view_center");
+    }
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
     svc::begin_views();

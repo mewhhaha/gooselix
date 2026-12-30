@@ -1,10 +1,16 @@
 // helix-term/src/args.rs
 namespace cli;
 import os;
+import dictionary;
+import core.chars;
 import stdx.path;
 import core.position;
 
-struct File { path: u8[..4096] = "", pos: hx::Position = hx::Position {} }
+// Keep paths in first-argument order and attach every requested
+// selection before the file's view is created. A later split can then
+// keep its own, independent selection if it switches to this document.
+struct File { path: u8[..4096] = "", first: i64, last: i64, next: i64 = -1 }
+struct Placement { pos: hx::Position, next: i64 = -1 }
 root struct Args {
     help: bool = false,
     version: bool = false,
@@ -22,8 +28,18 @@ root struct Args {
     headless: bool = false,
     keys: u8[>..] = [],
     json: bool = false,
-    stdin: bool = false,
+    positions: Placement[>..] = [],
     error: u8[>..] = [],
+}
+
+// The reference accepts usize, including an optional leading plus sign.
+// Coordinates beyond the largest representable buffer land on the last
+// line or column. A value that overflows usize remains part of the name.
+fn coordinate(value: const u8[:]) -> i64, bool {
+    let n,ok = parse_uint(value);
+    if !ok { return 0,false; }
+    if n > 0x7fffffffffffffff { return 0x7fffffffffffffff,true; }
+    return max(0,(n as i64)-1),true;
 }
 
 fn parse_file(spec: const u8[:]) -> const u8[:], hx::Position {
@@ -31,22 +47,49 @@ fn parse_file(spec: const u8[:]) -> const u8[:], hx::Position {
         var end = spec.len;
         while end > 0 && spec[end-1] == ':' { end -= 1; }
         let last = path::last_separator(spec[..end],':');
-        if last > 0 {
-            let number,ok = parse_int(spec[last+1..end]);
-            if ok && number >= 0 {
+        if last >= 0 {
+            let number,ok = coordinate(spec[last+1..end]);
+            if ok {
                 let first = path::last_separator(spec[..last],':');
-                if first > 0 {
-                    let row,valid = parse_int(spec[first+1..last]);
-                    if valid && row >= 0 { return spec[..first],hx::Position { row:max(0,row-1),col:max(0,number-1) }; }
+                if first >= 0 {
+                    let row,valid = coordinate(spec[first+1..last]);
+                    if valid { return spec[..first],hx::Position { row:row,col:number }; }
                 }
-                return spec[..last],hx::Position { row:max(0,number-1), .. };
+                return spec[..last],hx::Position { row:number, .. };
             }
         }
     }
     return spec,hx::Position {};
 }
 
+fn add_file(a: Args&, paths: dictionary<u64,i64>&, name: const u8[:], pos: hx::Position) {
+    var id = paths.get_or_insert(name.hash(),a.files.len);
+    while id < a.files.len {
+        let f .= a.files[id];
+        if f.path == name {
+            a.positions[f.last].next = a.positions.len;
+            f.last = a.positions.len;
+            a.positions.push(Placement { pos:pos, .. });
+            return;
+        }
+        if f.next < 0 { f.next = a.files.len; }
+        id = f.next;
+    }
+    let file .= a.files.push(File { first:a.positions.len, last:a.positions.len, .. });
+    file.path.append(name);
+    a.positions.push(Placement { pos:pos, .. });
+}
+
+fn missing_argument(item: const u8[:]) -> const u8[:] {
+    if item == "-g" || item == "--grammar" { return "--grammar must be followed by either 'fetch' or 'build'"; }
+    if item == "-c" || item == "--config" { return "--config must specify a path to read"; }
+    if item == "-w" || item == "--working-dir" { return "--working-dir must specify an initial working directory"; }
+    if item == "--log" { return "--log must specify a path to write"; }
+    return "--keys requires an argument";
+}
+
 fn parse(a: Args&, argv: u8[:][:]) -> bool {
+    var paths = dictionary<u64,i64> {};
     var positional = false;
     var row = 0;
     var i = 1;
@@ -63,6 +106,7 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
             if item == "--json" { a.json = true; a.headless = true; continue; }
             if item == "--health" {
                 a.health = true;
+                a.category.clear();
                 if i < argv.len && !starts_with(argv[i],"-") { a.category.append(argv[i]); i += 1; }
                 continue;
             }
@@ -73,7 +117,7 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
             }
             if item == "-g" || item == "--grammar" || item == "-w" || item == "--working-dir" ||
                item == "-c" || item == "--config" || item == "--log" || item == "--keys" {
-                if i == argv.len { format(a.error,item," requires an argument"); return false; }
+                if i == argv.len { a.error.append(missing_argument(item)); return false; }
                 let value = argv[i];
                 i += 1;
                 if item == "--keys" { a.headless = true; a.keys.append(value); }
@@ -82,39 +126,38 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
                         a.error.append("--grammar must be followed by either 'fetch' or 'build'");
                         return false;
                     }
-                    a.grammar.append(value);
+                    if a.grammar != "fetch" { a.grammar.clear(); a.grammar.append(value); }
                 } else if item == "-w" || item == "--working-dir" {
+                    a.working_dir.clear();
                     if !path::directory(value) || !path::canonicalize(value,a.working_dir) {
                         a.error.append("--working-dir specified does not exist or is not a directory");
                         return false;
                     }
-                } else if item == "--log" { let _ = path::canonicalize(value,a.log_file); }
-                else { let _ = path::canonicalize(value,a.config_file); }
+                } else if item == "--log" { a.log_file.clear(); let _ = path::canonicalize(value,a.log_file); }
+                else { a.config_file.clear(); let _ = path::canonicalize(value,a.config_file); }
                 continue;
             }
             if starts_with(item,"--") { format(a.error,"unexpected double dash argument: ",item); return false; }
-            if item == "-" { a.stdin = true; continue; }
             if starts_with(item,"-") {
-                for c in item[1..] {
+                for c,k in item[1..] {
                     if c == 'h' { a.help = true; }
                     else if c == 'V' { a.version = true; }
                     else if c == 'v' { a.verbose += 1; }
-                    else { format(a.error,"unexpected short arg ",item); return false; }
+                    else { format(a.error,"unexpected short arg ",item[1+k..hx::next_char(item,1+k)]); return false; }
                 }
                 continue;
             }
-            if item == "+" { row = 0x7fffffff; continue; }
+            if item == "+" { row = 0x7fffffffffffffff; continue; }
             if starts_with(item,"+") {
-                let number,ok = parse_int(item[1..]);
-                if ok && number >= 0 { row = max(0,number-1); continue; }
+                let number,ok = coordinate(item[1..]);
+                if ok { row = number; continue; }
             }
         }
         let name,pos = parse_file(item);
         var full: u8[>..] = [];
-        if !path::canonicalize(name,full) { format(a.error,"invalid file path: ",name); return false; }
-        let file .= a.files.push(File { pos:pos, .. });
-        file.path.append(full);
+        if !path::canonicalize(if name.len > 0 { name } else { "." },full) { format(a.error,"invalid file path: ",name); return false; }
+        add_file(a,paths,full,pos);
     }
-    if a.files.len > 0 && row != 0 { a.files[0].pos.row = row; }
+    if a.positions.len > 0 && row != 0 { a.positions[0].pos.row = row; }
     return true;
 }

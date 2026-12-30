@@ -14,15 +14,26 @@ import view.encoding;
 import view.files;
 import term.args;
 import term.commands.typed_files;
+import term.commands.movement;
 import term.picker;
 import term.terminal;
 
-fn place(e: Editor&, id: i64, pos: hx::Position, split: i64, first: bool) {
+fn placements(text: const u8[:], revision: i64, opts: const cli::Args&, first: i64, ranges: hx::Range[>..]&) {
+    ranges.clear();
+    var index = first;
+    while index >= 0 {
+        let item = opts.positions[index];
+        ranges.push(hx::point(hx::pos_at_coords(text,item.pos,true,revision)));
+        index = item.next;
+    }
+}
+
+fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: i64, first: bool) {
     if first || split != 0 { switch(e,id,split); }
     if id == e.doc {
-        let r = hx::point(hx::pos_at_coords(e.text,pos,true));
-        if first || split != 0 { select(e,r); }
-        else { e.ranges.push(r); normalize(e); }
+        placements(e.text,e.docs[id].revision,opts,start,e.ranges);
+        e.primary = 0;
+        normalize(e);
         return;
     }
     let view = e.tree.focus;
@@ -31,11 +42,9 @@ fn place(e: Editor&, id: i64, pos: hx::Position, split: i64, first: bool) {
         state = e.views.len;
         e.views.push(ViewState { view:view, doc:id, .. });
     }
-    let doc = e.docs[id];
-    let text = stored_text(doc);
+    let text = stored_text(e.docs[id]);
     var ranges: hx::Range[>..] = [];
-    ranges.append(stored_ranges(e.views[state]));
-    ranges.push(hx::point(hx::pos_at_coords(text,pos,true)));
+    placements(text,-1,opts,start,ranges);
     var primary = 0;
     hx::ensure_invariants(text,ranges,primary);
     store_selection(e.views[state],ranges,primary);
@@ -53,12 +62,12 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         let size = e.docs.len;
         let id = load_document(e,file.path);
         if id < 0 { return false; }
-        place(e,id,file.pos,if id == size { opts.split } else { 0 },n == 0);
+        place(e,id,opts,file.first,if id == size { opts.split } else { 0 },n == 0);
         if id == size { n += 1; }
     }
-    if e.doc < 0 || opts.stdin {
+    if e.doc < 0 {
         var data: u8[>..] = [];
-        let from_input = opts.stdin || (opts.files.len == 0 && !is_terminal(0));
+        let from_input = opts.files.len == 0 && !is_terminal(0);
         if from_input && !disk::read_remaining(0,data) {
             fail(e,"Could not read stdin within the document size limit");
             return false;
@@ -81,6 +90,10 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         e.docs[id].bom = bom;
         e.docs[id].encoding.clear();
         e.docs[id].encoding.append(name);
+    }
+    if n > 0 && cursor(e) > 0 {
+        if e.headless { let _ = scroll(e,"align_view_center"); }
+        else { e.center_startup = true; }
     }
     if n > 0 && !e.error && !e.headless && e.status.len == 0 {
         format(e.status,"Loaded ",n,if n == 1 { " file." } else { " files." });

@@ -91,6 +91,7 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
+	$(PYTHON) -B tests/startup.py
 	$(PYTHON) -B tests/repeat.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py

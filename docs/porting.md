@@ -85,6 +85,8 @@ The sixth command ran 118,986 comparisons with no differences. Four additional i
 
 The offline suite also checks seven inputs for which the upstream editor hit its grapheme assertion. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
+The startup tests exercise 142 file placements and 15 argument errors. The file cases cover alternate spellings of a path, multiple cursor positions, line numbers, UTF-8 data, split windows and literal filenames that resemble options. To run both executables use `python3 -B tests/startup.py --reference ../helix/target/debug/hx` with an interactive Helix build. The test edits the selections and verifies the saved file in a temporary directory.
+
 The keymap tests pass the same TOML through both editors. They cover command lists, cancellation of nested insert bindings, sticky menus, Unicode chords and the action repeated by dot. When a binding moves the cursor and switches to Insert mode, dot runs the action that entered Insert and replays the following input.
 
 The completion checks cover 129 insert sessions, including filtered word suggestions, Unicode prefixes, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.

@@ -382,6 +382,25 @@ exit 9
         self.finish()
         self.assertEqual((self.root / "source.txt").read_bytes(), b"OKoriginal\n")
 
+    def test_center_startup_line(self):
+        path = self.file("lines.txt", b"".join(f"line-{i:04d}\n".encode() for i in range(1, 202)))
+        self.start(f"{path.name}:102:5")
+        self.assertIn("line-0102", "".join(self.frames.rows[10]))
+        self.send(b":q\r")
+        self.finish()
+
+    def test_center_focused_split_with_bufferline(self):
+        self.file("config/helix/config.toml", b'[editor]\nbufferline="always"\n')
+        rows = b"".join(f"line-{i:04d}\n".encode() for i in range(1, 202))
+        self.file("first.txt", rows)
+        self.file("second.txt", rows)
+        self.start("--vsplit", "first.txt:95", "second.txt:127")
+        line = "".join(self.frames.rows[11])
+        self.assertIn("line-0127", line[48:])
+        self.assertNotIn("line-0095", line[:48])
+        self.send(b":qa\r")
+        self.finish()
+
     def begin_formatter(self, command):
         self.file("config/helix/languages.toml", b'''
 [[language]]
