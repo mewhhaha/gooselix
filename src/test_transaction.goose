@@ -192,6 +192,80 @@ fn unordered_edits() {
     for ch in text { assert(ch == 'y'); }
 }
 
+// helix-core/src/transaction.rs cached_insert_offsets_preserve_unicode_
+// associations_and_unsorted_mapping. Expected positions are scalar
+// ordinals in the Rust test, translated here to their UTF-8 byte gaps.
+fn check_association(t: const hx::Transaction&, assoc: hx::Assoc, expected: const i64[:]) {
+    let source = "abcdef ghijkl";
+    let original = [2,9,0,8,7,4,13,2];
+    let offsets = [0,2,4,5,6,8,10,11,15,17,18,19,20,23];
+    var m = hx::Mapping {};
+    for i in original.len {
+        let n = hx::map_endpoint(source,t,m,original[i],assoc);
+        assert(n == offsets[expected[i]]);
+    }
+}
+
+fn unsorted_mapping() {
+    var t = hx::Transaction {};
+    hx::change(t,0,6,"αβ! γδ");
+    hx::change(t,7,13,"😀ñ_ x界");
+    check_association(t,hx::Assoc.Before,      [0,7,0,7,7,0,13,0]);
+    check_association(t,hx::Assoc.After,       [6,13,0,13,7,6,13,6]);
+    check_association(t,hx::Assoc.BeforeSticky,[0,7,0,7,7,0,13,0]);
+    check_association(t,hx::Assoc.AfterSticky, [2,9,0,8,7,4,13,2]);
+    check_association(t,hx::Assoc.BeforeWord,  [4,11,4,11,11,4,13,4]);
+    check_association(t,hx::Assoc.AfterWord,   [2,7,2,7,7,2,13,2]);
+
+    // Rewind onto an insertion, then into a replacement with an
+    // unequal scalar count. Use committed spans from the history arena.
+    hx::reset(t);
+    hx::change(t,1,7,"😀ab");
+    hx::change(t,8,8,"ß ");
+    hx::change(t,9,15,"β!");
+    let data = "##aé界##abcdef";
+    let originals = [2,8,10];
+    var m = hx::Mapping {};
+    assert(hx::map_endpoint(data,t,m,15,hx::Assoc.AfterSticky,originals) == 15);
+    assert(hx::map_endpoint(data,t,m,8,hx::Assoc.AfterWord,originals) == 10);
+    assert(hx::map_endpoint(data,t,m,8,hx::Assoc.Before,originals) == 8);
+    assert(hx::map_endpoint(data,t,m,12,hx::Assoc.AfterSticky,originals) == 15);
+    assert(hx::map_endpoint(data,t,m,10,hx::Assoc.AfterSticky,originals) == 15);
+    assert(hx::map_endpoint(data,t,m,4,hx::Assoc.AfterSticky,originals) == 6);
+    assert(hx::map_endpoint(data,t,m,2,hx::Assoc.AfterSticky,originals) == 5);
+    assert(hx::map_endpoint(data,t,m,4,hx::Assoc.AfterSticky,originals) == 6);
+    assert(hx::map_endpoint(data,t,m,12,hx::Assoc.AfterWord,originals) == 14);
+}
+
+// Port of large_unicode_replacement_maps_many_sticky_and_word_endpoints.
+fn large_unicode_replacement() {
+    var t = hx::Transaction {};
+    var text: u8[>..] = [];
+    text.resize(20001,'x');
+    hx::repeat_bytes(t.data,"界",10000);
+    t.data.push(' ');
+    hx::repeat_bytes(t.data,"ñ",10000);
+    hx::change_from(t,0,text.len,0);
+    var m = hx::Mapping {};
+    for pos in 1..text.len {
+        assert(hx::map_endpoint(text,t,m,pos,hx::Assoc.AfterWord) == 30000);
+        assert(hx::map_endpoint(text,t,m,pos,hx::Assoc.BeforeWord) == 30001);
+        assert(hx::map_endpoint(text,t,m,pos,hx::Assoc.After) == 50001);
+        assert(hx::map_endpoint(text,t,m,pos,hx::Assoc.Before) == 0);
+    }
+    var ranges: hx::Range[>..] = [];
+    for i in text.len+1 { ranges.push(hx::point(i)); }
+    hx::map_ranges(text,t,ranges[..]);
+    for i in text.len+1 {
+        let at = if i <= 10000 { i*3 } else { 30001+2*(i-10001) };
+        assert(ranges[i] == hx::point(at));
+    }
+    var inverse = hx::Transaction {};
+    hx::invert(text,t,inverse);
+    hx::map_ranges(t.data,inverse,ranges[..]);
+    for i in text.len+1 { assert(ranges[i] == hx::point(i)); }
+}
+
 fn branching() {
     var text: u8[>..] = "x";
     var ranges: hx::Range[>..] = [hx::range(1,0)];
@@ -234,6 +308,8 @@ fn main() {
     bounded_edits();
     in_place_edits();
     unordered_edits();
+    unsorted_mapping();
+    large_unicode_replacement();
     branching();
     print("transaction and history tests passed");
 }

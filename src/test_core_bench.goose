@@ -137,7 +137,29 @@ fn bench_prepare(size: i64, order: const u8[:]) {
     print("prepare ",size," ",order," ns ",clock_ns()-before,", edits ",t.edits.len);
 }
 
+fn bench_mapping(count: i64) {
+    var t = hx::Transaction {};
+    var source: u8[>..] = [];
+    source.resize(count*2+1,'x');
+    hx::repeat_bytes(t.data,"界",count);
+    t.data.push(' ');
+    hx::repeat_bytes(t.data,"ñ",count);
+    hx::change_from(t,0,source.len,0);
+    var m = hx::Mapping {};
+    var sum = 0;
+    let before = clock_ns();
+    for pos in 1..source.len {
+        sum += hx::map_endpoint(source,t,m,pos,hx::Assoc.BeforeWord);
+        sum += hx::map_endpoint(source,t,m,pos,hx::Assoc.AfterWord);
+        sum += hx::map_endpoint(source,t,m,pos,hx::Assoc.AfterSticky);
+    }
+    let elapsed = clock_ns()-before;
+    assert(sum == count*(35*count+7)/2);
+    print("map ",6*count," UTF-8 endpoints ns ",elapsed);
+}
+
 fn main() {
+    bench_mapping(65536);
     for order in ["sorted","descending","random"] { bench_prepare(16384,order); }
     bench_flags();
     bench_reflow();

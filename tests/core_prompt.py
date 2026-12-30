@@ -17,6 +17,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_sticky": "b8c63b56433a77031db481348031ce8e374a02c2f5d57cae0f82f4cbde8ef50d",
     "multi_lines": "66fea9c77f0743e5de5ab23c42ec371c56a61ea8bc5ad25f937090c59c101487",
     "multi_reorder": "a7351fed88118a43573bd7430e513a0e543ebce3c53fc585524420084d205b5a",
     "multi_align": "8d0212def6a7e6ac8d11da7b961b27c723ab395d533a6e310f4655c4c0b9e31b",
@@ -342,6 +343,32 @@ def multi_reorder():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def multi_sticky():
+    # Adjacent edits can share a single replacement, which preserves
+    # interior cursor offsets only if the scalar counts are the same.
+    rng = random.Random(623175)
+    choices = [
+        "abc", "ΣςΟ", "aßçD", "áḊé", "🙋🌍", "世界", "👨‍👩‍👧‍👦", "각", "🇦🇲🇵🇬", "क्‍ष",
+        " \\.", "_a", "foo!!", "\r\n", "\t", "ΐ", "a.b\n", "😀ñ_ x界", "αβ! γδ",
+    ]
+    for i in range(3072):
+        text = "".join(rng.choices(choices, k=rng.randint(1, 12)))
+        if i % 2:
+            ranges = multi_ranges(rng, text, i, rng.randint(2, 17))
+            prefix = ""
+        else:
+            ranges = [[0, len(text.encode())]]
+            prefix = rng.choice(["s.<ret>", "s(?s).<ret>", "s\\w<ret>"])
+        action = rng.choice(["rζ", "r🙂", "rx", "r<ret>", "~", "<A-`>", "`", "yR", "yP"])
+        keys = prefix + action + rng.choice(["", "", "u", "uU", ";", "d", "<A-;>", "w"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
         }
 
 
@@ -1125,6 +1152,7 @@ def main():
             multi_transform,
             multi_align,
             multi_lines,
+            multi_sticky,
             multi_reorder,
             multi_format,
             multi_delete,

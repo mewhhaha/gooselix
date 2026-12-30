@@ -112,6 +112,12 @@ def register_limits(root):
 
 
 def transform_limits(root):
+    # Adjacent replacements form one patch. The editor must map
+    # all cursor endpoints through the replacement and its inverse.
+    run = b"a" * 65536
+    check(root, "%sa<ret>rζuU", data=run, expected="ζ".encode()*len(run))
+    check(root, "%sá<ret>rXu", data="á".encode()*len(run), expected="á".encode()*len(run))
+
     # Replacing a grapheme (including a regional indicator pair) emits
     # one replacement. Check growth before allocating the new bytes.
     caption = "🇨🇦".encode() * 10000

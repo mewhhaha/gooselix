@@ -145,55 +145,112 @@ fn prepare(t: Transaction&, len: i64) -> bool {
 
 enum Assoc { Before, After, BeforeSticky, AfterSticky, BeforeWord, AfterWord }
 
-fn insertion_offset(data: const u8[:], assoc: Assoc) -> i64 {
+// Match ChangeSet::update_positions. Consecutive replacements can be
+// coalesced into one edit covering many cursor and diagnostic endpoints.
+// Keep the two word offsets and the last pair of corresponding scalar
+// boundaries for this edit. The cache belongs to one transaction walk.
+struct Mapping {
+    index: i64 = 0,
+    offset: i64 = 0,
+    cached: i64 = -1,
+    before_word: i64 = -1,
+    after_word: i64 = -1,
+    old_byte: i64 = -1,
+    new_byte: i64 = 0,
+    same_count: bool = false,
+}
+
+fn cache_edit(m: Mapping&) {
+    if m.cached != m.index {
+        m.cached = m.index;
+        m.before_word = -1;
+        m.after_word = -1;
+        m.old_byte = -1;
+    }
+}
+
+fn insertion_offset(data: const u8[:], assoc: Assoc, m: Mapping&) -> i64 {
     if assoc == Assoc.Before || assoc == Assoc.BeforeSticky { return 0; }
     if assoc == Assoc.AfterWord {
-        var i = 0;
-        while i < data.len && char_is_word(char_at(data,i)) { i = next_char(data,i); }
-        return i;
+        cache_edit(m);
+        if m.after_word < 0 {
+            var i = 0;
+            while i < data.len && char_is_word(char_at(data,i)) { i = next_char(data,i); }
+            m.after_word = i;
+        }
+        return m.after_word;
     }
     if assoc == Assoc.BeforeWord {
-        var i = data.len;
-        while i > 0 && char_is_word(char_before(data,i)) { i = prev_char(data,i); }
-        return i;
+        cache_edit(m);
+        if m.before_word < 0 {
+            var i = data.len;
+            while i > 0 && char_is_word(char_before(data,i)) { i = prev_char(data,i); }
+            m.before_word = i;
+        }
+        return m.before_word;
     }
     return data.len;
 }
 
-struct Mapping { index: i64 = 0, offset: i64 = 0 }
+// Rust compares character counts, so the byte widths may differ. Check
+// the lengths once and keep the first requested ordinal while counting.
+// Subsequent endpoints traverse only the intervening scalar boundaries.
+fn sticky_offset(source: const u8[:], inserted: const u8[:], target: i64, m: Mapping&) -> i64 {
+    cache_edit(m);
+    if m.old_byte < 0 {
+        m.old_byte = 0;
+        m.new_byte = 0;
+        var a = 0;
+        var b = 0;
+        while a < source.len && b < inserted.len {
+            if a == target { m.old_byte = a; m.new_byte = b; }
+            a = next_char(source,a);
+            b = next_char(inserted,b);
+        }
+        m.same_count = a == source.len && b == inserted.len;
+    }
+    if !m.same_count { return inserted.len; }
+    while m.old_byte > target {
+        m.old_byte = prev_char(source,m.old_byte);
+        m.new_byte = prev_char(inserted,m.new_byte);
+    }
+    while m.old_byte < target {
+        m.old_byte = next_char(source,m.old_byte);
+        m.new_byte = next_char(inserted,m.new_byte);
+    }
+    if m.old_byte == target { m.new_byte } else { 0 }
+}
 
 fn map_endpoint(text: const u8[:], t: const Transaction&, m: Mapping&, pos: i64, assoc: Assoc,
                 originals: const i64[:] = []) -> i64 {
+    // Diagnostic ends and externally supplied selections may be out of
+    // order. Replay insertions at the old gap with the new association.
+    while m.index > 0 {
+        let op = t.edits[m.index-1];
+        if pos >= op.end && pos != op.start { break; }
+        m.offset -= op.b-op.a-(op.end-op.start);
+        m.index -= 1;
+    }
     while m.index < t.edits.len {
         let op = t.edits[m.index];
         if pos < op.start { break; }
         let base = op.start+m.offset;
         if op.start == op.end && pos == op.start {
-            return base+insertion_offset(t.data[op.a..op.b],assoc);
+            return base+insertion_offset(t.data[op.a..op.b],assoc,m);
         }
         if pos < op.end {
             if op.a == op.b || (pos == op.start && assoc != Assoc.BeforeWord && assoc != Assoc.AfterWord) {
                 return base;
             }
             let inserted = t.data[op.a..op.b];
-            // Rust's sticky association compares Unicode scalar counts, not
-            // UTF-8 byte lengths. Preserve the ordinal even across case folds.
             if assoc == Assoc.AfterSticky {
                 // A committed history entry keeps the original bytes of
                 // changed spans only. Live transactions use the full text.
                 let start = if originals.len > 0 { originals[m.index] } else { op.start };
                 let source = text[start..start+op.end-op.start];
-                var old = 0;
-                var new_pos = 0;
-                var relative = 0;
-                while old < source.len && new_pos < inserted.len {
-                    if old == pos-op.start { relative = new_pos; }
-                    old = next_char(source,old);
-                    new_pos = next_char(inserted,new_pos);
-                }
-                if old == source.len && new_pos == inserted.len { return base+relative; }
+                return base+sticky_offset(source,inserted,pos-op.start,m);
             }
-            return base+insertion_offset(inserted,assoc);
+            return base+insertion_offset(inserted,assoc,m);
         }
         m.offset += op.b-op.a-(op.end-op.start);
         m.index += 1;
