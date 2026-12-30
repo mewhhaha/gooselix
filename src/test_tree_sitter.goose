@@ -7,6 +7,7 @@ import view.register;
 import term.settings;
 import core.syntax.transport;
 import core.syntax.highlighter;
+import core.syntax.highlight_events;
 import core.syntax.tree_sitter;
 import core.object;
 import core.selection;
@@ -180,7 +181,22 @@ fn hidden_terminators() {
     }
 }
 
+// A combined markdown-rustdoc injection crosses a gap at each line
+// prefix. Keep the two host captures distinct so a theme can style
+// regular comments and documentation independently.
+fn documentation_scopes() {
+    let source = "/// ```rust\n/// let n = 1;\n/// ```\n";
+    var query = ts::HighlightQuery {};
+    assert(ts::highlight_query(query,"rust",source,0,source.len,7901));
+    for &m,i in query.marks { query.scopes.push(if starts_with(m.name,"_") { -1 } else { i }); }
+    ts::highlights_at(query,find(source,"let"));
+    let expected = ["comment.line","comment.line.documentation","markup.raw.block","keyword.storage"];
+    assert(query.active.len == expected.len);
+    for id,i in query.active { assert(query.marks[id].name == expected[i]); }
+}
+
 fn additional_languages() {
+    documentation_scopes();
     hidden_terminators();
     combined_layers();
     indexed_combined();

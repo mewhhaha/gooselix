@@ -8,6 +8,8 @@ import platform.linux;
 import core.syntax.layers;
 import core.syntax.query_result;
 
+const LOCAL_REFERENCE = 1000000;
+
 struct Mark {
     start: i64, end: i64,
     name: u8[..96] = "",
@@ -128,7 +130,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         }
         let c .= captures[found];
         if start >= c.start { locals.push(Span { start: start, end: end, .. }); }
-        if reference && start >= c.end { mark(out,start,end,c.name[17..],1000000); }
+        if reference && start >= c.end { mark(out,start,end,c.name[17..],LOCAL_REFERENCE); }
     }
     complete
 }
@@ -481,9 +483,15 @@ fn mark_before(a: const Mark&, b: const Mark&) -> bool {
 
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
                revision: i64, out: Mark[>..]&, dump: bool, edges: i64[>..]&, child_spans: const Span[:]) -> bool {
+    var marks: Mark[>..] = [];
+    if !raw_marks(layer,spans,text,first,past,revision,marks,dump,edges) { return false; }
+    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans)
+}
+
+fn raw_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
+             revision: i64, marks: Mark[>..]&, dump: bool, edges: i64[>..]&) -> bool {
     var highlights: Capture[>..] = [];
     if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
-    var marks: Mark[>..] = [];
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
@@ -496,7 +504,7 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         if marks.len >= limit { return false; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
-    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans)
+    true
 }
 
 fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,

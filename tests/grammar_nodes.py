@@ -24,7 +24,7 @@ JSDOC = [
 
 EXPECTED = {
     "syntax": "4362f8e02b31e8be453590f6e62306c9cc814a2989b2d2d264ce49aa2d457e4b",
-    "inspect": "119758b6cdf18730aab27f7c0bac66b9f01c9cbdad97e8b9417ea9ee7021309f",
+    "inspect": "afbfb76f511ea4f2129ae83ab1dadea86830c2868356d7bddf8adcff431f6c15",
     "injections": "ce292ad7f448765aa08219883396a3436a65c2a554250ce869797de2c2877792",
 }
 
@@ -60,10 +60,11 @@ def main():
     )
     env = dict(os.environ, GOOSELIX_RUNTIME=str(runtime))
     sources = INJECTED + JSDOC
-    count = core_syntax.check(*fixtures(sources), env, args.reference_dir, EXPECTED["syntax"])
+    batch = fixtures(sources)
+    count = core_syntax.check(*batch, env, args.reference_dir, EXPECTED["syntax"])
     print(f"{count} structural editing cases in injected languages passed")
-    count = core_inspect.check(*fixtures(JSDOC), env, args.reference_dir, EXPECTED["inspect"])
-    print(f"{count} JSDoc inspection popups matched")
+    count = core_inspect.check(*batch, env, args.reference_dir, EXPECTED["inspect"])
+    print(f"{count} injected language inspection popups matched")
     with TemporaryDirectory() as tmp:
         reference = None
         if args.reference_dir:
