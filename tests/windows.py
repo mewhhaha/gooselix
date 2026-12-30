@@ -129,6 +129,12 @@ def check_boundaries(work):
         ([[17, 17]], "2o<down><S-backspace>*<C-u>'u<C-d>*<C-h><esc>"),
     ]:
         cases.append(dict(input=text, ranges=ranges, primary=len(ranges) - 1, keys=keys))
+    # A reversed selection spanning the full CRLF buffer used to reach
+    # a grapheme assertion in the reference editor. Check both the
+    # reported input and the complete undo/redo cycle independently.
+    reverse_crlf = '2o<right><backspace><C-d>"<S-tab>\'<esc>'
+    for suffix in ("", "uuU", "uuUu", "uuUuU"):
+        cases.append(dict(input=text, ranges=[[17, 0]], primary=0, keys=reverse_crlf + suffix))
     # Repeating this insertion underflows Helix's auto-pair adjustment.
     # Check that the pair and the cursor inside it survive undo/redo.
     repeated_pair = "2i<backspace><C-k><A-del><A-d><left>[<backspace><up>(<esc>uU"
@@ -138,6 +144,7 @@ def check_boundaries(work):
         [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
         cwd=work, input=d.wire(cases),
     )
+    inserted = None
     for case, line in zip(cases, output.splitlines(), strict=True):
         result = json.loads(line)
         assert result["mode"] == "normal" and not result["error"], (case, result)
@@ -147,6 +154,16 @@ def check_boundaries(work):
             for offset in pair:
                 assert 0 <= offset <= len(data), (case, result)
                 data[:offset].decode()
+        if case["keys"].startswith(reverse_crlf):
+            state = result["text"], result["selections"], result["index"]
+            suffix = case["keys"][len(reverse_crlf):]
+            if not suffix:
+                inserted = state
+                assert result["text"] != text
+            elif suffix == "uuUu":
+                assert state == (text, [[17, 0]], 0), state
+            else:
+                assert state == inserted, (state, inserted)
         if case["keys"] == repeated_pair:
             assert result["text"] == "()\n" and result["selections"] == [[1, 2]], (case, result)
         if case["keys"].endswith("<esc>u"):
