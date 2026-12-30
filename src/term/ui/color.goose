@@ -23,16 +23,32 @@ fn linear(channel: i64) -> f64 {
     v * v * root * root
 }
 
+// Preview colors have already been composited to eight bits per channel.
+// Compute the transfer function once for each possible input.
+var linear_channels: f64[256] = [0.0;256];
+var channels_ready = false;
+
 fn color_preview(rgb: i64) -> Style {
-    let luminance = 0.2126 * linear((rgb >> 16) & 255) +
-                    0.7152 * linear((rgb >> 8) & 255) + 0.0722 * linear(rgb & 255);
+    if !channels_ready {
+        for channel in 256 { linear_channels[channel] = linear(channel); }
+        channels_ready = true;
+    }
+    let luminance = 0.2126 * linear_channels[(rgb >> 16) & 255] +
+                    0.7152 * linear_channels[(rgb >> 8) & 255] +
+                    0.0722 * linear_channels[rgb & 255];
     let dark = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05);
     Style { fg: if dark { 0 } else { 0xffffff }, bg: rgb, sub: DIM | REVERSED, .. }
 }
 
 fn color_swatch(base: Style, rgb: i64) -> Style {
-    let bg = if (base.add & REVERSED) != 0 { base.fg } else { base.bg };
-    patch(base,Style { fg: rgb, bg: bg, sub: DIM | REVERSED, .. })
+    var style = base;
+    // Reversal can replace an explicit background with an inherited
+    // foreground. patch() would leave the old background in that case.
+    if (style.add & REVERSED) != 0 { style.bg = style.fg; }
+    style.fg = rgb;
+    style.add &= ~(DIM | REVERSED);
+    style.sub |= DIM | REVERSED;
+    style
 }
 
 fn decorate_colors(f: Frame&, size: i64, opts: const Options&) {

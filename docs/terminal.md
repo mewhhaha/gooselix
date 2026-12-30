@@ -659,7 +659,10 @@ to use the latest helper.
   and acceptance, command and prefix help, CJK soft wrapping, the
   bufferline, and restoration on exit.
 - `python3 -B tests/tui_color.py` checks 54,361 CSS and LSP color cases.
-  These include named colors, Lab, OKLab, polar coordinates, relative
+  It also checks the foreground contrast for all 16,777,216 RGB
+  backgrounds and 12,544 swatch styles, including reversed text
+  with an inherited foreground. The parser and range cases include
+  named colors, Lab, OKLab, polar coordinates, relative
   expressions like `rgb(from red g r b / calc(alpha / 2))`, alpha
   blending on RGB and indexed backgrounds, and byte offsets in CSS
   declarations and Tailwind comments. With a debug build of the fork,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare normalized CSS colors, LSP composites and source byte spans with Helix."""
+"""Compare CSS colors, LSP composites, swatches and contrast with Helix."""
 
 import argparse
 import hashlib
@@ -18,18 +18,51 @@ REFERENCE = r"""
 #[path = SOURCE]
 mod color;
 
-use helix_view::graphics::Color;
+use helix_view::graphics::{Color, Modifier, Style, UnderlineStyle};
 use helix_view::document::composite_rgba;
 use std::io::{self, Read, Write};
 
 fn packed(color: Option<Color>) -> i64 {
     match color {
         Some(Color::Rgb(r,g,b)) => (r as i64) << 16 | (g as i64) << 8 | b as i64,
+        Some(Color::Reset) => -1,
+        Some(Color::Indexed(i)) => (1 << 24) + i as i64,
         _ => -2,
     }
 }
 
+fn unpacked(value: i64) -> Option<Color> {
+    match value {
+        -2 => None,
+        -1 => Some(Color::Reset),
+        n if n >= 1 << 24 => Some(Color::Indexed(n as u8)),
+        n => Some(Color::Rgb((n>>16) as u8,(n>>8) as u8,n as u8)),
+    }
+}
+
+fn contrast() -> io::Result<()> {
+    let mut bits = vec![0u8; 1 << 21];
+    for rgb in 0..(1usize << 24) {
+        let (r,g,b) = ((rgb>>16) as u8, (rgb>>8) as u8, rgb as u8);
+        let style = Style::color_preview(r,g,b);
+        assert_eq!(style.bg, Some(Color::Rgb(r,g,b)));
+        assert_eq!(style.sub_modifier, Modifier::DIM | Modifier::REVERSED);
+        assert!(style.add_modifier.is_empty());
+        assert_eq!(style.underline_color, None);
+        assert_eq!(style.underline_style, None);
+        match style.fg {
+            Some(Color::Rgb(0,0,0)) => bits[rgb >> 3] |= 1 << (rgb & 7),
+            Some(Color::Rgb(255,255,255)) => (),
+            _ => panic!("unexpected preview text"),
+        }
+    }
+    io::stdout().write_all(&bits)
+}
+
 fn main() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("contrast") {
+        return contrast();
+    }
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
@@ -37,10 +70,23 @@ fn main() -> io::Result<()> {
         let (mode,rest) = record.split_once(' ').unwrap();
         let (bg,value) = rest.split_once(' ').unwrap();
         let bg: i64 = bg.parse().unwrap();
-        let bg = if bg < 0 { None }
-                 else if bg >= 1 << 24 { Some(Color::Indexed(bg as u8)) }
-                 else { Some(Color::Rgb((bg>>16) as u8,(bg>>8) as u8,bg as u8)) };
+        let bg = unpacked(bg);
         match mode {
+            "s" => {
+                let v: Vec<i64> = value.split(' ').map(|x|x.parse().unwrap()).collect();
+                let base = Style {
+                    fg: unpacked(v[0]), bg,
+                    underline_color: Some(Color::Indexed(128)),
+                    underline_style: Some(UnderlineStyle::Dotted),
+                    add_modifier: Modifier::from_bits(v[1] as u16).unwrap(),
+                    sub_modifier: Modifier::from_bits(v[2] as u16).unwrap(),
+                };
+                let s = base.color_swatch(Color::Rgb(0x82,0x17,0xca));
+                assert_eq!(s.underline_color, base.underline_color);
+                assert_eq!(s.underline_style, base.underline_style);
+                write!(out,"{},{},{},{}",packed(s.fg),packed(s.bg),
+                       s.add_modifier.bits(),s.sub_modifier.bits())?;
+            }
             "p" => write!(out,"{}",packed(color::parse_css_color(value,bg)))?,
             "r" => for (span,color) in color::css_color_ranges(value,bg) {
                 write!(out,"{},{}:{},",span.start,span.end,packed(Some(color)))?;
@@ -490,7 +536,33 @@ def large_angles():
                 yield "p", rng.choice(BACKGROUNDS), f"{name}({light}% {chroma}% {angle})"
 
 
+def swatches():
+    # Cover omitted and explicitly reset colors independently. When reversed
+    # the displayed background can be inherited even if the style has a bg.
+    colors = (-2, -1, 0, 0xFFFFFF, 0xAB897F, 0x1000000, 0x10000FF)
+    for bg, fg in itertools.product(colors, repeat=2):
+        for add in range(512):
+            if add & 8:
+                continue
+            sub = (add * 37 + 19) & ~add & 0x1F7
+            yield "s", bg, f"{fg} {add} {sub}"
+
+
+def contrast(binary, reference):
+    actual = subprocess.check_output([binary, "--", "contrast"])
+    assert len(actual) == 1 << 21
+    if reference:
+        expected = subprocess.check_output([reference, "contrast"])
+        for i, (a, b) in enumerate(zip(actual, expected, strict=True)):
+            if a != b:
+                rgb = 8 * i + ((a ^ b) & -(a ^ b)).bit_length() - 1
+                raise AssertionError(f"Different foreground at #{rgb:06x}")
+    digest = hashlib.sha256(actual).hexdigest()
+    assert digest == "2b2c0a88802786d22c2e9a79c8e77e5e20f4cab85ba4b08816fa01aa35ad5bd2", digest
+
+
 SUITES = (
+    (swatches, "1fc82a68a7d62cecf06fb60e55af361bca26e9e3db02bd70c28f337135c050db"),
     (relative, "5e84d0159ad0b28d5aba54decbc4bbd345595ed60752d0ac3d00567e8763bc37"),
     (literals, "d5dce957061b7f6dfffda11a832ddc24538e99cf4dc9f5ede0fb9c3cfc2a46b2"),
     (components, "4666fb423df6f27903054fdee13a1ef525f54f2dbc477d9d6ca0be4f4376ed47"),
@@ -544,9 +616,10 @@ def main():
             reference = compile_adapter(
                 deps, Path(work), "color_reference", source, ["helix_view", "csscolorparser"]
             )
+        contrast(binary, reference)
         suites = SUITES + EXTENDED if args.extended else SUITES
         count = sum(verify(binary, reference, *suite) for suite in suites)
-    print(f"{count} CSS and LSP color comparisons matched")
+    print(f"{count} CSS, LSP and swatch comparisons and all 16,777,216 RGB backgrounds matched")
 
 
 if __name__ == "__main__":

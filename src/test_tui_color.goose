@@ -17,7 +17,21 @@ fn samples() {
         let bg,valid = parse_int(raw);
         assert(valid);
         if mode == "p" { format(out,tui::parse_css_color(text,bg)); }
-        else if mode == "r" {
+        else if mode == "s" {
+            var fields: i64[3] = [0;3];
+            for v,i in split(text,' ') {
+                let n,ok = parse_int(v);
+                assert(ok);
+                fields[i] = n;
+            }
+            let base = tui::Style {
+                fg: fields[0], bg: bg, underline_color: tui::INDEXED+128, underline: 4,
+                add: fields[1], sub: fields[2],
+            };
+            let s = tui::color_swatch(base,0x8217ca);
+            assert(s.underline == base.underline && s.underline_color == base.underline_color);
+            format(out,s.fg,",",s.bg,",",s.add,",",s.sub);
+        } else if mode == "r" {
             colors.clear();
             tui::css_color_ranges(text,bg,colors);
             for c in colors { format(out,c.start,",",c.end,":",c.rgb,","); }
@@ -35,8 +49,36 @@ fn samples() {
     write_stdout(out);
 }
 
+// One bit per RGB background, set for a black foreground.
+fn contrast() {
+    var out: u8[>..] = [];
+    for i in 0x200000 {
+        var bits = 0;
+        for shift in 8 {
+            let rgb = i*8+shift;
+            let s = tui::color_preview(rgb);
+            assert(s.bg == rgb && (s.fg == 0 || s.fg == 0xffffff));
+            assert(s.add == 0 && s.sub == (tui::DIM | tui::REVERSED));
+            assert(s.underline == -1 && s.underline_color == tui::INHERIT);
+            if s.fg == 0 { bits |= 1<<shift; }
+        }
+        out.push(bits as u8);
+    }
+    write_stdout(out);
+}
+
 fn main() {
-    if arg_count() > 1 { samples(); return; }
+    if arg_count() > 1 {
+        var mode: u8[>..] = [];
+        arg(1,mode);
+        if mode == "contrast" { contrast(); }
+        else { samples(); }
+        return;
+    }
+    let reversed = tui::Style { bg: 0xabcdef, add: tui::REVERSED | tui::ITALIC, .. };
+    let swatch = tui::color_swatch(reversed,0x203040);
+    assert(swatch.fg == 0x203040 && swatch.bg == tui::INHERIT);
+    assert(swatch.add == tui::ITALIC && swatch.sub == (tui::DIM | tui::REVERSED));
     assert(tui::parse_css_color("#abc") == 0xaabbcc);
     assert(tui::parse_css_color("rgb(from red g r b / calc(alpha / 2))",255) == 0x008080);
     assert(tui::parse_css_color("rgb(from #3030ff calc((r+g)*2) g b)") == 0xc030ff);
