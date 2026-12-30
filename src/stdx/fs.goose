@@ -10,7 +10,7 @@ fn readonly(name: const u8[:], meta: path::Metadata) -> bool {
 }
 
 fn same(a: path::Metadata, b: path::Metadata) -> bool {
-    return a.exists == b.exists && a.inode == b.inode && a.mtime == b.mtime && a.size == b.size;
+    return (!a.exists && !b.exists) || (path::same_file(a,b) && a.mtime == b.mtime && a.size == b.size);
 }
 
 // Read into the destination region. Some regular files, including
@@ -42,46 +42,115 @@ fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
     }
 }
 
-fn write_fd(fd: i64, data: const u8[:]) -> bool {
-    if fd < 0 { return false; }
-    let complete = unix::write_all(fd,data) && unix::hx_fsync(fd) == 0;
-    let closed = unix::hx_close(fd);
-    return complete && closed == 0;
+fn synced(fd: i64, in_place: bool) -> bool {
+    let code = unix::hx_fsync(fd);
+    return code == 0 || (in_place && code == -95); // EOPNOTSUPP
+}
+
+fn temporary(name: const u8[:], suffix: const u8[:], tmp: u8[>..]&) -> i64 {
+    for retry in 64 {
+        tmp.clear();
+        format(tmp,path::parent(name),"/.gooselix-",unix::hx_pid(),"-",clock_ns(),"-",retry,suffix);
+        // O_RDWR | O_CREAT | O_EXCL, private until the write completes.
+        let fd = unix::hx_open(tmp,194,384);
+        if fd != -17 { return fd; }
+    }
+    return -1;
+}
+
+fn discard(tmp: const u8[:], expected: path::Metadata) {
+    if path::same_file(expected,path::metadata(tmp,false)) { let _ = unix::hx_unlink(tmp); }
+}
+
+// helix-stdx/src/faccess.rs::copy_metadata. If we cannot restore the old
+// group, the new group gets only the permissions granted to everyone.
+fn copy_metadata(fd: i64, original: path::Metadata, temp: path::Metadata) -> bool {
+    var mode = original.mode & 0x1ff;
+    if original.exists && original.gid != temp.gid && unix::hx_fchgrp(fd,original.gid) != 0 {
+        mode = (mode & 0x1c7) | ((mode & 7) << 3);
+    }
+    return unix::hx_fchmod(fd,mode) == 0;
 }
 
 fn replace(name: const u8[:], data: const u8[:], meta: path::Metadata) -> bool {
     var tmp: u8[>..] = [];
-    let dir = path::parent(name);
-    var fd = -1;
-    for retry in 64 {
-        tmp.clear();
-        format(tmp,dir,"/.gooselix-",unix::hx_pid(),"-",clock_ns(),"-",retry);
-        // O_WRONLY | O_CREAT | O_EXCL. Never follow an existing file here.
-        fd = unix::hx_open(tmp,193,384);
-        if fd != -17 { break; }
-    }
+    let fd = temporary(name,"",tmp);
     if fd < 0 { return false; }
-    if unix::hx_fchmod(fd,meta.mode) != 0 {
-        let _ = unix::hx_close(fd);
-        let _ = delete_file(tmp);
-        return false;
-    }
-    if !write_fd(fd,data) || !same(meta,path::metadata(name)) || !rename_file(tmp,name) {
-        let _ = delete_file(tmp);
+    let temp = path::descriptor(fd);
+    let ok = temp.exists && unix::write_all(fd,data) && copy_metadata(fd,meta,temp) && synced(fd,false);
+    let closed = unix::hx_close(fd);
+    let current = path::metadata(name,false);
+    if !ok || closed != 0 || !same(meta,current) || meta.links != current.links ||
+       !path::same_file(temp,path::metadata(tmp,false)) || unix::hx_replace(tmp,name) != 0 {
+        discard(tmp,temp);
         return false;
     }
     return true;
 }
 
+fn copy_bytes(source: i64, dest: i64) -> bool {
+    var chunk: u8[65536] = [0;65536];
+    loop {
+        let n = unix::hx_read(chunk[..],source);
+        if n <= 0 { return n == 0; }
+        if !unix::write_all(dest,chunk[..n]) { return false; }
+    }
+}
+
+fn matches_open(fd: i64, name: const u8[:], meta: path::Metadata) -> bool {
+    return same(meta,path::descriptor(fd)) && same(meta,path::metadata(name,false));
+}
+
+fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
+            backup: bool, err: u8[>..]&) -> bool {
+    // Open the target without truncation. Back up hard links and indirect
+    // symlinks in bounded chunks and restore through the same descriptor.
+    let fd = unix::hx_open(name,if backup { 0x20802 } else { 0x20801 },0);
+    if fd < 0 { return false; }
+    var tmp: u8[>..] = [];
+    var copy = -1;
+    var saved = path::Metadata {};
+    var keep = false;
+    var closed = false;
+    defer {
+        if !closed { let _ = unix::hx_close(fd); }
+        if copy >= 0 {
+            let _ = unix::hx_close(copy);
+            if !keep { discard(tmp,saved); }
+        }
+    }
+    if !matches_open(fd,name,meta) { return false; }
+    if backup {
+        copy = temporary(name,".bck",tmp);
+        if copy >= 0 { saved = path::descriptor(copy); }
+        if !saved.exists || !copy_bytes(fd,copy) || !synced(copy,true) || unix::hx_rewind(fd) != 0 {
+            err.append("Could not back up file before writing");
+            return false;
+        }
+    }
+    if !matches_open(fd,name,meta) || unix::hx_ftruncate(fd,0) != 0 { return false; }
+    if unix::write_all(fd,data) && synced(fd,true) {
+        closed = true;
+        if unix::hx_close(fd) == 0 { return true; }
+    }
+    if backup && (closed || unix::hx_rewind(copy) != 0 || unix::hx_rewind(fd) != 0 ||
+                  unix::hx_ftruncate(fd,0) != 0 || !copy_bytes(copy,fd) || !synced(fd,true)) {
+        keep = true;
+        format(err,"Write failed. Original backed up at ",tmp);
+    }
+    return false;
+}
+
 fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
         force: bool, atomic: bool, err: u8[>..]&) -> bool {
     var target: u8[>..] = [];
-    if !path::resolve_target(name,target) {
+    var depth = 0;
+    if !path::resolve_target(name,target,depth) {
         err.append("Cannot resolve file path");
         return false;
     }
     let dir = path::parent(target);
-    if !is_dir(dir) && (!force || !path::mkdir_all(dir)) {
+    if (path::metadata(dir).mode & 0xf000) != 0x4000 && (!force || !path::mkdir_all(dir)) {
         err.append("can't save file, parent directory does not exist (use :w! to create it)");
         return false;
     }
@@ -97,29 +166,17 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     }
     if !meta.exists {
         let fd = unix::hx_open(target,193,438);
-        if write_fd(fd,data) { return true; }
-        if fd >= 0 { let _ = delete_file(target); }
-    } else if atomic && meta.links == 1 {
+        if fd >= 0 {
+            let created = path::descriptor(fd);
+            let ok = unix::write_all(fd,data) && synced(fd,true);
+            if unix::hx_close(fd) == 0 && ok { return true; }
+            discard(target,created);
+        }
+    } else if atomic && meta.links == 1 && depth <= 1 {
         if replace(target,data,meta) { return true; }
     } else {
-        var before: u8[>..] = [];
-        if atomic && !read_file(target,before) {
-            err.append("Could not back up file before writing");
-            return false;
-        }
-        // Open without truncation. Verify the metadata again before writing.
-        let fd = unix::hx_open(target,0x20001,0);
-        if fd >= 0 {
-            if !same(meta,path::metadata(target)) || unix::hx_ftruncate(fd,0) != 0 {
-                let _ = unix::hx_close(fd);
-            } else {
-                if write_fd(fd,data) { return true; }
-                if atomic && !write_file(target,before) {
-                    err.append("Write failed and the original could not be restored");
-                    return false;
-                }
-            }
-        }
+        if in_place(target,data,meta,atomic,err) { return true; }
+        if err.len > 0 { return false; }
     }
     format(err,"Failed to write ",name);
     return false;
@@ -137,7 +194,7 @@ fn create_empty(file: const u8[:], overwrite: bool) -> bool, bool {
     if !path::regular(before) { return false,false; }
     let existing = unix::hx_open(file,0x20801,0);
     if existing < 0 { return false,false; }
-    let ok = same(before,path::metadata(file,false)) && unix::hx_ftruncate(existing,0) == 0;
+    let ok = matches_open(existing,file,before) && unix::hx_ftruncate(existing,0) == 0;
     return unix::hx_close(existing) == 0 && ok,true;
 }
 

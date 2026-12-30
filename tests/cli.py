@@ -3,7 +3,9 @@ import codecs
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -459,6 +461,25 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertTrue(self.snapshot(":w other<ret>", target.name)["error"])
         self.assertEqual((self.root / "other").read_bytes(), b"existing content")
 
+    def test_repeated_save_and_split_save_as(self):
+        # helix-term/tests/test/commands/queued_save_paths.rs
+        original = self.file("old.rs", b"// original\n")
+        state = self.snapshot(":sp<ret>A first<esc>:wq 'new.rs'<ret>A second<esc>:w<ret>", original.name)
+        self.assertFalse(state["error"], state)
+        self.assertFalse(state["modified"])
+        self.assertEqual(state["views"], 1)
+        self.assertEqual(state["file"], str(self.root / "new.rs"))
+        self.assertEqual(original.read_bytes(), b"// original\n")
+        self.assertEqual((self.root / "new.rs").read_bytes(), b"// original first second\n")
+        for source in [(), (original.name,)]:
+            out = "from-file" if source else "from-stdin"
+            state = self.snapshot(f"%cfirst<esc>:w {out}<ret>%csecond<esc>:w {out}<ret>%cthird<esc>:w<ret>",
+                                  *source, data=b"" if source else b"start\n")
+            self.assertFalse(state["error"], state)
+            self.assertFalse(state["modified"])
+            self.assertEqual((self.root / out).read_bytes(), b"third\n")
+            self.assertEqual(original.read_bytes(), b"// original\n")
+
     def test_links_and_permissions(self):
         path = self.file("original", b"old\n")
         path.chmod(0o751)
@@ -478,6 +499,73 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertTrue(self.snapshot("iZ<esc>:w<ret>", "original")["error"])
         self.assertEqual(path.read_bytes(), b"YXold\n")
         self.assertFalse(list(self.root.glob(".gooselix-*")))
+
+    def test_save_link_chains_and_in_place(self):
+        target = self.file("src/original", b"alpha\n")
+        direct = self.root / "link"
+        direct.symlink_to("src/original")
+        second = self.root / "src/nested"
+        second.symlink_to("../link")
+        original = target.stat()
+        state = self.snapshot("ibeta <esc>:w<ret>", "src/nested")
+        self.assertFalse(state["error"], state)
+        self.assertEqual(target.read_bytes(), b"beta alpha\n")
+        self.assertTrue(direct.is_symlink() and second.is_symlink())
+        self.assertEqual(target.stat().st_ino, original.st_ino)
+        state = self.snapshot(":set atomic-save false<ret>iX<esc>:w<ret>", "link")
+        self.assertFalse(state["error"], state)
+        self.assertEqual(target.stat().st_ino, original.st_ino)
+        self.assertEqual(target.read_bytes(), b"Xbeta alpha\n")
+        target.chmod(0o6751)
+        state = self.snapshot("iY<esc>:w<ret>", "link")
+        self.assertFalse(state["error"], state)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o751)
+        self.assertEqual(target.stat().st_gid, original.st_gid)
+        self.assertNotEqual(target.stat().st_ino, original.st_ino)
+        relative = self.root / "src/direct"
+        relative.symlink_to("../src/original")
+        inode = target.stat().st_ino
+        state = self.snapshot("iZ<esc>:w<ret>", "src/direct")
+        self.assertFalse(state["error"], state)
+        self.assertTrue(relative.is_symlink())
+        self.assertNotEqual(target.stat().st_ino, inode)
+        self.assertEqual(target.read_bytes(), b"ZYXbeta alpha\n")
+        dangling = self.root / "new-link"
+        dangling.symlink_to("src/new.txt")
+        self.assertFalse(self.snapshot("iz<esc>:w<ret>", "new-link")["error"])
+        self.assertTrue(dangling.is_symlink())
+        self.assertEqual((self.root / "src/new.txt").read_bytes(), b"z\n")
+        self.assertFalse(list(self.root.rglob(".gooselix-*")))
+
+    def test_failed_write_restores_original(self):
+        # Write past a small per-process file limit. Pipes are unaffected.
+        # Hard links need an in-place rollback after a short write.
+        def limit_output():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+        self.file("payload", b"new data\n" * 8192)
+        for name, linked, size in [("single", False, 1200), ("linked", True, 1200),
+                                   ("backup-failure", True, 6000)]:
+            with self.subTest(name=name):
+                original = b"was here\n" * (size // 9)
+                target = self.file(name, original)
+                if linked:
+                    os.link(target, self.root / (name + "-other"))
+                before = target.stat()
+                proc = subprocess.run([EXE, "--json", "--keys", ":read payload<ret>:w<ret>", name],
+                                      env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=30, preexec_fn=limit_output)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                result = json.loads(proc.stdout)
+                self.assertTrue(result["error"], result["status"])
+                self.assertTrue(result["modified"])
+                self.assertGreater(len(result["text"]), 4096)
+                self.assertEqual(target.stat().st_ino, before.st_ino)
+                self.assertEqual(target.read_bytes(), original)
+                if linked:
+                    self.assertEqual((self.root / (name + "-other")).read_bytes(), original)
+                self.assertFalse(list(self.root.glob(".gooselix-*")))
 
     def test_encoding(self):
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),

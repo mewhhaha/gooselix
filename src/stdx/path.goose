@@ -128,6 +128,7 @@ struct Metadata {
     uid: i64 = 0,
     gid: i64 = 0,
     inode: i64 = 0,
+    device: i64 = 0,
     size: i64 = 0,
     mtime: i64 = 0,
 }
@@ -141,23 +142,42 @@ fn number(data: const u8[:], start: i64, size: i64) -> i64 {
 fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
     var data: u8[256] = [0;256];
     if unix::hx_stat(name,data[..],if follow { 0 } else { 256 }) < 0 { return Metadata {}; }
+    return stat_fields(data);
+}
+
+fn descriptor(fd: i64) -> Metadata {
+    var data: u8[256] = [0;256];
+    if unix::hx_fstat(fd,data[..]) < 0 { return Metadata {}; }
+    return stat_fields(data);
+}
+
+fn stat_fields(data: const u8[:]) -> Metadata {
     return Metadata {
         exists:true, mode:number(data,28,2), links:number(data,16,4),
-        uid:number(data,20,4), gid:number(data,24,4), inode:number(data,32,8),
+        uid:number(data,20,4), gid:number(data,24,4), inode:number(data,32,8), device:number(data,136,8),
         size:number(data,40,8), mtime:number(data,112,8)*1000000000+number(data,120,4),
     };
+}
+
+fn same_file(a: Metadata, b: Metadata) -> bool {
+    return a.exists && b.exists && a.device == b.device && a.inode == b.inode;
 }
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
 
 fn resolve_target(name: const u8[:], out: u8[>..]&) -> bool {
+    var count = 0;
+    return resolve_target(name,out,count);
+}
+
+fn resolve_target(name: const u8[:], out: u8[>..]&, count: i64&) -> bool {
     var current: u8[>..] = [];
     current.append(name);
     var link: u8[4096] = [0;4096];
     var target: u8[>..] = [];
-    for _ in 40 {
+    for depth in 41 {
         let n = unix::hx_readlink(current,link[..]);
-        if n == -22 || n == -2 { out.append(current); return true; }
+        if n == -22 || n == -2 { count = depth; out.append(current); return true; }
         if n <= 0 || n >= link.len { return false; }
         target.clear();
         join(parent(current),link[..n],target);

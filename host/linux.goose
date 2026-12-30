@@ -86,19 +86,42 @@ export fn hx_chdir(ptr: i64, len: i64) -> i64 {
     return call(sys::CHDIR, host_address(path[..]));
 }
 
-// A preceding existence check cannot protect a destination created
-// concurrently. RENAME_NOREPLACE makes that guarantee in the kernel.
-export fn hx_rename_new(ptr: i64, len: i64, target: i64, size: i64) -> i64 {
+fn move_path(ptr: i64, len: i64, target: i64, size: i64, flags: i64) -> i64 {
     var from: u8[4096] = [0;4096];
     var dest: u8[4096] = [0;4096];
     if !path_string(ptr,len,from[..]) || !path_string(target,size,dest[..]) { return -22; }
-    return call(sys::RENAMEAT2,-100,host_address(from[..]),-100,host_address(dest[..]),1);
+    return call(sys::RENAMEAT2,-100,host_address(from[..]),-100,host_address(dest[..]),flags);
+}
+
+// A preceding existence check cannot protect a destination created
+// concurrently. RENAME_NOREPLACE makes that guarantee in the kernel.
+export fn hx_rename_new(ptr: i64, len: i64, target: i64, size: i64) -> i64 {
+    return move_path(ptr,len,target,size,1);
+}
+
+// A symlink can point to a relative path containing "..". Use the kernel
+// for the entire write and cleanup so it resolves every component alike.
+export fn hx_replace(ptr: i64, len: i64, target: i64, size: i64) -> i64 {
+    return move_path(ptr,len,target,size,0);
+}
+
+export fn hx_unlink(ptr: i64, len: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::UNLINKAT,-100,host_address(path[..]),0);
 }
 
 export fn hx_stat(ptr: i64, len: i64, out: i64, size: i64, nofollow: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if size != 256 || !path_string(ptr,len,path[..]) { return -22; }
     return call(sys::STATX, -100, host_address(path[..]), nofollow & 256, 0x7ff, span(out,size));
+}
+
+export fn hx_fstat(fd: i64, out: i64, size: i64) -> i64 {
+    if size != 256 { return -22; }
+    var empty: u8[1] = [0];
+    // STATX_BASIC_STATS with AT_EMPTY_PATH refers to the open file.
+    return call(sys::STATX,fd,host_address(empty[..]),0x1000,0x7ff,span(out,size));
 }
 
 export fn hx_readlink(ptr: i64, len: i64, out: i64, size: i64) -> i64 {
@@ -120,5 +143,7 @@ export fn hx_open(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
 }
 export fn hx_lock(fd: i64, flags: i64) -> i64 { call(sys::FLOCK,fd,flags) }
 export fn hx_fchmod(fd: i64, mode: i64) -> i64 { call(sys::FCHMOD,fd,mode & 0x1ff) }
+export fn hx_fchgrp(fd: i64, gid: i64) -> i64 { call(sys::FCHOWN,fd,-1,gid) }
+export fn hx_rewind(fd: i64) -> i64 { call(sys::LSEEK,fd,0,0) }
 export fn hx_ftruncate(fd: i64, len: i64) -> i64 { call(sys::FTRUNCATE,fd,len) }
 export fn hx_fsync(fd: i64) -> i64 { call(sys::FSYNC,fd) }

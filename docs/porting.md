@@ -88,6 +88,12 @@ For the review protocol, build a matching Rust `hx` and pass its location to the
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 ```
 
+## File writes
+
+The Linux host reports the device, inode, modification time and size used to detect external changes. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
+
+The CLI tests use a process file-size limit to induce short writes and verify both hard-link names, file contents and cleanup. They also cover repeated save-as and write-quit in a split. The current write path completes each disk operation synchronously. Helix can queue them in the background.
+
 ## Building and debugging
 
 `make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 64 MiB each on AArch64 to fit wtime’s 64 GiB guest address limit there. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.

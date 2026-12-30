@@ -28,6 +28,7 @@ let FLOCK: i64 = 73;
 let STATX: i64 = 332;
 let FCHMOD: i64 = 91;
 let FACCESSAT: i64 = 269;
+let LSEEK: i64 = 8;
 let FTRUNCATE: i64 = 77;
 let FSYNC: i64 = 74;
 let UNLINKAT: i64 = 263;
