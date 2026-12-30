@@ -829,8 +829,11 @@ sys.stdout.buffer.write(data.upper())
         config = self.file("editor.toml", b'[editor]\nline-number = "absolute"\n')
         target = self.file("reload.txt", b"unchanged\n")
         self.start("-c", config.name, target.name)
-        self.send(b"iunsaved \x1b[27u")
-        self.expect(b"unsaved")
+        # "unsaved" can already be visible in an intermediate insert
+        # frame. Let the following command confirm the Escape and the
+        # original setting before delivering the reload signal.
+        self.send(b"iunsaved \x1b[27u:get line-number\r")
+        self.expect(b'"absolute"')
         config.write_bytes(b'[editor]\nline-number = "relative"\n')
         self.app.send_signal(signal.SIGUSR1)
         self.expect(b"Config refreshed")

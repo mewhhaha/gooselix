@@ -72,7 +72,7 @@ fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
     if ranges.len > 4 { painted.resize(v.body.width,0); }
     var walk = CursorColumns {};
     for r,i in ranges {
-        let pos = hx::cursor(text,r);
+        let pos = hx::cursor(text,r,true);
         var col = v.current_col;
         if painted.len > 0 {
             col = next_cursor_column(walk,text,pos,v.body.width,v.left,opts,f.inlays);

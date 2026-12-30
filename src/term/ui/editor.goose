@@ -26,7 +26,9 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     let a = intersection(area, f.bounds);
     if a.width <= 0 || a.height <= 0 { clear_decorations(f); return; }
     let index = clamp(primary, 0, max(0, ranges.len - 1));
-    let cursor = if ranges.len == 0 { 0 } else { hx::cursor(text, ranges[index]) };
+    // Both live selections and provisional completion selections pass
+    // through ensure_invariants, so their endpoints are grapheme boundaries.
+    let cursor = if ranges.len == 0 { 0 } else { hx::cursor(text,ranges[index],true) };
     measure_document(text, vp.cache, cursor, opts);
     let lines = vp.cache.lines;
     let last_empty = text.len == 0 || text[text.len - 1] == '\n';

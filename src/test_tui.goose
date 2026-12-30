@@ -69,6 +69,7 @@ fn main() {
     test_visual_offsets();
     test_document();
     test_cursor_styles();
+    test_selection_cursor_spans();
     test_widgets();
     test_picker();
     test_popup();
@@ -775,6 +776,36 @@ fn test_cursor_styles() {
         assert(tui::cell_at(columns_frame,vp.gutter+2,1).style.bg == 0x112233);
         assert((tui::cell_at(columns_frame,vp.gutter+2,5).style.add & tui::ITALIC) != 0);
         assert(columns_frame.render_hits == pass);
+    }
+}
+
+fn test_selection_cursor_spans() {
+    var f = tui::Frame {};
+    var opts = tui::Options {};
+    tui::begin_frame(f,48,9,"default");
+    let theme = "'ui.selection'={bg='#112233'}\n'ui.selection.primary'={bg='#445566'}\n'ui.cursor.insert'={bg='#778899'}";
+    assert(tui::load_theme_source(f.theme,"cursor-fallback",theme));
+    let paint = tui::document_paint(f,opts,"insert");
+    assert(paint.cursor.bg == 0x778899 && paint.primary_cursor.bg == 0x112233);
+    tui::set_style(f.theme,"ui.cursor.primary",tui::Style {});
+    assert(tui::document_paint(f,opts,"insert").primary_cursor.bg == tui::INHERIT);
+    tui::set_style(f.theme,"ui.cursor.primary.insert",tui::Style { bg: 0xabcdef, .. });
+    assert(tui::document_paint(f,opts,"insert").primary_cursor.bg == 0xabcdef);
+
+    // The leading grapheme is included in a backward insert selection
+    // only when it spans more than one grapheme, regardless of byte width.
+    let text = "é界";
+    let end = text.len;
+    for kind in [tui::BAR,tui::UNDERLINE,tui::NO_CURSOR] {
+        opts.cursor_insert = kind;
+        var index = 0;
+        let visible = tui::document_paint(f,opts,"insert");
+        assert(tui::selection_at(text,[hx::range(end,0)],0,index,0,true,true,visible).bg == 0x445566);
+        assert(tui::selection_at(text,[hx::range(3,0)],0,index,0,true,true,visible).bg == tui::INHERIT);
+        assert(tui::selection_at(text,[hx::range(0,end)],0,index,3,true,true,visible).bg == tui::INHERIT);
+        assert(tui::selection_at(text,[hx::point(end)],0,index,end,false,true,visible).bg == tui::INHERIT);
+        assert(tui::selection_at(text,[hx::point(0)],0,index,0,false,true,visible).bg == 0x445566);
+        assert(tui::selection_at(text,[hx::point(0),hx::point(end)],1,index,0,true,true,visible).bg == 0x778899);
     }
 }
 

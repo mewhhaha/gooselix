@@ -24,18 +24,27 @@ struct Paint {
     parameter_hint: Style,
 }
 
+// An explicit empty style suppresses the fallback. In particular, primary
+// cursors inherit ui.cursor.primary (or ui.cursor), never ui.cursor.insert.
+fn cursor_style(theme: const Theme&, scope: const u8[:], fallback: Style) -> Style {
+    let index = scope_exact(theme,scope);
+    if index < 0 { return fallback; }
+    theme.entries[index].style
+}
+
 fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> Paint {
     let kind = if mode == "insert" { opts.cursor_insert }
         else if mode == "select" { opts.cursor_select } else { opts.cursor_normal };
     let selection = get_style(f.theme, "ui.selection");
-    let primary_selection = get_style(f.theme, "ui.selection.primary");
-    var cursor = get_style(f.theme, if mode == "insert" { "ui.cursor.insert" }
-        else if mode == "select" { "ui.cursor.select" } else { "ui.cursor.normal" });
-    var primary_cursor = get_style(f.theme, if mode == "insert" { "ui.cursor.primary.insert" }
-        else if mode == "select" { "ui.cursor.primary.select" } else { "ui.cursor.primary.normal" });
-    if cursor == (Style {}) { cursor = selection; }
-    if primary_cursor == (Style {}) { primary_cursor = cursor; }
-    if primary_cursor == (Style {}) { primary_cursor.add = REVERSED; }
+    let primary_selection = cursor_style(f.theme,"ui.selection.primary",selection);
+    let fallback = if scope_index(f.theme,"ui.selection") < 0 { Style { add: REVERSED, .. } } else { selection };
+    let base_cursor = cursor_style(f.theme,"ui.cursor",fallback);
+    let primary = scope_index(f.theme,"ui.cursor.primary");
+    let base_primary = if primary >= 0 { f.theme.entries[primary].style } else { base_cursor };
+    let cursor = cursor_style(f.theme, if mode == "insert" { "ui.cursor.insert" }
+        else if mode == "select" { "ui.cursor.select" } else { "ui.cursor.normal" },base_cursor);
+    let primary_cursor = cursor_style(f.theme, if mode == "insert" { "ui.cursor.primary.insert" }
+        else if mode == "select" { "ui.cursor.primary.select" } else { "ui.cursor.primary.normal" },base_primary);
     let text = get_style(f.theme, "ui.text");
     let whitespace = get_style(f.theme, "ui.virtual.whitespace");
     let guide = if scope_exact(f.theme,"ui.virtual.indent-guide") >= 0 {
@@ -82,10 +91,10 @@ fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, en
     var hi = ranges.len;
     while lo < hi {
         let mid = (lo + hi) / 2;
-        if hx::cursor(text, ranges[mid]) < start { lo = mid + 1; }
+        if hx::cursor(text, ranges[mid],true) < start { lo = mid + 1; }
         else { hi = mid; }
     }
-    lo < ranges.len && hx::cursor(text, ranges[lo]) <= end
+    lo < ranges.len && hx::cursor(text, ranges[lo],true) <= end
 }
 
 // Document::build_diagnostic_snapshot and EditorView's overlay order.
@@ -253,13 +262,17 @@ fn selection_at(text: const u8[:], ranges: const hx::Range[:], primary: i64, at:
         if hx::lo(r) > pos { break; }
         if hx::hi(r) <= pos && hx::lo(r) < pos { at += 1; continue; }
         let main = at == primary;
-        if pos == hx::cursor(text, r) {
+        if pos == hx::cursor(text,r,true) {
             if !main { return paint.cursor; }
             if paint.cursor_kind == BLOCK {
                 if terminal_focused { return paint.primary_cursor; }
                 return Style {};
             }
-            if is_insert { return Style {}; }
+            // A terminal cursor has no selection to paint beyond EOF.
+            // In insert mode its leading edge belongs to a reverse range
+            // spanning more than one grapheme (e.g. after selecting a word).
+            if pos == text.len || (is_insert && (r.head >= r.anchor ||
+                hx::next_grapheme(text,r.head,true) == r.anchor)) { return Style {}; }
         }
         if main { return paint.primary_selection; }
         return paint.selection;
