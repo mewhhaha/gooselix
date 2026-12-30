@@ -45,12 +45,27 @@ struct Visit { view: i64, doc: i64 }
 
 struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64 }
 
+// The path is fixed for :write-as, but :write follows any rename
+// requested by a code action. Requests precede the immutable disk jobs.
+struct SavePreparation {
+    doc: i64,
+    name: u8[..4096] = "",
+    explicit: bool,
+    force: bool,
+    format: bool,
+    actions: bool,
+    external: bool,
+    background: bool,
+    started: bool = false,
+}
+
 struct SaveJob {
     doc: i64,
     branch: i64,
     lines: i64,
     bytes: i64,
     created: bool,
+    notice: i64 = 0,
     name: u8[..4096] = "",
     writer: disk::Writer = disk::Writer {},
 }
@@ -66,6 +81,7 @@ root struct Editor {
     doc: i64 = -1,
     saved_docs: i64[>..] = [],
     async_writes: bool = false,
+    preparing: SavePreparation[>..] = [],
     writes: SaveJob[>..] = [],
     hidden_changed: bool = false,
     file_events: FileEvent[>..] = [],

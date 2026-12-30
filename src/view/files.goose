@@ -105,7 +105,7 @@ fn replace_document(e: Editor&, text: const u8[:]) -> bool {
 }
 
 fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
-    if !collect_writes(e,true,e.doc) { return false; }
+    if !wait_for_saves(e,e.doc) { return false; }
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { fail(e,"Cannot reload a scratch buffer"); return false; }
     let meta = path::metadata(doc.path);
@@ -323,48 +323,143 @@ fn service_edits(e: Editor&) -> bool {
     return true;
 }
 
-// Preserve Helix's ordering. Each requested action sees the version
-// produced by the previous action. External formatters take precedence.
-fn save_services(e: Editor&, format_on_save: bool, code_actions: bool) -> bool {
-    if !e.service_active || !e.config.lsp { return true; }
-    let doc = e.docs[e.doc];
-    if doc.language < 0 || doc.path.len == 0 { return true; }
-    let lang = syntax::language(doc.language);
-    let formatting = format_on_save && e.config.auto_format && lang.auto_format && lang.formatter.len == 0;
-    if !code_actions && !formatting { return true; }
-    sync_services(e);
-    if !svc::servers_allowed { return true; }
-    svc::begin_save(formatting,code_actions,doc.tab_width,doc.indent > 0);
-    while svc::save_step() {
-        if !svc::has_workspace_edits() { continue; }
-        let ok = service_edits(e);
-        svc::edits_applied(ok);
-        svc::clear_result();
-        if !ok { svc::cancel_save(); return false; }
-        sync_services(e);
+// helix-term/src/commands/typed.rs::write_impl and write_all_impl.
+// Each action operates on the result of the previous action. Use the
+// document ID throughout so focus changes cannot redirect the write.
+fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
+    let id = request.doc;
+    if !e.docs[id].active { return true; }
+    var name: u8[>..] = [];
+    if request.explicit { name.append(request.name); }
+    else { name.append(e.docs[id].path); }
+    let existing = document_id(e,name);
+    if existing >= 0 && existing != id { fail(e,"A buffer for this file is already open"); return false; }
+    if request.external {
+        let original = e.doc;
+        let mode = e.mode;
+        let restore = e.restore_cursor;
+        let follow = e.follow;
+        let access = e.docs[original].last_access;
+        let saved_access = e.docs[id].last_access;
+        if original != id { switch(e,id,0,false); }
+        let _ = format_document(e,true);
+        checkpoint(e);
+        if original != id {
+            switch(e,original,0,false);
+            e.docs[original].last_access = access;
+            e.docs[id].last_access = saved_access;
+            e.mode = mode;
+            e.restore_cursor = restore;
+            e.follow = follow;
+            e.hidden_changed = true;
+        }
     }
-    return true;
+    return write_snapshot(e,id,name,request.force,request.background);
+}
+
+// A nonblocking pass either applies an available edit, completes a
+// request or yields to normal terminal input. On exit or a dependent
+// command, finish the outstanding request on the same connection.
+fn advance_saves(e: Editor&, wait: bool, changed: bool&) -> bool {
+    var success = true;
+    var errors: u8[>..] = [];
+    while e.preparing.len > 0 {
+        let request = e.preparing[0];
+        let id = request.doc;
+        var ok = true;
+        if !e.docs[id].active {
+            if request.started { svc::cancel_save(); }
+        } else {
+            if !request.started {
+                let doc = e.docs[id];
+                svc::begin_save(request.format,request.actions,doc.tab_width,doc.indent > 0,doc.path);
+                e.preparing[0].started = true;
+            }
+            while svc::save_step(wait) {
+                if !svc::has_workspace_edits() {
+                    if !wait { return success; }
+                    if svc::busy() {
+                        fail(e,"Could not finish saving while a server response is pending");
+                        svc::cancel_save();
+                        ok = false;
+                        break;
+                    }
+                    continue;
+                }
+                ok = service_edits(e);
+                svc::edits_applied(ok);
+                svc::clear_result();
+                changed = true;
+                if !ok { svc::cancel_save(); break; }
+                sync_services(e);
+            }
+            if ok { ok = finish_preparation(e,request); }
+        }
+        changed = true;
+        for i in 1..e.preparing.len { e.preparing[i-1] = e.preparing[i]; }
+        e.preparing.pop_n(1);
+        if !ok {
+            if errors.len > 0 { errors.append(", "); }
+            errors.append(e.status);
+            success = false;
+        }
+    }
+    if !success { fail(e,errors); }
+    return success;
+}
+
+fn save_tick(e: Editor&) -> bool {
+    if e.preparing.len == 0 || svc::busy() { return false; }
+    var changed = false;
+    let _ = advance_saves(e,false,changed);
+    return changed;
+}
+
+fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "") -> bool {
+    var relevant = false;
+    for request in e.preparing {
+        if (id < 0 && name.len == 0) || id == request.doc || name == request.name { relevant = true; break; }
+    }
+    var changed = false;
+    var ok = true;
+    if relevant { ok = advance_saves(e,true,changed); }
+    return collect_writes(e,true,id,name) && ok;
 }
 
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
         background: bool = false) -> bool {
-    if !collect_writes(e,true,e.doc) && !force { return false; }
+    let async = background && e.async_writes;
+    if !wait_for_saves(e,if async { e.doc } else { -1 }) && !force { return false; }
     var name: u8[>..] = [];
     if file.len == 0 {
         name.append(e.docs[e.doc].path);
         if name.len == 0 { fail(e,"Can't save with no path set!"); return false; }
     } else if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
-    if !collect_writes(e,true,-1,name) && !force { return false; }
+    if !wait_for_saves(e,-1,name) && !force { return false; }
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
     normalize_write(e);
-    if !save_services(e,format_on_save,code_actions) { return false; }
-    if file.len == 0 && name != e.docs[e.doc].path {
-        name.clear();
-        name.append(e.docs[e.doc].path);
+    checkpoint(e);
+    let doc = e.docs[e.doc];
+    if doc.language >= 0 {
+        let lang = syntax::language(doc.language);
+        let format = format_on_save && e.config.auto_format && lang.auto_format;
+        let external = format && lang.formatter.len > 0;
+        if e.service_active && e.config.lsp && doc.path.len > 0 && (code_actions || (format && !external)) {
+            sync_services(e);
+            if svc::save_available(format && !external,code_actions,doc.path) {
+                var job = SavePreparation { doc:e.doc, explicit:file.len > 0, force:force,
+                                            format:format && !external, actions:code_actions,
+                                            external:external, background:async, .. };
+                job.name.append(name);
+                e.preparing.push(job);
+                var changed = false;
+                return advance_saves(e,!async,changed);
+            }
+        }
+        if external { let _ = format_document(e,true); }
     }
-    if format_on_save && e.config.auto_format { let _ = format_document(e,true); }
-    return write_snapshot(e,name,force,background);
+    return write_snapshot(e,e.doc,name,force,async);
 }
 
 fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true,
@@ -397,7 +492,7 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
 }
 
 fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
-    if !collect_writes(e,true) { return false; }
+    if !wait_for_saves(e) { return false; }
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { fail(e,"Cannot move a scratch buffer"); return false; }
     var target: u8[>..] = [];

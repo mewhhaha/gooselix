@@ -239,8 +239,12 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     client.notify_folders = rpc::boolean(folders, "changeNotifications", true);
     client.encoding = offset_encoding(rpc::string(caps, "positionEncoding"));
     let sync .= json::member(caps, "textDocumentSync");
-    client.sync_kind = if rpc::object(sync) { rpc::integer(sync, "change", 1) } else { rpc::number(sync, 1) };
-    client.send_save = !rpc::object(sync) || rpc::enabled(sync, "save");
+    // Older servers advertise a single sync kind, which implies didSave
+    // support without text. In object form change and save opt in separately.
+    let simple = rpc::number(sync, -1);
+    let kind = if rpc::object(sync) { rpc::integer(sync, "change") } else { simple };
+    client.sync_kind = if kind == 1 || kind == 2 { kind } else { 0 };
+    client.send_save = (simple >= 0 && simple <= 2) || rpc::enabled(sync, "save");
     client.save_text = rpc::boolean(json::member(sync, "save"), "includeText");
     let completion .= json::member(caps, "completionProvider");
     client.resolve_completion = rpc::boolean(completion, "resolveProvider");
@@ -312,7 +316,11 @@ fn has_feature(client: const Client&, feature: const u8[:]) -> bool {
 }
 
 fn supports(client: const Client&, method: const u8[:]) -> bool {
-    if !client.focused || !client.initialized || !has_feature(client, feature(method)) { return false; }
+    client.focused && supports_document(client, method)
+}
+
+fn supports_document(client: const Client&, method: const u8[:]) -> bool {
+    if !client.initialized || !has_feature(client, feature(method)) { return false; }
     var key: const u8[:] = "";
     if method == req::Formatting { key = "documentFormattingProvider"; }
     else if method == req::RangeFormatting { key = "documentRangeFormattingProvider"; }

@@ -261,6 +261,22 @@ fn open_associated(c: Connection) {
     }
 }
 
+// A document can have a different provider order from the active view.
+fn document_provider(index: i64, method: const u8[:]) -> i64 {
+    var chosen = -1;
+    var priority = 0;
+    for c, i in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot < 0 || !lsp::supports_document(c.client, method) { continue; }
+        let rank = documents[index].priority[slot];
+        if chosen < 0 || rank < priority {
+            chosen = i;
+            priority = rank;
+        }
+    }
+    chosen
+}
+
 fn send_changes(c: Connection) {
     if c.client.focused && c.client.initialized && c.client.uri == buffer.uri && c.client.version != buffer.version {
         let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version);
@@ -289,6 +305,12 @@ fn detach_document(index: i64, revoke: bool) {
     let doc = documents[index];
     for c in connections {
         if !associated(doc, c.client.id) { continue; }
+        var pending = 0;
+        while pending < c.wire.pending.len {
+            let item = c.wire.pending[pending];
+            if item.target == index { let _ = rpc::cancel(c.wire, item.id); }
+            else { pending++; }
+        }
         cancel_pull(c.client, c.wire, index);
         cancel_details(c.client, c.wire, index);
         if c.client.initialized { lsp::notify_close(c.wire, stored(doc.uri)); }
@@ -512,15 +534,23 @@ fn bind_hidden(only: const u8[:], restart: bool = false) {
     }
 }
 
+// Most interactive commands belong to the current view. An explicit
+// formatter instead stays attached to the document it was issued against.
+fn stale_request(r: rpc::Request) -> bool {
+    if r.version < 0 { return false; }
+    if r.target < 0 { return r.version != buffer.version; }
+    r.target >= documents.len || documents[r.target].version != r.version
+}
+
 fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
         let pending = c.wire.pending[i];
-        if pending.method != lsp_request::DocumentDiagnosticRequest &&
+        if !pending.save && pending.method != lsp_request::DocumentDiagnosticRequest &&
            pending.method != lsp_request::DocumentLinkRequest &&
            pending.method != lsp_request::DocumentColor &&
            pending.method != lsp_request::InlayHintRequest &&
-           pending.version >= 0 && pending.version != buffer.version {
+           stale_request(pending) {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }

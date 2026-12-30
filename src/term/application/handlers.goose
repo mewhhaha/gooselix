@@ -181,10 +181,10 @@ fn service_tick(e: Editor&) -> bool {
             return true;
         }
     }
-    if !svc::poll() { return false; }
-    service_result(e);
-    sync_services(e);
-    return true;
+    let changed = svc::poll();
+    if changed { service_result(e); sync_services(e); }
+    if save_tick(e) { sync_services(e); return true; }
+    return changed;
 }
 
 fn dismiss_completion(e: Editor&) {

@@ -101,21 +101,7 @@ fn covers(win: InlayWindow, first: i64, last: i64) -> bool {
 
 // Rust chooses the first configured server with inlayHintProvider, which
 // can differ for each document sharing a pair of processes.
-fn inlay_provider(index: i64) -> i64 {
-    var chosen = -1;
-    var priority = 0;
-    for c, i in connections {
-        if !c.client.initialized || !c.client.hints { continue; }
-        let slot = pull_slot(index, c.client.id);
-        if slot < 0 { continue; }
-        let rank = documents[index].priority[slot];
-        if chosen < 0 || rank < priority {
-            chosen = i;
-            priority = rank;
-        }
-    }
-    chosen
-}
+fn inlay_provider(index: i64) -> i64 { document_provider(index, lsp_request::InlayHintRequest) }
 
 fn update_inlay(old: InlayWindow) -> InlayWindow {
     let index = old.document;

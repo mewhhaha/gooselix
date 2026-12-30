@@ -58,7 +58,7 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
 }
 
 fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
-    if !collect_writes(e,true) && !force { return; }
+    if !wait_for_saves(e) && !force { return; }
     var targets: i64[>..] = [];
     if cmd == "buffer-close" {
         if args.items.len == 0 { targets.push(e.doc); }
@@ -93,7 +93,7 @@ fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: 
 fn read_into_selection(e: Editor&, file: const u8[:]) {
     var name: u8[>..] = [];
     if !path::canonicalize(file,name) { fail(e,"Invalid path"); return; }
-    if !collect_writes(e,true,-1,name) { return; }
+    if !wait_for_saves(e,-1,name) { return; }
     var text: u8[>..] = [];
     var enc: u8[>..] = [];
     var bom = false;

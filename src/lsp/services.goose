@@ -4,6 +4,7 @@ namespace svc;
 
 import lsp.handlers;
 import lsp.file_requests;
+import lsp.save_notifications;
 import vcs.service;
 import dap.lib;
 
@@ -49,8 +50,10 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
+    if saving.active && saving.path == file { cancel_save(); }
     let index = document_index(file);
     if index < 0 { return; }
+    discard_notices(index);
     var count = 0;
     for win in inlay_windows {
         if win.document == index { discard_inlay(win); continue; }
@@ -178,30 +181,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
 }
 
-fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-                encoding_name: const u8[:] = "", local: bool = false, servers: bool = true) {
-    sync_hidden(file, text, language, cwd, encoding_name, local, servers);
-    let index = document_index(file);
-    if index < 0 { return; }
-    if index == foreground { saved(); return; }
-    let doc = documents[index];
-    for c in connections {
-        if associated(doc, c.client.id) {
-            let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), text);
-        }
-    }
-    file_event(file, 2);
-}
-
-fn saved() {
-    for c in connections {
-        if !c.client.focused || !c.client.initialized { continue; }
-        send_changes(c);
-        let _ = lsp::did_save(c.client, c.wire, buffer.text);
-    }
-    file_event(buffer.path, 2);
-}
-
 // :reload can change the Git commit or the document encoding even when
 // the decoded text itself is unchanged. Notify registered LSP watchers too.
 fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
@@ -213,6 +192,8 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 }
 
 fn stop() {
+    cancel_save();
+    discard_notices();
     stop_git();
     let _ = action_hint(false);
     cancel_symbol_query();

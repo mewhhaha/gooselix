@@ -1,0 +1,67 @@
+// helix-view/src/document.rs::save_impl. An asynchronous write reports the
+// UTF-8 snapshot passed to the writer, even after subsequent unsaved edits.
+// The original document and provider identities survive focus changes.
+namespace svc;
+
+import lsp.connections;
+
+struct SaveNotice {
+    token: i64, document: i64,
+    providers: i64[5] = [0; 5],
+    text: SavedSpan = SavedSpan {},
+}
+
+var save_notices: SaveNotice[>..] = [];
+var next_notice: i64 = 1;
+
+fn writing(file: const u8[:], text: const u8[:]) -> i64 {
+    let index = document_index(file);
+    if !lsp_enabled || index < 0 || !documents[index].servers { return 0; }
+    var notice = SaveNotice { token: next_notice, document: index, .. };
+    var enabled = false;
+    var include_text = false;
+    for c in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot < 0 || !c.client.initialized || !c.client.send_save { continue; }
+        notice.providers[slot] = c.client.id;
+        enabled = true;
+        if c.client.save_text { include_text = true; }
+    }
+    if !enabled { return 0; }
+    if include_text { notice.text = retain_bytes(text); }
+    if index == foreground { for c in connections { send_changes(c); } }
+    save_notices.push(notice);
+    next_notice++;
+    notice.token
+}
+
+fn wrote(token: i64, success: bool) {
+    if token == 0 { return; }
+    for job, i in save_notices {
+        if job.token != token { continue; }
+        let doc = documents[job.document];
+        if success && lsp_enabled && doc.servers {
+            for c in connections {
+                if !associated(doc, c.client.id) || !contains(job.providers, c.client.id) { continue; }
+                let _ = lsp::notify_save(c.client, c.wire, stored(doc.uri), stored(job.text));
+            }
+        }
+        release_bytes(job.text);
+        save_notices[i] = save_notices[save_notices.len - 1];
+        save_notices.pop_n(1);
+        return;
+    }
+}
+
+// Drop notices on close or revoked trust, before a document slot is reused.
+fn discard_notices(index: i64 = -1) {
+    var count = 0;
+    for job in save_notices {
+        if index < 0 || index == job.document { release_bytes(job.text); continue; }
+        save_notices[count] = job;
+        count++;
+    }
+    save_notices.pop_n(save_notices.len - count);
+}
+
+fn file_written(path: const u8[:]) { file_event(path, 2); }

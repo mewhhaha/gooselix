@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import async_save
 import child_adapter
 import diagnostics
 import documents
@@ -140,6 +141,7 @@ def main():
     workspaces.main()
     diagnostics.main()
     save.main()
+    async_save.main()
 
 
 if __name__ == "__main__":

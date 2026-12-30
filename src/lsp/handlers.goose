@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.blocking;
+import lsp.save;
 import lsp.action_hint;
 import lsp_types.signature_help;
 
@@ -93,7 +94,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     if r.method == req::DocumentLinkRequest { receive_links(c.client, r, value); return; }
     if r.method == req::DocumentColor { receive_colors(c.client, r, value); return; }
     if r.method == req::InlayHintRequest { receive_inlays(c.client, r, value); return; }
-    if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
+    if r.id == 0 || stale_request(r) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     if hint_request(r) { receive_action_hint(r, value); return; }
     let method = r.method;
@@ -129,7 +130,8 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::Rename {
         if rpc::nonnull(value) && !workspace_edit(c, value) { status("Unable to rename symbol", event::Severity.Error); }
     } else if method == req::Formatting || method == req::RangeFormatting {
-        if rpc::nonnull(value) && !document_edits(c, buffer.uri, r.version, value) {
+        let uri = if r.target < 0 { buffer.uri[..] } else { stored(documents[r.target].uri) };
+        if rpc::nonnull(value) && !document_edits(c, uri, r.version, value) {
             status("Failed to apply formatting edits", event::Severity.Error);
         }
     } else if method == req::Completion {
@@ -154,7 +156,7 @@ fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.method == req::DocumentLinkRequest { receive_links(c.client, r, null); return; }
     if r.method == req::DocumentColor { receive_colors(c.client, r, null); return; }
     if r.method == req::InlayHintRequest { receive_inlays(c.client, r, null); return; }
-    if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
+    if r.id == 0 || stale_request(r) { return; }
     if hint_request(r) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
     if r.method == req::WorkspaceSymbolRequest && r.context > 0 {
@@ -185,7 +187,8 @@ fn dispatch(c: Connection, bytes: const u8[:]) {
     let id .= json::member(root, "id");
     if kind == rpc::Kind.Success || kind == rpc::Kind.Failure {
         let r = rpc::take_request(c.wire, rpc::number(id));
-        if kind == rpc::Kind.Success { language_response(c, r, json::member(root, "result")); }
+        if r.save { queue_save_reply(c, r.id, json::member(root, "result")); }
+        else if kind == rpc::Kind.Success { language_response(c, r, json::member(root, "result")); }
         else { language_error(c, r, json::member(root, "error")); }
     } else {
         let method = rpc::string(root, "method");
@@ -204,6 +207,7 @@ fn poll_connection(c: Connection) {
     issue_details(c.client, c.wire, now);
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 && !hint_request(expired) {
+        if expired.save { cancel_save(); }
         if expired.method == req::Initialize { c.wire.failed = true; }
         if expired.method == req::DocumentLinkRequest { receive_links(c.client, expired, null); }
         if expired.method == req::DocumentColor { receive_colors(c.client, expired, null); }

@@ -899,6 +899,87 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.assertEqual(self.source.read_text(), "newName\n")
         self.assertEqual(self.other.read_text(), "newName(); // unsaved\n")
 
+    def begin_interleaved_save(self, initial=b"value\n"):
+        import async_save
+        self.env.pop("GOOSELIX_LSP", None)
+        self.file("config/helix/languages.toml", async_save.languages().encode())
+        self.file("Cargo.toml", b"")
+        self.source.write_bytes(initial)
+        helper = self.file("helper.rs", b"helper\n")
+        self.start(self.source.name, helper.name)
+        self.expect(b"ASYNCSAVE")
+        return helper
+
+    def finish_interleaved_save(self):
+        self.send(b":qa!\r")
+        self.finish()
+        log = (self.root / "async-save.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertIn("shutdown", log)
+        return log
+
+    def test_interactive_save(self):
+        helper = self.begin_interleaved_save()
+        self.send(b":w\r")
+        self.expect(b"Finish formatting?")
+        self.assertEqual(self.source.read_text(), "value\n")
+        self.send(b"\r")
+        self.expect(b"SAVEDMAIN")
+        self.assertEqual(self.source.read_text(), "ORDERED\n")
+        self.assertEqual(helper.read_text(), "helper\n")
+        self.send(b":bn\r")
+        self.expect(b"updated")
+        self.send(b":w --no-format --no-code-actions\r")
+        self.expect(b"SAVEDHELPER")
+        self.assertEqual(helper.read_text(), "updated\n")
+        log = self.finish_interleaved_save()
+        self.assertIn("reply:confirm", log)
+        self.assertIn("reply:helper", log)
+        self.assertEqual(log.count("textDocument/codeAction"), 2, log)
+        self.assertEqual(log.count("textDocument/formatting"), 1, log)
+
+    def test_save_while_typing(self):
+        self.begin_interleaved_save(b"stale\n")
+        self.send(b":w --no-code-actions\r")
+        self.expect(b"FORMATWAIT")
+        self.send(b"A changed\x1b[27u")
+        self.expect(b"SAVEDMAIN")
+        self.assertEqual(self.source.read_text(), "stale changed\n")
+        log = self.finish_interleaved_save()
+        self.assertNotIn("textDocument/codeAction", log)
+        self.assertIn("textDocument/didChange", log)
+
+    def test_save_while_switching(self):
+        helper = self.begin_interleaved_save(b"delayed\n")
+        self.send(b":w --no-code-actions\r")
+        self.expect(b"FORMATWAIT")
+        self.send(b":bn\r")
+        self.expect(b"helper.rs")
+        self.send(b" k")
+        self.expect(b"SAVEDMAIN")
+        self.assertEqual(self.source.read_text(), "HIDDEN\n")
+        self.assertEqual(helper.read_text(), "helper\n")
+        self.send(b"\x1b[27u")
+        log = self.finish_interleaved_save()
+        self.assertLess(log.index("textDocument/formatting"), log.index("textDocument/hover"))
+        self.assertLess(log.index("textDocument/hover"), log.index("textDocument/didSave"))
+
+    def test_format_while_switching(self):
+        helper = self.begin_interleaved_save(b"delayed\n")
+        self.send(b":format\r")
+        self.expect(b"FORMATWAIT")
+        self.send(b":bn\r")
+        self.expect(b"helper.rs")
+        self.send(b" k")
+        self.expect(b"editing")
+        self.send(b"\x1b[27u:bp\r")
+        self.expect(b"HIDDEN")
+        self.assertEqual(self.source.read_text(), "delayed\n")
+        self.assertEqual(helper.read_text(), "helper\n")
+        log = self.finish_interleaved_save()
+        self.assertEqual(log.count("textDocument/formatting"), 1, log)
+        self.assertNotIn("textDocument/didSave", log)
+
     def formatting_server(self, properties, servers='"formatter"', extra=""):
         self.env.pop("GOOSELIX_LSP", None)
         program = str(Path(__file__).with_name("formatting.py").resolve())
@@ -957,6 +1038,8 @@ required-root-patterns = ["no-such-root"]
         self.start(source.name)
         self.send(b":lsp-restart\r")
         self.expect(b"'lsp-restart': LSP not defined for the current document")
+        self.send(b":format\r")
+        self.expect(b"'format': A formatter isn't available")
         self.send(b":q\r")
         self.finish()
 

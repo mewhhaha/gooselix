@@ -83,17 +83,10 @@ fn sync_services(e: Editor&) {
             }
             e.hidden_changed = false;
         }
+        // didSave is issued at completion against the original URI and
+        // text. Notify filesystem watchers after processing any rename.
         for id in e.saved_docs {
-            if id == e.doc { svc::saved(); }
-            else if e.docs[id].active {
-                let d .= e.docs[id];
-                language.clear();
-                language.append(syntax::language_name(d.language));
-                snapshot.clear();
-                snapshot.append(stored_text(d));
-                let local,servers,_ = document_trust(e,d.path);
-                svc::saved_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers);
-            }
+            if e.docs[id].active { svc::file_written(e.docs[id].path); }
         }
         e.saved_docs.clear();
         e.service_active = true;

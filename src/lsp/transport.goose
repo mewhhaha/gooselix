@@ -18,6 +18,8 @@ struct Request {
     cursor: i64 = 0,
     context: i64 = 0,
     generation: i64 = 0,
+    save: bool = false,
+    target: i64 = -1,
 }
 
 struct Packet {

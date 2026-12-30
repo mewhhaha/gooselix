@@ -14,6 +14,8 @@ import term.logging;
 import view.document;
 import view.editor;
 import view.encoding;
+import view.sync;
+import lsp.services;
 
 fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     let doc .= e.docs[id];
@@ -46,6 +48,7 @@ fn written_size(out: u8[>..]&, bytes: i64) {
 
 fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
     let id = job.doc;
+    svc::wrote(job.notice,e.docs[id].active);
     if !e.docs[id].active { return; }
     if job.created { queue_file_event(e,"",job.name); }
     let renamed = e.docs[id].path != job.name;
@@ -80,6 +83,7 @@ fn collect_writes(e: Editor&, wait: bool, doc: i64 = -1, target: const u8[:] = "
         e.writes.pop_n(1);
         if err.len == 0 { complete_write(e,job,meta); }
         else {
+            svc::wrote(job.notice,false);
             if errors.len > 0 { errors.append(", "); }
             errors.append(err);
         }
@@ -96,23 +100,29 @@ fn write_tick(e: Editor&) -> bool {
     return e.writes.len != count;
 }
 
-fn write_snapshot(e: Editor&, name: const u8[:], force: bool, background: bool) -> bool {
-    checkpoint(e);
-    let doc = e.docs[e.doc];
+fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, background: bool) -> bool {
+    if id == e.doc { checkpoint(e); }
+    if e.service_active { sync_services(e); }
+    let doc = e.docs[id];
+    let contents = if id == e.doc { e.text[..] } else { stored_text(doc) };
     var converted: u8[>..] = [];
     let direct = !doc.bom && encoding::utf8(doc.encoding);
-    if (direct && !encoding::valid_utf8(e.text)) ||
-       (!direct && !encoding::encode(e.text,doc.encoding,doc.bom,converted)) {
+    if (direct && !encoding::valid_utf8(contents)) ||
+       (!direct && !encoding::encode(contents,doc.encoding,doc.bom,converted)) {
         fail(e,if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
                else { "Cannot represent text in the selected encoding" });
         return false;
     }
     let expected = if doc.path == name { doc.last_disk } else { path::Metadata {} };
-    var job = SaveJob { doc:e.doc, branch:doc.branch.current,
-                        lines:hx::line_count(e.text,doc.revision), bytes:e.text.len,
+    var job = SaveJob { doc:id, branch:doc.branch.current,
+                        lines:hx::line_count(contents,doc.revision), bytes:contents.len,
                         created:e.service_active && !path::metadata(name).exists, .. };
     job.name.append(name);
-    let data = if direct { e.text[..] } else { converted[..] };
+    if e.service_active && doc.path.len > 0 {
+        if id == e.doc { job.notice = svc::writing(doc.path,e.text); }
+        else { job.notice = svc::writing(doc.path,stored_text(doc)); }
+    }
+    let data = if !direct { converted[..] } else if id == e.doc { e.text[..] } else { stored_text(doc) };
     let atomic = e.config.atomic_save;
     // Limit simultaneous forks for a large :write-all. A synchronous
     // fallback also keeps saving available if the OS cannot fork.
@@ -121,7 +131,11 @@ fn write_snapshot(e: Editor&, name: const u8[:], force: bool, background: bool) 
         if job.writer.pid > 0 { e.writes.push(job); return true; }
     }
     var err: u8[>..] = [];
-    if !disk::save(name,data,expected,force,atomic,err) { fail(e,err); return false; }
+    if !disk::save(name,data,expected,force,atomic,err) {
+        svc::wrote(job.notice,false);
+        fail(e,err);
+        return false;
+    }
     complete_write(e,job,path::metadata(name));
     return true;
 }

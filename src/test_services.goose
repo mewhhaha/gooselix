@@ -817,6 +817,19 @@ fn test_symbols() {
     svc::clear_result();
 }
 
+fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
+                encoding_name: const u8[:] = "", local: bool = false, servers: bool = true) {
+    svc::sync_hidden(file, text, language, cwd, encoding_name, local, servers);
+    if svc::document_index(file) < 0 { return; }
+    svc::wrote(svc::writing(file, text), true);
+    svc::file_written(file);
+}
+
+fn saved() {
+    svc::wrote(svc::writing(svc::buffer.path, svc::buffer.text), true);
+    svc::file_written(svc::buffer.path);
+}
+
 fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
     let until = rpc::now() + timeout;
     while rpc::now() < until {
@@ -993,7 +1006,7 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.selections[0] == hx::point(17));
     assert(svc::diagnostic_at(9) == "Check pr");
     svc::clear_result();
-    svc::saved();
+    saved();
     wait_service("saved");
     assert(svc::result.popup.len == 0);
     svc::stop();
@@ -1415,7 +1428,7 @@ fn test_saved_documents() {
     svc::sync("/first.name", "one\n", "text", "/");
     let v = svc::buffer.version;
     svc::sync_hidden("/second.name", "two\n", "text", "/");
-    svc::saved_hidden("/second.name", "two!\n", "text", "/");
+    saved_hidden("/second.name", "two!\n", "text", "/");
     var text: u8[>..] = [];
     assert(svc::cached_text("/second.name", text) && text == "two!\n");
     svc::sync("/second.name", "two!\n", "text", "/");
@@ -1484,7 +1497,7 @@ fn test_open_documents(root: const u8[:]) {
     assert(svc::result.data[edit.new_a..edit.new_b] == "💡 other\n");
     svc::clear_result();
     svc::sync_hidden(first, "💡 other\n", "rust", root);
-    svc::saved_hidden(first, "💡 other\n", "rust", root);
+    saved_hidden(first, "💡 other\n", "rust", root);
     svc::sync_hidden(extra, "hidden\n", "rust", root);
     wait_cached_link(first, hx::range(5, 10));
     wait_cached_link(extra, hx::range(0, 1));
@@ -1813,9 +1826,130 @@ fn test_save_chain(root: const u8[:]) {
     assert(edits == 4 && svc::buffer.text == "ORDERED\n");
     svc::begin_save(false, false, 4, true);
     assert(!svc::save_step());
-    svc::saved();
+    saved();
     svc::stop();
     print("Pre-save language server integration passed");
+}
+
+fn wait_save_status(message: const u8[:]) {
+    let deadline = rpc::now() + 2000;
+    while rpc::now() < deadline {
+        let _ = svc::poll();
+        assert(!svc::has_workspace_edits());
+        if svc::result.status == message { svc::clear_result(); return; }
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    print("Timed out waiting for ", message);
+    assert(false);
+}
+
+fn test_async_save(root: const u8[:]) {
+    var file: u8[>..] = [];
+    var helper: u8[>..] = [];
+    format(file, root, "/main.rs");
+    format(helper, root, "/helper.rs");
+    svc::sync(file, "value\n", "rust", root);
+    svc::sync_hidden(helper, "helper\n", "rust", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == "editing");
+    svc::clear_result();
+    assert(svc::save_available(true, false) && svc::save_available(false, true, file));
+    assert(!svc::save_available(false, false) && !svc::save_available(true, true, "/missing"));
+    svc::begin_save(true, true, 6, false);
+    assert(svc::save_pending() && svc::save_step(false) && !svc::busy());
+    // Switch before the first action reply. Both action resolution and
+    // formatting must target the now-hidden buffer and its own indentation.
+    svc::sync(helper, "helper\n", "rust", root);
+    svc::indentation(2, true);
+    var edits = 0;
+    var accepted = false;
+    var applied = false;
+    var done = false;
+    let deadline = rpc::now() + 3000;
+    while rpc::now() < deadline {
+        let _ = svc::poll();
+        if svc::result.dialog {
+            assert(!accepted && svc::result.menu == "Accept");
+            accepted = true;
+            svc::clear_result();
+            svc::accept(0);
+        } else if svc::has_workspace_edits() {
+            assert(svc::result.workspace_provider > 0 && svc::result.files.len == 0);
+            let edit = svc::result.edits[0];
+            assert(svc::result.data[edit.a..edit.b] == "updated");
+            svc::edits_applied(true);
+            svc::sync(helper, "updated\n", "rust", root);
+        }
+        if svc::result.status == "APPLIED" { applied = true; }
+        svc::clear_result();
+        done = !svc::save_step(false);
+        if svc::has_workspace_edits() {
+            let expected = ["fixed\n", "ordered\n", "ORDERED\n"];
+            assert(svc::result.workspace_provider == 0 && svc::result.edits.len == 0);
+            assert(svc::result.files.len == 1 && edits < expected.len);
+            let change = svc::result.files[0];
+            assert(svc::result.data[change.path_a..change.path_b] == file);
+            assert(svc::result.data[change.new_a..change.new_b] == expected[edits]);
+            svc::edits_applied(true);
+            svc::clear_result();
+            svc::sync_hidden(file, expected[edits], "rust", root);
+            edits++;
+        }
+        if done && applied { break; }
+        sleep_ms(1);
+    }
+    assert(accepted && applied && done && !svc::save_pending());
+    assert(edits == 3 && svc::buffer.text == "updated\n");
+    saved_hidden(file, "ORDERED\n", "rust", root);
+    wait_save_status("SAVEDMAIN");
+    // A user formatting the active document must not cancel a save's
+    // request of the same method to the same process on a different file.
+    svc::begin_save(true, false, 6, false, file);
+    assert(svc::save_step(false));
+    wait_save_status("FORMATWAIT");
+    issue("format", "", 0);
+    assert(svc::result.edits.len == 1);
+    let manual = svc::result.edits[0];
+    assert(svc::result.data[manual.a..manual.b] == "manual");
+    svc::clear_result();
+    svc::sync(helper, "manual\n", "rust", root);
+    assert(svc::save_step(false) && !svc::busy());
+    svc::sync_hidden(file, "changed\n", "rust", root);
+    assert(!svc::save_step(false) && !svc::busy());
+    // A delayed reply that was already canceled must not surface in the
+    // editor. Drain the next save synchronously, as :write-quit does.
+    issue("hover", "", 0);
+    assert(svc::result.popup == "editing");
+    svc::clear_result();
+    svc::begin_save(true, false, 6, false, file);
+    assert(svc::save_step(false));
+    var count = 0;
+    while svc::save_step() {
+        if !svc::has_workspace_edits() { continue; }
+        assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
+        let change = svc::result.files[0];
+        assert(svc::result.data[change.new_a..change.new_b] == "NEW\n");
+        count++;
+        svc::clear_result();
+        svc::sync_hidden(file, "NEW\n", "rust", root);
+    }
+    assert(count == 1 && !svc::save_pending());
+    let saved = svc::writing(file, "NEW\n");
+    let failed = svc::writing(helper, "manual\n");
+    assert(saved > 0 && failed > 0 && saved != failed);
+    svc::sync_hidden(file, "new unsaved\n", "rust", root);
+    svc::wrote(failed, false);
+    svc::wrote(saved, true);
+    svc::wrote(saved, true);
+    wait_save_status("SNAPSHOT");
+    let revoked = svc::writing(file, "new unsaved\n");
+    assert(svc::save_notices.len == 1);
+    svc::closed(file, true);
+    svc::wrote(revoked, true);
+    assert(svc::save_notices.len == 0);
+    svc::stop();
+    print("Interleaved pre-save requests passed");
 }
 
 fn test_save_options() {
@@ -2477,7 +2611,7 @@ fn test_workspaces(root: const u8[:]) {
         svc::sync(a, "private\n", "roots", root);
         svc::trust(false, false);
         svc::sync(a, "private\n", "roots", root);
-        svc::saved();
+        saved();
         assert(!svc::file_permitted(a));
         svc::trust(false, true);
         svc::sync(b, "one\n", "roots", root);
@@ -2506,7 +2640,7 @@ fn test_workspaces(root: const u8[:]) {
     assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
     if !solo {
         svc::sync_hidden(b, "private\n", "roots", root, "", false, false);
-        svc::saved_hidden(b, "private\n", "roots", root, "", false, false);
+        saved_hidden(b, "private\n", "roots", root, "", false, false);
         issue("hover", "", 0);
         assert(svc::result.popup == "a.ws,c.ws,d.ws");
         svc::sync_hidden(b, "one\n", "roots", root, "", false, true);
@@ -2709,6 +2843,31 @@ fn test_format_settings() {
     assert(options == properties);
 }
 
+fn test_save_capabilities() {
+    let sync = ["", "\"textDocumentSync\":null", "\"textDocumentSync\":0", "\"textDocumentSync\":1",
+                "\"textDocumentSync\":{}", "\"textDocumentSync\":{\"save\":true}",
+                "\"textDocumentSync\":{\"save\":false,\"change\":2}"];
+    let change = [0, 0, 0, 1, 0, 0, 2];
+    let save = [false, false, true, true, false, true, false];
+    for fields, i in sync {
+        var client = lsp::Client {};
+        var wire = rpc::Transport {};
+        wire.handle = 1;
+        var caps: u8[>..] = [];
+        format(caps, "{\"capabilities\":{", fields, "}}");
+        var doc: json::Node[>..] = [];
+        var bytes: u8[>..] = [];
+        let root, _ = json::parse(caps, doc, bytes);
+        assert(lsp::initialized(client, wire, root));
+        assert(client.sync_kind == change[i] && client.send_save == save[i] && !client.save_text);
+        assert(lsp::did_open(client, wire, "file:///test", "rust", "old", 1));
+        assert(lsp::did_change(client, wire, "new", 2));
+        assert(lsp::did_save(client, wire, "new") == save[i]);
+        assert((find(wire.output, "didChange") >= 0) == (change[i] > 0));
+        assert((find(wire.output, "didSave") >= 0) == save[i]);
+    }
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2719,6 +2878,8 @@ fn main() {
     if env("GOOSELIX_TEST_WORKSPACES", workspaces) { test_workspaces(workspaces); return; }
     var pull: u8[>..] = [];
     if env("GOOSELIX_TEST_PULL", pull) { test_pull(pull); return; }
+    var interleaved: u8[>..] = [];
+    if env("GOOSELIX_TEST_ASYNC_SAVE", interleaved) { test_async_save(interleaved); return; }
     var save: u8[>..] = [];
     if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];
@@ -2796,5 +2957,6 @@ fn main() {
     test_document_colors();
     test_inlay_views();
     test_format_settings();
+    test_save_capabilities();
     print("Service tests passed");
 }

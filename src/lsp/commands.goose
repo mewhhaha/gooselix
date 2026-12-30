@@ -176,17 +176,19 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
     var params: u8[>..] = [];
     request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
+    let target = if method == req::Formatting || method == req::RangeFormatting { foreground } else { -1 };
     // Each fresh interactive request supersedes a pending one of the same kind.
     var i = 0;
     while i < c.wire.pending.len {
         let r = c.wire.pending[i];
+        if r.save || r.target != target { i++; continue; }
         if r.method == method && auto && r.context == 0 { return false; }
         if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
         else { i++; }
     }
     let context = if method == req::WorkspaceSymbolRequest && menu.dynamic_symbols { symbol_generation }
                   else if incomplete { 2 } else if auto { 1 } else { 0 };
-    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, .. };
+    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, target: target, .. };
     return rpc::request(c.wire, method, params, meta) > 0;
 }
 
@@ -619,6 +621,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     }
     else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming", event::Severity.Error); }
     else if method == req::RangeFormatting { status("No configured language server supports range formatting", event::Severity.Error); }
+    else if method == req::Formatting {
+        status("'format': A formatter isn't available, and no language server provides formatting capabilities", event::Severity.Error);
+    }
     else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         cancel_symbol_query();
