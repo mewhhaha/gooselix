@@ -256,14 +256,55 @@ fn temporary(name: const u8[:]) -> u8[>..] {
     return tmp;
 }
 
+fn current_build(output: const u8[:], stamp_path: const u8[:], expected: const u8[:]) -> bool {
+    var old: u8[>..] = [];
+    return file_exists(output) && read_file(stamp_path,old) && old == expected;
+}
+
+// A fresh output needs no write access. Otherwise use the same per-library
+// lock and stamp paths as helix-loader. A second caller may have already
+// finished its build by the time the lock becomes available.
+fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
+                 stamp_path: u8[>..]&) -> i64,bool {
+    format(stamp_path,base,".stamp");
+    if current_build(output,stamp_path,stamp) { return -1,true; }
+    var name: u8[>..] = [];
+    format(name,base,".build-lock");
+    // O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK. The host adds
+    // O_CLOEXEC. The advisory flock itself is blocking.
+    let fd = unix::hx_open(name,0x20841,438);
+    if fd < 0 { return -1,false; }
+    if !path::regular(path::descriptor(fd)) { let _ = unix::hx_close(fd); return -1,false; }
+    var rc = unix::hx_lock(fd,2);
+    while rc == -4 { rc = unix::hx_lock(fd,2); }
+    if rc < 0 || current_build(output,stamp_path,stamp) {
+        let _ = unix::hx_close(fd);
+        return -1,rc == 0;
+    }
+    return fd,true;
+}
+
+// Compile to a private file. Only invalidate the old stamp after a
+// successful link, before replacing the output. An interrupted publish
+// then forces the next caller to rebuild rather than trusting stale data.
+fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
+                 stamp: const u8[:]) -> bool {
+    let rc = unix::hx_unlink(stamp_path);
+    if (rc < 0 && rc != -2) || !rename_file(tmp,output) {
+        let _ = delete_file(tmp);
+        return false;
+    }
+    return write_file_atomic(stamp_path,stamp);
+}
+
 fn compile_driver(src: const u8[:], dest: const u8[:]) -> bool {
     var dir: u8[>..] = [];
     format(dir,src,"/",BINDINGS,"/vendor");
     if !is_dir(dir) { print("Run -g fetch to install the parser runtime first"); return false; }
     var driver: u8[>..] = [];
     path::join(dest,EXECUTABLE,driver);
-    var stamp_path: u8[>..] = [];
-    format(stamp_path,driver,".stamp");
+    var base: u8[>..] = [];
+    format(base,dest,"/.",EXECUTABLE);
     var args: u8[>..] = [];
     format(args,"-std=c11\0-O2\0-D_DEFAULT_SOURCE\0-D_POSIX_C_SOURCE=200809L\0",
         "-Isrc\0-Iinclude\0src/lib.c\0-x\0c\0-\0-ldl\0-o\0");
@@ -271,15 +312,14 @@ fn compile_driver(src: const u8[:], dest: const u8[:]) -> bool {
     input_name(inputs,dir,true);
     var stamp: u8[>..] = [];
     if !build_stamp(inputs,args,"",BRIDGE,stamp) { return false; }
-    var old: u8[>..] = [];
-    if file_exists(driver) && read_file(stamp_path,old) && old == stamp { return true; }
+    var stamp_path: u8[>..] = [];
+    let lock,ready = prepare_build(driver,base,stamp,stamp_path);
+    if lock < 0 { return ready; }
+    defer { let _ = unix::hx_close(lock); }
     let temp = temporary(driver);
     args.append(temp);
-    if !execute("cc",args,dir,BRIDGE) || !rename_file(temp,driver) {
-        let _ = delete_file(temp);
-        return false;
-    }
-    return write_file_atomic(stamp_path,stamp);
+    if !execute("cc",args,dir,BRIDGE) { let _ = delete_file(temp); return false; }
+    return publish_build(temp,driver,stamp_path,stamp);
 }
 
 fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
@@ -292,14 +332,13 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     if !file_exists(parser) { print("Missing ",parser,". Run -g fetch first"); return false; }
     var lib: u8[>..] = [];
     format(lib,dest,"/",source.name,".so");
-    var stamp_path: u8[>..] = [];
-    // A valid shared object filename may leave no room for a stamp
-    // suffix and the temporary filename used for atomic replacement.
+    var base: u8[>..] = [];
+    // A valid shared object filename may leave no room for a lock
+    // suffix or the temporary filename used for atomic stamp replacement.
     if source.name.len > 192 {
-        format(stamp_path,dest,"/.gooselix-");
-        wrt::sha256_hex(source.name,stamp_path);
-        stamp_path.append(".stamp");
-    } else { format(stamp_path,lib,".stamp"); }
+        format(base,dest,"/.gooselix-");
+        wrt::sha256_hex(source.name,base);
+    } else { path::join(dest,source.name,base); }
     var inputs = Inputs {};
     input_name(inputs,parser);
     // A local path may already point at the dialect subdirectory.
@@ -323,8 +362,10 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     }
     var stamp: u8[>..] = [];
     if !build_stamp(inputs,args,cpp,"",stamp) { return false; }
-    var old: u8[>..] = [];
-    if file_exists(lib) && read_file(stamp_path,old) && old == stamp { return true; }
+    var stamp_path: u8[>..] = [];
+    let lock,ready = prepare_build(lib,base,stamp,stamp_path);
+    if lock < 0 { return ready; }
+    defer { let _ = unix::hx_close(lock); }
     let tmp = temporary(lib);
     var object: u8[>..] = [];
     if cpp.len > 0 {
@@ -334,10 +375,10 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
         format(args,"\0",object,"\0-lstdc++");
     }
     format(args,"\0-o\0",tmp);
-    let ok = execute("cc",args,dir) && rename_file(tmp,lib);
+    let ok = execute("cc",args,dir);
     if cpp.len > 0 { let _ = delete_file(object); }
     if !ok { let _ = delete_file(tmp); return false; }
-    return write_file_atomic(stamp_path,stamp);
+    return publish_build(tmp,lib,stamp_path,stamp);
 }
 
 fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) -> bool {

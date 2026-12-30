@@ -588,6 +588,11 @@ dialect. A build stamp records content digests, compiler paths, sizes,
 modification times, flags and include/library environment variables.
 The native helper tracks its own C sources, headers and compiler. If a
 compile fails, the previous working library stays in place.
+Concurrent builds use separate locks for each library and for the helper.
+A waiting builder checks the stamp again before starting the compiler.
+For ordinary grammar names the library uses the same `.build-lock` and
+`.stamp` paths as Helix. Switching builders can trigger a rebuild because
+the compiler settings and stamp formats differ.
 
 Use trusted sources and runtime directories. The build compiles and
 executes native code with the user's permissions. The grammar commands

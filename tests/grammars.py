@@ -329,6 +329,49 @@ else:
         return log
 
     @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
+    def test_concurrent_builds(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        log = self.compilers()
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
+        parser = self.file("local/src/parser.c", b"int parser(void) { return 7; }\n")
+        stamp = self.sources.parent / "sample.stamp"
+        target = self.sources.parent / "sample.so"
+
+        def concurrent(*expected):
+            log.write_text("")
+            start = Barrier(6)
+
+            def build(_):
+                start.wait(timeout=20)
+                return self.command("-g", "build", "--strict")
+
+            with ThreadPoolExecutor(start.parties) as pool:
+                for output in pool.map(build, range(start.parties)):
+                    self.assertIn("1/1 grammars ready", output)
+            self.assertEqual(log.read_text().split(), list(expected))
+            self.assertEqual(list(target.parent.glob("*.tmp")), [])
+            return target.read_bytes()
+
+        first = concurrent("bridge", "cc")
+        self.assertTrue(target.with_suffix(".build-lock").is_file())
+        self.assertTrue(stamp.is_file())
+        parser.write_bytes(b"int parser(void) { return 8; }\n")
+        second = concurrent("cc")
+        self.assertNotEqual(first, second)
+        # Another builder using the same runtime has replaced the output.
+        target.write_bytes(first)
+        stamp.write_bytes(b"another builder's stamp")
+        self.assertEqual(concurrent("cc"), second)
+        current = stamp.read_bytes()
+        parser.write_bytes(b"invalid C\n")
+        self.command("-g", "build", "--strict", rc=1)
+        self.assertEqual(target.read_bytes(), second)
+        self.assertEqual(stamp.read_bytes(), current)
+
+    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
     def test_local_source_resolution(self):
         self.compilers()
         self.env["GOOSELIX_GRAMMARS"] = "sample"
