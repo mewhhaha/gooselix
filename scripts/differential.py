@@ -282,15 +282,17 @@ def window_sequences(count=4600, seed=2772):
         yield dict(initial, keys=prefix + "".join(seq))
 
 
-def build(source, work, oracle=ORACLE):
+def build(source, work, oracle=ORACLE, expose=()):
     tree = work / "helix"
     shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
     app = tree / "helix-term/src/application.rs"
     text = app.read_text()
-    private = "    fn handle_terminal_event("
-    if text.count(private) != 1:
-        raise RuntimeError("Unexpected source. Check the pinned Helix revision.")
-    app.write_text(text.replace(private, "    pub fn handle_terminal_event("))
+    for item in ("fn handle_terminal_event(", *expose):
+        private = "    " + item
+        if text.count(private) != 1:
+            raise RuntimeError(f"Unexpected {item}. Check the pinned Helix revision.")
+        text = text.replace(private, "    pub " + item)
+    app.write_text(text)
     (tree / "helix-term/tests/gooselix.rs").write_text(oracle)
     env = dict(os.environ, HELIX_DISABLE_AUTO_GRAMMAR_BUILD="1")
     env.setdefault("CARGO_TARGET_DIR", str(ROOT / "build/reference"))

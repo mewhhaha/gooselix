@@ -32,7 +32,7 @@ RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 
-.PHONY: FORCE all xtask docgen bootstrap clean check run test bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
+.PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -113,6 +113,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/grammars.py
 	$(PYTHON) -B tests/startup.py
+	$(PYTHON) -B tests/buffers.py --quick
 	$(PYTHON) -B tests/repeat.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py
@@ -134,8 +135,11 @@ test-limits:
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" $(PYTHON) -B tests/services/transport.py
 
+test-buffers: all
+	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/buffers.py
+
 bench-latency: all
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/latency.py --size-mib 1 8 32 $(LARGE_MIB)
+	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/latency.py --size-mib $(filter-out $(LARGE_MIB),1 8 32) $(LARGE_MIB)
 
 test-large: all test-limits
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)

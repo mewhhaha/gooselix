@@ -146,6 +146,14 @@ For the review protocol, build a matching Rust `hx` and pass its location to the
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 ```
 
+## File-backed comparisons
+
+`make test-buffers` exercises 621 focused operations, 1,800 mixed sessions and 450 additional save sessions. Each starts in an isolated directory and checks the active document, directed selections, mode, modification flag, open buffer count, active index, view count, status and resulting directory tree. The ordinary test suite runs 89 focused cases.
+
+Run `python3 -B tests/buffers.py --reference ../helix` to compare directly with the Rust editor. It builds an integration adapter in a temporary copy and waits for pending pre-save jobs and disk writes before the next key. Mixed save-all cases check state after Escape since concurrent writes may finish in either order. The focused cases also check the status message after a single save.
+
+One mixed session undoes `:reload-all` on a document with selections in two panes. The fork gets its history view from the first key in a hash map. Both selections occurred in live comparisons. The adapter retries a differing reload result on fresh files and requires the complete state to match a real Rust outcome. Gooselix prefers the focused pane if it already has a selection for that document.
+
 ## Working directories
 
 Gooselix keeps the shell’s logical working directory when the absolute path in PWD identifies the same directory as the process. This retains a symlinked workspace name for command arguments, configuration lookup and file names. It keeps the last known path after a directory is removed. File names inside the working directory are shown relative to it. Names elsewhere under HOME use the tilde prefix.
