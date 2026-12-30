@@ -5,7 +5,11 @@ namespace editor;
 import std;
 import core.auto_pairs;
 import core.graphemes;
+import core.indent;
+import core.line_ending;
 import core.selection;
+import core.snippets.active;
+import lsp.state;
 import core.unicode_tables;
 import term.keymap;
 import term.keymap.default;
@@ -94,7 +98,205 @@ fn delete_run(e: const Editor&, cmd: const u8[:], remaining: i64) -> i64 {
     return max(1,pos-start);
 }
 
-fn repeat_delete(e: Editor&, append: bool, n: i64) -> bool {
+// Once a split lands in leading whitespace, Helix inserts a line
+// ending at the line start and leaves the indentation with the cursor.
+// Subsequent splits repeat the same edit. Keep overlapping starts on
+// the ordinary path so later cursors can change earlier destinations.
+fn split_run(e: Editor&, n: i64) -> bool {
+    var line = hx::LineCursor {};
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    let doc = e.docs[e.doc];
+    let newline = eol(doc);
+    let bytes = newline.len*n;
+    var last = 0;
+    var starts: i64[>..] = [];
+    for r in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        let _ = hx::seek_line(e.text,line,pos,doc.revision);
+        if line.start < last || hx::skip_space(e.text,line.start,pos) != pos { return false; }
+        if e.restore_cursor && r.head > r.anchor && pos == r.anchor { return false; }
+        starts.push(line.start);
+        last = hx::hi(r);
+    }
+    if !hx::edit_fits(t,bytes*starts.len,starts.len) { let _ = edit_failure(e,t.failure); return true; }
+    for r,i in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        let first = t.data.len;
+        hx::repeat_bytes(t.data,newline,n);
+        let anchor = if pos > r.anchor { r.anchor } else { r.anchor+bytes };
+        t.selection.push(hx::range(anchor+t.offset,r.head+bytes+t.offset));
+        hx::change_from(t,starts[i],starts[i],first);
+    }
+    let _ = apply(e,t);
+    return true;
+}
+
+fn repeat_split(e: Editor&, append: bool, n: i64) {
+    if n*eol(e.docs[e.doc]).len > unix::document_limit() {
+        let _ = edit_failure(e,hx::EditFailure.Document);
+        return;
+    }
+    for i in n {
+        insert_mode(e,append);
+        if e.error { normal_mode(e); return; }
+        if n-i > 1 && split_run(e,n-i) { normal_mode(e); return; }
+        let _ = insert_command(e,"insert_newline");
+        normal_mode(e,e.error || i+1 == n);
+        if e.error { return; }
+    }
+}
+
+// Repeated o and O leave one cursor per original selection. With
+// simple indentation a run of plain text keeps the original prefix.
+// O at the start of the buffer inserts before the line ending, while
+// other openings insert after it.
+fn repeat_open(e: Editor&, below: bool, n: i64) -> bool {
+    if e.restore_cursor { return false; }
+    let doc = e.docs[e.doc];
+    let newline = eol(doc);
+    var unit: u8[>..] = [];
+    if !plain_insert(e,unit) { return false; }
+    if unit.len > 0 {
+        let first = hx::char_at(unit,0);
+        if hx::char_is_whitespace(first) || (e.config.auto_pairs && hx::pair_key(first,e.config.pairs)) {
+            return false;
+        }
+    }
+    if n*newline.len > unix::document_limit() { let _ = edit_failure(e,hx::EditFailure.Document); return true; }
+    if doc.language >= 0 && (e.config.indent_heuristic != "simple" || e.config.continue_comments) { return false; }
+    var plan = hx::Transaction {};
+    plan.budget = edit_budget(e,true);
+    hx::open_lines(e.text,e.ranges,below,1,newline,doc.indent,doc.tab_width,false,"",plan,"simple",false,doc.revision);
+    if plan.failure != hx::EditFailure.None { let _ = edit_failure(e,plan.failure); return true; }
+    for op in plan.edits {
+        if (unit.len == 0 && op.b-op.a != newline.len) ||
+           (op.start > 0 && e.text[op.start-1] == '\r' && newline.len == 1) { return false; }
+    }
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    let each = plan.data.len+unit.len*plan.edits.len;
+    if each > t.budget.bytes/n {
+        let _ = edit_failure(e,hx::EditFailure.Document);
+        return true;
+    }
+    if !hx::edit_fits(t,n*each,plan.edits.len) {
+        let _ = edit_failure(e,t.failure);
+        return true;
+    }
+    var row: u8[>..] = [];
+    for op,i in plan.edits {
+        let bytes = n*(unit.len+op.b-op.a);
+        let top = plan.selection[i].head == op.start+op.b-newline.len;
+        row.clear();
+        let end = if top { op.b-newline.len } else { op.b };
+        row.append(plan.data[op.a..end]);
+        row.append(unit);
+        // A blank line opened at EOF leaves a point beyond the
+        // new line ending. The next o inserts before that ending.
+        let eof = below && unit.len == 0 && op.start == e.text.len && i+1 == plan.edits.len;
+        let target = op.start+t.offset+(if eof { bytes-newline.len } else if below { bytes } else { row.len });
+        if top { row.append(newline); }
+        let first = t.data.len;
+        hx::repeat_bytes(t.data,row,n);
+        t.selection.push(hx::point(target));
+        hx::change_from(t,op.start,op.start,first);
+    }
+    if apply(e,t) { e.mode = Mode.Insert; normal_mode(e); }
+    return true;
+}
+
+// Start with a full indent for each key. A cursor at column c needs
+// c % width fewer spaces. Its new column is aligned apart from the
+// shifts made by earlier cursors on the same line. At least one more
+// cursor stays aligned after each step, independent of the dot count.
+fn tab_widths(columns: i64[:], sizes: i64[:], width: i64, n: i64) {
+    var first = 0;
+    for _ in n {
+        while first < columns.len && columns[first] == 0 { first += 1; }
+        if first == columns.len { break; }
+        var shift = 0;
+        for i in first..columns.len {
+            let short = columns[i];
+            sizes[i] -= short;
+            columns[i] = shift;
+            shift -= short;
+            if shift < 0 { shift += width; }
+        }
+    }
+}
+
+fn repeat_spaced_tabs(e: Editor&, n: i64, width: i64) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    if !hx::edit_fits(t,n*e.ranges.len) { let _ = edit_failure(e,t.failure); return; }
+    var line = hx::LineCursor {};
+    var previous = 0;
+    var column = 0;
+    var first = 0;
+    var columns: i64[>..] = [];
+    var sizes: i64[>..] = [];
+    for r,i in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        if hx::seek_line(e.text,line,pos,e.docs[e.doc].revision) {
+            if i > first { tab_widths(columns[first..],sizes[first..],width,n); }
+            previous = line.start;
+            column = 0;
+            first = i;
+        }
+        column += hx::scalar_count(e.text[previous..pos]);
+        previous = pos;
+        columns.push(column%width);
+        sizes.push(width*n);
+    }
+    tab_widths(columns[first..],sizes[first..],width,n);
+    var total = 0;
+    for size in sizes { total += size; }
+    if !hx::edit_fits(t,total) { let _ = edit_failure(e,t.failure); return; }
+    for r,i in e.ranges {
+        let pos = hx::cursor(e.text,r,true);
+        let start = t.data.len;
+        t.data.resize(start+sizes[i],' ');
+        hx::change_from(t,pos,pos,start);
+    }
+    let _ = apply(e,t);
+}
+
+// A tab aligns the first insertion to the next scalar tab stop.
+// Later tabs have the full indent width unless an earlier cursor is
+// also inserting on this line. Smart Tab may invoke syntax or snippets.
+fn repeat_tab(e: Editor&, append: bool, n: i64, smart: bool) -> bool {
+    let doc = e.docs[e.doc];
+    let last = e.ranges[e.ranges.len-1];
+    if append && hx::hi(last) == e.text.len && e.text.len > 0 &&
+       (e.text[e.text.len-1] == '\r' || (last.anchor == last.head && e.ranges.len > 1)) { return false; }
+    let dynamic = smart && e.config.tab_smart && (doc.language >= 0 || snippet::running(svc::active));
+    var same_line = false;
+    if dynamic || doc.indent != 0 {
+        var line = hx::LineCursor {};
+        var checked = 0;
+        let attrs = hx::grapheme_attrs(' ');
+        for r in e.ranges {
+            let pos = if append { hx::hi(r) } else { hx::lo(r) };
+            if hx::seek_line(e.text,line,pos,doc.revision) { checked = line.start; }
+            else if doc.indent != 0 { same_line = true; }
+            if doc.indent != 0 && !stable_target(e.text,pos,attrs,hx::char_at(e.text,pos)) { return false; }
+            if dynamic && hx::skip_space(e.text,checked,pos) < pos { return false; }
+            checked = pos;
+        }
+    }
+    insert_mode(e,append);
+    // Append may merge adjacent cursors. Test for a jump against the
+    // same normalized targets the actual smart_tab command would see.
+    if !e.error && (!smart || !tab_jumps(e)) {
+        if same_line { repeat_spaced_tabs(e,n,hx::indent_unit(doc.indent).len); }
+        else { let _ = insert_command(e,"insert_tab",n); }
+    }
+    normal_mode(e);
+    return true;
+}
+
+fn repeat_bound_insert(e: Editor&, append: bool, n: i64) -> bool {
     if !starts_with(e.last_insert,"<") || keys::override_index(e.config,"insert","","esc") >= 0 {
         return false;
     }
@@ -106,6 +308,8 @@ fn repeat_delete(e: Editor&, append: bool, n: i64) -> bool {
     let id = keys::lookup("insert","",key);
     if id < 0 { return false; }
     let cmd = keys::BINDINGS[id].command;
+    if cmd == "insert_newline" { repeat_split(e,append,n); return true; }
+    if cmd == "insert_tab" || cmd == "smart_tab" { return repeat_tab(e,append,n,cmd == "smart_tab"); }
     let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
     if !forward && cmd != "delete_char_backward" && cmd != "delete_word_backward" && cmd != "kill_to_line_start" {
         return false;
@@ -145,10 +349,13 @@ fn repeat_plain(e: Editor&, n: i64) -> bool {
         normal_mode(e);
         return true;
     }
+    if e.insert_command == "open_below" || e.insert_command == "open_above" {
+        return repeat_open(e,e.insert_command == "open_below",n);
+    }
     let append = e.insert_command == "append_mode";
     if !append && e.insert_command != "insert_mode" { return false; }
     if !append && e.restore_cursor { return false; }
-    if repeat_delete(e,append,n) { return true; }
+    if repeat_bound_insert(e,append,n) { return true; }
     var unit: u8[>..] = [];
     if !plain_insert(e,unit) { return false; }
     let last = e.ranges[e.ranges.len-1];

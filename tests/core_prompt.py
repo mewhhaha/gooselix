@@ -18,6 +18,10 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_line_dot": "88471382127ce0e6c888c665c021b2e943f401509c10caf761b5a6ea192e1085",
+    "multi_tab_dot": "d07ac31f393cc60f56297086df3c8978d8f8f175e2181a48097744b9c3b4f405",
+    "multi_indented_dot": "2c176a1a0c498286934ba32bbe0ef86d1bfcd980ed06ad1b659b9f60608db92a",
+    "multi_spaced_tabs": "26c0f8c71aefbbc2d156eeb247bfba0e064d74a86a9bb00c7384b8a3667bc340",
     "multi_delete_dot": "01164a3136efebc4fc5f9307491979b0facd9de2c86bd3326b783c5f084e4f7e",
     "multi_plain_delete_dot": "cff6f03ddc70a3711c29c55e4dad27dd872029b5f0f81f2631951ef2aa16283d",
     "multi_mixed_endings": "7dd3390ec942c332f99d5df2b845efcfef3ba51439ec7c71d9b33e3cf73dc31d",
@@ -626,6 +630,97 @@ def multi_mixed_endings():
             "primary":rng.randrange(len(ranges)),
             "keys":keys,
         }
+
+
+LINE_DOT_TEXTS = [
+    "", "abc def\n\n  A\n\nB C\n", "a\r\n\r\nb\r\n\r\nabc\r\n", "a\r",
+    "a(a(a)a)a [a] a\n\na b a\n", "αβγ έ ", "🙂🌿",
+    "ábáábábác\t\n\n\n", "    indented\n      there", "x", " \t\t", "()(){}[]''",
+    "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+    "#!/usr/bin/env python\n# hello world\n", "  \t\t   \n🙂🌿", " \r\r\n\r\n\r",
+]
+
+
+def multi_line_dot():
+    rng = random.Random(738853)
+    texts = LINE_DOT_TEXTS
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        mode = rng.choice(["i","a","i","a","o","O","o","O"])
+        event = rng.choice(["", "", "abc", "A", "(", "<space>", "🙂", "'"]) if mode in "oO" else rng.choice(["<ret>","<ret>","<C-j>"])
+        keys = mode + event + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "."
+        if i%2 == 0:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+
+def multi_tab_dot():
+    rng = random.Random(3009852)
+    texts = LINE_DOT_TEXTS
+    for i in range(2048):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        mode = rng.choice(["i","a"])
+        event = rng.choice(["<tab>","<S-tab>"])
+        keys = mode + event + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","2","3","5","11"]) + "."
+        if i%2 == 0:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
+        }
+
+
+def multi_indented_dot():
+    rng = random.Random(9582173)
+    for i in range(1024):
+        text = "".join(
+            rng.choice([""," ","  ","    ","     ","        ","\t"," \t"," \t "])
+            + rng.choice(["","x", "z ","  α ","🤓"])
+            + rng.choice(["\n","\r\n","\n"])
+            for _ in range(rng.randint(1,6))
+        )
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8))
+        if not ranges:
+            ranges = [[0,0]]
+        keys = rng.choice(["o","O"]) + rng.choice(["abc","xyz","A","🙂",""]) + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","3","5","11"]) + "."
+        if i%2 == 0:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {"input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),"keys":keys}
+
+
+def multi_spaced_tabs():
+    rng = random.Random(984137)
+    examples = [
+        "     \n  \n    \n", "        \t      ", "   a\n   b\n", "a\r\n\tb\r\n\r\n  \t\r\n",
+        "", "abc def\n\n  A\n\nB C\n", "a\r\n\r\nb\r\n", "a\r",
+        "αβγ έ ", "🙂🌿", "ábáábábác\t\n", "    indented\n      there", "x", " \t\t",
+        "\tfn foo(a,b) { }\n\t\tlet name = \"abc\";\n", "γειά σου", "́x\ń", "क्‍क् कक",
+    ]
+    for i in range(1536):
+        text = rng.choice(examples)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,8)) if text else [[0,0]]
+        keys = ":indent-style<space>" + str(rng.randint(1,8)) + "<ret>"
+        keys += rng.choice(["i","a"]) + rng.choice(["<tab>","<S-tab>","<S-tab>"]) + "<esc>"
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "x", "<esc>", "gg", "ge", "u", "uU", "%"])
+        keys += rng.choice(["2","3","5","11","19"]) + "."
+        if i%2 == 0:
+            keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
+        yield {"input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),"keys":keys}
 
 
 def multi_dot():
@@ -1769,6 +1864,10 @@ def main():
             multi_delete_dot,
             multi_plain_delete_dot,
             multi_mixed_endings,
+            multi_line_dot,
+            multi_tab_dot,
+            multi_indented_dot,
+            multi_spaced_tabs,
             multi_dot,
             multi_movement_macro,
             multi_history,

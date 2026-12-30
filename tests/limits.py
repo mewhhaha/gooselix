@@ -32,6 +32,31 @@ def macro_limits(root):
     print("Nested macro replay limits passed")
 
 
+def repeat_line_limits(root):
+    data = b"a\n"
+    for keys, expected in [("i<ret>", b"\na\n"), ("a<ret>", b"a\n\n"),
+                           ("oX", b"a\nX\n"), ("OY", b"Y\na\n"), ("i<tab>", b"\ta\n")]:
+        check(root, keys+"<esc>1000000000.", data=data,
+              message=b"document size limit", expected=expected)
+    check(root, "i<ret><esc>100000.", data=b"a\r\n", expected=b"\r\n"*100001+b"a\r\n")
+    check(root, "a<tab><esc>1000000000.", data=data, expected=data)
+    check(root, "a<S-tab><esc>100000.", data=data, expected=b"a"+b"\t"*100001+b"\n")
+    indented = b"    one\n    two\n"
+    check(root, "oX<esc>100000.", data=indented, expected=b"    one\n"+b"    X\n"*100001+b"    two\n")
+    check(root, "OX<esc>100000.", data=indented, expected=b"    X\n"*100001+indented)
+    check(root, "oX<esc>100000.u", data=indented, expected=b"    one\n    X\n    two\n")
+    check(root, "%sa<ret>i<ret><esc>5000.", data=data*4096,
+          message=b"document size limit", expected=b"\na\n"*4096)
+    # Three cursors per line, each changing the columns of later ones.
+    spaces = b"   a\n   b\n"
+    keys = "%s<space><ret>i<tab><esc>"
+    once = b" "*9+b"a\n"+b" "*9+b"b\n"
+    check(root, keys+"100000.", data=spaces, expected=b" "*900007+b"a\n"+b" "*900007+b"b\n")
+    check(root, keys+"100000.u", data=spaces, expected=once)
+    check(root, keys+"1000000000.", data=spaces, message=b"document size limit", expected=once)
+    print("Repeated line splits, openings, tab stops and undo limits passed")
+
+
 def repeat_delete_limits(root):
     count = "1000000000."
     data = b"a\n"
@@ -450,6 +475,7 @@ if __name__ == "__main__":
         repeat_limits(Path(work))
         repeat_pair_limits(Path(work))
         repeat_delete_limits(Path(work))
+        repeat_line_limits(Path(work))
         macro_limits(Path(work))
         comment_limits(Path(work))
         register_limits(Path(work))
