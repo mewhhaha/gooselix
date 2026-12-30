@@ -5,98 +5,100 @@ namespace dap;
 import dap.registry;
 import platform.socket;
 import dap.transport;
-import lsp.config;
+import stdx.string_list;
+import stdx.path;
+import loader.language_config;
+import loader.language_debugger;
+import loader.toml_tree;
+import loader.toml_json;
+import loader.toml_value;
 import core.command_line;
 
 root struct Config {
     name: u8[>..] = [], program: u8[>..] = [], arguments: u8[>..] = [],
     port_arg: u8[>..] = [], templates: u8[>..] = [],
+    configured: bool = false, has_port_arg: bool = false, absolute_paths: bool = false,
     tcp: bool = false,
     transport: u8[>..] = [], error: u8[>..] = [],
     host: u8[>..] = [], port: i64 = 0,
     request: u8[>..] = [], params: u8[>..] = [],
 }
 
-fn option(c: Config&, key: const u8[:], raw: const u8[:]) {
-    if key == "name" { c.name.clear(); let _ = toml::decode(raw, c.name); }
-    else if key == "command" { c.program.clear(); let _ = toml::decode(raw, c.program); }
-    else if key == "transport" {
-        c.transport.clear();
-        let _ = toml::decode(raw, c.transport);
-        c.tcp = c.transport == "tcp";
-    } else if key == "args" {
-        c.arguments.clear();
-        let _ = toml::array(raw, c.arguments, 0);
-    } else if key == "port-arg" {
-        c.port_arg.clear();
-        let _ = toml::decode(raw, c.port_arg);
-    } else if key == "templates" {
-        c.templates.clear();
-        lsp::write_config(c.templates, raw);
+// An advanced completion and an entire template may be specified
+// positionally. Normalize both forms for the interactive prompt.
+fn write_completions(t: const toml::Tree&, id: i64, out: u8[>..]&) {
+    out.push('[');
+    var i = toml::first(t,id);
+    while i >= 0 {
+        if i != toml::first(t,id) { out.push(','); }
+        if toml::is_string(t,i) { toml::write_json(t,i,out); }
+        else {
+            out.push('{');
+            for key,position in ["name","completion","default"] {
+                if position > 0 { out.push(','); }
+                json::format_key(out,key);
+                toml::write_json(t,toml::field(t,i,key,position),out);
+            }
+            out.push('}');
+        }
+        i = t.entries[i].next;
     }
+    out.push(']');
 }
 
-fn flush_template(entries: u8[>..]&, settings: lsp::Settings&) {
-    if settings.properties.len == 0 { return; }
-    entries.push(if entries.len == 0 { '[' } else { ',' });
-    lsp::write_properties(settings, entries);
-    settings.properties.clear();
-    settings.names.clear();
-    settings.values.clear();
+fn write_templates(t: const toml::Tree&, id: i64, out: u8[>..]&) {
+    out.push('[');
+    var i = toml::first(t,id);
+    while i >= 0 {
+        if i != toml::first(t,id) { out.push(','); }
+        out.push('{');
+        for key,position in ["name","request","completion","args"] {
+            if position > 0 { out.push(','); }
+            json::format_key(out,key);
+            let field = toml::field(t,i,key,position);
+            if position == 2 { write_completions(t,field,out); }
+            else { toml::write_json(t,field,out); }
+        }
+        out.push('}');
+        i = t.entries[i].next;
+    }
+    out.push(']');
 }
 
-fn configure(c: Config&, language: const u8[:], user: const u8[:]) {
-    let builtin = adapter(language);
-    c.name.append(builtin.name);
-    c.program.append(builtin.program);
-    c.arguments.append(builtin.args);
-    c.templates.append(builtin.templates);
-    c.port_arg.append(builtin.port_arg);
-    c.tcp = builtin.transport == "tcp";
-    c.transport.append(builtin.transport);
-    var reader = toml::Reader {};
-    var name: u8[>..] = [];
-    var templates: u8[>..] = [];
-    var settings = lsp::Settings {};
-    while toml::next(user, reader) {
-        if reader.header {
-            if reader.section == "language" || reader.section == "language.debugger.templates" {
-                flush_template(templates, settings);
-                if reader.section == "language" { name.clear(); }
-            }
-            continue;
-        }
-        let raw = user[reader.start..reader.end];
-        if reader.section == "language" && reader.key == "name" {
-            name.clear();
-            let _ = toml::decode(raw, name);
-        }
-        if name != language { continue; }
-        if reader.section == "language" && reader.key == "debugger" {
-            for member in toml::elements(raw) {
-                let eq = toml::key_end(member, 0, '=');
-                if eq > 0 { option(c, trim(member[..eq]), trim(member[eq + 1..])); }
-            }
-        } else if reader.section == "language.debugger" { option(c, reader.key, raw); }
-        else if reader.section == "language.debugger.templates" { lsp::set_property(settings, reader.key, raw); }
-        else if reader.section == "language.debugger.templates.args" {
-            var key: u8[>..] = [];
-            format(key, "args.", reader.key);
-            lsp::set_property(settings, key, raw);
-        }
+fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
+    let id = toml::member(t,langconfig::profile(t,language),"debugger");
+    if id < 0 {
+        let builtin = adapter(language);
+        c.name.append(builtin.name);
+        c.program.append(builtin.program);
+        c.arguments.append(builtin.args);
+        c.templates.append(builtin.templates);
+        c.port_arg.append(builtin.port_arg);
+        c.transport.append(builtin.transport);
+        c.configured = builtin.name.len > 0;
+        c.has_port_arg = builtin.port_arg.len > 0;
+        c.absolute_paths = builtin.absolute_paths;
+    } else {
+        if !langconfig::valid_debugger(t,id) { c.error.append("Invalid debug adapter configuration"); return; }
+        c.configured = true;
+        c.name.append(toml::text(t,toml::field(t,id,"name",0)));
+        c.transport.append(toml::text(t,toml::field(t,id,"transport",1)));
+        c.program.append(toml::text(t,toml::field(t,id,"command",2)));
+        let _ = string_list::read(t,toml::field(t,id,"args",3),c.arguments);
+        let port = toml::field(t,id,"port-arg",4);
+        c.has_port_arg = port >= 0;
+        c.port_arg.append(toml::text(t,port));
+        write_templates(t,toml::field(t,id,"templates",5),c.templates);
+        let quirks = toml::field(t,id,"quirks",6);
+        c.absolute_paths = toml::flag(t,toml::field(t,quirks,"absolute_paths",0)) == 1;
     }
-    flush_template(templates, settings);
-    if templates.len > 0 {
-        c.templates.clear();
-        c.templates.append(templates);
-        c.templates.push(']');
-    }
+    c.tcp = c.transport == "tcp";
 }
 
 fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const u8[:], trusted: bool) {
-    var user: u8[>..] = [];
-    lsp::language_config(cwd, file, trusted, user);
-    configure(c, language, user);
+    var user = toml::Tree {};
+    if !langconfig::read(user,cwd,file,trusted,c.error) { return; }
+    configure(c,language,user);
     var override: u8[>..] = [];
     if env("GOOSELIX_DAP", override) {
         c.program.clear();
@@ -207,6 +209,7 @@ fn parse_address(c: Config&, address: const u8[:]) -> bool {
 }
 
 fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:], cwd: const u8[:]) -> bool {
+    if c.error.len > 0 { return false; }
     var token: u8[>..] = [];
     var error: u8[>..] = [];
     var pos = 0;
@@ -217,6 +220,10 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
         if c.program.len == 0 {
             if c.name.len > 0 { format(c.error, "No command configured for debug adapter '", c.name, "'"); }
             else { c.error.append("No debug adapter available for language"); }
+            return false;
+        }
+        if !string_list::usable(c.arguments) || (c.tcp && contains(c.port_arg,0)) {
+            c.error.append("Invalid debug adapter argument");
             return false;
         }
         if c.tcp && c.port_arg.len == 0 {
@@ -304,11 +311,14 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
 
 fn tcp_args(config: const Config&, port: i64, out: u8[>..]&) {
     out.append(config.arguments);
+    // Session-local callers may supply a final argument without its
+    // terminator, just as proc::spawn accepts for a stdio launch.
+    if out.len > 0 && out[out.len-1] != 0 { out.push(0); }
     for part in split(config.port_arg, ' ') {
         if part.len == 0 { continue; }
-        if out.len > 0 { out.push(0); }
         let start = find(part, "{}");
         if start >= 0 { format(out, part[..start], port, part[start + 2..]); }
         else { out.append(part); }
+        out.push(0);
     }
 }

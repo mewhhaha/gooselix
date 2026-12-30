@@ -12,6 +12,7 @@ import loader.glob;
 import loader.language_config;
 import loader.language_fields;
 import loader.language_services;
+import loader.language_debugger;
 import loader.toml_tree;
 import loader.toml_value;
 import stdx.string_list;
@@ -300,6 +301,7 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
         row.arguments = Field { start:at,end:data.len };
         return true;
     }
+    if key == "debugger" { return langconfig::valid_debugger(t,id); }
     langconfig::valid_service_option(t,id)
 }
 

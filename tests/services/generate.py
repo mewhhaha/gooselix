@@ -77,7 +77,7 @@ def registry(root):
         "struct Adapter {",
         '    name: const u8[:] = "", program: const u8[:] = "", args: const u8[:] = "",',
         '    port_arg: const u8[:] = "", templates: const u8[:] = "[]",',
-        '    transport: const u8[:] = "stdio",',
+        '    transport: const u8[:] = "stdio", absolute_paths: bool = false,',
         "}",
         "",
         "fn adapter(name: const u8[:]) -> Adapter {",
@@ -86,7 +86,7 @@ def registry(root):
         name = goose(lang["name"])
         if "debugger" in lang:
             spec = lang["debugger"]
-            args = "\0".join(spec.get("args", []))
+            args = "".join(arg + "\0" for arg in spec.get("args", []))
             debug.extend([
                 f"    if name == {name} " + "{",
                 "        return Adapter {",
@@ -94,6 +94,7 @@ def registry(root):
                 f'            args: {goose(args)}, port_arg: {goose(spec.get("port-arg", ""))},',
                 f'            templates: {goose(compact(spec.get("templates", [])))},',
                 f'            transport: {goose(spec["transport"])},',
+                f'            absolute_paths: {goose(spec.get("quirks", {}).get("absolute_paths", False))},',
                 "        };",
                 "    }",
             ])

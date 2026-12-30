@@ -49,7 +49,7 @@ fn probe(kind: const u8[:], program: const u8[:], out: u8[>..]&, configured: boo
     binary_status("",program,out);
 }
 
-fn language_status(language: const u8[:], settings: const u8[:], out: u8[>..]&) {
+fn language_status(language: const u8[:], settings: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
     let id = syntax::language_id(language);
     if id < 0 {
         format(out,"Language '",language,"' not found\n");
@@ -79,7 +79,7 @@ fn language_status(language: const u8[:], settings: const u8[:], out: u8[>..]&) 
     }
     if first { out.append(" None\n"); }
     var adapter = dap::Config {};
-    dap::configure(adapter,lang.name,settings);
+    dap::configure(adapter,lang.name,tree);
     probe("debug adapter",adapter.program,out,adapter.name.len > 0);
     probe("formatter",lang.formatter,out);
     format(out,"Tree-sitter parser: ",if ts::available(language) { "✓" } else { "None" },"\n");
@@ -115,7 +115,7 @@ fn program_cell(table: HealthTable, out: u8[>..]&, name: const u8[:], program: c
     column(table,out,value,if found { "92" } else { "91" });
 }
 
-fn table_row(table: HealthTable, id: i64, user: const u8[:], out: u8[>..]&) {
+fn table_row(table: HealthTable, id: i64, user: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
     let lang = syntax::language(id);
     column(table,out,lang.name);
     var names: u8[>..] = [];
@@ -136,7 +136,7 @@ fn table_row(table: HealthTable, id: i64, user: const u8[:], out: u8[>..]&) {
     }
     if first { column(table,out,"None","93"); }
     var adapter = dap::Config {};
-    dap::configure(adapter,lang.name,user);
+    dap::configure(adapter,lang.name,tree);
     program_cell(table,out,adapter.program,adapter.program,adapter.name.len > 0);
     program_cell(table,out,lang.formatter,lang.formatter);
     for feature in FEATURES {
@@ -155,7 +155,7 @@ fn included(plan: const grammar::Plan&, name: const u8[:]) -> bool {
     return false;
 }
 
-fn languages(user: const u8[:], all: bool, out: u8[>..]&) {
+fn languages(user: const u8[:], tree: const toml::Tree&, all: bool, out: u8[>..]&) {
     var size: u8[8] = [0;8];
     let color = unix::hx_tty(size[..],1,0x5413) == 0;
     let cols = if color { path::number(size,2,2) } else { 80 };
@@ -170,7 +170,7 @@ fn languages(user: const u8[:], all: bool, out: u8[>..]&) {
         if !filtered || included(plan,syntax::language_name(i)) { ids.push(i); }
     }
     sort(ids) { a,b => compare(syntax::language_name(a),syntax::language_name(b)) < 0 };
-    for id in ids { table_row(table,id,user,out); }
+    for id in ids { table_row(table,id,user,tree,out); }
     if filtered {
         out.append("\nThis list is filtered according to the 'use-grammars' option in languages.toml file.\n");
         out.append("To see the full list, use the '--health all' or '--health all-languages' option.\n");
@@ -229,13 +229,15 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
             write_stderr("\n");
             if strict { return 1; }
             write_stderr("Using default language config\n");
+            tree.entries.clear();
+            tree.data.clear();
         } else {
             syntax::install_profiles(profiles);
             lsp::user_languages(user);
         }
         if summary || category == "languages" || category == "all-languages" {
-            languages(user,category == "all" || category == "all-languages",out);
-        } else { language_status(category,user,out); }
+            languages(user,tree,category == "all" || category == "all-languages",out);
+        } else { language_status(category,user,tree,out); }
     }
     write_stdout(out);
     return 0;

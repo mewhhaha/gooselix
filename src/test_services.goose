@@ -4,6 +4,8 @@ import dap.stack;
 import dap.breakpoints;
 import dap.client;
 import dap.config;
+import loader.language_config;
+import loader.toml_tree;
 import lsp.services;
 import lsp.handlers;
 import lsp.requests;
@@ -3118,24 +3120,43 @@ fn test_language_server(root: const u8[:]) {
 
 fn test_adapter_config() {
     var c = dap::Config {};
-    dap::configure(c, "rust", "");
+    configure_adapter(c, "rust", "");
     assert(dap::start_params(c, "binary '/bin/demo app'", false, "/test.rs", "/project"));
     assert(c.request == "launch" && c.params == "{\"cwd\":\"/project\",\"program\":\"/bin/demo app\"}");
     var d = dap::Config {};
-    dap::configure(d, "rust", "");
+    configure_adapter(d, "rust", "");
     assert(dap::start_params(d, "localhost:12345 attach 187", true, "/test.rs", "/project"));
     assert(d.tcp && d.host == "localhost" && d.port == 12345 && d.request == "attach");
     assert(d.params == "{\"cwd\":\"/project\",\"pid\":187}");
     var go = dap::Config {};
-    dap::configure(go, "go", "");
+    configure_adapter(go, "go", "");
     var args: u8[>..] = [];
     dap::tcp_args(go, 2345, args);
-    assert(args == "dap\x00-l\x00127.0.0.1:2345");
+    assert(args == "dap\x00-l\x00127.0.0.1:2345\x00");
     var user = dap::Config {};
-    dap::configure(user, "custom", "[[language]]\nname='custom'\n[language.debugger]\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
-    assert(user.program == "fixture" && user.arguments == "debug");
+    configure_adapter(user, "custom", "[[language]]\nname='custom'\n[language.debugger]\nname='custom'\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
+    assert(user.program == "fixture" && user.arguments == "debug\0");
     assert(dap::start_params(user, "run main", false, "/test.rs", "/project"));
     assert(user.params == "{\"cwd\":\"/project\",\"commands\":[\"load main\",\"run\"]}");
+
+    var layers = toml::Tree {};
+    var err: u8[>..] = [];
+    assert(langconfig::add(layers,"[[language]]\nname='go'\ndebugger={name='prior',command='old',transport='tcp',args=['old'],templates=[]}",err));
+    var source: u8[>..] = [];
+    format(source,"[[language]]\nname='go'\n[language.debugger]\nname='fixture'\ntransport='stdio'\ncommand='run'\n",
+        "templates=[['local','launch',[['binary','pid','1']],",
+        "{'a.b'='{0}',a.b=0x40,flags=[true,nan,1979-05-27]}]]\n");
+    assert(langconfig::add(layers,source,err));
+    var merged = dap::Config {};
+    dap::configure(merged,"go",layers);
+    assert(merged.name == "fixture" && merged.program == "run" && !merged.tcp && !merged.has_port_arg);
+    assert(merged.arguments.len == 0 && merged.port_arg.len == 0);
+    assert(dap::start_params(merged,"local 17",false,"/test.go","/project"));
+    assert(merged.params == "{\"cwd\":\"/project\",\"a.b\":17,\"a\":{\"b\":64},\"flags\":[true,null,\"1979-05-27\"]}");
+    var invalid = dap::Config {};
+    configure_adapter(invalid,"go","[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
+    assert(!dap::start_params(invalid,"",false,"/test.go","/project"));
+    assert(invalid.error == "Invalid debug adapter configuration");
 }
 
 fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
@@ -5901,27 +5922,27 @@ fn test_dap_lifecycle() {
 
 fn test_invalid_adapter_config() {
     var js = dap::Config {};
-    dap::configure(js, "javascript", "");
+    configure_adapter(js, "javascript", "");
     assert(!dap::start_params(js, "source", false, "/sample.js", "/"));
     assert(js.error == "No command configured for debug adapter 'js-debug-dap'");
     var bad = dap::Config {};
-    dap::configure(bad, "rust", "");
+    configure_adapter(bad, "rust", "");
     assert(!dap::start_params(bad, "missing-template", false, "/sample.rs", "/"));
     assert(bad.error == "No debug config with given name");
     var tcp = dap::Config {};
-    dap::configure(tcp, "rust", "[[language]]\nname='rust'\n[language.debugger]\ntransport='tcp'\n");
+    configure_adapter(tcp, "rust", "[[language]]\nname='rust'\n[language.debugger]\nname='test'\ncommand='cmd'\ntransport='tcp'\ntemplates=[]\n");
     assert(!dap::start_params(tcp, "binary", false, "/sample.rs", "/"));
     assert(tcp.error == "TCP debug adapter requires a port-arg");
     var other = dap::Config {};
-    dap::configure(other, "rust", "[[language]]\nname='rust'\n[language.debugger]\ntransport='file'\n");
+    configure_adapter(other, "rust", "[[language]]\nname='rust'\n[language.debugger]\nname='test'\ncommand='cmd'\ntransport='file'\ntemplates=[]\n");
     assert(!dap::start_params(other, "", false, "/sample.rs", "/"));
     assert(other.error == "Unsupported debug adapter transport 'file'");
     var empty = dap::Config {};
-    dap::configure(empty, "rust", "");
+    configure_adapter(empty, "rust", "");
     assert(dap::start_params(empty, "", true, "/sample.rs", "/"));
     assert(empty.params == "{\"cwd\":\"/\",\"program\":\"{0}\"}");
     var request = dap::Config {};
-    dap::configure(request, "rust", "");
+    configure_adapter(request, "rust", "");
     assert(!dap::start_params(request, "{\"request\":\"other\"}", false, "/sample.rs", "/"));
     assert(request.error == "Unsupported request 'other'");
 }
@@ -6333,4 +6354,11 @@ fn main() {
     test_incremental_snapshots();
     test_incremental_stream();
     print("Service tests passed");
+}
+
+fn configure_adapter(c: dap::Config&, name: const u8[:], source: const u8[:]) {
+    var user = toml::Tree {};
+    var err: u8[>..] = [];
+    assert(langconfig::add(user,source,err));
+    dap::configure(c,name,user);
 }

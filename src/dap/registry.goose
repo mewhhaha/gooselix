@@ -4,7 +4,7 @@ namespace dap;
 struct Adapter {
     name: const u8[:] = "", program: const u8[:] = "", args: const u8[:] = "",
     port_arg: const u8[:] = "", templates: const u8[:] = "[]",
-    transport: const u8[:] = "stdio",
+    transport: const u8[:] = "stdio", absolute_paths: bool = false,
 }
 
 fn adapter(name: const u8[:]) -> Adapter {
@@ -14,6 +14,7 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"program\":\"{0}\"}},{\"name\":\"binary (terminal)\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"program\":\"{0}\",\"runInTerminal\":true}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     if name == "c" {
@@ -22,6 +23,7 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"console\":\"internalConsole\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"console\":\"internalConsole\",\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"console\":\"internalConsole\",\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     if name == "cpp" {
@@ -30,14 +32,16 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"console\":\"internalConsole\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"console\":\"internalConsole\",\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"console\":\"internalConsole\",\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     if name == "c-sharp" {
         return Adapter {
             name: "netcoredbg", program: "netcoredbg",
-            args: "--interpreter=vscode", port_arg: "--server={}",
+            args: "--interpreter=vscode\x00", port_arg: "--server={}",
             templates: "[{\"name\":\"launch\",\"request\":\"launch\",\"completion\":[{\"name\":\"path to dll\",\"completion\":\"filename\"}],\"args\":{\"type\":\"coreclr\",\"console\":\"internalConsole\",\"internalConsoleOptions\":\"openOnSessionStart\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"processId\":\"{0}\"}}]",
             transport: "tcp",
+            absolute_paths: false,
         };
     }
     if name == "c3" {
@@ -46,14 +50,16 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"console\":\"internalConsole\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"console\":\"internalConsole\",\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"console\":\"internalConsole\",\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     if name == "go" {
         return Adapter {
             name: "go", program: "dlv",
-            args: "dap", port_arg: "-l 127.0.0.1:{}",
+            args: "dap\x00", port_arg: "-l 127.0.0.1:{}",
             templates: "[{\"name\":\"source\",\"request\":\"launch\",\"completion\":[{\"name\":\"entrypoint\",\"completion\":\"filename\",\"default\":\".\"}],\"args\":{\"mode\":\"debug\",\"program\":\"{0}\"}},{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"mode\":\"exec\",\"program\":\"{0}\"}},{\"name\":\"test\",\"request\":\"launch\",\"completion\":[{\"name\":\"tests\",\"completion\":\"directory\",\"default\":\".\"}],\"args\":{\"mode\":\"test\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"mode\":\"local\",\"processId\":\"{0}\"}},{\"name\":\"core\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"},{\"name\":\"core\",\"completion\":\"filename\"}],\"args\":{\"mode\":\"core\",\"program\":\"{0}\",\"coreFilePath\":\"{1}\"}}]",
             transport: "tcp",
+            absolute_paths: false,
         };
     }
     if name == "javascript" {
@@ -62,6 +68,7 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "{} 127.0.0.1",
             templates: "[{\"name\":\"source\",\"request\":\"launch\",\"completion\":[{\"name\":\"main\",\"completion\":\"filename\",\"default\":\"index.js\"}],\"args\":{\"program\":\"{0}\",\"skipFiles\":[\"<node_internals>/**\"]}}]",
             transport: "tcp",
+            absolute_paths: false,
         };
     }
     if name == "zig" {
@@ -70,6 +77,7 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"console\":\"internalConsole\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"console\":\"internalConsole\",\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"console\":\"internalConsole\",\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     if name == "odin" {
@@ -78,6 +86,7 @@ fn adapter(name: const u8[:]) -> Adapter {
             args: "", port_arg: "",
             templates: "[{\"name\":\"binary\",\"request\":\"launch\",\"completion\":[{\"name\":\"binary\",\"completion\":\"filename\"}],\"args\":{\"console\":\"internalConsole\",\"program\":\"{0}\"}},{\"name\":\"attach\",\"request\":\"attach\",\"completion\":[\"pid\"],\"args\":{\"console\":\"internalConsole\",\"pid\":\"{0}\"}},{\"name\":\"gdbserver attach\",\"request\":\"attach\",\"completion\":[{\"name\":\"lldb connect url\",\"default\":\"connect://localhost:3333\"},{\"name\":\"file\",\"completion\":\"filename\"},\"pid\"],\"args\":{\"console\":\"internalConsole\",\"attachCommands\":[\"platform select remote-gdb-server\",\"platform connect {0}\",\"file {1}\",\"attach {2}\"]}}]",
             transport: "stdio",
+            absolute_paths: false,
         };
     }
     Adapter {}
