@@ -41,7 +41,7 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
     for bp in f.breakpoints {
         if !v.preview && bp.active && bp.line == row.line { set_style(f, line, get_style(f.theme, "ui.highlight.frameline")); }
     }
-    if row.part > 0 && opts.wrap_indicator.len > 0 {
+    if row.prefix > 0 && row.part > 0 && opts.wrap_indicator.len > 0 {
         let width = min(row.prefix,text_width(opts.wrap_indicator));
         let x = line.x+row.prefix-width;
         draw_virtual(f,opts.wrap_indicator,x,y,rect(x,y,width,1),row.start,
@@ -198,7 +198,8 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         decorate_line(f, v, opts, row, y, selected);
         if v.gutter > 0 {
             gutter(f, rect(v.body.x - v.gutter,y,v.gutter,1),row.line,v.current_row,
-                selected && f.terminal_focused,row.part == 0 || y == v.body.y,row.line_start == text.len,
+                selected && f.terminal_focused,row.part == 0 || (y == v.body.y && row.start < row.end),
+                row.line_start == text.len,
                 opts.relative && !v.insert && v.focused,opts.gutters,v.focused && opts.code_action_hint);
         }
         var col = row.prefix;
@@ -222,6 +223,9 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
         }
         var hint = if v.preview { f.inlays.len } else { row_hints(f.inlays,row) };
         let hint_end = if row.hint_end >= 0 { row.hint_end } else { f.inlays.len };
+        // A click in virtual text resolves to the preceding document
+        // grapheme on the row, or to the first one if there is none yet.
+        var previous = p;
         while (p < row.end || hint < row.hint_end) && col < v.left + v.body.width {
             while hint < hint_end && f.inlays[hint].pos <= p {
                 let h = f.inlays[hint];
@@ -246,7 +250,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                             if p == v.matching { hint_style = patch(hint_style,v.paint.match_bracket); }
                         }
                     }
-                    draw_virtual(f,f.labels[h.start..h.end],hint_x,y,v.body,h.pos,
+                    draw_virtual(f,f.labels[h.start..h.end],hint_x,y,v.body,previous,
                                  hint_style,v.paint.whitespace,h.color,col,opts.tab_width);
                     col += hint_width(h,col,opts.tab_width);
                 }
@@ -305,6 +309,7 @@ fn draw_document(f: Frame&, text: const u8[:], ranges: const hx::Range[:],
                 }
             }
             col += width;
+            previous = p;
             p = next;
         }
         if opts.indent_guides {

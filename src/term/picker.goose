@@ -472,8 +472,8 @@ fn picker_history(e: Editor&) -> bool {
     if !has_picker_history(e) || e.query.len > 0 { return false; }
     var values = reg::Values {};
     read_register(e,e.picker_reg,values,1);
+    if values.items.len == 0 { return false; }
     let value = reg::get(values,0);
-    if value.len == 0 { return false; }
     for ch in value {
         if ch == '%' { e.query.push(92); }
         e.query.push(ch);
@@ -489,18 +489,9 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
         hide_picker(e);
         return;
     }
-    if e.picker_register {
-        e.picker_register = false;
-        let ch = keys::character(key);
-        if ch < 0 { return; }
-        var values = reg::Values {};
-        read_register(e,ch,values);
-        line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
-        refilter(e,true);
-        return;
-    }
+    if key == "C-q" { return; }
     if key == "C-r" { e.picker_register = true; return; }
-    let enter = key == "ret" || key == "C-j" || key == "C-m";
+    let enter = key == "ret";
     if enter && picker_history(e) { return; }
     let accept = enter || key == "A-ret" || key == "C-s" || key == "C-v";
     let move = key == "down" || key == "up" || key == "C-n" || key == "C-p" || key == "tab" ||
@@ -532,6 +523,16 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
         // Cursor motion and empty deletions leave the selected row intact.
         // line::edit only inserts or removes text, never overwrites it.
         let previous = e.query.len;
-        if line::edit(e.query,e.picker_pos,key) && e.query.len != previous { refilter(e); }
+        if !line::edit(e.query,e.picker_pos,key,!e.picker_register) {
+            // Prompt::insert_char consumes the register handler only
+            // after picker actions and bound prompt movements have run.
+            let ch = keys::printable(key);
+            if !e.picker_register || ch < 0 { return; }
+            e.picker_register = false;
+            var values = reg::Values {};
+            read_register(e,ch,values,1);
+            line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
+        }
+        if e.query.len != previous { refilter(e); }
     }
 }

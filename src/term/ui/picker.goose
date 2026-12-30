@@ -37,7 +37,8 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
 
 fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  items: const u8[:], selected: i64, total: i64, cursor: i64, matched: i64,
-                 global_search: bool, running: bool, path_query: const u8[:]) {
+                 global_search: bool, running: bool, path_query: const u8[:],
+                 suggestion: const u8[:], kind: i64) {
     if area(a) == 0 { return; }
     let border = patch(base_style(),get_style(f.theme,"ui.background"));
     let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
@@ -53,7 +54,8 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     let padding = if list.width > 4 { 1 } else { 0 };
     let input = rect(list.x+padding,list.y,list.width-2*padding,1);
     let count_width = if input.width > count.len+2 { count.len } else { 0 };
-    prompt_line(f,clip_right(input,count_width),"",query,if cursor < 0 { query.len } else { cursor },f.base);
+    prompt_line(f,clip_right(input,count_width),"",query,if cursor < 0 { query.len } else { cursor },
+                f.base,suggestion,false,kind);
     if count_width > 0 { let _ = set_right(f,input,count,f.base); }
     if list.height > 1 {
         let bar = patch(border,get_style(f.theme,"ui.background.separator"));
@@ -187,15 +189,20 @@ fn picker(f: Frame&, title: const u8[:], query: const u8[:], items: const u8[:],
           selected: i64, total: i64 = -1, cursor: i64 = -1, preview: const u8[:] = "",
           preview_path: const u8[:] = "", preview_line: i64 = -1, options: Options = Options {},
           matched: i64 = -1, global_search: bool = false, running: bool = false,
-          path_query: const u8[:] = "", preview_last_line: i64 = -1, preview_enabled: bool = false) {
+          path_query: const u8[:] = "", preview_last_line: i64 = -1, preview_enabled: bool = false,
+          suggestion: const u8[:] = "") {
     // DAP switch pickers are direct compositor children in commands/dap.rs.
     // They alone extend through the editor status and message rows.
     let a = if title == "Threads" || title == "Stack frames" { f.bounds } else { overlaid(f.bounds) };
     if a.width > 72 && (preview_enabled || preview.len > 0 || preview_path.len > 0) {
         let left = rect(a.x,a.y,a.width/2,a.height);
-        render_picker(f,left,title,query,items,selected,total,cursor,matched,global_search,running,path_query);
+        render_picker(f,left,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
+                      suggestion,options.cursor_insert);
         render_preview(f,clip_left(a,left.width),preview_path,preview,preview_line,options,preview_last_line);
-    } else { render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query); }
+    } else {
+        render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
+                      suggestion,options.cursor_insert);
+    }
 }
 
 fn change_column_style(f: const Frame&, value: const u8[:]) -> Style {

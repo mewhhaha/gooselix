@@ -208,6 +208,30 @@ fn record_wrap(index: i64, byte: i64, part: i64) {
     row.count += 1;
 }
 
+// A hard line break in an annotation splits its document line even when
+// soft wrapping is disabled. None of the fragments has a wrap prefix.
+fn unwrapped_line(rows: VisualLine[>..]&, line: i64, start: i64, end: i64, hints: const Inlay[:]) {
+    var first = start;
+    var part = 0;
+    var hint = first_inlay(hints,start);
+    for i in hint..hints.len {
+        let current = hints[i];
+        if current.pos > end { break; }
+        if !current.newline { continue; }
+        rows.push(VisualLine {
+            line: line, part: part, start: first, end: current.pos,
+            line_start: start, line_end: end, prefix: 0, hint_start: hint, hint_end: i+1, ..
+        });
+        first = current.pos;
+        hint = i+1;
+        part += 1;
+    }
+    rows.push(VisualLine {
+        line: line, part: part, start: first, end: end+1,
+        line_start: start, line_end: end, prefix: 0, hint_start: hint, ..
+    });
+}
+
 fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
                end: i64, width: i64, opts: const Options&, hints: const Inlay[:],
                target: i64 = -1, target_part: i64 = -1, radius: i64 = 0) {
@@ -216,10 +240,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
     // length in columns. Reserve one extra column for the line ending.
     if !opts.soft_wrap || available <= 10 ||
        (end-start < available && hints.len == 0 && find(text[start..end],"\t") < 0) {
-        rows.push(VisualLine {
-            line: line, part: 0, start: start, end: end + 1,
-            line_start: start, line_end: end, prefix: 0, ..
-        });
+        unwrapped_line(rows,line,start,end,hints);
         return;
     }
     let at_text_width = available < width;
@@ -406,10 +427,11 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
                 cursor: i64, current: i64, lines: i64, hints: const Inlay[:],
                 resized: bool = false) -> i64 {
     let wrapped = wraps(vp.width, opts);
+    let fragmented = wrapped || has_hint_break(hints);
     let follow = (opts.follow_cursor || resized) && !follow_annotations(text,vp,opts,cursor,current);
     let height = max(1, vp.height);
     vp.top = clamp(vp.top, 0, lines - 1);
-    if !wrapped {
+    if !fragmented {
         vp.wrap_offset = 0;
         if follow {
             vp.top = scroll_to(vp.top, current, height, opts.scrolloff);
@@ -427,12 +449,12 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
             let w = hx::grapheme_width(text, cursor, col, opts.tab_width);
             if w <= vp.width { vp.left = max(vp.left, col + w - vp.width); }
         }
-    } else { vp.left = 0; }
+    } else if wrapped { vp.left = 0; }
 
     var anchor = 0;
     var first = vp.top;
     var pos = 0;
-    if wrapped && follow {
+    if fragmented && follow {
         anchor = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,height);
         if rows.len-anchor >= height { return anchor; }
         first = vp.top+1;
@@ -451,8 +473,12 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
             let h = first_inlay(hints,pos);
             if h >= hints.len || hints[h].pos > end { horizontal_window(rows[before],text,vp,opts.tab_width); }
         }
-        if wrapped && line == vp.top {
+        if fragmented && line == vp.top {
             anchor = before+clamp(vp.wrap_offset-rows[before].part,0,rows.len-before-1);
+            // At the start of the buffer the viewport has no preceding
+            // source byte to anchor on. Resolve byte zero to the first
+            // row holding a document grapheme, as render_text does.
+            while line == 0 && anchor+1 < rows.len && rows[anchor].end == 0 { anchor += 1; }
             vp.wrap_offset = rows[anchor].part;
         }
         if rows.len-anchor >= height { break; }
@@ -521,23 +547,31 @@ fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     let line = hx::line_number(text,cursor,opts.revision);
     let start = hx::line_pos(text,line,opts.revision);
     let end = visible_line_end(text,line,start,opts.revision);
+    // visual_offset_from_block supplies the cursor row, then
+    // char_idx_at_visual_offset moves relative to the row containing
+    // the block anchor. Long hints can push that anchor below row zero.
+    let leading = first_source_part(text,line,start,end,vp.width,opts,hints);
+    let offset = distance+leading;
     // Keep a small window for local j/k motions. Large counts seek by
     // wrap checkpoint rather than allocating a row per skipped position.
     var rows: VisualLine[>..] = [];
-    let radius = clamp(abs(distance),1,64);
+    let radius = clamp(abs(offset),1,64);
     format_line(rows,text,line,start,end,vp.width,opts,hints,cursor,-1,radius);
     var at = 0;
     while at+1 < rows.len && !in_row(rows[at],cursor) { at += 1; }
     let col = if r.old_col >= 0 { r.old_col }
         else { column_in_row(text,rows[at],cursor,opts.tab_width,hints) };
     var pos = 0;
-    if at+distance >= 0 && at+distance < rows.len {
-        pos = row_position(text,rows[at+distance],col,opts.tab_width,hints);
+    if at+offset >= 0 && at+offset < rows.len {
+        let target = rows[at+offset];
+        if target.start == target.end && distance < 0 {
+            pos = hx::prev_grapheme(text,target.start,true);
+        } else { pos = row_position(text,target,col,opts.tab_width,hints); }
     } else {
         var anchor = vp;
         anchor.top = line;
         anchor.wrap_offset = rows[at].part;
-        pos = viewport_line(text,anchor,opts,distance,col,hints);
+        pos = viewport_line(text,anchor,opts,offset,col,hints,distance > 0);
     }
     if extend && pos == text.len && (text.len == 0 || text[text.len-1] == '\n') { return r; }
     var result = hx::put_cursor(text,r,pos,extend);
@@ -560,6 +594,13 @@ fn measure_viewport(text: const u8[:], vp: Viewport&, opts: const Options&, pane
 struct VisualOffset {
     line: i64, part: i64, byte: i64, moved: i64,
     virtual_offset: i64 = 0,
+    hint_only: bool = false,
+}
+
+fn row_offset(text: const u8[:], row: VisualLine, moved: i64) -> VisualOffset {
+    let virtual = row.start == row.end;
+    let at = if virtual { hx::prev_grapheme(text,row.start,true) } else { row.start };
+    VisualOffset { line: row.line, part: row.part, byte: at, moved: moved, hint_only: virtual, .. }
 }
 
 // A seek retains just the requested row and neighboring breaks on very
@@ -571,6 +612,13 @@ fn seek_part(text: const u8[:], line: i64, start: i64, end: i64, width: i64,
     if part >= 0 { return rows[clamp(part-rows[0].part,0,rows.len-1)]; }
     for row in rows { if in_row(row,byte) { return row; } }
     rows[rows.len-1]
+}
+
+fn first_source_part(text: const u8[:], line: i64, start: i64, end: i64, width: i64,
+                     opts: const Options&, hints: const Inlay[:]) -> i64 {
+    let first = first_inlay(hints,start);
+    if first >= hints.len || hints[first].pos != start { return 0; }
+    seek_part(text,line,start,end,width,opts,hints,-1,start).part
 }
 
 fn annotation_height(text: const u8[:], row: VisualLine, vp: Viewport, opts: const Options&) -> i64 {
@@ -622,17 +670,31 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
     let before = clamp(opts.scrolloff,0,(height-1)/2);
     let far = height-1-clamp(opts.scrolloff,0,height/2);
     var distance = 0;
+    let cursor_part = row.part;
+    var leading_hints = false;
     var target = if current < vp.top || (current == vp.top && row.part < vp.wrap_offset) { before } else { far };
     loop {
         if row.line == vp.top && row.part == vp.wrap_offset {
             target = clamp(distance-vp.virtual_offset,before,far);
         }
         if distance >= target || (row.line == 0 && row.part == 0) {
+            if leading_hints && annotations.notes.len == 0 &&
+               (row.line != vp.top || row.part != vp.wrap_offset) {
+                var anchor = vp;
+                anchor.top = current;
+                anchor.wrap_offset = cursor_part;
+                let result = source_offset(text,anchor,opts,-target,annotations.hints);
+                vp.top = result.line;
+                vp.wrap_offset = result.part;
+                vp.virtual_offset = 0;
+                return true;
+            }
             vp.top = row.line;
             vp.wrap_offset = row.part;
             vp.virtual_offset = max(0,distance-target);
             return true;
         }
+        if row.part == 0 && row.start == row.end { leading_hints = true; }
         row = adjacent_row(text,row,vp,opts,false);
         distance += 1+annotation_height(text,row,vp,opts);
     }
@@ -653,12 +715,12 @@ fn annotation_offset(text: const u8[:], vp: Viewport, opts: const Options&, offs
         if remain <= n {
             let byte = if last_part(row) { row.line_end } else { hx::prev_grapheme(text,row.end,true) };
             return VisualOffset { line: row.line, part: row.part, byte: byte,
-                                  moved: offset, virtual_offset: remain };
+                                  moved: offset, virtual_offset: remain, .. };
         }
         remain -= 1+n;
         row = adjacent_row(text,row,vp,opts,true);
     }
-    VisualOffset { line: row.line, part: row.part, byte: row.start, moved: offset-remain, .. }
+    row_offset(text,row,offset-remain)
 }
 
 fn visual_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64,
@@ -675,7 +737,7 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
     let lines = hx::line_count(text,opts.revision);
     let top = clamp(vp.top,0,lines-1);
     let distance = clamp(offset,-text.len-1,text.len+1);
-    if !wraps(vp.width,opts) {
+    if !wraps(vp.width,opts) && !has_hint_break(hints) {
         let target = clamp(top+distance,0,lines-1);
         return VisualOffset { line: target, part: 0,
                    byte: hx::line_pos(text,target,opts.revision), moved: target-top, .. };
@@ -690,7 +752,9 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
     }
     var remain = distance;
     while remain < 0 && part+remain < 0 && line > 0 {
-        remain += part+1;
+        // The previous block measures up to the first real grapheme in
+        // this block, including any leading lines of virtual text.
+        remain += part+1+first_source_part(text,line,start,end,vp.width,opts,hints);
         line -= 1;
         end = hx::prev_grapheme(text,start,true);
         start = hx::position_line_start(text,end,opts.revision);
@@ -701,7 +765,7 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
         let row = seek_part(text,line,start,end,vp.width,opts,hints,target,start);
         let moved = distance-remain+row.part-part;
         if row.part >= target || line+1 >= lines {
-            return VisualOffset { line: line, part: row.part, byte: row.start, moved: moved, .. };
+            return row_offset(text,row,moved);
         }
         // The requested offset lies beyond the current physical line.
         remain -= row.part-part+1;
@@ -713,7 +777,7 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
 }
 
 fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: i64,
-                 column: i64 = -1, hints: const Inlay[:] = []) -> i64 {
+                 column: i64 = -1, hints: const Inlay[:] = [], forward: bool = false) -> i64 {
     // goto_window supplies a view-relative row including vertical_offset
     // to pos_at_visual_coords. Mouse hits already use screen coordinates.
     let distance = if column < 0 && has_annotations(vp,opts) { offset+vp.virtual_offset } else { offset };
@@ -723,6 +787,9 @@ fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
     // viewport at the beginning of that last display row.
     if distance > target.moved { return text.len; }
     if target.virtual_offset > 0 { return target.byte; }
+    if target.hint_only {
+        return if forward { hx::next_grapheme(text,target.byte,true) } else { target.byte };
+    }
     let wrapped = wraps(vp.width,opts);
     let col = if column >= 0 { column } else if wrapped { 0 } else { vp.left };
     if col <= 0 { return target.byte; }
@@ -774,7 +841,9 @@ fn scroll_boundary(text: const u8[:], vp: Viewport, opts: const Options&,
                    row: i64, forward: bool) -> i64 {
     let target = visual_offset(text,vp,opts,row);
     if row > target.moved { return text.len; }
-    if forward && target.virtual_offset > 0 { return hx::next_grapheme(text,target.byte,true); }
+    if forward && (target.virtual_offset > 0 || target.hint_only) {
+        return hx::next_grapheme(text,target.byte,true);
+    }
     target.byte
 }
 
@@ -798,7 +867,8 @@ fn align_view(text: const u8[:], vp: Viewport&, opts: const Options&, cursor: i6
     vp.top = hx::line_number(text,at,opts.revision);
     vp.wrap_offset = 0;
     vp.virtual_offset = 0;
-    if wraps(vp.width,opts) {
+    if wraps(vp.width,opts) || has_hint_break(hints) ||
+       (has_annotations(vp,opts) && has_hint_break(annotations.hints)) {
         let start = hx::line_pos(text,vp.top,opts.revision);
         let end = visible_line_end(text,vp.top,start,opts.revision);
         if has_annotations(vp,opts) && hints.len == 0 {

@@ -39,6 +39,11 @@ fn row_hints(hints: const Inlay[:], row: VisualLine) -> i64 {
     if row.hint_start >= 0 { row.hint_start } else { first_inlay(hints,row.start) }
 }
 
+fn has_hint_break(hints: const Inlay[:]) -> bool {
+    for hint in hints { if hint.newline { return true; } }
+    false
+}
+
 fn hint_width(hint: Inlay, column: i64, tab_width: i64) -> i64 {
     if hint.tab { max(1,tab_width)-column%max(1,tab_width) } else { hint.columns }
 }

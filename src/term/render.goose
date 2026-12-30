@@ -191,10 +191,13 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         e.picker_page = max(1,f.list_area.height);
     } else if e.picker.len > 0 {
         if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
+        var history = reg::Values {};
+        if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len,
                     e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
-                    e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette");
+                    e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
+                    reg::get(history,0));
         e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
         var docs: u8[>..] = [];

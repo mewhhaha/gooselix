@@ -68,7 +68,7 @@ fn test_swatch_background() {
         assert(background == [0x282828,0x223344,0x563412,0xff0000][mode]);
         for x in [7,8] {
             let swatch = tui::cell_at(f,x,0);
-            assert(swatch.style.bg == background && swatch.source == 7);
+            assert(swatch.style.bg == background && swatch.source == 6);
             assert((swatch.style.add & (tui::DIM | tui::REVERSED)) == 0);
         }
         assert(tui::cell_at(f,7,0).style.fg == 0xff0000);

@@ -27,6 +27,7 @@ import term.commands.edit;
 import term.commands.insert;
 import term.commands.movement;
 import view.editor;
+import view.graphics;
 import view.sync;
 import term.settings;
 import view.register;
@@ -103,6 +104,46 @@ fn picker_rescore_tests() {
     editor::hide_picker(e);
 }
 
+fn picker_prompt_tests(e: editor::Editor&) {
+    var action: u8[>..] = [];
+    assert(reg::set(e.registers,'x',"src/"));
+    editor::picker_begin(e,"file_picker","Files");
+    e.choices.append("main.rs\nsrc/main.rs\nsrc/main.rs.txt");
+    editor::refilter(e);
+    for key in ["m","a","i","n","C-r","down","C-a","C-q"] {
+        editor::picker_key(e,key,action);
+    }
+    assert(e.picker_register && e.choice == 1 && e.query == "main" && e.picker_pos == 0);
+    editor::picker_key(e,"A-x",action);
+    assert(!e.picker_register && e.query == "src/main" && e.picker_pos == 4);
+    assert(e.choice == 0 && e.candidates == [1,2]);
+    editor::picker_key(e,"C-j",action);
+    editor::picker_key(e,"C-m",action);
+    assert(e.query == "src/jmmain" && e.picker.len > 0);
+    editor::hide_picker(e);
+
+    assert(reg::set(e.registers,'/',"100% charged"));
+    assert(editor::picker_command(e,"global_search"));
+    var frame = tui::Frame {};
+    var screen: u8[>..] = [];
+    let before = e.config.view.cursor_insert;
+    e.config.view.cursor_insert = tui::UNDERLINE;
+    editor::render(e,frame,96,24,screen);
+    screen.clear();
+    tui::snapshot(frame,frame.bounds,screen);
+    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::UNDERLINE);
+    e.config.view.cursor_insert = before;
+    editor::picker_key(e,"ret",action);
+    assert(e.query == "100\\% charged" && e.picker_pattern == "100% charged");
+    assert(e.picker_pos == e.query.len && e.picker_busy);
+    editor::hide_picker(e);
+    assert(reg::set(e.registers,'/',""));
+    assert(editor::picker_command(e,"global_search"));
+    editor::picker_key(e,"ret",action);
+    assert(e.picker == "global_search" && e.query.len == 0);
+    editor::hide_picker(e);
+}
+
 fn main() {
     picker_rescore_tests();
     // Timestamp vectors from helix-term/src/logging.rs.
@@ -141,6 +182,7 @@ fn main() {
     editor::switch(e,editor::new_buffer(e,"foo.py","world"));
     editor::switch(e,0);
     assert(e.text=="hello");
+    picker_prompt_tests(e);
     assert(editor::run_keys(e,"iabc<esc>") && e.text == "abchello");
     e.config.lsp = false;
     editor::sync_services(e);

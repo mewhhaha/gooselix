@@ -79,6 +79,7 @@ fn main() {
     test_markdown_syntax();
     test_markdown_layout();
     test_diagnostic_options();
+    test_inline_hints();
     test_inline_diagnostics();
     test_diagnostic_delay();
     test_annotated_motion();
@@ -933,6 +934,55 @@ fn test_annotated_motion() {
     assert(!tui::follow_annotations(text,vp,opts,8,4));
 }
 
+fn test_inline_hints() {
+    var f = tui::Frame {};
+    var view = tui::Viewport {};
+    var out: u8[>..] = [];
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    opts.revision = 816;
+    let text = "abcdEF\nZ";
+    let primary = [hx::point(4)];
+    tui::begin_frame(f,50,5,"default");
+    tui::set_style(f.theme,"ui.virtual.inlay-hint.type",tui::Style { fg: 0x00eeff, .. });
+    tui::set_style(f.theme,"ui.virtual.inlay-hint.parameter",tui::Style { fg: 0xfedcba, .. });
+    tui::set_style(f.theme,"ui.virtual.inlay-hint",tui::Style { fg: 0x99cc33, .. });
+    tui::inlay(f,4," ",tui::INHERIT,-1);
+    tui::inlay(f,4,"Ty",tui::INHERIT,1);
+    tui::inlay(f,4,"arg:",tui::INHERIT,2);
+    tui::inlay(f,4,"etc");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    tui::snapshot(f,tui::rect(0,0,16,1),out);
+    assert(out == "abcd Tyarg:etcEF");
+    assert(tui::cell_at(f,5,0).style.fg == 0x00eeff);
+    assert(tui::cell_at(f,7,0).style.fg == 0xfedcba);
+    assert(tui::cell_at(f,11,0).style.fg == 0x99cc33);
+    for x in 4..14 { assert(tui::source_byte(f,x,0) == 3); }
+    assert(f.cursor.x == 14 && tui::source_byte(f,14,0) == 4);
+    assert(tui::viewport_line(text,view,opts,0,13) == 3);
+    assert(tui::viewport_line(text,view,opts,0,14) == 4);
+    tui::begin_frame(f,36,7,"default");
+    tui::inlay(f,4,"first\nsecond");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    assert(f.cursor.x == 6 && f.cursor.y == 1);
+    assert(tui::viewport_line(text,view,opts,1,0) == 4);
+    assert(tui::viewport_line(text,view,opts,2,0) == 7);
+    opts.soft_wrap = true;
+    opts.max_wrap = 0;
+    tui::begin_frame(f,11,7,"default");
+    tui::inlay(f,4,"12345678901234567890");
+    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    assert(f.cursor.x == 6 && f.cursor.y == 2);
+    assert(tui::virtual_row(f,4,1) && !tui::virtual_row(f,4,2));
+    assert(tui::source_byte(f,4,0) == 3 && tui::source_byte(f,4,2) == 4);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,0,11,3),out);
+    assert(out == "abcd1234567\n↪ 890123456\n↪ 7890EF   ");
+    let up = tui::move_visual(text,hx::point(4),-1,false,view,opts);
+    assert(hx::cursor(text,up) == 3);
+    let down = tui::move_visual(text,hx::point(3),1,false,view,opts);
+    assert(hx::cursor(text,down) == 4);
+}
+
 fn test_inline_diagnostics() {
     var f = tui::Frame {};
     var view = tui::Viewport {};
@@ -968,7 +1018,7 @@ fn test_inline_diagnostics() {
         // The swatch fits at the physical right edge. Its source byte and
         // diagnostic anchor start on the next row after the wrap prefix.
         let col = if wrapped { 2 } else { 0 };
-        if wrapped { assert(tui::source_byte(f,10,0) == 10); }
+        if wrapped { assert(tui::source_byte(f,10,0) == 9); }
         assert(tui::cell_at(f,col,source_y).glyph == 'x');
         assert(tui::cell_at(f,col+2,source_y+1).glyph == '!');
         assert(tui::source_byte(f,col+2,source_y+1) == 10);

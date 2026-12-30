@@ -60,6 +60,14 @@ move by logical line and retain the desired wrap row and column through
 shorter lines. The focused view keeps the latest diagnostic and inlay
 positions for motions between redraws.
 
+Inlay hints use type, parameter and fallback styles from the active
+theme. Wrapped hints share the formatter's word and grapheme boundaries.
+Clicking a hint selects the preceding source grapheme on the same row,
+or the first one if the hint comes before it. Rows containing only
+virtual text ignore selection clicks. Color providers can supply multiple
+swatches at the same byte. Swatches retain provider order and the first
+non-overlapping value controls each background.
+
 Inline messages use the document formatter's word boundaries. Helix
 measures the space from the source
 anchor and draws text after its connector. On narrow lines, a following
