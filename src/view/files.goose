@@ -3,6 +3,9 @@
 namespace editor;
 import term.logging;
 import os;
+import json;
+import view.graphics;
+import view.tree;
 import core.chars;
 import core.diff;
 import core.editor_config;
@@ -113,15 +116,72 @@ fn replace_document(e: Editor&, text: const u8[:]) -> bool {
     return apply(e,t);
 }
 
-fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
+// helix-view/src/editor.rs::get_synced_view_id. Use a selection that
+// already belongs to this document when reloading or writing all buffers.
+// Creating temporary selections in the focused pane makes its first
+// real visit inherit the cursor movement of a background edit.
+struct BufferVisit {
+    current: i64,
+    focus: i64,
+    mode: Mode,
+    restore_cursor: bool,
+    follow: bool,
+    displaced: i64 = -1,
+    vp: tui::Viewport = tui::Viewport {},
+}
+
+fn begin_visit(e: const Editor&) -> BufferVisit {
+    return BufferVisit { current:e.doc, focus:e.tree.focus, mode:e.mode,
+                         restore_cursor:e.restore_cursor, follow:e.follow, .. };
+}
+
+fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
+    var view = visit.focus;
+    if id != visit.current && state_index(e,view,id) < 0 {
+        for s in e.views {
+            if s.doc == id && tui::is_view(e.tree,s.view) { view = s.view; break; }
+        }
+    }
+    if e.doc == id && e.tree.focus == view { return; }
+    save_view(e);
+    if visit.displaced >= 0 {
+        let node .= e.tree.nodes[e.tree.focus];
+        node.doc = visit.displaced;
+        node.vp = visit.vp;
+    }
+    let previous = e.tree.nodes[view].doc;
+    visit.displaced = if previous != id { previous } else { -1 };
+    visit.vp = e.tree.nodes[view].vp;
+    let access = e.docs[id].last_access;
+    activate(e,view,id);
+    e.docs[id].last_access = access;
+}
+
+fn finish_visit(e: Editor&, visit: BufferVisit&) {
+    visit_document(e,visit,visit.current);
+    e.mode = visit.mode;
+    e.restore_cursor = visit.restore_cursor;
+    e.follow = visit.follow;
+}
+
+fn reload(e: Editor&, all: bool = false) -> bool {
     if !wait_for_saves(e,e.doc) { return false; }
     let doc = e.docs[e.doc];
-    if doc.path.len == 0 { fail(e,"Cannot reload a scratch buffer"); return false; }
+    if doc.path.len == 0 { return true; }
     let meta = path::metadata(doc.path);
+    if !meta.exists {
+        var short: u8[>..] = [];
+        var msg: u8[>..] = [];
+        if !all { msg.append("'reload': "); }
+        msg.append("can't find file to reload from ");
+        json::format_string(msg,path::display(doc.path,e.cwd,short));
+        fail(e,msg);
+        return false;
+    }
     var text: u8[>..] = [];
     var name: u8[>..] = [];
     var bom = false;
-    if !read_document(e,doc.path,meta,preferred,text,name,bom) { return false; }
+    if !read_document(e,doc.path,meta,doc.encoding,text,name,bom) { return false; }
     checkpoint(e);
     if !replace_document(e,text) { return false; }
     checkpoint(e);
@@ -132,7 +192,7 @@ fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
     updated.encoding.clear();
     updated.encoding.append(name);
     updated.bom = bom;
-    detect(updated,e.text);
+    detect_indent_and_line_ending(updated,e.text);
     if e.config.editor_config { ec::apply(updated); }
     if e.service_active { svc::reload_git(updated.path,updated.encoding); }
     refresh_pairs(e);

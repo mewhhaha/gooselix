@@ -448,6 +448,28 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot("<space>b%id 2<ret>", *args)["file"], str(q))
         self.assertEqual(self.snapshot("iX<esc>:bn<ret><space>b%flags +<ret>", *args)["file"], str(p))
 
+    def test_reload_documents(self):
+        self.file("a.txt", b"alpha\n")
+        self.file("b.txt", b"line one\r\nline two\r\n")
+        self.file("nest/d.txt", b"four\n")
+        self.assertEqual(self.snapshot(":rl<ret>", data=b"scratch")["status"], "")
+        self.assertEqual(self.snapshot(":rl<ret>", "absent.txt")["status"],
+                         "'reload': can't find file to reload from \"absent.txt\"")
+        self.assertEqual(self.snapshot(":r nest<ret>", "a.txt")["status"],
+                         "'read': path is not a file: \"nest\"")
+        # A missing file must not prevent later documents from reloading.
+        result = self.snapshot("gniX<esc>:rla<ret>", "absent.txt", "a.txt")
+        self.assertEqual((result["text"], result["modified"], result["status"]),
+                         ("alpha\n", False, "can't find file to reload from \"absent.txt\""))
+        result = self.snapshot(":set-language rust<ret>iX<esc>:rl<ret>", "a.txt")
+        self.assertEqual((result["language"], result["text"]), ("rust", "alpha\n"))
+        # Restoring a deleted character in an existing view must not
+        # create a shifted cursor for a pane that never viewed this file.
+        result = self.snapshot(":bc<ret>d:hnew<ret>:rla<ret>xgngp2gn",
+                               "--vsplit", "nest/d.txt", "b.txt", "a.txt")
+        self.assertEqual(result["file"], str(self.root / "b.txt"))
+        self.assertEqual(result["selections"], [[0, 1]])
+
     def test_move_buffer(self):
         self.file("a.txt", b"one\n")
         self.file("other.txt", b"two\n")

@@ -1,6 +1,7 @@
 // helix-term/src/commands/typed.rs -- file, window and directory commands.
 namespace editor;
 import os;
+import json;
 import core.chars;
 import core.history;
 import core.position;
@@ -136,7 +137,17 @@ fn read_into_selection(e: Editor&, file: const u8[:]) {
     var enc: u8[>..] = [];
     var bom = false;
     let doc = e.docs[e.doc];
-    if !read_document(e,name,path::metadata(name),doc.encoding,text,enc,bom) { return; }
+    let meta = path::metadata(name);
+    if !path::regular(meta) {
+        var path_arg: u8[>..] = [];
+        path::expand_tilde(file,path_arg);
+        var err: u8[>..] = [];
+        err.append("path is not a file: ");
+        json::format_string(err,path_arg);
+        command_error(e,"read",err);
+        return;
+    }
+    if !read_document(e,name,meta,doc.encoding,text,enc,bom) { return; }
     var t = hx::Transaction {};
     for r in e.ranges {
         let p = r.head;
@@ -202,13 +213,13 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     else if cmd == "read" { read_into_selection(e,arg); }
     else if cmd == "reload" { let _ = reload(e); }
     else if cmd == "reload-all" {
-        let current = e.doc;
+        var visit = begin_visit(e);
         for i in e.docs.len {
             if !e.docs[i].active || e.docs[i].path.len == 0 { continue; }
-            if e.doc != i { switch(e,i,0,false); }
-            if !reload(e) { break; }
+            visit_document(e,visit,i);
+            let _ = reload(e,true);
         }
-        if e.doc != current { switch(e,current,0,false); }
+        finish_visit(e,visit);
     } else if cmd == "encoding" {
         if !set_encoding(e,arg,args.items.len > 0) { command_error(e,cmd,"unknown encoding"); }
     } else if cmd == "show-directory" { show_directory(e); }
