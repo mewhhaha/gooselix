@@ -1,4 +1,6 @@
 import os;
+import binary;
+import tui.backend.deflate;
 import term.ui.editor;
 import tui.backend.kitty;
 import core.selection;
@@ -219,9 +221,26 @@ fn sample_frames() {
     }
 }
 
+fn compressed_samples() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var out: u8[>..] = [];
+    var at = 0;
+    while at < data.len {
+        let n = binary::u32le(data,at) as i64;
+        at += 4;
+        out.clear();
+        kitty::compress_rgba(data[at..at+n],out);
+        print(out.len);
+        write_stdout(out);
+        at += n;
+    }
+}
+
 fn main() {
     var mode: u8[>..] = [];
     if arg_count() > 1 { arg(1,mode); }
+    if mode == "compress" { compressed_samples(); return; }
     if mode == "samples" { sample_frames(); return; }
     if arg_count() > 1 { protocol(true); return; }
     test_geometry();

@@ -645,7 +645,10 @@ to use the latest helper.
 - `make test` exercises the offline path, including input, rendering,
   previews, theme loading, clipping, split movement, and grammar settings.
   `tests/tui_cursor.py` independently decodes the generated Kitty packets
-  with Python's base64 and zlib implementations. `tests/tui_protocol.py`
+  with Python's base64 and zlib implementations. The compressor tests
+  round-trip 1,221 byte streams, including every possible DEFLATE match
+  length, runs starting between pixels, random data and 1 MiB canvases.
+  `tests/tui_protocol.py`
   sends simulated terminal replies over a real pseudo-terminal and checks
   keyboard negotiation, adaptive colors, completion preview cancellation
   and acceptance, command and prefix help, CJK soft wrapping, the
