@@ -2281,7 +2281,7 @@ fn test_save_chain(root: const u8[:]) {
     check_resource(renamed, "delete", "{\"ignoreIfNotExists\":true}", true, false);
     check_resource(renamed, "delete", "{}", false, false);
     check_resource(root, "delete", "{}", false, false);
-    check_resource(helper, "delete", "{\"recursive\":true}", false, false);
+    check_resource(helper, "delete", "{\"recursive\":true}", true, true);
     check_rename(helper, renamed, "{}", true, true);
     check_rename(helper, file, "{}", false, false);
     check_rename(helper, file, "{\"ignoreIfExists\":true}", true, false);

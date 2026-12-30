@@ -18,6 +18,7 @@ import platform.process;
 import platform.linux;
 import stdx.path;
 import stdx.fs;
+import stdx.remove;
 import view.document;
 import view.editor;
 import view.encoding;
@@ -249,7 +250,9 @@ fn service_edits(e: Editor&) -> bool {
         }
     }
     for r in svc::result.deletes {
-        if !path::regular(path::metadata(svc::result.paths[r.path_a..r.path_b],false)) {
+        let target = svc::result.paths[r.path_a..r.path_b];
+        if !disk::matches_entry(-100,target,r.source) ||
+           (r.directory && !r.recurse && !disk::empty_directory(target,r.source)) {
             fail(e,"Workspace edit cancelled: the file to delete has changed");
             return false;
         }
@@ -366,13 +369,14 @@ fn service_edits(e: Editor&) -> bool {
     }
     for r in svc::result.deletes {
         let target = svc::result.paths[r.path_a..r.path_b];
-        if !path::regular(path::metadata(target,false)) || !delete_file(target) {
+        if !disk::remove_path(target,r.source,r.recurse) {
             fail(e,"Could not delete file for workspace edit");
             return false;
         }
-        let id = document_id(e,target);
-        if id >= 0 { e.docs[id].last_disk = path::Metadata {}; }
-        queue_file_event(e,target,"",true);
+        for &doc in e.docs {
+            if doc.active && path::in_tree(doc.path,target,r.directory) { doc.last_disk = path::Metadata {}; }
+        }
+        queue_file_event(e,target,"",true,false,r.directory);
     }
     return true;
 }

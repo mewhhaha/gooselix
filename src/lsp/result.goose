@@ -9,7 +9,10 @@ import event.lib;
 import lsp.lib;
 
 struct FileEdit { path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64 }
-struct ResourceFile { path_a: i64, path_b: i64, overwrite: bool }
+struct ResourceFile {
+    path_a: i64, path_b: i64, overwrite: bool, directory: bool, recurse: bool,
+    source: path::Metadata,
+}
 struct RenameFile {
     old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool,
     directory: bool, source: path::Metadata, target: path::Metadata,

@@ -117,10 +117,33 @@ export fn hx_unlink(ptr: i64, len: i64) -> i64 {
     return call(sys::UNLINKAT,-100,host_address(path[..]),0);
 }
 
+// Directory traversal uses bare entry names relative to an open parent.
+// In particular an entry reported as a directory can become a symlink
+// before openat. Never follow it.
+export fn hx_opendir_at(ptr: i64, len: i64, parent: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,parent,host_address(path[..]),sys::DIR_NOFOLLOW | 0x80000);
+}
+
+export fn hx_getdents(ptr: i64, len: i64, fd: i64) -> i64 {
+    return call(sys::GETDENTS64,fd,span(ptr,len),len);
+}
+
+export fn hx_unlink_at(ptr: i64, len: i64, parent: i64, directory: i64) -> i64 {
+    var path: u8[256] = [0;256];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::UNLINKAT,parent,host_address(path[..]),if directory != 0 { 512 } else { 0 });
+}
+
 export fn hx_stat(ptr: i64, len: i64, out: i64, size: i64, nofollow: i64) -> i64 {
+    return hx_stat_at(ptr,len,out,size,-100,nofollow);
+}
+
+export fn hx_stat_at(ptr: i64, len: i64, out: i64, size: i64, fd: i64, nofollow: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if size != 256 || !path_string(ptr,len,path[..]) { return -22; }
-    return call(sys::STATX, -100, host_address(path[..]), nofollow & 256, 0x7ff, span(out,size));
+    return call(sys::STATX, fd, host_address(path[..]), nofollow & 256, 0x7ff, span(out,size));
 }
 
 export fn hx_fstat(fd: i64, out: i64, size: i64) -> i64 {

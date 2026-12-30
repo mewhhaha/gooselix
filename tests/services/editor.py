@@ -1,5 +1,6 @@
 """Black-box service checks against the actual editor and its terminal loop."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -1164,6 +1165,110 @@ required-root-patterns = ["no-such-root"]
             self.expect(b"ACCEPTED" if accepted else b"DENIED")
         except AssertionError as error:
             self.fail(f"{error}\n{(self.root / 'peer.log').read_text()}")
+
+    def test_delete_directory(self):
+        old = self.root / "old folder"
+        opened = self.file("old folder/nested/file.rs", b"open\n")
+        hidden = self.file("old folder/.dot.rs", b"hidden\n")
+        sibling = self.file("old folder-other/keep.rs", b"outside\n")
+        self.file("old folder/line\nbreak", b"newline")
+        (old / "link").symlink_to(sibling.parent, target_is_directory=True)
+        (old / "cycle").symlink_to(".", target_is_directory=True)
+        (old / "dangling").symlink_to("missing")
+        # Multiple getdents batches and deep entries, including an empty one.
+        for i in range(350):
+            self.file(f"old folder/{i:03d} data.bin", b"")
+        (old / "nested" / ("a" * 255) / "empty").mkdir(parents=True)
+        os.mkfifo(old / "pipe")
+        (old / os.fsdecode(b"\xff")).touch()
+        # Reach beyond PATH_MAX without creating a long absolute path.
+        fd = os.open(old, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            name = "level" * 40
+            for _ in range(24):
+                os.mkdir(name, dir_fd=fd)
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+        finally:
+            os.close(fd)
+        uri = old.as_uri() + "/"
+        span = dict(start=dict(line=0, character=0), end=dict(line=0, character=0))
+        before = dict(changes={self.source.as_uri(): [dict(range=span, newText="before ")]})
+        self.resource_action([dict(kind="delete", uri=uri, options=dict(recursive=True))],
+                             opened, hidden, self.source, before=before)
+        self.assertFalse(old.exists())
+        self.send(b"A kept\x1b[27u:w! --no-code-actions --no-format\r:wa --no-code-actions --no-format\r:qa\r")
+        self.finish()
+        self.assertEqual(opened.read_bytes(), b"open kept\n")
+        self.assertFalse(hidden.exists())
+        self.assertEqual(self.source.read_bytes(), b"before pr\n")
+        self.assertEqual(sibling.read_bytes(), b"outside\n")
+        pair = json.dumps([dict(uri=uri)])
+        self.transcript("workspace/willDeleteFiles " + pair, "workspace/didDeleteFiles " + pair,
+                        "textDocument/didSave " + opened.as_uri())
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("textDocument/didOpen " + opened.as_uri()), 1)
+        self.assertLess(log.index("willDeleteFiles"), log.index("didDeleteFiles"))
+
+    def test_delete_directory_links(self):
+        link = self.root / "dirlink"
+        target = self.file("protected/file.rs", b"safe\n")
+        link.symlink_to(target.parent, target_is_directory=True)
+        dangling = self.root / "dangling"
+        dangling.symlink_to("missing")
+        direct = self.root / "filelink"
+        direct.symlink_to(target)
+        empty = self.root / "empty"
+        empty.mkdir()
+        changes = [dict(kind="delete", uri=link.as_uri(), options=dict(recursive=True)),
+                   dict(kind="delete", uri=direct.as_uri()),
+                   dict(kind="delete", uri=dangling.as_uri(), options=dict(ignoreIfNotExists=True)),
+                   dict(kind="delete", uri=self.other.as_uri(), options=dict(recursive=True)),
+                   dict(kind="delete", uri=empty.as_uri())]
+        self.resource_action(changes, self.source)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertFalse(link.is_symlink() or direct.is_symlink())
+        self.assertFalse(self.other.exists() or empty.exists())
+        self.assertTrue(dangling.is_symlink())
+        self.assertEqual(target.read_bytes(), b"safe\n")
+        self.transcript("workspace/didDeleteFiles " + json.dumps([dict(uri=link.as_uri() + "/")]),
+                        "workspace/didDeleteFiles " + json.dumps([dict(uri=empty.as_uri() + "/")]))
+
+    def test_delete_directory_nonrecursive(self):
+        child = self.file("old/child.rs", b"preserved\n")
+        self.resource_action([dict(kind="delete", uri=child.parent.as_uri())],
+                             self.source, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(child.read_bytes(), b"preserved\n")
+        self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
+
+    def test_delete_directory_replaced(self):
+        old = self.file("old/item.rs", b"original\n")
+        protected = self.file("protected/item.rs", b"safe\n")
+        self.env["REPLACE_DIRECTORY"] = "1"
+        change = dict(kind="delete", uri=old.parent.as_uri(), options=dict(recursive=True))
+        self.resource_action([dict(kind="delete", uri=self.other.as_uri()), change],
+                             self.source, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertTrue(self.other.exists() and old.parent.is_symlink())
+        self.assertEqual((self.root / "saved/item.rs").read_bytes(), b"original\n")
+        self.assertEqual(protected.read_bytes(), b"safe\n")
+        self.transcript("workspace/willDeleteFiles")
+        self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
+
+    def test_delete_directory_conflict(self):
+        child = self.file("old/child.rs", b"preserved\n")
+        changes = [dict(kind="delete", uri=child.parent.as_uri(), options=dict(recursive=True)),
+                   dict(kind="create", uri=(child.parent / "new.rs").as_uri())]
+        self.resource_action(changes, self.source, accepted=False)
+        self.send(b":qa\r")
+        self.finish()
+        self.assertEqual(child.read_bytes(), b"preserved\n")
+        self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
 
     def test_move_directory(self):
         # helix-term/tests/test/commands/workspace_edit.rs, including

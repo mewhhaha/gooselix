@@ -6,6 +6,7 @@ import lsp.connections;
 import lsp_types.completion;
 import view.encoding;
 import stdx.fs;
+import stdx.remove;
 import platform.linux;
 
 // Wait for the editor to verify every original document and apply the
@@ -97,7 +98,7 @@ fn file_edit(file: const u8[:]) -> i64 {
 
 fn staged(entries: const ResourceFile[:], file: const u8[:]) -> bool {
     for entry in entries {
-        if result.paths[entry.path_a..entry.path_b] == file { return true; }
+        if path::in_tree(file,result.paths[entry.path_a..entry.path_b],entry.directory) { return true; }
     }
     false
 }
@@ -107,7 +108,8 @@ fn resource_used(file: const u8[:], directory: bool = false) -> bool {
         if path::in_tree(result.paths[entry.path_a..entry.path_b],file,directory) { return true; }
     }
     for entry in result.deletes {
-        if path::in_tree(result.paths[entry.path_a..entry.path_b],file,directory) { return true; }
+        let deleted = result.paths[entry.path_a..entry.path_b];
+        if path::in_tree(deleted,file,directory) || path::in_tree(file,deleted,entry.directory) { return true; }
     }
     for r in result.renames {
         let old = result.paths[r.old_a..r.old_b];
@@ -122,10 +124,14 @@ fn resource_used(file: const u8[:], directory: bool = false) -> bool {
 // buffers on deletion. Explicit overwrite takes precedence over ignoreIfExists.
 fn stage_resource(record: json::Node?, create: bool) -> bool {
     var file: u8[>..] = [];
-    if !file_name(rpc::string(record, "uri"), file) || resource_used(file) { return false; }
+    if !file_name(rpc::string(record, "uri"), file, !create) { return false; }
     let options .= json::member(record, "options");
     let target = path::metadata(file, false);
     let overwrite = create && rpc::boolean(options, "overwrite");
+    let recurse = !create && rpc::boolean(options, "recursive");
+    let kind = target.mode & 0xf000;
+    let directory = !create && (kind == 0x4000 || (kind == 0xa000 && path::directory(file)));
+    if resource_used(file,directory) { return false; }
     if create {
         if target.exists && !overwrite { return rpc::boolean(options, "ignoreIfExists"); }
         if file_edit(file) >= 0 || file == buffer.path || document_index(file) >= 0 { return false; }
@@ -141,13 +147,15 @@ fn stage_resource(record: json::Node?, create: bool) -> bool {
             dir = path::parent(dir);
         }
     } else {
-        if !target.exists { return rpc::boolean(options, "ignoreIfNotExists"); }
-        if !path::regular(target) || rpc::boolean(options, "recursive") { return false; }
+        let ignore = rpc::boolean(options, "ignoreIfNotExists");
+        if !target.exists { return ignore; }
+        if ignore && kind == 0xa000 && !path::metadata(file).exists { return true; }
+        if directory && !recurse && !disk::empty_directory(file,target) { return false; }
     }
     if file.len > unix::document_limit() - result.paths.len { return false; }
     let a = result.paths.len;
     result.paths.append(file);
-    let change = ResourceFile { a, result.paths.len, overwrite };
+    let change = ResourceFile { a, result.paths.len, overwrite, directory, recurse, target };
     if create { result.creates.push(change); }
     else { result.deletes.push(change); }
     event::request_redraw(redraw);
@@ -176,8 +184,7 @@ fn stage_rename(record: json::Node?) -> bool {
     if target.exists {
         if !source.exists || (kind == 0x4000) != ((target.mode & 0xf000) == 0x4000) { return false; }
         if kind == 0x4000 {
-            var names: u8[>..] = [];
-            if !list_dir(dest,names) || names.len > 0 { return false; }
+            if !disk::empty_directory(dest,target) { return false; }
         } else if !path::regular(target) && (target.mode & 0xf000) != 0xa000 { return false; }
     }
     // Never shadow a destination buffer, including a new, unsaved file

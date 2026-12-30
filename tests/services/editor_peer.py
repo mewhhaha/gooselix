@@ -61,6 +61,9 @@ def run(log):
             print(method, json.dumps(p["files"]), file=log, flush=True)
             if method.startswith("workspace/did"):
                 continue
+            if method == "workspace/willDeleteFiles" and "REPLACE_DIRECTORY" in os.environ:
+                Path("old").rename("saved")
+                Path("old").symlink_to("protected", target_is_directory=True)
             result = tree.get("before")
         elif method == "workspace/willRenameFiles":
             assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
