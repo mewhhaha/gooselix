@@ -395,17 +395,6 @@ fn structural_captures(text: const u8[:], nodes: const SyntaxNode[:], ch: i64,
     }
 }
 
-fn object_name(ch: i64) -> const u8[:] {
-    if ch == 'f' { return "function"; }
-    if ch == 't' { return "class"; }
-    if ch == 'a' { return "parameter"; }
-    if ch == 'T' { return "test"; }
-    if ch == 'c' { return "comment"; }
-    if ch == 'x' { return "xml-element"; }
-    if ch == 'e' { return "entry"; }
-    return "";
-}
-
 // Multiple nodes under the same query match and capture name form a
 // single extent, for example a Rust function together with its attributes.
 fn query_objects(captures: const ts::Capture[:], ch: i64, mode: i64, hits: Range[>..]&) -> bool {
@@ -416,7 +405,7 @@ fn query_objects(captures: const ts::Capture[:], ch: i64, mode: i64, hits: Range
     for cap in captures {
         let name,suffix,ok = split_once(cap.name,'.');
         if !ok || name != base { continue; }
-        let rank = if suffix == "movement" { 2 } else if suffix == "around" { 1 } else if suffix == "inside" { 0 } else { -1 };
+        let rank = capture_rank(suffix);
         if rank < 0 || (mode >= 0 && rank != mode) || rank < priority { continue; }
         if rank > priority {
             hits.clear();
@@ -447,7 +436,7 @@ fn object_at(text: const u8[:], pos: i64, ch: i64, mode: i64) -> Range {
     if key.layer >= 0 {
         // A known injection can own this position without providing a
         // textobject query. Its parent language must not supply a capture.
-        let _ = layer_objects(text,key,object_name(ch),hits);
+        let _ = layer_objects(text,key,hits);
     } else {
         var nodes: SyntaxNode[>..] = [];
         syntax_tree(text,nodes);

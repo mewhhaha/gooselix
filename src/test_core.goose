@@ -5,6 +5,7 @@ import core.increment;
 import core.increment.integer;
 import core.object;
 import core.syntax.textobject_cache;
+import core.syntax.predicates;
 import core.structure;
 import std;
 import core.search.matcher;
@@ -1626,7 +1627,51 @@ fn upstream_vectors() {
     print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
 }
 
+// Repeated names in one match form one extent. A declared movement
+// capture wins over an around capture even if no movement survived.
+fn grouped_object_tests() {
+    var query = hx::ObjectQuery {};
+    let names = ["function.inside","function.around","function.movement",
+                 "comment.around","_helper","wrong.around","class.invalid"];
+    let groups = [ts::Group { first: 0, past: 4, .. },
+                  ts::Group { first: 4, past: 5, keep: false, .. },
+                  ts::Group { first: 5, past: 8, .. }];
+    let raw = [
+        ts::RawCapture { id: 1, start: 2, end: 4, kind: "", .. },
+        ts::RawCapture { id: 3, start: 2, end: 4, kind: "", .. },
+        ts::RawCapture { id: 0, start: 7, end: 10, kind: "", .. },
+        ts::RawCapture { id: 1, start: 5, end: 11, kind: "", .. },
+        ts::RawCapture { id: 2, start: 6, end: 12, kind: "", .. },
+        ts::RawCapture { id: 4, start: 14, end: 15, kind: "", .. },
+        ts::RawCapture { id: 1, start: 15, end: 21, kind: "", .. },
+        ts::RawCapture { id: 0, start: 18, end: 20, kind: "", .. },
+    ];
+    hx::load_object_query(query,9,100,names,raw,groups);
+    assert(query.layer == 9 && query.captures.len == 4 && query.extents.len == 5);
+    var hits: hx::Range[>..] = [];
+    var key = hx::ObjectKey { layer: 9, ch: 'f', mode: -1 };
+    hx::select_objects(query,key,hits);
+    assert(hits.len == 0);
+    key.mode = 1;
+    hx::select_objects(query,key,hits);
+    assert(hits.len == 2 && hits[0] == hx::range(102,111) && hits[1] == hx::range(115,121));
+    hits.clear();
+    key.mode = 0;
+    hx::select_objects(query,key,hits);
+    assert(hits.len == 2 && hits[0] == hx::range(107,110) && hits[1] == hx::range(118,120));
+    hits.clear();
+    key.mode = -2;
+    key.ch = 'c';
+    hx::select_objects(query,key,hits);
+    assert(hits.len == 1 && hits[0] == hx::range(102,104));
+    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-3);
+    assert(query.layer == 9);
+    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-2);
+    assert(query.layer < 0 && query.extents.len == 0 && query.captures.len == 0);
+}
+
 fn capture_cache_tests() {
+    grouped_object_tests();
     // helix-core/src/syntax/textobject_cache.rs. Equal lengths are
     // resolved by the original pattern order, including grouped gaps.
     var hits: hx::Range[>..] = [

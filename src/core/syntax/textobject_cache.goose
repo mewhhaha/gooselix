@@ -30,6 +30,35 @@ struct ObjectEntry {
     touched: i64,
 }
 
+// An immutable syntax layer has one textobject query. Keep its extents
+// together so changing from a movement to a selection, or asking about
+// a different object, does not traverse the same tree again. The four
+// position indexes still take precedence in the shared 8 MiB budget.
+struct ObjectExtent { start: i64 = 0, end: i64 = 0 }
+struct ObjectCapture {
+    ch: i64, rank: i64,
+    first: i64 = 0, past: i64 = 0,
+    group: i64 = -1,
+}
+root struct ObjectQuery {
+    layer: i64 = -1,
+    captures: ObjectCapture[>..] = [],
+    extents: ObjectExtent[>..] = [],
+}
+var object_query = ObjectQuery {};
+
+fn clear_object_query(q: ObjectQuery&) {
+    q.layer = -1;
+    q.captures.clear();
+    q.extents.clear();
+}
+
+fn fit_object_query(q: ObjectQuery&, indexed: i64) {
+    // Each extent stores two byte positions, half the size of an
+    // indexed range with capture order and prefix maximum.
+    if q.extents.len > 2*(OBJECT_CACHE_RANGES-indexed) { clear_object_query(q); }
+}
+
 var object_revision = -1;
 var object_epoch = -1;
 var object_size = 0;
@@ -97,6 +126,7 @@ fn prepare_object_cache(text: const u8[:], revision: i64) {
     if revision >= 0 && object_revision == revision && object_size == text.len &&
        object_epoch == line_epoch && object_language == ts::active &&
        object_generation == ts::generation { return; }
+    clear_object_query(object_query);
     object_entries.clear();
     object_ranges.clear();
     object_layers.clear();
@@ -162,14 +192,103 @@ fn record_object(key: ObjectKey, hits: const Range[:], pos: i64) -> Range {
         object_entries.push(ObjectEntry { key:key,first:object_ranges.len,
                             past:object_ranges.len+sorted.len,touched:object_clock });
         object_ranges.append(sorted);
+        fit_object_query(object_query,object_ranges.len);
     }
     return result;
 }
 
+fn object_name(ch: i64) -> const u8[:] {
+    if ch == 'f' { return "function"; }
+    if ch == 't' { return "class"; }
+    if ch == 'a' { return "parameter"; }
+    if ch == 'T' { return "test"; }
+    if ch == 'c' { return "comment"; }
+    if ch == 'x' { return "xml-element"; }
+    if ch == 'e' { return "entry"; }
+    return "";
+}
+
+fn capture_rank(suffix: const u8[:]) -> i64 {
+    if suffix == "movement" { return 2; }
+    if suffix == "around" { return 1; }
+    if suffix == "inside" { return 0; }
+    -1
+}
+
+fn load_object_query(q: ObjectQuery&, layer: i64, base: i64, names: const u8[:][:],
+                     raw: const ts::RawCapture[:], groups: const ts::Group[:]) {
+    clear_object_query(q);
+    q.layer = layer;
+    var ids: i64[>..] = [];
+    for value in names {
+        let name,suffix,ok = split_once(value,'.');
+        let rank = if ok { capture_rank(suffix) } else { -1 };
+        var id = -1;
+        if rank >= 0 {
+            for ch in "ftacTex" {
+                if object_name(ch) != name { continue; }
+                id = q.captures.len;
+                q.captures.push(ObjectCapture { ch: ch, rank: rank, .. });
+                break;
+            }
+        }
+        ids.push(id);
+    }
+    // A match may capture the same name more than once, interleaved
+    // with other captures. Count each name once per retained match.
+    for g,i in groups {
+        if !g.keep { continue; }
+        for c in raw[g.first..g.past] {
+            let id = ids[c.id];
+            if id < 0 || q.captures[id].group == i { continue; }
+            q.captures[id].group = i;
+            q.captures[id].past += 1;
+        }
+    }
+    var count = 0;
+    for &entry in q.captures {
+        let size = entry.past;
+        entry.first = count;
+        entry.past = count;
+        entry.group = -1;
+        count += size;
+    }
+    q.extents.resize(count,ObjectExtent {});
+    for g,i in groups {
+        if !g.keep { continue; }
+        for c in raw[g.first..g.past] {
+            let id = ids[c.id];
+            if id < 0 { continue; }
+            let entry .= q.captures[id];
+            if entry.group != i {
+                entry.group = i;
+                q.extents[entry.past].start = base+c.start;
+                entry.past += 1;
+            }
+            q.extents[entry.past-1].end = base+c.end;
+        }
+    }
+}
+
 // Movement uses the first capture *declared* in the grammar, even when
 // the current document happens to contain no matches of that type.
-fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Range[>..]&) -> bool {
+fn select_objects(q: const ObjectQuery&, key: ObjectKey, hits: Range[>..]&) {
+    var selected = -1;
+    for entry,i in q.captures {
+        if entry.ch != key.ch || (key.mode >= 0 && entry.rank != key.mode) { continue; }
+        if selected < 0 || entry.rank > q.captures[selected].rank { selected = i; }
+    }
+    if selected < 0 { return; }
+    let entry = q.captures[selected];
+    for h in q.extents[entry.first..entry.past] { hits.push(range(h.start,h.end)); }
+}
+
+fn layer_objects(text: const u8[:], key: ObjectKey, hits: Range[>..]&) -> bool {
     if key.layer < 0 { return false; }
+    if object_query.layer == key.layer {
+        select_objects(object_query,key,hits);
+        return true;
+    }
     let layer = object_layers[key.layer];
     let source = text[layer.start..layer.end];
     if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
@@ -181,27 +300,8 @@ fn layer_objects(text: const u8[:], key: ObjectKey, name: const u8[:], hits: Ran
     var groups: ts::Group[>..] = [];
     var order: i64[>..] = [];
     if !ts::matches(source,names,patterns,raw,groups,order,false,layer.start,-1) { return false; }
-    var selected = -1;
-    var priority = -1;
-    for value,i in names {
-        let base,suffix,ok = split_once(value,'.');
-        if !ok || base != name { continue; }
-        let rank = if suffix == "movement" { 2 } else if suffix == "around" { 1 }
-                   else if suffix == "inside" { 0 } else { -1 };
-        if rank > priority && (key.mode < 0 || rank == key.mode) { selected = i; priority = rank; }
-    }
-    if selected < 0 { return true; }
-    for g in groups {
-        if !g.keep { continue; }
-        var a = -1;
-        var b = -1;
-        for c in raw[g.first..g.past] {
-            if c.id == selected {
-                if a < 0 { a = c.start; }
-                b = c.end;
-            }
-        }
-        if a >= 0 { hits.push(range(layer.start+a,layer.start+b)); }
-    }
+    load_object_query(object_query,key.layer,layer.start,names,raw,groups);
+    select_objects(object_query,key,hits);
+    fit_object_query(object_query,object_ranges.len);
     return true;
 }

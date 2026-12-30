@@ -102,11 +102,21 @@ fn main() {
     assert(hx::fragment(js,add) == "function add(a,b) { return a+b; }");
     assert(hx::textobject_syntax(js,here,'f',true,201) == add);
     assert(hx::object_entries.len == 1);
+    let island = hx::object_query.layer;
+    assert(island > 0 && hx::object_query.extents.len > 0);
     let next = hx::goto_object(js,here,'f',1,201);
     assert(hx::fragment(js,next) == "function sub() {}");
+    assert(hx::object_query.layer == island);
     let host = hx::range(1,2);
     assert(hx::goto_object(js,host,'f',1,201) == host);
-    assert(hx::object_entries.len == 3);
+    assert(hx::object_entries.len == 3 && hx::object_query.layer == 0);
+    // Identical length and language still require a new revision.
+    let edited = "<script>function bar(a,b) { return a+b; } function baz() {}</script>";
+    assert(js.len == edited.len);
+    hx::prepare_object_cache(edited,202);
+    assert(hx::object_query.layer < 0 && hx::object_entries.len == 0);
+    let inner_body = hx::textobject_syntax(edited,here,'f',true,202);
+    assert(hx::fragment(edited,inner_body) == "function bar(a,b) { return a+b; }");
     var t = hx::Transaction {};
     let id = syntax::language_id("html");
     assert(hx::pair_language(html,hx::range(13,12),id,-1,'<') == syntax::language_id("javascript"));
