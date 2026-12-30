@@ -32,9 +32,9 @@ EXPECTED = {
     "regex": "45fabf354957e7c8ac6edb72d1913b82a5ce8dab4913096eb139aa6afa273062",
     "unicode": "54a6f04bacb9e00395ae82c1d0f75fd4cdd5830c06ead3d7bc510a45075d287e",
     "extended": "91f5848c7e81a438440e7b2e3b892e1c6cee81ac9fb7211d17ab60b33ded4159",
-    "fuzzy": "1596fd89cc16a4affcbfbe769f9b454456601d03b8379416b5c2639058876b05",
-    "prefix": "6fbb1e288bf48ab259c9f7fc7f31d8756c9fef8ea0ef45c1c638d89541d8a056",
-    "paths": "df1bae233230d0ec189ad71f18c5bf05fd9c82b6836e8144ccb1f34b48b22c37",
+    "fuzzy": "8d9268cee4b0bec2f2b0bbb381a695e0e7b63407d5902eaf04de703395309e5d",
+    "prefix": "37e0cc3cd8061e120fe8aef2031b64cfe334ec593b25744b34128243a8a96ce4",
+    "paths": "203b43a05b2ecf15d28a3c5032a43b7482effdbee327062b3be41119ba6a2c02",
 }
 
 
@@ -199,6 +199,23 @@ def fuzzy():
         for word in ["Ab","Abc","cAb"," Ab ","Äbc","cÄb","é a",r"é\ a",r"é\\q",
                      "ǆä界$'0ςσ", "ǆäς","^äAλ$.,/bźİé"]:
             pairs.append((q, word))
+    # Nucleo's matrix fit depends on both the prefiltered width and
+    # character representation. Probe each side of the allocation limit.
+    # The first occurrence has a gap and the last is a contiguous match.
+    for n, ascii_limit, unicode_limit in [
+        (2, 11093, 8874), (3, 10241, 8320), (4, 9510, 7832), (7, 7834, 6659),
+        (12, 6059, 5332), (16, 5132, 4601), (20, 4453, 4048), (24, 3935, 3616),
+        (32, 3197, 2984), (36, 2844, 2746), (48, 2133, 2133), (50, 2048, 2048),
+        (52, 1969, 1969), (54, 1896, 1896), (60, 1706, 1706), (90, 1137, 1137),
+        (120, 853, 853), (168, 609, 609), (212, 483, 483),
+    ]:
+        q = "a" + "b" * (n - 2) + "z"
+        first = q[0] + "x" * 10 + q[1:]
+        for marker, limit in [("x", ascii_limit), ("界", unicode_limit)]:
+            for width in [limit - 1, limit, limit + 1]:
+                part = first + marker + "y" * (width - len(first) - n - 2) + "/" + q
+                pairs.append((q, part))
+                pairs.append((q, "x" * 47 + part + "u" * 503))
     return [f"{q}\t{w}" for q, w in pairs]
 
 

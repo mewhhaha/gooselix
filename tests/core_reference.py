@@ -228,8 +228,9 @@ fn main() {
         indices.dedup();
         print!("{}",score.map_or(-1,i64::from));
         if score.is_some() {
+            let offsets: Vec<_> = word.grapheme_indices(true).map(|p| p.0).collect();
             for i in indices {
-                print!(",{}",word.grapheme_indices(true).nth(i as usize).unwrap().0);
+                print!(",{}", offsets[i as usize]);
             }
         }
         println!();

@@ -72,7 +72,7 @@ Run `make test` for the offline suite. It includes 518 translated Helix core vec
 
 The offline suite includes 15,868 editor scenarios for incremental search, character motions, repeating a match, viewport positioning, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
 
-Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
+Run `python3 -B tests/core_parity.py` for 143,351 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. Long labels probe Nucleo’s optimal-to-greedy fallback for both ASCII and Unicode. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 

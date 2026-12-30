@@ -206,7 +206,7 @@ fn for_each_changed_file<F>(cwd: const u8[:]) -> bool {
     var blobs: u8[>..] = [];
     if index_queries(data, queries) {
         var argv: u8[>..] = [];
-        git_arguments(INDEX_CONTENTS, argv);
+        git_arguments(index_contents(queries), argv);
         if proc::run("git", argv, root, queries, blobs) != 0 { blobs.clear(); }
     }
     return merged_status(root, data, blobs) { change => F(change) };

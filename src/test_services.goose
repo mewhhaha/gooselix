@@ -2360,6 +2360,23 @@ fn test_large_diffs() {
     vcs::reset(other);
 }
 
+fn test_index_batches() {
+    var queries: u8[>..] = [];
+    assert(vcs::index_queries(" D old name\x00?? b\x00", queries));
+    assert(queries == ":old name\n" && vcs::index_contents(queries) == "cat-file\x00--batch");
+    assert(vcs::index_queries(" D line\nend\x00?? b\x00", queries));
+    assert(queries == ":line\nend\x00" && ends_with(vcs::index_contents(queries), "-Z"));
+    let old = vcs::FileChange { path: "x", staged: vcs::ChangeKind.None, unstaged: vcs::ChangeKind.Deleted, .. };
+    for sep in ["\n", "\x00"] {
+        var blobs: u8[>..] = [];
+        format(blobs, "0123456789abcdef0123456789abcdef01234567 blob 5", sep, "\n\x00x\ny", sep);
+        var candidates: vcs::Candidate[>..] = [];
+        assert(vcs::index_candidates([old], blobs, candidates) && candidates.len == 1);
+        assert(blobs[candidates[0].a..candidates[0].b] == "\n\x00x\ny");
+        assert(!vcs::index_candidates([old], blobs[..blobs.len - 1], candidates));
+    }
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2438,5 +2455,6 @@ fn main() {
     test_breakpoint_prompts();
     test_dap_restarts();
     test_large_diffs();
+    test_index_batches();
     print("Service tests passed");
 }

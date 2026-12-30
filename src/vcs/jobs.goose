@@ -165,7 +165,7 @@ fn status_response(job: GitJob&, code: i64) {
         next_step(job, Step.Status, args);
     } else if job.step == Step.Status && code == 0 && index_queries(job.output, job.queries) {
         job.data.append(job.output);
-        next_step(job, Step.IndexBlobs, INDEX_CONTENTS);
+        next_step(job, Step.IndexBlobs, index_contents(job.queries));
         if job.step == Step.Complete { job.success = true; }
     } else if job.step == Step.IndexBlobs {
         // Old Git versions without -Z still provide a complete porcelain

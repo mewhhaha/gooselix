@@ -75,7 +75,13 @@ fn parse_status<F>(data: const u8[:]) -> bool {
 // to the worktree separately. Git's porcelain format reports the first set
 // of renames, but an ordinary worktree move is a deletion + an untracked
 // path. Ask for the deleted index blobs in one read-only plumbing command.
-let INDEX_CONTENTS: const u8[:] = "cat-file\x00--batch\x00-Z";
+fn index_contents(queries: const u8[:]) -> const u8[:] {
+    // All Git versions support LF-framed batch queries. Use -Z only when
+    // an index name contains a literal line ending. Blob bodies are always
+    // size-delimited, so binary contents work with both formats.
+    if queries.len > 0 && queries[queries.len - 1] == 0 { return "cat-file\x00--batch\x00-Z"; }
+    "cat-file\x00--batch"
+}
 
 fn index_queries(data: const u8[:], out: u8[>..]&) -> bool {
     out.clear();
@@ -86,16 +92,21 @@ fn index_queries(data: const u8[:], out: u8[>..]&) -> bool {
         true
     };
     if !valid || !destinations { out.clear(); }
+    else if find(out, "\n") < 0 && find(out, "\r") < 0 {
+        for &c in out { if c == 0 { c = '\n'; } }
+    }
     out.len > 0
 }
 
 struct Candidate { entry: i64, a: i64, b: i64, next: i64 = -1 }
 
 fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candidate[>..]&) -> bool {
+    if blobs.len == 0 { return false; }
+    let delimiter = if blobs[blobs.len - 1] == 0 { "\x00" } else { "\n" };
     var p = 0;
     for entry, i in entries {
         if entry.unstaged != ChangeKind.Deleted { continue; }
-        let length = find(blobs[p..], "\x00");
+        let length = find(blobs[p..], delimiter);
         if length < 0 { return false; }
         let header = blobs[p..p + length];
         p += length + 1;
@@ -103,7 +114,7 @@ fn index_candidates(entries: const FileChange[:], blobs: const u8[:], out: Candi
         let fields = split(header, ' ');
         if fields.len != 3 || (fields[0].len != 40 && fields[0].len != 64) { return false; }
         let size, ok = parse_int(fields[2]);
-        if !ok || size < 0 || size >= blobs.len - p || blobs[p + size] != 0 { return false; }
+        if !ok || size < 0 || size >= blobs.len - p || blobs[p + size] != delimiter[0] { return false; }
         if fields[1] == "blob" { out.push(Candidate { entry: i, a: p, b: p + size, .. }); }
         p += size + 1;
     }
