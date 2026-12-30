@@ -45,6 +45,7 @@ struct MdLine {
     quote: i64,
     extra: i64 = 0,
     tab_offset: i64 = 0,
+    depth: i64 = 0,
 }
 
 fn md_indent(body: const u8[:], at: i64, end: i64, offset: i64) -> i64,i64 {
@@ -59,27 +60,42 @@ fn md_indent(body: const u8[:], at: i64, end: i64, offset: i64) -> i64,i64 {
     return p,col;
 }
 
-fn md_line(body: const u8[:], at: i64, quote_limit: i64 = 64) -> MdLine {
+// Consume a quote marker relative to the enclosing item. A quote
+// and a list may alternate repeatedly. Retain the indentation needed
+// by outer items, and use the physical column for tab stops.
+fn md_take_quote(body: const u8[:], row: MdLine&, need: i64) -> bool {
+    if row.content == row.end || body[row.content] != '>' || row.indent < need ||
+       row.indent >= need+4 || row.quote >= 64 { return false; }
+    var p = row.content+1;
+    var offset = row.tab_offset+row.indent+1;
+    var extra = 0;
+    if p < row.end && body[p] == ' ' { p++; offset++; }
+    else if p < row.end && body[p] == '\t' { extra = 3-offset%4; p++; offset++; }
+    let start,absolute = md_indent(body,p,row.end,offset+extra);
+    row.quote++;
+    row.base = p;
+    row.content = start;
+    row.extra = need+extra;
+    row.tab_offset = offset-need;
+    row.indent = absolute-row.tab_offset;
+    true
+}
+
+fn md_line(plan: const MarkdownBlocks&, body: const u8[:], at: i64, quote_limit: i64 = 64) -> MdLine {
     let end = hx::line_end(body,at);
     let next = if end == body.len { end } else if body[end] == '\r' { end+2 } else { end+1 };
-    var p = at;
-    var quote = 0;
-    var extra = 0;
-    var offset = 0;
-    while true {
-        let start,absolute = md_indent(body,p,end,extra+offset);
-        let col = absolute-offset;
-        if col > 3 || start == end || body[start] != '>' || quote == quote_limit {
-            return MdLine { base: p, end: end, next: next, content: start, indent: col,
-                            quote: quote, extra: extra, tab_offset: offset };
-        }
-        quote += 1;
-        p = start+1;
-        extra = 0;
-        offset = absolute+1;
-        if p < end && body[p] == ' ' { p += 1; offset += 1; }
-        else if p < end && body[p] == '\t' { extra = 3-offset%4; p += 1; offset += 1; }
+    let start,col = md_indent(body,at,end,0);
+    var row = MdLine { base: at, end: end, next: next, content: start, indent: col, quote: 0, .. };
+    var need = 0;
+    for id in plan.stack {
+        let list = plan.lists[id];
+        while row.quote < min(list.quote,quote_limit) && md_take_quote(body,row,need) {}
+        if row.quote != list.quote || row.indent < list.indent { break; }
+        need = list.indent;
+        row.depth++;
     }
+    while row.quote < quote_limit && md_take_quote(body,row,need) {}
+    row
 }
 
 fn md_strip(out: u8[>..]&, body: const u8[:], row: MdLine, need: i64, code: bool = false) {
@@ -201,7 +217,7 @@ fn md_html(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, k
         }
         p = row.next;
         if p == body.len || md_html_end(raw,kind) { break; }
-        row = md_line(body,p,first.quote);
+        row = md_line(plan,body,p,first.quote);
         if row.quote < first.quote || row.indent < need || (kind >= 6 && row.content == row.end) { break; }
     }
     plan.events.push(BlockEvent { kind: BlockKind.Html, first: offset, past: plan.source.len,
@@ -225,10 +241,13 @@ fn md_code(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, c
     }
     var past = plan.source.len;
     while p < body.len {
-        let row = md_line(body,p,first.quote);
+        let row = md_line(plan,body,p,first.quote);
         if row.quote < first.quote { break; }
         let empty = row.content == row.end;
-        if !empty && row.indent < need { break; }
+        if !empty && (row.depth < plan.stack.len || row.indent < need) { break; }
+        // At EOF the fence scanner consumes up to three spaces while
+        // looking for a closing marker on the last unterminated line.
+        if fenced && empty && row.next == row.end && row.indent < need+4 { p = row.next; break; }
         if fenced {
             let marker = trim(body[row.content..row.end]);
             if row.indent < need+4 && marker.len >= count && marker[0] == body[first.content] {
@@ -270,16 +289,6 @@ fn md_end_lists(plan: MarkdownBlocks&, depth: i64) {
     }
 }
 
-fn md_depth(plan: const MarkdownBlocks&, row: MdLine) -> i64 {
-    var depth = plan.stack.len;
-    while depth > 0 {
-        let list = plan.lists[plan.stack[depth-1]];
-        if list.quote == row.quote && list.indent <= row.indent { break; }
-        depth -= 1;
-    }
-    depth
-}
-
 fn md_begin_item(plan: MarkdownBlocks&, body: const u8[:], row: MdLine&, width: i64, n: i64,
                  sibling: bool) -> i64 {
     let end = row.content+width;
@@ -312,15 +321,16 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
     var p = 0;
     var blank = false;
     while p < body.len {
-        let quotes = if plan.stack.len == 0 { 64 } else { plan.lists[plan.stack[plan.stack.len-1]].quote };
-        var row = md_line(body,p,quotes);
+        var row = md_line(plan,body,p);
         p = row.next;
         if row.content == row.end {
             md_finish_paragraph(plan);
-            blank = true;
+            // A blank inside a nested quote separates its paragraphs,
+            // not the surrounding list items.
+            blank = plan.stack.len == 0 || row.quote <= plan.lists[plan.stack[plan.stack.len-1]].quote;
             continue;
         }
-        var depth = md_depth(plan,row);
+        var depth = row.depth;
         if depth > 0 && blank && plan.lists[plan.stack[depth-1]].empty { depth -= 1; }
         var need = if depth > 0 { plan.lists[plan.stack[depth-1]].indent } else { 0 };
         let s = trim(body[row.content..row.end]);
@@ -359,15 +369,7 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
         while row.indent < need+4 && (sibling || plan.stack.len < 64) {
             let line = trim(body[row.content..row.end]);
             if line.len == 0 || md_rule(line) { break; }
-            if line[0] == '>' {
-                row.content += 1;
-                if row.content < row.end && body[row.content] == ' ' { row.content += 1; }
-                row.base = row.content;
-                row.extra = need;
-                row.indent = need;
-                row.quote += 1;
-                continue;
-            }
+            if md_take_quote(body,row,need) { continue; }
             let size,ordinal = md_item(line);
             if size == 0 { break; }
             need = md_begin_item(plan,body,row,size,ordinal,sibling);

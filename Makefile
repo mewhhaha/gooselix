@@ -108,6 +108,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/tui_themes.py
 	$(PYTHON) -B tests/tui_aliases.py
 	$(PYTHON) -B tests/tui_formatter.py
+	$(PYTHON) -B tests/tui_markdown.py
 	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py

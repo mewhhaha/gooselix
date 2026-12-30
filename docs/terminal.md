@@ -623,12 +623,15 @@ to use the latest helper.
   `max-wrap` set to 0 or 1, the reference stops when a two-cell word
   grapheme crosses the right edge. Gooselix matches the emitted prefix
   and continues rendering the remaining text on the next row.
-- `python3 -B tests/tui_markdown.py --reference-dir /path/to/target/debug/deps`
-  compares displayed text and emphasis with the fork's Markdown renderer
-  for 652 CommonMark examples and seven additional cases. This optional
-  check uses local Rust build artifacts and the pulldown-cmark 0.13.4
+- `python3 -B tests/tui_markdown.py` compares displayed text and emphasis
+  on 3,251 nested list, quote and code block examples with a reference
+  digest. Add `--reference-dir /path/to/target/debug/deps` to run a
+  direct comparison with Helix and check 652 CommonMark examples and seven
+  additional cases. The live comparison uses the pulldown-cmark 0.13.4
   test corpus from the Cargo cache. Pass `--spec` to select its
-  `tests/suite/spec.rs` file explicitly.
+  `tests/suite/spec.rs` file explicitly. Adding `--helix ../helix` also
+  checks 3,703 Markdown documents, paragraphs and Rust doc comments
+  from the pinned checkout.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
   standard TOML parser across every bundled theme and scope. This test
   requires Python 3.11 or newer.

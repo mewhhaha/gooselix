@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Compare Markdown popup text and emphasis with a local build of Helix."""
+"""Check Markdown popup text and emphasis, optionally against a local build of Helix."""
 
 import argparse
+import hashlib
+import itertools
 import os
 import re
 import subprocess
@@ -11,6 +13,7 @@ from tempfile import TemporaryDirectory
 from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
+NESTED = "b6d7bef7a046cf49b90bc3c1cbd60785358aed478da6821f7e867344e55815aa"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -81,34 +84,106 @@ def examples(spec):
     return corpus
 
 
+def nested():
+    """Generate list and quote combinations, preserving continuation indentation."""
+    paragraphs = (
+        "a\nb", "one **two**\nthree *four*.\nfive", "\nsecond", "a\n\nb", "a\n\nb\nc",
+        "a\n---", "a\n\n# b\n\nc", "a\n**x\ny**\n", "x\n---\ntext", "x\ny\n\n---\nz",
+        "a\nb\n```\ncode\n```", "a\n```\nhello\n```\nc", "```\n  x\n  y\n```",
+        "a\n\n    example\n\nb", "> a\n> b\n> c",
+    )
+    for depth in (1, 2, 3):
+        for prefixes in itertools.product(("- ", "> ", "1. "), repeat=depth):
+            for source in paragraphs:
+                lines = source.splitlines()
+                for prefix in reversed(prefixes):
+                    after = prefix if prefix == "> " else " " * len(prefix)
+                    lines = [prefix + lines[0], *(after + line for line in lines[1:])]
+                for tail in ("", "\n- last", "\n\nnext"):
+                    yield "\n".join(lines) + tail
+
+    for marker in ("- ", "1. ", "   - ", "+ "):
+        for quote in ("", "> ", "> > "):
+            for n in range(5):
+                pad = " " * (len(marker) + n)
+                for text in ("a\nb", "a\n\nb", "*a\nb*", "a\nb\nc", "a\n___\nfoo",
+                             "```\nx\n```", "- a\n- b", "a\nb\n```\nfoo\n```"):
+                    body = "\n".join(pad + quote + line for line in text.split("\n"))
+                    for tail in ("", "\n" + marker + "second", "\n\nlast"):
+                        yield marker + "test\n" + body + tail
+    for marker in ("", "\t", " ", "  ", "   ", "- ", "> ", "   - "):
+        prefix = marker if "-" not in marker else " " * len(marker)
+        for end in ("", "\n", "  ", "\t", "   \n", "    ", "   "):
+            yield marker + "```\n" + prefix + "code\n" + prefix + end
+
+
+def documents(helix):
+    paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
+    seen = set()
+    for name in paths.decode().split("\0"):
+        if not name or (helix / name).is_symlink():
+            continue
+        text = (helix / name).read_text()
+        if name.endswith(".md"):
+            parts = [text] if len(text) < 100000 else []
+            parts.extend(chunk for chunk in re.split(r"\n\n+", text) if 15 < len(chunk) < 8000)
+        else:
+            comments = re.findall(r"(?m)(?:^[ \t]*//[/!](?!/).*\n)+", text)
+            parts = [re.sub(r"(?m)^[ \t]*//[/!] ?", "", comment) for comment in comments]
+            parts = [part for part in parts if len(part) > 10]
+        for index, chunk in enumerate(parts):
+            if chunk and "\0" not in chunk and chunk not in seen:
+                yield f"{name} part {index}", chunk
+                seen.add(chunk)
+
+
+def compare(corpus, ref=None):
+    data = b"\0".join(source.encode() for _, source in corpus)
+    actual = subprocess.check_output(
+        [ROOT / "build/test_tui_markdown", "--allow-files", "/", "--allow-env", "*", "--"],
+        input=data, timeout=60,
+    )
+    assert actual.count(b"\0") == len(corpus) * 2
+    if ref:
+        expected = subprocess.check_output([ref], input=data, timeout=60)
+        for i, (got, want) in enumerate(zip(actual.split(b"\0"), expected.split(b"\0"), strict=True)):
+            if got == want:
+                continue
+            name, source = corpus[i // 2]
+            field = "modifiers" if i % 2 else "text"
+            raise AssertionError(f"{name} {source!r} {field} Helix {want!r}, Goose {got!r}")
+    return hashlib.sha256(actual).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-dir", type=Path, required=True,
+    parser.add_argument("--reference-dir", type=Path,
                         help="Cargo deps containing the fork's built helix_term library")
     parser.add_argument("--spec", type=Path, default=spec_path(),
                         help="pulldown-cmark tests/suite/spec.rs from the local Cargo cache")
+    parser.add_argument("--helix", type=Path,
+                        help="also compare Markdown files and Rust doc comments in this checkout")
     args = parser.parse_args()
-    if args.spec is None:
+    if args.helix and not args.reference_dir:
+        parser.error("--helix needs --reference-dir")
+    if args.reference_dir and args.spec is None:
         parser.error("Pass --spec or set CARGO_HOME to the fork's local Cargo cache")
-    corpus = examples(args.spec)
-    data = b"\0".join(source.encode() for _, source in corpus)
     subprocess.run(["make", "build/test_tui_markdown"], cwd=ROOT, check=True)
-    actual = subprocess.check_output(
-        [ROOT / "build/test_tui_markdown", "--allow-files", "/", "--allow-env", "*", "--"],
-        input=data,
-    )
     with TemporaryDirectory() as work:
-        ref = compile_adapter(args.reference_dir.resolve(), Path(work), "reference",
-                              REFERENCE, ["helix_term", "helix_core", "arc_swap"])
-        expected = subprocess.check_output([ref], input=data)
-    assert actual.count(b"\0") == len(corpus) * 2
-    for i, (got, want) in enumerate(zip(actual.split(b"\0"), expected.split(b"\0"), strict=True)):
-        if got == want:
-            continue
-        name, source = corpus[i // 2]
-        field = "modifiers" if i % 2 else "text"
-        raise AssertionError(f"{name} {source!r} {field} Helix {want!r}, Goose {got!r}")
-    print(f"{len(corpus)} Markdown popup text and emphasis comparisons passed")
+        ref = None
+        if args.reference_dir:
+            ref = compile_adapter(args.reference_dir.resolve(), Path(work), "reference",
+                                  REFERENCE, ["helix_term", "helix_core", "arc_swap"])
+        corpus = list(enumerate(dict.fromkeys(nested())))
+        digest = compare(corpus, ref)
+        assert digest == NESTED, f"Unexpected nested Markdown output {digest}. Compare with --reference-dir."
+        print(f"{len(corpus)} nested Markdown popup comparisons passed")
+        if ref:
+            extra = examples(args.spec)
+            if args.helix:
+                extra.extend(documents(args.helix))
+            compare(extra, ref)
+            print(f"{len(extra)} additional Markdown text and emphasis comparisons passed")
 
 
 if __name__ == "__main__":

@@ -314,6 +314,33 @@ fn md_pending(doc: Markdown&, pending: Markdown&, force: bool) -> bool {
     true
 }
 
+// A soft or hard break has already pushed a line in the Rust renderer.
+// Only the last row of a tight item waits for a following code block or
+// rule. Keep spans on both sides in the corresponding byte coordinates.
+fn md_completed(doc: Markdown&, pending: Markdown&) {
+    var past = pending.text.len;
+    while past > 0 && pending.text[past-1] != '\n' { past--; }
+    if past == 0 { return; }
+    var kept = 0;
+    for span in pending.spans {
+        var next = span;
+        if span.end <= past {
+            next.start += doc.text.len;
+            next.end += doc.text.len;
+            doc.spans.push(next);
+        } else {
+            next.start -= past;
+            next.end -= past;
+            pending.spans[kept] = next;
+            kept++;
+        }
+    }
+    doc.text.append(pending.text[..past]);
+    pending.text[..pending.text.len-past].move_from(pending.text[past..]);
+    pending.text.pop_n(past);
+    pending.spans.pop_n(pending.spans.len-kept);
+}
+
 fn md_prefix(pending: Markdown&, depth: i64) {
     for _ in max(0,depth-1) { pending.text.append("  "); }
 }
@@ -351,6 +378,7 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
                 append_markdown(pending,prefix,get_style(theme,"markup.list.numbered"));
             }
         } else if kind == BlockKind.Rule {
+            md_completed(doc,pending);
             append_markdown(doc,"───",get_style(theme,"punctuation.special"));
             doc.text.append("\n\n");
             blank = true;
@@ -358,6 +386,7 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
             if pending.text.len == 0 { md_prefix(pending,depth); }
             append_markdown(pending,content,raw);
         } else if kind == BlockKind.Code {
+            md_completed(doc,pending);
             if pending.text.len == 0 { md_prefix(pending,depth); }
             if ev.value >= 0 {
                 let info = content[..ev.value];
