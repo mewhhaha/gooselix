@@ -366,6 +366,21 @@ def navigation():
     yield from open_multiple(["gd", "gD", "gy", "gi", "gr"], wait=True)
 
 
+def long_paths():
+    """Linux limits one component to 255 bytes, regardless of scalar count."""
+    block = "a" * 256
+    names = [
+        block, "nest/" + block, block + "/name", "a.txt/" + block, "🐶" * 64, "b" * 255,
+        "7" * 180 + "/new.txt", "🐶" * 63 + "αa", "nest/" + block + "/file",
+    ]
+    for cmd, name in itertools.product(
+        ["w", "w!", "wbc", "wbc!", "wq", "wq!", "mv", "mv!", "r", "cd", "pushd", "bc", "o", "vs", "hs"],
+        names,
+    ):
+        keys = "iX<esc>" + command(cmd + " " + name)
+        yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=keys)
+
+
 def nul_paths():
     """An expansion inside double quotes may introduce a NUL in any component."""
     args = [
@@ -406,6 +421,7 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "long_paths": "767b2e015d748c6b6d4907ccf4fffd36a45a8b246fcd438060b6de8254c9f28a",
     "nul_paths": "6acb6a7eb082f8352d3e9238894237ab13dc80bb4b06f1f2b97a37b67c53f29c",
     "read_commands": "9d4d50cdcd58f47abe45bce7015ccdf4b13cd9e63cb2aac1713858190b242f87",
     "open_commands": "18f4358dec94d385e88ecec96757595f48c1f6b793ee2de162b242ea9785645a",
@@ -496,6 +512,7 @@ def main():
             verify("write_arguments", list(write_arguments()), oracle, work)
             verify("quoted_paths", list(quoted_paths()), oracle, work)
             verify("nul_paths", list(nul_paths()), oracle, work)
+            verify("long_paths", list(long_paths()), oracle, work)
             verify("read_commands", list(read_commands()), oracle, work)
             verify("open_commands", list(open_commands()), oracle, work)
             verify("navigation", list(navigation()), oracle, work)

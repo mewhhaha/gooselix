@@ -173,19 +173,24 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     var target: u8[>..] = [];
     var depth = 0;
     if !path::resolve_target(name,target,depth) {
-        // An existing regular file can block either the direct parent
-        // or a more distant ancestor. The latter fails during directory
-        // creation on a forced save, before Helix checks writability.
+        // The parent check precedes writability. If lookup fails on
+        // the final component, Helix checks access before opening it.
         let parent,status = path::metadata_result(path::parent(name));
-        if parent.exists && !path::directory(parent) { err.append("Path is read only"); }
-        else if status == -20 { err.append(if force { path::NOT_DIRECTORY } else { MISSING_PARENT }); }
-        else { err.append("Cannot resolve file path"); }
+        if !parent.exists && status != -2 {
+            if force { path::os_error(err,status); }
+            else { err.append(MISSING_PARENT); }
+        } else {
+            let access = unix::hx_access(name,2);
+            if access < 0 && access != -2 { err.append("Path is read only"); }
+            else { err.append("Cannot resolve file path"); }
+        }
         return false;
     }
     let dir = path::parent(target);
-    if !path::directory(dir) && (!force || !path::mkdir_all(dir)) {
-        err.append(MISSING_PARENT);
-        return false;
+    if !path::directory(dir) {
+        if !force { err.append(MISSING_PARENT); return false; }
+        let rc = path::mkdir_all_result(dir);
+        if rc < 0 { path::os_error(err,rc); return false; }
     }
     let meta = path::metadata(target);
     if meta.exists && !path::regular(meta) {

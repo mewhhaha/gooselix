@@ -169,19 +169,27 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
 // Writer children close inherited runtime descriptors, so create parents
 // through the same Linux host as open and rename. Two concurrent :wa!
 // jobs can both observe a missing directory before either creates it.
-fn ensure_directory(dir: const u8[:]) -> bool {
-    if directory(dir) { return true; }
+fn ensure_directory(dir: const u8[:]) -> i64 {
+    if directory(dir) { return 0; }
     let status = unix::hx_mkdir(dir);
-    return status == 0 || (status == -17 && directory(dir));
+    if status == -17 && directory(dir) { return 0; }
+    return status;
 }
 
-fn mkdir_all(dir: const u8[:]) -> bool {
-    if dir.len == 0 || directory(dir) { return true; }
+fn mkdir_all_result(dir: const u8[:]) -> i64 {
+    if dir.len == 0 || directory(dir) { return 0; }
     for i in 1..dir.len {
-        if dir[i] == '/' && !ensure_directory(dir[..i]) { return false; }
+        if dir[i] != '/' { continue; }
+        let status = ensure_directory(dir[..i]);
+        if status < 0 {
+            // An existing non-directory blocks a deeper descendant.
+            return if status == -17 { -20 } else { status };
+        }
     }
     return ensure_directory(dir);
 }
+
+fn mkdir_all(dir: const u8[:]) -> bool { mkdir_all_result(dir) == 0 }
 
 fn workspace(start: const u8[:], out: u8[>..]&) {
     var dir = start;
@@ -256,7 +264,27 @@ fn directory(name: const u8[:]) -> bool {
 fn directory(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x4000 }
 
 let UNEXPECTED_NUL = "file name contained an unexpected NUL byte";
-let NOT_DIRECTORY = "Not a directory (os error 20)";
+
+// The Linux host returns negative errno values. Keep the error that
+// failed the operation, including when a forced command creates parents.
+fn os_error(out: u8[>..]&, status: i64) {
+    if status == -1 { out.append("Operation not permitted "); }
+    if status == -2 { out.append("No such file or directory "); }
+    if status == -5 { out.append("Input/output error "); }
+    if status == -13 { out.append("Permission denied "); }
+    if status == -16 { out.append("Device or resource busy "); }
+    if status == -17 { out.append("File exists "); }
+    if status == -18 { out.append("Invalid cross-device link "); }
+    if status == -20 { out.append("Not a directory "); }
+    if status == -21 { out.append("Is a directory "); }
+    if status == -22 { out.append("Invalid argument "); }
+    if status == -28 { out.append("No space left on device "); }
+    if status == -30 { out.append("Read-only file system "); }
+    if status == -36 { out.append("File name too long "); }
+    if status == -39 { out.append("Directory not empty "); }
+    if status == -40 { out.append("Too many levels of symbolic links "); }
+    format(out,"(os error ",-status,")");
+}
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
 

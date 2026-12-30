@@ -612,6 +612,20 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         # A normal buffer-name expansion still returns the exact name.
         self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", name)["status"], name)
 
+    def test_path_component_length_in_bytes(self):
+        source = self.file("start", b"original\n")
+        long = "🐶" * 64
+        reason = "File name too long (os error 36)"
+        self.assertEqual(self.snapshot(f":w {long}<ret>", source.name)["status"], "Path is read only")
+        self.assertEqual(self.snapshot(f":w! {long}/x<ret>", source.name)["status"], reason)
+        self.assertEqual(self.snapshot(f":mv! {long}<ret>", source.name)["status"],
+                         "'move!': Could not move file: " + reason)
+        self.assertEqual(source.read_bytes(), b"original\n")
+        limit = long[:-1] + "abc"
+        saved = self.snapshot(f":w {limit}<ret>", source.name)
+        self.assertFalse(saved["error"], saved["status"])
+        self.assertEqual((self.root / limit).read_bytes(), b"original\n")
+
     def test_expanded_nul_in_paths(self):
         target = self.file("target", b"existing\n")
         source = self.file("file", b"original\n")

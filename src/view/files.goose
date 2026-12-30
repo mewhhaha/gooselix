@@ -264,7 +264,7 @@ fn normalize_write(e: Editor&) {
 // Resource edits and :move share path bookkeeping. A document can have
 // unsaved edits or have been opened before its file existed on disk.
 fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool,
-               directory: bool = false) -> bool {
+               directory: bool = false, prefix: const u8[:] = "") -> bool {
     if source == target { return true; }
     let id = document_id(e,source);
     if target.len >= 4096 || document_id(e,target) >= 0 {
@@ -273,8 +273,14 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
     }
     let on_disk = path::metadata(source,false).exists;
     if on_disk {
-        let ok = if overwrite { rename_file(source,target) } else { unix::hx_rename_new(source,target) == 0 };
-        if !ok { fail(e,"Could not move file"); return false; }
+        let rc = if overwrite { unix::hx_replace(source,target) } else { unix::hx_rename_new(source,target) };
+        if rc < 0 {
+            var msg: u8[>..] = [];
+            format(msg,prefix,"Could not move file: ");
+            path::os_error(msg,rc);
+            fail(e,msg);
+            return false;
+        }
     } else if id < 0 || path::metadata(target,false).exists {
         fail(e,"Cannot move a missing file onto another file");
         return false;
@@ -715,10 +721,12 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
     return ok;
 }
 
-fn move_error(e: Editor&, force: bool, error: const u8[:]) -> bool {
+fn move_prefix(force: bool) -> const u8[:] { if force { "'move!': " } else { "'move': " } }
+
+fn move_error(e: Editor&, force: bool, error: const u8[:], status: i64 = 0) -> bool {
     var msg: u8[>..] = [];
-    msg.append(if force { "'move!': " } else { "'move': " });
-    msg.append(error);
+    format(msg,move_prefix(force),error);
+    if status < 0 { path::os_error(msg,status); }
     fail(e,msg);
     return false;
 }
@@ -761,14 +769,15 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     // canonicalizing it. A bare filename has an empty parent on Linux.
     if path::metadata(doc.path,false).exists {
         let dir = path::parent(target);
-        let parent,status = path::metadata_result(dir);
+        let parent = path::metadata(dir);
         if parent.exists && !path::directory(parent) {
             return move_error(e,force,"Could not move file: Not a directory (os error 20)");
         }
         let missing = (!directory && path::basename(dest) == dest) || !parent.exists;
-        if missing && (!force || !path::mkdir_all(dir)) {
-            if force && status == -20 { return move_error(e,true,path::NOT_DIRECTORY); }
-            return move_error(e,force,MISSING_MOVE_PARENT);
+        if missing {
+            if !force { return move_error(e,false,MISSING_MOVE_PARENT); }
+            let rc = path::mkdir_all_result(dir);
+            if rc < 0 { return move_error(e,true,"",rc); }
         }
     }
     if target == doc.path { return true; }
@@ -785,5 +794,5 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
             sync_services(e);
         }
     }
-    return rename_path(e,old,target,true);
+    return rename_path(e,old,target,true,false,move_prefix(force));
 }

@@ -49,12 +49,7 @@ fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
     let rc = path::set_working_dir(name);
     if rc < 0 {
         format(message,"Could not change working directory to '",supplied,"': ");
-        if rc == -2 { message.append("No such file or directory "); }
-        if rc == -13 { message.append("Permission denied "); }
-        if rc == -20 { message.append("Not a directory "); }
-        if rc == -36 { message.append("File name too long "); }
-        if rc == -40 { message.append("Too many levels of symbolic links "); }
-        format(message,"(os error ",-rc,")");
+        path::os_error(message,rc);
         command_error(e,cmd,message);
         return;
     }
