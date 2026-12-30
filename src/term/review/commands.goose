@@ -12,7 +12,8 @@ fn base_text(args: const Arguments&, s: const Store&, entry: Session, encoding_n
              out: u8[>..]&, err: u8[>..]&) -> bool {
     let commit = if entry.snapshot.base_commit.a < 0 { entry.target } else { entry.snapshot.base_commit };
     var bytes: u8[>..] = [];
-    if !vcs::get_revision_file(args.source, text(s, commit), bytes) {
+    if !vcs::get_revision_file(args.source, text(s, commit), bytes, err) {
+        if err.len > 0 { return false; }
         return revision_error(args.source, text(s, commit), err);
     }
     if !vcs::decode_base(bytes, encoding_name, out) { return fail(err, "Cannot decode base file"); }
@@ -48,7 +49,8 @@ fn start(args: const Arguments&, path: const u8[:], out: u8[>..]&, err: u8[>..]&
     var raw: u8[>..] = [];
     var revision = vcs::ReviewRevision {};
     let target = option(args, "target", "HEAD");
-    if !vcs::get_review_base(args.source, target, revision, raw) {
+    if !vcs::get_review_base(args.source, target, revision, raw, err) {
+        if err.len > 0 { return false; }
         return revision_error(args.source, target, err);
     }
     if !vcs::decode_base(raw, name, base) { return fail(err, "Cannot decode base file"); }

@@ -6,7 +6,10 @@ import std;
 import binary;
 import core.unicode_tables;
 
-fn valid_utf8(text: const u8[:]) -> bool {
+fn valid_utf8(text: const u8[:]) -> bool { valid_bytes(text) == text.len }
+
+// Offset of the first invalid sequence, or the end of a well-formed slice.
+fn valid_bytes(text: const u8[:]) -> i64 {
     var p = 0;
     while p < text.len {
         if text[p] < 128 {
@@ -16,10 +19,10 @@ fn valid_utf8(text: const u8[:]) -> bool {
             continue;
         }
         let _,q = decode_char(text,p);
-        if q <= p+1 { return false; }
+        if q <= p+1 { return p; }
         p = q;
     }
-    return true;
+    return p;
 }
 
 // Editor selections use UTF-8 byte offsets while Helix reports Unicode

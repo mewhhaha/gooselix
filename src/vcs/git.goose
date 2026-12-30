@@ -110,8 +110,8 @@ fn blob_tab(entry: const u8[:]) -> i64 {
     tab
 }
 
-fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missing: bool,
-             trusted: bool = false) -> bool {
+fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, err: u8[>..]&,
+             allow_missing: bool, trusted: bool = false) -> bool {
     let dir = dirname(file);
     let name = basename(file);
     if name.len == 0 || find(file, "\x00") >= 0 { return false; }
@@ -138,21 +138,23 @@ fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, allow_missin
     if !git(dir, args, data) { return false; }
     var settings: u8[>..] = [];
     if attr.eol < 0 && find(data, "\n") >= 0 { let _ = git(dir, EOL_CONFIG, settings); }
-    return worktree(attr, settings, entry[12..tab], data, out);
+    return worktree_checked(attr, settings, entry[12..tab], data, out, err);
 }
 
 fn get_diff_base(file: const u8[:], out: u8[>..]&, trusted: bool = false) -> bool {
     var path: u8[>..] = [];
-    return real_file(file, path) && read_blob(path, "HEAD", out, false, trusted && path == file);
+    var ignored: u8[>..] = [];
+    return real_file(file, path) && read_blob(path, "HEAD", out, ignored, false, trusted && path == file);
 }
 
-fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&) -> bool {
+fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     var revision: u8[>..] = [];
     var path: u8[>..] = [];
-    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_blob(path, revision, out, true);
+    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_blob(path, revision, out, err, true);
 }
 
-fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevision&, out: u8[>..]&) -> bool {
+fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevision&,
+                   out: u8[>..]&, err: u8[>..]&) -> bool {
     rev.head_commit.clear();
     rev.target_commit.clear();
     rev.base_commit.clear();
@@ -168,7 +170,7 @@ fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevisio
     if git_line(dir, "symbolic-ref\x00-q\x00HEAD", reference_name) {
         rev.branch.append(branch_name(reference_name));
     }
-    return read_blob(path, rev.base_commit, out, true);
+    return read_blob(path, rev.base_commit, out, err, true);
 }
 
 fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {

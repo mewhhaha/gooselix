@@ -132,8 +132,6 @@ fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
             }
         }
     }
-    let attr = vcs::read_attributes(dir, vcs::basename(actual));
-    if vcs::encoding_error(attr, err) { return false; }
     format(err, "Cannot read Git revision '", target, "'");
     false
 }

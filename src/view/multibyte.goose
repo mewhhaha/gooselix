@@ -240,7 +240,7 @@ fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
 // ISO-2022-JP. encoding_rs reports U+FFFD for these three failures.
 fn iso_control(ch: i64) -> bool { ch == 14 || ch == 15 || ch == 27 }
 
-fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document: bool) -> bool {
+fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
     let limit = unix::document_limit();
     let id = codec(name);
     if id < 0 { return false; }
@@ -255,7 +255,7 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
             if id == ISO_2022_JP {
                 if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state,ASCII_SET,out); }
                 if iso_control(ch) {
-                    if !document { return false; }
+                    if !document { unmapped = 0xfffd; return false; }
                     numeric_reference(out,0xfffd);
                     continue;
                 }
@@ -269,7 +269,7 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
             if ch != 0xe5e5 && at >= 0 { write_pair(out,at); }
             else if ch != 0xe5e5 && name != "GBK" { gb18030_encode(ch,out); }
             else if document { numeric_reference(out,ch); }
-            else { return false; }
+            else { unmapped = ch; return false; }
             continue;
         }
         if id == JIS0208 || id == SHIFT_JIS || id == ISO_2022_JP {
@@ -299,7 +299,7 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
             // Numeric references are safe in both Roman and ASCII states.
             if state == KANJI { iso_state(state,ASCII_SET,out); }
             numeric_reference(out,ch);
-        } else { return false; }
+        } else { unmapped = ch; return false; }
     }
     // Helix passes an empty final chunk to Encoder::encode_from_utf8,
     // which returns before encoding_rs can emit a trailing escape.

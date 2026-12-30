@@ -6,6 +6,7 @@ namespace vcs;
 import std;
 import platform.linux;
 import view.encoding;
+import core.chars;
 
 let ATTRIBUTES: const u8[:] =
     "check-attr\x00-z\x00crlf\x00ident\x00filter\x00eol\x00text\x00working-tree-encoding\x00--\x00";
@@ -42,19 +43,6 @@ fn attributes(result: const u8[:]) -> Attributes {
     attr.has_charset = fields[17] != "unspecified";
     if attr.has_charset { attr.charset.append(fields[17][..min(fields[17].len, attr.charset.cap)]); }
     attr
-}
-
-fn encoding_error(attr: const Attributes&, err: u8[>..]&) -> bool {
-    if !attr.has_charset { return false; }
-    if attr.charset == "set" || attr.charset == "unset" {
-        err.append("Encodings must be names, like UTF-16, and cannot be booleans.");
-        return true;
-    }
-    if encoding::for_label(attr.charset).len == 0 {
-        format(err, "The encoding named '", attr.charset, "' isn't available");
-        return true;
-    }
-    false
 }
 
 // gix_config::Boolean accepts case-insensitive names and any nonzero
@@ -151,6 +139,12 @@ fn decode_base(data: const u8[:], preferred: const u8[:], out: u8[>..]&) -> bool
 
 fn worktree(attr: const Attributes&, config: const u8[:], oid: const u8[:], data: const u8[:],
             out: u8[>..]&) -> bool {
+    var ignored: u8[>..] = [];
+    return worktree_checked(attr,config,oid,data,out,ignored);
+}
+
+fn worktree_checked(attr: const Attributes&, config: const u8[:], oid: const u8[:], data: const u8[:],
+                    out: u8[>..]&, err: u8[>..]&) -> bool {
     var expanded: u8[>..] = [];
     if attr.ident && !expand_ident(data, oid, expanded) { return false; }
     let input = if attr.ident { expanded[..] } else { data };
@@ -161,15 +155,37 @@ fn worktree(attr: const Attributes&, config: const u8[:], oid: const u8[:], data
     let text = if convert { normalized[..] } else { input };
     if attr.has_charset {
         let codec = encoding::for_label(attr.charset);
-        if codec.len == 0 { return false; }
-        // gix bypasses an explicit UTF-8 label. All other encoders require
-        // UTF-8 input, including UTF-16 labels that emit UTF-8 in encoding_rs.
-        if !encoding::utf8(codec) && !encoding::valid_utf8(text) { return false; }
-        if !encoding::utf8(codec) && !starts_with(codec, "UTF-16") {
-            let first = out.len;
-            if encoding::encode(text, codec, false, out) { return true; }
-            out.pop_n(out.len - first);
+        if codec.len == 0 {
+            if attr.charset == "set" || attr.charset == "unset" {
+                err.append("Encodings must be names, like UTF-16, and cannot be booleans.");
+            } else { format(err,"The encoding named '",attr.charset,"' isn't available"); }
             return false;
+        }
+        // gix bypasses an explicit UTF-8 label. Other encoders consume the
+        // text after ident expansion and line conversion, so error offsets
+        // refer to the transformed bytes, including any inserted CRs.
+        if !encoding::utf8(codec) {
+            let at = hx::valid_bytes(text);
+            if at < text.len {
+                let size,incomplete = encoding::invalid_unit(text,at);
+                err.append("Input was not UTF-8 encoded: ");
+                if incomplete { format(err,"incomplete utf-8 byte sequence from index ",at); }
+                else { format(err,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+                return false;
+            }
+            // UTF-16 labels emit UTF-8 in encoding_rs.
+            if !starts_with(codec,"UTF-16") {
+                let first = out.len;
+                var unmapped = -1;
+                if encoding::encode_checked(text,codec,out,false,unmapped) { return true; }
+                out.pop_n(out.len-first);
+                if unmapped >= 0 {
+                    err.append("The character '");
+                    push_utf8(err,unmapped);
+                    format(err,"' could not be mapped to the ",codec);
+                }
+                return false;
+            }
         }
     }
     if text.len > unix::document_limit() - out.len { return false; }

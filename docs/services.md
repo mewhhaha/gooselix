@@ -271,6 +271,8 @@ build/hx review clean . --dry-run
 
 `start` records the target, merge base, current commit and content hashes. `add` rejects a stale snapshot. Lines and columns start at one. Columns count Unicode characters and an explicit end column is exclusive. Use `--side base` for removed lines. A new snapshot preserves thread IDs and anchors. `list` uses quote and context matching to relocate comments after edits. The other mutation commands are `reply`, `edit`, `resolve`, `reopen` and `remove`. Run `build/hx review --help` for their arguments.
 
+If a Git working-tree conversion fails during `start` or `add --side base`, the command leaves the existing review intact. For malformed UTF-8 it reports the byte offset after Git's `ident` expansion and line-ending conversion. If the requested encoding cannot represent a character, the error identifies that character and the encoding.
+
 Comments stay in `FILE.review.json`. Edits take an exclusive lock on `FILE.review.json.lock`, validate the session and atomically replace the sidecar. The [sidecar validator](../src/term/review/schema.goose) checks field names, value types, Unicode escapes and duplicate fields before a write. It handles legacy and current versions, including positional JSON arrays and the full unsigned 64-bit range for IDs. Legacy stores migrate on write. The [anchor matcher](../src/term/review/anchor.goose) finds overlapping quotes in one pass and uses surrounding context to disambiguate repeated text. The commands do not publish comments to GitHub.
 
 ## Checks and regeneration

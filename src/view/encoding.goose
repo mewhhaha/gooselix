@@ -30,6 +30,24 @@ fn path_label(src: const u8[:], out: u8[>..]&) -> bool {
     false
 }
 
+// Size of the invalid unit starting at p, and whether it ended at EOF
+// while still a possible prefix of a valid scalar. The boundary check on
+// the second byte excludes overlong sequences, surrogates and > U+10FFFF.
+fn invalid_unit(src: const u8[:], p: i64) -> i64, bool {
+    let b = src[p];
+    if b < 194 || b > 244 { return 1,false; }
+    var end = p+1;
+    if b >= 224 && end < src.len {
+        let lo = if b == 224 { 160 } else if b == 240 { 144 } else { 128 };
+        let hi = if b == 237 { 159 } else if b == 244 { 143 } else { 191 };
+        if src[end] >= lo && src[end] <= hi {
+            end += 1;
+            if b >= 240 && end < src.len && (src[end]&192) == 128 { end += 1; }
+        }
+    }
+    return end-p,end == src.len;
+}
+
 // String::from_utf8_lossy replaces each maximal incomplete prefix with
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges
 // or JSON responses. Preserve contiguous valid spans without re-encoding.
@@ -49,15 +67,8 @@ fn append_lossy_checked(src: const u8[:], out: u8[>..]&) -> bool {
         if p-start+3 > limit-out.len { return false; }
         out.append(src[start..p]);
         push_utf8(out,0xfffd);
-        p += 1;
-        if b >= 224 && b <= 244 && p < src.len {
-            let lo = if b == 224 { 160 } else if b == 240 { 144 } else { 128 };
-            let hi = if b == 237 { 159 } else if b == 244 { 143 } else { 191 };
-            if src[p] >= lo && src[p] <= hi {
-                p += 1;
-                if b >= 240 && p < src.len && (src[p]&192) == 128 { p += 1; }
-            }
-        }
+        let size,_ = invalid_unit(src,p);
+        p += size;
         start = p;
     }
     if src.len-start > limit-out.len { return false; }
@@ -93,17 +104,25 @@ fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) 
 }
 
 fn from_utf8(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool) -> bool {
+    var ignored = -1;
+    return encode_checked(src,to,out,document,ignored);
+}
+
+// Preserve EncoderResult::Unmappable for strict callers that display the
+// offending scalar. Capacity errors have no associated character.
+fn encode_checked(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
+    unmapped = -1;
     if utf8(to) { return decode_text(src,to,out,false); }
     let units = unicode_units(to);
     if units != 0 { return encode_units(src,units,out); }
     let index = single_byte_index(to);
-    if index >= 0 { return encode_single(src,index,out,document); }
+    if index >= 0 { return encode_single(src,index,out,document,unmapped); }
     if to == "replacement" {
         if src.len > unix::document_limit()-out.len { return false; }
         out.append(src);
         return true;
     }
-    return encode_multibyte(src,to,out,document);
+    return encode_multibyte(src,to,out,document,unmapped);
 }
 
 fn identify(data: const u8[:], preferred: const u8[:], name: u8[>..]&) -> i64 {

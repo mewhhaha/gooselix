@@ -556,6 +556,37 @@ def malformed(r):
     assert sidecar.read_bytes() == raw.encode()
 
 
+def conversion_failures(r):
+    # The source document is UTF-8. Only the previously committed blobs go
+    # through these worktree conversions, on both start and add --side base.
+    cases = [
+        (b"bad \xff\xfe\n", "utf-16", "", "invalid utf-8 sequence of 1 bytes from index 4"),
+        (b"bad \xe2\x82\n", "utf-16be", "", "invalid utf-8 sequence of 2 bytes from index 4"),
+        (b"\xf0\x90\x80 ", "ASCII", "", "invalid utf-8 sequence of 3 bytes from index 0"),
+        (b"abc\xe0\xa0", "GBK", "", "incomplete utf-8 byte sequence from index 3"),
+        (b"\xf0\x90\x80", "ASCII", "", "incomplete utf-8 byte sequence from index 0"),
+        (b"\xed\xa0\x80", "EUC-JP", "", "invalid utf-8 sequence of 1 bytes from index 0"),
+        (b"\xe0\x80", "Shift_JIS", "", "invalid utf-8 sequence of 1 bytes from index 0"),
+        (b"$Id$\n\xff", "UTF-16LE", "ident text eol=crlf", "invalid utf-8 sequence of 1 bytes from index 48"),
+        ("café 日本語\n", "ISO-8859-1", "", "The character '日' could not be mapped to the windows-1252"),
+        ("🐈\n", "GBK", "", "The character '🐈' could not be mapped to the GBK"),
+        ("日本語 🐈\n", "Shift_JIS", "", "The character '🐈' could not be mapped to the Shift_JIS"),
+        (b"x\x1by", "ISO-2022-JP", "", "The character '�' could not be mapped to the ISO-2022-JP"),
+        ("valid", "", "", "The encoding named '' isn't available"),
+    ]
+    r.init({f"file{i}": blob for i, (blob, *_) in enumerate(cases)})
+    for i, (_, codec, extra, error) in enumerate(cases):
+        name = f"file{i}"
+        r.write(name, "new\n")
+        r.review("start", name)
+        before = r.saved()
+        r.write(".gitattributes", f"{name} working-tree-encoding={codec} {extra}\n")
+        r.review("start", name, error=error)
+        assert before == r.saved()
+        r.review("add", name, "--side", "base", "--line", "1", "--body", "old", error=error)
+        assert before == r.saved()
+
+
 def attributes(r):
     r.init({"mixed": "line 1\nline 2\r\nline 3\n", "ident": "id $Id$ marker\n",
             "enc": "café\n", "sub/file": "first\nsecond\n", "dir/in": "text\n"})
@@ -627,7 +658,8 @@ def main():
     args = parser.parse_args()
     checks = 0
     for test in (sessions, ambiguity, relocation_map, storage, json_compatibility, migration,
-                 deleted, directory, directory_names, errors, malformed, attributes, revisions, concurrent):
+                 deleted, directory, directory_names, errors, malformed, attributes, conversion_failures,
+                 revisions, concurrent):
         with tempfile.TemporaryDirectory() as root:
             repo = Repo(root, args.editor, args.reference)
             test(repo)

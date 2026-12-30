@@ -48,7 +48,7 @@ fn numeric_reference(out: u8[>..]&, ch: i64) {
     format(out,"&#",ch,";");
 }
 
-fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool) -> bool {
+fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
     let limit = unix::document_limit();
     var p = 0;
     while p < src.len {
@@ -59,7 +59,7 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool) ->
         while i < 128 && INDEXES[index][i] != ch { i += 1; }
         if i < 128 { out.push((128+i) as u8); }
         else if document && q > p+1 { numeric_reference(out,ch); }
-        else { return false; }
+        else { unmapped = ch; return false; }
         p = q;
     }
     return out.len <= limit;
