@@ -11,6 +11,9 @@ struct Reader {
     header: bool = false,
     list: bool = false,
     pos: i64 = 0,
+    // Preserve quoted path components for consumers building a tree.
+    key_start: i64 = 0,
+    key_end: i64 = 0,
     start: i64 = 0,
     end: i64 = 0,
     error: bool = false,
@@ -232,7 +235,9 @@ fn next(text: const u8[:], r: Reader&) -> bool {
         let end = key_end(text,r.pos+width,']');
         if end < 0 || (r.list && (end+1 >= text.len || text[end+1] != ']')) { return false; }
         r.section.clear();
-        if !dotted(text[r.pos+width..end],r.section) { return false; }
+        r.key_start = r.pos+width;
+        r.key_end = end;
+        if !dotted(text[r.key_start..r.key_end],r.section) { return false; }
         r.pos = end+width;
         while r.pos < text.len && (text[r.pos] == ' ' || text[r.pos] == '\t') { r.pos += 1; }
         if r.pos < text.len && text[r.pos] != '#' && text[r.pos] != '\n' && text[r.pos] != '\r' { return false; }
@@ -240,7 +245,9 @@ fn next(text: const u8[:], r: Reader&) -> bool {
         r.end = r.pos;
     } else {
         let eq = key_end(text,r.pos,'=');
-        if eq < 0 || !dotted(text[r.pos..eq],r.key) { return false; }
+        r.key_start = r.pos;
+        r.key_end = eq;
+        if eq < 0 || !dotted(text[r.key_start..r.key_end],r.key) { return false; }
         r.start = eq+1;
         while r.start < text.len && (text[r.start] == ' ' || text[r.start] == '\t') { r.start += 1; }
         r.end = value_end(text,r.start,false);

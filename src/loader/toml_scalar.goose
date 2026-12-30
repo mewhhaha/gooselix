@@ -1,0 +1,98 @@
+// TOML 1.1 scalars used when loading editor settings through the same
+// typed visitor as :set. Preserve the distinction between 1 and 1.0.
+namespace toml;
+import std;
+
+fn decimal_digits(raw: const u8[:], at: i64) -> i64 {
+    if at >= raw.len || !ascii::is_digit(raw[at]) { return -1; }
+    var p = at+1;
+    while p < raw.len {
+        if raw[p] == '_' {
+            if p+1 == raw.len || !ascii::is_digit(raw[p+1]) { return -1; }
+            p += 1;
+        } else if !ascii::is_digit(raw[p]) { break; }
+        p += 1;
+    }
+    p
+}
+
+fn float_value(raw: const u8[:]) -> f64, bool {
+    if raw.len == 0 { return 0.0,false; }
+    let at = if raw[0] == '-' || raw[0] == '+' { 1 } else { 0 };
+    if raw[at..] == "nan" || raw[at..] == "inf" { return parse_flt(raw); }
+    var p = decimal_digits(raw,at);
+    if p < 0 || p == raw.len || (raw[at] == '0' && p > at+1) { return 0.0,false; }
+    if raw[p] == '.' {
+        p = decimal_digits(raw,p+1);
+        if p < 0 { return 0.0,false; }
+    }
+    if p < raw.len && (raw[p] == 'e' || raw[p] == 'E') {
+        p += 1;
+        if p < raw.len && (raw[p] == '+' || raw[p] == '-') { p += 1; }
+        p = decimal_digits(raw,p);
+    }
+    if p != raw.len { return 0.0,false; }
+    if !contains(raw,'_') { return parse_flt(raw); }
+    var number: u8[>..] = [];
+    for c in raw { if c != '_' { number.push(c); } }
+    parse_flt(number)
+}
+
+fn two_digits(s: const u8[:], at: i64, maximum: i64) -> i64 {
+    if at+2 > s.len || !ascii::is_digit(s[at]) || !ascii::is_digit(s[at+1]) { return -1; }
+    let n: i64 = 10*(s[at]-'0') + (s[at+1]-'0');
+    return if n <= maximum { n } else { -1 };
+}
+
+fn date_valid(raw: const u8[:]) -> bool {
+    if raw.len < 10 || raw[4] != '-' || raw[7] != '-' { return false; }
+    let high = two_digits(raw,0,99);
+    let low = two_digits(raw,2,99);
+    let month = two_digits(raw,5,12);
+    if high < 0 || low < 0 || month < 1 { return false; }
+    let leap = low%4 == 0 && (low != 0 || high%4 == 0);
+    let days = [31,if leap { 29 } else { 28 },31,30,31,30,31,31,30,31,30,31];
+    two_digits(raw,8,days[month-1]) > 0
+}
+
+// Conversion from toml::Value into a String uses the canonical datetime
+// spelling. Seconds are optional and precision stops at nanoseconds.
+fn datetime(raw: const u8[:], out: u8[>..]&) -> bool {
+    if raw.len < 5 { return false; }
+    let date = raw[4] == '-';
+    var p = 0;
+    if date {
+        if !date_valid(raw) { return false; }
+        out.append(raw[..10]);
+        if raw.len == 10 { return true; }
+        if raw[10] != 'T' && raw[10] != 't' && raw[10] != ' ' { return false; }
+        out.push('T');
+        p = 11;
+    }
+    if raw.len < p+5 || raw[p+2] != ':' ||
+       two_digits(raw,p,23) < 0 || two_digits(raw,p+3,59) < 0 { return false; }
+    out.append(raw[p..p+5]);
+    p += 5;
+    if p < raw.len && raw[p] == ':' {
+        if two_digits(raw,p+1,60) < 0 { return false; }
+        out.append(raw[p..p+3]);
+        p += 3;
+        if p < raw.len && raw[p] == '.' {
+            let at = p;
+            p += 1;
+            while p < raw.len && ascii::is_digit(raw[p]) { p += 1; }
+            if p == at+1 { return false; }
+            var end = min(p,at+10);
+            while end > at+2 && raw[end-1] == '0' { end -= 1; }
+            out.append(raw[at..end]);
+        }
+    }
+    if p == raw.len { return true; }
+    if !date { return false; }
+    if raw[p..] == "z" || raw[p..] == "Z" { out.push('Z'); return true; }
+    if p+6 != raw.len || (raw[p] != '-' && raw[p] != '+') || raw[p+3] != ':' ||
+       two_digits(raw,p+1,23) < 0 || two_digits(raw,p+4,59) < 0 { return false; }
+    if raw[p..] == "-00:00" { out.append("+00:00"); }
+    else { out.append(raw[p..]); }
+    true
+}

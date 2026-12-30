@@ -2,6 +2,8 @@ import os;
 import core.editor_config;
 import loader.editorconfig;
 import loader.toml;
+import loader.toml_tree;
+import stdx.json_tree;
 import loader.glob;
 import view.document;
 
@@ -88,9 +90,76 @@ fn test_toml_strings() {
     }
 }
 
+fn test_toml_tree() {
+    var t = toml::Tree {};
+    let doc = toml::document(t,"[a.b]\n\"c.d\"=0o11\n[a]\nq={a.b=true, text='🌍', tags=[1, 2,]}\ndate=2024-02-29 12:34:56.7890000009z\nf=+1_2.5e-1\n[[a.items]]\nvalue='one'\n[[a.items]]\nvalue='two'\n");
+    assert(doc == 0);
+    var nodes: json::WireNode[>..] = [];
+    toml::values(t,nodes);
+    let obj .= json::member(nodes[doc],"a");
+    let n,valid = json::as_i64(json::member(json::member(obj,"b"),"c.d"));
+    assert(valid && n == 9);
+    let flag,good = json::as_bool(json::member(json::member(json::member(obj,"q"),"a"),"b"));
+    assert(good && flag);
+    let str,ok = json::as_string(json::member(json::member(obj,"q"),"text"));
+    assert(ok && str == "🌍");
+    let when,date = json::as_string(json::member(obj,"date"));
+    assert(date && when == "2024-02-29T12:34:56.789Z");
+    let number,decimal = json::as_f64(json::member(obj,"f"));
+    assert(decimal && number == 1.25);
+    let items .= json::member(obj,"items");
+    guard items else { assert(false); return; }
+    let one .= items.first;
+    guard one else { assert(false); return; }
+    let second,present = json::as_string(json::member(one.next,"value"));
+    assert(present && second == "two");
+
+    for invalid in ["a=1\na=2", "[a]\n[a]", "a.b=1\n[a]", "a={b=1,b=2}", "a={}\na.x=1", "a=1\na.b=1",
+                    "a.b=1\na=2", "a=[1,,2]", "a=0b10.1", "a=1_2e+", "a=-01.2", "a=2021-02-29", "a=25:30"] {
+        var bad = toml::Tree {};
+        assert(toml::document(bad,invalid) < 0);
+    }
+}
+
+fn test_toml_merge() {
+    var t = toml::Tree {};
+    let a = toml::document(t,"shell=['a']\nkeep=true\nopts={a=1, b=2, x={p=1, q=2}}\n[[language]]\nname='toml'\nargs=['fmt']\n[[language]]\nname='goose'\n");
+    let b = toml::document(t,"opts={a=3, x={p=2}}\nshell=['b', 'c']\nmore=0\n[[language]]\nname='toml'\ncommand='taplo'\n[[language]]\nname='rust'\n");
+    assert(a == 0 && b > 0);
+    toml::merge(t,a,b,3);
+    assert(t.entries[a].count == 5 && toml::member(t,a,"more") > 0);
+    let list = toml::member(t,a,"language");
+    assert(t.entries[list].count == 3);
+    let goose = t.entries[list].first;
+    let merged = t.entries[goose].next;
+    assert(t.entries[merged].next == t.entries[list].last);
+    assert(toml::member(t,merged,"args") > 0 && toml::member(t,merged,"command") > 0);
+    let shell = toml::member(t,a,"shell");
+    assert(t.entries[shell].count == 3);
+    var nodes: json::WireNode[>..] = [];
+    toml::values(t,nodes);
+    let last,ok = json::as_string(nodes[t.entries[shell].last]);
+    assert(ok && last == "c");
+    let opts .= json::member(nodes[a],"opts");
+    let changed,number = json::as_i64(json::member(opts,"a"));
+    assert(number && changed == 3 && json::member(opts,"b") != null);
+    let x .= json::member(opts,"x");
+    assert(json::member(x,"p") != null && json::member(x,"q") != null);
+
+    // Replacing a table at the limit drops omitted fields.
+    var shallow = toml::Tree {};
+    let prior = toml::document(shallow,"x={a=1, b=2}\ny=1");
+    let later = toml::document(shallow,"x={a=2}\ny=3");
+    toml::merge(shallow,prior,later,1);
+    assert(toml::member(shallow,toml::member(shallow,prior,"x"),"b") < 0);
+    assert(shallow.entries[toml::member(shallow,prior,"y")].value == 3);
+}
+
 fn main() {
     test_toml_integer();
     test_toml_strings();
+    test_toml_tree();
+    test_toml_merge();
     test_globs();
     test_editor_config();
     print("loader tests passed");
