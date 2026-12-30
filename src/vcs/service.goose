@@ -24,9 +24,9 @@ var status_version: i64 = -1;
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
 fn git_pending() -> bool {
-    if status_job.handle > 0 { return true; }
+    if status_job.handle > 0 || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
     for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
-    for &doc in documents { if doc.git.queued >= 0 { return true; } }
+    for &doc in documents { if doc.git.queued >= 0 || doc.git.diff.pending.deadline >= 0 { return true; } }
     false
 }
 
@@ -52,12 +52,19 @@ fn git_hunks(file: const u8[:]) -> const vcs::Hunk[:] {
     vcs::hunks(documents[index].git.diff)
 }
 
+fn suspend_git() {
+    let now = rpc::now();
+    vcs::suspend_diff(git_diff, now);
+    for &doc in documents { vcs::suspend_diff(doc.git.diff, now); }
+    vcs::reap_jobs(true);
+}
+
 fn stop_git() {
     for lookup in lookups { vcs::cancel_job(lookup.job); }
     vcs::cancel_job(status_job);
-    vcs::reap_jobs(true);
     vcs::reset(git_diff);
     for &doc in documents { vcs::release_cache(doc.git); }
+    vcs::reap_jobs(true);
 }
 
 fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool = false) {
@@ -142,12 +149,12 @@ fn poll_git(flush: bool) {
         }
     }
     let now = rpc::now();
-    if vcs::poll(active_diff(), buffer.text, now, flush) { event::request_redraw(redraw); }
+    if vcs::poll(active_diff(), buffer.text, now, flush, git_async) { event::request_redraw(redraw); }
     // Diff at most one hidden document per turn. Its snapshot includes
     // unsaved edits from any source, including workspace/applyEdit.
     if !flush {
         for &doc, i in documents {
-            if i != foreground && vcs::poll(doc.git.diff, stored(doc.text), now) {
+            if i != foreground && vcs::poll(doc.git.diff, stored(doc.text), now, false, git_async) {
                 event::request_redraw(redraw);
                 break;
             }

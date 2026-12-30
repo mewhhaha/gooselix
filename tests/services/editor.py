@@ -246,6 +246,31 @@ class Session(terminal.Terminal):
         self.finish()
         self.assertEqual(self.source.read_text(), "changed outside\n")
 
+    def test_background_git_hunks(self):
+        # The result exceeds one worker socket's buffer. Wait for the
+        # complete gutter publication, then edit while another revision is
+        # pending and request a synchronous hunk jump.
+        self.env["GOOSELIX_LSP"] = ""
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion = false\n")
+        original = "header\n" + "".join(f"BASE{i:05}\nkeep{i:05}\n" for i in range(24000))
+        path = self.file("large.txt", original.encode())
+        Motions.git(self, "init", "--initial-branch=large")
+        Motions.git(self, "add", path.name)
+        Motions.git(self, "commit", "-m", "Original")
+        path.write_text(original.replace("BASE", "EDIT"))
+        self.start(path.name)
+        self.expect("▍EDIT00000".encode())
+        self.send(b"]g:diffget\r")
+        self.expect(b"Reset 1 change")
+        self.send(b"ggAtyping\x1b[27u")
+        self.expect(b"headertyping")
+        self.send(b"]g:diffget\r")
+        self.expect(b"Reset 1 change")
+        self.send(b":wq\r")
+        self.finish()
+        expected = "headertyping\nBASE00000\nkeep00000\nBASE00001\nkeep00001\nEDIT00002\n"
+        self.assertTrue(path.read_text().startswith(expected))
+
     def test_background_git(self):
         Motions.git(self, "init", "--initial-branch=background")
         Motions.git(self, "add", "main.rs")

@@ -4,6 +4,7 @@
 namespace vcs;
 
 import vcs.diff;
+import vcs.diff.task;
 import event.debounce;
 import slice_pool;
 
@@ -14,7 +15,6 @@ let DIFF_DEBOUNCE_TIME_ASYNC = 96;
 // reset() returns them to their pools when a baseline is replaced.
 var blobs = slice_pool<u8> {};
 var lines = slice_pool<i64> {};
-var changes = slice_pool<Hunk> {};
 
 struct Span { start: i64 = 0, end: i64 = 0 }
 
@@ -40,6 +40,7 @@ struct DiffWorker {
     ready: bool = false,
     pending: event::Debounce = event::Debounce {},
     blocking: bool = false,
+    task: DiffTask = DiffTask {},
 }
 
 struct Cache {
@@ -54,6 +55,7 @@ fn offsets(worker: const DiffWorker&) -> const i64[:] { lines.items[worker.offse
 fn hunks(worker: const DiffWorker&) -> const Hunk[:] { changes.items[worker.hunks.start..worker.hunks.end] }
 
 fn reset(worker: DiffWorker&) {
+    cancel_diff(worker.task);
     pool_free(blobs, worker.base);
     pool_free(lines, worker.offsets);
     pool_free(changes, worker.hunks);
@@ -94,18 +96,41 @@ fn update_diff_base(worker: DiffWorker&, base: const u8[:], now: i64) {
 
 fn update_document(worker: DiffWorker&, now: i64, synchronous: bool) {
     if !worker.ready { return; }
+    cancel_diff(worker.task);
     worker.blocking = worker.blocking || synchronous;
     event::schedule(worker.pending, now, if worker.blocking {
         DIFF_DEBOUNCE_TIME_SYNC
     } else { DIFF_DEBOUNCE_TIME_ASYNC });
 }
 
-fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false) -> bool {
-    if !worker.ready || worker.pending.deadline < 0 || (!flush && !event::due(worker.pending, now)) {
+fn suspend_diff(worker: DiffWorker&, now: i64) {
+    if worker.task.pid <= 0 { return; }
+    cancel_diff(worker.task);
+    event::schedule(worker.pending, now, 0);
+}
+
+fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, background: bool = false) -> bool {
+    if worker.task.pid > 0 {
+        if !collect_diff(worker.task, flush) { return false; }
+        pool_free(changes, worker.hunks);
+        let task = worker.task;
+        worker.valid = task.count >= 0;
+        worker.hunks = if task.count > 0 { Span { task.at, task.at + task.count } } else { Span {} };
+        worker.task = DiffTask {};
+        worker.generation++;
+        return true;
+    }
+    if !worker.ready || worker.pending.deadline < 0 || (!flush && worker.pending.deadline > now) {
         return false;
     }
+    // Keep quick comparisons in the editor. A long document or many short
+    // lines can make interning and hunk computation span multiple frames.
+    let large = doc.len + bytes(worker.base).len >= 256 * 1024 || offsets(worker).len >= 8192;
+    let spawn = background && large && !flush;
+    if spawn && running_diffs >= MAX_DIFF_TASKS { return false; }
     event::dismiss(worker.pending);
     worker.blocking = false;
+    if spawn && submit_diff(worker.task, bytes(worker.base), offsets(worker), doc) { return false; }
     var out: Hunk[>..] = [];
     worker.valid = perform_diff(bytes(worker.base), offsets(worker), doc, out);
     pool_free(changes, worker.hunks);

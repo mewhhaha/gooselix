@@ -306,6 +306,7 @@ fn interactive(e: Editor&) -> bool {
     var paste_at = 0;
     while !e.quit {
         if e.suspended {
+            if e.service_active { svc::suspend_git(); }
             restore(tty,frame);
             let _ = unix::hx_suspend();
             if !raw(tty) { fail(e,"Unable to restore terminal"); return false; }

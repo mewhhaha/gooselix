@@ -4,6 +4,7 @@ namespace vcs;
 
 import vcs.git;
 import platform.linux;
+import vcs.process;
 
 enum Step { Idle, Head, Tree, Blob, Attributes, AutoCRLF, Root, Drivers, Status, IndexBlobs, Complete }
 root struct GitJob {
@@ -17,27 +18,11 @@ root struct GitJob {
     queries: u8[>..] = [], written: i64 = 0,
 }
 
-var retiring: i64[>..] = [];
-
-fn reap_jobs(wait: bool = false) {
-    var p = 0;
-    for pid in retiring {
-        if unix::hx_wait(pid, if wait { 1 } else { 0 }) == -11 {
-            retiring[p] = pid;
-            p++;
-        }
-    }
-    retiring.pop_n(retiring.len - p);
-}
-
 fn release_job(job: GitJob&) {
     if proc::alive(job.handle) {
         let pid = proc::children[job.handle - 1].pid;
         proc::release(job.handle);
-        if unix::hx_wait(pid, 0) == -11 {
-            let _ = unix::hx_stop(pid, 1);
-            retiring.push(pid);
-        }
+        retire_child(pid);
     }
     job.handle = 0;
 }
@@ -203,7 +188,7 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
             let _ = unix::hx_poll(child.io, child.err, if job.written < job.queries.len { 5 } else { 1 }, 25);
             continue;
         }
-        let code = unix::hx_wait(child.pid, 0);
+        let code = wait_child(child.pid, false);
         if code == -11 {
             if !wait { break; }
             sleep_ms(1);

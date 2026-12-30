@@ -635,6 +635,32 @@ fn test_diagnostics() {
     svc::clear_result();
 }
 
+fn snippet_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var out: u8[>..] = [];
+    for line in split(input, 0) {
+        let options, source, ok = split_once(line, 1);
+        if !ok { continue; }
+        let ctx = snippet::Context { indent: options[3..], newline: if options[1] == 'c' { "\r\n" } else { "\n" },
+            spaces: options[0] != 't', tab_width: 4, at_newline: options[2] == 'y', .. };
+        var rendered = snippet::Rendered {};
+        if snippet::render(source, ctx, rendered) {
+            out.append(rendered.text);
+            out.push(1);
+            var prev = -1;
+            for stop in rendered.stops {
+                if prev >= 0 && prev != stop.id { out.push('/'); }
+                format(out, stop.start, ",", stop.end, ";");
+                prev = stop.id;
+            }
+            if prev >= 0 { out.push('/'); }
+        } else { out.push(2); }
+        out.push(0);
+    }
+    write_stdout(out);
+}
+
 fn test_snippet_parser() {
     var nodes: snippet::Element[>..] = [];
     let src = "$1 ${1:foo ${2:bar}}$0";
@@ -2770,6 +2796,73 @@ fn test_large_diffs() {
     vcs::reset(other);
 }
 
+fn test_background_diffs() {
+    // More changed lines than fit in the worker's socket or a single
+    // receive budget. The parent must still accept edits immediately.
+    var base: u8[>..] = [];
+    var edit: u8[>..] = [];
+    let count = 36000;
+    for i in count {
+        format(base, "old ", i, "\n", i, "\n");
+        format(edit, "new ", i, "\n", i, "\n");
+    }
+    var worker = vcs::DiffWorker {};
+    vcs::update_diff_base(worker, base, 0);
+    assert(vcs::poll(worker, base, 0));
+    assert(worker.generation == 1 && worker.valid);
+    vcs::update_document(worker, 0, false);
+    assert(!vcs::poll(worker, edit, 96, false, true));
+    let canceled = worker.task.pid;
+    assert(canceled > 0 && unix::hx_poll(worker.task.fd, -1, 1, 4000) > 0);
+    assert(!vcs::poll(worker, edit, 96, false, true));
+    assert(worker.task.count == count && worker.task.received < count);
+    assert(worker.generation == 1 && vcs::hunks(worker).len == 0);
+    vcs::update_document(worker, 100, false);
+    assert(worker.task.pid < 0 && !vcs::poll(worker, base, 195, false, true));
+    vcs::reap_jobs(true);
+    assert(unix::hx_wait(canceled, 0) == -10 && vcs::running_diffs == 0);
+    assert(!vcs::poll(worker, base, 196, false, true));
+    assert(worker.task.pid > 0);
+    assert(vcs::poll(worker, base, 196, true, true));
+    assert(worker.generation == 2 && worker.valid && vcs::hunks(worker).len == 0);
+
+    // Keep at most two CPU workers alive. A third revision stays pending,
+    // the explicit hunk motion drains the first result before waiting.
+    var other = vcs::DiffWorker {};
+    vcs::update_diff_base(other, base, 0);
+    vcs::update_diff_base(svc::git_diff, base, 0);
+    vcs::update_document(worker, 200, false);
+    assert(!vcs::poll(worker, edit, 296, false, true));
+    assert(!vcs::poll(other, edit, 296, false, true));
+    assert(vcs::running_diffs == 2);
+    assert(!vcs::poll(svc::git_diff, edit, 296, false, true));
+    assert(svc::git_diff.task.pid < 0 && svc::git_diff.pending.deadline >= 0);
+    assert(vcs::poll(worker, edit, 296, true, true));
+    assert(worker.generation == 3 && worker.valid && vcs::hunks(worker).len == count);
+    for h, i in vcs::hunks(worker) {
+        assert(h == vcs::Hunk { 2*i, 2*i+1, 2*i, 2*i+1 });
+    }
+    assert(!vcs::poll(svc::git_diff, edit, 296, false, true));
+    assert(svc::git_diff.task.pid > 0 && vcs::running_diffs == 2);
+    let replaced = other.task.pid;
+    vcs::update_diff_base(other, "new base\n", 300);
+    assert(vcs::poll(other, "new base\n", 300, false, true));
+    assert(other.valid && vcs::hunks(other).len == 0);
+    vcs::reset(worker);
+    vcs::reset(other);
+
+    let suspended = svc::git_diff.task.pid;
+    svc::suspend_git();
+    assert(vcs::running_diffs == 0 && svc::git_diff.pending.deadline >= 0);
+    assert(unix::hx_wait(suspended, 0) == -10 && unix::hx_wait(replaced, 0) == -10);
+    assert(!vcs::poll(svc::git_diff, edit, rpc::now(), false, true));
+    let closing = svc::git_diff.task.pid;
+    assert(closing > 0 && unix::hx_poll(svc::git_diff.task.fd, -1, 1, 4000) > 0);
+    svc::stop_git();
+    assert(vcs::running_diffs == 0 && vcs::retiring.len == 0);
+    assert(unix::hx_wait(closing, 0) == -10);
+}
+
 fn test_index_batches() {
     var queries: u8[>..] = [];
     assert(vcs::index_queries(" D old name\x00?? b\x00", queries));
@@ -3321,6 +3414,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--snippets" { snippet_cases(); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
@@ -3405,6 +3499,7 @@ fn main() {
     test_breakpoint_prompts();
     test_dap_restarts();
     test_large_diffs();
+    test_background_diffs();
     test_index_batches();
     test_link_ranges();
     test_dap_lifecycle();
