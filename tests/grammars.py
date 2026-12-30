@@ -103,6 +103,54 @@ class GrammarCLI(Sandbox):
             self.assertIn("1/2 grammars ready", output)
             self.assertEqual(version.read_text(), "first\n")
 
+    def test_worker_limit_and_completion(self):
+        # Record concurrent Git initializations in one append-only ledger.
+        # The first pair waits for one another, without a timing threshold.
+        wrapper = self.file("bin/git", b"""#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+if sys.argv[1] == "init":
+    ledger = Path(os.environ["LEDGER"])
+    def record(event):
+        with ledger.open("a") as out:
+            print(event, Path.cwd().name, os.getppid(), file=out)
+    record("start")
+    end = time.monotonic() + 5
+    while ledger.read_text().count("start") < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    record("end")
+os.execv(os.environ["REAL_GIT"], sys.argv)
+""")
+        wrapper.chmod(0o755)
+        ledger = self.file("ledger")
+        self.env.update(REAL_GIT=shutil.which("git"), PATH=str(wrapper.parent) + ":" + self.env["PATH"],
+                        LEDGER=str(ledger), GOOSELIX_GRAMMAR_JOBS="2")
+        names = [f"sample{i}" for i in range(7)]
+        self.config.write_text("".join(self.grammar(name) for name in names))
+        self.env["GOOSELIX_GRAMMARS"] = ",".join(names)
+        self.assertIn("7/7 grammars ready", self.command("--strict", "-g", "fetch"))
+        active = set()
+        seen = set()
+        peak = 0
+        for line in ledger.read_text().splitlines():
+            event, name, pid = line.split()
+            if event == "start":
+                seen.add(name)
+                active.add(pid)
+                peak = max(peak, len(active))
+            else:
+                active.remove(pid)
+        self.assertEqual(peak, 2)
+        self.assertEqual(seen, set(names))
+        self.assertFalse(active)
+        for name in names:
+            self.assertEqual((self.sources / name / "version").read_text(), "first\n")
+        self.env["GOOSELIX_GRAMMAR_JOBS"] = "1"
+        self.assertIn("7/7 grammars ready", self.command("--strict", "-g", "fetch"))
+        for setting in ["0", "-1", "bad", "33"]:
+            self.env["GOOSELIX_GRAMMAR_JOBS"] = setting
+            self.assertIn("GOOSELIX_GRAMMAR_JOBS", self.command("-g", "fetch", rc=1))
+
     def test_fetch_skips_local_sources(self):
         self.config.write_text('use-grammars = { only = ["local"] }\n'
                                '[[grammar]]\nname="local"\nsource={path="future"}\n')

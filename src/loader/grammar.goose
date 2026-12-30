@@ -350,9 +350,81 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     return write_file_atomic(stamp_path,stamp);
 }
 
+fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) -> bool {
+    var cwd: u8[>..] = [];
+    if source.local.len > 0 {
+        if !path::canonicalize(source.local,cwd) { return false; }
+    } else { path::join(sources,source.name,cwd); }
+    return if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dest) };
+}
+
+// Each worker reads its own copy-on-write snapshot of the plan. Compilers
+// only write to their grammar's output and use process-specific temporary
+// names. The parent collects exit codes by PID, even after strict failures.
+struct Job { pid: i64, grammar: i64 }
+
+fn run_parallel(action: const u8[:], plan: const Plan&, filter: const u8[:],
+                sources: const u8[:], dest: const u8[:], jobs: i64) -> i64, i64 {
+    var active: Job[..32] = [];
+    var total = 0;
+    var failed = 0;
+    var next = 0;
+    while next < plan.grammars.len || active.len > 0 {
+        while next < plan.grammars.len && active.len < jobs {
+            let i = next;
+            next += 1;
+            let source .= plan.grammars[i];
+            if action == "fetch" && source.local.len > 0 { continue; }
+            if !selected(plan,source.name,filter) { continue; }
+            total += 1;
+            print(action," ",source.name);
+            flush_stdout();
+            var fd: i32[1] = [-1];
+            let pid = if jobs > 1 { unix::hx_writer_start(fd[..]) } else { -1 };
+            if pid == 0 {
+                // Grammar commands run before editor services start. Keep
+                // wtime's preopened directories for read_file and stat.
+                let _ = unix::hx_close(fd[0]);
+                let ok = run_one(action,source,sources,dest);
+                flush_stdout();
+                unix::hx_writer_exit(if ok { 0 } else { 1 });
+                abort("grammar worker did not exit");
+            } else if pid > 0 {
+                let _ = unix::hx_close(fd[0]);
+                active.push(Job { pid:pid, grammar:i });
+            } else if !run_one(action,source,sources,dest) {
+                print(action," failed for ",source.name);
+                failed += 1;
+            }
+        }
+        let count = active.len;
+        var keep = 0;
+        for job in active {
+            let code = unix::hx_wait(job.pid,if count == 1 { 1 } else { 0 });
+            if code == -11 || code == -4 {
+                active[keep] = job;
+                keep += 1;
+            } else if code != 0 {
+                print(action," failed for ",plan.grammars[job.grammar].name);
+                failed += 1;
+            }
+        }
+        active.pop_n(count-keep);
+        if count > 1 && count == keep { sleep_ms(2); }
+    }
+    return total,failed;
+}
+
 fn run(action: const u8[:], languages: const u8[:] = "", strict: bool = true) -> bool {
     if action != "fetch" && action != "build" { print("Expected fetch or build"); return false; }
     var dir: u8[>..] = [];
+    var jobs = 4;
+    var setting: u8[>..] = [];
+    if env("GOOSELIX_GRAMMAR_JOBS",setting) && setting.len > 0 {
+        let n,ok = parse_int(setting,10);
+        if !ok || n < 1 || n > 32 { print("Expected GOOSELIX_GRAMMAR_JOBS between 1 and 32"); return false; }
+        jobs = n;
+    }
     var git: u8[>..] = [];
     if !proc::which("git",git) { print("Git is required for grammar commands"); return false; }
     if !runtime(dir) { print("Cannot locate runtime directory"); return false; }
@@ -374,21 +446,7 @@ fn run(action: const u8[:], languages: const u8[:] = "", strict: bool = true) ->
     if action == "fetch" {
         if !fetch_bindings(sources) { return false; }
     } else if !compile_driver(sources,dir) { return false; }
-    var total = 0;
-    var failed = 0;
-    for &source in plan.grammars {
-        if action == "fetch" && source.local.len > 0 { continue; }
-        if !selected(plan,source.name,filter) { continue; }
-        var cwd: u8[>..] = [];
-        if source.local.len > 0 {
-            if !path::canonicalize(source.local,cwd) { return false; }
-        } else { path::join(sources,source.name,cwd); }
-        print(action," ",source.name);
-        flush_stdout();
-        let ok = if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dir) };
-        if !ok { print(action," failed for ",source.name); failed += 1; }
-        total += 1;
-    }
+    let total,failed = run_parallel(action,plan,filter,sources,dir,jobs);
     print(total - failed,"/",total," grammars ready");
     return !strict || failed == 0;
 }

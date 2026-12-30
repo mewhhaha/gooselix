@@ -388,6 +388,9 @@ failures and continue working on the rest of the selection. Add `--strict`
 to return a nonzero exit status for any failed grammar. Errors that stop
 the whole job, including an invalid configuration, a missing Git installation
 or a failed parser runtime checksum, always return a nonzero status.
+Independent grammar jobs run in parallel, with four workers by default.
+Set `GOOSELIX_GRAMMAR_JOBS` to a number from 1 through 32 to change
+that limit. Use 1 for a serial build on machines with limited memory.
 
 The runtime is the first configured value of `GOOSELIX_RUNTIME` or
 `HELIX_RUNTIME`, falling back to `$XDG_CONFIG_HOME/gooselix/runtime`.
