@@ -5,6 +5,7 @@ namespace hx;
 import std;
 import core.syntax.layer_range;
 import core.comment;
+import core.comment.tokens;
 import core.indent.query;
 import core.line_ending;
 import core.selection;
@@ -29,8 +30,8 @@ fn comment_language(text: const u8[:], pos: i64, document: i64, revision: i64 = 
         let id = syntax::language_id(layer.language);
         if id < 0 { continue; }
         let lang = syntax::language(id);
-        if lang.comment_tokens.len > 0 { line = id; }
-        if lang.block_start.len > 0 { blocks = id; }
+        if lang.has_comments { line = id; }
+        if lang.has_blocks { blocks = id; }
     }
     if line >= 0 { return line; }
     if blocks >= 0 { return blocks; }
@@ -41,14 +42,13 @@ fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd:
                    language: i64, t: Transaction&, revision: i64 = -1) {
     let pos = cursor(text,ranges[primary]);
     let id = comment_language(text,pos,language,revision);
-    if id < 0 {
-        comment_command(text,ranges,cmd,"","","","",t);
-        return;
-    }
     let lang = syntax::language(id);
-    let found = get_comment_token(text,line_start(text,pos),lang.comment_tokens);
-    let line = if found.len > 0 { found } else { lang.comment };
-    comment_command(text,ranges,cmd,line,lang.block_start,lang.block_end,lang.block_tokens,t);
+    let found,matched = comment_match(text,line_start(text,pos),lang.comment_tokens);
+    let style = CommentStyle {
+        line: if matched { found } else { lang.comment }, has_line: lang.comment_tokens.len > 0,
+        blocks: lang.block_tokens, has_blocks: lang.has_blocks
+    };
+    comment_command(text,ranges,cmd,style,t);
 }
 
 // Unlike comment toggling, J resolves the layer at the first byte of
@@ -80,15 +80,16 @@ fn join_selections(text: const u8[:], ranges: const Range[:], language: i64, sel
         let id = join_language(tree,text,first.start,language);
         let tokens = if id < 0 { "" } else { syntax::language(id).comment_tokens };
         let begin = join_skip(text,first.start,first.end);
-        var current = comment_leader(text,begin,first.end,tokens);
+        var current = text[begin..begin+max(0,comments::leader(text[begin..],tokens))];
         var row = first;
         while row.lf < text.len {
             let from = row.end;
             let _ = seek_line(text,row,row.lf+1,revision);
             var to = join_skip(text,row.start,row.end);
-            let token = comment_leader(text,to,row.end,tokens);
-            if token.len > 0 {
-                if token == current { to = join_skip(text,to+token.len,row.end); }
+            let length = comments::leader(text[to..],tokens);
+            if length >= 0 {
+                let token = text[to..to+length];
+                if token == current { to = join_skip(text,to+length,row.end); }
                 else { current = token; }
             }
             if from > previous {

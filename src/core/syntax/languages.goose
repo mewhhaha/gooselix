@@ -5,6 +5,7 @@ namespace syntax;
 
 import std;
 import core.chars;
+import core.comment.tokens;
 import core.syntax.config;
 import core.search.compiler;
 import core.search.program;
@@ -64,7 +65,8 @@ fn property(f: Field, fallback: const u8[:]) -> const u8[:] {
 fn language(id: i64) -> Language {
     var lang = Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
-        comment:"",comment_tokens:"",block_start:"",block_end:"",block_tokens:"",text_width:-1,
+        comment:"",comment_tokens:"",has_comments:false,block_start:"",block_end:"",block_tokens:"",
+        has_blocks:false,text_width:-1,
         formatter:"",arguments:"",auto_format:false,pairs:"inherit",grammar:"",injection_regex:"",
         soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };
@@ -78,14 +80,15 @@ fn language(id: i64) -> Language {
     lang.globs = property(row.globs,lang.globs);
     lang.shebangs = property(row.shebangs,lang.shebangs);
     lang.unit = property(row.unit,lang.unit);
+    lang.has_comments = lang.has_comments || row.comment_tokens.start >= 0;
+    lang.has_blocks = lang.has_blocks || row.block_tokens.start >= 0;
     lang.comment_tokens = property(row.comment_tokens,lang.comment_tokens);
     lang.block_tokens = property(row.block_tokens,lang.block_tokens);
-    let line,_,_ = split_once(lang.comment_tokens,'\n');
-    let left,rest,_ = split_once(lang.block_tokens,'\n');
-    let right,_,_ = split_once(rest,'\n');
-    lang.comment = line;
-    lang.block_start = left;
-    lang.block_end = right;
+    var at = 0;
+    lang.comment = comments::next(lang.comment_tokens,at);
+    at = 0;
+    lang.block_start = comments::next(lang.block_tokens,at);
+    lang.block_end = comments::next(lang.block_tokens,at);
     lang.formatter = property(row.formatter,lang.formatter);
     lang.arguments = property(row.arguments,lang.arguments);
     lang.pairs = property(row.pairs,lang.pairs);
@@ -179,14 +182,30 @@ fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64)
     true
 }
 
+fn read_comments(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    let at = data.len;
+    if toml::is_array(t,id) {
+        var i = toml::first(t,id);
+        while i >= 0 {
+            if !toml::is_string(t,i) { return false; }
+            comments::add(data,toml::text(t,i));
+            i = t.entries[i].next;
+        }
+    } else {
+        if !toml::is_string(t,id) { return false; }
+        comments::add(data,toml::text(t,id));
+    }
+    row.comment_tokens = Field { start:at,end:data.len };
+    true
+}
+
 fn block_pair(t: const toml::Tree&, id: i64, out: u8[>..]&) -> bool {
     if !toml::record(t,id,2) { return false; }
     let left = toml::field(t,id,"start",0);
     let right = toml::field(t,id,"end",1);
     if !toml::is_string(t,left) || !toml::is_string(t,right) { return false; }
-    out.append(toml::text(t,left));
-    out.push('\n');
-    out.append(toml::text(t,right));
+    comments::add(out,toml::text(t,left));
+    comments::add(out,toml::text(t,right));
     true
 }
 
@@ -197,7 +216,6 @@ fn read_blocks(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> 
         if !block_pair(t,id,data) { return false; }
     } else {
         while i >= 0 {
-            if i != toml::first(t,id) { data.push('\n'); }
             if !block_pair(t,i,data) { return false; }
             i = t.entries[i].next;
         }
@@ -263,8 +281,7 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
             let alias = langconfig::COMMENT_KEYS[builtin];
             if (alias == 's' && key == "comment-tokens") || (alias == 'p' && key == "comment-token") { return false; }
         }
-        if toml::is_array(t,id) { return read_list(data,row.comment_tokens,t,id); }
-        return read_field(data,row.comment_tokens,t,id);
+        return read_comments(row,data,t,id);
     }
     if key == "block-comment-tokens" { return read_blocks(row,data,t,id); }
     if key == "auto-pairs" { return read_pairs(row,data,t,id); }

@@ -4,6 +4,7 @@ import os;
 import stdx.path;
 import core.chars;
 import core.comment;
+import core.comment.tokens;
 import core.indent;
 import core.indent.query;
 import core.line_ending;
@@ -21,9 +22,7 @@ fn content_start(text: const u8[:], start: i64, tokens: const u8[:]) -> i64 {
     let end = hx::next_line(text,start);
     let pos = hx::skip_space(text,start,end);
     if pos == end { return -1; }
-    for token in split(tokens,'\n') {
-        if token.len > 0 && starts_with(text[pos..end],token) { return -1; }
-    }
+    if comments::leader(text[pos..end],tokens) >= 0 { return -1; }
     return pos;
 }
 

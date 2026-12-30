@@ -255,19 +255,24 @@ def language_fields(root, languages):
     print(f"{target.relative_to(ROOT)}  {len(features)} language server features")
 
 
+def tokens(items):
+    """Match the byte terminator used by core/comment/tokens.goose."""
+    return b"".join(item.encode() + b"\xff" for item in items)
+
+
 def language_table(root):
     langs = tomllib.loads((root / "languages.toml").read_text())["language"]
     language_fields(root, langs)
     settings = []
     for lang in langs:
         indent = lang.get("indent", {})
-        comments = lang.get("comment-tokens") or lang.get("comment-token", "")
+        comments = lang.get("comment-tokens", lang.get("comment-token", []))
         if isinstance(comments, str):
             comments = [comments]
-        blocks = lang.get("block-comment-tokens") or [{}]
+        blocks = lang.get("block-comment-tokens", [])
         if isinstance(blocks, dict):
             blocks = [blocks]
-        if isinstance(blocks[0], str):
+        if blocks and isinstance(blocks[0], str):
             blocks = [dict(start=blocks[0], end=blocks[1])]
         formatter = lang.get("formatter", {})
         wrap = lang.get("soft-wrap", {})
@@ -277,10 +282,11 @@ def language_table(root):
         pairs = lang.get("auto-pairs")
         settings.append((lang["name"], lang["scope"], "\n".join(extensions),
                          "\n".join(globs), "\n".join(lang.get("shebangs", [])),
-                         indent.get("tab-width", 4), indent.get("unit", "\t"), comments[0], "\n".join(comments),
-                         blocks[0].get("start", ""), blocks[0].get("end", ""),
-                         "\n".join(token for pair in blocks if pair.get("start") and pair.get("end")
-                                   for token in (pair["start"], pair["end"])), lang.get("text-width", -1),
+                         indent.get("tab-width", 4), indent.get("unit", "\t"), comments[0] if comments else "",
+                         tokens(comments), "comment-token" in lang or "comment-tokens" in lang,
+                         blocks[0]["start"] if blocks else "", blocks[0]["end"] if blocks else "",
+                         tokens(token for pair in blocks for token in (pair["start"], pair["end"])),
+                         "block-comment-tokens" in lang, lang.get("text-width", -1),
                          formatter.get("command", ""), "".join(arg + "\0" for arg in formatter.get("args", [])),
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
@@ -295,7 +301,8 @@ def language_table(root):
     s = "const u8[:]"
     table("src/core/syntax/config.goose", "languages.toml", "syntax", "LANGUAGES", "Language",
           dict(name=s, scope=s, extensions=s, globs=s, shebangs=s, tab_width="i64", unit=s,
-               comment=s, comment_tokens=s, block_start=s, block_end=s, block_tokens=s,
+               comment=s, comment_tokens=s, has_comments="bool",
+               block_start=s, block_end=s, block_tokens=s, has_blocks="bool",
                text_width="i64", formatter=s, arguments=s, auto_format="bool",
                pairs=s, grammar=s, injection_regex=s, soft_wrap="i64", wrap_at_text_width="i64",
                max_wrap="i64", max_indent_retain="i64", wrap_indicator=s, rulers=s, rainbow_brackets="i64"), settings)

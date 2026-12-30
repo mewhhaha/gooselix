@@ -206,8 +206,8 @@ def refprofile(ref):
                 "\n".join(x["glob"] for x in p["file-types"] if isinstance(x, dict)),
                 "\n".join(p.get("shebangs", [])),
                 indent.get("unit", "\t"),
-                "\n".join(ref["comments"] or []),
-                "\n".join(y for x in (ref["blocks"] or []) for y in (x["start"], x["end"])),
+                ref["comments"],
+                None if ref["blocks"] is None else [y for x in ref["blocks"] for y in (x["start"], x["end"])],
                 fmt.get("command", ""),
                 fmt.get("args", []),
                 pairs,
@@ -235,16 +235,16 @@ def refprofile(ref):
 SUITES = {
     "defaults": (
         cases.defaults_cases,
-        "f04c0cbc85ea5d7a41c881f02d6c64899f4828b4a66829a3a555b5df090f598e",
+        "690330e3afcce6ea5a110786f847209f85d9c959c2307a20a73cce9047d76ea3",
     ),
-    "profiles": (cases.variants, "ef7cc25d5d1c58ffaf3fbd67cd22dcc2c844c8e2d83722d8cf59a51c06a8af19"),
+    "profiles": (cases.variants, "cf4ad9d4ad7b048ab0fa85f82b1ba2592b677d4c0e09fd67ce6fb8337da39507"),
     "services": (
         cases.service_variants,
-        "24e81e0b1e09dbd14b755238f7886731dcb4b10e27f4073db612f0a6f1a7c753",
+        "06e8252c9cd1df2de02ddd0a2f23ae0b711ff7283871495ef55d4ee5ba1b0911",
     ),
     "debuggers": (
         cases.debugger_variants,
-        "41c3b45c5d9dce9b3162df0fc64e0899d634ad4aaa61c69872467e31f920fda7",
+        "dededfbc332fc9ebbca095f8e996799168af9d9f4c73034acb8a4ac94f5d52bb",
     ),
 }
 

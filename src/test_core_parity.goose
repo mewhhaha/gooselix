@@ -113,7 +113,7 @@ fn comments(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
     var t = hx::Transaction {};
     if op == 1 { hx::toggle_line_comments(text,ranges,"//",t); }
     else if op == 2 { hx::toggle_line_comments(text,ranges,"§",t); }
-    else { hx::toggle_block_comments(text,ranges,"/*","*/",t,"/*\n*/\n/**\n*/\n<!--\n-->"); }
+    else { hx::toggle_block_comments(text,ranges,"/*\xff*/\xff/**\xff*/\xff<!--\xff-->\xff",t); }
     assert(hx::prepare(t,text.len));
     for r in t.selection { format(out,";",r.anchor,",",r.head); }
     out.push(':');

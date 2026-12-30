@@ -348,8 +348,8 @@ fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
         if layer.depth <= depth || !layer_contains(layer,tree.spans,first) { continue; }
         let id = syntax::language_id(layer.language);
         if id < 0 { continue; }
-        let token = get_comment_token(text,start,syntax::language(id).comment_tokens);
-        if token.len > 0 { depth = layer.depth; len = token.len; }
+        let token,matched = comment_match(text,start,syntax::language(id).comment_tokens);
+        if matched { depth = layer.depth; len = token.len; }
     }
     return text[first..first+len];
 }

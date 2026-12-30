@@ -13,6 +13,7 @@ import core.search.parser;
 import core.search.classes;
 import core.indent;
 import core.comment;
+import core.comment.tokens;
 import core.comment.dispatch;
 import core.transaction;
 import core.auto_pairs;
@@ -287,7 +288,14 @@ fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[
     var t = hx::Transaction {};
     var text: u8[>..] = [];
     text.append(initial);
-    hx::comment_command(text,[hx::range(0,text.len)],cmd,line,left,right,"/*\n*/\n/**\n*/",t);
+    var blocks: u8[>..] = [];
+    if left.len > 0 {
+        comments::add(blocks,left);
+        comments::add(blocks,right);
+        if left == "/*" { blocks.append("/**\xff*/\xff"); }
+    }
+    let style = hx::CommentStyle { line:line,has_line:line.len > 0,blocks:blocks,has_blocks:blocks.len > 0 };
+    hx::comment_command(text,[hx::range(0,text.len)],cmd,style,t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text == expected);
@@ -326,18 +334,18 @@ fn comment_budget_tests() {
     assert(t.edits.len == 2 && hx::prepare(t,both.len));
 
     hx::reset(t);
-    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    hx::toggle_block_comments(both,whole,comments::DEFAULT_BLOCKS,t,true);
     assert(t.failure == hx::EditFailure.Changes && !hx::prepare(t,both.len));
 
     hx::reset(t);
     t.budget.edits = 4;
-    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    hx::toggle_block_comments(both,whole,comments::DEFAULT_BLOCKS,t,true);
     // Each line and the trailing empty slice produce a range.
     assert(t.failure == hx::EditFailure.Selection && !hx::prepare(t,both.len));
 
     hx::reset(t);
     t.budget.selections = 3;
-    hx::toggle_block_comments(both,whole,"/*","*/",t,"",true);
+    hx::toggle_block_comments(both,whole,comments::DEFAULT_BLOCKS,t,true);
     assert(t.edits.len == 4 && t.selection.len == 3 && hx::prepare(t,both.len));
 
     hx::reset(t);
@@ -366,24 +374,24 @@ fn comment_tests() {
     check_comment("§alpha\n  §β", "§", "alpha\n  β");
     check_comment("  #1\n\n  #2\n  #3", "", "  1\n\n  2\n  3");
     check_comment("#", "", "");
-    assert(hx::get_comment_token("    /// amogus", 0, "///\n//") == "///");
-    assert(hx::get_comment_token("··", 0, "///\n//") == "");
+    assert(hx::get_comment_token("    /// amogus", 0, "///\xff//\xff") == "///");
+    assert(hx::get_comment_token("··", 0, "///\xff//\xff") == "");
     var t = hx::Transaction {};
     var text: u8[>..] = [];
     text.append("1\n2\n3");
-    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], comments::DEFAULT_BLOCKS, t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text == "/* 1\n2\n3 */");
     hx::reset(t);
-    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], comments::DEFAULT_BLOCKS, t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text == "1\n2\n3");
     hx::reset(t);
     text.clear();
     text.append("/* */");
-    hx::toggle_block_comments(text, [hx::range(0,text.len)], "/*", "*/", t);
+    hx::toggle_block_comments(text, [hx::range(0,text.len)], comments::DEFAULT_BLOCKS, t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text.len == 0);
@@ -405,7 +413,7 @@ fn indent_tests() {
     var text: u8[>..] = [];
     text.append("fn f() {}\r\n");
     var t = hx::Transaction {};
-    hx::insert_newline(text, [hx::range(9,8)], "\r\n", 4, 4, true, "//", hx::DEFAULT_PAIRS, t);
+    hx::insert_newline(text, [hx::range(9,8)], "\r\n", 4, 4, true, "//\xff", hx::DEFAULT_PAIRS, t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text,t);
     assert(text == "fn f() {\r\n    \r\n}\r\n");
@@ -413,12 +421,12 @@ fn indent_tests() {
     hx::reset(t);
     text.clear();
     text.append("  /// docs     \n");
-    hx::insert_newline(text, [hx::range(16,15)], "\n", 4, 4, true, "//\n///", hx::DEFAULT_PAIRS, t);
+    hx::insert_newline(text, [hx::range(16,15)], "\n", 4, 4, true, "//\xff///\xff", hx::DEFAULT_PAIRS, t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text,t);
     assert(text == "  /// docs\n  /// \n");
     hx::reset(t);
-    hx::open_lines(text, [hx::range(0,1)], false, 1, "\n", 4, 4, true, "//\n///", t);
+    hx::open_lines(text, [hx::range(0,1)], false, 1, "\n", 4, 4, true, "//\xff///\xff", t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text,t);
     assert(text == "  /// \n  /// docs\n  /// \n");
