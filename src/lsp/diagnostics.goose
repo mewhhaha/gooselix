@@ -44,6 +44,7 @@ fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {
 
 fn diagnostic_context(file: const u8[:], doc: lsp::Document, start: i64, end: i64, out: u8[>..]&) {
     let diagnostics .= diagnostic_records();
+    var positions = lsp::PositionCursor {};
     var first = true;
     for d in diagnostics.entries {
         // Include overlapping diagnostics from all providers. Offsets
@@ -51,7 +52,7 @@ fn diagnostic_context(file: const u8[:], doc: lsp::Document, start: i64, end: i6
         if diagnostic::field(diagnostics, d.path) != file ||
            (d.start != start && (d.start >= end || d.end <= start)) { continue; }
         if !first { out.push(','); }
-        lsp::diagnostic_to_lsp_diagnostic(out, doc, diagnostics, d);
+        lsp::diagnostic_to_lsp_diagnostic(out, doc, diagnostics, d, positions);
         first = false;
     }
 }

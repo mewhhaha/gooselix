@@ -181,8 +181,7 @@ fn lsp_pos_to_pos(doc: Document, pos: Position) -> i64 {
     end
 }
 
-fn pos_to_lsp_pos(doc: Document, pos: i64) -> Position {
-    let byte = hx::floor_char(doc.text, pos);
+fn row_for_byte(doc: Document, byte: i64) -> i64, i64 {
     var a = 0;
     var b = doc.starts.len;
     while a + 1 < b {
@@ -200,6 +199,12 @@ fn pos_to_lsp_pos(doc: Document, pos: i64) -> Position {
             a++;
         }
     }
+    return a, start;
+}
+
+fn pos_to_lsp_pos(doc: Document, pos: i64) -> Position {
+    let byte = hx::floor_char(doc.text, pos);
+    let a, start = row_for_byte(doc, byte);
     let end = min(byte, line_end(doc, a));
     if doc.encoding == OffsetEncoding.Utf8 { return Position { a, end - start }; }
     var character = 0;

@@ -20,45 +20,37 @@ fn reset_positions(cursor: PositionCursor&) {
     cursor.marks.clear();
 }
 
-// Most requests clamp out-of-bounds locations and round down to a scalar
-// boundary. A color swatch instead requires a round-trippable position.
-fn cached_position(doc: Document, pos: Position, cursor: PositionCursor&, exact: bool = false) -> i64 {
-    if pos.line < 0 || pos.character < 0 { return -1; }
-    if pos.line >= indexed_lines(doc.starts) { return if exact { -1 } else { doc.text.len }; }
-    if cursor.line != pos.line {
-        cursor.line = pos.line;
-        cursor.start = indexed_start(doc.text, doc.starts, pos.line);
-        cursor.end = line_end(doc, pos.line);
-        cursor.last = cursor.start;
-        cursor.seen = 0;
-    }
-    let start = cursor.start;
-    let end = cursor.end;
-    if doc.encoding == OffsetEncoding.Utf8 {
-        let clamped = hx::floor_char(doc.text, start + min(end - start, pos.character));
-        if exact && clamped - start != pos.character { return -1; }
-        return clamped;
-    }
+fn position_row(doc: Document, line: i64, start: i64, cursor: PositionCursor&) {
+    cursor.line = line;
+    cursor.start = start;
+    cursor.end = line_end(doc, line);
+    cursor.last = start;
+    cursor.seen = 0;
+}
 
+// Stop at the first bound reached. Incoming locations limit the character
+// count. Outgoing requests limit the byte offset. Both directions can use
+// a checkpoint on a UTF-8 continuation byte because its contribution is zero.
+fn seek_position(doc: Document, cursor: PositionCursor&, bytes: i64, characters: i64) {
     // Only checkpoints strictly inside the line belong to it. A +1 bias
     // distinguishes initialized counts from holes in the sparse index.
-    let first = start / POSITION_STRIDE + 1;
+    let first = cursor.start / POSITION_STRIDE + 1;
     var low = first;
-    var high = min(cursor.marks.len, (end + POSITION_STRIDE - 1) / POSITION_STRIDE);
+    var high = min(cursor.marks.len, (bytes + POSITION_STRIDE - 1) / POSITION_STRIDE);
     while low < high {
         let mid = (low + high) / 2;
         let n = cursor.marks[mid] as i64;
-        if n == 0 || n - 1 > pos.character { high = mid; }
+        if n == 0 || n - 1 > characters { high = mid; }
         else { low = mid + 1; }
     }
-    var a = if low == first { start } else { (low - 1) * POSITION_STRIDE };
+    var a = if low == first { cursor.start } else { (low - 1) * POSITION_STRIDE };
     var seen = if low == first { 0 } else { (cursor.marks[low - 1] as i64) - 1 };
-    if cursor.last >= a && cursor.seen <= pos.character {
+    if cursor.last >= a && cursor.last <= bytes && cursor.seen <= characters {
         a = cursor.last;
         seen = cursor.seen;
     }
-    var checkpoint = if end - start <= POSITION_STRIDE { end } else { low * POSITION_STRIDE };
-    for i in a..end {
+    var checkpoint = if cursor.end - cursor.start <= POSITION_STRIDE { cursor.end } else { low * POSITION_STRIDE };
+    for i in a..bytes {
         if i == checkpoint {
             while cursor.marks.len <= low { cursor.marks.push(0); }
             cursor.marks[low] = (seen + 1) as u32;
@@ -66,18 +58,45 @@ fn cached_position(doc: Document, pos: Position, cursor: PositionCursor&, exact:
             checkpoint += POSITION_STRIDE;
         }
         let n = units(doc.text[i], doc.encoding);
-        if n > 0 && seen + n > pos.character {
+        if n > 0 && seen + n > characters {
             cursor.last = i;
             cursor.seen = seen;
-            if exact && seen != pos.character { return -1; }
-            return i;
+            return;
         }
         seen += n;
     }
-    cursor.last = end;
+    cursor.last = bytes;
     cursor.seen = seen;
-    if exact && seen != pos.character { return -1; }
-    end
+}
+
+// Most requests clamp out-of-bounds locations and round down to a scalar
+// boundary. A color swatch instead requires a round-trippable position.
+fn cached_position(doc: Document, pos: Position, cursor: PositionCursor&, exact: bool = false) -> i64 {
+    if pos.line < 0 || pos.character < 0 { return -1; }
+    if pos.line >= indexed_lines(doc.starts) { return if exact { -1 } else { doc.text.len }; }
+    if cursor.line != pos.line {
+        position_row(doc, pos.line, indexed_start(doc.text, doc.starts, pos.line), cursor);
+    }
+    if doc.encoding == OffsetEncoding.Utf8 {
+        let clamped = hx::floor_char(doc.text, cursor.start + min(cursor.end - cursor.start, pos.character));
+        if exact && clamped - cursor.start != pos.character { return -1; }
+        return clamped;
+    }
+    seek_position(doc, cursor, cursor.end, pos.character);
+    if exact && cursor.seen != pos.character { return -1; }
+    cursor.last
+}
+
+fn cached_protocol_position(doc: Document, offset: i64, cursor: PositionCursor&) -> Position {
+    let byte = hx::floor_char(doc.text, offset);
+    if cursor.line < 0 || byte < cursor.start || byte > cursor.end {
+        let line, start = row_for_byte(doc, byte);
+        position_row(doc, line, start, cursor);
+    }
+    let end = min(byte, cursor.end);
+    if doc.encoding == OffsetEncoding.Utf8 { return Position { cursor.line, end - cursor.start }; }
+    seek_position(doc, cursor, end, doc.text.len);
+    Position { cursor.line, cursor.seen }
 }
 
 fn cached_range(doc: Document, range: Range, cursor: PositionCursor&, exact: bool = false) -> hx::Range {

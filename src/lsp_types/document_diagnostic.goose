@@ -23,7 +23,7 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
                      fresh: diagnostic::Diagnostics&, unchanged: const u8[:] = "") -> bool {
     let level = rpc::integer(item, "severity");
     if level > batch.maximum && level <= 4 { return true; }
-    let source = rpc::string(item, "source");
+    let source, present = json::as_string(json::member(item, "source"));
     if diagnostic::includes(unchanged, source) { return true; }
     let range = read_range(json::member(item, "range"));
     let start = cached_position(doc, range.start, cursor);
@@ -40,16 +40,24 @@ fn append_diagnostic(item: json::Node?, doc: Document, batch: DiagnosticBatch, c
         zero_width: a == b,
         level: if level >= 1 && level <= 4 { level } else { 2 },
         level_present: level >= 1 && level <= 4,
-        server: batch.server, identifier: batch.identifier, path: batch.path,
+        server: batch.server, identifier: batch.identifier, source_present: present, path: batch.path,
         message: diagnostic::store(fresh, message), source: diagnostic::store(fresh, source),
         ..
     };
+    // Rendering uses the two flags. A code action also needs the
+    // recognized tags in their original order, including duplicates.
+    let first_tag = fresh.data.len;
     var tag .= rpc::first(json::member(item, "tags"));
     while tag {
-        if rpc::number(tag) == 1 { d.unnecessary = true; }
-        if rpc::number(tag) == 2 { d.deprecated = true; }
+        let kind = rpc::number(tag);
+        if kind == 1 || kind == 2 {
+            if fresh.data.len == unix::document_limit() { return false; }
+            fresh.data.push(kind as u8);
+            if kind == 1 { d.unnecessary = true; } else { d.deprecated = true; }
+        }
         tag .= tag.next;
     }
+    d.tags = diagnostic::Field { first_tag, fresh.data.len };
     let code .= json::member(item, "code");
     if rpc::nonnull(code) {
         let p = fresh.data.len;
@@ -81,21 +89,32 @@ fn diagnostics(items: json::Node?, doc: Document, path: const u8[:], server: i64
 
 fn diagnostic_to_lsp_diagnostic(out: u8[>..]&, doc: Document,
                                 entries: const diagnostic::Diagnostics&, d: diagnostic::Diagnostic) {
+    var cursor = PositionCursor {};
+    diagnostic_to_lsp_diagnostic(out, doc, entries, d, cursor);
+}
+
+fn diagnostic_to_lsp_diagnostic(out: u8[>..]&, doc: Document,
+                                entries: const diagnostic::Diagnostics&, d: diagnostic::Diagnostic,
+                                cursor: PositionCursor&) {
+    let a = cached_protocol_position(doc, min(d.start, d.end), cursor);
+    let b = cached_protocol_position(doc, max(d.start, d.end), cursor);
     out.append("{\"range\":");
-    write_range(out, range_to_lsp_range(doc, hx::range(d.start, d.end)));
-    format(out, ",\"severity\":", d.level, ",\"message\":");
+    write_range(out, Range { a, b });
+    if d.level_present { format(out, ",\"severity\":", d.level); }
+    out.append(",\"message\":");
     json::format_string(out, diagnostic::field(entries, d.message));
-    if d.source.a < d.source.b {
+    if d.source_present || d.source.a < d.source.b {
         out.append(",\"source\":");
         json::format_string(out, diagnostic::field(entries, d.source));
     }
     if d.code.a < d.code.b { format(out, ",\"code\":", diagnostic::field(entries, d.code)); }
     if d.data.a < d.data.b { format(out, ",\"data\":", diagnostic::field(entries, d.data)); }
-    if d.unnecessary || d.deprecated {
+    if d.tags.a < d.tags.b {
         out.append(",\"tags\":[");
-        if d.unnecessary { out.push('1'); }
-        if d.unnecessary && d.deprecated { out.push(','); }
-        if d.deprecated { out.push('2'); }
+        for tag, i in diagnostic::field(entries, d.tags) {
+            if i > 0 { out.push(','); }
+            out.push('0' + tag);
+        }
         out.push(']');
     }
     out.push('}');

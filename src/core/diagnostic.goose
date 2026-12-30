@@ -34,9 +34,9 @@ struct Diagnostic {
     starts_at_word: bool = false, ends_at_word: bool = false, zero_width: bool = false,
     level: i64 = 2, level_present: bool = true,
     server: i64 = 0, identifier: Field = Field {},
-    unnecessary: bool = false, deprecated: bool = false,
+    unnecessary: bool = false, deprecated: bool = false, source_present: bool = false,
     path: Field = Field {}, message: Field = Field {}, source: Field = Field {},
-    code: Field = Field {}, data: Field = Field {},
+    code: Field = Field {}, data: Field = Field {}, tags: Field = Field {},
 }
 
 root struct Diagnostics {
@@ -122,7 +122,7 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
         let id = headers.get_or_insert(key, retained.entries.len);
         let shared = id < retained.entries.len;
         let size = entry.message.b - entry.message.a + entry.source.b - entry.source.a +
-                   entry.code.b - entry.code.a + entry.data.b - entry.data.a;
+                   entry.code.b - entry.code.a + entry.data.b - entry.data.a + entry.tags.b - entry.tags.a;
         let extra = if shared { 0 } else { entry.path.b - entry.path.a + entry.identifier.b - entry.identifier.a };
         if retained.data.len + size + extra > limit { return false; }
         var next = entry;
@@ -137,6 +137,7 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
         next.source = store(retained, field(src, entry.source));
         next.code = store(retained, field(src, entry.code));
         next.data = store(retained, field(src, entry.data));
+        next.tags = store(retained, field(src, entry.tags));
         retained.entries.push(next);
         true
     }

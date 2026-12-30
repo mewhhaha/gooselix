@@ -45,17 +45,23 @@ fn completion_kind(number: i64) -> const u8[:] {
 struct CompletionShift { line: i64, original: i64, current: i64 }
 
 fn completion_position(pos: Position, offsets: const CompletionShift[:], after: bool) -> Position {
-    if offsets.len == 0 { return pos; }
-    var delta = 0;
-    for offset in offsets {
-        if offset.line < pos.line { continue; }
-        if offset.line > pos.line { break; }
-        if pos.character < offset.original || (!after && pos.character == offset.original) {
-            return Position { pos.line, min(pos.character + delta, offset.current) };
-        }
-        delta = offset.current - offset.original;
+    // An insertion exactly at the range start belongs to the right side.
+    // For the end, include it in the replacement. Other lines never shift.
+    var low = 0;
+    var high = offsets.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let s = offsets[mid];
+        if s.line < pos.line || (s.line == pos.line && (s.original < pos.character ||
+            (after && s.original == pos.character))) { low = mid + 1; }
+        else { high = mid; }
     }
-    Position { pos.line, pos.character + delta }
+    var column = pos.character;
+    if low > 0 && offsets[low - 1].line == pos.line {
+        column += offsets[low - 1].current - offsets[low - 1].original;
+    }
+    if low < offsets.len && offsets[low].line == pos.line { column = min(column, offsets[low].current); }
+    Position { pos.line, column }
 }
 
 fn shifted_completion(range: Range, offsets: const CompletionShift[:]) -> Range {

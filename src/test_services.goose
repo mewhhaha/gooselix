@@ -1532,6 +1532,9 @@ fn test_diagnostic_positions() {
             var cache = lsp::PositionCursor {};
             let doc = lsp::Document { text, starts, mode };
             for i in 1200 {
+                let byte = (i * 21221) % (text.len + 17) - 8;
+                let projected = lsp::cached_protocol_position(doc, byte, cache);
+                assert(projected == lsp::pos_to_lsp_pos(doc, byte));
                 let p = lsp::Position { (i * 13 + 5) % 42 - 1, (i * 83) % 1450 - 4 };
                 let linear = lsp::lsp_pos_to_pos(doc, p);
                 assert(lsp::cached_position(doc, p, cache) == linear);
@@ -1539,6 +1542,9 @@ fn test_diagnostic_positions() {
                 assert(lsp::cached_position(doc, p, cache, true) == (if exact { linear } else { -1 }));
             }
             for i in 600 {
+                let byte = lsp::indexed_start(text, starts, 7) + i * 2;
+                let projected = lsp::cached_protocol_position(doc, byte, cache);
+                assert(projected == lsp::pos_to_lsp_pos(doc, byte));
                 let p = lsp::Position { 7, i + 122 };
                 let linear = lsp::lsp_pos_to_pos(doc, p);
                 assert(lsp::cached_position(doc, p, cache) == linear);
@@ -1598,6 +1604,18 @@ fn test_diagnostics() {
     var out: u8[>..] = [];
     lsp::diagnostic_to_lsp_diagnostic(out, text, records, d);
     assert(find(out, "\"tags\":[1,2]") > 0 && find(out, "\"data\":{\"a\":true}") > 0);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let metadata, error = json::parse("[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"message\":\"warning\",\"tags\":[2,1,7,2],\"source\":\"\"}]", nodes, strings);
+    assert(error.len == 0);
+    lsp::diagnostics(metadata, text, "/extra", 11, "", records);
+    lsp::diagnostics(root, text, "/other", 12, "", records);
+    let at = diagnostic::at(records, "/extra", 1);
+    assert(at >= 0);
+    out.clear();
+    lsp::diagnostic_to_lsp_diagnostic(out, text, records, records.entries[at]);
+    assert(find(out, "\"tags\":[2,1,2]") > 0 && find(out, "\"source\":\"\"") > 0);
+    assert(find(out, "\"severity\"") < 0);
     svc::begin_menu("Symbols");
     svc::add_item("a\nb", svc::Item { start: 1, end: 2, .. });
     svc::add_item("c", svc::Item {});
@@ -3736,6 +3754,76 @@ fn test_path_edits() {
     assert(expanded == "/docs/file");
 }
 
+fn test_completion_shifts() {
+    svc::clear_result();
+    svc::clear_completion_cache();
+    let before = "💡 pr 💡 pr\r\npr tail\n";
+    let after = "💡 pri 💡 pri\r\npri tail\n";
+    svc::update_buffer("", before, "text", "/", true);
+    svc::selections([hx::point(7), hx::point(15), hx::point(19)], 1, false, 1);
+    let modes = [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32];
+    let first = [7, 5, 4];
+    let second = [15, 11, 9];
+    for mode, i in modes {
+        svc::completion_queues.push(svc::CompletionQueue { provider: i + 1, encoding: mode, .. });
+        assert(svc::cursor_shifts(svc::completion_queues[i], 15, true));
+    }
+    fn verify(advanced: bool) {
+        let n = if advanced { 1 } else { 0 };
+        for queue, i in svc::completion_queues {
+            let shifts = svc_pool::view(svc::completion_shifts, queue.shifts);
+            assert(shifts[0] == lsp::CompletionShift { 0, first[i], first[i] + n });
+            assert(shifts[1] == lsp::CompletionShift { 0, second[i], second[i] + 2 * n });
+            assert(shifts[2].original == 2 && shifts[2].current == 2 + n);
+        }
+    }
+    verify(false);
+    svc::filter_version = svc::buffer.version;
+    svc::menu.version = svc::buffer.version;
+    svc::filter_text.append("pr");
+    svc::update_buffer("", after, "text", "/", false);
+    svc::selections([hx::point(8), hx::point(17), hx::point(after.len)], 1, false, 1);
+    // Failing at the last cursor must leave earlier positions intact.
+    assert(!svc::cursor_shifts(svc::completion_queues[0], 17, false));
+    assert(!svc::change_filter(17, true));
+    verify(false);
+    svc::selections([hx::point(8), hx::point(17), hx::point(22)], 1, false, 1);
+    assert(!svc::cursor_shifts(svc::completion_queues[0], 4, true));
+    assert(!svc::cursor_shifts(svc::completion_queues[0], 10, true));
+    // The last provider may have an independent, more recent snapshot.
+    let slot = svc::completion_queues[2].shifts.at + 2;
+    svc::completion_shifts.items[slot].line = 2;
+    assert(!svc::change_filter(17, true));
+    verify(false);
+    svc::completion_shifts.items[slot].line = 1;
+    assert(svc::change_filter(17, true));
+    verify(true);
+    svc::clear_completion_cache();
+    assert_reusable(svc::completion_shifts);
+
+    // Check before/after affinity against a linear scan. Equal original
+    // positions occur when multiple cursors start at a clamped boundary.
+    var offsets: lsp::CompletionShift[>..] = [];
+    for i in 512 {
+        offsets.push(lsp::CompletionShift { i / 32, (i % 32) / 2 * 4, (i % 32) / 3 * 5 });
+    }
+    for i in 512 {
+        let pos = lsp::Position { (i * 13) % 18, (i * 47) % 70 };
+        for affinity in [true, false] {
+            var expected = pos.character;
+            for shift in offsets {
+                if shift.line != pos.line { continue; }
+                if pos.character < shift.original || (!affinity && pos.character == shift.original) {
+                    expected = min(expected, shift.current);
+                    break;
+                }
+                expected = pos.character + shift.current - shift.original;
+            }
+            assert(lsp::completion_position(pos, offsets, affinity) == lsp::Position { pos.line, expected });
+        }
+    }
+}
+
 fn test_refilter_completion() {
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
@@ -4997,6 +5085,7 @@ fn main() {
     test_resolved_completion();
     test_path_prefix();
     test_path_edits();
+    test_completion_shifts();
     test_refilter_completion();
     test_thread_cache();
     test_dynamic_symbols();

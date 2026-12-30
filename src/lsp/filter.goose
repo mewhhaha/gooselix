@@ -8,6 +8,7 @@ import lsp.connections;
 import lsp.incoming;
 import stdx.pool;
 import stdx.order;
+import lsp.position_cache;
 import core.completion;
 import lsp_types.completion;
 
@@ -108,26 +109,39 @@ fn clear_completion_cache() {
     filter_text.clear();
 }
 
-fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
+// Ranges are in document order. Prepare a complete set of mapped
+// positions first. A cursor that crossed a line or an outdated primary
+// cursor must not leave the first few entries using the new coordinates.
+fn collect_shifts(queue: const CompletionQueue&, cursor: i64, reset: bool,
+                  out: lsp::CompletionShift[>..]&) -> bool {
     var doc = document();
     doc.encoding = queue.encoding;
     let count = max(1, buffer.ranges.len);
     if !reset && queue.shifts.len != count { return false; }
-    if reset {
-        if !svc_pool::reserve(completion_shifts, queue.shifts, count, unix::document_limit() / 24) { return false; }
-        svc_pool::resize(completion_shifts, queue.shifts, count);
-    }
+    if count > unix::document_limit() / 24 - out.len { return false; }
     let shifts = svc_pool::view(completion_shifts, queue.shifts);
+    var positions = lsp::PositionCursor {};
+    var previous = 0;
     for i in count {
         let at = if i == buffer.primary { cursor } else { hx::cursor(buffer.text, buffer.ranges[i]) };
-        let pos = lsp::pos_to_lsp_pos(doc, at);
-        if reset {
-            shifts[i] = lsp::CompletionShift { pos.line, pos.character, pos.character };
-        } else {
-            if pos.line != shifts[i].line { return false; }
-            shifts[i].current = pos.character;
-        }
+        if at < previous || !lsp::valid_boundary(doc.text, at) { return false; }
+        let pos = if count == 1 { lsp::pos_to_lsp_pos(doc, at) }
+                  else { lsp::cached_protocol_position(doc, at, positions) };
+        if !reset && pos.line != shifts[i].line { return false; }
+        let original = if reset { pos.character } else { shifts[i].original };
+        out.push(lsp::CompletionShift { pos.line, original, pos.character });
+        previous = at;
     }
+    true
+}
+
+fn cursor_shifts(queue: CompletionQueue&, cursor: i64, reset: bool) -> bool {
+    var fresh: lsp::CompletionShift[>..] = [];
+    if !collect_shifts(queue, cursor, reset, fresh) { return false; }
+    if reset && !svc_pool::reserve(completion_shifts, queue.shifts, fresh.len, unix::document_limit() / 24) {
+        return false;
+    }
+    svc_pool::replace(completion_shifts, queue.shifts, fresh);
     true
 }
 
@@ -293,8 +307,17 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
     if prefix.len == 0 || prefix == filter_text ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
-    for &queue in completion_queues {
-        if !cursor_shifts(queue, cursor, false) { return false; }
+    // A provider with an incomplete list may have a newer base revision.
+    // Validate every provider before advancing any of them.
+    var fresh: lsp::CompletionShift[>..] = [];
+    for queue in completion_queues {
+        if !collect_shifts(queue, cursor, false, fresh) { return false; }
+    }
+    var at = 0;
+    for queue in completion_queues {
+        let past = at + queue.shifts.len;
+        svc_pool::view(completion_shifts, queue.shifts).copy_from(fresh[at..past]);
+        at = past;
     }
     true
 }
