@@ -22,8 +22,8 @@ end-of-line-diagnostics="disable"
 lsp.enable=false
 """
 DIGESTS = {
-    False: "9ab4c31641105cf056a22c964355ef1b03a8ab5b662de7fcdf4d96d2b8a85333",
-    True: "481c48fc28213f2ac636081f861b3f818e2964c521a8c1a03577d56787342f35",
+    False: "12943791d9750b1a327bb484ab8a1fb05d27144a6c5ad2e359ac97aa55c7b680",
+    True: "fa02266ebc59fbbebef46e7ebf55327c25391360fcf5471cfe5cfca99aef0b0c",
 }
 
 
@@ -92,6 +92,19 @@ def comments():
                 ("A<ret><esc>", "a\n"),
                 ("%<C-c>", "\nabc\n"),
                 ("A<ret><esc>", "!! ok\n"),
+                # Escape can discard a blank line's whitespace. Type a
+                # marker to check indentation and the space after a token.
+                ("A<ret>X<esc>", "a\n"),
+                ("oX<esc>", "a\n"),
+                ("OX<esc>", "a\n"),
+                ("oX<esc>", "!! ok\n"),
+                ("A<ret>X<esc>", "!! ok\n"),
+                ("oX<esc>", "    ok\n"),
+                ("A<ret>X<esc>", "   hi\n"),
+                ("li<ret>X<esc>", "{}\n"),
+                ("oX<esc>", "\n"),
+                ("A<ret>X<esc>", "  \n"),
+                ("%J", "; a\nb\n; c\n"),
             ):
                 yield text, action, "comment-tokens=" + value
         for value in ("[]", "['','']", "['+', '']", "['', '-']", "[['',''],['(*','*)']]", "['%%','%%']"):

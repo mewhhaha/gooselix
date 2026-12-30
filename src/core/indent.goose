@@ -335,13 +335,12 @@ fn indent_lines(text: const u8[:], ranges: const Range[:], delta: i64,
 // Resolve at the leader itself. The cursor may be in an injected markup
 // or comment language whose own configuration has no comment token.
 fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
-                        tokens: const u8[:], injections: bool) -> const u8[:] {
-    let outer = get_comment_token(text,start,tokens);
-    if !injections || ts::active.len == 0 { return outer; }
+                        tokens: const u8[:], injections: bool) -> const u8[:], bool {
+    let outer,found = comment_match(text,start,tokens);
+    if !injections || ts::active.len == 0 { return outer,found; }
     let end = line_end(text,start);
     let first = skip_space(text,start,end);
-    if first >= end { return outer; }
-    if !prepare_indent_layers(tree,text,first) { return outer; }
+    if first >= end || !prepare_indent_layers(tree,text,first) { return outer,found; }
     var depth = 0;
     var len = outer.len;
     for layer in tree.layers {
@@ -351,13 +350,14 @@ fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
         let token,matched = comment_match(text,start,syntax::language(id).comment_tokens);
         if matched { depth = layer.depth; len = token.len; }
     }
-    return text[first..first+len];
+    return text[first..first+len],found || depth > 0;
 }
 
 fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[:],
                                 injections: bool, revision: i64 = -1) -> const u8[:] {
     var tree = IndentTree { revision: revision, .. };
-    return continued_comment_in(tree,text,start,tokens,injections);
+    let token,_ = continued_comment_in(tree,text,start,tokens,injections);
+    return token;
 }
 
 // Each new cursor is expressed relative to the old document and then
@@ -374,6 +374,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
     var line = LineCursor {};
     var first = 0;
     var token_len = -1;
+    var has_comment = false;
     var has_indent = false;
     for r in ranges {
         insertion.clear();
@@ -393,9 +394,11 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
             to = pos;
             last_pos = pos;
             if token_len < 0 {
-                token_len = continued_comment_in(tree,text,start,comment_token,syntax && continue_comments).len;
+                let token,matched = continued_comment_in(tree,text,start,comment_token,syntax && continue_comments);
+                token_len = token.len;
+                has_comment = matched;
             }
-            if token_len > 0 {
+            if has_comment {
                 insertion.append(text[start..first+token_len]);
                 insertion.push(' ');
                 local = insertion.len;
@@ -446,8 +449,8 @@ fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64
         let change_pos = if below { end } else if at_top { 0 } else { prev_grapheme(text, start) };
         if changed {
             prefix.clear();
-            let token = continued_comment_in(tree,text,start,comment_token,syntax && continue_comments);
-            if token.len > 0 {
+            let token,matched = continued_comment_in(tree,text,start,comment_token,syntax && continue_comments);
+            if matched {
                 prefix.append(text[start..skip_space(text,start,end)]);
                 prefix.append(token);
                 prefix.push(' ');
