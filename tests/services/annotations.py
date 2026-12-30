@@ -1,5 +1,6 @@
 """Viewport and document scoped LSP annotations over a real stdio pipe."""
 from pathlib import Path
+import os
 import sys
 import traceback
 from urllib.parse import unquote
@@ -20,6 +21,7 @@ def run(provider, log):
     primary = provider == "primary"
     delayed = set()
     refreshed = False
+    offsets = os.environ.get("CURSOR_OFFSETS")
     while message := read():
         method = message.get("method")
         p = message.get("params") or {}
@@ -28,14 +30,27 @@ def run(provider, log):
         request = message.get("id")
         if method == "initialize":
             caps = p["capabilities"]
-            assert caps["workspace"]["inlayHint"]["refreshSupport"]
-            send(id=request, result={"capabilities": {
+            if not offsets:
+                assert caps["workspace"]["inlayHint"]["refreshSupport"]
+            capabilities = {
                 "textDocumentSync": 1, "positionEncoding": "utf-16" if primary else "utf-8",
                 "inlayHintProvider": True, "colorProvider": True, "hoverProvider": primary,
                 "documentHighlightProvider": primary,
-            }})
+            }
+            if offsets:
+                capabilities.update(positionEncoding=offsets, completionProvider={})
+            send(id=request, result={"capabilities": capabilities})
         elif method == "textDocument/didOpen":
             texts[name] = doc["text"]
+            if offsets:
+                send(method="window/showMessage", params=dict(type=3, message="OFFSETSREADY"))
+        elif method == "textDocument/completion" and offsets:
+            row, col = p["position"]["line"], p["position"]["character"]
+            print("completion", row, col, file=log, flush=True)
+            edit = dict(start=pos(row, col - 2), end=pos(row, col))
+            extra = dict(start=pos(0, 0), end=pos(0, 0))
+            send(id=request, result=[dict(label="printer", kind=3, textEdit=dict(range=edit, newText="printed"),
+                                          additionalTextEdits=[dict(range=extra, newText="prefix ")])])
         elif method == "textDocument/didChange":
             texts[name] = p["contentChanges"][-1]["text"]
         elif method == "textDocument/didClose":

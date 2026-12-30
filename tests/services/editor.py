@@ -497,6 +497,33 @@ display-color-values = {value}
                 return text
             self.read(deadline - time.monotonic())
 
+    def split_completion_offsets(self, encoding, column):
+        self.annotation_server(enabled=False)
+        self.source.write_text("💡 pr 💡 pr\npr tail\n")
+        self.env["CURSOR_OFFSETS"] = encoding
+        self.start(self.source.name)
+        self.expect(b"OFFSETSREADY")
+        # Use the second of three cursors as primary. The filter grows
+        # at every cursor while the menu retains the server's old range.
+        self.send(b"\x17v%spr\r)a\x18")
+        self.expect(b"printer")
+        self.send(b"i")
+        self.wait_row("pri")
+        self.send(b"\x0e\r\x1b[27u\x17w:wqa!\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "prefix 💡 printed 💡 printed\nprinted tail\n")
+        log = (self.root / "primary.log").read_text()
+        self.assertEqual(log.splitlines(), [f"completion 0 {column}"])
+
+    def test_split_completion_utf8(self):
+        self.split_completion_offsets("utf-8", 15)
+
+    def test_split_completion_utf16(self):
+        self.split_completion_offsets("utf-16", 11)
+
+    def test_split_completion_utf32(self):
+        self.split_completion_offsets("utf-32", 9)
+
     def test_split_document_highlights(self):
         self.annotation_server(enabled=False)
         self.source.write_text("alpha   beta    gamma\n" * 12)
