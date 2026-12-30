@@ -7128,6 +7128,36 @@ fn workspace_argument_cases() {
     }
 }
 
+// Framed inputs preserve arbitrary blob bytes and the NUL delimiters in
+// git check-attr and git config output, including an empty configuration.
+fn filter_input(data: const u8[:], at: i64&) -> const u8[:] {
+    let n = data[at] + ((data[at+1] as i64) << 8);
+    at += 2+n;
+    return data[at-n..at];
+}
+
+fn filter_cases() {
+    var data: u8[>..] = [];
+    read_stdin(data);
+    var answer: u8[>..] = [];
+    var result: u8[>..] = [];
+    var at = 0;
+    while at < data.len {
+        let config = filter_input(data,at);
+        let attributes = vcs::attributes(filter_input(data,at));
+        let oid = filter_input(data,at);
+        let blob = filter_input(data,at);
+        result.clear();
+        let ok = vcs::worktree(attributes,config,oid,blob,result);
+        assert(result.len < 65535);
+        if !ok { answer.append("\xff\xff"); continue; }
+        answer.push((result.len&255) as u8);
+        answer.push((result.len>>8) as u8);
+        answer.append(result);
+    }
+    write_stdout(answer);
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -7148,6 +7178,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
+        if av[1] == "--git-filters" { filter_cases(); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }

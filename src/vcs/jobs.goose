@@ -229,7 +229,7 @@ fn status_response(job: GitJob&, code: i64) {
         if code == 0 {
             if ends_with(job.output, "\n") { job.output.pop_n(1); }
             let value = job.output[..];
-            job.auto_crlf = value == "true" || value == "on" || value == "yes" || value == "1" || value == "input";
+            job.auto_crlf = value == "input" || autocrlf_enabled(value);
         }
         let _ = index_queries(job.data, job.queries);
         optional_step(job, Step.IndexBlobs, INDEX_CONTENTS);

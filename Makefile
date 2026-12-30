@@ -156,6 +156,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/words.py
 	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/diagnostic_sources.py
+	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/git_filters.py
 	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/initialize_roots.py

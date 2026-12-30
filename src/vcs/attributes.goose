@@ -16,7 +16,7 @@ enum Text { Default, Auto, Enabled, Binary, Input }
 struct Attributes {
     text: Text = Text.Default, eol: i64 = -1,
     ident: bool = false, filter: bool = false,
-    charset: u8[..128] = [],
+    charset: u8[..128] = [], has_charset: bool = false,
 }
 
 fn text_attr(field: const u8[:]) -> Text {
@@ -39,12 +39,13 @@ fn attributes(result: const u8[:]) -> Attributes {
     else if attr.text == Text.Input { attr.eol = 0; }
     attr.ident = fields[5] != "unset" && fields[5] != "unspecified";
     attr.filter = fields[8] != "unset" && fields[8] != "unspecified" && fields[8] != "set";
-    if fields[17] != "unspecified" { attr.charset.append(fields[17][..min(fields[17].len, attr.charset.cap)]); }
+    attr.has_charset = fields[17] != "unspecified";
+    if attr.has_charset { attr.charset.append(fields[17][..min(fields[17].len, attr.charset.cap)]); }
     attr
 }
 
 fn encoding_error(attr: const Attributes&, err: u8[>..]&) -> bool {
-    if attr.charset.len == 0 { return false; }
+    if !attr.has_charset { return false; }
     if attr.charset == "set" || attr.charset == "unset" {
         err.append("Encodings must be names, like UTF-16, and cannot be booleans.");
         return true;
@@ -54,6 +55,19 @@ fn encoding_error(attr: const Attributes&, err: u8[>..]&) -> bool {
         return true;
     }
     false
+}
+
+// gix_config::Boolean accepts case-insensitive names and any nonzero
+// signed decimal integer. The separate "input" mode only cleans on check-in.
+fn autocrlf_enabled(value: const u8[:]) -> bool {
+    if value.len <= 4 {
+        var name: u8[..4] = [];
+        name.append(value);
+        to_lower(name);
+        if name == "true" || name == "yes" || name == "on" { return true; }
+    }
+    let number,valid = parse_int(value);
+    return valid && number != 0;
 }
 
 fn use_crlf(attr: const Attributes&, config: const u8[:]) -> bool {
@@ -66,7 +80,7 @@ fn use_crlf(attr: const Attributes&, config: const u8[:]) -> bool {
         if key == "core.autocrlf" { mode = value; }
         if key == "core.eol" { ending = value; }
     }
-    if mode == "true" || mode == "on" || mode == "yes" || mode == "1" { return true; }
+    if autocrlf_enabled(mode) { return true; }
     if mode == "input" { return false; }
     attr.text != Text.Default && ending == "crlf"
 }
@@ -145,13 +159,15 @@ fn worktree(attr: const Attributes&, config: const u8[:], oid: const u8[:], data
     var normalized: u8[>..] = [];
     if convert && !convert_lines(input, normalized) { return false; }
     let text = if convert { normalized[..] } else { input };
-    if attr.charset.len > 0 {
+    if attr.has_charset {
         let codec = encoding::for_label(attr.charset);
         if codec.len == 0 { return false; }
-        // Like encoding_rs::new_encoder, UTF-16 labels encode to UTF-8.
+        // gix bypasses an explicit UTF-8 label. All other encoders require
+        // UTF-8 input, including UTF-16 labels that emit UTF-8 in encoding_rs.
+        if !encoding::utf8(codec) && !encoding::valid_utf8(text) { return false; }
         if !encoding::utf8(codec) && !starts_with(codec, "UTF-16") {
             let first = out.len;
-            if encoding::valid_utf8(text) && encoding::encode(text, codec, false, out) { return true; }
+            if encoding::encode(text, codec, false, out) { return true; }
             out.pop_n(out.len - first);
             return false;
         }
