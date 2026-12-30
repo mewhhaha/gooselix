@@ -30,7 +30,10 @@ fn main() {
     rt.block_on(DiffProviderRegistry::default().for_each_changed_file(
         std::env::current_dir().unwrap(), || false, tasks.restart(),
         move |result| {
-            let item = result.unwrap();
+            let item = match result {
+                Ok(item) => item,
+                Err(err) => { eprintln!("{err}"); return true; }
+            };
             let x = item.staged.as_ref().map(|k| k.label()).unwrap_or("");
             let y = item.unstaged.as_ref().map(|k| k.label()).unwrap_or("");
             let paths = item.staged.iter().chain(&item.unstaged)
@@ -118,16 +121,19 @@ def check(reference_dir=None, moves=False):
             repo.init(files)
             return repo
 
-        def compare(repo, title, expected):
+        def compare(repo, title, expected, diagnostic=""):
             nonlocal checked
             command = [str(SERVICES), "--allow-files", "/", "--allow-env", "*", "--", "--status"]
             result = repo.invoke(command, [str(repo.root)])
             assert result.returncode == 0, (title, result.stderr)
+            failure = (diagnostic + "\n").encode() if diagnostic else b""
+            assert result.stderr == failure, (title, result.stderr, failure)
             if expected is not None:
                 assert result.stdout == expected.encode(), (title, result.stdout, expected)
             if reference:
                 rust = repo.invoke([str(reference)], [])
                 assert rust.returncode == 0, (title, rust.stderr)
+                assert rust.stderr == failure, (title, rust.stderr, failure)
                 assert rust.stdout == result.stdout, (title, rust.stdout, result.stdout)
             checked += 1
             return result.stdout
@@ -257,6 +263,52 @@ def check(reference_dir=None, moves=False):
             (repo.root / "a").unlink()
             repo.write("c", new)
             compare(repo, f"check-in {attrs} {new!r}", wanted)
+
+        boolean = "Encodings must be names, like UTF-16, and cannot be booleans."
+        for attr, data, check, error in [
+            ("working-tree-encoding=BAD", b"hello", None, "The encoding named 'BAD' isn't available"),
+            ("working-tree-encoding=", b"", None, "The encoding named '' isn't available"),
+            ("working-tree-encoding", b"hello", None, boolean),
+            ("-working-tree-encoding", b"hello", None, boolean),
+            ("working-tree-encoding=UTF-16LE", b"h", None,
+             "The input was malformed and could not be decoded as 'UTF-16LE'"),
+            ("working-tree-encoding=utf-16", b"h\x00", "UTF-16LE",
+             "Encoding from 'UTF-16LE' to 'UTF-8' and back is not the same"),
+            ("working-tree-encoding=shift_jis", b"\x87\x90", None,
+             "Encoding from 'Shift_JIS' to 'UTF-8' and back is not the same"),
+            ("working-tree-encoding=sjis", b"\xff", None,
+             "The input was malformed and could not be decoded as 'Shift_JIS'"),
+        ]:
+            for deleted in (True, False):
+                repo = create({"a": "hello", "s": "base", "work": "old", ".gitattributes": f"c {attr}\n"})
+                repo.write("s", "staged")
+                repo.git("add", "s")
+                repo.write("work", "unstaged")
+                if deleted:
+                    (repo.root / "a").unlink()
+                if check:
+                    repo.git("config", "core.checkRoundtripEncoding", check)
+                repo.write("c", data)
+                compare(repo, f"{attr} deleted={deleted}", "modified\t\ts\n", error)
+
+        repo = create({"a": "hello", ".gitattributes": "c working-tree-encoding=bad\n"})
+        (repo.root / "c").symlink_to("hello")
+        compare(repo, "symlink bypasses check-in", "\tuntracked\tc\n")
+        repo.git("config", "core.checkRoundtripEncoding", "shift_jis,UNKNOWN")
+        compare(repo, "invalid check-in configuration", "", "Could not create diff-cache for similarity checks")
+        (repo.root / "c").unlink()
+        repo.write("a", "modified")
+        compare(repo, "invalid configuration without renames", "", "Could not create diff-cache for similarity checks")
+        repo.git("config", "core.checkRoundtripEncoding", "shift_jis,\tutf-16,  windows-1252")
+        compare(repo, "space and comma separated encodings", "\tmodified\ta\n")
+
+        for driver in ("clean", "process"):
+            repo = create({"a": "original", ".gitattributes": "a filter=example\n"})
+            repo.git("config", "filter.example." + driver, "touch .git/ran-driver\ncat")
+            repo.git("config", "filter.example.required", "true")
+            repo.write("a", "modified")
+            compare(repo, f"disabled {driver} driver", "\tmodified\ta\n")
+            assert not (repo.root / ".git/ran-driver").exists()
 
         for kind in ("UU", "DU", "UD", "AA"):
             repo = create({"b": "base"} if kind == "AA" else {"a": "base", "b": "base"})

@@ -10,6 +10,7 @@ import platform.linux;
 root struct StatusTask {
     pid: i64 = -1, fd: i64 = -1,
     rows: u8[>..] = [],
+    failure: u8[>..] = [],
     complete: bool = false,
     valid: bool = false,
 }
@@ -27,7 +28,8 @@ fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[
                   attrs: const u8[:], config: MoveConfig) -> bool {
     var packet: u8[>..] = [];
     var ok = true;
-    let valid = merged_status(root, raw, blobs, attrs, config) { c =>
+    var failure: u8[>..] = [];
+    let valid = merged_status(root, raw, blobs, failure, attrs, config) { c =>
         let size = 5 + c.path.len + c.from.len + c.via.len;
         if size > 32768 { ok = false; }
         if ok && packet.len + size > 32768 {
@@ -46,7 +48,14 @@ fn compute_status(fd: i64, root: const u8[:], raw: const u8[:], blobs: const u8[
         }
         ok
     };
-    valid && ok && (packet.len == 0 || unix::send_packet(fd, packet))
+    if !valid || !ok || (packet.len > 0 && !unix::send_packet(fd, packet)) { return false; }
+    if failure.len == 0 { return true; }
+    // A row always starts with a non-NUL status code. Report errors in
+    // a separate final packet, even when there were no staged rows.
+    packet.clear();
+    packet.push(0);
+    packet.append(failure);
+    return unix::send_packet(fd, packet);
 }
 
 fn status_rows<F>(data: const u8[:]) -> bool {
@@ -89,6 +98,7 @@ fn submit_status(task: StatusTask&, root: const u8[:], raw: const u8[:], blobs: 
     task.complete = false;
     task.valid = false;
     task.rows.clear();
+    task.failure.clear();
     true
 }
 
@@ -100,6 +110,7 @@ fn cancel_status(task: StatusTask&) {
     task.complete = false;
     task.valid = false;
     task.rows.clear();
+    task.failure.clear();
 }
 
 // Bound each polling turn and wait for EOF before reaping the writer.
@@ -128,7 +139,8 @@ fn collect_status(task: StatusTask&, deadline: i64) -> bool {
             task.complete = true;
             return true;
         }
-        task.rows.append(packet[..n]);
+        if packet[0] == 0 { task.failure.append(packet[1..n]); }
+        else { task.rows.append(packet[..n]); }
     }
     false
 }

@@ -357,7 +357,7 @@ fn test_repository(dir: const u8[:]) {
     assert(vcs::pump_job(job, true) && !job.success && job.branch == head);
     vcs::cancel_job(job);
     var count = 0;
-    let ok = vcs::for_each_changed_file(dir) { c =>
+    let ok = vcs::for_each_changed_file(dir, failure) { c =>
         if c.path == "sub/-file *.txt" {
             assert(c.staged == vcs::ChangeKind.Modified && c.unstaged == vcs::ChangeKind.Modified);
             count++;
@@ -5870,7 +5870,8 @@ fn test_dap_restarts() {
 }
 
 fn dump_status(path: const u8[:]) {
-    assert(vcs::for_each_changed_file(path) { change =>
+    var err: u8[>..] = [];
+    assert(vcs::for_each_changed_file(path, err) { change =>
         var row: u8[>..] = [];
         format(row, vcs::label(change.staged), "\t", vcs::label(change.unstaged), "\t");
         if change.from.len > 0 { format(row, change.from, " -> "); }
@@ -5879,6 +5880,7 @@ fn dump_status(path: const u8[:]) {
         print(row);
         true
     });
+    if err.len > 0 { write_stderr(err); write_stderr("\n"); }
 }
 
 fn test_large_diffs() {
@@ -6040,7 +6042,8 @@ fn test_index_batches() {
         for size in [0, batch.len - 1, batch.len] {
             var rows = 0;
             let move = target == oid || (target == other && size == batch.len);
-            let good = vcs::merged_status(".", listing, batch[..size]) { c =>
+            var err: u8[>..] = [];
+            let good = vcs::merged_status(".", listing, batch[..size], err) { c =>
                 if move {
                     assert(c.staged == vcs::ChangeKind.Renamed && c.path == "new" && c.from == "old");
                 } else {
@@ -7219,7 +7222,8 @@ fn clean_cases() {
         assert(index == attrs.len);
         result.clear();
         result.append(filter_input(data,at));
-        let ok = vcs::clean_candidate(result,filter,unix::document_limit());
+        var err: u8[>..] = [];
+        let ok = vcs::clean_candidate(result,filter,unix::document_limit(),err);
         assert(result.len < 65535);
         if !ok { answer.append("\xff\xff"); continue; }
         answer.push((result.len&255) as u8);

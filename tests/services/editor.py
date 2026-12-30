@@ -411,6 +411,30 @@ os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
         self.send(b":q!\r")
         self.finish()
 
+    def test_git_encoding_diagnostic(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=conversion")
+        self.file(".gitattributes", b"invalid working-tree-encoding=UTF-16LE\n")
+        Motions.git(self, "add", self.source.name, ".gitattributes")
+        Motions.git(self, "commit", "-m", "Original")
+        path = self.file("staged.txt", b"still available\n")
+        Motions.git(self, "add", path.name)
+        self.file("invalid", b"odd")
+        message = "The input was malformed and could not be decoded as 'UTF-16LE'"
+        state = self.snapshot("<space>g", self.source.name)
+        self.assertEqual(state["status"], message, state)
+        self.assertTrue(state["error"])
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(message.encode())
+        self.send(b"%staged added\r")
+        self.expect(b"still available")
+        (self.root / "invalid").write_bytes(b"f\x00i\x00x\x00")
+        self.send(b" g")
+        self.expect(b"invalid")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+
     def test_git_rename_chain(self):
         self.env["GOOSELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=moves")

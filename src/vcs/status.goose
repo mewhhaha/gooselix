@@ -182,7 +182,7 @@ fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false) -> bool 
         }
         usable
     };
-    if !valid || !sources || !destinations || !usable { out.pop_n(out.len - stage_len); }
+    if !valid || (!names && !sources) || !destinations || !usable { out.pop_n(out.len - stage_len); }
     out.len > 0
 }
 
@@ -274,10 +274,11 @@ fn stage_moves(data: const u8[:], blobs: const u8[:], staged: FileChange[:], alg
 }
 
 fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], modes: const MoveFilter[:],
-                algorithm: diff::Algorithm) {
-    if blobs.len == 0 { return; }
+                algorithm: diff::Algorithm, encoded: bool, err: u8[>..]&) {
+    if blobs.len == 0 && !encoded { return; }
     var candidates: Candidate[>..] = [];
-    if !index_candidates(entries, blobs, candidates) || candidates.len == 0 { return; }
+    if blobs.len != 0 && !index_candidates(entries, blobs, candidates) { candidates.clear(); }
+    if candidates.len == 0 && !encoded { return; }
     // A compact collision chain keeps one slot per deleted blob. Compare
     // the mode and bytes before accepting a match, including binary blobs.
     var exact: u32[>..] = [];
@@ -304,11 +305,15 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     var pending: u8[>..] = [];
     let limit = min(budget, unix::document_limit());
     for &entry, i in entries {
-        if sources <= 0 { return; }
+        if sources <= 0 && !encoded { return; }
         if entry.unstaged != ChangeKind.Untracked || modes[i].mode == NO_REWRITE { continue; }
+        // gix reports check-in errors for untracked paths even when all
+        // deleted paths were paired or the index has no deleted paths.
+        if sources <= 0 && modes[i].charset == 0 { continue; }
         unmatched_targets++;
-        let kind = read_candidate(cwd, entry.path, modes[i], data, budget);
-        if kind == NO_REWRITE { continue; }
+        let kind = read_candidate(cwd, entry.path, modes[i], data, budget, err);
+        if err.len != 0 { return; }
+        if sources <= 0 || kind == NO_REWRITE { continue; }
         let slot = (data[..].hash() % (exact.len as u64)) as i64;
         var id = (exact[slot] as i64) - 1;
         var prior = -1;
@@ -396,7 +401,13 @@ fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
 }
 
 fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
-                    attrs: const u8[:] = "", config: MoveConfig = MoveConfig {}) -> bool {
+                    err: u8[>..]&, attrs: const u8[:] = "", config: MoveConfig = MoveConfig {}) -> bool {
+    err.clear();
+    if config.invalid {
+        err.append("Could not create diff-cache for similarity checks");
+        return true;
+    }
+    var encoded = false;
     var staged: FileChange[>..] = [];
     var working: FileChange[>..] = [];
     var modes: MoveFilter[>..] = [];
@@ -411,14 +422,19 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
         if fits && c.unstaged != ChangeKind.None {
             working.push(c);
             if c.unstaged == ChangeKind.Untracked && mode != NO_REWRITE {
-                modes.push(move_filter(attrs, attr_at, c.path, config));
+                let filter = move_filter(attrs, attr_at, c.path, config);
+                if filter.charset != 0 { encoded = true; }
+                modes.push(filter);
             } else { modes.push(MoveFilter { mode:mode, .. }); }
         }
         fits
     };
     if !valid || !fits { return false; }
     let used = stage_moves(data, blobs, staged, config.algorithm);
-    detect_moves(cwd, blobs[used..], working, modes, config.algorithm);
+    detect_moves(cwd, blobs[used..], working, modes, config.algorithm, encoded, err);
+    // The failed worktree iterator produces no rows. The independent
+    // HEAD-to-index scan can still yield staged modifications and moves.
+    if err.len > 0 { working.clear(); }
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };

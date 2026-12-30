@@ -137,6 +137,16 @@ fn decode_base(data: const u8[:], preferred: const u8[:], out: u8[>..]&) -> bool
     return encoding::decode(data, preferred, out, name, bom);
 }
 
+fn unknown_encoding(label: const u8[:], err: u8[>..]&) {
+    if label == "set" || label == "unset" {
+        err.append("Encodings must be names, like UTF-16, and cannot be booleans.");
+    } else {
+        err.append("The encoding named '");
+        let _ = encoding::append_lossy_checked(label[..min(label.len,128)], err);
+        err.append("' isn't available");
+    }
+}
+
 fn worktree(attr: const Attributes&, config: const u8[:], oid: const u8[:], data: const u8[:],
             out: u8[>..]&) -> bool {
     var ignored: u8[>..] = [];
@@ -156,9 +166,7 @@ fn worktree_checked(attr: const Attributes&, config: const u8[:], oid: const u8[
     if attr.has_charset {
         let codec = encoding::for_label(attr.charset);
         if codec.len == 0 {
-            if attr.charset == "set" || attr.charset == "unset" {
-                err.append("Encodings must be names, like UTF-16, and cannot be booleans.");
-            } else { format(err,"The encoding named '",attr.charset,"' isn't available"); }
+            unknown_encoding(attr.charset, err);
             return false;
         }
         // gix bypasses an explicit UTF-8 label. Other encoders consume the
