@@ -177,6 +177,8 @@ python3 -B tests/language_editing.py --reference ../helix/target/debug/hx
 python3 -B tests/language_editing.py --reference ../helix/target/debug/hx --runtime build/ts_check/runtime
 ```
 
+The `:character-info` command, configuration diagnostics and `xtask` highlight dumps share Rust's character and string quoting rules. The default tests check the results for every Unicode scalar. With the fork's Rust toolchain on the path, run `python3 -B tests/debug_text.py --rust` for a direct byte comparison of both forms.
+
 The build also runs 6,415 macro parser cases. These include the 53 named key codes extracted from `helix-view/src/input.rs`, all modifier orders and combinations, and malformed names and function keys. Run `python3 -B tests/keys.py --reference-dir ../helix/target/debug/deps` to check the canonical recordings and parser errors directly against a built copy of `helix-view`.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.

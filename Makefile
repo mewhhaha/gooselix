@@ -103,6 +103,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
 	$(PYTHON) -B tests/language_config.py --binary $(BUILD)/test_language_config
 	$(PYTHON) -B tests/keys.py
+	$(PYTHON) -B tests/debug_text.py
 	$(PYTHON) -B tests/codecs.py
 	$(PYTHON) -B tests/detect_encoding.py
 	$(PYTHON) -B tests/paths.py
