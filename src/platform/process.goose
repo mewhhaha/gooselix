@@ -124,6 +124,18 @@ fn close(handle: i64) {
     let _ = unix::hx_wait(c.pid,1);
 }
 
+fn cancel_group(h: i64) {
+    if !alive(h) { return; }
+    let pid = children[h-1].pid;
+    let _ = unix::hx_stop_group(pid,0);
+    release(h);
+    // Keep the leader unreaped until after the last group signal. Its
+    // process ID cannot be reused for an unrelated process in between.
+    sleep_ms(10);
+    let _ = unix::hx_stop_group(pid,1);
+    let _ = unix::hx_wait(pid,1);
+}
+
 // Multiplex writes, stdout and stderr. Waiting for all input to be consumed
 // before reading output would deadlock on a filter larger than a socket buffer.
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],

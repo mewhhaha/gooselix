@@ -24,6 +24,7 @@ import view.encoding;
 import view.transcode;
 import view.sync;
 import view.writes;
+import view.formatter;
 import lsp.save;
 import lsp.services;
 import lsp.state;
@@ -189,22 +190,6 @@ fn normalize_write(e: Editor&) {
     }
 }
 
-fn format_document(e: Editor&, auto: bool) -> bool {
-    let id = e.docs[e.doc].language;
-    if id < 0 { return false; }
-    let lang = syntax::language(id);
-    if lang.formatter.len == 0 || (auto && !lang.auto_format) { return false; }
-    var out: u8[>..] = [];
-    var errors: u8[>..] = [];
-    let code = proc::run(lang.formatter,lang.arguments,e.cwd,e.text,out,errors);
-    if code != 0 || !encoding::valid_utf8(out) {
-        if !auto { fail(e,if errors.len > 0 { trim(errors) } else { "Formatter failed or not installed" }); }
-        return true;
-    }
-    let _ = replace_document(e,out);
-    return true;
-}
-
 // Resource edits and :move share path bookkeeping. A document can have
 // unsaved edits or have been opened before its file existed on disk.
 fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool) -> bool {
@@ -326,34 +311,48 @@ fn service_edits(e: Editor&) -> bool {
 // helix-term/src/commands/typed.rs::write_impl and write_all_impl.
 // Each action operates on the result of the previous action. Use the
 // document ID throughout so focus changes cannot redirect the write.
+fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
+    if formatter::current.message.len > 0 {
+        if manual { fail(e,formatter::current.message); return false; }
+        hxlog::record(hxlog::WARN,"helix_view::document","Formatter failed: ",formatter::current.message);
+        return true;
+    }
+    // A delayed formatter must never discard intervening input.
+    if e.docs[id].revision != formatter::current.revision { return true; }
+    let original = e.doc;
+    let mode = e.mode;
+    let restore = e.restore_cursor;
+    let follow = e.follow;
+    let access = e.docs[original].last_access;
+    let saved_access = e.docs[id].last_access;
+    if original != id { switch(e,id,0,false); }
+    let ok = replace_document(e,formatter::current.output);
+    if ok {
+        checkpoint(e);
+        detect_indent_and_line_ending(e.docs[id],e.text);
+    }
+    if original != id {
+        switch(e,original,0,false);
+        e.docs[original].last_access = access;
+        e.docs[id].last_access = saved_access;
+        e.mode = mode;
+        e.restore_cursor = restore;
+        e.follow = follow;
+        e.hidden_changed = true;
+    }
+    return ok;
+}
+
 fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
     let id = request.doc;
     if !e.docs[id].active { return true; }
+    if request.external && !apply_format(e,id,request.manual) { return false; }
+    if request.manual { return true; }
     var name: u8[>..] = [];
     if request.explicit { name.append(request.name); }
     else { name.append(e.docs[id].path); }
     let existing = document_id(e,name);
     if existing >= 0 && existing != id { fail(e,"A buffer for this file is already open"); return false; }
-    if request.external {
-        let original = e.doc;
-        let mode = e.mode;
-        let restore = e.restore_cursor;
-        let follow = e.follow;
-        let access = e.docs[original].last_access;
-        let saved_access = e.docs[id].last_access;
-        if original != id { switch(e,id,0,false); }
-        let _ = format_document(e,true);
-        checkpoint(e);
-        if original != id {
-            switch(e,original,0,false);
-            e.docs[original].last_access = access;
-            e.docs[id].last_access = saved_access;
-            e.mode = mode;
-            e.restore_cursor = restore;
-            e.follow = follow;
-            e.hidden_changed = true;
-        }
-    }
     return write_snapshot(e,id,name,request.force,request.background);
 }
 
@@ -371,8 +370,10 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&) -> bool {
             if request.started { svc::cancel_save(); }
         } else {
             if !request.started {
-                let doc = e.docs[id];
-                svc::begin_save(request.format,request.actions,doc.tab_width,doc.indent > 0,doc.path);
+                if request.format || request.actions {
+                    let doc = e.docs[id];
+                    svc::begin_save(request.format,request.actions,doc.tab_width,doc.indent > 0,doc.path);
+                }
                 e.preparing[0].started = true;
             }
             while svc::save_step(wait) {
@@ -393,8 +394,13 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&) -> bool {
                 if !ok { svc::cancel_save(); break; }
                 sync_services(e);
             }
+            if ok && request.external {
+                if formatter::current.revision < 0 { formatter::start(e,id); }
+                if !formatter::poll(wait) { return success; }
+            }
             if ok { ok = finish_preparation(e,request); }
         }
+        if request.external { formatter::cancel(); }
         changed = true;
         for i in 1..e.preparing.len { e.preparing[i-1] = e.preparing[i]; }
         e.preparing.pop_n(1);
@@ -418,12 +424,38 @@ fn save_tick(e: Editor&) -> bool {
 fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "") -> bool {
     var relevant = false;
     for request in e.preparing {
-        if (id < 0 && name.len == 0) || id == request.doc || name == request.name { relevant = true; break; }
+        if (id < 0 && name.len == 0) || id == request.doc || (name.len > 0 && name == request.name) { relevant = true; break; }
     }
     var changed = false;
     var ok = true;
     if relevant { ok = advance_saves(e,true,changed); }
     return collect_writes(e,true,id,name) && ok;
+}
+
+// Manual :format jobs make no disk changes. Discard them on close,
+// including a child that has yet to consume its input.
+fn discard_formats(e: Editor&, id: i64 = -1) {
+    var keep = 0;
+    for request,i in e.preparing {
+        if request.manual && (id < 0 || request.doc == id) {
+            if i == 0 { formatter::cancel(); }
+        } else {
+            e.preparing[keep] = request;
+            keep += 1;
+        }
+    }
+    e.preparing.pop_n(e.preparing.len-keep);
+}
+
+fn format_document(e: Editor&) -> bool {
+    if !formatter::available(e.docs[e.doc].language) { return false; }
+    var job = SavePreparation { doc:e.doc, explicit:false, force:false, format:false,
+                                actions:false, external:true, manual:true, background:e.async_writes, .. };
+    job.name.append(e.docs[e.doc].path);
+    e.preparing.push(job);
+    var changed = false;
+    let _ = advance_saves(e,!e.async_writes,changed);
+    return true;
 }
 
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
@@ -444,20 +476,21 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     if doc.language >= 0 {
         let lang = syntax::language(doc.language);
         let format = format_on_save && e.config.auto_format && lang.auto_format;
-        let external = format && lang.formatter.len > 0;
+        let external = format && formatter::available(doc.language);
+        var server = false;
         if e.service_active && e.config.lsp && doc.path.len > 0 && (code_actions || (format && !external)) {
             sync_services(e);
-            if svc::save_available(format && !external,code_actions,doc.path) {
-                var job = SavePreparation { doc:e.doc, explicit:file.len > 0, force:force,
-                                            format:format && !external, actions:code_actions,
-                                            external:external, background:async, .. };
-                job.name.append(name);
-                e.preparing.push(job);
-                var changed = false;
-                return advance_saves(e,!async,changed);
-            }
+            server = svc::save_available(format && !external,code_actions,doc.path);
         }
-        if external { let _ = format_document(e,true); }
+        if external || server {
+            var job = SavePreparation { doc:e.doc, explicit:file.len > 0, force:force,
+                                        format:server && format && !external, actions:server && code_actions,
+                                        external:external, background:async, .. };
+            job.name.append(name);
+            e.preparing.push(job);
+            var changed = false;
+            return advance_saves(e,!async,changed);
+        }
     }
     return write_snapshot(e,e.doc,name,force,async);
 }

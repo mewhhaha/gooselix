@@ -117,23 +117,11 @@ fn remove(i: i64) {
     if jobs.len == 0 { let _ = trim(bytes); }
 }
 
-fn cancel(h: i64) {
-    if !proc::alive(h) { return; }
-    let pid = proc::children[h-1].pid;
-    let _ = unix::hx_stop_group(pid,0);
-    proc::release(h);
-    // Keep the leader unreaped until after the last group signal. Its
-    // process ID cannot be reused for an unrelated process in between.
-    sleep_ms(10);
-    let _ = unix::hx_stop_group(pid,1);
-    let _ = unix::hx_wait(pid,1);
-}
-
 fn stop() {
     while jobs.len > 0 {
         let i = jobs.len-1;
         if jobs[i].url.size > 0 { proc::close(jobs[i].handle); }
-        else { cancel(jobs[i].handle); }
+        else { proc::cancel_group(jobs[i].handle); }
         remove(i);
     }
 }
@@ -147,7 +135,7 @@ fn pump(job: Job&, data: u8[>..]&) {
         let m = read(job.errors,child.err,data,job.url.size > 0);
         if n+m == 0 { break; }
         if job.output.size > 268435456 || job.errors.size > 16777216 {
-            cancel(job.handle);
+            proc::cancel_group(job.handle);
             job.handle = 0;
             job.status = -27;
             return;

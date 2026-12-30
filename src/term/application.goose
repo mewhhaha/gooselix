@@ -9,6 +9,7 @@ import view.document;
 import view.editor;
 import view.sync;
 import view.files;
+import view.formatter;
 import view.encoding;
 import term.application.handlers;
 import term.handlers.shell;
@@ -180,6 +181,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
 }
 
 fn stop(e: Editor&) {
+    formatter::cancel();
     pick::cancel_preview(true);
     shell::stop();
     cancel_scan();

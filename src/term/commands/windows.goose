@@ -44,6 +44,7 @@ fn discard_view(e: Editor&, view: i64) {
 }
 
 fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
+    if all || e.tree.count <= 1 { discard_formats(e); }
     if !wait_for_saves(e) && !force { return; }
     if all || e.tree.count <= 1 {
         if !force && unsaved(e,cmd) { return; }
@@ -61,6 +62,7 @@ fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
 // has previously held another document returns to it. Otherwise close it.
 fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
     if id < 0 || id >= e.docs.len || !e.docs[id].active { return true; }
+    discard_formats(e,id);
     if !wait_for_saves(e,id) && !force { return false; }
     if !force && hx::modified(e.docs[id].branch) { return false; }
     if id == e.doc { save_view(e); }

@@ -370,6 +370,7 @@ fn interactive(e: Editor&) -> bool {
             dirty = process_input(e,frame,input,true,paste_at) || dirty;
         }
     }
+    discard_formats(e);
     if !wait_for_saves(e) { return false; }
     sync_services(e);
     return true;

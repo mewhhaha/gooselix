@@ -55,6 +55,7 @@ struct SavePreparation {
     format: bool,
     actions: bool,
     external: bool,
+    manual: bool = false,
     background: bool,
     started: bool = false,
 }

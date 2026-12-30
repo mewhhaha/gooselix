@@ -382,6 +382,93 @@ exit 9
         self.finish()
         self.assertEqual((self.root / "source.txt").read_bytes(), b"OKoriginal\n")
 
+    def begin_formatter(self, command):
+        self.file("config/helix/languages.toml", b'''
+[[language]]
+name = "controlled"
+scope = "source.controlled"
+file-types = ["fmt"]
+auto-format = true
+formatter = {command="python3", args=["formatter.py"]}
+''')
+        self.file("src/formatter.py", b"""from pathlib import Path
+import os, sys, time
+data = sys.stdin.buffer.read()
+Path("started").write_text(str(os.getpid()))
+for i in range(600):
+    if Path("release").exists():
+        break
+    time.sleep(.01)
+else:
+    Path("timeout").touch()
+sys.stdout.buffer.write(data.upper())
+""")
+        path = self.file("src/doc.fmt", b"before\n")
+        other = self.file("other.txt", b"elsewhere\n")
+        self.start("src/doc.fmt", "other.txt")
+        self.send(command)
+        self.addCleanup((path.parent / "release").touch)
+        for _ in range(500):
+            if (path.parent / "started").exists():
+                break
+            time.sleep(.01)
+        self.assertTrue((path.parent / "started").exists())
+        return path, other
+
+    def test_external_save_while_typing(self):
+        path, _ = self.begin_formatter(b":w\r")
+        self.send(b"A changed\x1b[27u:echo TYPED\r")
+        self.expect(b"TYPED")
+        self.assertEqual(path.read_bytes(), b"before\n")
+        (path.parent / "release").touch()
+        self.expect(b"written")
+        self.send(b":q\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before changed\n")
+        self.assertFalse((path.parent / "timeout").exists())
+
+    def test_external_save_while_switching(self):
+        path, other = self.begin_formatter(b":w\r")
+        self.send(b":bn\r")
+        self.expect(b"elsewhere")
+        self.assertEqual(path.read_bytes(), b"before\n")
+        (path.parent / "release").touch()
+        self.expect(b"written")
+        self.send(b"iX\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"BEFORE\n")
+        self.assertEqual(other.read_bytes(), b"Xelsewhere\n")
+
+    def test_external_format_while_typing(self):
+        path, _ = self.begin_formatter(b":fmt\r")
+        self.send(b"A changed\x1b[27u:echo TYPED\r")
+        self.expect(b"TYPED")
+        (path.parent / "release").touch()
+        # The unformatted write waits for :fmt to finish, then writes
+        # only the current revision. A stale manual result is discarded.
+        self.send(b":wq --no-format\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before changed\n")
+
+    def test_buffer_close_cancels_format(self):
+        path, _ = self.begin_formatter(b":fmt\r")
+        self.send(b":bc\r")
+        self.expect(b"elsewhere")
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before\n")
+        self.assertFalse((path.parent / "timeout").exists())
+
+    def test_external_manual_format_cancel(self):
+        path, _ = self.begin_formatter(b":format\r")
+        pid = int((path.parent / "started").read_text())
+        self.send(b":qa!\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"before\n")
+        self.assertFalse((path.parent / "timeout").exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
     def test_save_while_editing_and_closing(self):
         path = self.file("original.txt", b"body\n")
         self.start(path.name)

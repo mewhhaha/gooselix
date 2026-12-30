@@ -855,6 +855,55 @@ comment-token = "--"
         self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
         self.assertEqual(self.snapshot("iy<esc>:fmt<ret>", "empty.gx")["text"], "Y")
 
+    def test_external_formatter(self):
+        path = self.file("src/a file.gx", b"text\n")
+        self.file("src/format.py", b"""import os, sys
+assert os.getcwd() == os.path.dirname(sys.argv[1])
+assert sys.argv[2:] == ['src/a file.gx','custom','1','%','a b','']
+content = sys.stdin.buffer.read()
+sys.stdout.buffer.write(content.upper())
+""")
+        self.file("config/helix/languages.toml", b'''
+[[language]]
+name = "custom"
+scope = "source.custom"
+file-types = ["gx"]
+auto-format = true
+[language.formatter]
+command = "python3"
+args = ["format.py", "%{file_path_absolute}", "%{buffer_name}", "%{language}", "%{cursor_line}", "%%", "a b", ""]
+''')
+        relative = str(path.relative_to(self.root))
+        result = self.snapshot(":format<ret>", relative)
+        self.assertEqual(result["text"], "TEXT\n", result)
+        self.assertEqual(path.read_bytes(), b"text\n")
+        self.assertEqual(self.snapshot(":fmt<ret>u", relative)["text"], "text\n")
+        self.assertEqual(self.snapshot(":w --no-format<ret>", relative)["text"], "text\n")
+        self.assertEqual(self.snapshot(":w<ret>", relative)["text"], "TEXT\n")
+        self.assertEqual(path.read_bytes(), b"TEXT\n")
+        for code, error in [
+            (b"import sys; sys.exit(1)", "Formatter exited with non zero exit status"),
+            (b"import os; os.write(2,b'broken'); os._exit(7)", "Formatter error: broken"),
+            (b"import os; os.write(1,bytes([255]))", "Invalid UTF-8 formatter output"),
+        ]:
+            with self.subTest(error=error):
+                self.file("src/format.py", code)
+                result = self.snapshot(":fmt<ret>", relative)
+                self.assertEqual(result["status"], error)
+                self.assertTrue(result["error"])
+                self.assertEqual(result["text"], "TEXT\n")
+        self.snapshot("ix<esc>:wq<ret>", relative)
+        self.assertEqual(path.read_bytes(), b"xTEXT\n")
+        # A filter may fill both output pipes before reading any input.
+        self.file("src/format.py", b"""import sys
+sys.stderr.buffer.write(b'!'*350000)
+sys.stdout.buffer.write(b'X'*350000)
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+""")
+        path.write_bytes(b"abc\n" * 100000)
+        result = self.snapshot(":fmt<ret>", relative)
+        self.assertEqual(result["text"], "X" * 350000 + "abc\n" * 100000)
+
     def test_language_trust_and_reload(self):
         local = self.file(".helix/languages.toml", b'''
 [[language]]

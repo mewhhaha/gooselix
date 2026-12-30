@@ -276,7 +276,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         reg::join(args," ",shell);
         typed_shell(e,cmd,shell);
     } else if cmd == "redraw" { e.redraw = true; }
-    else if cmd == "format" && format_document(e,false) { return; }
+    else if cmd == "format" && format_document(e) { return; }
     else {
         var arguments: u8[>..] = [];
         if cmd == "debug-start" || cmd == "debug-remote" {

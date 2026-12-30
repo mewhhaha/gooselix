@@ -58,7 +58,9 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
 }
 
 fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
-    if !wait_for_saves(e) && !force { return; }
+    // Finish path assignments before resolving explicit names. A close
+    // by ID can discard its own in-flight :format without waiting for it.
+    if args.items.len > 0 && !wait_for_saves(e) && !force { return; }
     var targets: i64[>..] = [];
     if cmd == "buffer-close" {
         if args.items.len == 0 { targets.push(e.doc); }
