@@ -79,6 +79,20 @@ def keymap(source):
     return results
 
 
+def key_codes(root):
+    path = "helix-view/src/input.rs"
+    source = (root / path).read_text().split("pub(crate) mod keys {", 1)[1].split("\n}", 1)[0]
+    codes = re.findall(r'pub\(crate\) const \w+: &str = "([^"]+)";', source)
+    assert len(codes) == source.count("const ") and len(set(codes)) == len(codes) and codes
+    target = ROOT / "src/term/keymap/codes.goose"
+    lines = [HEADER.format(path).rstrip(), "namespace keys;", "",
+             f"let NAMED_CODES: const u8[:][{len(codes)}] = ["]
+    lines.extend(f"    {literal(code)}," for code in codes)
+    lines.append("];")
+    target.write_text("\n".join(lines) + "\n")
+    print(f"{target.relative_to(ROOT)}  {len(codes)} entries")
+
+
 def commands(root):
     path = "helix-term/src/commands.rs"
     macro = (root / path).read_text().split("    static_commands!(", 1)[1].split("\n    );", 1)[0]
@@ -190,4 +204,5 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, help="mewhhaha/helix checkout")
     args = parser.parse_args()
     commands(args.source)
+    key_codes(args.source)
     language_table(args.source)

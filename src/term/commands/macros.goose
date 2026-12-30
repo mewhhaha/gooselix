@@ -45,9 +45,15 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     }
     var key: u8[>..] = [];
     var pos = 0;
+    var error: u8[>..] = [];
     while pos < macro.len {
-        pos = keys::parse_macro(macro,pos,key);
-        if pos < 0 { fail(e,"Invalid macro: malformed key"); return; }
+        pos = keys::parse_key(macro,pos,key,error,name < 0);
+        if pos < 0 {
+            var msg: u8[>..] = [];
+            format(msg,"Invalid macro: ",error);
+            fail(e,msg);
+            return;
+        }
     }
     let a = e.queued.len;
     e.queued.append(macro);

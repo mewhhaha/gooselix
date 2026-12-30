@@ -18,8 +18,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
+from registers import register_cases
 
 EXPECTED = {
+    "registers": "564528a060fa7f0af98c209eea0530113369bf8119bdf96e765d32ba3b8fa88b",
     "options": "52f987744c1e56b863d8e26b13d453d923cb5f63d31a7f55ea9d7c9f1027d66d",
     "viewport": "b45eeaf7741e99c233090b55d6f4437bce7bb0edfceb66f89be3403b52681b80",
     "windows": "8a08640ad75a36f153d78dbdc79b5181bf1e20db5163bc146417a47588e4fe5b",
@@ -96,6 +98,7 @@ def main():
         fields = (*d.FIELDS, "status", "modified", "views", "buffers", "buffer_index")
         check(work, "windows", list(d.window_sequences()), oracle, fields)
         check(work, "viewport", list(viewport_cases()), oracle, fields)
+        check(work, "registers", list(register_cases()), oracle, fields)
 
 
 if __name__ == "__main__":

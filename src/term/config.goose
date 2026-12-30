@@ -357,7 +357,9 @@ fn mapping(c: editor::Config&, mode: const u8[:], prefix: const u8[:], key: cons
                 let at = toml::key_end(item,0,'=');
                 var child: u8[>..] = [];
                 if at < 0 || !toml::decode(item[..at],child) { return false; }
-                let name = keys::alias(child);
+                var name: u8[>..] = [];
+                var error: u8[>..] = [];
+                if !keys::parse_name(child,name,error) { return false; }
                 if task.prefix.len+task.key.len+1 > 192 || name.len > 64 { return false; }
                 let node .= tasks.push(MapNode { raw:trim(item[at+1..]), .. });
                 node.prefix.append(task.prefix);
@@ -466,12 +468,15 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
             var prefix: u8[>..] = [];
             if rest.len > 0 {
                 for node in split(rest,'.') {
-                    if !keys::bind(c,mode,prefix,keys::alias(node),"") { return false; }
+                    var part: u8[>..] = [];
+                    if !keys::parse_name(node,part,err) || !keys::bind(c,mode,prefix,part,"") { return false; }
                     if prefix.len > 0 { prefix.push(' '); }
-                    prefix.append(keys::alias(node));
+                    prefix.append(part);
                 }
             }
-            if !mapping(c,mode,prefix,keys::alias(r.key),raw) {
+            var key: u8[>..] = [];
+            if !keys::parse_name(r.key,key,err) { return false; }
+            if !mapping(c,mode,prefix,key,raw) {
                 format(err,"Invalid key binding ",r.key);
                 return false;
             }

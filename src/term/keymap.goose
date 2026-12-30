@@ -5,6 +5,7 @@ namespace keys;
 import std;
 import core.chars;
 import term.keymap.default;
+import term.keymap.codes;
 import term.commands.static;
 import term.commands.registry;
 import term.settings;
@@ -105,28 +106,90 @@ fn printable(k: const u8[:]) -> i64 {
     return character(base);
 }
 
-// Read one macro key. The return value is the first unread byte or -1
-// for a malformed bracketed key. Literal '<' and '>' use <lt> and <gt>.
-fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {
+// helix-view/src/input.rs, FromStr for KeyEvent. Translate modifier
+// aliases in both mappings and macros to the terminal decoder's spelling.
+fn parse_name(raw: const u8[:], out: u8[>..]&, err: u8[>..]&, extended: bool = false) -> bool {
+    out.clear();
+    if raw == "-" { out.push('-'); return true; }
+    let start = rfind(raw,"-")+1;
+    let token = raw[start..];
+    let name = if extended { alias(token) } else { token };
+    var func = 0;
+    if ends_with(raw,"--") {
+        var end = raw.len;
+        while end > 0 && raw[end-1] == '-' { end -= 1; }
+        format(err,"Key '-' cannot be used with modifiers, use '",raw[..end],"-minus' instead");
+        return false;
+    }
+    if name.len > 1 && name[0] == 'F' {
+        let n,ok = parse_int(name[1..]);
+        if !ok || n < 0 { err.append("invalid digit found in string"); return false; }
+        if n > 255 { err.append("number too large to fit in target type"); return false; }
+        if n <= 0 || n > 24 { format(err,"Invalid function key '",n,"'"); return false; }
+        func = n;
+    } else if name.len == 0 || (hx::next_char(name,0) != name.len && !contains(NAMED_CODES,name)) {
+        format(err,"Invalid key code '",token,"'");
+        return false;
+    }
+    var flags = 0;
+    var at = 0;
+    while at < start {
+        let last = at+find(raw[at..],"-");
+        let mod = raw[at..last];
+        let bit = if mod == "S" { 1 } else if mod == "A" { 2 } else if mod == "C" { 4 }
+                  else if mod == "Meta" || mod == "Cmd" || mod == "Win" { 8 } else { 0 };
+        if bit == 0 || (flags & bit) != 0 {
+            format(err,if bit == 0 { "Invalid" } else { "Repeated" }," key modifier '",mod,"-'");
+            return false;
+        }
+        flags |= bit;
+        at = last+1;
+    }
+    let upper = (flags & 1) != 0 && name.len == 1 && name[0] >= 'a' && name[0] <= 'z';
+    if (flags & 8) != 0 { out.append("Meta-"); }
+    if (flags & 2) != 0 { out.append("A-"); }
+    if (flags & 4) != 0 { out.append("C-"); }
+    if (flags & 1) != 0 && !upper { out.append("S-"); }
+    if upper { out.push(name[0]-32); }
+    else if func > 0 { format(out,"F",func); }
+    else { out.append(alias(name)); }
+    true
+}
+
+// Read one key and return the first unread byte. Keep literal input fast
+// while giving invalid stored bracketed keys the fork's parse errors.
+fn parse_key(s: const u8[:], at: i64, key: u8[>..]&, err: u8[>..]&, extended: bool) -> i64 {
     key.clear();
     if at < 0 || at >= s.len { return -1; }
     if s[at] == '<' {
-        var p = at+1;
-        while p < s.len && s[p] != '>' { p += 1; }
-        if p == s.len || p == at+1 { return -1; }
-        key.append(alias(s[at+1..p]));
-        return p+1;
+        let stop = find(s[at+1..],">");
+        if stop < 0 { err.append("'>' expected"); return -1; }
+        if !parse_name(s[at+1..at+1+stop],key,err,extended) { return -1; }
+        return at+stop+2;
     }
-    if s[at] == '>' { return -1; }
+    if s[at] == '>' { err.append("Unmatched '>'"); return -1; }
     let end = hx::next_char(s,at);
     key.append(alias(s[at..end]));
     return end;
 }
 
+fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {
+    var err: u8[>..] = [];
+    return parse_key(s,at,key,err,true);
+}
+
 fn encode(key: const u8[:], out: u8[>..]&) {
-    if key == "<" { out.append("<lt>"); }
-    else if key == ">" { out.append("<gt>"); }
-    else if key == "space" { out.push(' '); }
-    else if key.len > 0 && hx::next_char(key,0) == key.len { out.append(key); }
-    else { format(out,"<",key,">"); }
+    if key.len == 0 { return; }
+    let base = code(key);
+    let name = if base == "<" { "lt" } else if base == ">" { "gt" }
+               else if base == "-" { "minus" } else { base };
+    if base.len == key.len && hx::next_char(name,0) == name.len { out.append(name); return; }
+    out.push('<');
+    let prefix = key[..key.len-base.len];
+    if starts_with(prefix,"Meta-") { out.append("Meta-"); }
+    if find(prefix,"S-") >= 0 { out.append("S-"); }
+    if find(prefix,"A-") >= 0 { out.append("A-"); }
+    if find(prefix,"C-") >= 0 { out.append("C-"); }
+    out.append(name);
+    out.push('>');
 }

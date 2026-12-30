@@ -427,6 +427,23 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
         self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
 
+    def test_key_notation(self):
+        self.file("config/helix/config.toml", b'[keys.normal]\n'
+                  b'C-S-j = ":echo uppercase"\n'
+                  b'Win-C-f = ":echo super"\n'
+                  b'A-minus = ":echo hyphen"\n'
+                  b'F02 = { C-A-f = ":echo nested" }\n'
+                  b'F3 = "@iA<space><minus><space>B<esc>"\n')
+        for keys, label in (("<C-J>", "uppercase"), ("<S-C-j>", "uppercase"),
+                            ("<Cmd-C-f>", "super"), ("<C-Meta-f>", "super"),
+                            ("<A-minus>", "hyphen"), ("<F2><A-C-f>", "nested")):
+            self.assertEqual(self.snapshot(keys)["status"], label)
+        self.assertEqual(self.snapshot("<F3>")["text"], "A - B")
+        result = self.snapshot('Qix <lt><gt>-<esc>Q:echo %reg{@}<ret>')
+        self.assertEqual(result["status"], "ix<space><lt><gt><minus><esc>")
+        result = self.snapshot(':set-register a <lt>invalid<gt><ret>"aq')
+        self.assertEqual(result["status"], "Invalid macro: Invalid key code 'invalid'")
+
     def test_invalid_editor_configuration(self):
         for body in [
             'unknown = 3',
@@ -443,6 +460,11 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
             '[editor.gutter]\nlayout = []',
             '[editor.cursor-shape]\ninsert = "unknown"',
             '[keys.normal]\nx = "invalid_command"',
+            '[keys.normal]\nF25 = "yank"',
+            '[keys.normal]\nC-C-j = "yank"',
+            '[keys.normal]\nC-unknown = "yank"',
+            '[keys.normal]\nx = "@<invalid>"',
+            '[keys.normal]\nspace = { reversewrong = "yank" }',
             '[keys.select]\nx = ["yank", ":invalid-command"]',
             '[keys.insert]\nx = "@<unclosed"',
             '[keys.incorrect]\nx = "yank"',

@@ -247,7 +247,11 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     let len = e.ranges.len;
     if cmd == "select_mode" {
         for &r in e.ranges {
-            if r.head == r.anchor && r.head == e.text.len { r.anchor = hx::prev_grapheme(e.text,r.head); }
+            if r.head == r.anchor && r.head == e.text.len {
+                // Starting a selection at EOF creates a new one-grapheme
+                // range. Its old vertical column belonged to the EOF gap.
+                r = hx::range(hx::prev_grapheme(e.text,r.head),r.head);
+            }
         }
         e.mode = Mode.Select;
     } else if cmd == "exit_select_mode" { e.mode = Mode.Normal; }
