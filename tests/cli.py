@@ -706,6 +706,21 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(result["text"], "😀£\n")
         self.assertEqual(path.read_bytes(), b"&#128512;\xa3\n")
 
+    def test_reload_preserves_output_encoding(self):
+        for reload in ("rl", "rla"):
+            for name, bom, target in [
+                ("utf-16le", codecs.BOM_UTF16_LE, "β\n".encode("utf-16le")),
+                ("windows-1252", b"", b"&#946;\n"),
+            ]:
+                with self.subTest(reload=reload, name=name):
+                    path = self.file("bom.txt", codecs.BOM_UTF8 + "β\n".encode())
+                    keys = f":encoding {name}<ret>:{reload}<ret>:w<ret>:encoding<ret>"
+                    result = self.snapshot(keys, path.name)
+                    self.assertFalse(result["error"], result)
+                    self.assertEqual(result["status"], "UTF-16LE" if bom else name)
+                    self.assertEqual(result["text"], "β\n")
+                    self.assertEqual(path.read_bytes(), bom + target)
+
     def test_write_references_and_escape_state(self):
         for text, expected in [
             ("日", b"\x1b$BF|"),

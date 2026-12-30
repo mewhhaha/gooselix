@@ -193,9 +193,8 @@ fn reload(e: Editor&, all: bool = false) -> bool {
     updated.last_disk = meta;
     updated.branch.saved = updated.branch.current;
     updated.readonly = disk::readonly(doc.path,meta);
-    updated.encoding.clear();
-    updated.encoding.append(name);
-    updated.bom = bom;
+    // A BOM can select the decoder for this read. As in reload_text,
+    // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));
     if e.config.editor_config { ec::apply(updated); }
     if e.service_active { svc::reload_git(updated.path,updated.encoding); }
