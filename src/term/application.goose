@@ -111,8 +111,10 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
 }
 
 fn route_key(e: Editor&, key: const u8[:]) {
-    let waiting = svc::awaiting_words();
-    if waiting { svc::cancel_word_request(); }
+    let waiting = svc::awaiting_local_completion() && (!e.completion || e.completion_selected < 0);
+    // Word lookup depends on the query. A path scan only depends on the
+    // directory and can survive another edit to the filename.
+    svc::cancel_word_request();
     let supersede = e.config.tab_smart && e.config.tab_supersede;
     if e.ask_trust && !e.headless {
         if select_move(key,e.trust_selection,2,2,supersede) { return; }
@@ -237,7 +239,7 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 
 fn pasted(e: Editor&, data: const u8[:]) {
     if e.ask_trust || e.service_dialog { return; }
-    svc::cancel_word_request();
+    svc::cancel_local_completion();
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);

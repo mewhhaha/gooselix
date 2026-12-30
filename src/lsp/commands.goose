@@ -29,13 +29,13 @@ var completion_edit = CompletionEdit {};
 
 fn cancel_completion() {
     cancel_resolution();
+    cancel_local_completion();
     if completion_request.version < 0 { return; }
     completion_request = CompletionTrigger {};
     completion_edit.ranges.clear();
     clear_positions();
     if deferred.name == "completion" || deferred.name == "auto_completion" { deferred.version = -1; }
     discard_group(req::Completion);
-    cancel_word_request();
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
@@ -63,7 +63,7 @@ fn awaiting_completion() -> bool {
 // a response is pending. Deleting the trigger itself cancels the request.
 // Each provider may use a different LSP character encoding.
 fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view: i64) {
-    if !awaiting_completion() { return; }
+    if !awaiting_completion() && !path_work::active() { return; }
     if cursor < completion_request.trigger || view != completion_request.view ||
        ranges.len != buffer.ranges.len || primary != buffer.primary {
         cancel_completion();
@@ -318,7 +318,7 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
     let fresh = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     render_completions(cursor, fresh.len > filter_text.len);
-    if menu_count() == 0 && !awaiting_words() { return false; }
+    if menu_count() == 0 && !awaiting_local_completion() { return false; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;
@@ -705,7 +705,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             }
             discard_group(method);
             let auto = name == "auto_completion";
-            let local = method == req::Completion && background_words &&
+            let local = method == req::Completion && background_completion &&
                         ((words_enabled() && enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 })) ||
                          (paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0));
             var group = 0;

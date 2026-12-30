@@ -128,8 +128,8 @@ fn measure_local(label: const u8[:], kind: const u8[:]) {
 fn ranked_item(index: i64, local: const Item[:]) -> Item {
     let entry = menu.ranked[ranked_index(index)];
     if entry.priority > 0 {
-        if entry.order < path_options.len { return path_item(entry.order, filter_cursor); }
-        return local[entry.order - path_options.len];
+        if entry.order < path_count { return path_item(entry.order, filter_cursor); }
+        return local[entry.order - path_count];
     }
     let provider = -(entry.priority as i64);
     let queue .= completion_queues[provider];

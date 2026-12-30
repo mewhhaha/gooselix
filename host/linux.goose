@@ -35,20 +35,29 @@ export fn hx_read(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::READ, fd, span
 export fn hx_write(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::WRITE, fd, span(ptr, len), len) }
 
 export fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64 {
-    var fds: u8[16] = [0;16];
+    return hx_poll3(fd, other, -1, events, timeout);
+}
+
+// A third descriptor lets a worker wake a terminal already listening
+// for input and signals. A negative descriptor disables this slot.
+export fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64 {
+    var fds: u8[24] = [0;24];
     let p = host_address(fds[..]);
     host_store32(p, fd);
     host_store32(p+4, events & 0xffff);
     host_store32(p+8, other);
     host_store32(p+12, 1);
+    host_store32(p+16, worker);
+    host_store32(p+20, 1);
     var ts: u8[16] = [0;16];
     let t = host_address(ts[..]);
     host_store64(t, timeout / 1000);
     host_store64(t+8, timeout % 1000 * 1000000);
-    let rc = call(sys::PPOLL, p, 2, if timeout < 0 { 0 } else { t }, 0, 8);
+    let rc = call(sys::PPOLL, p, if worker < 0 { 2 } else { 3 }, if timeout < 0 { 0 } else { t }, 0, 8);
     if rc <= 0 { return rc; }
     return (if host_load32(p+4) >> 16 != 0 { 1 } else { 0 }) |
-        (if host_load32(p+12) >> 16 != 0 { 2 } else { 0 });
+        (if host_load32(p+12) >> 16 != 0 { 2 } else { 0 }) |
+        (if host_load32(p+20) >> 16 != 0 { 4 } else { 0 });
 }
 
 export fn hx_tty(ptr: i64, len: i64, fd: i64, op: i64) -> i64 {

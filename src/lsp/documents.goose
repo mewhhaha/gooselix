@@ -82,7 +82,7 @@ fn prune_scratches<F>() {
 }
 
 var word_completion = true;
-var background_words = false;
+var background_completion = false;
 fn index_enabled(doc: OpenDocument) -> bool {
     if doc.words >= 0 { return doc.words == 1; }
     word_completion
@@ -102,7 +102,7 @@ fn expire_words(now: i64) {
 }
 
 fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
-    if background_words {
+    if background_completion {
         let now = rpc::now();
         expire_words(now);
         let enabled = if index < 0 { word_completion } else { index_enabled(documents[index]) };

@@ -73,11 +73,40 @@ def cases():
     yield names, b"", None, {"steps": 14}
 
 
+def worker(base, reference):
+    env = environment(str(base))
+    conf = base / "config/helix"
+    conf.mkdir(parents=True)
+    (conf / "config.toml").write_text("[editor]\nauto-completion=false\nword-completion.enable=false\n")
+    source = base / "source"
+    source.mkdir()
+    for i in range(4352):
+        (source / f"blue-{i:04d}-{'a' * 182}").touch()
+    (source / "bluebell").touch()
+    (source / "blueLink").symlink_to("missing")
+    (source / os.fsdecode(b"blue\xff")).touch()
+    services = Path(os.environ.get("GOOSELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
+    subprocess.run([services, "--allow-files", "/", "--allow-env", "*", "--", "--path-worker", base],
+                   cwd=base, env=env, input=b"", check=True, timeout=30)
+    path = base / "start.txt"
+    # Type the rest of the filter in the same terminal read. The job still
+    # targets this directory and must use the current filename when done.
+    for exe in ([reference, EXE] if reference else [EXE]):
+        path.write_bytes(b"./source/blu\n")
+        steps = [(b"A\x18ebel", 5, b"bluebell"), (b"\x0e\r\x1b[27u:w\r", 5, b"written"),
+                 (b":qa!\r", 5, None)]
+        actual = saved_text(exe, path, env, steps)
+        assert actual == b"./source/bluebell\n", (exe, actual)
+    print("Path worker paging, cancellation, failure, shutdown and rapid refilter passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="compare saves in both interactive editors")
     args = parser.parse_args()
     reference = args.reference.absolute() if args.reference else None
+    with tempfile.TemporaryDirectory() as tmp:
+        worker(Path(tmp), reference)
     count = 0
     for names, prefix, expected, options in cases():
         with tempfile.TemporaryDirectory() as tmp:

@@ -251,7 +251,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     if kind.len == 0 { return; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
                kind == "alt-left" || kind == "alt-right" || kind == "alt-middle";
-    if clicked { svc::cancel_word_request(); }
+    if clicked { svc::cancel_local_completion(); }
     if e.service_dialog {
         // The untitled code action menu is a popup. A click dismisses
         // it, then continues to the underlying view.
@@ -468,7 +468,12 @@ fn interactive(e: Editor&) -> bool {
     var last_byte = 0;
     while !e.quit {
         if e.suspended {
-            if e.service_active { svc::suspend_git(); svc::suspend_tags(); svc::stop_word_index(); }
+            if e.service_active {
+                svc::suspend_git();
+                svc::suspend_tags();
+                svc::stop_word_index();
+                svc::cancel_local_completion();
+            }
             restore(tty,frame);
             let _ = unix::hx_suspend();
             if !raw(tty,e.config.view.kitty_keyboard_protocol) {
@@ -501,7 +506,7 @@ fn interactive(e: Editor&) -> bool {
         timeout = save_timeout(e,timeout);
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
-        if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::words_pending() || shell::running() { timeout = min(timeout,5); }
+        if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();
         if preview_ms >= 0 { timeout = min(timeout,preview_ms); }
@@ -509,7 +514,8 @@ fn interactive(e: Editor&) -> bool {
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }
-        let ready = unix::hx_poll(tty.input,tty.signals,1,if input.pending { 0 } else { timeout });
+        let ready = unix::hx_poll3(tty.input,tty.signals,path_work::socket,1,
+                                   if input.pending { 0 } else { timeout });
         if ready < 0 { fail(e,"Input polling failed"); return false; }
         if (ready & 2) != 0 && unix::hx_read(signal[..],tty.signals) == 128 {
             let code = path::number(signal,0,4);

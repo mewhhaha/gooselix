@@ -251,6 +251,7 @@ fn stop() {
     answer_prompt("");
     stop_servers();
     stop_word_index(true);
+    path_work::cancel(true);
     publish_words();
     close_documents();
     stopped_servers.clear();
@@ -309,6 +310,6 @@ fn poll() -> bool {
     poll_links();
     resume_group();
     resume_command();
-    if !busy() { poll_words(); }
+    if !busy() { poll_local_completions(); }
     present()
 }

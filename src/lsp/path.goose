@@ -2,7 +2,7 @@
 // filename prefixes in the same directory as the primary cursor only.
 namespace svc;
 
-import stdx.remove;
+import lsp.path_worker;
 import core.chars;
 import stdx.path;
 import stdx.env;
@@ -24,32 +24,34 @@ var path_names: u8[>..] = [];
 var path_directory: u8[>..] = [];
 var path_start: i64 = -1;
 
-fn cache_paths(cursor: i64, enabled: bool) {
+// Word rows in a paged menu follow the path rows in provider order.
+// New packets must never shift those indices until the menu is rebuilt.
+var path_count = 0;
+
+fn add_path(entry: const u8[:], mode: u16) {
+    path_names.append(entry);
+    path_options.push(PathOption { path_names.len as u32, mode, .. });
+}
+
+fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
+    path_work::cancel();
     path_options.clear();
     path_names.clear();
     path_directory.clear();
+    path_count = 0;
     path_start = -1;
     if !enabled { return; }
     var file: u8[>..] = [];
     path_start = path_at_cursor(cursor, path_directory, file);
     if path_start < 0 { return; }
-    var target: u8[>..] = [];
-    if !path::resolve_target(path_directory, target) { return; }
-    let limit = unix::document_limit();
-    let capacity = limit / bytes_of([Ranked { 0, false, false, 1, 0, .. }]).len;
-    fn offer(fd: i64, entry: const u8[:]) -> bool {
-        if !hx::valid_utf8(entry) { return true; }
-        if path_names.len + entry.len > limit || path_options.len >= capacity { return false; }
-        // Like DirEntry::metadata, inspect the link itself. Reading by
-        // directory descriptor also covers entries beyond PATH_MAX.
-        let meta = path::metadata_at(fd, entry);
-        if meta.exists {
-            path_names.append(entry);
-            path_options.push(PathOption { path_names.len as u32, meta.mode as u16, .. });
-        }
+    let capacity = unix::document_limit() / bytes_of([Ranked { 0, false, false, 1, 0, .. }]).len;
+    if asynchronous && path_work::start(path_directory, capacity) { return; }
+    // Scripted input needs the entire result before the next key.
+    let ok = path_work::collect(path_directory, capacity) { entry, mode =>
+        add_path(entry, mode);
         true
-    }
-    let _ = disk::every_entry_at(target, path::metadata(target)) { fd, entry, kind => offer(fd, entry) };
+    };
+    if ok { path_count = path_options.len; }
 }
 
 inline fn path_item(index: i64, cursor: i64) -> Item {

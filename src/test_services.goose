@@ -4897,6 +4897,78 @@ fn test_path_prefix() {
     assert(completion::path_prefix("plain", 5) == "");
 }
 
+// tests/path_completion.py creates more than eight packets of results.
+// A partially received path snapshot must not change the live word page.
+fn test_path_worker(directory: const u8[:]) {
+    svc::set_completion(true, true, 7, true);
+    let source = "./source/blu";
+    let at = source.len;
+    svc::update_buffer("", source, "text", directory, true);
+    svc::selections([hx::point(at)], 0, false, 1);
+    svc::focus(at, at, at);
+    svc::complete(null, at);
+    let child = path_work::pid;
+    assert(child > 0 && svc::awaiting_local_completion() && svc::path_count == 0);
+    svc::have_word_options = true;
+    svc::partial_words = false;
+    for i in 4096 { format(svc::word_options, "bluWord", 10000+i, "\x00"); }
+    svc::render_completions(at, false);
+    assert(svc::menu.paged && svc::menu_count() == 4096);
+    svc::clear_result();
+    let deadline = rpc::now()+10000;
+    let original = svc::menu.revision;
+    var partial = false;
+    while path_work::active() && rpc::now() < deadline {
+        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        svc::poll_local_completions();
+        if path_work::active() {
+            if svc::path_options.len > 0 { partial = true; }
+            assert(svc::menu.revision == original && svc::path_count == 0);
+            let first = svc::menu_item(0);
+            assert(first.row == 1 && svc::completion_payload(first) == "bluWord10000");
+        }
+    }
+    assert(partial && unix::hx_wait(child, 0) == -10 && svc::path_count == 4354);
+    assert(svc::result.refresh_menu && svc::menu_count() == 4354+4096);
+    var paths = 0;
+    var words = 0;
+    var links = 0;
+    for i in svc::menu_count() {
+        let item = svc::menu_item(i);
+        let label = svc::completion_payload(item);
+        if item.row == 1 { words++; assert(starts_with(label, "bluWord")); }
+        else {
+            assert(item.row == 2 && starts_with(label, "blue"));
+            if svc::path_kind(item.col) == "link" { links++; assert(label == "blueLink"); }
+            paths++;
+        }
+    }
+    assert(paths == 4354 && words == 4096 && links == 1);
+
+    // Cancel with data queued, replace the request and retire both workers
+    // without showing the old rows. A failed worker cannot publish either.
+    svc::clear_result();
+    svc::set_completion(false, true, 7, true);
+    svc::complete(null, at);
+    let canceled = path_work::pid;
+    assert(canceled > 0 && unix::hx_poll(path_work::socket,-1,1,5000) > 0);
+    svc::poll_local_completions();
+    assert(svc::path_options.len > 0 && svc::path_count == 0);
+    svc::cancel_completion();
+    assert(!path_work::active() && !svc::menu_ready());
+    svc::complete(null, at);
+    let failed = path_work::pid;
+    assert(failed > 0 && unix::hx_stop(failed,1) == 0);
+    while path_work::active() && rpc::now() < deadline { svc::poll_local_completions(); sleep_ms(1); }
+    assert(!path_work::active() && svc::path_count == 0 && !svc::menu_ready());
+    svc::complete(null, at);
+    let last = path_work::pid;
+    assert(last > 0);
+    svc::stop();
+    assert(!path_work::active() && path_work::exited.len == 0);
+    for pid in [canceled, failed, last] { assert(unix::hx_wait(pid, 0) == -10); }
+}
+
 fn test_path_edits() {
     svc::clear_result();
     svc::update_buffer("/work/main.rs", "plain\nother/ba\n./fo\n", "rust", "/", true);
@@ -6256,6 +6328,7 @@ fn main() {
         let av = args();
         if av[1] == "--diagnostic-sources" { diagnostic_source_cases(); return; }
         if av[1] == "--snippets" { snippet_cases(); return; }
+        if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
