@@ -64,7 +64,7 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
     let punctuation = if colon < item.len {
         patch(patch(style,get_style(f.theme,"punctuation")),focus_style)
     } else { base };
-    if truncate_start && widths.len == 1 && a.width > 1 {
+    if truncate_start && widths.len == 1 && a.width > 0 {
         var width = if measured >= 0 { measured } else { text_width(item) };
         if width > a.width {
             while p < item.len && width > a.width-1 {
@@ -73,7 +73,9 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
                 p = after;
             }
             put(f,x,a.y,"…",1,style);
-            x += 1;
+            // The suffix is right-aligned, even if a wide cluster
+            // could not fit next to the leading ellipsis.
+            x = max(x+1,right(a)-width);
         }
     }
     while p < item.len && x < right(a) {

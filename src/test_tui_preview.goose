@@ -23,6 +23,7 @@ fn main() {
     render_page();
     disk_themes();
     preview_files();
+    preview_directories();
     search_fields();
     filter_tables();
     cached_rows();
@@ -449,9 +450,12 @@ fn command_palette() {
     assert(keys::bind(config,"normal","","C-w",":w"));
     assert(keys::bind(config,"normal","","F5","@abc"));
     assert(keys::bind(config,"normal","","F6",":w /tmp/example"));
+    assert(keys::bind(config,"normal","","F7","move_line_up"));
+    assert(keys::bind(config,"normal","space","q","move_line_up"));
     pick::command_rows("normal",config,choices);
     assert(find(choices,"move_char_left\t\tMove left\n") >= 0);
     assert(find(choices,"<F5>") < 0 && find(choices,"<C-w>s") < 0);
+    assert(find(choices,"move_line_up\tgk <space>q <F7>\t") >= 0);
     assert(find(choices,":write\t<C-w> <F6>\tWrite changes") >= 0);
     pick::filter_columns("Commands",choices,"^:write$ %bindings F6",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == keys::COMMANDS.len+keys::typed("write"));
@@ -466,4 +470,40 @@ fn command_palette() {
     assert(find(out,"staged   unstaged  path") >= 0 && find(out,"old -> new") >= 0);
     assert(tui::cell_at(f,4,4).style == tui::themed(f,"diff.delta"));
     assert(tui::cell_at(f,13,5).style == tui::themed(f,"diff.plus"));
+}
+
+fn preview_directories() {
+    var out: u8[>..] = [];
+    var cfg = editor::Config {};
+    let dir = "build/tui_preview_cache/explorer";
+    assert(path::mkdir_all("build/tui_preview_cache/explorer/z/deeper"));
+    assert(write_file_atomic("build/tui_preview_cache/explorer/.dot","hidden"));
+    assert(write_file_atomic("build/tui_preview_cache/explorer/a","visible"));
+    assert(pick::load_preview(dir,out,-1,cfg) == pick::PREVIEW_DIRECTORY);
+    assert(out == "../\nz/deeper/\n.dot\na");
+    cfg.explorer_flatten_dirs = false;
+    cfg.explorer_hidden = true;
+    assert(pick::load_preview(dir,out,-1,cfg) == pick::PREVIEW_DIRECTORY);
+    assert(out == "../\nz/\na");
+    assert(pick::load_preview("build/tui_preview_cache/explorer/z/../",out,-1,cfg) == pick::PREVIEW_DIRECTORY);
+    assert(out == "../\nz/\na");
+    var listing: u8[>..] = [];
+    listing.append("../");
+    for i in pick::MAX_DIRECTORY_PREVIEW_ROWS-1 { format(listing,"\n",i); }
+    out.clear();
+    pick::directory_rows(listing,out);
+    assert(out == listing);
+    listing.append("\nextra");
+    out.clear();
+    pick::directory_rows(listing,out);
+    assert(ends_with(out,pick::TRUNCATED_DIRECTORY_PREVIEW) && find(out,"254") < 0);
+    var query: u8[>..] = [];
+    pick::file_query("src %p mod %path test",query);
+    assert(query == "src mod test");
+    pick::file_query("\\%done",query);
+    assert(query == "%done");
+    pick::file_query("x  ",query);
+    assert(query == "x ");
+    pick::file_query("%pat",query);
+    assert(query.len == 0);
 }

@@ -52,7 +52,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     format(count,n,"/",max(n,total));
     let padding = if list.width > 4 { 1 } else { 0 };
     let input = rect(list.x+padding,list.y,list.width-2*padding,1);
-    let count_width = if input.width > count.len+2 { count.len+1 } else { 0 };
+    let count_width = if input.width > count.len+2 { count.len } else { 0 };
     prompt_line(f,clip_right(input,count_width),"",query,if cursor < 0 { query.len } else { cursor },f.base);
     if count_width > 0 { let _ = set_right(f,input,count,f.base); }
     if list.height > 1 {
@@ -78,14 +78,16 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     } else {
         f.picker_columns.clear();
         f.picker_table.clear();
-        let needle = if global_search { path_query } else { query };
+        var path: u8[>..] = [];
+        if paths && !global_search { pick::file_query(query,path); }
+        let needle = if global_search { path_query } else if paths { path[..] } else { query };
         prepare_rows(f.picker_rows,title,needle,paths,rows.len);
         table_page(f,body,items,rows,selected,needle,true,paths,global_search,true);
     }
 }
 
 fn directory_preview(f: Frame&, area: Rect, text: const u8[:]) {
-    let truncated = ends_with(text,pick::TRUNCATED_DIRECTORY_PREVIEW);
+    let truncated = area.height > 1 && ends_with(text,pick::TRUNCATED_DIRECTORY_PREVIEW);
     let height = area.height - (if truncated { 1 } else { 0 });
     var pos = 0;
     for i in height {
@@ -225,6 +227,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
     let overlay = get_style(f.theme,"ui.text.focus");
     let focus = patch(f.base,overlay);
     let service = pick::service_columns(title);
+    let truncate = fields[0] != pick::KIND && fields[0] != pick::SEVERITY;
     var widths: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
     var offsets: i64[>..] = [];
     var slots: i64[>..] = [];
@@ -274,7 +277,8 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         let scope = if columns.active == field { "ui.picker.header.column.active" }
                     else { "ui.picker.header.column" };
         if fields.len > 1 {
-            let _ = set_string(f,x,header.y,name,width,patch(heading,get_style(f.theme,scope)));
+            let top = rect(x,header.y,width,1);
+            table_row(f,top,name,widths[j..j+1],patch(heading,get_style(f.theme,scope)),[],truncate);
         }
         fuzzy::parse(matcher,pick::local_pattern(columns,title,field),pick::column_paths(title));
         for row,i in rows {
@@ -292,7 +296,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
                         else if active { focus } else { f.base };
             let newline = if field == pick::DOC { find(value,"\r") } else { -1 };
             let display = value[..if newline < 0 { value.len } else { newline }];
-            table_row(f,cell,display,widths[j..j+1],style,positions,!service,
+            table_row(f,cell,display,widths[j..j+1],style,positions,truncate,
                       !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} },measured);
         }
         x += width+1;

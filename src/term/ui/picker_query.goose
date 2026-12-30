@@ -35,6 +35,7 @@ let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","ki
                                             "staged","unstaged"];
 let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
 let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
+let FILE_COLUMNS: i64[1] = [PATH];
 let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
 let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
 let PALETTE_COLUMNS: i64[3] = [NAME,BINDINGS,DOC];
@@ -57,6 +58,7 @@ root struct Columns {
 }
 
 fn columns(title: const u8[:]) -> const i64[:] {
+    if starts_with(title,"Files") || starts_with(title,"Explorer") { return FILE_COLUMNS[..]; }
     if title == "Buffers" { return BUFFER_COLUMNS[..]; }
     if title == "Jumps" { return JUMP_COLUMNS[..]; }
     if title == "Symbols" { return SYMBOL_COLUMNS[..3]; }
@@ -85,6 +87,7 @@ fn column_paths(title: const u8[:]) -> bool {
 }
 
 fn primary_column(fields: const i64[:]) -> i64 {
+    if fields.len == 1 { return fields[0]; }
     match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, STAGED => PATH, PATH => CONTENTS, _ => fields[0] }
 }
 
@@ -172,6 +175,17 @@ fn global_query(input: const u8[:], contents: u8[>..]&, path: u8[>..]&,
     contents.clear(); contents.append(column_pattern(c,CONTENTS));
     path.clear(); path.append(column_pattern(c,PATH));
     c.active == PATH
+}
+
+// Even a one-column picker accepts named fields and escaped percent
+// signs. Use the same parsed pattern for scoring and match highlights.
+fn file_query(input: const u8[:], out: u8[>..]&) {
+    if find(input,"%") < 0 && find(input,"\\") < 0 {
+        out.clear();
+        out.append(if ends_with(input," ") { input[..input.len-1] } else { input });
+        return;
+    }
+    service_query("Files",input,out);
 }
 
 fn service_query(title: const u8[:], input: const u8[:], primary: u8[>..]&) {

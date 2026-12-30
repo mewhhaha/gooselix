@@ -85,7 +85,11 @@ fn publish_rows(e: Editor&, reset: bool) {
         e.filtered.clear();
         e.candidates.clear();
     }
-    let query = if e.picker == "global_search" { e.picker_path[..] } else { e.query[..] };
+    var path_query: u8[>..] = [];
+    let files = e.picker == "file_picker" || e.picker == "file_explorer";
+    if files { pick::file_query(e.query,path_query); }
+    let query = if e.picker == "global_search" { e.picker_path[..] }
+                else if files { path_query[..] } else { e.query[..] };
     if e.picker_published == e.choices.len { return; }
     let from = e.picker_published;
     if from == 0 { e.picker_total = 1; }
@@ -207,7 +211,7 @@ fn picker_preview(e: Editor&) {
         if id == e.doc { pick::copy_preview(e.text,e.preview,e.preview_line); }
         else { pick::copy_preview(stored_text(e.docs[id]),e.preview,e.preview_line); }
     } else {
-        let kind = pick::load_preview(file,e.preview,e.preview_line);
+        let kind = pick::load_preview(file,e.preview,e.preview_line,e.config);
         if kind < -1 { e.preview_line = kind; }
     }
     if file.len == 0 { e.preview_name.append("[scratch]"); }
@@ -499,6 +503,10 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
         if count > 0 { e.choice = max(0,e.choice+count-e.picker_page)%count; }
     } else if key == "pagedown" || key == "C-d" {
         if count > 0 { e.choice = (e.choice+e.picker_page)%count; }
+    } else {
+        // Cursor motion and empty deletions leave the selected row intact.
+        // line::edit only inserts or removes text, never overwrites it.
+        let previous = e.query.len;
+        if line::edit(e.query,e.picker_pos,key) && e.query.len != previous { refilter(e); }
     }
-    else if line::edit(e.query,e.picker_pos,key) { refilter(e); }
 }

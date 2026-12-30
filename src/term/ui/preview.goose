@@ -7,6 +7,9 @@ import stdx.path;
 import stdx.fs;
 import view.encoding;
 import core.chars;
+import loader.walk;
+import loader.ignore;
+import term.settings;
 
 const PREVIEW_FILE = -1;
 const PREVIEW_DIRECTORY = -2;
@@ -27,6 +30,7 @@ struct PreviewEntry {
     end: i64 = 0,
     used: i64 = 0,
     partial: bool = false,
+    options: walk::Options = walk::Options {},
 }
 
 var previews: PreviewEntry[>..] = [];
@@ -54,7 +58,8 @@ fn oldest_entry() -> i64 {
     oldest
 }
 
-fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:], partial: bool) {
+fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:], partial: bool,
+            options: walk::Options) {
     if data.len > MAX_CACHED_PREVIEW_BYTES || file.len > 4096 { return; }
     while preview_total + data.len > MAX_CACHED_PREVIEW_BYTES {
         let oldest = oldest_entry();
@@ -72,6 +77,7 @@ fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:
     entry.meta = meta;
     entry.kind = kind;
     entry.partial = partial;
+    entry.options = options;
     entry.used = preview_clock;
     if data.len > 0 {
         let span = alloc_copy(preview_bytes,data);
@@ -81,26 +87,33 @@ fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:
     }
 }
 
-fn directory_preview(dir: const u8[:], out: u8[>..]&) -> bool {
+// ui/picker/handlers.rs::directory_preview. The explorer owns ordering,
+// ignore rules, virtual ../ and flattening single-child directories.
+fn directory_preview(dir: const u8[:], out: u8[>..]&, options: walk::Options) -> bool {
     var entries: u8[>..] = [];
-    if !list_dir(dir,entries) { return false; }
+    var err: u8[>..] = [];
+    if !walk::enumerate(dir,options,entries,err) { return false; }
+    directory_rows(entries,out);
+    true
+}
+
+fn directory_rows(entries: const u8[:], out: u8[>..]&) {
     var n = 0;
-    var file: u8[>..] = [];
-    for entry in split(entries,'\n') {
-        if entry.len == 0 { continue; }
-        if n >= MAX_DIRECTORY_PREVIEW_ROWS ||
-           out.len+entry.len+2+TRUNCATED_DIRECTORY_PREVIEW.len > MAX_DIRECTORY_PREVIEW_BYTES {
+    var start = 0;
+    while start < entries.len {
+        var end = start;
+        while end < entries.len && entries[end] != '\n' { end += 1; }
+        let reserve = if end < entries.len { 1+TRUNCATED_DIRECTORY_PREVIEW.len } else { 0 };
+        if (n+1 >= MAX_DIRECTORY_PREVIEW_ROWS && end < entries.len) ||
+           out.len+end-start+reserve > MAX_DIRECTORY_PREVIEW_BYTES {
             out.append(TRUNCATED_DIRECTORY_PREVIEW);
             break;
         }
-        file.clear();
-        path::join(dir,entry,file);
-        out.append(entry);
-        if is_dir(file) { out.push('/'); }
-        out.push('\n');
+        out.append(entries[start..end]);
+        if end < entries.len { out.push('\n'); }
+        start = end+1;
         n += 1;
     }
-    true
 }
 
 // helix-term/src/lib.rs::is_binary. UTF-16 and UTF-32 contain valid
@@ -140,9 +153,10 @@ fn prefix_end(data: const u8[:]) -> i64 {
     hx::floor_char(data,PREVIEW_PREFIX)
 }
 
-fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&, partial: bool) -> i64 {
+fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&, partial: bool,
+                options: walk::Options) -> i64 {
     if (meta.mode & 0xf000) == 0x4000 {
-        if directory_preview(file,out) { return PREVIEW_DIRECTORY; }
+        if directory_preview(file,out,options) { return PREVIEW_DIRECTORY; }
         out.append("<Invalid directory location>");
     } else if path::regular(meta) && meta.size > MAX_FILE_SIZE_FOR_PREVIEW {
         out.append("<File too large to preview>");
@@ -159,6 +173,14 @@ fn read_preview(file: const u8[:], meta: path::Metadata, out: u8[>..]&, partial:
 }
 
 fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
+    cached_preview(file,out,line,walk::Options { depth: 1, explorer: true, flatten: true, .. })
+}
+
+fn load_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const editor::Config&) -> i64 {
+    cached_preview(file,out,line,walk::options(cfg,true))
+}
+
+fn cached_preview(file: const u8[:], out: u8[>..]&, line: i64, options: walk::Options) -> i64 {
     out.clear();
     let meta = path::metadata(file);
     let partial = line < 0 && meta.size > PREVIEW_PREFIX && meta.size <= MAX_FILE_SIZE_FOR_PREVIEW &&
@@ -166,7 +188,8 @@ fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
     preview_clock += 1;
     for &entry,i in previews {
         if entry.used == 0 || entry.path != file { continue; }
-        if !disk::same(entry.meta,meta) || (entry.partial && !partial) { discard(i); break; }
+        if !disk::same(entry.meta,meta) || (entry.partial && !partial) ||
+           (entry.kind == PREVIEW_DIRECTORY && entry.options != options) { discard(i); break; }
         entry.used = preview_clock;
         if entry.end > entry.start {
             let data = preview_bytes.items[entry.start..entry.end];
@@ -175,7 +198,7 @@ fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
         }
         return entry.kind;
     }
-    let kind = read_preview(file,meta,out,partial);
-    if meta.exists { remember(file,meta,kind,out,partial); }
+    let kind = read_preview(file,meta,out,partial,options);
+    if meta.exists { remember(file,meta,kind,out,partial,options); }
     return kind;
 }

@@ -120,6 +120,56 @@ fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const 
     else { help_add(h,key,action); }
 }
 
+// Both prefix help and the command palette traverse the same merged
+// trie. A custom binding retains its original position, while additional
+// keys follow the existing children in lexical order.
+struct MergedBinding { base: i64, custom: i64 }
+
+fn binding_key(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
+    if entry.base >= 0 { return keys::BINDINGS[entry.base].key; }
+    config.bindings[entry.custom].key[..]
+}
+
+fn binding_prefix(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
+    if entry.base >= 0 { return keys::BINDINGS[entry.base].prefix; }
+    config.bindings[entry.custom].prefix[..]
+}
+
+fn binding_action(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
+    if entry.custom < 0 { return keys::BINDINGS[entry.base].command; }
+    let item .= config.bindings[entry.custom];
+    config.commands[item.first..item.end]
+}
+
+fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor::Config&,
+                   out: MergedBinding[>..]&) {
+    out.clear();
+    for original,i in keys::BINDINGS {
+        if original.prefix != prefix { continue; }
+        var index = i;
+        if mode == "select" {
+            // The fork creates Select by merging the extended commands
+            // into Normal. An overridden key retains its original row.
+            if original.mode == "normal" { index = keys::lookup(mode,prefix,original.key); }
+            else if original.mode != "select" || keys::lookup("normal",prefix,original.key) >= 0 { continue; }
+        } else if original.mode != mode { continue; }
+        let b = keys::BINDINGS[index];
+        let custom = keys::override_index(config,mode,prefix,b.key);
+        out.push(MergedBinding { base: index, custom: custom });
+    }
+    var additions: HelpMapping[>..] = [];
+    for &mapping,i in config.bindings {
+        if mapping.mode != mode || mapping.prefix != prefix { continue; }
+        if keys::lookup(mode,prefix,mapping.key) >= 0 { continue; }
+        additions.push(HelpMapping { key: mapping.key, index: i });
+    }
+    sort(additions) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.index < b.index) };
+    for entry,i in additions {
+        if i+1 < additions.len && entry.key == additions[i+1].key { continue; }
+        out.push(MergedBinding { base: -1, custom: entry.index });
+    }
+}
+
 fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:]) {
     var config = editor::Config {};
     key_info(f,mode,prefix,config);
@@ -132,38 +182,13 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
     let name = prefix[split_at+1..];
     var title: u8[>..] = [];
     var h = KeyHelp {};
-    // Existing entries keep their position on override. The Rust TOML
-    // parser presents new key names in lexical order to KeyTrieNode::merge.
     let parent_index = keys::lookup(mode,parent,name);
     if parent_index >= 0 { title.append(keys::BINDINGS[parent_index].title); }
-    for original,i in keys::BINDINGS {
-        if original.prefix != prefix { continue; }
-        var index = i;
-        if mode == "select" {
-            // The fork creates Select by merging the extended commands
-            // into Normal. An overridden key retains its original row.
-            if original.mode == "normal" { index = keys::lookup(mode,prefix,original.key); }
-            else if original.mode != "select" || keys::lookup("normal",prefix,original.key) >= 0 { continue; }
-        } else if original.mode != mode { continue; }
-        let b = keys::BINDINGS[index];
-        let custom = keys::override_index(config,mode,prefix,b.key);
-        if custom < 0 { help_action(h,b.key,b.command,b.title); }
-        else {
-            let mapping .= config.bindings[custom];
-            help_action(h,b.key,config.commands[mapping.first..mapping.end],b.title);
-        }
-    }
-    var additions: HelpMapping[>..] = [];
-    for &mapping,i in config.bindings {
-        if mapping.mode != mode || mapping.prefix != prefix { continue; }
-        if keys::lookup(mode,prefix,mapping.key) >= 0 { continue; }
-        additions.push(HelpMapping { key: mapping.key, index: i });
-    }
-    sort(additions) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.index < b.index) };
-    for entry,i in additions {
-        if i+1 < additions.len && entry.key == additions[i+1].key { continue; }
-        let mapping .= config.bindings[entry.index];
-        help_action(h,mapping.key,config.commands[mapping.first..mapping.end],"");
+    var bindings: MergedBinding[>..] = [];
+    merged_bindings(mode,prefix,config,bindings);
+    for entry in bindings {
+        let group = if entry.base < 0 { "" } else { keys::BINDINGS[entry.base].title };
+        help_action(h,binding_key(entry,config),binding_action(entry,config),group);
     }
     if h.events.len == 0 { return; }
     sort(h.events) { a,b => a.group < b.group || (a.group == b.group && a.order < b.order) };

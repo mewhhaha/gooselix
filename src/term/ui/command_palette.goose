@@ -30,8 +30,7 @@ fn typed_action(index: i64) -> i64 {
     keys::COMMANDS.len+index
 }
 
-fn palette_binding(map: ReverseKeymap&, mode: const u8[:], config: const editor::Config&,
-                   prefix: const u8[:], key: const u8[:], command: const u8[:]) {
+fn palette_binding(map: ReverseKeymap&, prefix: const u8[:], key: const u8[:], command: const u8[:]) {
     if command.len == 0 || command == "no_op" || command[0] == '@' || find(command,"\0") >= 0 {
         return;
     }
@@ -50,12 +49,6 @@ fn palette_binding(map: ReverseKeymap&, mode: const u8[:], config: const editor:
         for i in prefix.len+1 {
             if i < prefix.len && prefix[i] != ' ' { continue; }
             let part = prefix[p..i];
-            // Replacing a prefix by a single command removes its leaves.
-            let index = keys::override_index(config,mode,prefix[..max(0,p-1)],part);
-            if index >= 0 && config.bindings[index].first < config.bindings[index].end {
-                map.labels.pop_n(map.labels.len-start);
-                return;
-            }
             command_key(map.labels,part);
             p = i+1;
         }
@@ -65,33 +58,22 @@ fn palette_binding(map: ReverseKeymap&, mode: const u8[:], config: const editor:
 }
 
 fn palette_keys(mode: const u8[:], config: const editor::Config&, map: ReverseKeymap&) {
-    for original,i in keys::BINDINGS {
-        var index = i;
-        if mode == "select" {
-            if original.mode == "normal" { index = keys::lookup(mode,original.prefix,original.key); }
-            else if original.mode != "select" || keys::lookup("normal",original.prefix,original.key) >= 0 { continue; }
-        } else if original.mode != mode { continue; }
-        let b = keys::BINDINGS[index];
-        let custom = keys::override_index(config,mode,b.prefix,b.key);
-        if custom < 0 { palette_binding(map,mode,config,b.prefix,b.key,b.command); }
-        else {
-            let item .= config.bindings[custom];
-            palette_binding(map,mode,config,b.prefix,b.key,config.commands[item.first..item.end]);
-        }
-    }
-    var additions: i64[>..] = [];
-    for &b,i in config.bindings {
-        if b.mode == mode && keys::lookup(mode,b.prefix,b.key) < 0 &&
-           keys::override_index(config,mode,b.prefix,b.key) == i { additions.push(i); }
-    }
-    sort(additions) { a,b =>
-        compare(config.bindings[a].prefix,config.bindings[b].prefix) < 0 ||
-        (config.bindings[a].prefix == config.bindings[b].prefix &&
-         compare(config.bindings[a].key,config.bindings[b].key) < 0)
-    };
-    for id in additions {
-        let b .= config.bindings[id];
-        palette_binding(map,mode,config,b.prefix,b.key,config.commands[b.first..b.end]);
+    var pending: tui::MergedBinding[>..] = [];
+    var children: tui::MergedBinding[>..] = [];
+    var path: u8[>..] = [];
+    tui::merged_bindings(mode,"",config,children);
+    for i in children.len { pending.push(children[children.len-1-i]); }
+    while pending.len > 0 {
+        let entry = pending.pop();
+        let prefix = tui::binding_prefix(entry,config);
+        let key = tui::binding_key(entry,config);
+        let action = tui::binding_action(entry,config);
+        if action.len > 0 { palette_binding(map,prefix,key,action); continue; }
+        path.clear();
+        if prefix.len > 0 { format(path,prefix," "); }
+        path.append(key);
+        tui::merged_bindings(mode,path,config,children);
+        for i in children.len { pending.push(children[children.len-1-i]); }
     }
 }
 

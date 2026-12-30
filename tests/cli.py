@@ -298,6 +298,14 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertEqual(self.snapshot(r"<space>/abc\n?<ret>")["selections"], [[0, 8]])
         self.assertEqual(self.snapshot("<space>/abc<end><ret>")["selections"], [[9, 12]])
 
+    def test_file_picker_path_columns(self):
+        target = self.file("src/chosen.txt", b"right\n")
+        self.file("other.txt", b"wrong\n")
+        percent = self.file("100%.rs", b"percent\n")
+        for query in ["%path chosen", "%p src", "chosen "]:
+            self.assertEqual(self.snapshot(f"<space>f{query}<ret>")["file"], str(target))
+        self.assertEqual(self.snapshot(r"<space>f100\%<ret>")["file"], str(percent))
+
     def test_command_palette(self):
         text = b"hello world\nfoo bar\n"
 
@@ -318,6 +326,8 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         args = ["first.txt", "second.txt", "last.txt"]
         self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(q))
         self.assertEqual(self.snapshot(":bn<ret><space>b<down><ret>", *args)["file"], str(p))
+        self.assertEqual(self.snapshot(":bn<ret><space>b<down><backspace><ret>", *args)["file"], str(p))
+        self.assertEqual(self.snapshot(":bn<ret><space>btxt<down><left><ret>", *args)["file"], str(p))
         self.file("config/helix/config.toml", b'[editor.buffer-picker]\nstart-position="previous"\n')
         self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(p))
         self.assertEqual(self.snapshot("<space>bsecond<ret>", *args)["file"], str(q))
