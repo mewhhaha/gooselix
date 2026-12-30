@@ -13,6 +13,7 @@ import loader.language_config;
 import loader.toml_tree;
 import stdx.path;
 import view.editor;
+import view.workspace;
 import view.document;
 import term.config;
 import term.config.load;
@@ -150,9 +151,10 @@ fn refresh_config(e: Editor&) {
     if configure(e,false,true) && e.status.len == 0 { message(e,"Config refreshed"); }
 }
 
-fn workspace_command(e: Editor&, cmd: const u8[:]) {
+fn workspace_command(e: Editor&, cmd: const u8[:], prompt: bool = false) {
     e.ask_trust = false;
-    if !trust::change(e.root,cmd) { fail(e,"Could not update workspace trust"); return; }
+    let root = if prompt { e.root[..] } else { workspace_of(e,e.doc) };
+    if !trust::change(root,cmd) { fail(e,"Could not update workspace trust"); return; }
     if !configure(e,false) { return; }
     if cmd == "workspace-trust" { message(e,"Workspace trusted"); }
     else if cmd == "workspace-untrust" { message(e,"Workspace trust revoked"); }

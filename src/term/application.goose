@@ -118,7 +118,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if select_move(key,e.trust_selection,2,2,supersede) { return; }
         e.ask_trust = false;
         if key == "ret" {
-            workspace_command(e,if e.trust_selection == 0 { "workspace-trust" } else { "workspace-exclude" });
+            workspace_command(e,if e.trust_selection == 0 { "workspace-trust" } else { "workspace-exclude" },true);
             sync_services(e);
             return;
         }

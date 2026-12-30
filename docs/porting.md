@@ -252,6 +252,13 @@ one file larger than the 16 MiB reserve. It also checks a 17 MiB grammar
 header. A change to its last byte triggers a rebuild even if its length and
 modification time stay the same.
 
+The three workspace commands use the focused document’s workspace. A
+scratch buffer keeps its initial workspace across `:cd`. A move or a
+completed save-as associates it with the destination workspace.
+`tests/workspace_sessions.py` checks the resulting files after 39 sessions
+in both drivers. Add `--reference ../helix/target/debug/hx` to compare
+the same actions with interactive Helix.
+
 `configuration_defaults.json` contains the reference settings in struct
 field order. The offline digests include both documents and their results.
 The runner clears desktop environment variables and uses an empty search

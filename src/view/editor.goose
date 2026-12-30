@@ -20,6 +20,7 @@ import core.auto_pairs;
 import loader.walk;
 import term.settings;
 import view.document;
+import view.workspace;
 import view.graphics;
 import view.wrap;
 import view.jump;
@@ -95,6 +96,8 @@ root struct Editor {
     history: hx::History&,
     registers: reg::Registers&,
     docs: Document[>..] = [],
+    workspaces: Workspace[>..] = [],
+    workspace_names: u8[>..] = [],
     reserved_bytes: i64 = 0,
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
@@ -408,7 +411,8 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     e.hidden_changed = true;
     e.reserved_bytes += text.len;
     let id = e.docs.len;
-    let doc .= e.docs.push(Document { reserved_bytes:text.len, .. });
+    let workspace = remember_workspace(e,name);
+    let doc .= e.docs.push(Document { workspace:workspace, reserved_bytes:text.len, .. });
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
     advance_revision(e);

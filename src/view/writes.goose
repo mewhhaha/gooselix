@@ -13,12 +13,15 @@ import stdx.write_job;
 import term.logging;
 import view.document;
 import view.editor;
+import view.workspace;
 import view.encoding;
 import view.sync;
 import lsp.services;
 
 fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
+    let workspace = remember_workspace(e,target);
     let doc .= e.docs[id];
+    doc.workspace = workspace;
     let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     doc.path.clear();
     doc.path.append(target);

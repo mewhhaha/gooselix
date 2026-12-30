@@ -13,15 +13,14 @@ import lsp.completion;
 import lsp.symbols;
 import view.document;
 import view.editor;
+import view.workspace;
 import vcs.service;
-import stdx.path;
 
 // helix-loader/src/workspace_trust.rs demote_for_query. A stale
 // grant can keep language servers running, but it does not permit a
 // debugger unless the implicit servers policy or a trusted glob allows it.
-fn document_trust(e: const Editor&, file: const u8[:]) -> bool, bool, bool {
-    var root: u8[>..] = [];
-    if file.len > 0 { path::workspace(path::parent(file),root); }
+fn document_trust(e: const Editor&, id: i64) -> bool, bool, bool {
+    let root = workspace_of(e,id);
     var local = e.local_trust;
     var servers = e.server_trust;
     if root.len > 0 && root != e.root {
@@ -50,7 +49,7 @@ fn sync_services(e: Editor&) {
     let hidden = e.hidden_changed || e.config_changed;
     if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {
         if e.synced_doc != e.doc || e.config_changed || e.saved_docs.len > 0 {
-            let local,servers,debug = document_trust(e,doc.path);
+            let local,servers,debug = document_trust(e,e.doc);
             svc::set_git_async(!e.headless);
             dap::allow_launch(debug);
             svc::trust(local,servers);
@@ -82,7 +81,7 @@ fn sync_services(e: Editor&) {
                 language.append(syntax::language_name(d.language));
                 snapshot.clear();
                 snapshot.append(stored_text(d));
-                let local,servers,_ = document_trust(e,d.path);
+                let local,servers,_ = document_trust(e,id);
                 svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers,id);
             }
             e.hidden_changed = false;

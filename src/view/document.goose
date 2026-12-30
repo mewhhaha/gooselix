@@ -33,6 +33,7 @@ var text_pool = slice_pool<u8> {};
 var range_pool = slice_pool<hx::Range> {};
 
 struct Document {
+    workspace: i64 = -1,
     path: u8[..4096] = "",
     encoding: u8[..64] = "utf-8",
     bom: bool = false,
