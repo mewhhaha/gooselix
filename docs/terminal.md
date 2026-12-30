@@ -127,7 +127,10 @@ The event loop groups up to 64 ordinary keys per frame and yields after
 Prompts, completion menus and pickers also render between keys, so a page
 command sent with the opening key uses the actual menu height. Buffered
 events resume immediately after rendering. Incomplete events wait for more
-tty input without repeatedly copying the remaining bytes.
+tty input without repeatedly copying the remaining bytes. When a resize
+and a click are ready in the same poll, the editor draws the new layout
+before dispatching the click. It still processes the input in that poll
+so continuous resizing cannot block typing.
 
 The mouse wheel scrolls the text pane under the pointer. In another
 split it also moves that pane's selection when needed to preserve

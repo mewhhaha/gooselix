@@ -577,6 +577,21 @@ exit 9
         self.assertEqual(path.read_bytes(), b"Forwarded\n")
         self.assertFalse((self.root / "data/helix/workspace_trust").exists())
 
+    def test_resize_before_queued_click(self):
+        data = b"".join(f"line-{i:04d}\n".encode() for i in range(1, 81))
+        path = self.file("lines.txt", data)
+        self.start(path.name)
+        # Queue both events before the next poll. Row 31 does not exist
+        # in the old layout, and ignoring the click would edit line 1.
+        self.app.send_signal(signal.SIGSTOP)
+        _, status = os.waitpid(self.app.pid, os.WUNTRACED)
+        self.assertTrue(os.WIFSTOPPED(status))
+        self.resize(40, 100)
+        self.send(b"\x1b[<0;8;31M\x1b[<0;8;31mrX:wq\r")
+        self.app.send_signal(signal.SIGCONT)
+        self.finish()
+        self.assertEqual(path.read_bytes(), data.replace(b"line-0031", b"Xine-0031"))
+
     def test_paste_resize_and_write(self):
         path = self.file("session.txt")
         self.start(path.name)

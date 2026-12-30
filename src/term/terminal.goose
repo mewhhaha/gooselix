@@ -416,6 +416,16 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     true
 }
 
+fn present_frame(e: Editor&, tty: Terminal&, frame: tui::Frame&, out: u8[>..]&) -> bool {
+    out.clear();
+    if tty.mouse != e.config.mouse {
+        tty.mouse = e.config.mouse;
+        tui::mouse_capture(out,tty.mouse);
+    }
+    render(e,frame,tty.cols,tty.rows,out);
+    unix::write_all(tty.output,out)
+}
+
 fn interactive(e: Editor&) -> bool {
     var tty = Terminal { mouse:e.config.mouse, pixels:pixel_terminal(), .. };
     if !is_terminal(0) || !is_terminal(1) {
@@ -474,13 +484,7 @@ fn interactive(e: Editor&) -> bool {
         if auto_save(e,false) { sync_services(e); dirty = true; }
         if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
         if dirty || e.redraw {
-            out.clear();
-            if tty.mouse != e.config.mouse {
-                tty.mouse = e.config.mouse;
-                tui::mouse_capture(out,tty.mouse);
-            }
-            render(e,frame,tty.cols,tty.rows,out);
-            if !unix::write_all(tty.output,out) { return false; }
+            if !present_frame(e,tty,frame,out) { return false; }
             dirty = false;
         } else if tui::animation_timeout(frame) == 0 {
             out.clear();
@@ -514,6 +518,14 @@ fn interactive(e: Editor&) -> bool {
                 dirty = true;
             }
             else { e.quit = true; e.exit_code = (128+code) as i32; break; }
+            // A resize, resume, or config reload can move panes and their
+            // hit targets. Present that layout before dispatching queued
+            // events, then consume them in this same poll iteration even
+            // if more resize notifications are waiting.
+            if dirty && (input.pending || (ready & 1) != 0) {
+                if !present_frame(e,tty,frame,out) { return false; }
+                dirty = false;
+            }
         }
         var final = false;
         if !input.pending && (ready & 1) != 0 {
