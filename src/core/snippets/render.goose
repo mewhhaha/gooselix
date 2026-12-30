@@ -22,7 +22,7 @@ root struct Rendered {
     text: u8[>..] = [],
     choices: u8[>..] = [],
     stops: Stop[>..] = [],
-    ancestors: i64[>..] = [],
+    ancestors: i64[65] = [-1; 65],
     at_newline: bool = false,
     steps: i64 = 0,
 }
@@ -106,7 +106,8 @@ fn render_variable(dst: Rendered&, ctx: Context, src: const u8[:], e: Element) -
 
 recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], elements: const Element[:],
                              start: i64, end: i64, parent: i64, depth: i64) -> bool {
-    if depth > 64 { return false; }
+    if depth >= dst.ancestors.len { return false; }
+    dst.ancestors[depth] = parent;
     var i = start;
     while i < end {
         dst.steps++;
@@ -125,7 +126,7 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
             // completions that supplied placeholder text for it.
             var stop = Stop { id: e.id, start: dst.text.len, end: dst.text.len, parent: parent, .. };
             if e.id > 0 && e.definition >= 0 {
-                for ancestor in dst.ancestors {
+                for ancestor in dst.ancestors[..depth + 1] {
                     if ancestor == e.id { return false; }
                 }
                 let def = elements[e.definition];
@@ -134,11 +135,9 @@ recursive fn render_elements(dst: Rendered&, ctx: Context, src: const u8[:], ele
                     dst.choices.append(src[def.first..def.last]);
                     stop.choice_end = dst.choices.len;
                 } else {
-                    dst.ancestors.push(e.id);
                     if !render_elements(dst, ctx, src, elements, e.definition + 1, def.past, e.id, depth + 1) {
                         return false;
                     }
-                    dst.ancestors.pop_n(1);
                 }
             }
             stop.end = dst.text.len;
