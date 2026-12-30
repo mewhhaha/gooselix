@@ -15,36 +15,43 @@ struct Field { start: i64 = 0, end: i64 = 0 }
 struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1, last_col: i64 = 0 }
 struct ThreadState { thread: i64, reason: u8[..256] = [] }
 struct ThreadStack { thread: i64, first: i64, past: i64 }
-let MAX_ADAPTERS = 5;
 struct Sync { generation: i64 = 0, requested_revision: i64 = 0, pending: bool = false, queued: bool = false }
-struct Source { path: Field, revision: i64 = 0, sync: Sync[MAX_ADAPTERS] = [Sync {}; MAX_ADAPTERS] }
+struct Source { path: Field, revision: i64 = 0 }
 struct Breakpoint {
     source: i64, line: i64,
     id: i64 = -1, verified: bool = false, column: i64 = -1, message: Field = Field {},
     condition: Field = Field {}, log: Field = Field {},
 }
 
-root struct Session {
+var thread_pool = slice_pool<ThreadState> {};
+var stack_pool = slice_pool<ThreadStack> {};
+var frame_pool = slice_pool<Frame> {};
+var field_pool = slice_pool<Field> {};
+var progress_pool = slice_pool<rpc::Progress> {};
+var sync_pool = slice_pool<Sync> {};
+
+struct Session {
+    sync: svc_pool::Span = svc_pool::Span {},
     stage: Stage = Stage.Offline,
     parent: i64 = -1, reverse_seq: i64 = -1,
-    name: u8[>..] = [], cwd: u8[>..] = [],
-    host: u8[>..] = [], port: i64 = 0,
+    name: svc_pool::Span = svc_pool::Span {}, cwd: svc_pool::Span = svc_pool::Span {},
+    host: svc_pool::Span = svc_pool::Span {}, port: i64 = 0,
     launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0,
-    request: u8[>..] = [], params: u8[>..] = [],
+    request: svc_pool::Span = svc_pool::Span {}, params: svc_pool::Span = svc_pool::Span {},
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
-    exceptions: u8[>..] = [],
+    exceptions: svc_pool::Span = svc_pool::Span {},
     generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
-    thread_states: ThreadState[>..] = [], stop_reason: u8[..256] = [],
-    stacks: ThreadStack[>..] = [], cached_frames: Frame[>..] = [],
-    frames: Frame[>..] = [], frame_data: u8[>..] = [],
-    progress: rpc::Progress[>..] = [],
-    vars: u8[>..] = [], var_rows: Field[>..] = [],
-    scopes: i64[>..] = [], scope_names: Field[>..] = [],
-    scope_rows: Field[>..] = [], scope_first: i64 = 0, scope_sent: i64 = 0,
+    thread_states: svc_pool::Span = svc_pool::Span {}, stop_reason: u8[..256] = [],
+    stacks: svc_pool::Span = svc_pool::Span {}, cached_frames: svc_pool::Span = svc_pool::Span {},
+    frames: svc_pool::Span = svc_pool::Span {}, frame_data: svc_pool::Span = svc_pool::Span {},
+    progress: svc_pool::Span = svc_pool::Span {},
+    vars: svc_pool::Span = svc_pool::Span {}, var_rows: svc_pool::Span = svc_pool::Span {},
+    scopes: svc_pool::Span = svc_pool::Span {}, scope_names: svc_pool::Span = svc_pool::Span {},
+    scope_rows: svc_pool::Span = svc_pool::Span {}, scope_first: i64 = 0, scope_sent: i64 = 0,
     pending_configuration: i64 = 0,
     configured_notice: bool = false, manual_termination: bool = false,
-    relaunch: u8[>..] = [],
+    relaunch: svc_pool::Span = svc_pool::Span {},
     before_terminate: Stage = Stage.Offline,
 }
 
@@ -57,22 +64,18 @@ root struct Breakpoints {
 // Helix registers independent child adapters for a reverse startDebugging
 // request. Bind a client and its transport together while polling a message.
 // The slot shown to the editor can change on an initialized or stopped event.
-struct AdapterSlot { state: Session&, transport: rpc::Transport& }
-var state1 = Session {};
-var state2 = Session {};
-var state3 = Session {};
-var state4 = Session {};
-var state5 = Session {};
-var wire1 = rpc::Transport {};
-var wire2 = rpc::Transport {};
-var wire3 = rpc::Transport {};
-var wire4 = rpc::Transport {};
-var wire5 = rpc::Transport {};
-var adapters = [
-    AdapterSlot { state1, wire1 }, AdapterSlot { state2, wire2 },
-    AdapterSlot { state3, wire3 }, AdapterSlot { state4, wire4 },
-    AdapterSlot { state5, wire5 },
-];
+struct AdapterSlot {
+    state: Session = Session {},
+    transport: rpc::Transport = rpc::Transport {},
+}
+var adapters: AdapterSlot[>..] = [AdapterSlot {}];
+
+fn reserve_adapter() -> i64 {
+    for &slot, i in adapters { if slot.state.stage == Stage.Offline { return i; } }
+    adapters.push(AdapterSlot {});
+    adapters.len - 1
+}
+
 var current_adapter = 0;
 var active_adapter = 0;
 var next_generation = 2;
@@ -105,7 +108,7 @@ fn activate(index: i64) {
 
 fn answer_parent(success: bool, reason: const u8[:]) {
     if session().parent < 0 || session().reverse_seq < 0 { return; }
-    let slot = adapters[session().parent];
+    let slot .= adapters[session().parent];
     if slot.state.stage != Stage.Offline {
         let _ = reply_to(slot.transport, session().reverse_seq, msg::StartDebugging, success, reason);
     }
@@ -124,25 +127,35 @@ fn start_child(incoming: json::Node?) {
         let _ = reply(wire(), incoming, false, "Invalid startDebugging arguments");
         return;
     }
-    for slot in adapters {
-        let child .= slot.state;
-        if child.stage != Stage.Offline { continue; }
-        child.parent = current_adapter;
-        child.reverse_seq = rpc::integer(incoming, "seq");
-        child.name.append(session().name);
-        child.cwd.append(session().cwd);
-        // Only use the existing parent endpoint. The adapter does not get
-        // to redirect the client or name a new executable.
-        child.host.append(session().host);
-        child.port = session().port;
-        child.request.append(command);
-        rpc::value(child.params, config);
-        child.stage = Stage.Connecting;
-        child.retry = 0;
-        child.deadline = rpc::now() + 5000;
-        return;
-    }
-    let _ = reply(wire(), incoming, false, "Too many debug sessions");
+    let index = reserve_adapter();
+    let child .= adapters[index].state;
+    child.parent = current_adapter;
+    child.reverse_seq = rpc::integer(incoming, "seq");
+    svc_pool::add(child.name, svc_pool::bytes(session().name));
+    svc_pool::add(child.cwd, svc_pool::bytes(session().cwd));
+    // Only use the existing parent endpoint. The adapter does not get
+    // to redirect the client or name a new executable.
+    svc_pool::add(child.host, svc_pool::bytes(session().host));
+    child.port = session().port;
+    svc_pool::add(child.request, command);
+    var params: u8[>..] = [];
+    rpc::value(params, config);
+    svc_pool::set(child.params, params);
+    child.stage = Stage.Connecting;
+    child.retry = 0;
+    child.deadline = rpc::now() + 5000;
+}
+
+fn source_sync(index: i64) -> Sync& {
+    let states .= session().sync;
+    while states.len <= index { svc_pool::push(sync_pool, states, Sync {}); }
+    return svc_pool::view(sync_pool, states)[index];
+}
+
+fn store(data: svc_pool::Span&, value: const u8[:]) -> Field {
+    let start = data.len;
+    svc_pool::add(data, value);
+    Field { start, data.len }
 }
 
 fn field(data: const u8[:], at: Field) -> const u8[:] { data[at.start..at.end] }
@@ -159,11 +172,11 @@ fn stopped() -> bool { session().stage == Stage.Paused }
 fn invalidate() {
     session().generation = next_generation;
     next_generation++;
-    session().vars.clear();
-    session().var_rows.clear();
-    session().scopes.clear();
-    session().scope_names.clear();
-    session().scope_rows.clear();
+    svc_pool::release(svc_pool::byte_pool, session().vars);
+    svc_pool::release(field_pool, session().var_rows);
+    svc_pool::release(svc_pool::integer_pool, session().scopes);
+    svc_pool::release(field_pool, session().scope_names);
+    svc_pool::release(field_pool, session().scope_rows);
     session().scope_first = 0;
     session().scope_sent = 0;
 }
@@ -177,7 +190,7 @@ fn invalidate_stop() {
 }
 
 fn thread_state(thread: i64) -> const u8[:] {
-    for &entry in session().thread_states {
+    for &entry in svc_pool::view(thread_pool, session().thread_states) {
         if entry.thread == thread { return entry.reason[..]; }
     }
     "unknown"
@@ -188,21 +201,21 @@ fn remember_thread(thread: i64, reason: const u8[:]) {
     var state = ThreadState { thread: thread, .. };
     state.reason.append(reason[..hx::floor_char(reason, min(256, reason.len))]);
     for i in session().thread_states.len {
-        if session().thread_states[i].thread == thread {
-            session().thread_states[i] = state;
+        if svc_pool::view(thread_pool, session().thread_states)[i].thread == thread {
+            svc_pool::view(thread_pool, session().thread_states)[i] = state;
             return;
         }
     }
-    session().thread_states.push(state);
+    svc_pool::push(thread_pool, session().thread_states, state);
 }
 
 fn forget_stack(thread: i64) {
     for i in session().stacks.len {
-        if session().stacks[i].thread == thread { session().stacks[i].thread = -1; }
+        if svc_pool::view(stack_pool, session().stacks)[i].thread == thread { svc_pool::view(stack_pool, session().stacks)[i].thread = -1; }
     }
     var index = 0;
     while index < wire().pending.len {
-        let r = wire().pending[index];
+        let r = rpc::pending(wire())[index];
         if r.method == msg::StackTrace && r.context == thread { let _ = rpc::cancel(wire(), r.id, false); }
         else { index++; }
     }
@@ -210,17 +223,17 @@ fn forget_stack(thread: i64) {
 
 fn clear_stack() {
     invalidate_stop();
-    session().stacks.clear();
-    session().cached_frames.clear();
-    session().frames.clear();
-    session().frame_data.clear();
+    svc_pool::release(stack_pool, session().stacks);
+    svc_pool::release(frame_pool, session().cached_frames);
+    svc_pool::release(frame_pool, session().frames);
+    svc_pool::release(svc_pool::byte_pool, session().frame_data);
     session().selected = -1;
     event::request_redraw(svc::redraw);
 }
 
 fn reset() {
     answer_parent(false, "Child debugger disconnected");
-    for slot in adapters {
+    for &slot in adapters {
         if slot.state.parent != current_adapter { continue; }
         if slot.state.reverse_seq >= 0 {
             slot.state.reverse_seq = -1;
@@ -243,30 +256,30 @@ fn reset() {
     if session().launcher > 0 { proc::close(session().launcher); }
     session().launcher = 0;
     session().stage = Stage.Offline;
-    session().name.clear();
-    session().cwd.clear();
-    session().host.clear();
+    svc_pool::release(svc_pool::byte_pool, session().name);
+    svc_pool::release(svc_pool::byte_pool, session().cwd);
+    svc_pool::release(svc_pool::byte_pool, session().host);
     session().port = 0;
-    session().request.clear();
-    session().params.clear();
+    svc_pool::release(svc_pool::byte_pool, session().request);
+    svc_pool::release(svc_pool::byte_pool, session().params);
     session().can_condition = false;
     session().can_log = false;
     session().can_exceptions = false;
     session().can_configure = false;
     session().can_terminate = false;
     session().can_restart = false;
-    session().exceptions.clear();
+    svc_pool::release(svc_pool::byte_pool, session().exceptions);
     session().thread = -1;
-    session().thread_states.clear();
+    svc_pool::release(thread_pool, session().thread_states);
     session().stop_reason.clear();
-    session().progress.clear();
+    svc_pool::release(progress_pool, session().progress);
     session().pending_configuration = 0;
     session().configured_notice = false;
     session().manual_termination = false;
     session().before_terminate = Stage.Offline;
-    session().relaunch.clear();
+    svc_pool::release(svc_pool::byte_pool, session().relaunch);
     clear_stack();
-    for &src in points.sources { src.sync[current_adapter] = Sync {}; }
+    svc_pool::release(sync_pool, session().sync);
     if cleared {
         for &entry in points.entries { entry.verified = false; entry.id = -1; entry.message = Field {}; }
     }
@@ -274,36 +287,32 @@ fn reset() {
 
 fn shutdown() {
     release_terminals();
+    var batch: rpc::Closing[>..] = [];
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
-        shutdown_session();
+        if !running() { continue; }
+        if wire().handle > 0 && !wire().failed && !wire().eof && session().stage != Stage.Ending {
+            let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
+                "{\"terminateDebuggee\":true}"
+            } else { "{\"terminateDebuggee\":false}" });
+        }
+        batch.push(rpc::Closing { wire(), session().launcher });
+        session().launcher = 0;
+    }
+    rpc::close_many(batch, 80);
+    for index in adapters.len {
+        bind_adapter(adapters.len - index - 1);
+        if running() { reset(); }
     }
     active_adapter = 0;
     bind_adapter(0);
-}
-
-fn shutdown_session() {
-    if !running() { return; }
-    if wire().handle > 0 && !wire().failed && !wire().eof && session().stage != Stage.Ending {
-        let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {
-            "{\"terminateDebuggee\":true}"
-        } else { "{\"terminateDebuggee\":false}" });
-        let until = rpc::now() + 80;
-        var body: u8[>..] = [];
-        while rpc::now() < until && !wire().failed && !wire().eof {
-            let _ = rpc::flush(wire());
-            if rpc::receive(wire(), body) { break; }
-            sleep_ms(1);
-        }
-    }
-    reset();
 }
 
 fn initialize() -> bool {
     session().stage = Stage.Initializing;
     var params: u8[>..] = [];
     params.append("{\"clientID\":\"hx\",\"clientName\":\"gooselix\",\"adapterID\":");
-    json::format_string(params, session().name);
+    json::format_string(params, svc_pool::bytes(session().name));
     params.append(",\"locale\":\"en-us\",\"linesStartAt1\":true,\"columnsStartAt1\":true,");
     params.append("\"pathFormat\":\"path\",\"supportsVariableType\":true,\"supportsVariablePaging\":false,");
     params.append("\"supportsRunInTerminalRequest\":");
@@ -319,22 +328,22 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
     var cwd: u8[>..] = [];
     cwd.append(directory);
     reset();
-    session().name.append(config.name);
-    session().cwd.append(cwd);
-    session().request.append(config.request);
-    session().params.append(config.params);
+    svc_pool::add(session().name, config.name);
+    svc_pool::add(session().cwd, cwd);
+    svc_pool::add(session().request, config.request);
+    svc_pool::add(session().params, config.params);
     if !config.tcp {
         if !rpc::start(wire(), config.program, config.arguments, cwd) { return false; }
         return initialize();
     }
     if config.host.len > 0 {
-        session().host.append(config.host);
+        svc_pool::add(session().host, config.host);
         session().port = config.port;
     } else {
         if config.port_arg.len == 0 { return false; }
         let port = proc::free_port();
         if port <= 0 { return false; }
-        session().host.append("127.0.0.1");
+        svc_pool::add(session().host, "127.0.0.1");
         session().port = port;
         var args: u8[>..] = [];
         tcp_args(config, port, args);
@@ -352,7 +361,7 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
 // Keep that client active until the replacement finishes initializing.
 fn cancel_startup() -> bool {
     var canceled = false;
-    for slot, i in adapters {
+    for &slot, i in adapters {
         if !starting(slot.state.stage) { continue; }
         bind_adapter(i);
         reset();
@@ -366,26 +375,21 @@ fn start_adapter(config: const Config&, directory: const u8[:]) {
     var cwd: u8[>..] = [];
     cwd.append(directory);
     let _ = cancel_startup();
-    for slot, i in adapters {
-        if slot.state.stage != Stage.Offline { continue; }
-        bind_adapter(i);
-        svc::status("Starting debug adapter...");
-        if !connect(config, cwd) {
-            var message: u8[>..] = [];
-            format(message, "Failed to start debug adapter ", config.program);
-            svc::status(message, event::Severity.Error);
-            reset();
-        }
-        bind_adapter(active_adapter);
-        return;
+    bind_adapter(reserve_adapter());
+    svc::status("Starting debug adapter...");
+    if !connect(config, cwd) {
+        var message: u8[>..] = [];
+        format(message, "Failed to start debug adapter ", config.program);
+        svc::status(message, event::Severity.Error);
+        reset();
     }
-    svc::status("Too many debug sessions", event::Severity.Error);
+    bind_adapter(active_adapter);
 }
 
 fn try_connect() {
     let time = rpc::now();
     if session().retry > time { return; }
-    wire().handle = proc::tcp(session().host, session().port);
+    wire().handle = proc::tcp(svc_pool::bytes(session().host), session().port);
     if wire().handle > 0 {
         if !initialize() { wire().failed = true; }
     } else if time >= session().deadline {
@@ -404,13 +408,14 @@ fn capabilities(body: json::Node?) {
     let list .= json::member(body, "exceptionBreakpointFilters");
     if rpc::array(list) {
         session().can_exceptions = true;
-        session().exceptions.clear();
+        var filters: u8[>..] = [];
         var entry .= rpc::first(list);
         while entry {
-            if session().exceptions.len > 0 { session().exceptions.push(','); }
-            json::format_string(session().exceptions, rpc::string(entry, "filter"));
+            if filters.len > 0 { filters.push(','); }
+            json::format_string(filters, rpc::string(entry, "filter"));
             entry .= entry.next;
         }
+        svc_pool::set(session().exceptions, filters);
     }
 }
 
@@ -418,8 +423,8 @@ fn initialized(body: json::Node?) {
     capabilities(body);
     if session().parent < 0 { activate(current_adapter); }
     session().stage = Stage.Launching;
-    let command = if session().request == msg::Attach { msg::Attach } else { msg::Launch };
-    let _ = request(wire(), command, session().params);
+    let command = if svc_pool::bytes(session().request) == msg::Attach { msg::Attach } else { msg::Launch };
+    let _ = request(wire(), command, svc_pool::bytes(session().params));
 }
 
 fn resume() {
@@ -454,7 +459,7 @@ fn threads(picker: bool) {
 }
 
 fn stack_trace(thread: i64) {
-    for pending in wire().pending {
+    for pending in rpc::pending(wire()) {
         if pending.method == msg::StackTrace && pending.context == thread &&
            pending.generation == session().stop_generation { return; }
     }
@@ -515,16 +520,16 @@ fn restart() {
     }
     var i = 0;
     while i < wire().pending.len {
-        let r = wire().pending[i];
+        let r = rpc::pending(wire())[i];
         if r.method == msg::SetBreakpoints || r.method == msg::ConfigurationDone {
             let _ = rpc::cancel(wire(), r.id, false);
         } else { i++; }
     }
-    for &source in points.sources { source.sync[current_adapter] = Sync {}; }
+    svc_pool::release(sync_pool, session().sync);
     session().pending_configuration = 0;
     invalidate_stop();
     var args: u8[>..] = [];
-    args.append(session().params);
+    args.append(svc_pool::bytes(session().params));
     if guarded(msg::Restart, args) && stopped() { session().stage = Stage.Resuming; }
 }
 
@@ -532,7 +537,7 @@ fn set_exceptions(enabled: bool) {
     if enabled && !session().can_exceptions { return; }
     var params: u8[>..] = [];
     params.append("{\"filters\":[");
-    if enabled { params.append(session().exceptions); }
+    if enabled { params.append(svc_pool::bytes(session().exceptions)); }
     params.append("]}");
     let _ = request(wire(), msg::SetExceptionBreakpoints, params);
 }
@@ -546,7 +551,7 @@ fn evaluate(expression: const u8[:]) {
     var params: u8[>..] = [];
     params.append("{\"context\":\"repl\",\"expression\":");
     json::format_string(params, expression);
-    format(params, ",\"frameId\":", session().frames[session().selected].id);
+    format(params, ",\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id);
     params.push('}');
     let _ = guarded(msg::Evaluate, params);
 }
@@ -566,7 +571,7 @@ fn terminate() {
         let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
     }
     else {
-        let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {
+        let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
             "{\"terminateDebuggee\":true}"
         } else { "{\"terminateDebuggee\":false}" });
     }

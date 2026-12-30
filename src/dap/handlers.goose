@@ -54,7 +54,10 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
         let phase = if name == msg::ProgressStart { "begin" } else if name == msg::ProgressEnd { "end" } else { "report" };
         var line: u8[>..] = [];
-        rpc::update_progress(session().progress, rpc::string(body, "progressId"), phase, body, line, true);
+        var tasks: rpc::Progress[>..] = [];
+        tasks.append(svc_pool::view(progress_pool, session().progress));
+        rpc::update_progress(tasks, rpc::string(body, "progressId"), phase, body, line, true);
+        svc_pool::replace(progress_pool, session().progress, tasks);
         svc::status(line);
     } else if name == msg::Capabilities {
         capabilities(json::member(body, "capabilities"));
@@ -74,7 +77,11 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
         invalidate_stop();
         let arg .= json::member(body, "restart");
         let value, boolean = json::as_bool(arg);
-        if rpc::nonnull(arg) && (!boolean || value) { rpc::value(session().relaunch, arg); }
+        if rpc::nonnull(arg) && (!boolean || value) {
+            var params: u8[>..] = [];
+            rpc::value(params, arg);
+            svc_pool::set(session().relaunch, params);
+        }
         let _ = request(wire(), msg::Disconnect, if value { "{\"restart\":true}" } else { "{\"restart\":false}" });
     }
 }
@@ -137,15 +144,15 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
         if session().relaunch.len > 0 {
             clear_stack();
             session().thread = -1;
-            session().thread_states.clear();
+            svc_pool::release(thread_pool, session().thread_states);
             session().pending_configuration = 0;
-            for &source in points.sources { source.sync[current_adapter] = Sync {}; }
-            session().params.clear();
-            session().params.append(session().relaunch);
-            session().relaunch.clear();
+            svc_pool::release(sync_pool, session().sync);
+            svc_pool::release(svc_pool::byte_pool, session().params);
+            svc_pool::add(session().params, svc_pool::bytes(session().relaunch));
+            svc_pool::release(svc_pool::byte_pool, session().relaunch);
             session().stage = Stage.Launching;
-            let command = if session().request == msg::Attach { msg::Attach } else { msg::Launch };
-            let _ = request(wire(), command, session().params);
+            let command = if svc_pool::bytes(session().request) == msg::Attach { msg::Attach } else { msg::Launch };
+            let _ = request(wire(), command, svc_pool::bytes(session().params));
         } else {
             if !session().manual_termination { svc::status("Terminated debugging session and disconnected debugger."); }
             reset();
@@ -167,14 +174,14 @@ fn dispatch(bytes: const u8[:]) {
         dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     } else if kind == "request" {
         if rpc::string(root, "command") == msg::StartDebugging { start_child(root); }
-        else if rpc::string(root, "command") == msg::RunInTerminal { run_terminal(wire(), root, session().cwd); }
+        else if rpc::string(root, "command") == msg::RunInTerminal { run_terminal(wire(), root, svc_pool::bytes(session().cwd)); }
         else { let _ = reply(wire(), root, false, "Unsupported client request"); }
     }
 }
 
 fn poll() {
     poll_terminals();
-    for slot, i in adapters {
+    for &slot, i in adapters {
         if slot.state.stage == Stage.Offline { continue; }
         bind_adapter(i);
         poll_adapter();

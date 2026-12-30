@@ -1,0 +1,66 @@
+// Process records must remain indexable as the registry grows. A separate
+// root struct per process would require a fixed number of Wasm stacks. Use
+// stable pools instead. Every nonempty span belongs to exactly one field.
+// Reallocation can move that field, so callers must read it again after a
+// mutation and must never retain borrowed slices across protocol dispatch.
+namespace svc_pool;
+
+import slice_pool;
+
+var byte_pool = slice_pool<u8> {};
+var integer_pool = slice_pool<i64> {};
+
+struct Span { at: i64 = 0, len: i64 = 0, capacity: i64 = 0 }
+
+fn view<T>(pool: slice_pool<T>&, target: Span) -> T[:] {
+    pool.items[target.at..target.at + target.len]
+}
+
+// Callers initialize every new element. Keep short allocations on growth
+// and release the entire capacity on session teardown.
+fn resize<T>(pool: slice_pool<T>&, target: Span&, n: i64) {
+    if n > target.capacity {
+        let end = max(n, target.capacity + max(1, target.capacity / 2));
+        let next = if target.capacity == 0 { alloc_slice(pool, end) }
+                   else { realloc_slice(pool, pool.items[target.at..target.at + target.capacity], end) };
+        target.at = pool.items.range_index(next);
+        target.capacity = end;
+    }
+    target.len = n;
+}
+
+fn release<T>(pool: slice_pool<T>&, target: Span&) {
+    if target.capacity > 0 { free_slice(pool, pool.items[target.at..target.at + target.capacity]); }
+    target = Span {};
+}
+
+fn replace<T>(pool: slice_pool<T>&, target: Span&, value: const T[:]) {
+    if target.capacity == 0 && value.len > 0 {
+        let result = alloc_copy(pool, value);
+        target = Span { pool.items.range_index(result), value.len, value.len };
+    } else {
+        resize(pool, target, value.len);
+        if value.len > 0 { view(pool, target).move_from(value); }
+    }
+}
+
+fn append<T>(pool: slice_pool<T>&, target: Span&, value: const T[:]) {
+    if value.len == 0 { return; }
+    if target.len == 0 { replace(pool, target, value); return; }
+    let old = target.len;
+    resize(pool, target, old + value.len);
+    view(pool, target)[old..].move_from(value);
+}
+
+fn push<T>(pool: slice_pool<T>&, target: Span&, value: T) {
+    let old = target.len;
+    resize(pool, target, old + 1);
+    pool.items[target.at + old] = value;
+}
+
+fn bytes(target: Span) -> u8[:] { view(byte_pool, target) }
+fn ints(target: Span) -> i64[:] { view(integer_pool, target) }
+fn clear(target: Span&) { release(byte_pool, target); }
+fn set(target: Span&, value: const u8[:]) { replace(byte_pool, target, value); }
+fn add(target: Span&, value: const u8[:]) { append(byte_pool, target, value); }
+fn byte(target: Span&, value: u8) { push(byte_pool, target, value); }

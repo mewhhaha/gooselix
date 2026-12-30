@@ -14,6 +14,7 @@ import documents
 import multiple
 from review import Repo
 import save
+import sessions
 import workspaces
 
 
@@ -139,6 +140,7 @@ def main():
     multiple.main()
     documents.main()
     workspaces.main()
+    sessions.main()
     diagnostics.main()
     save.main()
     async_save.main()

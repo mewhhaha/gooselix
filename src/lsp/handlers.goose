@@ -12,8 +12,8 @@ namespace req = lsp_request;
 fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::Node?, error: json::Node?) {
     let index = r.context - 1;
     let slot = pull_slot(index, c.client.id);
-    if slot < 0 || r.id <= 0 || documents[index].pulls[slot].pending != r.id { return; }
-    documents[index].pulls[slot].pending = 0;
+    if slot < 0 || r.id <= 0 || providers(documents[index])[slot].pull.pending != r.id { return; }
+    providers(documents[index])[slot].pull.pending = 0;
     if r.version != documents[index].version { return; }
     if error {
         if rpc::boolean(json::member(error, "data"), "retriggerRequest") {
@@ -24,17 +24,17 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::Node?, error: j
     let kind = rpc::string(value, "kind");
     if kind != "full" && kind != "unchanged" { return; }
     let id, exists = json::as_string(json::member(value, "resultId"));
-    release_bytes(documents[index].pulls[slot].previous);
-    documents[index].pulls[slot].previous = retain_bytes(id);
-    documents[index].pulls[slot].has_previous = exists;
+    release_bytes(providers(documents[index])[slot].pull.previous);
+    providers(documents[index])[slot].pull.previous = retain_bytes(id);
+    providers(documents[index])[slot].pull.has_previous = exists;
     if kind == "full" {
-        receive_diagnostics(c, stored(documents[index].uri), r.version, c.client.identifier,
+        receive_diagnostics(c, stored(documents[index].uri), r.version, svc_pool::bytes(c.client.identifier),
                             json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
     while related {
         if rpc::string(related, "kind") == "full" {
-            receive_diagnostics(c, related.key, -1, c.client.identifier, json::member(related, "items"));
+            receive_diagnostics(c, related.key, -1, svc_pool::bytes(c.client.identifier), json::member(related, "items"));
         }
         related .= related.next;
     }
@@ -110,7 +110,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         else { select_references(c, value, r.cursor); }
     } else if method == req::HoverRequest {
         begin_hover();
-        append_hover(c.client.name, value);
+        append_hover(svc_pool::bytes(c.client.name), value);
         show_hover(0);
     } else if method == req::SignatureHelpRequest {
         if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
@@ -171,7 +171,7 @@ fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if code == lsp_errors::REQUEST_CANCELLED || code == lsp_errors::CONTENT_MODIFIED ||
        code == lsp_errors::SERVER_CANCELLED { return; }
     var message: u8[>..] = [];
-    format(message, c.client.name, ": ", rpc::string(error, "message"));
+    format(message, svc_pool::bytes(c.client.name), ": ", rpc::string(error, "message"));
     status(message, event::Severity.Error);
 }
 
@@ -217,7 +217,7 @@ fn poll_connection(c: Connection) {
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }
         if expired.generation > 0 { collect(c, expired, null); }
         var message: u8[>..] = [];
-        format(message, c.client.name, ": request timed out: ", expired.method);
+        format(message, svc_pool::bytes(c.client.name), ": request timed out: ", expired.method);
         status(message, event::Severity.Warning);
     }
     let _ = rpc::flush(c.wire);
@@ -228,9 +228,8 @@ fn poll_connection(c: Connection) {
     }
     if c.wire.failed || c.wire.eof {
         var message: u8[>..] = [];
-        format(message, c.client.name, ": language server exited");
+        format(message, svc_pool::bytes(c.client.name), ": language server exited");
         status(message, event::Severity.Warning);
-        lsp::remove_hints(hints, c.client.id);
         close_connection(c);
     } else if rpc::queued(c.wire) { let _ = rpc::flush(c.wire); }
 }

@@ -10,25 +10,26 @@ namespace req = lsp_request;
 namespace notify = lsp_notification;
 
 var snippets_enabled = true;
+var snapshot_pool = slice_pool<u8> {};
 
-root struct Client {
-    id: i64 = 0, focused: bool = true, last_used: i64 = 0, priority: i64 = 0,
-    program: u8[>..] = [], arguments: u8[>..] = [], environment: u8[>..] = [],
-    name: u8[>..] = [], cwd: u8[>..] = [], folder: u8[>..] = [],
-    additional_folders: u8[>..] = [], multiple_folders: bool = false, notify_folders: bool = false,
-    settings: u8[>..] = [], project: u8[>..] = [],
-    only: u8[>..] = [], excluded: u8[>..] = [],
-    capabilities: u8[>..] = [],
+struct Client {
+    id: i64 = 0, focused: bool = true, priority: i64 = 0,
+    program: svc_pool::Span = svc_pool::Span {}, arguments: svc_pool::Span = svc_pool::Span {}, environment: svc_pool::Span = svc_pool::Span {},
+    name: svc_pool::Span = svc_pool::Span {}, cwd: svc_pool::Span = svc_pool::Span {}, folder: svc_pool::Span = svc_pool::Span {},
+    additional_folders: svc_pool::Span = svc_pool::Span {}, multiple_folders: bool = false, notify_folders: bool = false,
+    settings: svc_pool::Span = svc_pool::Span {}, project: svc_pool::Span = svc_pool::Span {},
+    only: svc_pool::Span = svc_pool::Span {}, excluded: svc_pool::Span = svc_pool::Span {},
+    capabilities: svc_pool::Span = svc_pool::Span {},
     initialized: bool = false,
-    uri: u8[>..] = [], previous: u8[>..] = [], version: i64 = -1,
+    uri: svc_pool::Span = svc_pool::Span {}, previous: svc_pool::Span = svc_pool::Span {}, version: i64 = -1,
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
     sync_kind: i64 = 1, send_save: bool = true, save_text: bool = false,
     resolve_completion: bool = false,
     resolve_action: bool = false,
     prepare_rename: bool = false,
     links: bool = false, resolve_link: bool = false,
-    triggers: u8[>..] = [], signature_triggers: u8[>..] = [],
-    identifier: u8[>..] = [],
+    triggers: svc_pool::Span = svc_pool::Span {}, signature_triggers: svc_pool::Span = svc_pool::Span {},
+    identifier: svc_pool::Span = svc_pool::Span {},
     hints: bool = false, colors: bool = false, highlights: bool = false,
     diagnostic: bool = false, inter_file: bool = false,
     next_pull: event::Debounce = event::Debounce {},
@@ -39,23 +40,23 @@ root struct Client {
 
 fn reset(client: Client&) {
     client.focused = true;
-    client.project.clear();
-    client.program.clear();
-    client.arguments.clear();
-    client.environment.clear();
-    client.name.clear();
-    client.cwd.clear();
-    client.folder.clear();
-    client.additional_folders.clear();
+    svc_pool::clear(client.project);
+    svc_pool::clear(client.program);
+    svc_pool::clear(client.arguments);
+    svc_pool::clear(client.environment);
+    svc_pool::clear(client.name);
+    svc_pool::clear(client.cwd);
+    svc_pool::clear(client.folder);
+    svc_pool::clear(client.additional_folders);
     client.multiple_folders = false;
     client.notify_folders = false;
-    client.settings.clear();
-    client.only.clear();
-    client.excluded.clear();
-    client.capabilities.clear();
+    svc_pool::clear(client.settings);
+    svc_pool::clear(client.only);
+    svc_pool::clear(client.excluded);
+    svc_pool::clear(client.capabilities);
     client.initialized = false;
-    client.uri.clear();
-    client.previous.clear();
+    svc_pool::clear(client.uri);
+    svc_pool::release(snapshot_pool, client.previous);
     client.version = -1;
     client.encoding = OffsetEncoding.Utf16;
     client.sync_kind = 1;
@@ -66,9 +67,9 @@ fn reset(client: Client&) {
     client.prepare_rename = false;
     client.links = false;
     client.resolve_link = false;
-    client.triggers.clear();
-    client.signature_triggers.clear();
-    client.identifier.clear();
+    svc_pool::clear(client.triggers);
+    svc_pool::clear(client.signature_triggers);
+    svc_pool::clear(client.identifier);
     client.hints = false;
     client.colors = false;
     client.highlights = false;
@@ -94,10 +95,10 @@ fn workspace_folders(client: const Client&, out: u8[>..]&) {
     out.push('[');
     var first = true;
     if client.folder.len > 0 {
-        workspace_entry(client.folder, out);
+        workspace_entry(svc_pool::bytes(client.folder), out);
         first = false;
     }
-    for uri in split(client.additional_folders, '\x00') {
+    for uri in split(svc_pool::bytes(client.additional_folders), '\x00') {
         if uri.len == 0 { continue; }
         if !first { out.push(','); }
         workspace_entry(uri, out);
@@ -107,14 +108,14 @@ fn workspace_folders(client: const Client&, out: u8[>..]&) {
 }
 
 fn add_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:], named: bool) -> bool {
-    let primary = directory == client.cwd;
+    let primary = directory == svc_pool::bytes(client.cwd);
     if primary && (!client.multiple_folders || client.folder.len > 0) { return true; }
     if !client.multiple_folders { return false; }
     if !named { return true; }
     var folder: u8[>..] = [];
     encode_uri(directory, folder);
     if folder.len == 0 { return false; }
-    for uri in split(client.additional_folders, '\x00') { if uri == folder { return true; } }
+    for uri in split(svc_pool::bytes(client.additional_folders), '\x00') { if uri == folder { return true; } }
     if client.notify_folders {
         var params: u8[>..] = [];
         params.append("{\"event\":{\"added\":[");
@@ -122,8 +123,8 @@ fn add_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[:],
         params.append("],\"removed\":[]}}");
         if !rpc::notification(wire, notify::DidChangeWorkspaceFolders, params) { return false; }
     }
-    if primary { client.folder.append(folder); }
-    else { client.additional_folders.append(folder); client.additional_folders.push(0); }
+    if primary { svc_pool::add(client.folder, folder); }
+    else { svc_pool::add(client.additional_folders, folder); svc_pool::byte(client.additional_folders, 0); }
     true
 }
 
@@ -133,17 +134,17 @@ fn remove_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[
     if !client.multiple_folders || directory.len == 0 { return; }
     var folder: u8[>..] = [];
     encode_uri(directory, folder);
-    if client.folder == folder { client.folder.clear(); }
+    if svc_pool::bytes(client.folder) == folder { svc_pool::clear(client.folder); }
     else {
         var retained: u8[>..] = [];
-        for uri in split(client.additional_folders, '\x00') {
+        for uri in split(svc_pool::bytes(client.additional_folders), '\x00') {
             if uri.len == 0 || uri == folder { continue; }
             retained.append(uri);
             retained.push(0);
         }
         if retained.len == client.additional_folders.len { return; }
-        client.additional_folders.clear();
-        client.additional_folders.append(retained);
+        svc_pool::clear(client.additional_folders);
+        svc_pool::add(client.additional_folders, retained);
     }
     if client.notify_folders {
         var params: u8[>..] = [];
@@ -157,14 +158,14 @@ fn remove_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[
 fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     var p: u8[>..] = [];
     format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\"},\"rootUri\":");
-    if client.folder.len > 0 { json::format_string(p, client.folder); }
+    if client.folder.len > 0 { json::format_string(p, svc_pool::bytes(client.folder)); }
     else { p.append("null"); }
     p.append(",\"rootPath\":");
-    json::format_string(p, client.cwd);
+    json::format_string(p, svc_pool::bytes(client.cwd));
     p.append(",\"workspaceFolders\":");
     workspace_folders(client, p);
     p.append(",\"initializationOptions\":");
-    p.append(if client.settings.len > 0 { client.settings[..] } else { "null" });
+    p.append(if client.settings.len > 0 { svc_pool::bytes(client.settings)[..] } else { "null" });
     p.append(",\"capabilities\":{");
     p.append("\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-32\",\"utf-16\"]},");
     p.append("\"window\":{\"workDoneProgress\":true,\"showDocument\":{\"support\":true}},");
@@ -217,15 +218,19 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     }
     reset(client);
     client.id++;
-    client.program.append(plan.program);
-    client.arguments.append(plan.arguments);
-    client.environment.append(plan.environment);
-    client.name.append(plan.name);
-    client.cwd.append(cwd);
-    if named_root { encode_uri(cwd, client.folder); }
-    client.settings.append(plan.settings);
-    client.only.append(plan.only);
-    client.excluded.append(plan.excluded);
+    svc_pool::add(client.program, plan.program);
+    svc_pool::add(client.arguments, plan.arguments);
+    svc_pool::add(client.environment, plan.environment);
+    svc_pool::add(client.name, plan.name);
+    svc_pool::add(client.cwd, cwd);
+    if named_root {
+        var folder: u8[>..] = [];
+        encode_uri(cwd, folder);
+        svc_pool::set(client.folder, folder);
+    }
+    svc_pool::add(client.settings, plan.settings);
+    svc_pool::add(client.only, plan.only);
+    svc_pool::add(client.excluded, plan.excluded);
     wire.timeout_ms = plan.timeout * 1000;
     return initialize(client, wire) && rpc::flush(wire);
 }
@@ -233,7 +238,9 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
 fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> bool {
     let caps .= json::member(result, "capabilities");
     if !rpc::object(caps) { return false; }
-    rpc::value(client.capabilities, caps);
+    var encoded: u8[>..] = [];
+    rpc::value(encoded, caps);
+    svc_pool::set(client.capabilities, encoded);
     let folders .= json::member(json::member(caps, "workspace"), "workspaceFolders");
     client.multiple_folders = rpc::boolean(folders, "supported");
     client.notify_folders = rpc::boolean(folders, "changeNotifications", true);
@@ -252,15 +259,15 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     client.prepare_rename = rpc::boolean(json::member(caps, "renameProvider"), "prepareProvider");
     var trigger .= rpc::first(json::member(completion, "triggerCharacters"));
     while trigger {
-        client.triggers.append(rpc::text(trigger));
-        client.triggers.push(0);
+        svc_pool::add(client.triggers, rpc::text(trigger));
+        svc_pool::byte(client.triggers, 0);
         trigger .= trigger.next;
     }
     let help .= json::member(caps, "signatureHelpProvider");
     trigger .= rpc::first(json::member(help, "triggerCharacters"));
     while trigger {
-        client.signature_triggers.append(rpc::text(trigger));
-        client.signature_triggers.push(0);
+        svc_pool::add(client.signature_triggers, rpc::text(trigger));
+        svc_pool::byte(client.signature_triggers, 0);
         trigger .= trigger.next;
     }
     client.links = has_feature(client, "document-links") && rpc::enabled(caps, "documentLinkProvider");
@@ -270,13 +277,13 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     client.highlights = has_feature(client, "document-highlight") && rpc::enabled(caps, "documentHighlightProvider");
     client.diagnostic = has_feature(client, "pull-diagnostics") && rpc::enabled(caps, "diagnosticProvider");
     let provider .= json::member(caps, "diagnosticProvider");
-    client.identifier.append(rpc::string(provider, "identifier"));
+    svc_pool::add(client.identifier, rpc::string(provider, "identifier"));
     client.inter_file = rpc::boolean(provider, "interFileDependencies");
     client.initialized = true;
     if !rpc::notification(wire, notify::Initialized, "{}") { return false; }
-    if client.settings.len > 0 && client.settings != "null" {
+    if client.settings.len > 0 && svc_pool::bytes(client.settings) != "null" {
         var settings: u8[>..] = [];
-        format(settings, "{\"settings\":", client.settings, "}");
+        format(settings, "{\"settings\":", svc_pool::bytes(client.settings), "}");
         if !rpc::notification(wire, notify::DidChangeConfiguration, settings) { return false; }
     }
     true
@@ -309,9 +316,9 @@ fn feature(method: const u8[:]) -> const u8[:] {
 
 fn has_feature(client: const Client&, feature: const u8[:]) -> bool {
     if feature.len == 0 { return true; }
-    for name in split(client.excluded, '\x00') { if name == feature { return false; } }
+    for name in split(svc_pool::bytes(client.excluded), '\x00') { if name == feature { return false; } }
     if client.only.len == 0 { return true; }
-    for name in split(client.only, '\x00') { if name == feature { return true; } }
+    for name in split(svc_pool::bytes(client.only), '\x00') { if name == feature { return true; } }
     false
 }
 
@@ -347,7 +354,7 @@ fn supports_document(client: const Client&, method: const u8[:]) -> bool {
     else { return true; }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let caps, _ = json::parse(client.capabilities, parsed, decoded);
+    let caps, _ = json::parse(svc_pool::bytes(client.capabilities), parsed, decoded);
     return rpc::enabled(caps, key);
 }
 
@@ -371,9 +378,9 @@ fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], l
 }
 
 fn attach(client: Client&, uri: const u8[:], text: const u8[:], version: i64) {
-    client.uri.append(uri);
+    svc_pool::add(client.uri, uri);
     client.version = version;
-    if client.sync_kind == 2 { client.previous.append(text); }
+    if client.sync_kind == 2 { svc_pool::replace(snapshot_pool, client.previous, text); }
 }
 
 fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
@@ -420,11 +427,11 @@ fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
 fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64) -> bool {
     event::dismiss(client.changed);
     if client.uri.len == 0 || version <= client.version { return false; }
-    if !notify_change(client, wire, client.uri, client.previous, text, version, true) { return false; }
+    if !notify_change(client, wire, svc_pool::bytes(client.uri), svc_pool::view(snapshot_pool, client.previous), text, version, true) { return false; }
     client.version = version;
     if client.sync_kind == 2 {
-        client.previous.clear();
-        client.previous.append(text);
+        svc_pool::release(snapshot_pool, client.previous);
+        svc_pool::replace(snapshot_pool, client.previous, text);
     }
     true
 }
@@ -443,7 +450,7 @@ fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], t
 }
 
 fn did_save(client: Client&, wire: rpc::Transport&, text: const u8[:]) -> bool {
-    notify_save(client, wire, client.uri, text)
+    notify_save(client, wire, svc_pool::bytes(client.uri), text)
 }
 
 fn notify_close(wire: rpc::Transport&, uri: const u8[:]) {
@@ -455,48 +462,33 @@ fn notify_close(wire: rpc::Transport&, uri: const u8[:]) {
 }
 
 fn detach(client: Client&) {
-    client.uri.clear();
-    client.previous.clear();
+    svc_pool::clear(client.uri);
+    svc_pool::release(snapshot_pool, client.previous);
     client.version = -1;
     event::dismiss(client.changed);
 }
 
 fn did_close(client: Client&, wire: rpc::Transport&) {
-    notify_close(wire, client.uri);
+    notify_close(wire, svc_pool::bytes(client.uri));
     detach(client);
 }
 
-fn shutdown_response(body: const u8[:], request: i64) -> bool {
-    var parsed: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let message, err = json::parse(body, parsed, decoded);
-    if err.len > 0 || rpc::integer(message, "id", -1) != request { return false; }
-    let kind = rpc::classify(message);
-    kind == rpc::Kind.Success || kind == rpc::Kind.Failure
+// helix-lsp/src/client.rs::force_shutdown. Queue Shutdown and Exit in
+// order. Shutdown is deliberately untracked so an unresponsive server
+// cannot hold up another process or the editor's quit operation.
+fn force_shutdown(client: Client&, wire: rpc::Transport&) {
+    if wire.handle <= 0 || wire.failed || wire.eof { return; }
+    did_close(client, wire);
+    wire.seq++;
+    var body: u8[>..] = [];
+    rpc::message(body, req::Shutdown, "", wire.seq);
+    let _ = rpc::enqueue(wire, body);
+    let _ = rpc::notification(wire, notify::Exit, "");
 }
 
 fn shutdown(client: Client&, wire: rpc::Transport&) {
-    if wire.handle > 0 && !wire.failed && !wire.eof {
-        did_close(client, wire);
-        let id = rpc::request(wire, req::Shutdown, "");
-        // LSP orders Exit after the Shutdown response. Bound both waits
-        // together so a stalled process cannot hold the editor open.
-        let until = rpc::now() + 80;
-        var body: u8[>..] = [];
-        while rpc::now() < until - 20 && !wire.failed && !wire.eof {
-            let _ = rpc::flush(wire);
-            if rpc::receive(wire, body) {
-                if shutdown_response(body, id) { break; }
-            } else if !wire.eof { sleep_ms(1); }
-        }
-        let _ = rpc::notification(wire, notify::Exit, "");
-        let _ = rpc::flush(wire);
-        while rpc::now() < until && !wire.failed && !wire.eof {
-            if rpc::queued(wire) { let _ = rpc::flush(wire); }
-            if !rpc::receive(wire, body) && !wire.eof { sleep_ms(1); }
-        }
-    }
-    rpc::disconnect(wire);
+    force_shutdown(client, wire);
+    rpc::close_many([rpc::Closing { wire: wire, .. }]);
     reset(client);
 }
 
@@ -529,7 +521,7 @@ fn formatting_properties(settings: json::Node?) -> json::Node? {
 fn formatting_options(client: const Client&, tab_width: i64, spaces: bool, out: u8[>..]&) {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let settings, _ = json::parse(client.settings, parsed, decoded);
+    let settings, _ = json::parse(svc_pool::bytes(client.settings), parsed, decoded);
     let properties .= formatting_properties(settings);
     out.push('{');
     var item .= rpc::first(properties);
@@ -557,7 +549,7 @@ fn formatting_options(client: const Client&, tab_width: i64, spaces: bool, out: 
 fn configuration(client: const Client&, params: json::Node?, out: u8[>..]&) {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let settings, _ = json::parse(client.settings, parsed, decoded);
+    let settings, _ = json::parse(svc_pool::bytes(client.settings), parsed, decoded);
     out.push('[');
     var item .= rpc::first(json::member(params, "items"));
     var first = true;

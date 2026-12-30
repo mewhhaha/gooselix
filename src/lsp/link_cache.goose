@@ -89,8 +89,8 @@ fn map_links(index: i64, old: const u8[:], transaction: const hx::Transaction&) 
 fn receive_links(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
     let index = r.context - 1;
     let slot = pull_slot(index, client.id);
-    if slot < 0 || documents[index].details[slot].links != r.id || documents[index].version != r.version { return; }
-    documents[index].details[slot].links = 0;
+    if slot < 0 || providers(documents[index])[slot].details.links != r.id || documents[index].version != r.version { return; }
+    providers(documents[index])[slot].details.links = 0;
     clear_links(client.id, index);
     var starts: i64[>..] = [];
     let doc = document_snapshot(index, client.encoding, starts);

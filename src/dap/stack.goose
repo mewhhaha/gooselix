@@ -34,10 +34,10 @@ fn receive_threads(body: json::Node?, context: i64) {
         var source: u8[>..] = [];
         var row = 0;
         var last = 0;
-        for stack in session().stacks {
+        for stack in svc_pool::view(stack_pool, session().stacks) {
             if stack.thread != id || stack.first == stack.past { continue; }
-            let frame = session().cached_frames[stack.first];
-            source.append(field(session().frame_data, frame.path));
+            let frame = svc_pool::view(frame_pool, session().cached_frames)[stack.first];
+            source.append(field(svc_pool::bytes(session().frame_data), frame.path));
             row = frame.line;
             last = frame.last_line;
             break;
@@ -51,8 +51,8 @@ fn receive_threads(body: json::Node?, context: i64) {
 
 fn current_line(file: const u8[:]) -> i64 {
     if !stopped() || session().selected < 0 { return -1; }
-    let frame = session().frames[session().selected];
-    if field(session().frame_data, frame.path) != file { return -1; }
+    let frame = svc_pool::view(frame_pool, session().frames)[session().selected];
+    if field(svc_pool::bytes(session().frame_data), frame.path) != file { return -1; }
     frame.line
 }
 
@@ -79,8 +79,8 @@ fn select_frame(index: i64) {
     if index < 0 || index >= session().frames.len { return; }
     invalidate();
     session().selected = index;
-    let frame = session().frames[index];
-    let path = field(session().frame_data, frame.path);
+    let frame = svc_pool::view(frame_pool, session().frames)[index];
+    let path = field(svc_pool::bytes(session().frame_data), frame.path);
     event::request_redraw(svc::redraw);
     if path.len == 0 { return; }
     if path == svc::buffer.path {
@@ -96,8 +96,8 @@ fn select_frame(index: i64) {
 }
 
 fn show_stack(stack: ThreadStack) {
-    session().frames.clear();
-    for i in stack.first..stack.past { session().frames.push(session().cached_frames[i]); }
+    svc_pool::release(frame_pool, session().frames);
+    for i in stack.first..stack.past { svc_pool::push(frame_pool, session().frames, svc_pool::view(frame_pool, session().cached_frames)[i]); }
     if session().frames.len == 0 { svc::status("No frames in thread"); return; }
     if active() { select_frame(0); }
     else { session().selected = 0; }
@@ -108,8 +108,8 @@ fn select_thread(id: i64) {
     invalidate();
     session().thread = id;
     session().selected = -1;
-    session().frames.clear();
-    for stack in session().stacks {
+    svc_pool::release(frame_pool, session().frames);
+    for stack in svc_pool::view(stack_pool, session().stacks) {
         if stack.thread == id { show_stack(stack); return; }
     }
     stack_trace(id);
@@ -123,9 +123,9 @@ fn receive_stack(body: json::Node?, thread: i64) {
         let src = rpc::string(json::member(item, "source"), "path");
         var file: u8[>..] = [];
         if starts_with(src, "file:") { let _ = lsp::decode_uri(src, file); }
-        else if src.len > 0 { path::join(session().cwd, src, file); }
+        else if src.len > 0 { path::join(svc_pool::bytes(session().cwd), src, file); }
         let source = store(session().frame_data, file);
-        session().cached_frames.push(Frame {
+        svc_pool::push(frame_pool, session().cached_frames, Frame {
             id: rpc::integer(item, "id"), name: name, path: source,
             line: max(0, rpc::integer(item, "line") - 1), col: max(0, rpc::integer(item, "column") - 1),
             last_line: rpc::integer(item, "endLine") - 1,
@@ -134,7 +134,7 @@ fn receive_stack(body: json::Node?, thread: i64) {
         item .= item.next;
     }
     let stack = ThreadStack { thread, first, session().cached_frames.len };
-    session().stacks.push(stack);
+    svc_pool::push(stack_pool, session().stacks, stack);
     if session().thread == thread && session().selected < 0 { show_stack(stack); }
 }
 
@@ -143,12 +143,12 @@ fn frame_picker() {
     if session().frames.len == 0 { svc::status("Stack frames are still loading."); return; }
     svc::begin_menu("Stack frames");
     svc::result.preview = true;
-    for frame, i in session().frames {
+    for frame, i in svc_pool::view(frame_pool, session().frames) {
         var label: u8[>..] = [];
-        format(label, field(session().frame_data, frame.name), " (", thread_state(session().thread), ")");
+        format(label, field(svc_pool::bytes(session().frame_data), frame.name), " (", thread_state(session().thread), ")");
         svc::add_item(label, svc::Item { kind: svc::ItemKind.Frame, row: frame.line,
                                          last_row: frame.last_line, index: i, provider: session().generation, .. },
-                      field(session().frame_data, frame.path));
+                      field(svc_pool::bytes(session().frame_data), frame.path));
     }
 }
 
@@ -163,18 +163,18 @@ fn request_variables() {
     }
     invalidate();
     var params: u8[>..] = [];
-    format(params, "{\"frameId\":", session().frames[session().selected].id, "}");
+    format(params, "{\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id, "}");
     let _ = guarded(msg::Scopes, params);
 }
 
 fn variable_popup() {
     var text: u8[>..] = [];
-    for rows, i in session().scope_rows {
+    for rows, i in svc_pool::view(field_pool, session().scope_rows) {
         if i > 0 { text.push('\n'); }
-        format(text, "▸ ", field(session().vars, session().scope_names[i]));
+        format(text, "▸ ", field(svc_pool::bytes(session().vars), svc_pool::view(field_pool, session().scope_names)[i]));
         for j in rows.start..rows.end {
             text.push('\n');
-            text.append(field(session().vars, session().var_rows[j]));
+            text.append(field(svc_pool::bytes(session().vars), svc_pool::view(field_pool, session().var_rows)[j]));
         }
     }
     if text.len == 0 { svc::status("No variables available"); return; }
@@ -192,14 +192,14 @@ fn fetch_variables(reference: i64, scope: i64) -> bool {
 // the popup or create an unbounded queue of outstanding variables requests.
 fn pump_variables() {
     while session().scope_first < session().scopes.len {
-        if session().scope_rows[session().scope_first].start >= 0 {
+        if svc_pool::view(field_pool, session().scope_rows)[session().scope_first].start >= 0 {
             session().scope_first++;
             continue;
         }
         let next = session().scope_sent;
         if next >= session().scopes.len || next >= session().scope_first + 4 { return; }
         session().scope_sent++;
-        if !fetch_variables(session().scopes[next], next) { session().scope_rows[next] = Field {}; }
+        if !fetch_variables(svc_pool::view(svc_pool::integer_pool, session().scopes)[next], next) { svc_pool::view(field_pool, session().scope_rows)[next] = Field {}; }
     }
     variable_popup();
 }
@@ -210,9 +210,9 @@ fn receive_scopes(body: json::Node?) {
         let reference = rpc::integer(item, "variablesReference");
         if reference > 0 {
             let key = store(session().vars, rpc::string(item, "name"));
-            session().scopes.push(reference);
-            session().scope_names.push(key);
-            session().scope_rows.push(Field { -1, 0 });
+            svc_pool::push(svc_pool::integer_pool, session().scopes, reference);
+            svc_pool::push(field_pool, session().scope_names, key);
+            svc_pool::push(field_pool, session().scope_rows, Field { -1, 0 });
         }
         item .= item.next;
     }
@@ -230,10 +230,10 @@ fn receive_variables(body: json::Node?, scope: i64) {
         if typ.len > 0 { format(label, ": ", typ); }
         format(label, " = ", rpc::string(item, "value"));
         let row = store(session().vars, label);
-        session().var_rows.push(row);
+        svc_pool::push(field_pool, session().var_rows, row);
         item .= item.next;
     }
-    session().scope_rows[scope] = Field { from, session().var_rows.len };
+    svc_pool::view(field_pool, session().scope_rows)[scope] = Field { from, session().var_rows.len };
     pump_variables();
 }
 

@@ -9,10 +9,10 @@ var show_colors = true;
 fn cancel_details(client: const lsp::Client&, wire: rpc::Transport&, index: i64) {
     let slot = pull_slot(index, client.id);
     if slot < 0 { return; }
-    let query = documents[index].details[slot];
+    let query = providers(documents[index])[slot].details;
     if query.links > 0 { let _ = rpc::cancel(wire, query.links); }
     if query.colors > 0 { let _ = rpc::cancel(wire, query.colors); }
-    documents[index].details[slot] = DocumentRequests {};
+    providers(documents[index])[slot].details = DocumentRequests {};
 }
 
 fn wake_details(client: lsp::Client&, at: i64) {
@@ -25,7 +25,7 @@ fn schedule_details(client: lsp::Client&, wire: rpc::Transport&, index: i64, del
     if slot < 0 { return; }
     cancel_details(client, wire, index);
     let at = rpc::now() + delay;
-    documents[index].details[slot] = DocumentRequests { deadline: at, need_links: client.links,
+    providers(documents[index])[slot].details = DocumentRequests { deadline: at, need_links: client.links,
                                                        need_colors: client.colors && show_colors, .. };
     wake_details(client, at);
 }
@@ -36,7 +36,7 @@ fn refresh_colors(client: lsp::Client&, wire: rpc::Transport&) {
     for i in documents.len {
         let slot = pull_slot(i, client.id);
         if slot < 0 { continue; }
-        let query .= documents[i].details[slot];
+        let query .= providers(documents[i])[slot].details;
         if query.colors > 0 { let _ = rpc::cancel(wire, query.colors); }
         query.colors = 0;
         query.need_colors = show_colors;
@@ -49,11 +49,11 @@ fn issue_details(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
     for doc, i in documents {
         let slot = pull_slot(i, client.id);
         if slot < 0 { continue; }
-        let query = doc.details[slot];
+        let query = providers(doc)[slot].details;
         if query.deadline < 0 { continue; }
         if query.deadline > now { wake_details(client, query.deadline); continue; }
         if i == foreground && client.version != doc.version {
-            documents[i].details[slot].deadline = now + 24;
+            providers(documents[i])[slot].details.deadline = now + 24;
             wake_details(client, now + 24);
             continue;
         }
@@ -67,6 +67,6 @@ fn issue_details(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
         if query.need_colors { next.colors = rpc::request(wire, lsp_request::DocumentColor, params, meta); }
         next.need_links = false;
         next.need_colors = false;
-        documents[i].details[slot] = next;
+        providers(documents[i])[slot].details = next;
     }
 }

@@ -109,20 +109,34 @@ fn release(handle: i64) {
     children[handle-1].pid = 0;
 }
 
-fn close(handle: i64) {
-    if !alive(handle) { return; }
-    let c = children[handle-1];
-    release(handle);
-    if c.pid < 0 { return; }
-    if unix::hx_wait(c.pid,0) != -11 { return; }
-    let _ = unix::hx_stop(c.pid,0);
+// Give all children the same termination grace period. Release each
+// descriptor once even if two documents use the same transport.
+fn close_many(handles: const i64[:]) {
+    var pending: i64[>..] = [];
+    for h in handles {
+        if !alive(h) { continue; }
+        let pid = children[h-1].pid;
+        release(h);
+        if pid <= 0 || unix::hx_wait(pid,0) != -11 { continue; }
+        let _ = unix::hx_stop(pid,0);
+        pending.push(pid);
+    }
     for _ in 20 {
-        if unix::hx_wait(c.pid,0) != -11 { return; }
+        var count = 0;
+        for pid in pending {
+            if unix::hx_wait(pid,0) != -11 { continue; }
+            pending[count] = pid;
+            count += 1;
+        }
+        if count == 0 { return; }
+        pending.pop_n(pending.len-count);
         sleep_ms(5);
     }
-    let _ = unix::hx_stop(c.pid,1);
-    let _ = unix::hx_wait(c.pid,1);
+    for pid in pending { let _ = unix::hx_stop(pid,1); }
+    for pid in pending { let _ = unix::hx_wait(pid,1); }
 }
+
+fn close(handle: i64) { close_many([handle]); }
 
 fn cancel_group(h: i64) {
     if !alive(h) { return; }

@@ -11,27 +11,34 @@ struct Watcher {
     base: i64, pattern: i64, end: i64,
 }
 
-root struct Watchers {
-    watchers: Watcher[>..] = [],
-    bytes: u8[>..] = [],
+var watcher_pool = slice_pool<Watcher> {};
+
+struct Watchers {
+    watchers: svc_pool::Span = svc_pool::Span {},
+    bytes: svc_pool::Span = svc_pool::Span {},
+}
+
+fn reset(w: Watchers&) {
+    svc_pool::release(watcher_pool, w.watchers);
+    svc_pool::clear(w.bytes);
 }
 
 fn unregister(w: Watchers&, id: const u8[:]) {
     var n = 0;
     var at = 0;
-    for watcher in w.watchers {
+    for watcher in svc_pool::view(watcher_pool, w.watchers) {
         if watcher.id == id { continue; }
         var copy = watcher;
         let delta = watcher.base - at;
         copy.base -= delta;
         copy.pattern -= delta;
         copy.end -= delta;
-        w.watchers[n] = copy;
-        for i in watcher.base..watcher.end { w.bytes[at] = w.bytes[i]; at++; }
+        svc_pool::view(watcher_pool, w.watchers)[n] = copy;
+        for i in watcher.base..watcher.end { svc_pool::bytes(w.bytes)[at] = svc_pool::bytes(w.bytes)[i]; at++; }
         n++;
     }
-    w.watchers.pop_n(w.watchers.len - n);
-    w.bytes.resize(at, 0);
+    svc_pool::resize(watcher_pool, w.watchers, n);
+    svc_pool::resize(svc_pool::byte_pool, w.bytes, at);
 }
 
 fn register(w: Watchers&, id: const u8[:], options: json::Node?) {
@@ -45,12 +52,14 @@ fn register(w: Watchers&, id: const u8[:], options: json::Node?) {
         let uri .= json::member(pattern, "baseUri");
         let base = if rpc::object(uri) { rpc::string(uri, "uri") } else { rpc::text(uri) };
         let p = w.bytes.len;
-        if glob.len > 0 && (!relative || decode_uri(base, w.bytes)) {
+        var prefix: u8[>..] = [];
+        if glob.len > 0 && (!relative || decode_uri(base, prefix)) {
+            svc_pool::add(w.bytes, prefix);
             let at = w.bytes.len;
-            w.bytes.append(glob);
+            svc_pool::add(w.bytes, glob);
             var entry = Watcher { kind: rpc::integer(watch, "kind", 7), base: p, pattern: at, end: w.bytes.len, .. };
             entry.id.append(id);
-            w.watchers.push(entry);
+            svc_pool::push(watcher_pool, w.watchers, entry);
         }
         watch .= watch.next;
     }
@@ -58,10 +67,10 @@ fn register(w: Watchers&, id: const u8[:], options: json::Node?) {
 
 fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
     if typ < 1 || typ > 3 { return false; }
-    for watcher in w.watchers {
+    for watcher in svc_pool::view(watcher_pool, w.watchers) {
         if (watcher.kind & (1 << (typ - 1))) == 0 { continue; }
-        let base = w.bytes[watcher.base..watcher.pattern];
-        let pattern = w.bytes[watcher.pattern..watcher.end];
+        let base = svc_pool::bytes(w.bytes)[watcher.base..watcher.pattern];
+        let pattern = svc_pool::bytes(w.bytes)[watcher.pattern..watcher.end];
         let relative = path::relative(file, base);
         if base.len > 0 && relative.len == file.len { continue; }
         if glob(pattern, relative, false, true) { return true; }

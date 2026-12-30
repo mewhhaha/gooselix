@@ -24,7 +24,7 @@ var signature = Signature {};
 var signature_docs = true;
 
 fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
-    for ch in split(c.client.signature_triggers, '\x00') {
+    for ch in split(svc_pool::bytes(c.client.signature_triggers), '\x00') {
         if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
     }
     ""
@@ -34,7 +34,7 @@ fn cancel_signature() {
     if signature.provider == 0 { return; }
     for c in connections {
         if c.client.id != signature.provider { continue; }
-        for r in c.wire.pending {
+        for r in rpc::pending(c.wire) {
             if r.method == req::SignatureHelpRequest && r.context == 1 {
                 let _ = rpc::cancel(c.wire, r.id);
                 break;
@@ -69,7 +69,7 @@ fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true) {
 }
 
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
-    for ch in split(c.client.triggers, '\x00') {
+    for ch in split(svc_pool::bytes(c.client.triggers), '\x00') {
         if ch.len > 0 && ends_with(buffer.text[..cursor], ch) { return ch; }
     }
     ""
@@ -180,7 +180,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
     // Each fresh interactive request supersedes a pending one of the same kind.
     var i = 0;
     while i < c.wire.pending.len {
-        let r = c.wire.pending[i];
+        let r = rpc::pending(c.wire)[i];
         if r.save || r.target != target { i++; continue; }
         if r.method == method && auto && r.context == 0 { return false; }
         if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
@@ -229,7 +229,7 @@ fn cancel_symbol_query() {
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
-            let r = c.wire.pending[i];
+            let r = rpc::pending(c.wire)[i];
             if r.method == req::WorkspaceSymbolRequest && r.context > 0 { let _ = rpc::cancel(c.wire, r.id); }
             else { i++; }
         }
@@ -245,7 +245,7 @@ fn poll_symbols() {
         return;
     }
     if !event::due(symbol_due, rpc::now()) { return; }
-    var providers: Connection[..5] = [];
+    var providers: Connection[>..] = [];
     for c in connections {
         if lsp::supports(c.client, req::WorkspaceSymbolRequest) { providers.push(c); }
     }
@@ -381,12 +381,12 @@ fn prompt_names(kind: const u8[:], out: u8[>..]&) {
     }
     for c in connections {
         if !c.client.focused || c.wire.handle <= 0 { continue; }
-        if kind == "active_language_servers" { prompt_name(c.client.name, out); }
+        if kind == "active_language_servers" { prompt_name(svc_pool::bytes(c.client.name), out); }
         else if kind == "lsp_workspace_command" && c.client.initialized &&
                 lsp::has_feature(c.client, "workspace-command") {
             var parsed: json::Node[>..] = [];
             var decoded: u8[>..] = [];
-            let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
+            let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
             let options .= json::member(caps, "executeCommandProvider");
             var cmd .= rpc::first(json::member(options, "commands"));
             while cmd { prompt_name(rpc::text(cmd), out); cmd .= cmd.next; }
@@ -404,7 +404,7 @@ fn workspace_commands(arg: const u8[:]) {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
         var parsed: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let caps, _ = json::parse(c.client.capabilities, parsed, decoded);
+        let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
         let options .= json::member(caps, "executeCommandProvider");
         var cmd .= rpc::first(json::member(options, "commands"));
         while cmd {
@@ -552,11 +552,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             if restart { unblock_provider(id); }
             else { block_provider(id); }
         }
-        for c in connections {
-            if c.wire.handle <= 0 || !matches_server(selected, c.client.name) { continue; }
-            lsp::remove_hints(hints, c.client.id);
-            close_connection(c);
-        }
+        close_connections(connections, selected);
         if restart { start_servers(selected, true, arg.len > 0); }
         return true;
     }
@@ -579,7 +575,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     if method == req::PrepareRenameRequest {
         if prepare_rename(cursor, start, end) { return true; }
     } else if method != req::ExecuteCommand {
-        var providers: Connection[..5] = [];
+        var providers: Connection[>..] = [];
         for c in connections {
             if !lsp::supports(c.client, method) { continue; }
             providers.push(c);

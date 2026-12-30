@@ -205,7 +205,7 @@ fn preview_resolution(index: i64, item: Item) {
         if c.client.id != item.provider || !c.client.initialized || !c.client.resolve_completion { continue; }
         var i = 0;
         while i < c.wire.pending.len {
-            let r = c.wire.pending[i];
+            let r = rpc::pending(c.wire)[i];
             if r.method != lsp_request::ResolveCompletionItem || r.context <= 0 { i++; continue; }
             let old = r.context - 1;
             if old < menu.items.len && menu.items[old].pending == r.id { menu.items[old].pending = 0; }

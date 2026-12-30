@@ -91,11 +91,11 @@ fn breakpoint_params(source: i64, params: u8[>..]&) {
 fn send_breakpoints(source: i64) {
     var params: u8[>..] = [];
     breakpoint_params(source, params);
-    let meta = rpc::Request { context: source, generation: points.sources[source].sync[current_adapter].generation, .. };
-    points.sources[source].sync[current_adapter].queued = false;
+    let meta = rpc::Request { context: source, generation: source_sync(source).generation, .. };
+    source_sync(source).queued = false;
     if request(wire(), msg::SetBreakpoints, params, meta) > 0 {
-        points.sources[source].sync[current_adapter].requested_revision = points.sources[source].revision;
-        points.sources[source].sync[current_adapter].pending = true;
+        source_sync(source).requested_revision = points.sources[source].revision;
+        source_sync(source).pending = true;
         if session().stage == Stage.Configuring { session().pending_configuration++; }
     }
 }
@@ -105,8 +105,8 @@ fn set_breakpoints(source: i64) {
         if entry.source == source && !supported(entry.condition.start < entry.condition.end,
                                                 entry.log.start < entry.log.end) { return; }
     }
-    points.sources[source].sync[current_adapter].generation++;
-    if points.sources[source].sync[current_adapter].pending { points.sources[source].sync[current_adapter].queued = true; }
+    source_sync(source).generation++;
+    if source_sync(source).pending { source_sync(source).queued = true; }
     else { send_breakpoints(source); }
 }
 
@@ -121,7 +121,7 @@ fn configure_breakpoints() {
     session().stage = Stage.Configuring;
     session().pending_configuration = 0;
     for i in points.sources.len {
-        if points.sources[i].sync[current_adapter].pending { session().pending_configuration++; continue; }
+        if source_sync(i).pending { session().pending_configuration++; continue; }
         for entry in points.entries {
             if entry.source == i { set_breakpoints(i); break; }
         }
@@ -148,13 +148,13 @@ fn apply_breakpoint(index: i64, body: json::Node?, changed: bool = false) {
 
 fn receive_breakpoints(meta: rpc::Request, body: json::Node?) {
     let source = meta.context;
-    if source < 0 || source >= points.sources.len || !points.sources[source].sync[current_adapter].pending { return; }
-    points.sources[source].sync[current_adapter].pending = false;
+    if source < 0 || source >= points.sources.len || !source_sync(source).pending { return; }
+    source_sync(source).pending = false;
     if session().pending_configuration > 0 { session().pending_configuration--; }
-    if points.sources[source].sync[current_adapter].queued {
+    if source_sync(source).queued {
         send_breakpoints(source);
-    } else if active() && points.sources[source].sync[current_adapter].generation == meta.generation &&
-              points.sources[source].sync[current_adapter].requested_revision == points.sources[source].revision {
+    } else if active() && source_sync(source).generation == meta.generation &&
+              source_sync(source).requested_revision == points.sources[source].revision {
         var item .= rpc::first(json::member(body, "breakpoints"));
         for i in points.entries.len {
             if points.entries[i].source != source { continue; }
@@ -204,7 +204,7 @@ fn breakpoint_event(body: json::Node?) {
         if reason == "changed" && point.line == current.line && point.column == current.column { return; }
     } else { return; }
     points.sources[point.source].revision++;
-    points.sources[point.source].sync[current_adapter].generation++;
+    source_sync(point.source).generation++;
 }
 
 fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {

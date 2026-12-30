@@ -425,24 +425,24 @@ fn test_transport() {
         format(params, "{\"version\":", i, "}");
         assert(rpc::notification(wire, method, params, true));
     }
-    assert(wire.packets.len == 1 && find(wire.output, "\"version\":99") >= 0);
+    assert(wire.packets.len == 1 && find(rpc::output(wire), "\"version\":99") >= 0);
     let id = rpc::request(wire, "hover", "{}");
     assert(id > 0 && wire.pending.len == 1);
     assert(rpc::notification(wire, method, "{}", true));
     assert(wire.packets.len == 3);
-    assert(rpc::cancel(wire, id) && wire.packets[1].canceled);
+    assert(rpc::cancel(wire, id) && rpc::packets(wire)[1].canceled);
     assert(rpc::take_request(wire, id).id == 0);
     let id2 = rpc::request(wire, "definition", "{}");
     wire.next = wire.packets.len;
     rpc::compact(wire);
     assert(rpc::cancel(wire, id2));
-    assert(wire.packets.len == 1 && find(wire.output, "$/cancelRequest") >= 0);
+    assert(wire.packets.len == 1 && find(rpc::output(wire), "$/cancelRequest") >= 0);
     let id3 = rpc::request(wire, "format", "{}");
     let timed_out = rpc::expire(wire, rpc::now() + 30000);
     assert(timed_out.id == id3 && wire.pending.len == 0);
     let d = dap::request(wire, dap_types::Threads, "{}");
     assert(d > 0 && rpc::take_request(wire, d).method == "threads");
-    assert(find(wire.output, "\"command\":\"threads\"") >= 0);
+    assert(find(rpc::output(wire), "\"command\":\"threads\"") >= 0);
     wire.handle = 0;
     rpc::disconnect(wire);
     assert(wire.output.len == 0 && wire.pending.len == 0);
@@ -692,29 +692,29 @@ fn test_client() {
     var client = lsp::Client {};
     var wire = rpc::Transport {};
     wire.handle = 1;
-    client.cwd.append("/workspace");
-    client.folder.append("file:///workspace");
-    client.settings.append("{\"editor\":{\"check\":true}}");
+    svc_pool::add(client.cwd, "/workspace");
+    svc_pool::add(client.folder, "file:///workspace");
+    svc_pool::add(client.settings, "{\"editor\":{\"check\":true}}");
     assert(lsp::initialize(client, wire));
-    let p, len = rpc::read_frame(wire.output);
-    check_kind(wire.output[p..p + len], rpc::Kind.Request);
+    let p, len = rpc::read_frame(rpc::output(wire));
+    check_kind(rpc::output(wire)[p..p + len], rpc::Kind.Request);
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
     assert(lsp::initialized(client, wire, init));
-    assert(client.sync_kind == 2 && client.save_text && client.triggers == ".\x00");
+    assert(client.sync_kind == 2 && client.save_text && svc_pool::bytes(client.triggers) == ".\x00");
     assert(lsp::supports(client, lsp_request::HoverRequest) && !lsp::supports(client, lsp_request::Rename));
     assert(lsp::did_open(client, wire, "file:///test", "rust", "😀a\r\n", 1));
     assert(lsp::did_change(client, wire, "😀b\r\n", 2));
-    assert(find(wire.output, "\"character\":2") >= 0);
-    assert(find(wire.output, "\"text\":\"b\"") >= 0);
+    assert(find(rpc::output(wire), "\"character\":2") >= 0);
+    assert(find(rpc::output(wire), "\"text\":\"b\"") >= 0);
     assert(lsp::did_save(client, wire, "😀b\r\n"));
     lsp::did_close(client, wire);
     assert(wire.packets.len == 7 && client.uri.len == 0);
-    for packet in wire.packets {
-        let start, size = rpc::read_frame(wire.output[packet.start..packet.end]);
+    for packet in rpc::packets(wire) {
+        let start, size = rpc::read_frame(rpc::output(wire)[packet.start..packet.end]);
         assert(start > 0 && start + size == packet.end - packet.start);
-        let body = wire.output[packet.start + start..packet.end];
+        let body = rpc::output(wire)[packet.start + start..packet.end];
         check_kind(body, if packet.request > 0 { rpc::Kind.Request } else { rpc::Kind.Notification });
     }
     var params: json::Node[>..] = [];
@@ -750,7 +750,7 @@ fn test_file_events() {
     var wire = rpc::Transport {};
     wire.handle = 1;
     lsp::file_event(wire, watchers, "/src/foo.rs", 2);
-    assert(find(wire.output, "workspace/didChangeWatchedFiles") > 0);
+    assert(find(rpc::output(wire), "workspace/didChangeWatchedFiles") > 0);
     lsp::unregister(watchers, "b");
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
 }
@@ -774,7 +774,8 @@ fn test_connections() {
     svc::start_servers();
     svc::stop_servers();
     assert(svc::diagnostic_at(0) == "");
-    assert(svc::connections.len == 5);
+    // Unit tests can address disconnected transports without launching a peer.
+    assert(svc::allocate_connection() == 0);
     svc::set_enabled(true);
 }
 
@@ -1190,18 +1191,18 @@ fn test_breakpoint_revisions() {
     dap::set_breakpoints(a);
     dap::points.entries[0].line = 2;
     dap::set_breakpoints(a);
-    assert(dap::wire().seq == 2 && dap::points.sources[a].sync[0].queued);
+    assert(dap::wire().seq == 2 && dap::source_sync(a).queued);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
     assert(dap::points.entries[0].line == 2 && dap::points.entries[0].id < 0);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 2);
-    assert(find(dap::wire().output, "\"line\":3") >= 0);
+    assert(find(rpc::output(dap::wire()), "\"line\":3") >= 0);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
     assert(dap::points.entries[0].column == 8 && dap::points.entries[0].line == 3);
     assert(dap::points.entries[0].id == 25 && dap::points.entries[0].verified);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 1);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":false,\"message\":\"Unavailable\"}");
     assert(dap::wire().seq == 4 && dap::session().pending_configuration == 0);
-    assert(dap::wire().pending[0].method == "configurationDone");
+    assert(rpc::pending(dap::wire())[0].method == "configurationDone");
     assert(dap::session().stage == dap::Stage.Running);
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":25,\"message\":\"Moved\",\"verified\":false}}}");
     let point = dap::points.entries[0];
@@ -1219,7 +1220,7 @@ fn test_dap_generation() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::begin_stop(5, true);
-    assert(dap::wire().pending.len == 2 && dap::wire().pending[0].method == "stackTrace");
+    assert(dap::wire().pending.len == 2 && rpc::pending(dap::wire())[0].method == "stackTrace");
     dap::step(dap_types::Next);
     assert(dap::session().stage == dap::Stage.Resuming);
     dap::begin_stop(7);
@@ -1227,7 +1228,7 @@ fn test_dap_generation() {
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true}");
     assert(dap::session().stage == dap::Stage.Paused && dap::session().thread == 7 && dap::session().frames.len == 0);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21}]}}");
-    assert(dap::session().frames.len == 1 && dap::session().frames[0].id == 21);
+    assert(dap::session().frames.len == 1 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 21);
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
     dap::terminate();
@@ -1270,8 +1271,8 @@ fn test_language_filters() {
     assert(paired.only == "hover\x00completion" && paired.excluded == "hover");
     assert(paired.environment == "EXAMPLE=two words\x00N=9\x00");
     var client = lsp::Client {};
-    client.only.append(paired.only);
-    client.excluded.append(paired.excluded);
+    svc_pool::add(client.only, paired.only);
+    svc_pool::add(client.excluded, paired.excluded);
     var required = lsp::ServerConfig {};
     lsp::configure("[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']", "gopls", required);
     assert(required.require_root && required.required_roots == "go.mod\x00go.*");
@@ -1600,7 +1601,7 @@ fn test_terminal_disabled() {
     var t = rpc::Transport {};
     t.handle = 1;
     dap::run_terminal(t, root, "/");
-    assert(find(t.output, "\"success\":false") > 0 && find(t.output, "No external terminal defined") > 0);
+    assert(find(rpc::output(t), "\"success\":false") > 0 && find(rpc::output(t), "No external terminal defined") > 0);
     assert(dap::terminals.len == 0);
 }
 
@@ -1610,7 +1611,7 @@ fn test_language_options() {
     var client = lsp::Client {};
     svc::lsp_options(false, false, false, false, true, 3);
     assert(lsp::initialize(client, wire));
-    assert(find(wire.output, "\"snippetSupport\":false") > 0);
+    assert(find(rpc::output(wire), "\"snippetSupport\":false") > 0);
     assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -1774,6 +1775,7 @@ fn check_resource(file: const u8[:], kind: const u8[:], options: const u8[:], ex
 }
 
 fn test_save_chain(root: const u8[:]) {
+    assert(svc::allocate_connection() == 0);
     var file: u8[>..] = [];
     var helper: u8[>..] = [];
     format(file, root, "/save.rs");
@@ -1972,7 +1974,8 @@ fn test_apply_results() {
     var strings: u8[>..] = [];
     let root, err = json::parse("{\"id\":\"a/1\",\"edit\":{\"changes\":{\"file:///test\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"X\"}]}},\"command\":{\"command\":\"after\",\"arguments\":[4]}}", nodes, strings);
     assert(err.len == 0);
-    let c = svc::connections[4];
+    let slot = svc::allocate_connection();
+    let c = svc::connections[slot];
     assert(c.wire.handle == 0);
     c.wire.handle = 100;
     c.client.id = 101;
@@ -1982,7 +1985,7 @@ fn test_apply_results() {
         assert(svc::has_workspace_edits() && c.wire.output.len == start);
         assert(svc::result.workspace_id == "\"a/1\"");
         svc::edits_applied(ok);
-        let message = c.wire.output[start..];
+        let message = rpc::output(c.wire)[start..];
         assert(find(message, "\"id\":\"a/1\"") >= 0);
         assert(find(message, if ok { "\"applied\":true" } else { "\"applied\":false" }) >= 0);
         svc::clear_result();
@@ -1992,7 +1995,7 @@ fn test_apply_results() {
         svc::edits_applied(ok);
         svc::clear_result();
         svc::send_prepared_command();
-        assert((find(c.wire.output[before..], "workspace/executeCommand") >= 0) == ok);
+        assert((find(rpc::output(c.wire)[before..], "workspace/executeCommand") >= 0) == ok);
     }
     c.wire.handle = 0;
     c.client.id = 0;
@@ -2251,11 +2254,11 @@ fn test_thread_cache() {
     dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\"}]}}");
     assert(dap::session().frames.len == 0);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\"}]}}");
-    assert(dap::session().frames[0].id == 60);
+    assert(svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 60);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5},{\"id\":6}]}}");
     assert(dap::thread_state(5) == "breakpoint" && dap::thread_state(6) == "breakpoint");
     dap::select_thread(5);
-    assert(dap::wire().pending.len == 0 && dap::session().frames[0].id == 50);
+    assert(dap::wire().pending.len == 0 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 50);
     dap::dispatch("{\"type\":\"event\",\"event\":\"continued\",\"body\":{\"threadId\":6,\"allThreadsContinued\":false}}");
     assert(dap::stopped() && dap::thread_state(6) == "running");
     dap::select_thread(6);
@@ -2264,7 +2267,7 @@ fn test_thread_cache() {
     assert(!dap::stopped() && dap::wire().pending.len == 0 && dap::session().stacks.len == 0);
     dap::step(dap_types::Pause);
     dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10}]}}");
-    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "pause");
+    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "pause");
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
     dap::terminate();
@@ -2465,18 +2468,18 @@ fn test_dap_restarts() {
     dap::wire().seq = 0;
     dap::session().stage = dap::Stage.Launching;
     dap::session().can_restart = true;
-    dap::session().request.append("attach");
-    dap::session().params.append("{\"pid\":7}");
+    svc_pool::add(dap::session().request, "attach");
+    svc_pool::add(dap::session().params, "{\"pid\":7}");
     dap::configure_breakpoints();
     assert(dap::session().stage == dap::Stage.Running && dap::wire().pending.len == 0);
     let source = dap::ensure_source("/test.rs");
     dap::points.entries.push(dap::Breakpoint { source: source, line: 2, .. });
     dap::set_breakpoints(source);
-    assert(dap::points.sources[source].sync[0].pending);
+    assert(dap::source_sync(source).pending);
     dap::restart();
-    assert(!dap::points.sources[source].sync[0].pending);
-    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "restart");
-    assert(find(dap::wire().output, "\"arguments\":{\"pid\":7}") >= 0);
+    assert(!dap::source_sync(source).pending);
+    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "restart");
+    assert(find(rpc::output(dap::wire()), "\"arguments\":{\"pid\":7}") >= 0);
     dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
     dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5}]}}");
     assert(dap::points.entries[0].id == -1 && dap::points.entries[0].line == 2);
@@ -2486,8 +2489,8 @@ fn test_dap_restarts() {
     dap::dispatch("{\"type\":\"event\",\"event\":\"terminated\",\"body\":{\"restart\":{\"pid\":9}}}");
     assert(dap::session().stage == dap::Stage.Ending);
     dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":4}");
-    assert(dap::session().stage == dap::Stage.Launching && dap::session().params == "{\"pid\":9}");
-    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "attach");
+    assert(dap::session().stage == dap::Stage.Launching && svc_pool::bytes(dap::session().params) == "{\"pid\":9}");
+    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "attach");
     dap::wire().handle = 0;
     dap::reset();
     dap::points.entries.clear();
@@ -2582,6 +2585,136 @@ fn test_link_ranges() {
     assert(current.len == 0);
 }
 
+fn assert_reusable<T>(pool: slice_pool<T>&) {
+    // All allocations must coalesce into one free run after teardown.
+    if pool.items.len == 0 { return; }
+    let old = pool.items.len;
+    let all = alloc_slice(pool, old);
+    assert(pool.items.range_index(all) == 0 && pool.items.len == old);
+    free_slice(pool, all);
+}
+
+fn test_sessions(root: const u8[:]) {
+    // All workspaces start before the first initialize response. Servers
+    // without multi-root support must eventually run one process per root.
+    var file: u8[>..] = [];
+    for i in 8 {
+        file.clear();
+        format(file, root, "/project", i, "/main.xyz");
+        if i == 0 { svc::sync(file, "one\n", "roots", root); }
+        else { svc::sync_hidden(file, "one\n", "roots", root); }
+    }
+    let deadline = rpc::now() + 6000;
+    while rpc::now() < deadline {
+        let _ = svc::poll();
+        svc::clear_result();
+        var count = 0;
+        for c in svc::connections { if c.client.initialized { count++; } }
+        if count == 8 { break; }
+        sleep_ms(1);
+    }
+    assert(svc::connections.len == 8);
+    var text: u8[>..] = [];
+    var expected: u8[>..] = [];
+    for i in 8 {
+        file.clear();
+        format(file, root, "/project", i, "/main.xyz");
+        text.resize((i + 1) * 32768, 'a');
+        text.append("💡\n");
+        svc::sync(file, text, "roots", root);
+        saved();
+        issue("hover", "", 0);
+        expected.clear();
+        format(expected, "project", i, "/isolated/", text.len);
+        assert(svc::result.popup == expected);
+    }
+    // Recycle a closed slot without disturbing its neighbours' unsaved text.
+    file.clear();
+    format(file, root, "/project3/main.xyz");
+    svc::closed(file, true);
+    svc::sync(file, "two\n", "roots", root);
+    issue("hover", "", 0);
+    assert(svc::result.popup == "project3/isolated/4");
+    assert(svc::connections.len == 8);
+
+    // Every provider for one document gets the same didSave snapshot.
+    file.clear();
+    format(file, root, "/fan/main.xyz");
+    svc::sync(file, text, "fan", root);
+    let fan_deadline = rpc::now() + 5000;
+    while svc::initializing() && rpc::now() < fan_deadline {
+        let _ = svc::poll();
+        svc::clear_result();
+        sleep_ms(1);
+    }
+    assert(!svc::initializing() && svc::connections.len == 15);
+    saved();
+    issue("hover", "", 0);
+    let _, count = svc::hover_index();
+    assert(count == 7);
+    var names: u8[>..] = [];
+    for _ in 7 {
+        expected.clear();
+        format(expected, "fan/", svc::hover_server(), "/", text.len);
+        assert(svc::result.popup == expected && find(names, svc::hover_server()) < 0);
+        names.append(svc::hover_server());
+        names.push(0);
+        svc::clear_result();
+        assert(svc::move_hover(1));
+    }
+    svc::clear_result();
+
+    // Each adapter owns its stop generation, selected frame and transport.
+    var python: u8[>..] = [];
+    var peer: u8[>..] = [];
+    assert(env("GOOSELIX_TEST_PYTHON", python) && env("GOOSELIX_TEST_PEER", peer));
+    for i in 7 {
+        var config = dap::Config {};
+        config.name.append("mock");
+        config.program.append(python);
+        format(config.arguments, "-B\x00", peer, "\x00adapter", i, "\x00");
+        config.request.append("launch");
+        format(config.params, "{\"index\":", i, "}");
+        dap::start_adapter(config, root);
+        let until = rpc::now() + 3000;
+        while rpc::now() < until {
+            let _ = svc::poll();
+            svc::clear_result();
+            if dap::active_adapter == i && dap::stopped() && dap::session().frames.len > 0 { break; }
+            sleep_ms(1);
+        }
+        assert(dap::active_adapter == i && dap::stopped() && dap::session().frames.len > 0);
+    }
+    assert(dap::adapters.len == 7);
+    for &slot, i in dap::adapters {
+        assert(slot.state.thread == 100 + i && slot.state.stage == dap::Stage.Paused);
+        let frame = svc_pool::view(dap::frame_pool, slot.state.frames)[0];
+        assert(frame.id == 200 + i);
+        expected.clear();
+        format(expected, "frame", i);
+        assert(dap::field(svc_pool::bytes(slot.state.frame_data), frame.name) == expected);
+    }
+    let shutdown = rpc::now();
+    svc::stop();
+    let elapsed = rpc::now() - shutdown;
+    for child in proc::children { assert(child.pid == 0); }
+    assert_reusable(svc_pool::byte_pool);
+    assert_reusable(svc_pool::integer_pool);
+    assert_reusable(rpc::packet_pool);
+    assert_reusable(rpc::request_pool);
+    assert_reusable(rpc::input_pool);
+    assert_reusable(rpc::output_pool);
+    assert_reusable(lsp::snapshot_pool);
+    assert_reusable(svc::association_pool);
+    assert_reusable(svc::document_bytes);
+    assert_reusable(dap::thread_pool);
+    assert_reusable(dap::frame_pool);
+    assert_reusable(dap::stack_pool);
+    assert_reusable(dap::field_pool);
+    assert_reusable(dap::sync_pool);
+    print("Multiple server and adapter sessions passed (shutdown ", elapsed, " ms)");
+}
+
 fn test_workspaces(root: const u8[:]) {
     var mode: u8[>..] = [];
     assert(env("GOOSELIX_TEST_WORKSPACE_MODE", mode));
@@ -2664,11 +2797,12 @@ fn test_dap_lifecycle() {
     assert(dap::session().scope_sent == 1);
 
     // Cancel a child startup without terminating an existing debugger.
+    assert(dap::reserve_adapter() == 1);
     dap::bind_adapter(1);
     dap::session().stage = dap::Stage.Connecting;
     dap::bind_adapter(0);
     dap::terminate();
-    assert(dap::stopped() && dap::state2.stage == dap::Stage.Offline);
+    assert(dap::stopped() && dap::adapters[1].state.stage == dap::Stage.Offline);
     assert(dap::session().generation == selected);
 
     // Switching to another client invalidates selection-sensitive requests
@@ -2705,9 +2839,9 @@ fn test_dap_lifecycle() {
     assert(dap::stopped());
     while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
     assert(svc::result.error && svc::result.status == "Failed to resume debugger: busy");
-    dap::session().request.append("attach");
+    svc_pool::add(dap::session().request, "attach");
     dap::terminate();
-    assert(dap::wire().pending[0].method == "terminate");
+    assert(rpc::pending(dap::wire())[0].method == "terminate");
     dap::dispatch("{\"type\":\"response\",\"request_seq\":8,\"success\":false,\"message\":\"cannot terminate\"}");
     assert(dap::stopped() && !dap::session().manual_termination);
     dap::wire().handle = 0;
@@ -2829,16 +2963,20 @@ fn test_format_settings() {
     var options: u8[>..] = [];
     for value in ["null", "true", "[]", "{\"custom\":null}", "{\"ok\":1,\"bad\":1.0}",
                   "{\"ok\":1,\"bad\":2147483648}", "{\"bad\":-2147483649}", "{\"bad\":[]}"] {
-        client.settings.clear();
-        format(client.settings, "{\"format\":", value, "}");
+        svc_pool::clear(client.settings);
+        var settings: u8[>..] = [];
+        format(settings, "{\"format\":", value, "}");
+        svc_pool::set(client.settings, settings);
         options.clear();
         lsp::formatting_options(client, 2, false, options);
         assert(options == "{\"tabSize\":2,\"insertSpaces\":false}");
     }
     options.clear();
-    client.settings.clear();
+    svc_pool::clear(client.settings);
     let properties = "{\"tabSize\":6,\"insertSpaces\":true,\"ok\":2147483647,\"min\":-2147483648,\"escaped\\\"key\":\"value\"}";
-    format(client.settings, "{\"format\":", properties, "}");
+    var settings: u8[>..] = [];
+    format(settings, "{\"format\":", properties, "}");
+    svc_pool::set(client.settings, settings);
     lsp::formatting_options(client, 4, false, options);
     assert(options == properties);
 }
@@ -2863,8 +3001,8 @@ fn test_save_capabilities() {
         assert(lsp::did_open(client, wire, "file:///test", "rust", "old", 1));
         assert(lsp::did_change(client, wire, "new", 2));
         assert(lsp::did_save(client, wire, "new") == save[i]);
-        assert((find(wire.output, "didChange") >= 0) == (change[i] > 0));
-        assert((find(wire.output, "didSave") >= 0) == save[i]);
+        assert((find(rpc::output(wire), "didChange") >= 0) == (change[i] > 0));
+        assert((find(rpc::output(wire), "didSave") >= 0) == save[i]);
     }
 }
 
@@ -2874,6 +3012,8 @@ fn main() {
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
+    var sessions: u8[>..] = [];
+    if env("GOOSELIX_TEST_SESSIONS", sessions) { test_sessions(sessions); return; }
     var workspaces: u8[>..] = [];
     if env("GOOSELIX_TEST_WORKSPACES", workspaces) { test_workspaces(workspaces); return; }
     var pull: u8[>..] = [];

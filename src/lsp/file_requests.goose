@@ -54,7 +54,7 @@ fn before_operation(key: const u8[:], method: const u8[:], destination: const u8
     for c in connections {
         if !c.client.initialized || c.wire.handle <= 0 || rpc::now() >= deadline { continue; }
         var params: u8[>..] = [];
-        if lsp::operation_params(c.client.capabilities, option, target, origin, directory, params) {
+        if lsp::operation_params(svc_pool::bytes(c.client.capabilities), option, target, origin, directory, params) {
             request_operation(c, name, params, deadline);
         }
     }

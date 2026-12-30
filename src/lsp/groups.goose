@@ -57,7 +57,7 @@ fn collect(c: Connection, meta: rpc::Request, value: json::Node?) {
 
 fn pending(group: i64) -> bool {
     for c in connections {
-        for r in c.wire.pending { if r.generation == group { return true; } }
+        for r in rpc::pending(c.wire) { if r.generation == group { return true; } }
     }
     false
 }
@@ -84,7 +84,7 @@ fn display_group(r: rpc::Request) {
                 if c.client.id != answer.provider { continue; }
                 let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
                 if err.len == 0 {
-                    if docs { append_hover(c.client.name, value); }
+                    if docs { append_hover(svc_pool::bytes(c.client.name), value); }
                     else { append_actions(c.client.id, value, choices); }
                 }
                 break;

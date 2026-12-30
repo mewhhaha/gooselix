@@ -1,4 +1,4 @@
-// helix-lsp/src/lib.rs registry. Each process owns separate I/O stacks.
+// helix-lsp/src/lib.rs registry. Each process owns separate I/O buffers.
 // Keep the language's configured order when choosing a feature provider.
 namespace svc;
 
@@ -17,29 +17,24 @@ struct Connection {
     files: lsp::Watchers&,
 }
 
-var server1 = lsp::Client {};
-var server2 = lsp::Client {};
-var server3 = lsp::Client {};
-var server4 = lsp::Client {};
-var server5 = lsp::Client {};
-var transport1 = rpc::Transport {};
-var transport2 = rpc::Transport {};
-var transport3 = rpc::Transport {};
-var transport4 = rpc::Transport {};
-var transport5 = rpc::Transport {};
-var files1 = lsp::Watchers {};
-var files2 = lsp::Watchers {};
-var files3 = lsp::Watchers {};
-var files4 = lsp::Watchers {};
-var files5 = lsp::Watchers {};
+// Connection references can be sorted independently from their storage.
+// Grow-only Goose stacks keep existing record addresses valid across pushes.
+struct Process {
+    client: lsp::Client = lsp::Client {},
+    wire: rpc::Transport = rpc::Transport {},
+    files: lsp::Watchers = lsp::Watchers {},
+}
 
-var connections = [
-    Connection { server1, transport1, files1 },
-    Connection { server2, transport2, files2 },
-    Connection { server3, transport3, files3 },
-    Connection { server4, transport4, files4 },
-    Connection { server5, transport5, files5 },
-];
+var processes: Process[>..] = [];
+var connections: Connection[>..] = [];
+
+fn allocate_connection() -> i64 {
+    let n = processes.len;
+    processes.push(Process {});
+    let process .= processes[n];
+    connections.push(Connection { process.client, process.wire, process.files });
+    n
+}
 
 var root_directories: u8[>..] = [];
 
@@ -96,8 +91,6 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
     true
 }
 
-var activity_clock: i64 = 0;
-
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     if only.len == 0 { return true; }
     for entry in split(only, if contains(only, 0) { '\x00' } else { ' ' }) {
@@ -134,7 +127,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     } else {
         for c in connections {
             if !c.client.focused || c.wire.handle <= 0 { continue; }
-            names.append(c.client.name);
+            names.append(svc_pool::bytes(c.client.name));
             names.push(0);
         }
     }
@@ -184,7 +177,7 @@ fn clear_server_state(provider: i64) {
     event::request_redraw(redraw);
 }
 
-fn close_connection(c: Connection) {
+fn begin_close(c: Connection) {
     if c.client.initialized && !c.wire.failed && !c.wire.eof {
         for doc, i in documents {
             if i != foreground && associated(doc, c.client.id) {
@@ -193,19 +186,32 @@ fn close_connection(c: Connection) {
         }
     }
     if c.client.id > 0 {
+        lsp::remove_hints(hints, c.client.id);
         clear_links(c.client.id);
         lsp::clear_colors(colors, c.client.id);
         forget_provider(c.client.id);
         clear_server_state(c.client.id);
     }
-    lsp::shutdown(c.client, c.wire);
+    lsp::force_shutdown(c.client, c.wire);
+    lsp::reset(c.client);
     c.client.id = 0;
-    c.files.watchers.clear();
-    c.files.bytes.clear();
+    lsp::reset(c.files);
 }
 
+fn close_connections(clients: Connection[:], only: const u8[:] = "") {
+    var batch: rpc::Closing[>..] = [];
+    for c in clients {
+        if !matches_server(only, svc_pool::bytes(c.client.name)) { continue; }
+        begin_close(c);
+        batch.push(rpc::Closing { wire: c.wire, .. });
+    }
+    rpc::close_many(batch);
+}
+
+fn close_connection(c: Connection) { close_connections([c]); }
+
 fn stop_servers() {
-    for c in connections { close_connection(c); }
+    close_connections(connections);
     for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);
     remove_reports(-1);
@@ -240,7 +246,7 @@ fn open_associated(c: Connection) {
         if !lsp::add_workspace(c.client, c.wire, stored(doc.root), doc.named_root) {
             // A second document arrived before initialize completed and
             // this server needs a separate process for its workspace.
-            documents[i].providers[slot] = 0;
+            providers(documents[i])[slot] = Association {};
             if i == foreground { c.client.focused = false; }
             separate.push(i);
         } else if i != foreground { open_hidden(c, i); }
@@ -250,7 +256,7 @@ fn open_associated(c: Connection) {
     }
     if separate.len == 0 { return; }
     var name: u8[>..] = [];
-    name.append(c.client.name);
+    name.append(svc_pool::bytes(c.client.name));
     name.push(0);
     var user: u8[>..] = [];
     for i in separate {
@@ -268,7 +274,7 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
     for c, i in connections {
         let slot = pull_slot(index, c.client.id);
         if slot < 0 || !lsp::supports_document(c.client, method) { continue; }
-        let rank = documents[index].priority[slot];
+        let rank = providers(documents[index])[slot].priority;
         if chosen < 0 || rank < priority {
             chosen = i;
             priority = rank;
@@ -278,7 +284,7 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 }
 
 fn send_changes(c: Connection) {
-    if c.client.focused && c.client.initialized && c.client.uri == buffer.uri && c.client.version != buffer.version {
+    if c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
         let _ = lsp::did_change(c.client, c.wire, buffer.text, buffer.version);
     }
 }
@@ -294,7 +300,7 @@ fn suspend_current() {
         send_changes(c);
         // Full sync coalescing only applies to the same document. Unlike a
         // close, a focus change doesn't itself enqueue a barrier message.
-        if rpc::queued(c.wire) { c.wire.packets[c.wire.packets.len - 1].snapshot = false; }
+        if rpc::queued(c.wire) { rpc::packets(c.wire)[c.wire.packets.len - 1].snapshot = false; }
         lsp::detach(c.client);
         c.client.focused = false;
     }
@@ -307,7 +313,7 @@ fn detach_document(index: i64, revoke: bool) {
         if !associated(doc, c.client.id) { continue; }
         var pending = 0;
         while pending < c.wire.pending.len {
-            let item = c.wire.pending[pending];
+            let item = rpc::pending(c.wire)[pending];
             if item.target == index { let _ = rpc::cancel(c.wire, item.id); }
             else { pending++; }
         }
@@ -320,7 +326,10 @@ fn detach_document(index: i64, revoke: bool) {
     lsp::clear_colors(colors, -1, index);
     remove_document_diagnostics(stored(doc.file));
     var previous: u8[>..] = [];
+    var ids: i64[>..] = [];
     if revoke {
+        // release_document frees the associations before we scan for survivors.
+        for link in providers(doc) { if link.id > 0 { ids.push(link.id); } }
         previous.append(stored(doc.root));
         remove_file_reports(stored(doc.file));
     }
@@ -328,8 +337,9 @@ fn detach_document(index: i64, revoke: bool) {
     if revoke {
         // Close only processes which no longer serve any permitted open
         // document. Other roots may still use the same multi-root client.
+        var closing: Connection[>..] = [];
         for c in connections {
-            if !associated(doc, c.client.id) { continue; }
+            if !contains(ids, c.client.id) { continue; }
             var shared = false;
             var same_root = false;
             for other in documents {
@@ -337,17 +347,18 @@ fn detach_document(index: i64, revoke: bool) {
                 shared = true;
                 if stored(other.root) == previous { same_root = true; break; }
             }
-            if !shared { close_connection(c); }
+            if !shared { closing.push(c); }
             else if !same_root && doc.named_root { lsp::remove_workspace(c.client, c.wire, previous); }
         }
+        close_connections(closing);
     }
 }
 
 fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
-    c.wire.handle > 0 && c.client.name == plan.name &&
-    c.client.program == plan.program && c.client.arguments == plan.arguments &&
-    c.client.environment == plan.environment && c.client.settings == plan.settings &&
-    c.client.only == plan.only && c.client.excluded == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
+    c.wire.handle > 0 && svc_pool::bytes(c.client.name) == plan.name &&
+    svc_pool::bytes(c.client.program) == plan.program && svc_pool::bytes(c.client.arguments) == plan.arguments &&
+    svc_pool::bytes(c.client.environment) == plan.environment && svc_pool::bytes(c.client.settings) == plan.settings &&
+    svc_pool::bytes(c.client.only) == plan.only && svc_pool::bytes(c.client.excluded) == plan.excluded && c.wire.timeout_ms == plan.timeout * 1000
 }
 
 // :lsp-restart reports every startup failure together. Ignore absent
@@ -379,10 +390,9 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     var slot = -1;
     var shared = -1;
     var free = -1;
-    var oldest = -1;
     for c, i in connections {
-        if matches_plan(c, plan) && c.client.project == stored(documents[index].project) {
-            if c.client.cwd == dir {
+        if matches_plan(c, plan) && svc_pool::bytes(c.client.project) == stored(documents[index].project) {
+            if svc_pool::bytes(c.client.cwd) == dir {
                 if c.client.initialized && !lsp::add_workspace(c.client, c.wire, dir, documents[index].named_root) {
                     continue;
                 }
@@ -393,8 +403,6 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
                (shared < 0 || c.client.id < connections[shared].client.id) { shared = i; }
         }
         if c.wire.handle <= 0 && free < 0 { free = i; }
-        if c.wire.handle > 0 && !c.client.focused &&
-           (oldest < 0 || c.client.last_used < connections[oldest].client.last_used) { oldest = i; }
     }
     if slot < 0 && shared >= 0 {
         let c = connections[shared];
@@ -406,21 +414,12 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     }
     if slot < 0 {
         if !spawn { return; }
-        slot = free;
-        if slot < 0 {
-            // Reserve focused providers. Opening a hidden buffer must never
-            // evict a running language server needed by the active document.
-            if index != foreground || oldest < 0 { return; }
-            var executable: u8[>..] = [];
-            if !proc::which(plan.program, executable) { startup_failure(report, plan); return; }
-            slot = oldest;
-            close_connection(connections[slot]);
-        }
+        slot = if free >= 0 { free } else { allocate_connection() };
         if !start_connection(connections[slot], plan, dir, documents[index].named_root) {
             startup_failure(report, plan);
             return;
         }
-        connections[slot].client.project.append(stored(documents[index].project));
+        svc_pool::add(connections[slot].client.project, stored(documents[index].project));
         connections[slot].client.focused = index == foreground;
     }
     let c = connections[slot];
@@ -428,8 +427,6 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
     let linked = associated(doc, c.client.id);
     associate(index, c.client.id, rank);
     if index == foreground {
-        activity_clock++;
-        c.client.last_used = activity_clock;
         c.client.priority = rank;
         c.client.focused = true;
         if c.client.initialized && c.client.uri.len == 0 {
@@ -545,7 +542,7 @@ fn stale_request(r: rpc::Request) -> bool {
 fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
-        let pending = c.wire.pending[i];
+        let pending = rpc::pending(c.wire)[i];
         if !pending.save && pending.method != lsp_request::DocumentDiagnosticRequest &&
            pending.method != lsp_request::DocumentLinkRequest &&
            pending.method != lsp_request::DocumentColor &&
@@ -573,7 +570,7 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
     file.append(target);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, c.client.capabilities, "didRename", lsp_notification::DidRenameFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp_notification::DidRenameFiles,
                             file, old, directory);
     }
     file_event(old, 3);
@@ -586,7 +583,7 @@ fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = fals
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, c.client.capabilities, "didCreate", lsp_notification::DidCreateFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didCreate", lsp_notification::DidCreateFiles,
                             file, "", directory);
     }
     file_event(file, if overwrite { 2 } else { 1 });
@@ -598,7 +595,7 @@ fn did_delete(path: const u8[:], directory: bool = false) {
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, c.client.capabilities, "didDelete", lsp_notification::DidDeleteFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didDelete", lsp_notification::DidDeleteFiles,
                             file, "", directory);
     }
     file_event(file, 3);

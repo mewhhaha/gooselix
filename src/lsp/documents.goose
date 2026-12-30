@@ -21,15 +21,21 @@ struct DocumentRequests {
     links: i64 = 0, colors: i64 = 0,
 }
 
+struct Association {
+    id: i64 = 0, priority: i64 = 0,
+    pull: PullState = PullState {},
+    details: DocumentRequests = DocumentRequests {},
+}
+
+var association_pool = slice_pool<Association> {};
+
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
     project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true, bound: bool = false,
     text: SavedSpan = SavedSpan {}, version: i64 = -1,
-    providers: i64[5] = [0; 5], priority: i64[5] = [0; 5],
-    pulls: PullState[5] = [PullState {}; 5],
-    details: DocumentRequests[5] = [DocumentRequests {}; 5],
+    providers: svc_pool::Span = svc_pool::Span {},
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},
     git: vcs::Cache = vcs::Cache {},
@@ -141,7 +147,8 @@ fn release_document(index: i64) {
     release_bytes(doc.project);
     release_bytes(doc.text);
     release_bytes(doc.persistent);
-    for state in doc.pulls { release_bytes(state.previous); }
+    for link in providers(doc) { release_bytes(link.pull.previous); }
+    svc_pool::release(association_pool, documents[index].providers);
     vcs::release_cache(documents[index].git);
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }
@@ -157,32 +164,39 @@ fn file_permitted(file: const u8[:]) -> bool {
     return index < 0 || documents[index].servers;
 }
 
+fn providers(doc: OpenDocument) -> Association[:] {
+    svc_pool::view(association_pool, doc.providers)
+}
+
 fn associated(doc: OpenDocument, provider: i64) -> bool {
     if provider <= 0 { return false; }
-    for id in doc.providers { if provider == id { return true; } }
+    for link in providers(doc) { if provider == link.id { return true; } }
     false
 }
 
 fn associate(index: i64, provider: i64, priority: i64 = 0) {
     var slot = -1;
-    for id, i in documents[index].providers {
-        if slot < 0 && id == 0 { slot = i; }
-        if id == provider { slot = i; break; }
+    for link, i in providers(documents[index]) {
+        if slot < 0 && link.id == 0 { slot = i; }
+        if link.id == provider { slot = i; break; }
     }
-    if slot < 0 { return; }
-    documents[index].providers[slot] = provider;
-    documents[index].priority[slot] = priority;
+    if slot < 0 {
+        let link = Association { id: provider, priority: priority, .. };
+        svc_pool::push(association_pool, documents[index].providers, link);
+        return;
+    }
+    let link .= providers(documents[index])[slot];
+    link.id = provider;
+    link.priority = priority;
 }
 
 fn forget_provider(provider: i64, replacement: i64 = 0) {
     if provider <= 0 { return; }
-    for &doc in documents {
-        for &id, i in doc.providers {
-            if id != provider { continue; }
-            id = replacement;
-            release_bytes(doc.pulls[i].previous);
-            doc.pulls[i] = PullState {};
-            doc.details[i] = DocumentRequests {};
+    for doc in documents {
+        for &link in providers(doc) {
+            if link.id != provider { continue; }
+            release_bytes(link.pull.previous);
+            link = Association { id: replacement, priority: link.priority, .. };
         }
     }
 }

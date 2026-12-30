@@ -29,13 +29,13 @@ fn has_colors(index: i64) -> bool {
 fn receive_colors(client: const lsp::Client&, r: rpc::Request, value: json::Node?) {
     let index = r.context - 1;
     let slot = pull_slot(index, client.id);
-    if slot < 0 || !show_colors || documents[index].details[slot].colors != r.id ||
+    if slot < 0 || !show_colors || providers(documents[index])[slot].details.colors != r.id ||
        documents[index].version != r.version { return; }
-    documents[index].details[slot].colors = 0;
+    providers(documents[index])[slot].details.colors = 0;
     lsp::clear_colors(colors, client.id, index);
     var starts: i64[>..] = [];
     let snapshot = document_snapshot(index, client.encoding, starts);
-    lsp::document_colors(snapshot, value, client.id, colors, index, documents[index].priority[slot]);
+    lsp::document_colors(snapshot, value, client.id, colors, index, providers(documents[index])[slot].priority);
     event::request_redraw(redraw);
 }
 
