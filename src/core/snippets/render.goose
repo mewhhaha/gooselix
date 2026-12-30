@@ -98,8 +98,10 @@ fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
             let tabs = if ctx.spaces { 0 } else { col / width };
             col -= tabs * width;
             if tabs + col > MAX_OUTPUT - dst.text.len { dst.overflow = true; return; }
-            dst.text.resize(dst.text.len + tabs, '\t');
-            dst.text.resize(dst.text.len + col, ' ');
+            // Context may borrow the same text. Grow without invalidating
+            // those slices at callers with conservative lifetime inference.
+            for _ in tabs { dst.text.push('\t'); }
+            for _ in col { dst.text.push(' '); }
             if i == end { dst.at_newline = true; }
         }
         if end - i > MAX_OUTPUT - dst.text.len { dst.overflow = true; return; }

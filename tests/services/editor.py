@@ -2121,7 +2121,8 @@ enable = {str(enabled).lower()}
         self.transcript("textDocument/completion")
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("textDocument/completion"), 1, log)
-        self.assertEqual("$/cancelRequest" in log, cancelled, log)
+        # Signature help may also be cancelled while accepting an item.
+        self.assertEqual("cancelled completion" in log, cancelled, log)
 
     def test_completion_after_motion(self):
         self.held_completion(b"\x1b[D", "pn\nr\n", True)
@@ -2258,7 +2259,7 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         self.send(b"\x0e\r\x1b[27u:wq\r")
         self.finish()
         self.assertEqual(self.source.read_text(), "fresh\n")
-        self.transcript("textDocument/completion", "$/cancelRequest")
+        self.transcript("textDocument/completion", "cancelled completion")
         self.assertEqual((self.root / "peer.log").read_text().count("textDocument/completion"), 2)
 
     def test_completion_after_document_switch(self):
@@ -2272,14 +2273,14 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         # Messages from a background document are not displayed.
         log = self.root / "peer.log"
         deadline = time.monotonic() + 5
-        while "$/cancelRequest" not in log.read_text():
+        while "cancelled completion" not in log.read_text():
             self.assertLess(time.monotonic(), deadline, log.read_text())
             time.sleep(0.005)
         self.send(b"\x0e\r\x1b[27u:wqa!\r")
         self.finish()
         self.assertEqual(self.source.read_text(), "pr\n")
         self.assertEqual(self.other.read_text(), "pr();n\n\n")
-        self.transcript("textDocument/completion", "$/cancelRequest")
+        self.transcript("textDocument/completion", "cancelled completion")
 
     def test_completion_insert(self):
         self.insert_replace(False, True)
@@ -2488,6 +2489,41 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
 
     def test_completion_updates_reselected_preview(self):
         self.resolved_preview(True)
+
+    def test_rapid_completion_resolution(self):
+        self.env["RESOLVE_ITEM"] = "rapid"
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"print0")
+        self.send(b"\x0e\x0e")
+        self.expect(b"DOCprint1")
+        self.send(b"\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "print1\n")
+        self.transcript("request: print1")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("completionItem/resolve"), 1, log)
+
+    def complete_metadata(self, complete):
+        self.env["RESOLVE_ITEM"] = "complete" if complete else "empty"
+        self.source.write_text("pr\nhere\n")
+        self.begin()
+        self.send(b"A\x18")
+        self.expect(b"print")
+        self.send(b"\x0e")
+        self.expect(b"BEFORE" if complete else b"ITEMDOC")
+        self.send(b"\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), "printed\nthere\n" if complete else "printed\nhere\n")
+        self.transcript("textDocument/completion")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("completionItem/resolve"), 0 if complete else 1, log)
+
+    def test_skip_complete_resolution(self):
+        self.complete_metadata(True)
+
+    def test_resolve_empty_additional_edits(self):
+        self.complete_metadata(False)
 
     def test_delayed_completion_documentation(self):
         self.env["RESOLVE_ITEM"] = "1"

@@ -28,6 +28,7 @@ root struct CompletionEdit {
 var completion_edit = CompletionEdit {};
 
 fn cancel_completion() {
+    cancel_resolution();
     if completion_request.version < 0 { return; }
     completion_request = CompletionTrigger {};
     completion_edit.ranges.clear();

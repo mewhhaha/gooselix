@@ -179,6 +179,7 @@ root struct Menu {
     // The preview uses the item as selected. Resolution can update its
     // menu row and the edit later used on acceptance.
     preview_index: i64 = -1, preview_a: i64 = 0, preview_b: i64 = 0,
+    resolve_index: i64 = -1, resolve_due: event::Debounce = event::Debounce {},
     items: Item[>..] = [],
     data: u8[>..] = [],
     revision: i64 = 0,
@@ -189,9 +190,15 @@ root struct Menu {
 
 var menu = Menu {};
 
+fn cancel_resolution() {
+    menu.resolve_index = -1;
+    event::dismiss(menu.resolve_due);
+}
+
 // Dismissing an old popup invalidates its actions without consuming a new
 // status line or document transaction already waiting for the editor.
 fn dismiss() {
+    cancel_resolution();
     menu.styles.clear();
     menu.preview_index = -1;
     menu.items.clear();

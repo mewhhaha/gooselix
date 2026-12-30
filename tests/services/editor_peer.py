@@ -24,12 +24,17 @@ def run(log):
     tree = json.loads(Path('resources.json').read_text()) if 'TREE_EDIT' in os.environ else None
     versions = {}
     texts = {}
+    completion_ids = set()
     while message := read():
         method = message.get("method")
         p = message.get("params")
         doc = (p or {}).get("textDocument", {})
         file = doc.get("uri", "")
         print(method or ("reply:" + str(message["id"])), Path(file).name, file=log, flush=True)
+        if method == "textDocument/completion":
+            completion_ids.add(message["id"])
+        elif method == "$/cancelRequest" and p["id"] in completion_ids:
+            print("cancelled completion", p["id"], file=log, flush=True)
         if tree and file:
             print("path", method, file, file=log, flush=True)
         result = None
@@ -343,6 +348,14 @@ def run(log):
                          textEdit=dict(range=span(), newText="printed")),
                     dict(label="property", preselect=True, kind=3),
                     dict(label="peek", preselect=True, kind=3, textEdit=dict(range=span(), newText="peeked"))])
+            elif os.environ.get("RESOLVE_ITEM") == "rapid":
+                result = [dict(label=f"print{i}", detail=f"DETAIL{i}", kind=3) for i in range(2)]
+            elif os.environ.get("RESOLVE_ITEM") in ("complete", "empty"):
+                extra = dict(range=dict(start=dict(line=1, character=0), end=dict(line=1, character=4)),
+                             newText="there")
+                result = [dict(label="print", kind=3, detail="print()", documentation="BEFORE",
+                               textEdit=dict(range=span(), newText="printed"),
+                               additionalTextEdits=[extra] if os.environ["RESOLVE_ITEM"] == "complete" else [])]
             elif "INITIAL_SIGNATURE" in os.environ:
                 assert p["position"]["character"] == 0
                 result = [dict(label="printLine", kind=3)]
@@ -361,6 +374,9 @@ def run(log):
                 label = snippet if held in ("first", "second") else "print"
                 result = [dict(label=label, kind=3, insertTextFormat=2,
                                textEdit=dict(range=span(), newText=snippet))]
+        elif method == "completionItem/resolve" and os.environ.get("RESOLVE_ITEM") == "rapid":
+            print("request:", p["label"], file=log, flush=True)
+            result = dict(p, documentation="DOC" + p["label"])
         elif method == "completionItem/resolve":
             assert p["label"] == "print"
             if "NO_REPLY" in os.environ:

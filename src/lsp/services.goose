@@ -301,6 +301,7 @@ fn poll() -> bool {
     poll_highlights();
     poll_action_hints();
     poll_symbols();
+    if !busy() && menu.resolve_index >= 0 { poll_resolution(rpc::now()); }
     for c in connections { poll_connection(c); }
     poll_inlays();
     poll_links();

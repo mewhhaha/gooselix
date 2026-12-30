@@ -219,6 +219,9 @@ fn transport_timeout(timeout: i64) -> i64 {
     if available && incoming::reader.ticket != 0 { return 0; }
     let now = rpc::now();
     var next = if available { completion_timeout(timeout, now) } else { timeout };
+    if available && menu.resolve_due.deadline >= 0 {
+        next = min(next, max(0, menu.resolve_due.deadline - now));
+    }
     for c in connections {
         if rpc::queued(c.wire) {
             if c.wire.more_output { return 0; }
@@ -358,7 +361,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
         guard value else { return true; }
         let meta = rpc::Request { cursor: item.index, version: buffer.version, .. };
         if item.kind == ItemKind.Completion {
-            if c.client.resolve_completion && !item.resolved {
+            if c.client.resolve_completion && !item.resolved && !resolved_contents(value) {
                 // Like the Rust UI, finish the acceptance before processing
                 // the next keystroke. A slow or failed resolution falls
                 // back to the original item and never drops the insertion.

@@ -2335,8 +2335,12 @@ fn test_language_server(root: const u8[:]) {
     svc::clear_result();
     var docs: u8[>..] = [];
     assert(!svc::completion_documentation(1, docs));
-    let pending = svc::menu.items[1].pending;
-    assert(pending > 0);
+    let ready = svc::menu.resolve_due.deadline;
+    assert(ready > 0 && svc::menu.resolve_index == 1);
+    svc::poll_resolution(ready - 1);
+    assert(svc::menu.items[1].pending == 0);
+    svc::poll_resolution(ready);
+    assert(svc::menu.items[1].pending > 0);
     svc::accept(1);
     wait_service("response");
     assert(svc::result.data == "println()");
@@ -3755,7 +3759,57 @@ fn test_completion_styles() {
     assert(svc::completion_styles().len == 0);
 }
 
+fn test_resolution_debounce() {
+    svc::stop();
+    svc::clear_result();
+    svc::set_completion(false, false);
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)],0,false,1);
+    while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
+    for i in 2 {
+        let c = svc::connections[i];
+        c.wire.handle = i + 1;
+        c.client.id = i + 711;
+        c.client.initialized = true;
+        c.client.resolve_completion = true;
+    }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let list, err = json::parse("[[{\"label\":\"pr0\"}],[{\"label\":\"pr1\"}]]", nodes, decoded);
+    assert(err.len == 0);
+    svc::completions([svc::Response {711,rpc::nth(list,0)}, svc::Response {712,rpc::nth(list,1)}], 2, false);
+    svc::clear_result();
+    var docs: u8[>..] = [];
+    assert(!svc::completion_documentation(0, docs));
+    let first = svc::menu.resolve_due.deadline;
+    assert(first > 0 && svc::menu.resolve_index == 0);
+    // Redrawing an unchanged option does not postpone its request.
+    assert(!svc::completion_documentation(0, docs) && svc::menu.resolve_due.deadline == first);
+    assert(!svc::completion_documentation(1, docs) && svc::menu.resolve_index == 1);
+    let at = svc::menu.resolve_due.deadline;
+    svc::poll_resolution(at - 1);
+    assert(svc::menu.items[0].pending == 0 && svc::menu.items[1].pending == 0);
+    svc::poll_resolution(at);
+    let request = svc::menu.items[1].pending;
+    assert(request > 0 && svc::menu.items[0].pending == 0);
+    assert(!svc::completion_documentation(0, docs) && svc::menu.resolve_index == 0);
+    // Moving back before the next deadline keeps the earlier request.
+    assert(!svc::completion_documentation(1, docs) && svc::menu.resolve_index == -1);
+    svc::poll_resolution(at + 200);
+    assert(svc::menu.items[1].pending == request);
+    assert(!svc::completion_documentation(0, docs));
+    svc::poll_resolution(svc::menu.resolve_due.deadline);
+    assert(svc::menu.items[0].pending > 0 && svc::menu.items[1].pending == 0);
+    assert(!svc::completion_documentation(1, docs));
+    svc::dismiss();
+    assert(svc::menu.resolve_due.deadline < 0);
+    for c in svc::connections { c.wire.handle = 0; }
+    svc::stop();
+    svc::clear_result();
+}
+
 fn test_resolved_completion() {
+    test_resolution_debounce();
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
     svc::selections([hx::point(2)],0,false,1);
