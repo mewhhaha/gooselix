@@ -273,10 +273,13 @@ fn typed(e: Editor&, line: const u8[:]) {
     else if cmd == "format" && format_document(e) { return; }
     else {
         var arguments: u8[>..] = [];
-        if cmd == "debug-start" || cmd == "debug-remote" {
-            // The debug adapter parses the target, template and parameters
-            // separately. Do not lose the original token boundaries.
+        if cmd == "debug-start" || cmd == "debug-remote" || cmd == "lsp-stop" || cmd == "lsp-restart" {
+            // Preserve token boundaries through service startup and deferral.
             for _,i in args.items { cmdline::push_quoted(arguments,reg::get(args,i)); }
+        } else if cmd == "lsp-workspace-command" {
+            if n > 0 { cmdline::push_quoted(arguments,arg); }
+            // Only the command name is tokenized. The rest is a JSON stream.
+            if n > 1 { arguments.push(' '); arguments.append(value); }
         } else { reg::join(args," ",arguments); }
         request(e,cmd,arguments);
     }

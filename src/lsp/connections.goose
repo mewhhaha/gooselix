@@ -3,6 +3,7 @@
 namespace svc;
 
 import loader.toml_tree;
+import core.command_line;
 
 import lsp.client;
 import lsp.reports;
@@ -94,7 +95,9 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
 
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     if only.len == 0 { return true; }
-    for entry in split(only, if contains(only, 0) { '\x00' } else { ' ' }) {
+    // A restart hands off one name at a time. Spaces may be part
+    // of that name. Only NUL separates entries in a provider list.
+    for entry in split(only, '\x00') {
         if entry == name { return true; }
     }
     false
@@ -139,10 +142,17 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     }
     var missing: u8[>..] = [];
     var count = 0;
-    for name in split(arg, ' ') {
-        if name.len == 0 { continue; }
+    var name: u8[>..] = [];
+    var err: u8[>..] = [];
+    var pos = 0;
+    while pos < arg.len {
+        let token = cmdline::next_token(arg,pos,false,true,name,err);
+        if token.kind == cmdline::TokenKind.End { break; }
+        if token.kind == cmdline::TokenKind.Invalid { status(err,event::Severity.Error); return false; }
         var found = false;
-        for entry in split(names, '\x00') { if entry == name { found = true; break; } }
+        for entry in split(names, '\x00') {
+            if entry.len > 0 && entry == name { found = true; break; }
+        }
         if found { out.append(name); out.push(0); continue; }
         if count > 0 { missing.append(", "); }
         count++;

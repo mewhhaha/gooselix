@@ -147,6 +147,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/initialize_roots.py
 	$(PYTHON) -B tests/services/yank_diagnostic.py
+	$(PYTHON) -B tests/services/workspace_commands.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/transactions.py
 	$(PYTHON) -B tests/services/bursts.py

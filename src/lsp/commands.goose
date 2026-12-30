@@ -4,6 +4,7 @@ namespace svc;
 import lsp.groups;
 import lsp.links;
 import core.textobject;
+import core.command_line;
 
 namespace req = lsp_request;
 
@@ -463,7 +464,8 @@ fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
     var p: u8[>..] = [];
     p.append("{\"command\":");
     json::format_string(p, command);
-    if rpc::array(args) { p.append(",\"arguments\":"); rpc::value(p, args); }
+    p.append(",\"arguments\":");
+    if rpc::array(args) { rpc::value(p, args); } else { p.append("[]"); }
     p.push('}');
     if has_workspace_edits() {
         result.command_provider = c.client.id;
@@ -525,9 +527,13 @@ fn prompt_names(kind: const u8[:], out: u8[>..]&) {
 }
 
 fn workspace_commands(arg: const u8[:]) {
-    let split_at = find(arg, " ");
-    let name = if split_at < 0 { arg } else { arg[..split_at] };
-    if name.len == 0 { begin_menu("Workspace commands"); }
+    var name: u8[>..] = [];
+    var problem: u8[>..] = [];
+    var pos = 0;
+    let token = cmdline::next_token(arg,pos,false,true,name,problem);
+    if token.kind == cmdline::TokenKind.Invalid { status(problem,event::Severity.Error); return; }
+    let picker = token.kind == cmdline::TokenKind.End;
+    if picker { begin_menu("Workspace commands"); }
     var provider = -1;
     var duplicates = false;
     for c, i in connections {
@@ -538,7 +544,7 @@ fn workspace_commands(arg: const u8[:]) {
         let options .= json::member(caps, "executeCommandProvider");
         var cmd .= rpc::first(json::member(options, "commands"));
         while cmd {
-            if name.len == 0 {
+            if picker {
                 add_item(rpc::text(cmd), Item { kind: ItemKind.Execute, provider: c.client.id, .. }, rpc::text(cmd));
             } else if name == rpc::text(cmd) {
                 if provider >= 0 { duplicates = true; }
@@ -547,7 +553,7 @@ fn workspace_commands(arg: const u8[:]) {
             cmd .= cmd.next;
         }
     }
-    if name.len == 0 {
+    if picker {
         result.empty_menu = menu_count() == 0;
         return;
     }
@@ -559,9 +565,9 @@ fn workspace_commands(arg: const u8[:]) {
         status(message);
         return;
     }
-    if split_at < 0 { execute(connections[provider], name, null); return; }
+    if pos >= arg.len { execute(connections[provider], name, null); return; }
     var values: u8[>..] = [];
-    if !workspace_arguments(arg[split_at + 1..], values) {
+    if !workspace_arguments(arg[pos+1..], values) {
         status("Failed to parse arguments", event::Severity.Error);
         return;
     }

@@ -129,6 +129,8 @@ a refresh.
 
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
 
+Quote a provider name that contains spaces, as in `:lsp-restart 'test server'`. A workspace command takes one command name followed by a stream of JSON arguments. For example, `:lsp-workspace-command 'run fix' true [1, 2]` passes a boolean and an array. With no arguments after the name the request includes an empty argument list. Run `python3 -B tests/services/workspace_commands.py --reference ../helix/target/debug/hx` to compare the terminal messages and the requests received by a test server.
+
 A server's [work progress](../src/lsp/progress.goose) drives the statusline spinner for its open documents. Concurrent tasks on one provider share the spinner until its final task ends. Enable `editor.lsp.display-progress-messages` to see the server name, percentage, task title and current message. Finishing without a message clears the status line. Finishing the last task also refreshes pull diagnostics for that provider.
 
 The [pull diagnostic scheduler](../src/lsp/pull.goose) keeps a result ID per server and open document. It requests diagnostics on open, debounces edits for 250 milliseconds and refreshes all associated files after one second when the server declares inter-file dependencies. A server can request an immediate workspace refresh. Responses to canceled or superseded requests are ignored.

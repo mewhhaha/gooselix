@@ -209,8 +209,7 @@ def server():
                 {"textDocument": {"uri": source, "version": version}, "edits": [{"range": span(), "newText": "print"}]}]}}
         elif method == "workspace/executeCommand":
             assert p["command"] == "fixture.apply"
-            if "arguments" in p:
-                assert p["arguments"] == [10, True, "hello world", [1, 2], {"a": "x"}], p
+            assert p["arguments"] in ([], [10, True, "hello world", [1, 2], {"a": "x"}]), p
             send(method="window/showMessageRequest", params={"message": "Proceed?", "type": 3,
                  "actions": [{"title": "No"}, {"title": "Yes", "unrecognized": {"id": 92}}]}, id="prompt")
         elif method == "textDocument/completion":
