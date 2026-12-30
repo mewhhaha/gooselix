@@ -15,20 +15,31 @@ import core.search.program;
 // A chunk boundary can split a code unit or a surrogate pair.
 enum Input { Unknown, Utf8, Utf16LE, Utf16BE }
 const BLOCK = 65536;
+// encoding_rs_io's 8 KiB transcode buffer holds 4,096 UTF-16 units.
+const UTF16_BLOCK = 4096;
 struct Decoder {
     encoding: Input = Input.Unknown,
     odd: i64 = -1,
     lead: i64 = -1,
+    units: i64 = 0,
     checked: i64 = 0,
     // grep-searcher line buffer, with offsets relative to the retained
     // input. ready is the exclusive end of the last published line.
     started: bool = false,
     ready: i64 = 0,
+    origin: i64 = 0,
     last: i64 = 0,
     searched: i64 = 0,
     capacity: i64 = BLOCK,
     invalid: bool = false,
     done: bool = false,
+}
+
+// LineBuffer::clear retains the allocation for the next file assigned
+// to this search worker. It affects binary detection after long lines.
+fn restart(d: Decoder&) {
+    let capacity = d.capacity;
+    d = Decoder { capacity:capacity, .. };
 }
 
 fn valid_match(text: const u8[:]) -> bool {
@@ -78,24 +89,31 @@ fn publish_lines(d: Decoder&, text: const u8[:], limit: i64) {
     }
 }
 
-fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool {
+// Return the byte limit imposed by a NUL in this block, or -1 to continue.
+fn binary_end(d: Decoder&, text: const u8[:], from: i64, multiple: bool) -> i64 {
     let relative = find(text[from..],"\0");
     if multiple {
-        if relative < 0 { return true; }
+        if relative < 0 { return -1; }
         let bom = if starts_with(text,"\xef\xbb\xbf") { 3 } else { 0 };
-        if from+relative < bom+BLOCK { return false; }
+        if from+relative < bom+BLOCK { return 0; }
         d.invalid = true;
-        return true;
+        return -1;
     }
     if relative < 0 {
-        if d.started || text.len >= BLOCK { publish_lines(d,text,text.len); }
-        return true;
+        if d.encoding == Input.Utf8 && (d.started || text.len >= BLOCK) { publish_lines(d,text,text.len); }
+        return -1;
     }
     // A binary block ends the search. Earlier complete blocks still
     // produce results, including those already drained by the picker.
     publish_lines(d,text,from+relative);
-    if d.ready == 0 { return false; }
-    text.pop_n(text.len-d.ready);
+    return d.ready;
+}
+
+fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool {
+    let end = binary_end(d,text,from,multiple);
+    if end < 0 { return true; }
+    if end == 0 { return false; }
+    text.pop_n(text.len-end);
     if !d.invalid && d.checked < d.ready { d.invalid = !valid_match(text[d.checked..]); }
     d.done = true;
     return true;
@@ -119,6 +137,17 @@ fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bo
             let unit = if d.encoding == Input.Utf16LE { d.odd + (byte as i64)*256 } else { d.odd*256 + byte };
             d.odd = -1;
             let _ = hx::utf16_unit(d.lead,unit,out);
+            if !multiple {
+                d.units += 1;
+                if d.units == UTF16_BLOCK {
+                    if !check_binary(d,out,start,false) { return false; }
+                    if d.done { return true; }
+                    publish_lines(d,out,out.len);
+                    d.ready = d.last;
+                    d.units = 0;
+                    start = out.len;
+                }
+            }
         }
         if final && (d.lead >= 0 || d.odd >= 0) { push_utf8(out,0xfffd); }
     }
@@ -331,4 +360,32 @@ fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[
     if rows.first != -1 || d.done || s.rejected { return rows,false; }
     if !drain(d,text,s,deadline_ns) { return Rows { first:-2, .. },false; }
     return Rows {},true;
+}
+
+// Open documents are already UTF-8. Borrow the current revision for each
+// call and keep only offsets across frames. The same binary boundaries
+// and matcher apply as for a file read in blocks.
+fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: const u8[:],
+             s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
+    d.encoding = Input.Utf8;
+    while true {
+        if d.done || d.ready > d.origin {
+            let bytes = text[d.origin..d.ready];
+            s.invalid = d.invalid;
+            let rows = next_rows(p,m,bytes,s,multiple,deadline_ns);
+            if rows.first != -1 || d.done || s.rejected { return rows; }
+            if !count_to(s,bytes,bytes.len,deadline_ns) { return Rows { first:-2, .. }; }
+            d.origin = d.ready;
+            s = Scan { row:s.row,strip_bom:false, .. };
+        }
+        let end = min(text.len,d.checked+BLOCK);
+        let limit = binary_end(d,text[..end],d.checked,multiple);
+        d.checked = end;
+        if limit >= 0 || end == text.len {
+            d.done = true;
+            d.ready = if limit >= 0 { limit } else { end };
+        }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:-2, .. }; }
+    }
+    return Rows {};
 }

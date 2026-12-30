@@ -305,6 +305,11 @@ fn unregister_file(e: Editor&, id: i64, destination: const u8[:] = "") {
     if id == e.doc { e.synced_doc = -1; }
 }
 
+fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
+    for doc,i in e.docs { if doc.active && doc.path == name { return i; } }
+    return -1;
+}
+
 fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:]) -> i64 {
     e.hidden_changed = true;
     let id = e.docs.len;

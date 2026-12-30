@@ -29,11 +29,6 @@ import lsp.result;
 import lsp.edits;
 import lsp.file_requests;
 
-fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
-    for doc,i in e.docs { if doc.active && doc.path == name { return i; } }
-    return -1;
-}
-
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
                  text: u8[>..]&, label: u8[>..]&, bom: bool&) -> bool {
     if !path::regular(meta) { fail(e,"Path must be a regular file"); return false; }

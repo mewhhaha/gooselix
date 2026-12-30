@@ -8,6 +8,12 @@ import core.editor_config;
 import loader.ignore;
 import loader.glob;
 import stdx.path;
+import term.commands.global_search;
+import view.document;
+import view.editor;
+import core.history;
+import term.settings;
+import view.register;
 
 fn collect(rows: hgrep::Rows, previous: hgrep::Rows&, out: u8[>..]&) {
     if rows.extend { previous.last = rows.last; }
@@ -31,13 +37,14 @@ fn workspace(pattern: const u8[:], text: const u8[:], smart: bool, out: u8[>..]&
     }
 }
 
-fn stream(pattern: const u8[:], input: const u8[:], chunk: i64, out: u8[>..]&) -> i64 {
+fn read_stream(pattern: const u8[:], input: const u8[:], chunk: i64, out: u8[>..]&,
+               d: hgrep::Decoder&) -> i64 {
     var p = hxre::Program {};
     var m = hxre::Machine {};
     assert(hgrep::compile(p,pattern,false));
     let multiple = hgrep::multiline(p);
     var text: u8[>..] = [];
-    var d = hgrep::Decoder {};
+    hgrep::restart(d);
     var scan = hgrep::Scan {};
     var previous = hgrep::Rows {};
     var pos = 0;
@@ -60,14 +67,19 @@ fn stream(pattern: const u8[:], input: const u8[:], chunk: i64, out: u8[>..]&) -
     return peak;
 }
 
-fn encoded(pattern: const u8[:], hex: const u8[:], out: u8[>..]&) {
+fn stream(pattern: const u8[:], input: const u8[:], chunk: i64, out: u8[>..]&) -> i64 {
+    var d = hgrep::Decoder {};
+    return read_stream(pattern,input,chunk,out,d);
+}
+
+fn encoded(pattern: const u8[:], hex: const u8[:], out: u8[>..]&, d: hgrep::Decoder&) {
     // Single-byte chunks intentionally split the BOM, UTF-16 surrogate
     // pairs and ordinary multi-byte UTF-8 characters across reads.
     var input: u8[>..] = [];
     for i in (hex.len/2) {
         input.push((16*ascii::hex_value(hex[i*2])+ascii::hex_value(hex[i*2+1])) as u8);
     }
-    let _ = stream(pattern,input,1,out);
+    let _ = read_stream(pattern,input,1,out,d);
 }
 
 fn ignored(pattern: const u8[:], name: const u8[:], directory: bool) -> bool {
@@ -207,10 +219,89 @@ fn check_stream() {
     assert(ends_with(expected,"50000,50000;"));
 }
 
+fn check_view(pattern: const u8[:], text: const u8[:]) {
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    assert(hgrep::compile(p,pattern,false));
+    let multiple = hgrep::multiline(p);
+    var d = hgrep::Decoder {};
+    var s = hgrep::Scan {};
+    var previous = hgrep::Rows {};
+    var actual: u8[>..] = [];
+    var expected: u8[>..] = [];
+    let _ = stream(pattern,text,4096,expected);
+    var attempts = 0;
+    while true {
+        let rows = hgrep::view_rows(p,m,d,text,s,multiple,1);
+        if rows.first == -2 {
+            attempts += 1;
+            assert(attempts < 10000);
+            continue;
+        }
+        collect(rows,previous,actual);
+        if rows.first < 0 { break; }
+    }
+    assert(actual == expected && attempts > 0);
+}
+
+fn check_open_buffers() {
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    e.docs.push(editor::Document { path:"/project/a.rs",revision:1, .. });
+    e.docs.push(editor::Document { path:"/project/b.rs",revision:2, .. });
+    e.doc = 0;
+    e.text.append("hit\n");
+    for i in 12 {
+        e.text.resize((i+1)*hgrep::BLOCK-2,'x');
+        e.text.append("🌱\nhit\n");
+    }
+    for pattern in ["hit", "🌱", "^hit", "hit\\nx+", "(?s)hit.*x"] { check_view(pattern,e.text); }
+    e.text.push(0);
+    e.text.append("hit\n");
+    check_view("hit",e.text);
+    check_view("^hit",e.text);
+
+    // Both the active buffer and stored documents may change while a
+    // picker is processing events. Drop stale results before resuming.
+    editor::store_text(e.docs[1],"hit\nold\n");
+    assert(hgrep::compile(editor::workspace_regex,"hit",false));
+    var s = editor::WorkspaceScan {};
+    for id in 2 {
+        let prior = e.targets.len;
+        s.file.append(e.docs[id].path);
+        s.name.append(path::basename(s.file));
+        editor::bind_search_source(e,s);
+        let rows,more = editor::next_search_rows(e,s,0);
+        assert(!more && rows.first == 0 && s.text.len == 0 && s.document == id);
+        editor::record_match(e,s,rows);
+        assert(e.targets.len == prior+1);
+        e.filtered.clear();
+        e.filtered.append(e.choices);
+        e.picker_published = e.choices.len;
+        e.candidates.push(prior);
+        e.docs[id].revision += 10;
+        if id == e.doc { e.text.clear(); e.text.append("x\nhit\n"); }
+        else { editor::store_text(e.docs[id],"x\ny\nhit\n"); }
+        editor::refresh_search_source(e,s);
+        assert(e.targets.len == prior && e.candidates.len == 0 && e.filtered.len == 0);
+        let fresh,reading = editor::next_search_rows(e,s,0);
+        assert(!reading && fresh.first == id+1);
+        editor::record_match(e,s,fresh);
+        editor::end_search_file(s);
+    }
+    assert(e.choices == "a.rs:2\nb.rs:3");
+    assert(e.choice_data == "/project/a.rs/project/b.rs");
+    editor::release_text(e.docs[1]);
+}
+
 fn main() {
     check_resume();
     check_long_lines();
     check_stream();
+    check_open_buffers();
+    var shared = hgrep::Decoder {};
     var input: u8[>..] = [];
     var out: u8[>..] = [];
     read_stdin(input);
@@ -219,7 +310,11 @@ fn main() {
         let mode,rest,_ = split_once(line,'\t');
         let pattern,text,_ = split_once(rest,'\t');
         if mode == "E" { out.push(if editor_config(pattern,text) { '1' } else { '0' }); }
-        else if mode == "B" || mode == "Z" { encoded(pattern,text,out); }
+        else if mode == "B" { encoded(pattern,text,out,shared); }
+        else if mode == "Z" {
+            var fresh = hgrep::Decoder {};
+            encoded(pattern,text,out,fresh);
+        }
         else if mode == "L" { out.push(if language(pattern,text) { '1' } else { '0' }); }
         else if mode == "G" || mode == "D" {
             out.push(if ignored(pattern,text,mode == "D") { '1' } else { '0' });

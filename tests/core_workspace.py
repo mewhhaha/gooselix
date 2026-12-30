@@ -20,7 +20,7 @@ EXPECTED = {
     "gitignore": "afca6a84270c857ce84b1b8c9728d09db8d0ce9d1c4a5cc599db82a30c3a7ebe",
     "editorconfig": "2996fc542306874105a94f287cdb488751cf67cee70ab8d77b9fc955b112a0dd",
     "language": "3b5c03de8c9292553407f532968dc93f0196923e58304bdf4c75012e49c02863",
-    "input_bytes": "5eec57776961ab1bf6b3148d8d71a1f031881eb88e12153075943b834ec8dc80",
+    "input_bytes": "101a93c2d55b859fbf5e4a4b421de8e405085a7e85cab3ecfe519f1b1715e071",
 }
 
 texts = [
@@ -711,6 +711,23 @@ def binary_blocks():
                 b"foo\n" + b"X" * (n - 4) + b"\nfoo\nX\nfoo\n",
             ]:
                 yield f"Z\t{pat}\t{payload.hex()}"
+        # A UTF-16 read publishes complete lines after each 8 KiB
+        # transcode buffer, regardless of the resulting UTF-8 width.
+        for bom, encoding in [(b"\xff\xfe", "utf-16le"), (b"\xfe\xff", "utf-16be")]:
+            for n in [4089, 4090, 4091, 4092, 4095, 4096, 8187, 8192]:
+                for fill in ["X", "嗨"]:
+                    for tail in ["foo\n\0\nfoo\n", "foo\0foo\nfoo\n", "🌾\nfoo\n\0"]:
+                        text = "foo\n" + fill * (n - 4) + "\n" + tail
+                        payload = bom + text.encode(encoding)
+                        yield f"Z\t{pat}\t{payload.hex()}"
+
+    # B records share a worker. Force a larger line buffer for the next
+    # two binary files, then check a fresh worker on the same bytes.
+    yield f"B\tfoo\t{(b'X' * 65537 + b'foo').hex()}"
+    for size in [69000, 200000]:
+        data = b"foo\n" + b"a" * size + b"\0"
+        for mode in ["B", "Z"]:
+            yield f"{mode}\tfoo\t{data.hex()}"
 
 
 def multiline():

@@ -77,14 +77,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
 // between batches where possible.
 fn publish_rows(e: Editor&, reset: bool) {
     let old = if reset { -1 } else { picker_index(e) };
-    if reset {
-        e.picker_total = 0;
-        e.picker_published = 0;
-        e.choice = 0;
-        e.preview_index = -1;
-        e.filtered.clear();
-        e.candidates.clear();
-    }
+    if reset { reset_published(e); }
     var path_query: u8[>..] = [];
     let files = e.picker == "file_picker" || e.picker == "file_explorer";
     if files { pick::file_query(e.query,path_query); }
