@@ -1550,6 +1550,33 @@ enable = {str(enabled).lower()}
         self.transcript("completion", "didChange")
         self.assertEqual(self.source.read_text(), expected + "\n")
 
+    def test_snippet_adjacent_edits(self):
+        self.source.write_text("prprpr\n")
+        self.env["TEST_SNIPPET"] = "run(${1:ab},${2:b})$0"
+        self.begin()
+        self.send(b"%spr\r;a\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r")
+        self.expect(b"run(ab,b)run(ab,b)run(ab,b)")
+        self.send(b"\tx\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("completion", "didChange")
+        self.assertEqual(self.source.read_text(), "run(ab,x)run(ab,x)run(ab,x)\n")
+
+    def test_snippet_reverse_direction(self):
+        self.source.write_text("pr \n")
+        self.env["TEST_SNIPPET"] = "print(${1:ab},${2:b})$0"
+        self.begin()
+        self.send(b"lli\x18")
+        self.expect(b"function")
+        self.send(b"\x0e\r")
+        self.expect(b"print(ab,b)")
+        # Shift-Tab inserts indentation at the original backward cursor.
+        self.send(b"\x1b[Zx\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("completion", "didChange")
+        self.assertEqual(self.source.read_text(), "print(  xab,b) \n")
+
     def test_snippet_motion_cancels(self):
         # Crossing the right edge ends the snippet even after moving back.
         self.snippet_keys(b"\x1b[C" * 5 + b"\x1b[D" * 4 + b"\x0b", "print(abx,b)", error=True)

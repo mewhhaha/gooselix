@@ -1662,6 +1662,21 @@ fn test_nested_completions() {
     svc::update_buffer("/source", "foo foo  foo foo ", "rust", "/", false);
     assert(svc::tabstop(true, 9) && svc::result.primary == 1 && svc::result.selections.len == 2);
     svc::clear_result();
+    // Adjacent edits share an insertion boundary. The primary cursor
+    // remains in the second snippet and its backward direction is retained.
+    svc::update_buffer("/source", "abab\n", "rust", "/", true);
+    svc::selections([hx::range(3, 2), hx::range(5, 4)], 1, false, 1);
+    svc::insert_completion(4, hx::range(2, 4), "${1:foo} $1 $0", true, null);
+    assert(svc::result.data == "foo foo foo foo " && svc::result.edits.len == 2);
+    assert(svc::result.primary == 2 && svc::result.selections.len == 4);
+    assert(svc::result.selections[0] == hx::range(3, 0) && svc::result.selections[2] == hx::range(11, 8));
+    svc::clear_result();
+    svc::update_buffer("/source", "ababa\n", "rust", "/", true);
+    svc::selections([hx::point(3), hx::point(5)], 1, false, 1);
+    svc::insert_completion(5, hx::range(2, 5), "foo", false, null);
+    assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 0 && svc::result.edits[0].end == 3);
+    assert(svc::result.primary == 0 && svc::result.selections[0] == hx::point(3));
+    svc::clear_result();
 }
 
 fn test_pylsp(file: const u8[:]) {
@@ -2322,6 +2337,12 @@ fn test_preview_replacement() {
     var selections: hx::Range[>..] = [];
     assert(svc::completion_preview(0, out, edits, selections) == 1);
     assert(selections.len == 2 && selections[0] == hx::range(6, 11) && selections[1] == hx::range(19, 24));
+    svc::selections([hx::range(3, 2), hx::range(9, 8)], 1, false, 1);
+    out.clear();
+    edits.clear();
+    selections.clear();
+    assert(svc::completion_preview(0, out, edits, selections) == 1);
+    assert(selections.len == 2 && selections[0] == hx::range(11, 6) && selections[1] == hx::range(24, 19));
     assert(svc::result.edits.len == 0 && !snippet::running(svc::active));
     svc::clear_result();
     svc::apply_completion(rpc::first(root), 8);

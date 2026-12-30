@@ -69,14 +69,24 @@ fn valid_selection(active: const Active&, ranges: const hx::Range[:]) -> bool {
     true
 }
 
-fn selections(active: const Active&, ranges: hx::Range[>..]&) {
+fn selections(active: const Active&, ranges: hx::Range[>..]&, forward: bool = true) {
     if active.current < 0 || active.current >= active.stops.len { return; }
     let id = active.stops[active.current].id;
     for i in active.current..active.stops.len {
         let s = active.stops[i];
         if s.id != id { break; }
-        ranges.push(hx::range(s.start, s.end));
+        ranges.push(if forward { hx::range(s.start, s.end) } else { hx::range(s.end, s.start) });
     }
+}
+
+// A boundary can be both the end of one insertion and the start of
+// the next. At insertion time the mapped cursor index is unambiguous.
+fn initial_primary(active: const Active&, index: i64) -> i64 {
+    if active.current < 0 || active.current >= active.stops.len || active.spans.len == 0 { return 0; }
+    var n = active.current;
+    let id = active.stops[n].id;
+    while n < active.stops.len && active.stops[n].id == id { n++; }
+    clamp(index, 0, active.spans.len - 1) * ((n - active.current) / active.spans.len)
 }
 
 // Preserve the primary insertion when placeholders have multiple mirrors.

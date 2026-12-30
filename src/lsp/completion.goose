@@ -279,24 +279,43 @@ struct Insertion {
     replacement: const u8[:],
 }
 
-fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: i64 = 0) {
-    if row == 2 { path_ranges(cursor, target, out); return; }
+fn primary_forward() -> bool {
+    if buffer.primary < 0 || buffer.primary >= buffer.ranges.len { return true; }
+    let r = buffer.ranges[buffer.primary];
+    r.head >= r.anchor
+}
+
+fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: i64 = 0) -> i64 {
+    if row == 2 { path_ranges(cursor, target, out); return target.anchor; }
     // WordEditContext computes each prefix independently. Translating an
     // equal suffix (as for an LSP TextEdit) leaves part of longer prefixes.
     if row == 1 && buffer.primary >= 0 && buffer.primary < buffer.ranges.len &&
        hx::cursor(buffer.text, buffer.ranges[buffer.primary]) == cursor {
         completion::word_edits(buffer.text, buffer.ranges, buffer.primary, out);
-        return;
+        return target.anchor;
     }
-    out.push(target);
+    if buffer.primary < 0 || buffer.primary >= buffer.ranges.len {
+        out.push(target);
+        return target.anchor;
+    }
+    // LSP edits follow Transaction::change_by_selection_ignore_overlapping.
+    // Keep document order, allow touching intervals, and retain the prior
+    // cursor if a preceding replacement has already consumed the primary.
+    var primary = target.anchor;
+    var last = 0;
     for r, i in buffer.ranges {
-        if i == buffer.primary { continue; }
         let at = hx::cursor(buffer.text, r);
-        let other = lsp::completion_range(buffer.text, cursor, target, replace_completion, at);
-        if other.anchor <= target.head && target.anchor <= other.head { continue; }
-        out.push(other);
+        let candidate = if i == buffer.primary { target } else {
+            lsp::completion_range(buffer.text, cursor, target, replace_completion, at)
+        };
+        if candidate.anchor < last {
+            if i == buffer.primary && out.len > 0 { primary = out[out.len - 1].anchor; }
+            continue;
+        }
+        out.push(candidate);
+        last = candidate.head;
     }
-    sort(out) { a, b => a.anchor < b.anchor || (a.anchor == b.anchor && a.head < b.head) };
+    primary
 }
 
 // Render only the primary insertions. Additional edits, e.g. importing a
@@ -305,7 +324,6 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
                   out: u8[>..]&, edits: Edit[>..]&, selections: hx::Range[>..]&, select_stops: bool) -> i64 {
     var stops = snippet::Active {};
     var delta = 0;
-    var primary_pos = primary;
     var selected = -1;
     var last = 0;
     for r in ranges {
@@ -316,15 +334,15 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
             if select_stops { snippet::insert(stops, rendered, r.anchor + delta); }
             out.append(rendered.text);
         } else { out.append(text); }
-        if r.anchor == primary { selected = edits.len; primary_pos = r.anchor + delta; }
+        if r.anchor == primary { selected = edits.len; }
         delta += (out.len - start) - (r.head - r.anchor);
         edits.push(Edit { r.anchor, r.head, start, out.len });
         last = r.head;
     }
     if selected >= 0 && stops.stops.len > 0 {
         snippet::activate(stops);
-        snippet::selections(stops, selections);
-        return snippet::primary(stops, primary_pos);
+        snippet::selections(stops, selections, primary_forward());
+        return snippet::initial_primary(stops, selected);
     }
     selected
 }
@@ -338,8 +356,8 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
     let bytes = menu.data[item.a..item.b];
     var ranges: hx::Range[>..] = [];
     if item.row != 0 {
-        completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);
-        return render_preview(ranges, bytes, false, item.start, out, edits, selections, select_stops);
+        let primary = completion_ranges(item.index, hx::range(item.start, item.end), ranges, item.row);
+        return render_preview(ranges, bytes, false, primary, out, edits, selections, select_stops);
     }
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -350,8 +368,8 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
         if c.client.id == item.provider && c.client.initialized { doc.encoding = c.client.encoding; break; }
     }
     let target, text = lsp::completion_edit(doc, value, item.index, replace_completion, completion_offsets(item.provider));
-    completion_ranges(item.index, target, ranges);
-    render_preview(ranges, text, rpc::integer(value, "insertTextFormat") == 2, target.anchor, out, edits,
+    let primary = completion_ranges(item.index, target, ranges);
+    render_preview(ranges, text, rpc::integer(value, "insertTextFormat") == 2, primary, out, edits,
                    selections, select_stops)
 }
 
@@ -373,7 +391,7 @@ fn completion_preview(index: i64, out: u8[>..]&) -> i64, i64 {
 fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool,
                      extra: json::Node?, row: i64 = 0, provider: i64 = -1) {
     var ranges: hx::Range[>..] = [];
-    completion_ranges(cursor, target, ranges, row);
+    let primary = completion_ranges(cursor, target, ranges, row);
     var edits: Insertion[>..] = [];
     for r in ranges { edits.push(Insertion { r.anchor, r.head, true, text }); }
     var additional: lsp::TextEdit[>..] = [];
@@ -390,7 +408,6 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     var last = 0;
     var index = 0;
     var inserted = snippet::Active {};
-    var primary_pos = cursor;
     placeholder_pending = false;
     for e in edits {
         if e.start < last { continue; }
@@ -400,10 +417,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             delta += e.replacement.len - (e.end - e.start);
             continue;
         }
-        if e.start == target.anchor {
-            result.primary = index;
-            primary_pos = e.start + delta;
-        }
+        if e.start == primary { result.primary = index; }
         var rendered = snippet::Rendered {};
         if is_snippet && snippet::render(e.replacement, snippet_context(e.start), rendered) {
             snippet::insert(inserted, rendered, e.start + delta);
@@ -426,8 +440,8 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             snippet::map_changes(active, buffer.text, changes, result.data);
         }
         snippet::insert_subsnippet(active, inserted);
-        result.primary = snippet::primary(active, primary_pos);
-        snippet::selections(active, result.selections);
+        result.primary = snippet::initial_primary(inserted, result.primary);
+        snippet::selections(active, result.selections, primary_forward());
         if !snippet::running(active) { snippet::clear(active); }
         else {
             inserted_version = buffer.version;
