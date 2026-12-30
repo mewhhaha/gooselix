@@ -112,7 +112,7 @@ To show workspace-wide counts, put `"workspace-diagnostics"` in the statusline l
 
 Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combines responses from all supporting servers, omits disabled actions and ranks quick fixes ahead of refactorings. Within a category it prioritizes actions associated with diagnostics, then preferred actions. If the server cannot resolve an incomplete action, Gooselix tries the original edit or command. Put `"code-action-hint"` in a gutter or statusline layout to show an indicator for available actions. The [hint handler](../src/lsp/action_hint.goose) waits 200 milliseconds after changes to the focused view and ignores canceled requests.
 
-Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. The index stores label offsets, occurrence counts and collision links in compact arrays. It reuses equal-length slots directly and packs the live labels together when space runs low. In insert mode, `Ctrl-x` requests completion explicitly. Continue typing or press Backspace to filter an unselected menu. The [completion filter](../src/lsp/filter.goose) reuses complete lists, asks providers for updated incomplete lists and maps edits through the text typed since each response. File suggestions replace matching prefixes in the same directory as the primary cursor. Their documentation shows the file type, permissions and path.
+Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. The index searches with smart case before the menu applies its case-insensitive prefix preference. It reuses candidate lists of up to 32,768 entries and 2 MiB for repeated queries and ASCII refinements. Adding or removing a word invalidates the list. Equal scores use occurrence count and then spelling to keep the menu stable across launches. The index stores label offsets, occurrence counts and collision links in compact arrays. It reuses equal-length slots directly and packs the live labels together when space runs low. In insert mode, `Ctrl-x` requests completion explicitly. Continue typing or press Backspace to filter an unselected menu. The [completion filter](../src/lsp/filter.goose) reuses complete lists, asks providers for updated incomplete lists and maps edits through the text typed since each response. File suggestions replace matching prefixes in the same directory as the primary cursor. Their documentation shows the file type, permissions and path.
 
 Use `Ctrl-n` and `Ctrl-p` to navigate and Enter to accept a selected candidate. A selected item can request documentation from the server. Accepting it with Enter, typing or leaving insert mode waits up to one second for an outstanding resolution. If the server times out or returns an error, the editor inserts the original candidate. Use `Ctrl-c` to dismiss it. Preview edits use the same insertion ranges and snippet expansion as acceptance, without changing history or sending text updates.
 
@@ -222,6 +222,15 @@ python3 -B tests/services/generate.py ../helix
 ```
 
 The generator reads protocol constants, error codes, server defaults, debugger templates and review help from the Rust checkout. Protocol state, handlers and algorithms are implemented in Goose.
+
+The word index suite checks successive edits against a fresh index built by Helix, including case-sensitive refinements, combining marks, emoji, empty patterns and a 40,000-word dictionary. Run `make test` for the offline fixtures. To compare with the original benchmark code and its eight text corpora, use the same Rust toolchain as the fork and run
+
+```sh
+cargo build --manifest-path ../helix/Cargo.toml --locked -p helix-view --features bench,term
+make build/test_words
+python3 -B tests/services/words.py --reference-dir ../helix/target/debug/deps \
+    --corpora ../helix/helix-view/benches/texts
+```
 
 ## Current limits
 

@@ -18,6 +18,10 @@ var occurrences: u32[>..] = [];
 var links: u32[>..] = [];
 var heads: u32[>..] = [];
 var distinct: i64 = 0;
+var generation: i64 = 0;
+var cached_generation: i64 = -1;
+var cached_pattern: u8[>..] = [];
+var cached_matches: u32[>..] = [];
 
 // At most fifty Unicode scalar values, up to four bytes each. A free
 // entry can be reused for a word of the same size without moving labels.
@@ -65,6 +69,7 @@ fn rehash(n: i64) {
 // Existing slots are always in ascending label order. Only pack when
 // the incoming word cannot fit in a matching free slot or at the end.
 fn compact_words() {
+    generation++;
     var end = 0;
     var keep = 0;
     for value, i in occurrences {
@@ -116,6 +121,7 @@ fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
         }
         chain(i, key);
         distinct++;
+        generation++;
         return;
     }
     let n = occurrences[at] + delta;
@@ -126,6 +132,7 @@ fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
     links[at] = free[word.len];
     free[word.len] = (at + 1) as u32;
     distinct--;
+    generation++;
     if distinct == 0 { compact_words(); }
 }
 
@@ -167,39 +174,99 @@ fn update(old: const u8[:], text: const u8[:]) {
     adjust(text[a..text.len - tail], 1);
 }
 
-struct Candidate { slot: i64, score: i64 }
+// The word provider uses Nucleo's smart case. The menu applies a
+// separate case-insensitive score with a preference for prefix matches.
+// Only an ASCII extension can safely start from an earlier match set.
+// Appending a combining character can change the preceding grapheme.
+fn can_refine(query: const u8[:]) -> bool {
+    if generation != cached_generation { return false; }
+    if query == cached_pattern { return true; }
+    if !starts_with(query,cached_pattern) { return false; }
+    for ch in query {
+        if ch >= 128 || !hx::char_is_word(ch) { return false; }
+    }
+    true
+}
 
-fn before(a: Candidate, b: Candidate) -> bool {
-    if a.score != b.score { return a.score > b.score; }
-    if occurrences[a.slot] != occurrences[b.slot] { return occurrences[a.slot] > occurrences[b.slot]; }
-    let left = label(a.slot);
-    let right = label(b.slot);
-    for i in min(left.len, right.len) {
-        let x = left[i];
-        let y = right[i];
-        if x != y { return x < y; }
+fn candidates<F>(query: const u8[:]) {
+    var matcher = fuzzy::Matcher {};
+    fuzzy::parse(matcher,query,false,false);
+    let refine = can_refine(query);
+    let size = if refine { cached_matches.len } else { occurrences.len };
+    var next: u32[>..] = [];
+    var bytes = 0;
+    for n in size {
+        let i = if refine { cached_matches[n] as i64 } else { n };
+        if occurrences[i] == 0 { continue; }
+        let word = label(i);
+        let score = fuzzy::score(matcher,word);
+        if score < 0 { continue; }
+        bytes += word.len+16;
+        if bytes <= 2097152 && next.len <= 32768 { next.push(i as u32); }
+        F(i,score);
+    }
+    if bytes <= 2097152 && next.len <= 32768 {
+        cached_pattern.clear();
+        cached_pattern.append(query);
+        cached_matches.clear();
+        cached_matches.append(next);
+        cached_generation = generation;
+    }
+}
+
+fn tie(a: i64, b: i64) -> bool {
+    // The Rust hash map randomizes equal scores. Keep tied labels stable
+    // in the editor, using frequency then byte order for repeatable menus.
+    if occurrences[a] != occurrences[b] { return occurrences[a] > occurrences[b]; }
+    let left = label(a);
+    let right = label(b);
+    for i in min(left.len,right.len) {
+        if left[i] != right[i] { return left[i] < right[i]; }
     }
     left.len < right.len
 }
 
-fn rank(candidates: Candidate[>..]&) {
-    sort(candidates) { a, b => before(a, b) };
-    if candidates.len > 512 { candidates.pop_n(candidates.len - 512); }
+// The index returns every matching word, including the typed prefix. The
+// completion provider removes that prefix before showing its menu.
+fn matches<F>(query: const u8[:]) {
+    var ids: u32[>..] = [];
+    var scores: u16[>..] = [];
+    scores.resize(occurrences.len,0);
+    candidates(query) { id, score =>
+        ids.push(id as u32);
+        scores[id] = score as u16;
+    };
+    sort(ids) { a, b => if scores[a] != scores[b] { scores[a] < scores[b] } else { tie(a,b) } };
+    for id in ids { F(label(id)); }
 }
 
-fn matches<F>(query: const u8[:]) {
-    if query.len == 0 { return; }
-    var ranked: Candidate[>..] = [];
+struct Candidate { slot: i64, score: i64, provider_score: i64 }
+
+fn rank(entries: Candidate[>..]&) {
+    sort(entries) { a, b =>
+        if a.score != b.score { a.score > b.score }
+        else if a.provider_score != b.provider_score { a.provider_score < b.provider_score }
+        else { tie(a.slot,b.slot) }
+    };
+    if entries.len > 512 { entries.pop_n(entries.len-512); }
+}
+
+// Apply both scores before limiting visible entries. A strong match near
+// the end of a large dictionary can outrank the first 512 matches.
+fn suggestions<F>(query: const u8[:], divisor: i64) {
+    var entries: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, query);
-    for count, i in occurrences {
-        if count == 0 || label(i) == query { continue; }
-        let score = fuzzy::score(matcher, label(i));
-        if score >= 0 {
-            ranked.push(Candidate { i, score });
-            if ranked.len == 1024 { rank(ranked); }
+    completion::prepare_filter(matcher,query);
+    candidates(query) { id, raw =>
+        let value = label(id);
+        if value != query {
+            let score = fuzzy::score(matcher,value);
+            if score >= 0 {
+                entries.push(Candidate {id,score/divisor,raw});
+                if entries.len == 1024 { rank(entries); }
+            }
         }
-    }
-    rank(ranked);
-    for candidate in ranked { F(label(candidate.slot)); }
+    };
+    rank(entries);
+    for item in entries { F(label(item.slot)); }
 }

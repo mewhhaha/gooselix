@@ -75,7 +75,7 @@ fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64, m
     });
 }
 
-fn word_items(items: LocalItems&, cursor: i64, auto: bool) {
+fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
     if !words_enabled() || (auto && !enough_words(buffer.text, cursor, word_threshold())) { return; }
     let edit = completion::word_edit(buffer.text, cursor);
     if edit.anchor >= cursor { return; }
@@ -83,11 +83,8 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool) {
     // have no stable URI and participate only for this lookup.
     for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     if foreground < 0 { word_index::adjust(buffer.text, 1); }
-    let full = lsp::find_completion_range(buffer.text, true, cursor);
-    word_index::matches(buffer.text[edit.anchor..cursor]) { word =>
-        if word != buffer.text[full.anchor..full.head] {
-            local_item(items, word, edit.anchor, cursor);
-        }
+    word_index::suggestions(buffer.text[edit.anchor..cursor],divisor) { word =>
+        local_item(items, word, edit.anchor, cursor);
     };
     if foreground < 0 { word_index::adjust(buffer.text, -1); }
 }
@@ -162,7 +159,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     }
     var local = LocalItems {};
     if paths_enabled() { path_items(local, cursor); }
-    word_items(local, cursor, filter_auto);
+    word_items(local, cursor, filter_auto, divisor);
     for entry, i in local.items {
         let raw = fuzzy::score(matcher, local.labels[entry.a..entry.b]);
         if raw < 0 { continue; }

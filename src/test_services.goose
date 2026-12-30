@@ -2618,7 +2618,12 @@ fn test_word_preview() {
     svc::update_buffer("", "alphtest\nalphabetical\n", "text", "/", true);
     svc::selections([hx::point(4)], 0, false, 1);
     svc::complete(null, 4);
-    assert(svc::result.menu == "alphabetical\tword");
+    assert(svc::result.menu == "alphabetical\tword\nalphtest\tword");
+    svc::clear_result();
+    svc::update_buffer("", "Al\nalpha ALPHA Alpine álpha\n", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    svc::complete(null, 2);
+    assert(svc::result.menu == "Alpine\tword");
     svc::clear_result();
     svc::update_buffer("", "xpr\npr\nprefix\n", "text", "/", true);
     svc::selections([hx::point(3), hx::point(6)], 1, false, 1);

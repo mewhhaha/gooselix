@@ -17,6 +17,7 @@ struct Atom {
     invert: bool,
     fold: bool,
     normalize: bool,
+    unicode: bool,
 }
 
 struct Score { value: i64 = -1, bonus: i64 = 0 }
@@ -113,7 +114,7 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
     }
     if dollar { m.needle.push('$'); }
     if m.needle.len > start {
-        m.atoms.push(Atom { start:start,end:m.needle.len,kind:kind,invert:invert,fold:fold,normalize:plain });
+        m.atoms.push(Atom { start:start,end:m.needle.len,kind:kind,invert:invert,fold:fold,normalize:plain,unicode:unicode });
     }
 }
 
@@ -461,12 +462,23 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
     if m.atoms.len == 0 { return 0; }
     if !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert {
         let value = ascii_score(m,label,m.atoms[0].fold);
-        if value != -2 { return value; }
+        if value != -2 { return if m.atoms[0].unicode { -1 } else { value }; }
     }
     prepare(m,label,trace);
+    // Utf32Str::new falls back to ASCII when every grapheme starts
+    // with an ASCII scalar. Utf32String retains the original pattern
+    // type, so e + a combining mark is still a Unicode needle.
+    var ascii_bases = true;
+    if m.chars.len != label.len {
+        for c in m.chars { if c >= 128 { ascii_bases = false; break; } }
+    }
     m.length = m.chars.len;
     var total = 0;
     for atom in m.atoms {
+        if atom.unicode && ascii_bases {
+            if atom.invert { continue; }
+            return -1;
+        }
         m.normalized.clear();
         for ch in m.chars {
             let c = if atom.normalize { normalize(ch) } else { ch };
