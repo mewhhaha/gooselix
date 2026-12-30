@@ -74,6 +74,11 @@ var subtree_sizes: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
+// In a preview worker, EOF on the editor socket cancels a stale query.
+// The ordinary editor and library entry points have no cancellation fd.
+var cancel_fd: i64 = -1;
+
+fn cancelled() -> bool { cancel_fd >= 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 }
 
 // End an editor session without discarding grammar libraries and compiled
 // query slots. New documents can safely start their revision sequence over.
@@ -261,7 +266,10 @@ fn receive(handle: i64) -> bool {
             if size > MAX_PAYLOAD + 8 { return false; }
         }
         if size >= 0 && reply.len >= size { return size == reply.len; }
-        if n == 0 { let _ = unix::hx_poll(proc::children[handle-1].io,-1,1,25); }
+        if n == 0 {
+            let ready = unix::hx_poll(proc::children[handle-1].io,cancel_fd,1,25);
+            if ready > 0 && (ready & 2) != 0 { return false; }
+        }
     }
     false
 }
@@ -270,6 +278,7 @@ fn request_ranges(language: const u8[:], text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
            branch_limit: i64 = -1, injected: bool = false) -> bool {
     last_error.clear();
+    if cancelled() { return false; }
     let id = slot(kind);
     if id < 0 || text.len > MAX_PAYLOAD || first < 0 || first > past || past > text.len { return false; }
     let index = parser_for(language,parser_role(revision,injected),revision);

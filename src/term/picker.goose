@@ -30,6 +30,7 @@ import lsp.symbols;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     cancel_scan();
+    pick::cancel_preview();
     pick::cancel_filter();
     e.service_dialog = false;
     e.service_preview = false;
@@ -219,15 +220,15 @@ fn picker_preview(e: Editor&) {
     e.preview_line = -1;
     e.preview_last_line = -1;
     e.preview_index = -1;
-    if index < 0 || e.picker == "command_palette" || !e.picker_preview { return; }
+    if index < 0 || e.picker == "command_palette" || !e.picker_preview { pick::cancel_preview(); return; }
     e.preview_index = index;
     var file: u8[>..] = [];
     picker_file(e,index,file);
     var id = -1;
     if e.picker == "service" {
-        if !e.service_preview { return; }
+        if !e.service_preview { pick::cancel_preview(); return; }
         let row,last = svc::picker_target(index,file);
-        if row < 0 { return; }
+        if row < 0 { pick::cancel_preview(); return; }
         e.preview_line = row;
         e.preview_last_line = last;
         if file.len == 0 { id = e.doc; }
@@ -238,12 +239,14 @@ fn picker_preview(e: Editor&) {
         id = c.doc;
     }
     if id < 0 && file.len > 0 { id = document_id(e,file); }
-    if id < 0 && file.len == 0 { return; }
+    if id < 0 && file.len == 0 { pick::cancel_preview(); return; }
     if id >= 0 {
+        pick::cancel_preview();
         if id == e.doc { pick::copy_preview(e.text,e.preview,e.preview_line); }
         else { pick::copy_preview(stored_text(e.docs[id]),e.preview,e.preview_line); }
     } else {
-        let kind = pick::load_preview(file,e.preview,e.preview_line,e.config);
+        let kind = if e.headless { pick::load_preview(file,e.preview,e.preview_line,e.config) }
+                   else { pick::request_preview(file,e.preview,e.preview_line,e.config) };
         if kind < -1 { e.preview_line = kind; }
     }
     if file.len == 0 { e.preview_name.append("[scratch]"); }
@@ -393,6 +396,7 @@ fn hide_picker(e: Editor&) {
     e.dynamic_symbols = false;
     e.last_picker.clear();
     cancel_scan();
+    pick::cancel_preview();
     pick::cancel_filter();
     e.picker_busy = false;
     e.picker_accept = -1;

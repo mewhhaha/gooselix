@@ -218,16 +218,27 @@ open. `Ctrl-s` and `Ctrl-v` open horizontal and vertical splits.
 
 A pane wider than 72 columns can show the selected file, directory, or a
 message for missing, binary, and oversized files. Open documents use their
-unsaved text. Disk previews reuse up to 32 entries and 32 MiB, rechecking
-file metadata before reuse. Individual disk previews are limited to 10 MiB.
+unsaved text. An uncached disk preview waits for 75 ms of stable selection,
+then runs in a separate instance of the same Goose executable. The editor
+keeps processing keys while that worker reads the file or directory, decodes
+the text and queries optional native grammars. A new selection cancels the
+previous request and wakes a worker waiting for its parser. Only one request
+can run and one can wait. Headless mode and environments without a usable
+`/proc/self/exe` retain synchronous previews.
+
+Disk previews reuse up to 32 entries and 32 MiB of text and highlight
+data, rechecking file metadata before reuse. Individual disk previews
+are limited to 10 MiB.
 Directory previews show up to 256 entries, include the parent directory,
 and honor the explorer's hidden-file and flattening settings.
-When no line is selected, a
-large file preview reads a 64 KiB prefix. Jumping to a search result reloads
-the complete file if needed, centers the matching range and highlights
-every line in that range. Prefix previews and targeted previews above 1 MiB
-use the lexical highlighter with up to 4 KiB of preceding context. A comment
-or string opened earlier can therefore be miscolored. The reader accepts
+When no line is selected the editor retains up to 64 KiB of decoded preview
+text. Jumping to a search result reloads the complete file if needed, centers
+the matching range and highlights every line in that range. Native disk
+previews use the whole file for parsing context and keep a window of scope
+names near the selected line, so the active theme supplies their colors.
+Without a matching grammar or outside the prepared range, the preview
+lexer uses up to 4 KiB of preceding context. It can miss a comment or
+string opened earlier. The reader accepts
 UTF-8, UTF-16, and UTF-32 byte-order marks before checking for binary data.
 The document loader and disk previews share a Goose decoder that supports
 the WHATWG labels recognized by Helix, including Big5, Shift_JIS, EUC-JP,
@@ -436,7 +447,7 @@ metadata for missing grammars can retain up to 2,048 layers. Very large
 responses, incompatible grammars, and unsupported queries can fall back to
 lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
-parsing and directory reads run synchronously. The first jump deep into a
+parsing of an opened document runs synchronously. The first jump deep into a
 long wrapped line must establish line breaks up to the target. Popup Markdown
 implements common documentation formatting, language-tagged code fences,
 and color previews. It covers a subset of CommonMark extensions.

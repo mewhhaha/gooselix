@@ -10,6 +10,9 @@ import core.chars;
 import loader.walk;
 import loader.ignore;
 import term.settings;
+import term.ui.picker.handlers;
+import core.syntax.transport;
+import platform.linux;
 
 const PREVIEW_FILE = -1;
 const PREVIEW_DIRECTORY = -2;
@@ -28,7 +31,10 @@ struct PreviewEntry {
     kind: i64 = PREVIEW_FILE,
     start: i64 = 0,
     end: i64 = 0,
+    mark_end: i64 = 0,
+    syntax: PreviewSyntax = PreviewSyntax {},
     used: i64 = 0,
+    serial: i64 = 0,
     partial: bool = false,
     options: walk::Options = walk::Options {},
 }
@@ -40,14 +46,16 @@ var preview_clock: i64 = 0;
 
 fn discard(index: i64) {
     let entry .= previews[index];
-    if entry.start < entry.end {
-        free_slice(preview_bytes,preview_bytes.items[entry.start..entry.end]);
-        preview_total -= entry.end - entry.start;
+    if active_preview == index { active_preview = -1; }
+    if entry.start < entry.mark_end {
+        free_slice(preview_bytes,preview_bytes.items[entry.start..entry.mark_end]);
+        preview_total -= entry.mark_end - entry.start;
     }
     entry.used = 0;
     entry.path.clear();
     entry.start = 0;
     entry.end = 0;
+    entry.mark_end = 0;
 }
 
 fn oldest_entry() -> i64 {
@@ -59,7 +67,7 @@ fn oldest_entry() -> i64 {
 }
 
 fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:], partial: bool,
-            options: walk::Options) {
+            options: walk::Options, marks: i64 = 0, syntax: PreviewSyntax = PreviewSyntax {}) {
     if data.len > MAX_CACHED_PREVIEW_BYTES || file.len > 4096 { return; }
     while preview_total + data.len > MAX_CACHED_PREVIEW_BYTES {
         let oldest = oldest_entry();
@@ -78,11 +86,14 @@ fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:
     entry.kind = kind;
     entry.partial = partial;
     entry.options = options;
+    entry.syntax = syntax;
     entry.used = preview_clock;
+    entry.serial = preview_clock;
     if data.len > 0 {
         let span = alloc_copy(preview_bytes,data);
         entry.start = preview_bytes.items.range_index(span);
-        entry.end = entry.start + span.len;
+        entry.mark_end = entry.start + span.len;
+        entry.end = entry.mark_end - marks;
         preview_total += span.len;
     }
 }
@@ -178,6 +189,134 @@ fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
 
 fn load_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const editor::Config&) -> i64 {
     cached_preview(file,out,line,walk::options(cfg,true))
+}
+
+// Disk previews are debounced and loaded off the editor loop. A cache
+// hit is immediate. A new selection invalidates the previous worker, so
+// late responses can neither populate its replacement nor trigger a draw.
+fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const editor::Config&) -> i64 {
+    out.clear();
+    active_preview = -1;
+    if !preview_job.enabled || file.len == 0 || file.len > 4096 || line > 4294967294 {
+        cancel_preview();
+        return load_preview(file,out,line,cfg);
+    }
+    var request = PreviewRequest { line: line, options: walk::options(cfg,true), syntax: cfg.view.syntax,
+                                   rainbow: cfg.view.rainbow_brackets, generation: ts::generation, .. };
+    request.file.append(file);
+    if (preview_job.due >= 0 || (preview_job.child > 0 && !preview_job.cancelled)) &&
+       preview_job.request == request { return PREVIEW_FILE; }
+    cancel_preview();
+    preview_clock += 1;
+    for &entry,i in previews {
+        if entry.used == 0 || entry.path != file { continue; }
+        let query = entry.syntax;
+        if !disk::same(entry.meta,path::metadata(file)) ||
+           (entry.kind == PREVIEW_DIRECTORY && entry.options != request.options) ||
+           (entry.kind == PREVIEW_FILE && (query.generation != ts::generation || query.enabled != request.syntax ||
+            query.rainbow != request.rainbow || (entry.partial && line >= 0) ||
+            (query.parsed && (max(0,line) < query.from_line || line > query.through_line)))) {
+            discard(i);
+            break;
+        }
+        active_preview = i;
+        entry.used = preview_clock;
+        if entry.start < entry.end {
+            let data = preview_bytes.items[entry.start..entry.end];
+            if entry.kind == PREVIEW_FILE { copy_preview(data,out,line); }
+            else { out.append(data); }
+        }
+        return entry.kind;
+    }
+    preview_job.request = request;
+    preview_job.due = clock_ns()+PREVIEW_DELAY;
+    PREVIEW_FILE
+}
+
+fn preview_tick() -> bool {
+    if preview_job.child <= 0 {
+        if preview_job.due < 0 || clock_ns() < preview_job.due { return false; }
+        if start_preview() { return false; }
+    } else {
+        let status = poll_preview();
+        if status == 0 { return false; }
+        if preview_job.cancelled {
+            terminate_preview();
+            preview_job.reply.clear();
+            return false;
+        }
+        if status > 0 && accept_preview(preview_job.request,preview_job.reply) {
+            preview_job.reply.clear();
+            return true;
+        }
+    }
+    // A runtime that cannot re-enter its executable still has working
+    // synchronous previews. Avoid a frame-by-frame restart loop.
+    cancel_preview(true);
+    preview_job.enabled = false;
+    true
+}
+
+fn accept_preview(request: const PreviewRequest&, packet: const u8[:]) -> bool {
+    if packet.len < PREVIEW_HEADER || packet[..4] != "GPR1" { return false; }
+    let kind = -(packet[4] as i64);
+    if kind < PREVIEW_PLACEHOLDER || kind > PREVIEW_FILE { return false; }
+    let size = path::number(packet,8,4);
+    let extra = packet.len-PREVIEW_HEADER-size;
+    if extra < 0 || extra > PREVIEW_MARK_LIMIT || packet.len > MAX_PREVIEW_REPLY { return false; }
+    let info = PreviewSyntax { generation: request.generation, enabled: request.syntax, rainbow: request.rainbow,
+        parsed: packet[6] != 0, first: path::number(packet,12,4), past: path::number(packet,16,4),
+        from_line: path::number(packet,20,4), through_line: path::number(packet,24,4) };
+    let meta = path::Metadata { exists: packet[7] != 0, mode: path::number(packet,28,4),
+        inode: path::number(packet,32,8), device: path::number(packet,40,8),
+        size: path::number(packet,48,8), mtime: path::number(packet,56,8), .. };
+    preview_clock += 1;
+    remember(request.file,meta,kind,packet[PREVIEW_HEADER..],packet[5] != 0,request.options,extra,info);
+    true
+}
+
+fn prepared_preview(file: const u8[:], text: const u8[:]) -> i64 {
+    if active_preview < 0 || active_preview >= previews.len { return -1; }
+    let entry .= previews[active_preview];
+    if entry.kind != PREVIEW_FILE || entry.syntax.generation != ts::generation ||
+       path::basename(file) != path::basename(entry.path) || text.len > entry.end-entry.start ||
+       text != preview_bytes.items[entry.start..entry.start+text.len] { return -1; }
+    active_preview
+}
+
+fn preview_worker() -> i32 {
+    var request = PreviewRequest {};
+    var name: u8[>..] = [];
+    if !worker_input(request,name) { return 1; }
+    ts::cancel_fd = 0;
+    if ts::cancelled() { return 0; }
+    let meta = path::metadata(request.file);
+    let native = request.syntax && ts::installed();
+    let prefix = request.line < 0 && path::regular(meta) && meta.size > PREVIEW_PREFIX;
+    var text: u8[>..] = [];
+    let kind = read_preview(request.file,meta,text,prefix && !native,request.options);
+    var marks: u8[>..] = [];
+    var info = PreviewSyntax {};
+    if native && kind == PREVIEW_FILE && text.len > 0 && !ts::cancelled() {
+        info = worker_highlights(request,text,name,marks);
+        ts::shutdown();
+    }
+    if ts::cancelled() { return 0; }
+    let partial = kind == PREVIEW_FILE && request.line < 0 && (prefix || text.len > PREVIEW_PREFIX);
+    let size = if partial { hx::floor_char(text,min(text.len,PREVIEW_PREFIX)) } else { text.len };
+    if size+marks.len > MAX_CACHED_PREVIEW_BYTES { return 1; }
+    var header: u8[>..] = [];
+    header.append("GPR1");
+    header.push((-kind) as u8);
+    header.push(if partial { 1 } else { 0 });
+    header.push(if info.parsed { 1 } else { 0 });
+    header.push(if meta.exists { 1 } else { 0 });
+    for value in [size,info.first,info.past,info.from_line,info.through_line,meta.mode] {
+        preview_uint(header,value);
+    }
+    for value in [meta.inode,meta.device,meta.size,meta.mtime] { preview_uint(header,value,8); }
+    if !unix::write_all(1,header) || !unix::write_all(1,text[..size]) || !unix::write_all(1,marks) { return 1; }
+    0
 }
 
 fn cached_preview(file: const u8[:], out: u8[>..]&, line: i64, options: walk::Options) -> i64 {

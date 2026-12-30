@@ -39,6 +39,7 @@ import term.ui.formatter;
 import term.ui.text_decorations.diagnostics;
 import dap.breakpoints;
 import term.picker;
+import term.ui.preview;
 import lsp.result;
 
 struct Terminal {
@@ -319,6 +320,7 @@ fn interactive(e: Editor&) -> bool {
         if write_tick(e) { sync_services(e); dirty = true; }
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
+        if pick::preview_tick() { e.preview_index = -1; dirty = true; }
         if picker_tick(e) { sync_services(e); dirty = true; }
         if auto_save(e,false) { sync_services(e); dirty = true; }
         if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
@@ -343,6 +345,8 @@ fn interactive(e: Editor&) -> bool {
         timeout = save_timeout(e,timeout);
         if e.writes.len > 0 || svc::git_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
+        let preview_ms = pick::preview_timeout();
+        if preview_ms >= 0 { timeout = min(timeout,preview_ms); }
         let diagnostics = tui::diagnostic_timeout(frame);
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }
         let tick = tui::animation_timeout(frame);

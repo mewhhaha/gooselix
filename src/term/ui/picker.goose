@@ -2,6 +2,7 @@
 // The renderer receives the already matched rows plus the unfiltered count.
 namespace tui;
 import std;
+import stdx.path;
 import core.line_ending;
 import tui.layout;
 import tui.widgets.table;
@@ -14,6 +15,7 @@ import term.ui.picker.row_cache;
 import term.ui.document;
 import term.ui.syntax;
 import core.syntax;
+import core.syntax.transport;
 import core.chars;
 import core.fuzzy;
 import core.graphemes;
@@ -103,13 +105,53 @@ fn directory_preview(f: Frame&, area: Rect, text: const u8[:]) {
     }
     if truncated {
         let _ = set_string(f,area.x,bottom(area)-1,pick::TRUNCATED_DIRECTORY_PREVIEW,
-                           area.width,themed(f,"ui.text.inactive"));
+                           area.width,f.base);
     }
 }
 
 fn preview_message(f: Frame&, a: Rect, text: const u8[:]) {
-    let line = rect(a.x,a.y+a.height/2,a.width,1);
-    let _ = set_centered(f,line,text,themed(f,"ui.text.inactive"));
+    let x = a.x+max(0,a.width-text.len)/2;
+    let _ = set_string(f,x,a.y+a.height/2,text,a.width,f.base);
+}
+
+// Resolve the worker's highlight names against the current theme. Keep
+// bracket nesting independent of a palette's size during theme previews.
+fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Options&) -> bool {
+    if !opts.syntax { return true; }
+    let entry .= pick::previews[slot];
+    let info = entry.syntax;
+    if !info.parsed || info.first > first || info.past < past || info.rainbow != opts.rainbow_brackets {
+        return false;
+    }
+    ensure_syntax_generation(f);
+    let revision = ts::PREVIEW_REVISION_BASE+entry.serial;
+    if cached_highlights(f.native_cache,revision,"picker:",first,past,info.rainbow,f.syntax_spans) {
+        return true;
+    }
+    let packet = pick::preview_bytes.items[entry.end..entry.mark_end];
+    var rainbow: u8[>..] = [];
+    var p = 0;
+    while p+9 <= packet.len {
+        let a = path::number(packet,p,4);
+        let b = path::number(packet,p+4,4);
+        let n = packet[p+8] as i64;
+        p += 9;
+        if n > 96 || n > packet.len-p { break; }
+        let name = packet[p..p+n];
+        p += n;
+        if a >= past || b <= first { continue; }
+        if starts_with(name,"rainbow.") {
+            if f.theme.rainbow_length <= 0 { continue; }
+            var depth = 0;
+            for c in name[8..] { depth = (depth*10+c-'0')%f.theme.rainbow_length; }
+            rainbow.clear();
+            format(rainbow,"rainbow.",depth);
+            token_style(f,a,b,rainbow);
+        } else { token_style(f,a,b,name); }
+    }
+    sort(f.syntax_spans) { a,b => a.start < b.start };
+    cache_highlights(f.native_cache,revision,"picker:",first,past,info.rainbow,f.syntax_spans);
+    true
 }
 
 fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
@@ -131,7 +173,8 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         opts.tab_width = max(1,syntax::language(language).tab_width);
     }
     let partial = line < 0 && text.len >= pick::PREVIEW_PREFIX-4;
-    opts.revision = if partial { -1 } else { preview_revision(f,text) };
+    let prepared = pick::prepared_preview(path,text);
+    opts.revision = if partial || prepared >= 0 { -1 } else { preview_revision(f,text) };
     let target = max(0,line);
     let stop = max(line,last_line);
     let span = max(0,stop-target);
@@ -164,10 +207,11 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let last = min(rows.len,first+content.height);
     var cache = LineCache {};
     f.syntax_spans.clear();
-    if opts.revision < 0 {
+    let past = min(text.len,rows[last-1].end);
+    if opts.revision < 0 && (prepared < 0 || !preview_styles(f,prepared,rows[first].start,past,opts)) {
         highlight_preview(f,path,text,rows[first..last],opts);
-    } else {
-        highlight_document(f,path,text,rows[first].line_start,min(text.len,rows[last-1].end),cache,opts);
+    } else if opts.revision >= 0 {
+        highlight_document(f,path,text,rows[first].line_start,past,cache,opts);
     }
     var highlight = get_style(f.theme,"ui.highlight");
     if highlight == (Style {}) { highlight = get_style(f.theme,"ui.selection"); }

@@ -6,8 +6,14 @@ import term.ui.picker;
 import term.ui.picker.row_cache;
 import core.fuzzy;
 import term.ui.picker_query;
+import term.settings;
+import platform.process;
+import core.syntax.transport;
+import core.line_ending;
 
 fn main() {
+    let argv = args();
+    if argv.len == 2 && argv[1] == "--gooselix-preview-worker" { exit(pick::preview_worker()); }
     var out: u8[>..] = [];
     assert(pick::load_preview("src/test_tui_preview.goose",out) == pick::PREVIEW_FILE);
     let total = out.len;
@@ -31,7 +37,80 @@ fn main() {
     large_previews();
     multi_line_preview();
     theme_tables();
+    preview_jobs();
     print("Picker preview tests passed");
+}
+
+fn finish_preview() {
+    let until = clock_ns()+10000000000;
+    while !pick::preview_tick() {
+        assert(pick::preview_timeout() >= 0 && clock_ns() < until);
+        sleep_ms(max(1,pick::preview_timeout()));
+    }
+    assert(pick::preview_timeout() == -1 && pick::preview_job.enabled);
+}
+
+fn preview_jobs() {
+    pick::enable_preview_worker();
+    if !pick::preview_job.enabled { return; }
+    var config = editor::Config {};
+    config.view.rainbow_brackets = true;
+    let file = "build/tui_preview_cache/scheduled.rs";
+    let other = "build/tui_preview_cache/other.txt";
+    var out: u8[>..] = [];
+    var data: u8[>..] = [];
+    for i in 3200 { format(data,"fn hello",i,"() { let x = 1; }\n"); }
+    assert(write_file_atomic(file,data) && write_file_atomic(other,"second file"));
+    // Debounce without prolonging the delay for a redraw of the same item.
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE && out.len == 0);
+    let first = pick::preview_job.due;
+    assert(first > 0 && pick::preview_job.child == 0 && pick::preview_timeout() >= 0);
+    let _ = pick::request_preview(file,out,-1,config);
+    assert(first == pick::preview_job.due);
+    let _ = pick::request_preview(other,out,-1,config);
+    assert(pick::preview_job.request.file == other);
+    pick::preview_job.due = 0;
+    assert(!pick::preview_tick());
+    let stale = pick::preview_job.child;
+    assert(proc::alive(stale));
+    let _ = pick::request_preview(file,out,-1,config);
+    assert(pick::preview_job.cancelled && out.len == 0);
+    finish_preview();
+    assert(!proc::alive(stale));
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
+    assert(out.len == pick::PREVIEW_PREFIX && out == data[..out.len]);
+    let id = pick::prepared_preview(file,out);
+    assert(id >= 0 && pick::previews[id].partial && pick::preview_timeout() < 0);
+    let _ = pick::request_preview(file,out,2750,config);
+    assert(out.len == 0);
+    finish_preview();
+    let _ = pick::request_preview(file,out,2750,config);
+    assert(out == data && pick::preview_timeout() < 0);
+    let slot = pick::prepared_preview(file,out);
+    assert(slot >= 0 && !pick::previews[slot].partial);
+    var runtime: u8[>..] = [];
+    if env("GOOSELIX_RUNTIME",runtime) {
+        runtime.append("/grammars/rust.so");
+        if ts::installed() && file_exists(runtime) {
+            let entry .= pick::previews[slot];
+            assert(entry.syntax.parsed && entry.mark_end > entry.end);
+            var f = tui::Frame {};
+            tui::begin_frame(f,50,12,"default");
+            let start = hx::line_pos(out,2750);
+            assert(tui::preview_styles(f,slot,start,start+20,config.view));
+            assert(f.syntax_spans.len > 0);
+        }
+    }
+    assert(write_file_atomic(file,"updated\n"));
+    let _ = pick::request_preview(file,out,-1,config);
+    assert(out.len == 0);
+    finish_preview();
+    let _ = pick::request_preview(file,out,-1,config);
+    assert(out == "updated\n");
+    let _ = pick::request_preview(other,out,-1,config);
+    pick::cancel_preview();
+    assert(!pick::preview_tick() && pick::preview_timeout() == -1);
+    assert(pick::active_preview == -1 && pick::preview_job.child == 0);
 }
 
 fn render_preview() {
@@ -68,6 +147,10 @@ fn render_preview() {
     tui::render_preview(f,area,"binary","<Binary file>",pick::PREVIEW_PLACEHOLDER,opts);
     tui::snapshot(f,area,out);
     assert(find(out,"<Binary file>") >= 0 && find(out,"main.rs") < 0);
+    assert(tui::cell_at(f,18,6).style == f.base);
+    out.clear();
+    tui::snapshot(f,tui::rect(17,6,2,1),out);
+    assert(out == " <");
     out.clear();
     tui::render_preview(f,area,"a.rs",sample,40,opts);
     tui::snapshot(f,area,out);

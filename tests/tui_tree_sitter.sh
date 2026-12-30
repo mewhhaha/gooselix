@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"
 export XDG_CONFIG_HOME="$PWD/build/ts_check/config"
-make build/test_grammar build/test_tree_sitter build/test_tui
+make build/test_grammar build/test_tree_sitter build/test_tui build/test_tui_preview
 run_test() {
     executable=$1
     shift
@@ -22,3 +22,4 @@ else
     run_test tree_sitter integration
 fi
 run_test tui
+run_test tui_preview

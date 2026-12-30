@@ -1,4 +1,5 @@
 """Exercise terminal negotiation and interactive layers in a real PTY."""
+from pathlib import Path
 import time
 import unittest
 
@@ -100,6 +101,40 @@ q = ":e test.md"
         self.send(b"\rrX:wq\r")
         self.finish()
         self.assertEqual(selected.read_bytes(), b"Xarget preview\n")
+
+    def test_preview_cancels_waiting_parser(self):
+        self.file("start.txt", b"open document\n")
+        self.file("obsolete.rs", b"fn delayed() {}\n")
+        self.file("current.txt", b"latest selection\n")
+        self.env["GOOSELIX_RUNTIME"] = str(self.root / ".runtime")
+        self.file(".runtime/grammars/rust.so")
+        helper = self.file(".runtime/grammars/gooselix-tree-sitter-3", b"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import time
+Path("waiting").write_text(str(os.getpid()))
+time.sleep(10)
+""")
+        helper.chmod(0o755)
+        self.start("start.txt")
+        proc = Path("/proc", str(self.app.pid), "exe")
+        if not proc.exists() or proc.resolve().name.startswith("qemu-"):
+            self.skipTest("preview subprocesses need native /proc/self/exe")
+        self.send(b" fobsolete")
+        terminal.Terminal.expect(self, b"obsolete.rs")
+        marker = self.root / "waiting"
+        until = time.monotonic() + 3
+        while time.monotonic() < until and not (marker.exists() and marker.stat().st_size):
+            time.sleep(0.01)
+        self.assertTrue(marker.exists())
+        parser = Path("/proc", marker.read_text())
+        self.assertTrue(parser.exists())
+        self.send(b"\x7f" * len("obsolete") + b"current")
+        # A stale parser should not consume its two-second query timeout.
+        terminal.Terminal.expect(self, b"latest selection", timeout=1.5)
+        self.assertFalse(parser.exists(), "stale parser was not reaped")
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
 
     def test_shell_output_popup(self):
         path = self.file("example.txt", b"0123456789abcdef\n")

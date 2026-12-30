@@ -2,6 +2,7 @@
 // the headless driver, compiled to WebAssembly and linked by wtime-aot.
 import term.logging;
 import os;
+import term.ui.preview;
 import core.history;
 import loader.grammar;
 import platform.linux;
@@ -76,6 +77,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
 
 fn run() -> i32 {
     let argv = args();
+    if argv.len == 2 && argv[1] == "--gooselix-preview-worker" { return pick::preview_worker(); }
     // A real file named "review" remains editable unless a subcommand follows.
     if argv.len > 1 && argv[1] == "review" &&
         ((argv.len > 2 && review::is_subcommand(argv[2])) || !path::metadata("review").exists) {
@@ -85,6 +87,7 @@ fn run() -> i32 {
     if !cli::parse(opts,argv) { return report(opts.error); }
     if opts.help { write_stdout(USAGE); return 0; }
     if opts.version { write_stdout(VERSION); return 0; }
+    pick::enable_preview_worker();
     return edit(opts);
 }
 

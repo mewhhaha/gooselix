@@ -23,6 +23,7 @@ import term.configuration;
 import term.input;
 import term.keymap;
 import term.picker;
+import term.ui.preview;
 import term.prompt;
 import term.ui.line;
 import lsp.services;
@@ -179,6 +180,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
 }
 
 fn stop(e: Editor&) {
+    pick::cancel_preview(true);
     shell::stop();
     cancel_scan();
     if e.service_active { svc::stop(); }

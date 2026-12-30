@@ -37,6 +37,7 @@ import tui.backend.protocol;
 import tui.text;
 import tui.terminal;
 import term.picker;
+import term.ui.preview;
 import term.prompt;
 import term.commands.search;
 import term.ui.editor;
@@ -191,6 +192,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         e.picker_page = max(1,f.list_area.height);
     } else if e.picker.len > 0 {
         if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
+        else { pick::cancel_preview(); e.preview_index = -1; }
         var history = reg::Values {};
         if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
