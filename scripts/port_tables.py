@@ -220,8 +220,44 @@ def editor_fields(root):
           "Group", dict(path=s, kind=s, fields=s, types=s, strict="bool"), sorted(rows))
 
 
+def language_fields(root, languages):
+    """Field and feature names used by serde in the fork's language loader."""
+    path = "helix-core/src/syntax/config.rs"
+    source = (root / path).read_text()
+
+    def fields(name):
+        body = source.split(f"pub struct {name} {{", 1)[1].split("\n}", 1)[0]
+        names = []
+        renames = {}
+        for rename, field in re.findall(r'#\[serde\(rename = "([^"]+)"\)\]|^    pub (\w+):', body, re.M):
+            if rename:
+                renames[len(names)] = rename
+            else:
+                names.append(renames.get(len(names), field.replace("_", "-")))
+        assert names and len(names) == body.count("\n    pub ")
+        return " ".join(names)
+
+    body = source.split("pub enum LanguageServerFeature {", 1)[1].split("\n}", 1)[0]
+    features = re.findall(r"^    (\w+),$", body, re.M)
+    assert len(features) == 21 and 'alias = "comment-token"' in source
+    # Aliases deserialize to one field but can both exist after merging
+    # two different TOML keys. Serde rejects this as a duplicate field.
+    keys = "".join("s" if "comment-token" in row else "p" if "comment-tokens" in row
+                   else "-" for row in languages)
+    schema = dict(LANGUAGE_FIELDS=fields("LanguageConfiguration"), COMMENT_KEYS=keys,
+                  WRAP_FIELDS=fields("SoftWrap"), COMPLETION_FIELDS=fields("WordCompletion"),
+                  SERVER_FEATURES=" ".join(re.sub(r"(?<!^)([A-Z])", r"-\1", f).lower() for f in features))
+    content = HEADER.format(path + " and languages.toml") + "namespace langconfig;\n\n"
+    for name, value in schema.items():
+        content += f"let {name} = {literal(value)};\n"
+    target = ROOT / "src/loader/language_fields.goose"
+    target.write_text(content)
+    print(f"{target.relative_to(ROOT)}  {len(features)} language server features")
+
+
 def language_table(root):
     langs = tomllib.loads((root / "languages.toml").read_text())["language"]
+    language_fields(root, langs)
     settings = []
     for lang in langs:
         indent = lang.get("indent", {})

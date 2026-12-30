@@ -6,7 +6,13 @@ namespace syntax;
 import std;
 import core.chars;
 import core.syntax.config;
-import loader.toml;
+import core.search.compiler;
+import core.search.program;
+import loader.glob;
+import loader.language_config;
+import loader.language_fields;
+import loader.toml_tree;
+import loader.toml_value;
 
 struct Field { start: i64 = -1, end: i64 = 0 }
 struct Profile {
@@ -86,11 +92,13 @@ fn language(id: i64) -> Language {
     if row.text_width >= 0 { lang.text_width = row.text_width; }
     if row.auto_format >= 0 { lang.auto_format = row.auto_format == 1; }
     if row.rainbow_brackets >= 0 { lang.rainbow_brackets = row.rainbow_brackets; }
-    if row.soft_wrap >= 0 { lang.soft_wrap = row.soft_wrap; }
-    if row.wrap_at_text_width >= 0 { lang.wrap_at_text_width = row.wrap_at_text_width; }
-    if row.max_wrap >= 0 { lang.max_wrap = row.max_wrap; }
-    if row.max_indent_retain >= 0 { lang.max_indent_retain = row.max_indent_retain; }
-    lang.wrap_indicator = property(row.wrap_indicator,lang.wrap_indicator);
+    if row.wrap_indicator.start >= 0 {
+        lang.soft_wrap = row.soft_wrap;
+        lang.wrap_at_text_width = row.wrap_at_text_width;
+        lang.max_wrap = row.max_wrap;
+        lang.max_indent_retain = row.max_indent_retain;
+        lang.wrap_indicator = property(row.wrap_indicator,lang.wrap_indicator);
+    }
     lang.rulers = property(row.rulers,lang.rulers);
     return lang;
 }
@@ -119,155 +127,176 @@ fn store_field(data: u8[>..]&, value: const u8[:]) -> Field {
     return Field { start:at,end:data.len };
 }
 
-fn read_field(data: u8[>..]&, field: Field&, raw: const u8[:], sep: i64 = -1) -> bool {
+fn read_field(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> bool {
+    if !toml::is_string(t,id) { return false; }
+    field = store_field(data,toml::text(t,id));
+    true
+}
+
+fn read_list(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64, sep: u8 = '\n') -> bool {
     let at = data.len;
-    if sep >= 0 {
-        if !toml::array(raw,data,sep as u8) { return false; }
-    } else if !toml::decode(raw,data) { return false; }
+    if !toml::strings(t,id,data,sep) { return false; }
     field = Field { start:at,end:data.len };
     true
 }
 
-fn read_file_types(row: Profile&, data: u8[>..]&, raw: const u8[:]) -> bool {
-    if !starts_with(raw,"[") { return false; }
+fn read_file_types(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    if !toml::is_array(t,id) { return false; }
     var globs: u8[>..] = [];
     var extensions: u8[>..] = [];
-    for item in toml::elements(raw) {
-        if starts_with(item,"{") {
-            if globs.len > 0 { globs.push('\n'); }
-            if !toml::decode(toml::field(item,"glob"),globs) { return false; }
+    var have_glob = false;
+    var have_extension = false;
+    var i = toml::first(t,id);
+    while i >= 0 {
+        if toml::is_table(t,i) {
+            let item = toml::member(t,i,"glob");
+            if t.entries[i].count != 1 || !toml::is_string(t,item) { return false; }
+            let pattern = toml::text(t,item);
+            var full: u8[>..] = [];
+            if !starts_with(pattern,"/") && !starts_with(pattern,"*/") { full.append("*/"); }
+            full.append(pattern);
+            var set = glob::Set {};
+            let _,ok = glob::compile_set(set,full,glob::Mode.Language);
+            if !ok { return false; }
+            if have_glob { globs.push('\n'); }
+            // The empty glob becomes "*/" in FileType::deserialize and
+            // must remain distinct from an absent glob list.
+            globs.append(if pattern.len == 0 { "*/" } else { pattern });
+            have_glob = true;
         } else {
-            if extensions.len > 0 { extensions.push('\n'); }
-            if !toml::decode(item,extensions) { return false; }
+            if !toml::is_string(t,i) { return false; }
+            if have_extension { extensions.push('\n'); }
+            extensions.append(toml::text(t,i));
+            have_extension = true;
         }
+        i = t.entries[i].next;
     }
     row.extensions = store_field(data,extensions);
     row.globs = store_field(data,globs);
     true
 }
 
-fn block_pair(raw: const u8[:], out: u8[>..]&) -> bool {
-    for name in ["start","end"] {
-        if out.len > 0 { out.push('\n'); }
-        let at = out.len;
-        if !toml::decode(toml::field(raw,name),out) || out.len == at { return false; }
+fn block_pair(t: const toml::Tree&, id: i64, out: u8[>..]&) -> bool {
+    if !toml::record(t,id,2) { return false; }
+    let left = toml::field(t,id,"start",0);
+    let right = toml::field(t,id,"end",1);
+    if !toml::is_string(t,left) || !toml::is_string(t,right) { return false; }
+    out.append(toml::text(t,left));
+    out.push('\n');
+    out.append(toml::text(t,right));
+    true
+}
+
+fn read_blocks(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    let at = data.len;
+    var i = toml::first(t,id);
+    if !toml::is_array(t,id) || toml::is_string(t,i) {
+        if !block_pair(t,id,data) { return false; }
+    } else {
+        while i >= 0 {
+            if i != toml::first(t,id) { data.push('\n'); }
+            if !block_pair(t,i,data) { return false; }
+            i = t.entries[i].next;
+        }
     }
+    row.block_tokens = Field { start:at,end:data.len };
     true
 }
 
-fn read_blocks(row: Profile&, data: u8[>..]&, raw: const u8[:]) -> bool {
-    var tokens: u8[>..] = [];
-    if starts_with(raw,"[") {
-        let items = toml::elements(raw);
-        if items.len == 2 && !starts_with(items[0],"{") {
-            // Serde also accepts a two-element tuple as BlockCommentToken.
-            if !toml::array(raw,tokens,'\n') { return false; }
-        } else {
-            for item in items { if !block_pair(item,tokens) { return false; } }
+fn read_pairs(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    let at = data.len;
+    if toml::flag(t,id) == 1 { data.append("default"); }
+    else if toml::is_table(t,id) {
+        var i = toml::first(t,id);
+        while i >= 0 {
+            let left = toml::name(t,i);
+            let right = toml::text(t,i);
+            if left.len == 0 || right.len == 0 ||
+               hx::next_char(left,0) != left.len || hx::next_char(right,0) != right.len { return false; }
+            data.append(left);
+            data.append(right);
+            i = t.entries[i].next;
         }
-    } else if !block_pair(raw,tokens) { return false; }
-    row.block_tokens = store_field(data,tokens);
+    } else if toml::flag(t,id) != 0 { return false; }
+    row.pairs = Field { start:at,end:data.len };
     true
 }
 
-fn add_pair(data: u8[>..]&, left: const u8[:], raw: const u8[:]) -> bool {
-    var right: u8[>..] = [];
-    if !toml::decode(raw,right) || left.len == 0 || right.len == 0 ||
-       hx::next_char(left,0) != left.len || hx::next_char(right,0) != right.len { return false; }
-    data.append(left);
-    data.append(right);
-    true
+fn read_wrap(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
+    if !toml::record(t,id,5,langconfig::WRAP_FIELDS) { return false; }
+    let enable = toml::field(t,id,"enable",0);
+    let limit = toml::field(t,id,"max-wrap",1);
+    let retain = toml::field(t,id,"max-indent-retain",2);
+    let indicator = toml::field(t,id,"wrap-indicator",3);
+    let at_text = toml::field(t,id,"wrap-at-text-width",4);
+    row.soft_wrap = toml::flag(t,enable);
+    row.max_wrap = toml::unsigned(t,limit,65535);
+    row.max_indent_retain = toml::unsigned(t,retain,65535);
+    row.wrap_at_text_width = toml::flag(t,at_text);
+    if indicator < 0 { row.wrap_indicator = store_field(data,"\0"); }
+    else if !read_field(data,row.wrap_indicator,t,indicator) { return false; }
+    (enable < 0 || row.soft_wrap >= 0) && (limit < 0 || row.max_wrap >= 0) &&
+    (retain < 0 || row.max_indent_retain >= 0) && (at_text < 0 || row.wrap_at_text_width >= 0)
 }
 
-fn read_pairs(row: Profile&, data: u8[>..]&, raw: const u8[:]) -> bool {
-    var pairs: u8[>..] = [];
-    if raw == "true" { pairs.append("default"); }
-    else if starts_with(raw,"{") {
-        for item in toml::elements(raw) {
-            let at = toml::key_end(item,0,'=');
-            var left: u8[>..] = [];
-            if at < 0 || !toml::decode(item[..at],left) || !add_pair(pairs,left,item[at+1..]) { return false; }
-        }
-    } else if raw != "false" { return false; }
-    row.pairs = store_field(data,pairs);
-    true
-}
-
-fn read_option(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[:]) -> bool {
-    if key == "indent" || key == "formatter" || key == "soft-wrap" {
-        if !starts_with(raw,"{") { return false; }
-        for item in toml::elements(raw) {
-            let at = toml::key_end(item,0,'=');
-            var nested: u8[>..] = [];
-            format(nested,key,".");
-            if at < 0 || !toml::decode(item[..at],nested) { return false; }
-            if !read_property(row,data,nested,trim(item[at+1..])) { return false; }
-        }
-        return true;
+fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, builtin: i64) -> bool {
+    let key = toml::name(t,id);
+    if key == "scope" { return read_field(data,row.scope,t,id); }
+    if key == "grammar" { return read_field(data,row.grammar,t,id); }
+    if key == "injection-regex" {
+        if !read_field(data,row.injection,t,id) { return false; }
+        let pattern = toml::text(t,id);
+        if builtin >= 0 && LANGUAGES[builtin].injection_regex == pattern { return true; }
+        var regex = hxre::Program {};
+        var error: u8[>..] = [];
+        return hxre::compile(regex,pattern,false,false,error);
     }
-    read_property(row,data,key,raw)
-}
-
-fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[:]) -> bool {
-    if key == "scope" { return read_field(data,row.scope,raw); }
-    if key == "grammar" { return read_field(data,row.grammar,raw); }
-    if key == "injection-regex" { return read_field(data,row.injection,raw); }
-    if key == "file-types" { return read_file_types(row,data,raw); }
-    if key == "shebangs" { return read_field(data,row.shebangs,raw,'\n'); }
+    if key == "file-types" { return read_file_types(row,data,t,id); }
+    if key == "shebangs" { return read_list(data,row.shebangs,t,id); }
     if key == "comment-token" || key == "comment-tokens" {
-        return read_field(data,row.comment_tokens,raw,if starts_with(raw,"[") { '\n' } else { -1 });
+        if row.comment_tokens.start >= 0 { return false; }
+        if builtin >= 0 {
+            let alias = langconfig::COMMENT_KEYS[builtin];
+            if (alias == 's' && key == "comment-tokens") || (alias == 'p' && key == "comment-token") { return false; }
+        }
+        if toml::is_array(t,id) { return read_list(data,row.comment_tokens,t,id); }
+        return read_field(data,row.comment_tokens,t,id);
     }
-    if key == "block-comment-tokens" { return read_blocks(row,data,raw); }
-    if key == "auto-pairs" { return read_pairs(row,data,raw); }
+    if key == "block-comment-tokens" { return read_blocks(row,data,t,id); }
+    if key == "auto-pairs" { return read_pairs(row,data,t,id); }
+    if key == "soft-wrap" { return read_wrap(row,data,t,id); }
     if key == "rulers" {
-        if !starts_with(raw,"[") { return false; }
+        if !toml::is_array(t,id) { return false; }
         // One presence byte distinguishes [] from an inherited setting.
         // Store u16 columns once in the same byte order as the frame.
         let at = data.len;
         data.push(0);
-        for part in toml::elements(raw) {
-            let width,ok = toml::integer(part);
-            if !ok || width < 0 || width > 65535 { return false; }
+        var i = toml::first(t,id);
+        while i >= 0 {
+            let width = toml::unsigned(t,i,65535);
+            if width < 0 { return false; }
             data.push((width & 255) as u8);
             data.push((width >> 8) as u8);
+            i = t.entries[i].next;
         }
-        row.rulers = Field { start: at, end: data.len };
+        row.rulers = Field { start:at,end:data.len };
         return true;
     }
-    if key == "rainbow-brackets" || key == "soft-wrap.enable" || key == "soft-wrap.wrap-at-text-width" {
-        if raw != "true" && raw != "false" { return false; }
-        let enabled = if raw == "true" { 1 } else { 0 };
-        if key == "rainbow-brackets" { row.rainbow_brackets = enabled; }
-        else if key == "soft-wrap.enable" { row.soft_wrap = enabled; }
-        else { row.wrap_at_text_width = enabled; }
+    if key == "rainbow-brackets" { row.rainbow_brackets = toml::flag(t,id); return row.rainbow_brackets >= 0; }
+    if key == "auto-format" { row.auto_format = toml::flag(t,id); return row.auto_format >= 0; }
+    if key == "text-width" { row.text_width = toml::unsigned(t,id); return row.text_width >= 0; }
+    if key == "indent" {
+        if !toml::record(t,id,2) { return false; }
+        row.tab_width = toml::unsigned(t,toml::field(t,id,"tab-width",0),16);
+        return row.tab_width > 0 && read_field(data,row.unit,t,toml::field(t,id,"unit",1));
     }
-    if key == "soft-wrap.max-wrap" || key == "soft-wrap.max-indent-retain" {
-        let n,ok = toml::integer(raw);
-        if !ok || n < 0 || n > 65535 { return false; }
-        if key == "soft-wrap.max-wrap" { row.max_wrap = n; }
-        else { row.max_indent_retain = n; }
+    if key == "formatter" {
+        if !toml::record(t,id,2) || !read_field(data,row.formatter,t,toml::field(t,id,"command",0)) { return false; }
+        let args = toml::field(t,id,"args",1);
+        if args < 0 { row.arguments = store_field(data,""); return true; }
+        return read_list(data,row.arguments,t,args,0);
     }
-    if key == "soft-wrap.wrap-indicator" {
-        return read_field(data,row.wrap_indicator,raw);
-    }
-    if key == "auto-format" {
-        if raw != "true" && raw != "false" { return false; }
-        row.auto_format = if raw == "true" { 1 } else { 0 };
-    }
-    if key == "indent.unit" {
-        return read_field(data,row.unit,raw) && row.unit.end > row.unit.start && row.unit.end-row.unit.start <= 16;
-    }
-    if key == "indent.tab-width" || key == "text-width" {
-        let width,ok = toml::integer(raw);
-        if !ok || width <= 0 || width > 65535 { return false; }
-        if key == "indent.tab-width" {
-            if width > 16 { return false; }
-            row.tab_width = width;
-        } else { row.text_width = width; }
-    }
-    if key == "formatter.command" { return read_field(data,row.formatter,raw); }
-    if key == "formatter.args" { return read_field(data,row.arguments,raw,0); }
-    true
+    toml::known_field(langconfig::LANGUAGE_FIELDS,key)
 }
 
 fn profile_index(p: Profiles&, name: const u8[:]) -> i64 {
@@ -297,54 +326,51 @@ fn profile_index(p: Profiles&, name: const u8[:]) -> i64 {
     p.rows.len-1
 }
 
-fn load_table(p: Profiles&, source: const u8[:], name: const u8[:], err: u8[>..]&) -> bool {
-    if name.len == 0 { err.append("Missing language name"); return false; }
+fn load_table(p: Profiles&, t: const toml::Tree&, table: i64, err: u8[>..]&) -> bool {
+    let name_id = toml::member(t,table,"name");
+    if !toml::is_table(t,table) || !toml::is_string(t,name_id) {
+        err.append("Missing language name");
+        return false;
+    }
+    let name = toml::text(t,name_id);
     let id = profile_index(p,name);
+    let index = p.order[p.order.len-1];
+    let builtin = if index < LANGUAGES.len { index } else { -1 };
     let row .= p.rows[id];
-    var r = toml::Reader {};
-    var key: u8[>..] = [];
-    while toml::next(source,r) {
-        if r.header {
-            if r.section == "language.auto-pairs" { row.pairs = store_field(p.bytes,""); }
-            continue;
-        }
-        let raw = source[r.start..r.end];
-        if r.section == "language.auto-pairs" {
-            if !add_pair(p.bytes,r.key,raw) { err.append("Invalid language auto-pair"); return false; }
-            row.pairs.end = p.bytes.len;
-            continue;
-        }
-        key.clear();
-        if starts_with(r.section,"language.") { format(key,r.section[9..],"."); }
-        key.append(r.key);
-        if !read_option(row,p.bytes,key,raw) {
-            format(err,"Invalid ",key," for ",name);
+    var i = toml::first(t,table);
+    while i >= 0 {
+        if i != name_id && !read_property(row,p.bytes,t,i,builtin) {
+            let key = toml::name(t,i);
+            let path = if key == "indent" {
+                if row.tab_width <= 0 { "indent.tab-width" } else { "indent.unit" }
+            } else { key };
+            format(err,"Invalid ",path," for ",name);
             return false;
         }
+        i = t.entries[i].next;
     }
-    return !r.error;
+    // A built-in definition can supply required fields. A new language
+    // must supply them itself, even if its file type list is empty.
+    if builtin < 0 && (row.scope.start < 0 || row.extensions.start < 0) {
+        format(err,"Missing ",if row.scope.start < 0 { "scope" } else { "file-types" }," for ",name);
+        return false;
+    }
+    true
+}
+
+fn load_profiles(p: Profiles&, t: const toml::Tree&, err: u8[>..]&) -> bool {
+    let list = toml::member(t,0,"language");
+    if list < 0 { return true; }
+    if !toml::is_array(t,list) { err.append("Expected an array of language tables"); return false; }
+    var i = toml::first(t,list);
+    while i >= 0 {
+        if !load_table(p,t,i,err) { return false; }
+        i = t.entries[i].next;
+    }
+    true
 }
 
 fn load_profiles(p: Profiles&, source: const u8[:], err: u8[>..]&) -> bool {
-    // Defer reading each table until the name is known. TOML doesn't
-    // require the name to precede file-types, comments or formatter.
-    var r = toml::Reader {};
-    var name: u8[>..] = [];
-    var start = -1;
-    while true {
-        let pos = r.pos;
-        let more = toml::next(source,r);
-        if r.error { format(err,"Malformed languages.toml near byte ",r.pos); return false; }
-        if !more || (r.header && !starts_with(r.section,"language.")) {
-            if start >= 0 && !load_table(p,source[start..pos],name,err) { return false; }
-            if !more { break; }
-            start = if r.section == "language" { pos } else { -1 };
-            name.clear();
-        }
-        if start >= 0 && r.section == "language" && r.key == "name" {
-            name.clear();
-            if !toml::decode(source[r.start..r.end],name) { err.append("Invalid language name"); return false; }
-        }
-    }
-    true
+    var t = toml::Tree {};
+    langconfig::add(t,source,err) && load_profiles(p,t,err)
 }

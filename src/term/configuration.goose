@@ -9,7 +9,8 @@ import core.syntax.transport;
 import core.syntax.tree_sitter;
 import loader.editorconfig;
 import loader.workspace_trust;
-import lsp.config;
+import loader.language_config;
+import loader.toml_tree;
 import stdx.path;
 import view.editor;
 import view.document;
@@ -118,10 +119,11 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
         var workspace: u8[>..] = [];
         if !load_settings(c,file,workspace,err,true,settings) { return invalid_config(e,err,preserve); }
     }
-    var user: u8[>..] = [];
-    lsp::language_config(e.cwd,"",local,user);
+    var languages = toml::Tree {};
     var profiles = syntax::Profiles {};
-    if !syntax::load_profiles(profiles,user,err) { return invalid_config(e,err,preserve); }
+    if !langconfig::read(languages,e.cwd,"",local,err) || !syntax::load_profiles(profiles,languages,err) {
+        return invalid_config(e,err,preserve);
+    }
     config::install(e.config,c);
     clear_status(e);
     apply_profiles(e,profiles);

@@ -1148,7 +1148,7 @@ command = "tr"
 args = ["a-z", "A-Z"]
 [[language]]
 name = "rust"
-comment-token = "--"
+comment-tokens = "--"
 ''')
         self.assertIn(os.fsencode(shutil.which("tr")), self.invoke("--health", "custom"))
         for name in ("foo.gx", "empty.gx", "empty.rs", "src/templates/test.py"):
@@ -1170,7 +1170,7 @@ comment-token = "--"
         keys = "ix<esc>:set-language rust<ret>:config-reload<ret><C-c>"
         self.assertEqual(self.snapshot(keys, "empty.gx")["text"], "-- x")
         self.assertEqual(self.snapshot("i<tab><esc>", "empty.rs")["text"], "    ")
-        self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\ncomment-token="!"\n')
+        self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\ncomment-tokens="!"\n')
         self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
         self.assertEqual(self.snapshot("iy<esc>:fmt<ret>", "empty.gx")["text"], "Y")
 
@@ -1255,6 +1255,43 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
         self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "empty.rs", rc=1))
         self.assertIn(b"indent.tab-width", self.invoke("--strict", "--health", "rust", rc=1))
+
+        for override in (
+            b'name="rust"\ncomment-token="!"',
+            b'name="rust"\nindent={tab-width=2}',
+            b'name="rust"\nformatter={args=["x"]}',
+            b'name="rust"\nscope=false',
+            b'name="rust"\nsoft-wrap={enabled=true}',
+            b'name="rust"\nfile-types=[{glob="["}]',
+            b'name="rust"\ninjection-regex="(invalid"',
+            b'name="rust"\nunknown=true',
+            b'name="custom"\nfile-types=["gx"]',
+            b'name="custom"\nscope="source.gx"',
+        ):
+            with self.subTest(override=override):
+                self.file("config/helix/languages.toml", b"[[language]]\n" + override)
+                self.invoke("--strict", "--headless", "empty.rs", rc=1)
+                self.invoke("--strict", "--health", "rust", rc=1)
+
+    def test_language_layer_replacements(self):
+        self.file("x.gx", b"text\n")
+        self.file("config/helix/languages.toml", b"""
+[[language]]
+name = 'custom'
+scope = 'source.gx'
+file-types = ['gx']
+formatter = {command='tr', args=['a-z','A-Z']}
+indent = [2, '  ']
+""")
+        self.file("config/gooselix/languages.toml", b"""
+language = [{name='custom', formatter=['cat'], block-comment-tokens=[['(*','*)']]}]
+""")
+        self.assertEqual(self.snapshot(":fmt<ret>", "x.gx")["text"], "text\n")
+        self.assertEqual(self.snapshot("i<tab><esc>", "x.gx")["text"], "  text\n")
+        self.assertEqual(self.snapshot("%<space>C", "x.gx")["text"], "(* text *)\n")
+        # A partial later indent replaces the entire previous group.
+        self.file("config/gooselix/languages.toml", b"[[language]]\nname='custom'\nindent.unit=' '\n")
+        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "x.gx", rc=1))
 
     def test_search_messages(self):
         self.assertEqual(self.snapshot("/a<ret>n", data=b"a b a\n")["status"], "Wrapped around document")

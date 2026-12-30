@@ -70,7 +70,7 @@ fn main() {
     assert(syntax::language_name(syntax::detect("/tmp/app","#!/usr/bin/env -S python3.11\n")) == "python");
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","#!/usr/bin/env python\n")) == "rust");
     var q = syntax::Profiles {};
-    assert(syntax::load_profiles(q,"[[language]]\nname='custom'\nfile-types=['rs']\nrainbow-brackets=true\n[[language]]\nname='python'\nrainbow-brackets=false\n",err));
+    assert(syntax::load_profiles(q,"[[language]]\nname='custom'\nscope='source.custom'\nfile-types=['rs']\nrainbow-brackets=true\n[[language]]\nname='python'\nrainbow-brackets=false\n",err));
     syntax::install_profiles(q);
     assert(syntax::language_name(syntax::detect("/tmp/app.rs","")) == "custom");
     assert(syntax::language(syntax::language_id("custom")).rainbow_brackets == 1);

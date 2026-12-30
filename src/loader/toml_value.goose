@@ -66,3 +66,20 @@ fn strings(t: const Tree&, id: i64, out: u8[>..]&, sep: u8) -> bool {
     }
     true
 }
+
+fn known_field(fields: const u8[:], key: const u8[:]) -> bool {
+    for name in split(fields,' ') { if key == name { return true; } }
+    false
+}
+
+fn record(t: const Tree&, id: i64, size: i64, fields: const u8[:] = "") -> bool {
+    if is_array(t,id) { return t.entries[id].count <= size; }
+    if !is_table(t,id) { return false; }
+    if fields.len == 0 { return true; }
+    var i = first(t,id);
+    while i >= 0 {
+        if !known_field(fields,name(t,i)) { return false; }
+        i = t.entries[i].next;
+    }
+    true
+}

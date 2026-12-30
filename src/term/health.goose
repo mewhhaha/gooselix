@@ -12,6 +12,8 @@ import dap.config;
 import loader.grammar;
 import lsp.registry;
 import lsp.config;
+import loader.toml_tree;
+import loader.language_config;
 import platform.linux;
 import platform.process;
 import stdx.path;
@@ -218,17 +220,19 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
     if summary { out.push('\n'); }
     if category != "clipboard" {
         var user: u8[>..] = [];
-        lsp::user_languages(user);
+        var tree = toml::Tree {};
         var profiles = syntax::Profiles {};
         var err: u8[>..] = [];
-        if !syntax::load_profiles(profiles,user,err) {
+        if !langconfig::read(tree,"","",false,err) || !syntax::load_profiles(profiles,tree,err) {
             write_stderr("Error parsing user language config\n");
             write_stderr(err);
             write_stderr("\n");
             if strict { return 1; }
             write_stderr("Using default language config\n");
-            user.clear();
-        } else { syntax::install_profiles(profiles); }
+        } else {
+            syntax::install_profiles(profiles);
+            lsp::user_languages(user);
+        }
         if summary || category == "languages" || category == "all-languages" {
             languages(user,category == "all" || category == "all-languages",out);
         } else { language_status(category,user,out); }
