@@ -42,8 +42,8 @@ fn insert_char(e: Editor&, ch: i64) {
     var skipped = false;
     for r in e.ranges {
         inserted.clear();
-        let pos = hx::cursor(e.text,r);
-        let pair,handled = hx::auto_pair_insert(e.text,r,ch,inserted,e.pairs);
+        let pos = hx::cursor(e.text,r,true);
+        let pair,handled = hx::auto_pair_insert(e.text,r,ch,inserted,e.pairs,pos);
         var next = pair;
         if !handled {
             push_utf8(inserted,ch);
@@ -74,7 +74,7 @@ fn insert_mode(e: Editor&, append: bool) {
             let _ = apply(e,t);
         }
         for &r in e.ranges {
-            r = hx::range(hx::lo(r),hx::next_grapheme(e.text,hx::hi(r)));
+            r = hx::range(hx::lo(r),hx::next_grapheme(e.text,hx::hi(r),true));
         }
     } else {
         for &r in e.ranges { r = hx::range(hx::hi(r),hx::lo(r)); }
@@ -114,7 +114,7 @@ fn normal_mode(e: Editor&) {
     try_restore_indent(e);
     if e.restore_cursor {
         for &r in e.ranges {
-            let head = if r.head > r.anchor { hx::prev_grapheme(e.text,r.head) } else { hx::hi(r) };
+            let head = if r.head > r.anchor { hx::prev_grapheme(e.text,r.head,true) } else { hx::hi(r) };
             r = hx::range(hx::lo(r),head);
         }
         normalize(e);
@@ -132,7 +132,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
     var line = hx::LineCursor {};
     var target = 0;
     for r in e.ranges {
-        let pos = hx::cursor(e.text,r);
+        let pos = hx::cursor(e.text,r,true);
         let changed = hx::seek_line(e.text,line,pos,doc.revision);
         let start = line.start;
         let end = line.end;
@@ -147,7 +147,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
                 target = if end_of_line { end } else { hx::skip_space(e.text,start,end) };
                 if !end_of_line && target == end { target = start; }
             }
-            t.selection.push(shifted(hx::put_cursor(e.text,r,target,ext),t.offset));
+            t.selection.push(shifted(hx::put_cursor(e.text,r,target,ext,true),t.offset));
         }
     }
     let _ = apply(e,t);
@@ -170,7 +170,7 @@ fn add_newline(e: Editor&, below: bool) {
     let n = count(e);
     var line = hx::LineCursor {};
     for r in e.ranges {
-        let at = if below { max(hx::lo(r),hx::prev_grapheme(e.text,hx::hi(r))) } else { hx::lo(r) };
+        let at = if below { max(hx::lo(r),hx::hi(r)-1) } else { hx::lo(r) };
         let _ = hx::seek_line(e.text,line,at,e.docs[e.doc].revision);
         let pos = if below { min(line.lf+1,e.text.len) } else { line.start };
         if !hx::edit_fits(t,n*lines.len) { break; }
@@ -267,13 +267,13 @@ fn backspace(e: Editor&) {
     var intersects = false;
     var indent = hx::DedentCursor {};
     for r in e.ranges {
-        let pos = hx::cursor(e.text,r);
+        let pos = hx::cursor(e.text,r,true);
         let dedent = hx::dedent_at(e.text,pos,doc.indent,doc.tab_width,indent,doc.revision);
-        var left = if dedent >= 0 { dedent } else { hx::offset_graphemes(e.text,pos,-count(e)) };
+        var left = if dedent >= 0 { dedent } else { hx::offset_graphemes(e.text,pos,-count(e),true) };
         var right = pos;
         var next = hx::range(delete_mapping(r.anchor,left,right),delete_mapping(r.head,left,right));
         if pos > 0 && dedent < 0 {
-            let deletion,selection,handled = hx::auto_pair_delete(e.text,r,e.pairs);
+            let deletion,selection,handled = hx::auto_pair_delete(e.text,r,e.pairs,pos);
             if handled { left = hx::lo(deletion); right = hx::hi(deletion); next = selection; }
         }
         if e.ranges.len > 1 {
@@ -324,7 +324,7 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
     var first = 0;
     var newline = false;
     for &r,i in e.ranges {
-        let pos = hx::cursor(e.text,r);
+        let pos = hx::cursor(e.text,r,true);
         var left = pos;
         var right = pos;
         if cmd == "kill_to_line_start" {
@@ -341,11 +341,11 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:]) {
                        else { hx::move_word(e.text,r,count,forward,forward,hx::WORD,false) };
             if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
         } else if destinations.len > 0 { right = destinations[i].head; }
-        else { right = hx::offset_graphemes(e.text,pos,count); }
+        else { right = hx::offset_graphemes(e.text,pos,count,true); }
         hx::delete(t,left,right);
         if forward && r.head > r.anchor {
             newline = newline || right == e.text.len;
-            r.head = if r.head == e.text.len { r.head+1 } else { hx::next_grapheme(e.text,r.head) };
+            r.head = if r.head == e.text.len { r.head+1 } else { hx::next_grapheme(e.text,r.head,true) };
         }
     }
     // The extended heads can now intersect a neighbouring cursor.
@@ -360,7 +360,7 @@ fn tab_jumps(e: const Editor&) -> bool {
     var line = hx::LineCursor {};
     var checked = 0;
     for r in e.ranges {
-        let pos = hx::cursor(e.text,r);
+        let pos = hx::cursor(e.text,r,true);
         if hx::seek_line(e.text,line,pos,e.docs[e.doc].revision) { checked = line.start; }
         if hx::skip_space(e.text,checked,pos) < pos { return true; }
         checked = pos;
@@ -386,7 +386,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
         if cmd == "insert_newline" {
             let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
             hx::insert_newline(e.text,e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision);
+                            doc.language >= 0,tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
             // Selection::new merges overlaps in the computed coordinates
             // before ensure_invariants clips the endpoints to EOF.
             t.primary = e.primary;
@@ -395,7 +395,7 @@ fn insert_command(e: Editor&, cmd: const u8[:]) -> bool {
             hx::indent_lines(e.text,e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
                              doc.indent,doc.tab_width,t);
             if e.mode == Mode.Select { e.mode = Mode.Normal; }
-        } else { hx::insert_tab(e.text,e.ranges,1,doc.indent,t); }
+        } else { hx::insert_tab(e.text,e.ranges,1,doc.indent,t,true); }
         let _ = apply(e,t);
     } else { return false; }
     return true;

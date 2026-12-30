@@ -274,7 +274,8 @@ fn dedent(text: const u8[:], pos: i64, style: i64, tab_width: i64) -> i64 {
     return dedent_at(text,pos,style,tab_width,state);
 }
 
-fn insert_tab(text: const u8[:], ranges: const Range[:], count: i64, style: i64, t: Transaction&) {
+fn insert_tab(text: const u8[:], ranges: const Range[:], count: i64, style: i64, t: Transaction&,
+              aligned: bool = false) {
     if count <= 0 { return; }
     let unit = indent_unit(style);
     // Rust aligns to the scalar column, including combining marks. Keep
@@ -282,7 +283,7 @@ fn insert_tab(text: const u8[:], ranges: const Range[:], count: i64, style: i64,
     var previous = 0;
     var column = 0;
     for r in ranges {
-        let pos = cursor(text, r);
+        let pos = cursor(text,r,aligned);
         if style != 0 {
             if pos < previous { previous = 0; column = 0; }
             let start = previous+line_start(text[previous..],pos-previous);
@@ -365,7 +366,7 @@ fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[
 fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const u8[:],
                   style: i64, tab_width: i64, syntax: bool, comment_token: const u8[:],
                   pairs: const Pair[:], t: Transaction&, heuristic: const u8[:] = "hybrid",
-                  continue_comments: bool = false, revision: i64 = -1) {
+                  continue_comments: bool = false, revision: i64 = -1, aligned: bool = false) {
     var tree = IndentTree { revision: revision, .. };
     var last_pos = 0;
     var insertion: u8[>..] = [];
@@ -376,7 +377,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
     var has_indent = false;
     for r in ranges {
         insertion.clear();
-        let pos = cursor(text, r);
+        let pos = cursor(text,r,aligned);
         if seek_line(text,line,pos,revision) {
             first = skip_space(text,line.start,line.end);
             token_len = -1;
@@ -423,7 +424,7 @@ fn insert_newline(text: const u8[:], ranges: const Range[:], line_ending: const 
         t.selection.push(range(anchor, r.head + shift));
         change(t, from, to, insertion);
     }
-    resolve_newlines(text,ranges,t);
+    resolve_newlines(text,ranges,t,aligned);
 }
 
 fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64,
@@ -436,7 +437,8 @@ fn open_lines(text: const u8[:], ranges: const Range[:], below: bool, count: i64
     var line = LineCursor {};
     for r in ranges {
         insertion.clear();
-        let pos = if below { prev_grapheme(text, hi(r)) } else { lo(r) };
+        // Only the line containing the last byte matters here.
+        let pos = if below { max(0,hi(r)-1) } else { lo(r) };
         let changed = seek_line(text,line,pos,revision);
         let start = line.start;
         let end = line.end;

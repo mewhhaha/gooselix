@@ -134,11 +134,12 @@ fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
             hx::change_from(t,hx::lo(r),hx::hi(r),a);
             continue;
         }
-        var pos = hx::cursor(e.text,r);
-        if action != Paste.Cursor {
+        var pos = 0;
+        if action == Paste.Cursor { pos = hx::cursor(e.text,r,true); }
+        else {
             pos = if action == Paste.Before { hx::lo(r) } else { hx::hi(r) };
             if lines {
-                let at = if action == Paste.Before { pos } else { max(hx::lo(r),hx::prev_grapheme(e.text,pos)) };
+                let at = if action == Paste.Before { pos } else { max(hx::lo(r),pos-1) };
                 let _ = hx::seek_line(e.text,line,at,e.docs[e.doc].revision);
                 pos = if action == Paste.Before { line.start } else { min(line.lf+1,e.text.len) };
             }

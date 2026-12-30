@@ -63,6 +63,15 @@ def counted_edits(root):
     for direction in ["T🇦", "f🇦", "t<ret>"]:
         check(root, "%s🇦<ret>" + direction + "d", data=flags+b"\r\n", expected=b"\r\n")
 
+    # Each complete pair is one grapheme, selected by either scalar.
+    pair = "🇦🇧".encode()
+    count = 16384
+    line = pair*count + b"\r\n"
+    check(root, "%s🇦<ret>i(<esc>", data=line, expected=(b"()"+pair)*count + b"\r\n")
+    check(root, "%s🇦<ret>i<backspace><esc>", data=line, expected=pair+b"\r\n")
+    check(root, "%s🇦<ret>i<del><esc>", data=line, expected=b"\r\n")
+    check(root, "%s🇦<ret>yp", data=line, expected=pair*(2*count) + b"\r\n")
+
     # Entry counts, undo snapshots and text bytes have separate limits.
     check(root, "600000o", data=original, message=b"Too many selections", expected=original)
     check(root, "300000o<esc>u", data=original, expected=original)

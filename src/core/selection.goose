@@ -90,8 +90,8 @@ fn cursor(text: const u8[:], r: Range, aligned: bool = false) -> i64 {
     return clamp(r.head, 0, text.len);
 }
 
-fn is_single_grapheme(text: const u8[:], r: Range) -> bool {
-    r.anchor != r.head && next_grapheme(text, lo(r)) == hi(r)
+fn is_single_grapheme(text: const u8[:], r: Range, aligned: bool = false) -> bool {
+    r.anchor != r.head && next_grapheme(text,lo(r),aligned) == hi(r)
 }
 
 fn put_cursor(text: const u8[:], r: Range, pos: i64, extend: bool, aligned: bool = false) -> Range {

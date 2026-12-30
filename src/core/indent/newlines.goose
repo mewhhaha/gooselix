@@ -35,7 +35,7 @@ fn resolve_piece(piece: const u8[:], c: NewlineCursor&, targets: const NewlineEn
 
 fn resolve_newline_group(text: const u8[:], ranges: const Range[:], t: Transaction&,
                          first: i64, past: i64, offset: i64,
-                         targets: NewlineEndpoint[>..]&) {
+                         targets: NewlineEndpoint[>..]&, aligned: bool) {
     targets.clear();
     let start = min(lo(ranges[first]),t.edits[first].start);
     var byte = start;
@@ -54,7 +54,7 @@ fn resolve_newline_group(text: const u8[:], ranges: const Range[:], t: Transacti
         let b = a+scalar_count(text[lo(r)..hi(r)]);
         let anchor = if r.anchor <= r.head { a } else { b };
         let head = if r.anchor <= r.head { b } else { a };
-        let slide = if cursor(text,r) > r.anchor { 0 } else { shift };
+        let slide = if cursor(text,r,aligned) > r.anchor { 0 } else { shift };
         targets.push(NewlineEndpoint { ordinal:anchor+added+slide, endpoint:i*2 });
         targets.push(NewlineEndpoint { ordinal:head+added+shift, endpoint:i*2+1 });
         added += shift+scalar_count(t.data[op.a+local..op.b]);
@@ -85,7 +85,7 @@ fn resolve_newline_group(text: const u8[:], ranges: const Range[:], t: Transacti
     }
 }
 
-fn resolve_newlines(text: const u8[:], ranges: const Range[:], t: Transaction&) {
+fn resolve_newlines(text: const u8[:], ranges: const Range[:], t: Transaction&, aligned: bool) {
     if t.edits.len != ranges.len || t.selection.len != ranges.len { return; }
     var targets: NewlineEndpoint[>..] = [];
     var offset = 0;
@@ -95,15 +95,15 @@ fn resolve_newlines(text: const u8[:], ranges: const Range[:], t: Transaction&) 
     for r,i in ranges {
         let op = t.edits[i];
         if i > 0 && op.start >= hi(ranges[i-1]) {
-            if affected { resolve_newline_group(text,ranges,t,first,i,group_offset,targets); }
+            if affected { resolve_newline_group(text,ranges,t,first,i,group_offset,targets,aligned); }
             first = i;
             group_offset = offset;
             affected = false;
         }
         offset += (op.b-op.a)-(op.end-op.start);
         let crosses_suffix = t.selection[i].head != r.head+offset && hi(r) > op.end;
-        let anchor_deleted = r.anchor > op.start && cursor(text,r) > r.anchor;
+        let anchor_deleted = r.anchor > op.start && cursor(text,r,aligned) > r.anchor;
         if i != first || crosses_suffix || anchor_deleted { affected = true; }
     }
-    if affected { resolve_newline_group(text,ranges,t,first,ranges.len,group_offset,targets); }
+    if affected { resolve_newline_group(text,ranges,t,first,ranges.len,group_offset,targets,aligned); }
 }

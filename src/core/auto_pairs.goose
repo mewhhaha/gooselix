@@ -50,16 +50,16 @@ fn should_close(text: const u8[:], pos: i64, pair: Pair) -> bool {
 
 // An existing closer is skipped one grapheme at a time. This also handles a
 // following CRLF or combining sequence, whose byte length may differ.
-fn skip_auto_pair(text: const u8[:], r: Range) -> Range {
-    let a = if is_single_grapheme(text, r) { next_grapheme(text, r.anchor) } else { r.anchor };
-    return range(a, next_grapheme(text, r.head));
+fn skip_auto_pair(text: const u8[:], r: Range, aligned: bool) -> Range {
+    let a = if is_single_grapheme(text,r,aligned) { next_grapheme(text,r.anchor,aligned) } else { r.anchor };
+    return range(a, next_grapheme(text,r.head,aligned));
 }
 
-fn inserted_auto_pair(text: const u8[:], r: Range, left_len: i64, total: i64) -> Range {
-    let p = cursor(text, r);
+fn inserted_auto_pair(text: const u8[:], r: Range, left_len: i64, total: i64,
+                      p: i64, aligned: bool) -> Range {
     if r.anchor == r.head { return point(p + left_len); }
     let backward = r.head < r.anchor;
-    if is_single_grapheme(text, r) {
+    if is_single_grapheme(text,r,aligned) {
         return with_direction(range(p + left_len, p + total), !backward);
     }
     if backward { return range(r.anchor + total, p + left_len); }
@@ -69,9 +69,11 @@ fn inserted_auto_pair(text: const u8[:], r: Range, left_len: i64, total: i64) ->
 // On success, insert out at cursor(text, r) and use the returned range.
 // An empty insertion is a handled skip. A false result leaves out untouched
 // and asks the caller to perform the normal single-character insertion.
+// Pass the normalized cursor byte when the caller has already computed it.
 fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&,
-                    pairs: const Pair[:]) -> Range, bool {
-    let p = cursor(text, r);
+                    pairs: const Pair[:], at: i64 = -1) -> Range, bool {
+    let aligned = at >= 0;
+    let p = if aligned { at } else { cursor(text,r) };
     let candidate, found = auto_pair_for(ch, pairs);
     var pair = candidate;
     if !found {
@@ -79,27 +81,26 @@ fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&,
         pair = Pair { open: ch, close: ch };
     }
     if ch == pair.close && char_at(text, p) == pair.close {
-        return skip_auto_pair(text, r), true;
+        return skip_auto_pair(text,r,aligned), true;
     }
     if ch != pair.open || !should_close(text, p, pair) { return r, false; }
     let start = out.len;
     push_utf8(out, pair.open);
     let left_len = out.len - start;
     push_utf8(out, pair.close);
-    return inserted_auto_pair(text, r, left_len, out.len - start), true;
+    return inserted_auto_pair(text,r,left_len,out.len-start,p,aligned), true;
 }
 
 fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&) -> Range, bool {
     return auto_pair_insert(text, r, ch, out, DEFAULT_PAIRS);
 }
 
-fn handle_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
-    let p = cursor(text, r);
-    let start = prev_grapheme(text, p);
-    let end = next_grapheme(text, p);
+fn handle_pair_delete(text: const u8[:], r: Range, p: i64, aligned: bool) -> Range, Range, bool {
+    let start = prev_grapheme(text,p,aligned);
+    let end = next_grapheme(text,p,aligned);
     let removed = end - start;
-    let single = is_single_grapheme(text, r);
-    let next_head = max(0, next_grapheme(text, r.head) - removed);
+    let single = is_single_grapheme(text,r,aligned);
+    let next_head = max(0, next_grapheme(text,r.head,aligned) - removed);
     var next_anchor = r.anchor;
     if single {
         // Helix subtracts the number of scalars on the *opposite* side
@@ -119,18 +120,19 @@ fn handle_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
     return range(start, end), range(next_anchor, next_head), true;
 }
 
-fn auto_pair_delete(text: const u8[:], r: Range, pairs: const Pair[:]) -> Range, Range, bool {
-    let p = cursor(text, r);
+fn auto_pair_delete(text: const u8[:], r: Range, pairs: const Pair[:], at: i64 = -1) -> Range, Range, bool {
+    let aligned = at >= 0;
+    let p = if aligned { at } else { cursor(text,r) };
     if p == 0 || p >= text.len { return point(p), r, false; }
-    if between_auto_pair(text, p, pairs, true) { return handle_pair_delete(text, r); }
+    if between_auto_pair(text, p, pairs, true) { return handle_pair_delete(text,r,p,aligned); }
     if char_is_space(char_before(text, p)) && char_is_space(char_at(text, p)) {
-        let before = prev_grapheme(text, p);
-        let after = next_grapheme(text, p);
+        let before = prev_grapheme(text,p,aligned);
+        let after = next_grapheme(text,p,aligned);
         if before > 0 && after < text.len {
-            let outer = char_at(text, prev_grapheme(text, before));
+            let outer = char_at(text, prev_grapheme(text,before,true));
             let pair, ok = auto_pair_for(outer, pairs);
             if ok && pair.open == outer && pair.close == char_at(text, after) {
-                return handle_pair_delete(text, r);
+                return handle_pair_delete(text,r,p,aligned);
             }
         }
     }

@@ -6,6 +6,7 @@ Use --reference for a Helix checkout or --oracle to reuse its compiled adapter.
 """
 
 import argparse
+import json
 import os
 import random
 import subprocess
@@ -17,6 +18,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_flag_edits": "7477042945a4aa2bfcdb51330b9bd6c2ebbf0fbc027d1bebbf3acfb2109ff019",
     "multi_flags": "0dca2ae5ab17fd8dfe2e0e17cc7a25a071d6f234dfe437c2d299cc97b6ce90f5",
     "multi_sticky": "b8c63b56433a77031db481348031ce8e374a02c2f5d57cae0f82f4cbde8ef50d",
     "multi_lines": "66fea9c77f0743e5de5ab23c42ec371c56a61ea8bc5ad25f937090c59c101487",
@@ -347,12 +349,18 @@ def multi_reorder():
         }
 
 
-def multi_flags():
+def flag_cases(edits):
     # Pair boundaries depend on the parity of all preceding regional
     # indicators. Prepend and Extend scalars attach to the same cluster.
-    rng = random.Random(723615)
+    rng = random.Random(451736 if edits else 723615)
     edges = ["", " ", "\r\n", "\u0600", "\u200d", "á", "́", "\u0600\u0600", "🙂", "\n"]
     commands = [
+        "ia<esc>", "i(<esc>", "aX<esc>", "i<backspace><esc>", "i<del><esc>",
+        "i<ret><esc>", "i<tab><esc>", "o<esc>", "O<esc>", "i<C-w><esc>", "i<C-u><esc>",
+        "i🇦<esc>", "a🇧<esc>", "i🇦🇧<esc>", "c🇨<esc>", "r🇦", "I(<esc>", "A<esc>",
+        "i(<backspace><esc>", "i<space><esc>", "a<ret><esc>", "a<backspace><esc>",
+        "a<del><esc>", "a<tab><esc>", "a<space><esc>", "yP", "yp", "yR", "[<space>", "]<space>",
+    ] if edits else [
         "j", "k", "C", "<A-C>", "h", "l", "gh", "gl", "ge", "gg", "gs", "gx",
         "w", "b", "e", "W", "B", "E", "]p", "[p", "miw", "maw", "mip", "map",
         "f🇧", "F🇨", "t🇦", "T🇧", "f<ret>", "t<ret>", "T<ret>", "F<ret>", ";", "rζ",
@@ -369,15 +377,35 @@ def multi_flags():
         else:
             ranges = [[0, len(text.encode())]]
             prefix = rng.choice(["s.<ret>", "s(?s).<ret>", "s🇦<ret>", "s🇦🇧<ret>"])
-        keys = prefix + rng.choice(["", "v"]) + rng.choice(["", "", "2", "7"]) + rng.choice(commands)
+        keys = prefix + rng.choice(["", "v"])
+        if not edits:
+            keys += rng.choice(["", "", "2", "7"])
+        keys += rng.choice(commands)
         if i % 5 == 0:
-            keys += rng.choice([";", "d", "<A-;>", "w", "vge", "l"])
+            keys += rng.choice([";", "d", "<A-;>", "w", "u", "uU", "l"] if edits
+                               else [";", "d", "<A-;>", "w", "vge", "l"])
         yield {
             "input": text,
             "ranges": ranges,
             "primary": rng.randrange(len(ranges)),
             "keys": keys,
         }
+
+
+def multi_flags():
+    return flag_cases(False)
+
+
+# The pinned Rust debug build panics in graphemes.rs on these Backspace
+# inputs. Check invariants separately as there is no reference result.
+FLAG_RECOVERY = {
+    236, 360, 363, 747, 776, 987, 1176, 1240, 1846, 1874,
+    2394, 2471, 2826, 2889, 3214, 3543, 3764, 3957, 3963, 4011,
+}
+
+
+def multi_flag_edits():
+    return (case for i, case in enumerate(flag_cases(True)) if i not in FLAG_RECOVERY)
 
 
 def multi_sticky():
@@ -1150,6 +1178,32 @@ def registers():
 # fmt: on
 
 
+def flag_recovery(adapter, work):
+    cases = [case for i, case in enumerate(flag_cases(True)) if i in FLAG_RECOVERY]
+    # Two flips restore the direction and also re-run grapheme alignment.
+    flips = [dict(case, keys=case["keys"] + "<A-;><A-;>") for case in cases]
+    data = subprocess.check_output(
+        [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
+        cwd=work,
+        input=adapter.wire(cases + flips),
+    )
+    states = [json.loads(line) for line in data.splitlines()]
+    for case, state, flipped in zip(cases, states[: len(cases)], states[len(cases) :], strict=True):
+        assert "<backspace>" in case["keys"]
+        assert state["mode"] == "normal" and not state["error"], (case, state)
+        for field in ("text", "selections", "index"):
+            assert state[field] == flipped[field], (case, state, flipped)
+        assert 0 <= state["index"] < len(state["selections"])
+        text = state["text"].encode()
+        previous = 0
+        for anchor, head in state["selections"]:
+            assert previous <= min(anchor, head) <= max(anchor, head) <= len(text)
+            text[:anchor].decode()
+            text[:head].decode()
+            previous = max(anchor, head)
+    print(f"{len(cases)} flag Backspace recovery checks passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
@@ -1188,6 +1242,7 @@ def main():
             multi_lines,
             multi_sticky,
             multi_flags,
+            multi_flag_edits,
             multi_reorder,
             multi_format,
             multi_delete,
@@ -1201,6 +1256,7 @@ def main():
         ):
             name = group.__name__
             check(name, list(group()), differential, oracle, work, EXPECTED[name])
+        flag_recovery(differential, work)
         # Prevent provider discovery from accessing the host clipboard.
         with patch.dict(
             os.environ, PATH=str(work), DISPLAY="", WAYLAND_DISPLAY="", TMUX=""
