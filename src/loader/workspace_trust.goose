@@ -6,6 +6,7 @@ import stdx.string_list;
 import stdx.path;
 import stdx.directory;
 import stdx.file_digest;
+import stdx.fs;
 import view.encoding;
 import stdx.env;
 import stdx.wtime.digest;
@@ -24,12 +25,26 @@ fn storage(root: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
+// Only retain the inputs that the caller will parse. Status checks
+// and trust grants still stream the entire directory without copies.
+root struct Files {
+    want_config: bool = false,
+    want_languages: bool = false,
+    config: u8[>..] = [],
+    languages: u8[>..] = [],
+}
+
+fn clear(files: Files&) {
+    files.config.clear();
+    files.languages.clear();
+}
+
 struct Level { path_len: i64, pos: i64, end: i64 }
 
 // Directory enumeration is sorted per component, just like PathBuf::sort.
 // Symlinks to files contribute the target's contents, never descend into
 // a symlinked directory.
-fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..]&) -> bool {
+fn hash(root: const u8[:], out: u8[>..]&, files: Files&) -> bool {
     var folder: u8[>..] = [];
     path::join(root,".helix",folder);
     let meta = path::metadata(folder);
@@ -72,7 +87,12 @@ fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..
             encoding::append_lossy(name[relative..],label);
             disk::hash_length(state,label.len);
             wrt::sha256_update(state,label);
-            if !disk::hash_file(state,name,true,name[relative..] == capture,snapshot) { return false; }
+            if files.want_config && name[relative..] == "config.toml" {
+                if !disk::hash_file(state,name,true,true,files.config) { return false; }
+            } else {
+                let keep = files.want_languages && name[relative..] == "languages.toml";
+                if !disk::hash_file(state,name,true,keep,files.languages) { return false; }
+            }
         }
     }
     if state.length > 0 {
@@ -84,10 +104,10 @@ fn hash(root: const u8[:], out: u8[>..]&, capture: const u8[:], snapshot: u8[>..
     return true;
 }
 
-// Use the very bytes covered by the trust record when loading executable
-// grammar sources. A second read could observe a different file.
-fn snapshot_status(root: const u8[:], capture: const u8[:], snapshot: u8[>..]&) -> Status {
-    snapshot.clear();
+// Use the bytes covered by the trust record for keymaps, language
+// settings and grammar sources. A second read may see a different file.
+fn snapshot_status(root: const u8[:], files: Files&) -> Status {
+    clear(files);
     var file: u8[>..] = [];
     var record: u8[>..] = [];
     if !storage(root,file) || !read_file(file,record) { return Status.Untrusted; }
@@ -104,16 +124,35 @@ fn snapshot_status(root: const u8[:], capture: const u8[:], snapshot: u8[>..]&) 
     if !path_ok { return Status.Untrusted; }
     if excluded { return Status.Excluded; }
     var current: u8[>..] = [];
-    if !hash(root,current,capture,snapshot) || current != expected {
-        snapshot.clear();
+    if !hash(root,current,files) || current != expected {
+        clear(files);
         return Status.Stale;
     }
     return Status.Trusted;
 }
 
+// A user glob or the insecure policy can grant access without a
+// matching record. Only load these files after checking that policy.
+fn read_local(root: const u8[:], relative: const u8[:], data: u8[>..]&, err: u8[>..]&) -> bool {
+    var file: u8[>..] = [];
+    path::join(root,relative,file);
+    let meta = path::metadata(file);
+    if !meta.exists { return true; }
+    if path::regular(meta) && disk::read(file,meta,data) { return true; }
+    format(err,"Failed to read ",file);
+    false
+}
+
+fn read_implicit(root: const u8[:], files: Files&, err: u8[>..]&) -> bool {
+    clear(files);
+    if files.want_config && !read_local(root,".helix/config.toml",files.config,err) { return false; }
+    if files.want_languages && !read_local(root,".helix/languages.toml",files.languages,err) { return false; }
+    true
+}
+
 fn status(root: const u8[:]) -> Status {
-    var unused: u8[>..] = [];
-    return snapshot_status(root,"",unused);
+    var unused = Files {};
+    return snapshot_status(root,unused);
 }
 
 fn change(root: const u8[:], command: const u8[:]) -> bool {
@@ -122,8 +161,8 @@ fn change(root: const u8[:], command: const u8[:]) -> bool {
     if command == "workspace-untrust" { return !file_exists(file) || delete_file(file); }
     let excluded = command == "workspace-exclude";
     var digest: u8[>..] = [];
-    var unused: u8[>..] = [];
-    if !excluded && !hash(root,digest,"",unused) { return false; }
+    var unused = Files {};
+    if !excluded && !hash(root,digest,unused) { return false; }
     var contents: u8[>..] = [];
     format(contents,"path = ",root,"\n");
     if digest.len > 0 { format(contents,"hash = ",digest,"\n"); }

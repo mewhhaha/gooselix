@@ -248,7 +248,11 @@ differs from byte ordering of the whole path. Reopen each grant in another
 process and compare the results with `helix_loader::workspace_trust` using
 `python3 -B tests/workspace_trust.py --reference-dir ../helix/target/debug/deps`
 after building `build/test_core_walk`. The editor hashes regular files in
-32 KiB chunks, keeping a copy only of a requested configuration file.
+32 KiB chunks. It retains only the requested configuration files from
+that pass. The editor parses both settings and languages from those
+verified bytes. Grammar commands request just the language file.
+The tests compare each retained file byte for byte before and after a
+workspace change and after exclusion.
 `make test-limits` adds a folder with more than 20 MiB of data, including
 one file larger than the 16 MiB reserve. It also checks a 17 MiB grammar
 header. A change to its last byte triggers a rebuild even if its length and

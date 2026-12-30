@@ -20,10 +20,8 @@ import term.config.load;
 import term.settings;
 import view.theme;
 
-fn load_settings(c: Config&, file: const u8[:], src: u8[>..]&, err: u8[>..]&,
+fn load_settings(c: Config&, file: const u8[:], src: const u8[:], err: u8[>..]&,
                  local: bool = false, user: const u8[:] = "") -> bool {
-    if !file_exists(file) { return true; }
-    if !read_file(file,src) { format(err,"Failed to read ",file); return false; }
     var message: u8[>..] = [];
     let ok = if local { config::load_workspace(c,user,src,message) } else { config::load(c,src,message) };
     if !ok {
@@ -80,11 +78,16 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     config::terminal_defaults(c);
     c.view.cell_width = e.config.view.cell_width;
     c.view.cell_height = e.config.view.cell_height;
-    let state = trust::status(e.root);
     // Keep a working session on a bad reload unless its trust was revoked.
     var settings: u8[>..] = [];
     var config_file: u8[>..] = [];
     config_file.append(c.config_file);
+    // Config::load_default reads the global file first. A missing file
+    // selects defaults even for a trusted project with a local keymap.
+    // The language loader below has its own startup path.
+    let global = file_exists(config_file);
+    var project = trust::Files { want_config:global, want_languages:true, .. };
+    let state = trust::snapshot_status(e.root,project);
     if reload {
         // Startup can use defaults without a config. A refresh reports
         // the missing file and leaves the working configuration intact.
@@ -95,25 +98,30 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
             return invalid_config(e,err,!e.local_trust || state == trust::Status.Trusted);
         }
     }
-    if !load_settings(c,config_file,settings,err) {
+    if global && !read_file(config_file,settings) {
+        format(err,"Failed to read ",config_file);
+        return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
+    }
+    if global && !load_settings(c,config_file,settings,err) {
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
     let local,servers = trust::allowed(c,e.root,state);
     let preserve = reload && e.local_trust == local && e.server_trust == servers;
     e.local_trust = local;
     e.server_trust = servers;
-    // Config::load_default reads the global file first. A missing file
-    // selects built-in defaults, even if a trusted project has a keymap.
-    // The language loader below has its own startup path.
-    if local && file_exists(config_file) {
+    if local && state != trust::Status.Trusted && !trust::read_implicit(e.root,project,err) {
+        return invalid_config(e,err,preserve);
+    }
+    if project.config.len > 0 {
         var file: u8[>..] = [];
         path::join(e.root,".helix/config.toml",file);
-        var workspace: u8[>..] = [];
-        if !load_settings(c,file,workspace,err,true,settings) { return invalid_config(e,err,preserve); }
+        if !load_settings(c,file,project.config,err,true,settings) { return invalid_config(e,err,preserve); }
     }
     var languages = toml::Tree {};
     var profiles = syntax::Profiles {};
-    if !langconfig::read(languages,e.cwd,"",local,err) || !syntax::load_profiles(profiles,languages,err) {
+    if !langconfig::read(languages,e.cwd,"",false,err) ||
+       (project.languages.len > 0 && !langconfig::add(languages,project.languages,err)) ||
+       !syntax::load_profiles(profiles,languages,err) {
         return invalid_config(e,err,preserve);
     }
     // Application::refresh_config re-detects document properties before

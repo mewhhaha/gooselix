@@ -172,9 +172,9 @@ fn settings(plan: Plan&) -> bool {
     path::workspace(cwd,root);
     path::join(root,".helix/languages.toml",local);
     if path::regular(path::metadata(local)) {
-        var text: u8[>..] = [];
-        if trust::snapshot_status(root,"languages.toml",text) == trust::Status.Trusted {
-            if !langconfig::add(tree,text,err) { return false; }
+        var project = trust::Files { want_languages:true, .. };
+        if trust::snapshot_status(root,project) == trust::Status.Trusted {
+            if !langconfig::add(tree,project.languages,err) { return false; }
         } else {
             print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",
                   "`:workspace-trust` from an interactive helix session in this workspace to opt in.");

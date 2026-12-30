@@ -1,4 +1,5 @@
 import os;
+import binary;
 import loader.walk;
 import loader.workspace_trust;
 import loader.ignore;
@@ -33,8 +34,17 @@ fn trust_records(command: const u8[:], out: u8[>..]&) {
     var input: u8[>..] = [];
     read_stdin(input);
     if command == "globs" { trust_globs(input,out); return; }
+    var files = trust::Files { want_config:command == "both", want_languages:true, .. };
     for root in split(input,0) {
         if root.len == 0 { continue; }
+        if command == "both" || command == "languages" {
+            let _ = trust::snapshot_status(root,files);
+            binary::write_u64le(out,files.config.len as u64);
+            out.append(files.config);
+            binary::write_u64le(out,files.languages.len as u64);
+            out.append(files.languages);
+            continue;
+        }
         if command != "status" && !trust::change(root,command) {
             out.append("Error\n");
             continue;

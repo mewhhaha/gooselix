@@ -63,6 +63,10 @@ def fixtures(root, large):
         file = directory / item
         file.parent.mkdir(exist_ok=True, parents=True)
         file.write_bytes(item.encode())
+    (directory / "config.toml").write_text('editor.line-number = "relative"\n')
+    (directory / "languages.toml").write_text('[[language]]\nname = "rust"\n')
+    (directory / "a/config.toml").write_text("# nested config\n")
+    (directory / "a/languages.toml").write_text("# nested languages\n")
     unusual = config("line separators")
     unusual.mkdir()
     for name in [b"new\nline", b"new", b"line", b"\t control\r", b"bad\xff", b"bad\xfe",
@@ -163,6 +167,22 @@ def verify(binary, deps, large):
 
         check_globs(commands, base)
 
+        def snapshots(approved):
+            env = dict(HOME=str(base), XDG_DATA_HOME=str(base / "home-0"))
+            for fields in ("both", "languages"):
+                data = subprocess.check_output([*commands[0], fields], input=cases, cwd=base, env=env, timeout=30)
+                pos = 0
+                for root in roots:
+                    for name in ("config.toml", "languages.toml"):
+                        file = root / ".helix" / name
+                        capture = fields == "both" or name == "languages.toml"
+                        want = file.read_bytes() if root in approved and capture and file.is_file() else b""
+                        size = int.from_bytes(data[pos:pos + 8], "little")
+                        pos += 8
+                        assert data[pos:pos + size] == want, (fields, root, name, size, len(want))
+                        pos += size
+                assert pos == len(data)
+
         def check(action, expected, stored):
             for i, command in enumerate(commands):
                 home = base / f"home-{i}"
@@ -181,15 +201,18 @@ def verify(binary, deps, large):
         initial = {root: record(root, False) for root in roots}
         check("workspace-trust", "Trusted", initial)
         check("status", "Trusted", initial)
+        snapshots(set(roots))
         (base / "outside").write_bytes(b"second")
         (base / "line separators/.helix/new\nline").write_bytes(b"updated")
         (base / "nested/.helix/a/y").unlink()
         (base / "empty/.helix/config.toml").write_bytes(b"")
         changed = {"empty", "nested", "line separators", "links", "linked"}
         check("status", {r: "Stale" if r.name in changed else "Trusted" for r in roots}, initial)
+        snapshots({r for r in roots if r.name not in changed})
         excluded = {root: record(root, True) for root in roots}
         check("workspace-exclude", "Excluded", excluded)
         check("status", "Excluded", excluded)
+        snapshots(set())
         check("workspace-untrust", "Untrusted", {})
         print(f"{7 * len(roots)} workspace trust checks passed in {len(roots)} directories")
 
