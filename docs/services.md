@@ -205,9 +205,11 @@ File creation, renaming and deletion affect the filesystem immediately. Followin
 
 Starting a debugger checks the workspace of the active file. An explicit workspace exclusion takes precedence over implicit trust. With `workspace-trust.level = "none"`, a changed `.helix` directory invalidates the grant for debugging. Language servers may continue running. Review the changes before renewing the grant with `:workspace-trust`.
 
+[Debugger command tests](../tests/dap_commands.py) cover endpoint bytes, ports, IPv6 scope IDs and pre-launch errors. Add `--rustc --reference /path/to/helix/hx` to compare directly with `std::net::SocketAddr` and both editors in a pseudo-terminal. These checks do not open network connections.
+
 A typed `:debug-start` or `:debug-remote` supersedes any adapter still initializing. It leaves an active target available until initialization succeeds. The template picker rejects overlapping launches. `Space G t` cancels a pending startup first. Use it again to terminate an active session.
 
-For a listening adapter, supply a numeric IPv4 address or a bracketed IPv6 address and its port. For example, `:debug-remote [::1]:5678 attach` selects the `attach` template on IPv6 loopback. Scoped IPv6 addresses use a numeric interface index inside the brackets. The name `localhost` selects IPv4 loopback.
+For a listening adapter, supply a numeric IPv4 address or a bracketed IPv6 address and its port. For example, `:debug-remote [::1]:5678 attach` selects the `attach` template on IPv6 loopback. Scoped IPv6 addresses use a numeric interface index inside the brackets. As in Helix, `127.0.0.1` and `[::1]` select loopback. DNS names and `localhost` are rejected before the workspace trust decision. The language still needs a debugger template for a remote session.
 
 TCP connections are nonblocking. A spawned debugger has up to five seconds to start listening. Gooselix retries a refused connection during that interval and reports the child’s exit status if it quits early. An explicit `:debug-remote` address must already be listening. If it refuses the connection, the error appears immediately. Breakpoint edits during configuration are coalesced by source path. The debugger receives `configurationDone` after the latest request for every path has settled.
 
@@ -250,6 +252,7 @@ Build with goose-to-wasm and wtime using the repository Makefile. The following 
 ```sh
 make build/hx build/test_services build/test_review
 build/test_services --allow-files / --allow-env '*' --
+python3 -B tests/dap_commands.py
 python3 -B tests/services/integration.py
 python3 -B tests/services/hunks.py
 python3 -B tests/services/diagnostic_sources.py
@@ -314,6 +317,6 @@ The ordered workspace tests compare the filesystem immediately after the request
 - Rename and delete handle files, directories and symbolic links. Creation is limited to regular files. Deleting a nonempty directory requires `recursive: true`. Recursive deletion walks open directories by file descriptor, removes symlinks themselves, and refuses to traverse onto another device. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - External URLs require a desktop opener in interactive use. Workspace symbols are limited by the build’s document and result storage. A structural declaration scan handles missing grammars, parser timeouts and files exceeding the installed helper’s [source limit](terminal.md#optional-native-grammars). The per-picker cache retains up to 64 MiB of decoded text, 250,000 definitions and 8,192 files, with smaller limits on builds with small stacks.
-- DAP TCP endpoints support numeric addresses and `localhost`. Other DNS names are unsupported. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. As in this Helix fork, the editor ignores environment overrides in these requests. Breakpoints persist across debugging sessions for the lifetime of the editor.
+- DAP TCP endpoints require numeric addresses. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. As in this Helix fork, the editor ignores environment overrides in these requests. Breakpoints persist across debugging sessions for the lifetime of the editor.
 - Git uses the installed Git CLI. Small files are compared by the editor after a debounce. If the system cannot fork a background worker, the editor computes that comparison locally. The picker reads changed submodule commits and probes dirty checkouts one level deep. It limits discovery to 1,024 submodules and 128 KiB of configuration metadata. If a baseline, its line index or the complete set of hunks cannot fit in the build’s memory budget, the editor leaves that diff unavailable. The language server and debugger use sampled line positions when a full line index would be too large. Worktree rename detection uses bounded reads of 64 MiB with a 32 MiB comparison budget. It can show a deletion and an untracked file separately when those limits are exceeded. Diagnostics for invalid Git revisions can differ from the Rust libraries.
 - Review locking requires Linux `/proc/self/fd`.

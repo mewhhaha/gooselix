@@ -275,14 +275,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         if cmd == "debug-start" || cmd == "debug-remote" {
             // The debug adapter parses the target, template and parameters
             // separately. Do not lose the original token boundaries.
-            let first = if cmd == "debug-remote" { 1 } else { 0 };
-            for _,i in args.items {
-                let item = reg::get(args,i);
-                if i == first && i == n-1 && starts_with(trim(item),"{") {
-                    if i > 0 { arguments.push(' '); }
-                    arguments.append(item);
-                } else { cmdline::push_quoted(arguments,item); }
-            }
+            for _,i in args.items { cmdline::push_quoted(arguments,reg::get(args,i)); }
         } else { reg::join(args," ",arguments); }
         request(e,cmd,arguments);
     }

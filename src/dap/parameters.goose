@@ -31,24 +31,24 @@ fn cancel_parameters() {
 }
 
 fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
-    if !permitted {
-        var denied: u8[>..] = [];
-        if command.len > 0 { format(denied, "'", command, "': "); }
-        denied.append("Workspace is not trusted. Run \x60:workspace-trust\x60 to enable the debug adapter.");
-        svc::status(denied, event::Severity.Error);
-        return;
-    }
     var config = Config {};
-    read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
-    if !start_params(config, arg, remote, svc::buffer.path, svc::buffer.cwd) {
-        var message: u8[>..] = [];
-        if command.len > 0 { format(message, "'", command, "': "); }
-        if config.error.len > 0 { message.append(config.error); }
-        else { message.append("Invalid debug configuration"); }
-        svc::status(message, event::Severity.Error);
-        return;
+    let pos = endpoint(config, arg, remote);
+    if pos >= 0 {
+        if permitted {
+            read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
+            if launch_params(config, arg[pos..], svc::buffer.path, svc::buffer.cwd) {
+                start_adapter(config, svc::buffer.cwd);
+                return;
+            }
+        } else {
+            config.error.append("Workspace is not trusted. Run \x60:workspace-trust\x60 to enable the debug adapter.");
+        }
     }
-    start_adapter(config, svc::buffer.cwd);
+    var message: u8[>..] = [];
+    if command.len > 0 { format(message, "'", command, "': "); }
+    if config.error.len > 0 { message.append(config.error); }
+    else { message.append("Invalid debug configuration"); }
+    svc::status(message, event::Severity.Error);
 }
 
 fn next_parameter() {

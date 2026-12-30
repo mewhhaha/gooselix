@@ -66,9 +66,8 @@ fn ipv6(text: const u8[:], bytes: u8[..16]&) -> bool {
 
 // Return the numeric IPv6 scope ID, zero for an unscoped address, or
 // -1 on malformed input. Bytes are in network order for sockaddr_in[6].
-fn address(host: const u8[:], bytes: u8[..16]&) -> i64 {
+fn numeric_address(host: const u8[:], bytes: u8[..16]&) -> i64 {
     bytes.clear();
-    if host == "localhost" { bytes.append([127,0,0,1]); return 0; }
     if host.len < 4 || host[0] != '[' || host[host.len-1] != ']' {
         return if ipv4(host,bytes) { 0 } else { -1 };
     }
@@ -77,4 +76,13 @@ fn address(host: const u8[:], bytes: u8[..16]&) -> i64 {
     if at < 0 { return if ipv6(inside,bytes) { 0 } else { -1 }; }
     if !ipv6(inside[..at],bytes) { return -1; }
     unsigned(inside[at+1..],4294967295)
+}
+
+// The process API also accepts the loopback alias. The typed debugger
+// command uses numeric_address to match Rust's SocketAddr directly.
+fn address(host: const u8[:], bytes: u8[..16]&) -> i64 {
+    if host != "localhost" { return numeric_address(host, bytes); }
+    bytes.clear();
+    bytes.append([127,0,0,1]);
+    0
 }

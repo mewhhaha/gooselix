@@ -3137,6 +3137,24 @@ fn test_language_server(root: const u8[:]) {
     print("Language server integration passed");
 }
 
+// Compare :debug-remote argument parsing without opening a socket.
+fn debug_address_cases() {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var out: u8[>..] = [];
+    for text in split(input, 0) {
+        if text.len == 0 { continue; }
+        var config = dap::Config {};
+        if !dap::parse_address(config, text) { out.append("-\n"); continue; }
+        var bytes: u8[..16] = [];
+        let scope = net::address(config.host,bytes);
+        format(out,config.port,"/",scope);
+        for b in bytes { format(out,"/",b as i64); }
+        out.push('\n');
+    }
+    assert(unix::write_all(1,out));
+}
+
 fn test_adapter_config() {
     var c = dap::Config {};
     configure_adapter(c, "rust", "");
@@ -3144,8 +3162,8 @@ fn test_adapter_config() {
     assert(c.request == "launch" && c.params == "{\"cwd\":\"/project\",\"program\":\"/bin/demo app\"}");
     var d = dap::Config {};
     configure_adapter(d, "rust", "");
-    assert(dap::start_params(d, "localhost:12345 attach 187", true, "/test.rs", "/project"));
-    assert(d.tcp && d.host == "localhost" && d.port == 12345 && d.request == "attach");
+    assert(dap::start_params(d, "127.0.0.1:12345 attach 187", true, "/test.rs", "/project"));
+    assert(d.tcp && d.host == "127.0.0.1" && d.port == 12345 && d.request == "attach");
     assert(d.params == "{\"cwd\":\"/project\",\"pid\":187}");
     var go = dap::Config {};
     configure_adapter(go, "go", "");
@@ -6353,6 +6371,7 @@ fn test_transactions() {
 fn main() {
     if arg_count() > 1 {
         let av = args();
+        if av[1] == "--debug-addresses" { debug_address_cases(); return; }
         if av[1] == "--diagnostic-sources" { diagnostic_source_cases(); return; }
         if av[1] == "--snippets" { snippet_cases(); return; }
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }

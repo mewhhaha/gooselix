@@ -201,7 +201,7 @@ fn parse_address(c: Config&, address: const u8[:]) -> bool {
     if at < 1 { return false; }
     let port = net::unsigned(address[at+1..],65535);
     var bytes: u8[..16] = [];
-    if port <= 0 || net::address(address[..at],bytes) < 0 { return false; }
+    if port < 0 || net::numeric_address(address[..at],bytes) < 0 { return false; }
     c.tcp = true;
     c.host.clear();
     c.host.append(address[..at]);
@@ -209,17 +209,43 @@ fn parse_address(c: Config&, address: const u8[:]) -> bool {
     true
 }
 
+// debug_remote parses the optional SocketAddr before dap_start_impl
+// applies workspace trust and looks up a language adapter.
+fn endpoint(c: Config&, input: const u8[:], remote: bool) -> i64 {
+    if !remote || trim(input).len == 0 { return 0; }
+    var token: u8[>..] = [];
+    var error: u8[>..] = [];
+    var pos = 0;
+    let item = cmdline::next_token(input, pos, false, true, token, error);
+    if item.kind == cmdline::TokenKind.Invalid || !parse_address(c, token) {
+        c.error.append("invalid socket address syntax");
+        return -1;
+    }
+    pos
+}
+
 fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:], cwd: const u8[:]) -> bool {
+    let pos = endpoint(c, input, remote);
+    pos >= 0 && launch_params(c, input[pos..], file, cwd)
+}
+
+fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u8[:]) -> bool {
     if c.error.len > 0 { return false; }
     var token: u8[>..] = [];
     var error: u8[>..] = [];
     var pos = 0;
-    if remote && trim(input).len > 0 {
-        let _ = cmdline::next_token(input, pos, false, true, token, error);
-        if !parse_address(c, token) { c.error.append("invalid socket address syntax"); return false; }
+    let raw = trim(input);
+    if c.host.len > 0 {
+        // A server connection still uses the language's templates. The
+        // programmatic service API can also supply a complete JSON request.
+        if !c.configured && c.program.len == 0 && !starts_with(raw, "{") {
+            c.error.append("No debug adapter available for language");
+            return false;
+        }
+        c.tcp = true;
     } else {
         if c.program.len == 0 {
-            if c.name.len > 0 { format(c.error, "No command configured for debug adapter '", c.name, "'"); }
+            if c.configured { format(c.error, "No command configured for debug adapter '", c.name, "'"); }
             else { c.error.append("No debug adapter available for language"); }
             return false;
         }
@@ -231,12 +257,11 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
             c.error.append("TCP debug adapter requires a port-arg");
             return false;
         }
-        if !c.tcp && c.transport.len > 0 && c.transport != "stdio" {
+        if !c.tcp && c.transport != "stdio" {
             format(c.error, "Unsupported debug adapter transport '", c.transport, "'");
             return false;
         }
     }
-    let raw = trim(input[pos..]);
     var parsed: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
     c.params.append("{\"cwd\":");
@@ -266,7 +291,7 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
         let templates, _ = json::parse(c.templates, parsed, bytes);
         var selected .= rpc::first(templates);
         let name = param(words, 0);
-        if name.len > 0 {
+        if words.args.len > 0 {
             while selected {
                 if rpc::string(selected, "name") == name { break; }
                 selected .= selected.next;
@@ -275,7 +300,7 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
         if selected {
             c.request.append(rpc::string(selected, "request"));
             var values = Params {};
-            prepare_dap_params(json::member(selected, "completion"), words, if name.len > 0 { 1 } else { 0 },
+            prepare_dap_params(json::member(selected, "completion"), words, if words.args.len > 0 { 1 } else { 0 },
                                cwd, values);
             var pair .= rpc::first(json::member(selected, "args"));
             while pair {
@@ -286,7 +311,7 @@ fn start_params(c: Config&, input: const u8[:], remote: bool, file: const u8[:],
                 }
                 pair .= pair.next;
             }
-        } else if rpc::first(templates) {
+        } else if c.configured || rpc::first(templates) {
             c.error.append("No debug config with given name");
             return false;
         } else {
