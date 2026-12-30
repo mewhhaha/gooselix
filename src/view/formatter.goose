@@ -7,6 +7,7 @@ import core.syntax.config;
 import platform.linux;
 import platform.process;
 import stdx.path;
+import stdx.string_list;
 import view.document;
 import view.editor;
 import view.encoding;
@@ -62,13 +63,15 @@ fn start(e: const editor::Editor&, id: i64) {
     var exe: u8[>..] = [];
     if !path::canonicalize(command,exe) { current.message.append("Invalid formatter path"); return; }
     var argv: u8[>..] = [];
-    if lang.arguments.len > 0 {
-        for arg in split(lang.arguments,0) {
-            let at = argv.len;
-            if !cmdline::expand(e,arg,argv,current.message) { return; }
-            if contains(argv[at..],0) { current.message.append("Invalid formatter argument"); return; }
-            argv.push(0);
-        }
+    if !string_list::usable(lang.arguments) { current.message.append("Invalid formatter argument"); return; }
+    var start = 0;
+    for c,i in lang.arguments {
+        if c != 0 { continue; }
+        let at = argv.len;
+        if !cmdline::expand(e,lang.arguments[start..i],argv,current.message) { return; }
+        if contains(argv[at..],0) { current.message.append("Invalid formatter argument"); return; }
+        argv.push(0);
+        start = i+1;
     }
     let dir = if doc.path.len == 0 { e.cwd[..] } else { path::parent(doc.path) };
     current.handle = proc::spawn(exe,argv,dir,true);

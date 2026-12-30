@@ -1174,6 +1174,23 @@ comment-tokens = "--"
         self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
         self.assertEqual(self.snapshot("iy<esc>:fmt<ret>", "empty.gx")["text"], "Y")
 
+    def test_formatter_empty_arguments(self):
+        self.file("check-args", b"""#!/usr/bin/env python3
+import json, sys
+print(json.dumps(sys.argv[1:]))
+""").chmod(0o755)
+        self.file("file.rs", b"saved\n")
+        for args in ([], [""], ["", ""], ["one", "", "two", ""], ["a\x00b"]):
+            with self.subTest(args=args):
+                formatter = f"formatter = {{command='./check-args', args={json.dumps(args)}}}\n"
+                self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n" + formatter.encode())
+                result = self.snapshot(":fmt<ret>", "file.rs")
+                if args == ["a\x00b"]:
+                    self.assertEqual(result["status"], "Invalid formatter argument")
+                    self.assertEqual(result["text"], "saved\n")
+                else:
+                    self.assertEqual(result["text"], json.dumps(args) + "\n", result)
+
     def test_external_formatter(self):
         path = self.file("src/a file.gx", b"text\n")
         self.file("src/format.py", b"""import os, sys

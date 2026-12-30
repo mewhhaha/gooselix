@@ -5,8 +5,26 @@
 namespace string_list;
 import json;
 import loader.toml;
+import loader.toml_tree;
+import loader.toml_value;
 
 fn usable(data: const u8[:]) -> bool { !contains(data,255) }
+
+fn add(out: u8[>..]&, item: const u8[:]) {
+    for c in item { out.push(if c == 0 { 255 } else { c }); }
+    out.push(0);
+}
+
+fn read(t: const toml::Tree&, id: i64, out: u8[>..]&) -> bool {
+    if !toml::is_array(t,id) { return false; }
+    var i = toml::first(t,id);
+    while i >= 0 {
+        if !toml::is_string(t,i) { return false; }
+        add(out,toml::text(t,i));
+        i = t.entries[i].next;
+    }
+    true
+}
 
 fn read(raw: const u8[:], out: u8[>..]&) -> bool {
     let source = trim(raw);

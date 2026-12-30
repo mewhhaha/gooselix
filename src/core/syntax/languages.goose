@@ -13,6 +13,7 @@ import loader.language_config;
 import loader.language_fields;
 import loader.toml_tree;
 import loader.toml_value;
+import stdx.string_list;
 
 struct Field { start: i64 = -1, end: i64 = 0 }
 struct Profile {
@@ -133,9 +134,9 @@ fn read_field(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> b
     true
 }
 
-fn read_list(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64, sep: u8 = '\n') -> bool {
+fn read_list(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> bool {
     let at = data.len;
-    if !toml::strings(t,id,data,sep) { return false; }
+    if !toml::strings(t,id,data,'\n') { return false; }
     field = Field { start:at,end:data.len };
     true
 }
@@ -293,8 +294,10 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
     if key == "formatter" {
         if !toml::record(t,id,2) || !read_field(data,row.formatter,t,toml::field(t,id,"command",0)) { return false; }
         let args = toml::field(t,id,"args",1);
-        if args < 0 { row.arguments = store_field(data,""); return true; }
-        return read_list(data,row.arguments,t,args,0);
+        let at = data.len;
+        if args >= 0 && !string_list::read(t,args,data) { return false; }
+        row.arguments = Field { start:at,end:data.len };
+        return true;
     }
     toml::known_field(langconfig::LANGUAGE_FIELDS,key)
 }

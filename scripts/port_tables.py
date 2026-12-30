@@ -281,7 +281,7 @@ def language_table(root):
                          blocks[0].get("start", ""), blocks[0].get("end", ""),
                          "\n".join(token for pair in blocks if pair.get("start") and pair.get("end")
                                    for token in (pair["start"], pair["end"])), lang.get("text-width", 0),
-                         formatter.get("command", ""), "\0".join(formatter.get("args", [])),
+                         formatter.get("command", ""), "".join(arg + "\0" for arg in formatter.get("args", [])),
                          lang.get("auto-format", False),
                          "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
                          else ("" if pairs is False else "default"),
