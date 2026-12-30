@@ -208,7 +208,7 @@ fn complete(items: json::Node?, cursor: i64, auto: bool = false, provider: i64 =
 // The fork sorts each server's response by sortText before scoring. The
 // menu then orders strong matches first, followed by preselected entries,
 // signed provider priority, match score and original list position.
-fn better_completion(a: Ranked, b: Ranked) -> bool {
+inline fn better_completion(a: const Ranked&, b: const Ranked&) -> bool {
     if a.weak != b.weak { return !a.weak; }
     if a.preselect != b.preselect { return a.preselect; }
     if a.priority != b.priority { return a.priority < b.priority; }
@@ -224,7 +224,7 @@ fn order_matches(candidates: Ranked[>..]&, output: u32[>..]&) {
     if count < 2 { return; }
     var ordered = true;
     var span = 1;
-    for item, i in candidates {
+    for &item, i in candidates {
         span = max(span, item.score + 1);
         if ordered && i > 0 && better_completion(item, candidates[i - 1]) { ordered = false; }
     }
@@ -235,14 +235,14 @@ fn order_matches(candidates: Ranked[>..]&, output: u32[>..]&) {
         sort(candidates) { a, b => better_completion(a, b) };
         return;
     }
-    fn bucket(item: Ranked) -> i64 {
+    inline fn bucket(item: const Ranked&) -> i64 {
         let group = (if item.weak { 2 } else { 0 }) + (if item.preselect { 0 } else { 1 });
         let provider = providers - 2 + item.priority;
         return (group * providers + provider) * span + span - item.score - 1;
     }
     var starts: u32[>..] = [];
     starts.resize(size, 0);
-    for item in candidates { starts[bucket(item)]++; }
+    for &item in candidates { starts[bucket(item)]++; }
     var prior: u32 = 0;
     for &offset in starts {
         let n = offset;
@@ -250,7 +250,7 @@ fn order_matches(candidates: Ranked[>..]&, output: u32[>..]&) {
         prior += n;
     }
     output.resize(count, 0);
-    for item, i in candidates {
+    for &item, i in candidates {
         let at = bucket(item);
         output[starts[at]] = i as u32;
         starts[at]++;
@@ -310,7 +310,7 @@ fn score_provider(queue: CompletionQueue&, matcher: fuzzy::Matcher&, cursor: i64
     if queue.sparse {
         queue.matched.len = count;
         let hits = svc_pool::view(completion_matches, queue.matched);
-        for item, i in candidates[first..] { hits[i] = item.order; }
+        for &item, i in candidates[first..] { hits[i] = item.order; }
     }
 }
 
