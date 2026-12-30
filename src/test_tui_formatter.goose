@@ -7,6 +7,7 @@ import core.graphemes;
 import term.ui.formatter;
 import term.ui.text_decorations;
 import tui.buffer;
+import view.wrap_indicator;
 
 fn main() {
     var input: u8[>..] = [];
@@ -26,7 +27,10 @@ fn main() {
         opts.tab_width,_ = parse_int(fields[1]);
         opts.max_wrap,_ = parse_int(fields[2]);
         opts.max_indent_retain,_ = parse_int(fields[3]);
-        opts.wrap_indicator.append(fields[5]);
+        var data: u8[>..] = [];
+        var ignored: u8[>..] = [];
+        assert(tui::layout_option(opts,data,"soft-wrap.wrap-indicator","set",fields[5],ignored));
+        tui::global_marker(opts,data);
         let pos,_ = parse_int(fields[6]);
         let text = fields[8];
         tui::clear_decorations(frame);

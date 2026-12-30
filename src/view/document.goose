@@ -15,6 +15,7 @@ import core.chars;
 import stdx.path;
 import platform.linux;
 import view.graphics;
+import view.wrap_indicator;
 import term.settings;
 
 enum Mode { Normal, Select, Insert }
@@ -86,12 +87,12 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     opts.text_width = if doc.text_width > 0 { doc.text_width } else { c.text_width };
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.revision = doc.revision;
-    language_options(opts,doc.language);
+    language_options(opts,doc.language,c.layout_bytes);
     return opts;
 }
 
 // Editor panes and picker previews use the same per-language overrides.
-fn language_options(opts: tui::Options&, id: i64) {
+fn language_options(opts: tui::Options&, id: i64, data: const u8[:]) {
     if id >= 0 {
         let lang = syntax::language(id);
         if lang.rainbow_brackets >= 0 { opts.rainbow_brackets = lang.rainbow_brackets == 1; }
@@ -99,21 +100,22 @@ fn language_options(opts: tui::Options&, id: i64) {
         if lang.wrap_at_text_width >= 0 { opts.wrap_at_text_width = lang.wrap_at_text_width == 1; }
         if lang.max_wrap >= 0 { opts.max_wrap = lang.max_wrap; }
         if lang.max_indent_retain >= 0 { opts.max_indent_retain = lang.max_indent_retain; }
-        if lang.wrap_indicator != "\0" && lang.wrap_indicator.len <= opts.wrap_indicator.cap {
-            opts.wrap_indicator.clear();
-            opts.wrap_indicator.append(lang.wrap_indicator);
-        }
         if lang.rulers.len > 0 {
             var columns: u16[>..] = [];
             if tui::ruler_values(lang.rulers,columns) {
                 opts.ruler = 0;
                 opts.rulers.clear();
-                opts.layout.ends[tui::LAYOUT_RULERS] = opts.layout.ends[tui::LAYOUT_GUTTERS];
+                opts.layout.ends[tui::LAYOUT_RULERS] = opts.layout.ends[tui::LAYOUT_MARKER];
                 if columns.len <= opts.rulers.cap { opts.rulers.append(columns); }
                 else { opts.ruler_language = id; }
             }
         }
+        if lang.wrap_indicator != "\0" {
+            tui::prepare_marker(opts,lang.wrap_indicator,id);
+            return;
+        }
     }
+    tui::global_marker(opts,data);
 }
 
 fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {

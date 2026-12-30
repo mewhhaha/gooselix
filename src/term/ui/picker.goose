@@ -161,7 +161,7 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
     true
 }
 
-fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:]) {
+fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:], data: const u8[:] = "") {
     opts.language.clear();
     let language = syntax::detect(path,text);
     if language >= 0 {
@@ -170,8 +170,8 @@ fn disk_preview_options(opts: Options&, path: const u8[:], text: const u8[:]) {
         opts.tab_width = max(1,lang.tab_width);
         opts.indent_width = if lang.unit == "\t" { opts.tab_width } else { clamp(lang.unit.len,1,16) };
         if lang.text_width > 0 { opts.text_width = lang.text_width; }
-        editor::language_options(opts,language);
     }
+    editor::language_options(opts,language,data);
     if opts.indent_guides {
         let sample = hx::floor_char(text,min(text.len,pick::PREVIEW_PREFIX));
         let indent = hx::auto_detect_indent_style(text[..sample]);
@@ -218,7 +218,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let open = options.revision >= 0;
     var prepared = -1;
     if !open {
-        disk_preview_options(opts,path,text);
+        disk_preview_options(opts,path,text,f.layout_bytes);
         let partial = line < 0 && text.len >= pick::PREVIEW_PREFIX-4;
         prepared = pick::prepared_preview(path,text);
         if !partial && prepared < 0 { opts.revision = preview_revision(f,text); }

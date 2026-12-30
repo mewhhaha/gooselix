@@ -108,7 +108,10 @@ fn reset_wrap(c: editor::Config&, bit: i64) {
     if bit == 1 { c.view.max_wrap = v.max_wrap; }
     if bit == 2 { c.view.max_indent_retain = v.max_indent_retain; }
     if bit == 4 { c.view.wrap_at_text_width = v.wrap_at_text_width; }
-    if bit == 8 { c.view.wrap_indicator = v.wrap_indicator; }
+    if bit == 8 {
+        c.view.wrap_indicator = v.wrap_indicator;
+        tui::replace_layout(c.view.layout,c.layout_bytes,tui::LAYOUT_MARKER,"");
+    }
     if bit == 16 { c.view.soft_wrap = v.soft_wrap; }
     c.wrap_set &= ~bit;
 }
@@ -139,7 +142,8 @@ fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: con
     if starts_with(name,"clipboard-provider") {
         return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
     }
-    if starts_with(name,"statusline.") || name == "gutters" || name == "gutters.layout" || name == "rulers" {
+    if starts_with(name,"statusline.") || name == "gutters" || name == "gutters.layout" ||
+       name == "rulers" || name == "soft-wrap.wrap-indicator" {
         return tui::layout_option(v,c.layout_bytes,name,op,value,out);
     }
     if name == "inline-diagnostics.max-diagnostics" {

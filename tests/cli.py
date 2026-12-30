@@ -1025,16 +1025,23 @@ scroll-lines = -9_223_372_036_854_775_808
             ("statusline.diagnostics", ["warning"] * 128 + ["info"]),
             ("statusline.separator", "abc" * 75),
             ("statusline.mode.normal", "界" * 72),
+            ("soft-wrap.wrap-indicator", "↪" * 79),
             ("gutters.layout", ["spacer"] * 70 + ["line-numbers"]),
         ]:
             with self.subTest(key=key):
-                raw = items if isinstance(items, str) else json.dumps(items)
+                if isinstance(items, str) and key != "soft-wrap.wrap-indicator":
+                    raw = items
+                else:
+                    raw = json.dumps(items, ensure_ascii=False)
                 cmd = f":set {key} {raw}<ret>:set scrolloff 2<ret>:get {key}<ret>"
                 self.assertEqual(json.loads(self.snapshot(cmd)["status"]), items)
                 toml = f"[editor]\n{key} = {json.dumps(items, ensure_ascii=False)}\n"
                 self.file("long.toml", toml.encode())
                 result = self.snapshot(f":get {key}<ret>", "-c", "long.toml")
                 self.assertEqual(json.loads(result["status"]), items)
+        cmd = (":set soft-wrap.wrap-indicator " + json.dumps("x" * 80) + "<ret>"
+               ":set soft-wrap {}<ret>:get soft-wrap.wrap-indicator<ret>")
+        self.assertEqual(self.snapshot(cmd)["status"], "null")
         cmd = (":set rulers " + json.dumps(list(range(129))) + "<ret>"
                ":set rulers.128 400<ret>:get rulers.128<ret>")
         self.assertEqual(self.snapshot(cmd)["status"], "400")

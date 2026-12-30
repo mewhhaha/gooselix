@@ -180,10 +180,13 @@ struct LineCache {
     syntax_state: LexicalState = LexicalState {},
 }
 
+struct MarkerWidth { fixed: i64 = -1, first_tab: i64 = -1 }
+
 // ViewPosition.anchor is a source position. Keep the byte even if a
 // temporary change of wrap settings puts it partway through a new row.
 struct WrapGeometry {
     width: i64 = 0, tab: i64 = 0, retained: i64 = 0, marker: u8[..64] = "", word: i64 = 0,
+    long_marker: MarkerWidth = MarkerWidth {},
     hints: i64 = 0,
 }
 struct WrapAnchor {
@@ -299,6 +302,8 @@ struct Options {
     wrap_at_text_width: bool = false,
     text_width: i64 = 80,
     wrap_indicator: u8[..64] = "↪ ",
+    marker_language: i64 = -1,
+    long_marker: MarkerWidth = MarkerWidth {},
     max_wrap: i64 = 20,
     max_indent_retain: i64 = 40,
     indent_guides: bool = false,
@@ -332,6 +337,9 @@ struct Options {
 
 fn layout_option(v: Options&, data: u8[>..]&, name: const u8[:], op: const u8[:],
                  value: const u8[:], out: u8[>..]&) -> bool {
+    if name == "soft-wrap.wrap-indicator" {
+        return layout_text(v.layout,data,LAYOUT_MARKER,v.wrap_indicator,op,value,out);
+    }
     if name == "rulers" { return display_rulers(v,data,op,value,out); }
     if name == "gutters" || name == "gutters.layout" {
         if !status_list(v.layout,data,LAYOUT_GUTTERS,v.gutters,GUTTER_NAMES,op,value,out) { return false; }
@@ -346,10 +354,10 @@ fn layout_option(v: Options&, data: u8[>..]&, name: const u8[:], op: const u8[:]
     if name == "statusline.workspace-diagnostics" {
         return status_list(v.layout,data,LAYOUT_WORKSPACE,c.workspace_diagnostics,STATUS_SEVERITIES,op,value,out);
     }
-    if name == "statusline.separator" { return status_text(v.layout,data,LAYOUT_SEPARATOR,c.separator,op,value,out); }
-    if name == "statusline.mode.normal" { return status_text(v.layout,data,LAYOUT_NORMAL,c.normal,op,value,out); }
-    if name == "statusline.mode.insert" { return status_text(v.layout,data,LAYOUT_INSERT,c.insert,op,value,out); }
-    if name == "statusline.mode.select" { return status_text(v.layout,data,LAYOUT_SELECT,c.select,op,value,out); }
+    if name == "statusline.separator" { return layout_text(v.layout,data,LAYOUT_SEPARATOR,c.separator,op,value,out); }
+    if name == "statusline.mode.normal" { return layout_text(v.layout,data,LAYOUT_NORMAL,c.normal,op,value,out); }
+    if name == "statusline.mode.insert" { return layout_text(v.layout,data,LAYOUT_INSERT,c.insert,op,value,out); }
+    if name == "statusline.mode.select" { return layout_text(v.layout,data,LAYOUT_SELECT,c.select,op,value,out); }
     false
 }
 
@@ -517,13 +525,6 @@ fn display_option(v: Options&, name: const u8[:], op: const u8[:],
     if starts_with(name,"whitespace.") { return display_whitespace(v,name,op,value,out); }
     if name == "indent-guides.character" { return display_character(v.indent_character,op,value,out); }
     if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out,255); }
-    if name == "soft-wrap.wrap-indicator" {
-        if op == "get" { out.append(v.wrap_indicator); return true; }
-        if op != "set" || value.len > v.wrap_indicator.cap { return false; }
-        v.wrap_indicator.clear();
-        v.wrap_indicator.append(value);
-        return true;
-    }
     if name == "soft-wrap.wrap-at-text-width" {
         return display_flag(v.wrap_at_text_width,op,value,out);
     }

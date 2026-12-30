@@ -16,6 +16,7 @@ import term.ui.formatter;
 import term.ui.text_decorations;
 import term.ui.text_decorations.diagnostics;
 import view.gutter;
+import view.wrap_indicator;
 
 struct ViewContext {
     body: Rect,
@@ -47,7 +48,8 @@ fn decorate_line(f: Frame&, v: const ViewContext&, opts: const Options&,
     if row.marker > 0 && row.prefix > v.left {
         let indent = row.prefix-row.marker;
         let x = line.x+indent-v.left;
-        draw_virtual(f,opts.wrap_indicator,x,y,line,row.start,
+        let visible = intersection(line,rect(x,y,row.marker,1));
+        draw_virtual(f,indicator_text(opts,f.layout_bytes),x,y,visible,row.start,
                      patch(v.paint.text,get_style(f.theme,"ui.virtual.wrap")),v.paint.whitespace,
                      INHERIT,indent,opts.tab_width);
     }
@@ -348,14 +350,15 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
         if leading && row.marker > 0 {
             var col = row.prefix-row.marker;
             var j = 0;
-            while j < opts.wrap_indicator.len {
-                if !hx::char_is_whitespace(hx::char_at(opts.wrap_indicator,j)) {
+            let indicator = indicator_text(opts,f.layout_bytes);
+            while j < indicator.len && col < row.prefix {
+                if !hx::char_is_whitespace(hx::char_at(indicator,j)) {
                     indent_level = col;
                     leading = false;
                     break;
                 }
-                let after = hx::next_grapheme(opts.wrap_indicator,j,true);
-                col += hx::grapheme_width(opts.wrap_indicator,j,col,opts.tab_width,after);
+                let after = hx::next_grapheme(indicator,j,true);
+                col += hx::grapheme_width(indicator,j,col,opts.tab_width,after);
                 j = after;
             }
         }

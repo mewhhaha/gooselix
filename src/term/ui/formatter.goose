@@ -22,6 +22,13 @@ fn wrap_width(width: i64, opts: const Options&) -> i64 {
     if opts.wrap_at_text_width && opts.text_width > 0 { min(width,opts.text_width) } else { width }
 }
 
+fn marker_width(opts: const Options&, column: i64) -> i64 {
+    let m = opts.long_marker;
+    if m.fixed < 0 { return text_width(opts.wrap_indicator,column,opts.tab_width); }
+    if m.first_tab < 0 { return m.fixed; }
+    m.fixed+hx::tab_width_at(column+m.first_tab,opts.tab_width)
+}
+
 fn wraps(width: i64, opts: const Options&) -> bool { opts.soft_wrap && wrap_width(width,opts) > 10 }
 
 fn wrap_geometry(vp: const Viewport&, opts: const Options&) -> WrapGeometry {
@@ -36,7 +43,7 @@ fn wrap_geometry(width: i64, opts: const Options&, hints: i64) -> WrapGeometry {
     WrapGeometry {
         width: if available < width { -available } else { available }, tab: opts.tab_width,
         retained: min(opts.max_indent_retain,available*2/5), marker: opts.wrap_indicator,
-        word: clamp(opts.max_wrap,0,available/4), hints: hints
+        word: clamp(opts.max_wrap,0,available/4), long_marker: opts.long_marker, hints: hints
     }
 }
 
@@ -243,7 +250,7 @@ fn format_line(rows: VisualLine[>..]&, text: const u8[:], line: i64, start: i64,
         let hard = hint > 0 && hints[hint-1].pos == first && hints[hint-1].newline;
         if part == initial.part || hard {
             if part == 0 || hard { retained = retained_indent(text,first,end,opts.tab_width,limit,hints,hint); }
-            marker = min(text_width(opts.wrap_indicator,retained,opts.tab_width),available-1-retained);
+            marker = min(marker_width(opts,retained),available-1-retained);
         }
         if index >= 0 { record_wrap(index,first,part,hint,retained,through); }
         let prefix = if part == 0 || hard { 0 } else { marker + retained };

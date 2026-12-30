@@ -15,10 +15,11 @@ let LAYOUT_NORMAL = 6;
 let LAYOUT_INSERT = 7;
 let LAYOUT_SELECT = 8;
 let LAYOUT_GUTTERS = 9;
-let LAYOUT_RULERS = 10;
+let LAYOUT_MARKER = 10;
+let LAYOUT_RULERS = 11;
 
 struct Layout {
-    ends: i64[11] = [0;11],
+    ends: i64[12] = [0;12],
     revision: i64 = 0,
     gutter_numbers: i64 = 0,
 }
@@ -101,7 +102,7 @@ fn status_list(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
     true
 }
 
-fn status_text(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
+fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
                op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
     if op == "get" { out.append(layout_value(layout,data,slot,dst)); return true; }
     if op != "set" { return false; }

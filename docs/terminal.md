@@ -637,7 +637,8 @@ to use the latest helper.
   `--reference-dir /path/to/target/debug/deps` to compare each label
   with the fork's built `helix_core` library.
 - `python3 -B tests/tui_formatter.py` checks screen positions through EOF
-  for 8,808 soft-wrap layouts. The same `--reference-dir` option compares
+  for 9,456 soft-wrap layouts, including long language and editor wrap
+  indicators with tabs and wide characters. The `--reference-dir` option compares
   each document grapheme with the fork's formatter. In 109 cases with
   `max-wrap` set to 0 or 1, the reference stops when a two-cell word
   grapheme crosses the right edge. Gooselix matches the emitted prefix

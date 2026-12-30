@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = "3d6ca3fe9ed95ec4958301b627b30526f95fbc8491e637916697a803787b4a9d"
+EXPECTED = "5d0082e6dc73bb8b67f7a1b2ab70b2c13bee708f1d45e3a9adf8fb4537857a58"
 REFERENCE = r"""
 use helix_core::{
     doc_formatter::{DocumentFormatter, TextFormat},
@@ -114,6 +114,17 @@ def cases():
                         yield (width, 4, maximum, 4, text_width, "↪ ", 0, "", prefix + rest)
                 for pos in (width - 1, width, width + 1):
                     yield (width, 4, maximum, 4, text_width, "↪ ", pos, "x", "z" * (width * 2))
+
+    # Byte lengths and terminal widths differ. The first tab's width
+    # depends on the retained indent and later tabs start at a tab stop.
+    for marker in ("→" * 22, "◌\u0301" * 20 + " ", "·" * 27 + "\t⟶\tend",
+                   " │ " * 22, "↪ " + "x" * 64, "\t" + "界" * 23 + "\t> "):
+        for tab in (2, 4, 8):
+            for leading in ("", " ", "   ", "    ", "   \t", "　 "):
+                text = leading + ("alpha.beta gamma delta " * 18)
+                for width in (112, 121, 160):
+                    yield (width, tab, 14, 32, 0, marker, 0, "", text)
+                    yield (width, tab, 14, 32, 1, marker, 0, "x\n   title ", text)
 
 
 def compare(samples, actual, expected):

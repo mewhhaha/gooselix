@@ -29,6 +29,8 @@ import view.input;
 import view.jump;
 import view.tree;
 import view.graphics;
+import view.document;
+import view.wrap_indicator;
 
 fn test_geometry() {
     let a = tui::rect(0, 0, 3, 5);
@@ -70,6 +72,7 @@ fn main() {
     test_help();
     test_status_config();
     test_large_layout();
+    test_large_indicator();
     test_formatter();
     test_guides_and_split_resize();
     test_horizontal_clipping();
@@ -1350,6 +1353,50 @@ fn test_highlighting() {
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
 }
 
+fn test_large_indicator() {
+    var data: u8[>..] = [];
+    var f = tui::Frame {};
+    var config = tui::Options { soft_wrap: true, .. };
+    var out: u8[>..] = [];
+    var global: u8[>..] = [];
+    var text: u8[>..] = [];
+    for _ in 66 { global.push('G'); }
+    global.append("END");
+    for _ in 128 { text.push('x'); }
+    text.append("tail");
+
+    assert(tui::layout_option(config,data,"gutters","set","[]",out));
+    assert(tui::layout_option(config,data,"soft-wrap.wrap-indicator","set",global,out));
+    assert(tui::layout_option(config,data,"soft-wrap.wrap-indicator","get","",out));
+    assert(out == global);
+    tui::frame_layout(f,config.layout,data);
+    let primary = [hx::point(0)];
+    let rust = syntax::language_id("rust");
+    var local: u8[>..] = [];
+    for _ in 68 { local.push('L'); }
+    for i in 4 {
+        var opts = config;
+        var view = tui::Viewport {};
+        var profiles = syntax::Profiles {};
+        var err: u8[>..] = [];
+        var source: u8[>..] = [];
+        if i == 1 || i == 2 {
+            format(source,"[[language]]\nname='rust'\nsoft-wrap.wrap-indicator='",local,"'\n");
+            assert(syntax::load_profiles(profiles,source,err));
+        }
+        syntax::install_profiles(profiles);
+        editor::language_options(opts,rust,data);
+        let marker = if i == 1 || i == 2 { local[..] } else { global[..] };
+        assert(tui::marker_width(opts,0) == marker.len);
+        tui::begin_frame(f,128,6,"default");
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        out.clear();
+        tui::snapshot(f,tui::rect(0,1,128,1),out);
+        assert(starts_with(out,marker) && find(out,"tail") == marker.len);
+        if i == 1 { local.clear(); local.append("->"); }
+    }
+}
+
 fn test_large_layout() {
     var data: u8[>..] = [];
     var f = tui::Frame {};
@@ -2240,7 +2287,7 @@ fn test_display_options() {
     }
     assert(tui::layout_option(opts,data,"gutters","set","[]",out));
     assert(tui::gutter_width(200,false,40,opts) == 0);
-    assert(tui::display_option(opts,"soft-wrap.wrap-indicator","set","→",out));
+    assert(tui::layout_option(opts,data,"soft-wrap.wrap-indicator","set","→",out));
     assert(tui::display_option(opts,"soft-wrap.wrap-at-text-width","set","true",out));
     opts.soft_wrap = true;
     opts.text_width = 12;

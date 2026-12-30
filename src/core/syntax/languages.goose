@@ -240,7 +240,7 @@ fn read_property(row: Profile&, data: u8[>..]&, key: const u8[:], raw: const u8[
         else { row.max_indent_retain = n; }
     }
     if key == "soft-wrap.wrap-indicator" {
-        return read_field(data,row.wrap_indicator,raw) && row.wrap_indicator.end-row.wrap_indicator.start <= 64;
+        return read_field(data,row.wrap_indicator,raw);
     }
     if key == "auto-format" {
         if raw != "true" && raw != "false" { return false; }
