@@ -94,6 +94,28 @@ ink="#001122"
         self.assertIn("not built", self.invoke("highlight-check", "--dump", "rust",
                                                corpus / "rust/example.rs", rc=1))
 
+    def test_source_paths_and_invalid_utf8(self):
+        actual = self.root / "folder"
+        (actual / "nested").mkdir(parents=True)
+        (self.root / "link").symlink_to(actual / "nested", target_is_directory=True)
+        # Lexical removal of link/.. would incorrectly read the decoy.
+        (self.root / "sample.rs").write_text("fn decoy() {}\n")
+        target = actual / "sample.rs"
+        target.write_text("fn found() {}\n")
+        spelling = "link/../sample.rs"
+        if RUNTIME:
+            (self.queries / "highlights.scm").write_text("(identifier) @variable\n")
+            dump = self.invoke("highlight-check", "--dump", "rust", spelling, native=True)
+            self.assertIn('variable\t"found"', dump)
+        else:
+            self.assertIn("not built", self.invoke("highlight-check", "--dump", "rust", spelling, rc=1))
+        target.write_bytes(b"fn invalid\xff() {}\n")
+        self.assertIn("valid UTF-8", self.invoke("highlight-check", "--dump", "rust", spelling, rc=1))
+        corpus = self.root / "tests/indent"
+        corpus.mkdir(parents=True)
+        (corpus / "rust.rs").write_bytes(target.read_bytes())
+        self.assertIn("valid UTF-8", self.invoke("indent-check", "rust", rc=1))
+
     @unittest.skipUnless(RUNTIME, "needs the Rust grammar")
     def test_highlight_dump_and_assertions(self):
         corpus = self.root / "tests/query/highlights/rust"

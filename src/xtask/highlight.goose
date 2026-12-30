@@ -165,7 +165,7 @@ fn highlight_file(file: const u8[:], language: const u8[:], dump: bool,
         return false;
     }
     var text: u8[>..] = [];
-    if !read_file(path,text) { print("Could not read ",path); return false; }
+    if !read_source(path,text) { return false; }
     var marks: ts::Mark[>..] = [];
     if !ts::available(language) {
         if dump { print("could not highlight (grammar for '",language,"' not built?)"); return false; }

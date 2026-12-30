@@ -42,7 +42,7 @@ fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool 
     var input: u8[>..] = [];
     path::join(INDENT,file,input);
     var text: u8[>..] = [];
-    if !read_file(input,text) { print("Could not read ",input); return false; }
+    if !read_source(input,text) { return false; }
     if !ts::available(name) { print(file,": missing grammar for ",name); return false; }
     ts::activate(name);
     var query: u8[>..] = [];

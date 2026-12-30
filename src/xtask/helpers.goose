@@ -2,9 +2,26 @@
 namespace xtask;
 import os;
 import stdx.path;
+import stdx.fs;
+import view.encoding;
 import xtask.path;
 
 let FEATURES = ["highlights","textobjects","indents","tags","rainbows"];
+
+// Use the editor's file reader for paths supplied on the command line.
+// The OS resolves parent components after following directory symlinks.
+fn read_source(file: const u8[:], text: u8[>..]&) -> bool {
+    let meta = path::metadata(file);
+    if !path::regular(meta) || !disk::read(file,meta,text) {
+        print("Could not read ",file);
+        return false;
+    }
+    if !encoding::valid_utf8(text) {
+        print(file,": stream did not contain valid UTF-8");
+        return false;
+    }
+    true
+}
 
 // Traverse without following directory symlinks. Each item is relative
 // to the base directory so a result's first component is its language ID.
