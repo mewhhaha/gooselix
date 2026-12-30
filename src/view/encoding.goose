@@ -4,6 +4,8 @@
 namespace encoding;
 import std;
 import core.chars;
+import view.encoding_labels;
+import view.transcode;
 import platform.process;
 
 fn valid_utf8(text: const u8[:]) -> bool {
@@ -54,6 +56,24 @@ fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) 
         out.append(src);
         return true;
     }
+    if utf8(from) {
+        let units = unicode_units(to);
+        if units != 0 { return encode_units(src,units,out); }
+        let index = single_byte_index(to);
+        if index >= 0 { return encode_single(src,index,out); }
+        if to == "replacement" { out.append(src); return true; }
+    }
+    if utf8(to) {
+        let units = unicode_units(from);
+        if units != 0 { return decode_units(src,units,out); }
+        let index = single_byte_index(from);
+        if index >= 0 { return decode_single(src,index,out); }
+        if from == "replacement" {
+            if src.len > 0 { push_utf8(out,0xfffd); }
+            return true;
+        }
+    }
+    // The remaining multibyte legacy encodings use the platform codec.
     var args: u8[>..] = [];
     // Only accept encoding names, not iconv's lossy //IGNORE modifier.
     for name in [from,to] {
@@ -80,11 +100,7 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
     else if valid_utf8(data) { name.append("utf-8"); out.append(data); return true; }
     else { name.append("windows-1252"); }
     bom = offset > 0;
-    if convert(data[offset..],name,"utf-8",out) { return true; }
-    if preferred.len > 0 || bom { return false; }
-    name.clear();
-    name.append("iso-8859-1");
-    return convert(data,name,"utf-8",out);
+    return convert(data[offset..],name,"utf-8",out);
 }
 
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&) -> bool {

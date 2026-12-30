@@ -56,6 +56,25 @@ fn current_line(file: const u8[:]) -> i64 {
     frame.line
 }
 
+// helix-view/src/handlers/dap.rs counts DAP source columns in Unicode
+// scalars, independently of any LSP encoding negotiated for this file.
+fn frame_position(text: const u8[:], starts: const i64[:], row: i64, column: i64, fallback: i64) -> i64 {
+    if row < 0 || row >= starts.len { return fallback; }
+    var pos = starts[row];
+    let last = hx::prev_char(text, text.len);
+    for _ in column {
+        if pos >= last { break; }
+        pos = hx::next_char(text, pos);
+    }
+    min(pos, last)
+}
+
+fn frame_range(frame: Frame, text: const u8[:], starts: const i64[:]) -> hx::Range {
+    let a = frame_position(text, starts, frame.line, frame.col, 0);
+    let b = frame_position(text, starts, frame.last_line, frame.last_col, a);
+    hx::range(a, if a == b { hx::next_grapheme(text, a) } else { b })
+}
+
 fn select_frame(index: i64) {
     if index < 0 || index >= session().frames.len { return; }
     invalidate();
@@ -63,13 +82,16 @@ fn select_frame(index: i64) {
     let frame = session().frames[index];
     let path = field(session().frame_data, frame.path);
     event::request_redraw(svc::redraw);
-    if path.len == 0 { svc::status("Stack frame has no source path"); return; }
+    if path.len == 0 { return; }
     if path == svc::buffer.path {
-        let doc = lsp::Document { svc::buffer.text, svc::buffer.starts, lsp::OffsetEncoding.Utf16 };
-        let pos = lsp::lsp_pos_to_pos(doc, lsp::Position { frame.line, frame.col });
-        svc::select(hx::range(pos, hx::next_grapheme(doc.text, pos)));
+        svc::select(frame_range(frame, svc::buffer.text, svc::buffer.starts));
     } else {
-        svc::open_location(svc::Item { row: frame.line, col: frame.col, index: 16, .. }, path);
+        var text: u8[>..] = [];
+        svc::jump(path, frame.line, 0);
+        if !svc::read_target(path, text) { return; }
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts);
+        svc::select(frame_range(frame, text, starts));
     }
 }
 
@@ -111,7 +133,8 @@ fn receive_stack(body: json::Node?, thread: i64) {
         session().cached_frames.push(Frame {
             id: rpc::integer(item, "id"), name: name, path: source,
             line: max(0, rpc::integer(item, "line") - 1), col: max(0, rpc::integer(item, "column") - 1),
-            last_line: rpc::integer(item, "endLine") - 1
+            last_line: rpc::integer(item, "endLine") - 1,
+            last_col: max(0, rpc::integer(item, "endColumn") - 1)
         });
         item .= item.next;
     }

@@ -23,7 +23,7 @@ SRC := $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
        runtime/tutor src/tui/goose_highlights.scm src/term/usage.txt Makefile
-UNITS := platform transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
+UNITS := platform encoding transaction history languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys core_walk core_parity core_workspace cases services)
 RUN_FLAGS := --allow-files / --allow-env '*' --

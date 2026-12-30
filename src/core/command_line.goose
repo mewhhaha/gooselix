@@ -18,6 +18,25 @@ struct Token {
 
 fn blank(ch: u8) -> bool { ch == ' ' || ch == '\t' }
 
+// Parse the target editor's usize. Ranges and widths use signed offsets,
+// so a value larger than the largest possible buffer is saturated.
+fn unsigned_number(arg: const u8[:]) -> i64, const u8[:] {
+    if arg.len == 0 { return 0,"cannot parse integer from empty string"; }
+    var i = if arg[0] == '+' { 1 } else { 0 };
+    if i == arg.len { return 0,"invalid digit found in string"; }
+    let limit: u64 = 18446744073709551615;
+    var n: u64 = 0;
+    while i < arg.len {
+        if !ascii::is_digit(arg[i]) { return 0,"invalid digit found in string"; }
+        let d = (arg[i]-'0') as u64;
+        if n > (limit-d)/10 { return 0,"number too large to fit in target type"; }
+        n = n*10+d;
+        i += 1;
+    }
+    if n > 9223372036854775807 { return 9223372036854775807,""; }
+    return n as i64,"";
+}
+
 fn split_command(line: const u8[:]) -> const u8[:], const u8[:], bool {
     var p = 0;
     while p < line.len && !blank(line[p]) { p += 1; }

@@ -4,6 +4,7 @@ namespace hgrep;
 import std;
 import os;
 import core.chars;
+import core.utf16;
 import core.line_ending;
 import core.search.compiler;
 import core.search.matcher;
@@ -18,21 +19,6 @@ struct Decoder {
     checked: i64 = 0,
     invalid: bool = false,
     done: bool = false,
-}
-
-fn utf16_unit(d: Decoder&, unit: i64, out: u8[>..]&) {
-    if d.lead >= 0 {
-        let high = d.lead;
-        d.lead = -1;
-        if unit >= 0xdc00 && unit <= 0xdfff {
-            push_utf8(out,0x10000 + (high-0xd800)*1024 + unit-0xdc00);
-            return;
-        }
-        push_utf8(out,0xfffd);
-    }
-    if unit >= 0xd800 && unit <= 0xdbff { d.lead = unit; }
-    else if unit >= 0xdc00 && unit <= 0xdfff { push_utf8(out,0xfffd); }
-    else { push_utf8(out,unit); }
 }
 
 fn valid_match(text: const u8[:]) -> bool {
@@ -94,7 +80,7 @@ fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bo
             if d.odd < 0 { d.odd = byte; continue; }
             let unit = if d.endian == 1 { d.odd + (byte as i64)*256 } else { d.odd*256 + byte };
             d.odd = -1;
-            utf16_unit(d,unit,out);
+            let _ = hx::utf16_unit(d.lead,unit,out);
         }
         if final && (d.lead >= 0 || d.odd >= 0) { push_utf8(out,0xfffd); }
     }

@@ -21,6 +21,7 @@ import stdx.fs;
 import view.document;
 import view.editor;
 import view.encoding;
+import view.transcode;
 import view.sync;
 import lsp.save;
 import lsp.result;
@@ -118,8 +119,8 @@ fn reload(e: Editor&, preferred: const u8[:] = "") -> bool {
     return true;
 }
 
-fn set_encoding(e: Editor&, label: const u8[:]) {
-    if label.len == 0 {
+fn set_encoding(e: Editor&, label: const u8[:], specified: bool) -> bool {
+    if !specified {
         let enc = e.docs[e.doc].encoding;
         if encoding::utf8(enc) { message(e,"UTF-8"); }
         else if starts_with(enc,"utf-") {
@@ -127,13 +128,14 @@ fn set_encoding(e: Editor&, label: const u8[:]) {
             for c in enc { name.push(if c >= 'a' && c <= 'z' { c-32 } else { c }); }
             message(e,name);
         } else { message(e,enc); }
-        return;
+        return true;
     }
-    var test: u8[>..] = [];
-    if !encoding::convert("","utf-8",label,test) { fail(e,"unknown encoding"); return; }
+    let canonical = encoding::for_label(label);
+    if canonical.len == 0 { return false; }
     let doc .= e.docs[e.doc];
     doc.encoding.clear();
-    doc.encoding.append(label);
+    doc.encoding.append(canonical);
+    return true;
 }
 
 // Use ordinary transactions so save-time normalization is undoable, and

@@ -2,6 +2,7 @@
 namespace editor;
 import std;
 import core.chars;
+import core.command_line;
 import core.graphemes;
 import core.increment;
 import core.wrap;
@@ -11,6 +12,8 @@ import core.transaction;
 import view.document;
 import view.editor;
 import view.encoding;
+import view.transcode;
+import term.commands.options;
 import view.register;
 
 fn increment(e: Editor&, sign: i64) {
@@ -57,23 +60,26 @@ fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
     let _ = apply(e,t);
 }
 
-fn indent_style(e: Editor&, arg: const u8[:]) {
-    let n,ok = parse_int(arg);
-    let doc .= e.docs[e.doc];
-    if arg.len == 0 {
-        if doc.indent == 0 { message(e,"tabs"); }
-        else { format(e.status,doc.indent,if doc.indent == 1 { " space" } else { " spaces" }); }
-    } else if starts_with("tabs",arg) || arg == "0" { doc.indent = 0; }
-    else if ok && n >= 1 && n <= 16 { doc.indent = n; }
-    else { fail(e,"invalid indent style"); }
-}
-
-fn line_ending(e: Editor&, arg: const u8[:]) {
-    if arg.len == 0 { message(e,if e.docs[e.doc].crlf { "crlf" } else { "line feed" }); return; }
+fn indent_style(e: Editor&, arg: const u8[:], specified: bool) {
     var label: u8[>..] = [];
     label.append(arg);
     to_lower(label);
-    if !starts_with(label,"lf") && !starts_with(label,"crlf") { fail(e,"invalid line ending"); return; }
+    let n,ok = parse_int(arg);
+    let doc .= e.docs[e.doc];
+    if !specified {
+        if doc.indent == 0 { message(e,"tabs"); }
+        else { format(e.status,doc.indent,if doc.indent == 1 { " space" } else { " spaces" }); }
+    } else if starts_with("tabs",label) || arg == "0" { doc.indent = 0; }
+    else if ok && n >= 1 && n <= 16 { doc.indent = n; }
+    else { command_error(e,"indent-style","invalid indent style"); }
+}
+
+fn line_ending(e: Editor&, arg: const u8[:], specified: bool) {
+    if !specified { message(e,if e.docs[e.doc].crlf { "crlf" } else { "line feed" }); return; }
+    var label: u8[>..] = [];
+    label.append(arg);
+    to_lower(label);
+    if !starts_with(label,"lf") && !starts_with(label,"crlf") { command_error(e,"line-ending","invalid line ending"); return; }
     e.docs[e.doc].crlf = label[0] == 'c';
     let newline = eol(e.docs[e.doc]);
     var t = hx::Transaction {};
@@ -94,6 +100,10 @@ fn character_info(e: Editor&) {
     var hex: u8[>..] = [];
     var encoded: u8[>..] = [];
     let enc = e.docs[e.doc].encoding;
+    // encoding_rs uses UTF-8 for UTF-16 and replacement in the generic
+    // character inspector. The document writer has its own UTF-16 path.
+    let output_utf8 = abs(encoding::unicode_units(enc)) == 2 || enc == "replacement";
+    let ascii_compatible = !output_utf8 && enc != "ISO-2022-JP";
     description.push('"');
     var p = start;
     while p < end {
@@ -107,23 +117,36 @@ fn character_info(e: Editor&) {
         unicode.append("U+");
         format_int(unicode,ch,16,4,'0');
         encoded.clear();
-        if !encoding::encode(e.text[p..q],enc,false,encoded) { fail(e,"Cannot encode character"); return; }
+        if output_utf8 { encoded.append(e.text[p..q]); }
+        else if !encoding::encode(e.text[p..q],enc,false,encoded) {
+            var err: u8[>..] = [];
+            err.push('\'');
+            let category = hx::char_category_id(ch);
+            if category == 0 || category >= 23 || category == 6 || category == 8 {
+                err.append("\\u{");
+                format_int(err,ch,16);
+                err.push('}');
+            } else { err.append(e.text[p..q]); }
+            format(err,"' cannot be mapped to ",enc);
+            command_error(e,"character-info",err);
+            return;
+        }
         for b in encoded { hex.push(' '); format_int(hex,b,16,2,'0'); }
         p = q;
     }
     description.push('"');
     if encoding::utf8(enc) { format(description," (",unicode,")"); }
-    if end == start+1 { format(description," Dec ",e.text[start] as i64); }
+    if ascii_compatible && end == start+1 { format(description," Dec ",e.text[start] as i64); }
     format(description," Hex",hex);
     message(e,description);
 }
 
-fn reflow(e: Editor&, arg: const u8[:]) {
+fn reflow(e: Editor&, arg: const u8[:], specified: bool) {
     var width = e.docs[e.doc].text_width;
     if width <= 0 { width = e.config.text_width; }
-    if arg.len > 0 {
-        let n,ok = parse_int(arg);
-        if !ok || n <= 0 || n > 1000000 { fail(e,"Invalid text width"); return; }
+    if specified {
+        let n,err = cmdline::unsigned_number(arg);
+        if err.len > 0 { command_error(e,"reflow",err); return; }
         width = n;
     }
     var t = hx::Transaction {};

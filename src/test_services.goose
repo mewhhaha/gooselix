@@ -1061,7 +1061,7 @@ fn test_adapter(root: const u8[:]) {
     assert(svc::result.preview && svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
     svc::clear_result();
     svc::accept(1);
-    assert(svc::result.selections[0] == hx::range(5, 6) && dap::current_line(file) == 0);
+    assert(svc::result.selections[0] == hx::range(6, 7) && dap::current_line(file) == 0);
     issue("dap_switch_thread");
     assert(svc::result.preview && svc::menu.items.len == 2 && svc::result.menu == "main\tbreakpoint\nsecond\tunknown");
     svc::clear_result();
@@ -1159,6 +1159,7 @@ fn test_breakpoint_revisions() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::session().stage = dap::Stage.Launching;
+    dap::session().can_configure = true;
     dap::configure_breakpoints();
     assert(dap::session().pending_configuration == 2 && dap::wire().pending.len == 2);
     dap::points.entries[0].line = 1;
@@ -2235,6 +2236,86 @@ fn test_persistent_diagnostics() {
     svc::set_enabled(true);
 }
 
+fn test_dap_locations() {
+    let text = "💡 pr\nmore\n";
+    let starts = [0, 8, 13];
+    var frame = dap::Frame { id: 8, name: dap::Field {}, path: dap::Field {}, line: 0, col: 2, .. };
+    assert(dap::frame_range(frame, text, starts) == hx::range(5, 6));
+    frame.last_line = 1;
+    frame.last_col = 2;
+    assert(dap::frame_range(frame, text, starts) == hx::range(5, 10));
+    frame.last_col = 999;
+    assert(dap::frame_range(frame, text, starts) == hx::range(5, 12));
+    frame.last_line = 99;
+    assert(dap::frame_range(frame, text, starts) == hx::range(5, 6));
+    frame.line = 99;
+    assert(dap::frame_range(frame, text, starts) == hx::range(0, 4));
+    assert(dap::frame_range(frame, "", [0]) == hx::point(0));
+}
+
+fn test_breakpoint_prompts() {
+    dap::reset();
+    dap::points.data.clear();
+    dap::points.sources.clear();
+    dap::points.entries.clear();
+    svc::update_buffer("/source.rs", "one\ntwo\n", "rust", "/", true);
+    let source = dap::ensure_source("/source.rs");
+    dap::points.entries.push(dap::Breakpoint { source: source, line: 0, id: 5, .. });
+    svc::clear_result();
+    dap::prepare_breakpoint(true, 0);
+    assert(svc::result.prompt_kind == "dap_edit_condition");
+    svc::clear_result();
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":5,\"line\":2,\"verified\":true}}}");
+    dap::edit_breakpoint("dap_edit_condition", "counter > 0", 0);
+    assert(dap::breakpoint_value(true, 4) == "counter > 0");
+    dap::prepare_breakpoint(false, 4);
+    svc::clear_result();
+    dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":5}}}");
+    dap::points.entries.push(dap::Breakpoint { source: source, line: 1, id: 6, .. });
+    dap::edit_breakpoint("dap_edit_log", "wrong", 4);
+    assert(dap::breakpoint_value(false, 4) == "");
+    dap::points.entries.clear();
+    dap::points.sources.clear();
+    dap::points.data.clear();
+    svc::clear_result();
+}
+
+fn test_dap_restarts() {
+    dap::reset();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::session().stage = dap::Stage.Launching;
+    dap::session().can_restart = true;
+    dap::session().request.append("attach");
+    dap::session().params.append("{\"pid\":7}");
+    dap::configure_breakpoints();
+    assert(dap::session().stage == dap::Stage.Running && dap::wire().pending.len == 0);
+    let source = dap::ensure_source("/test.rs");
+    dap::points.entries.push(dap::Breakpoint { source: source, line: 2, .. });
+    dap::set_breakpoints(source);
+    assert(dap::points.sources[source].sync[0].pending);
+    dap::restart();
+    assert(!dap::points.sources[source].sync[0].pending);
+    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "restart");
+    assert(find(dap::wire().output, "\"arguments\":{\"pid\":7}") >= 0);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5}]}}");
+    assert(dap::points.entries[0].id == -1 && dap::points.entries[0].line == 2);
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":3,\"body\":{\"breakpoints\":[{\"id\":44,\"line\":3}]}}");
+    assert(dap::points.entries[0].id == 44);
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":2}");
+    dap::dispatch("{\"type\":\"event\",\"event\":\"terminated\",\"body\":{\"restart\":{\"pid\":9}}}");
+    assert(dap::session().stage == dap::Stage.Ending);
+    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":4}");
+    assert(dap::session().stage == dap::Stage.Launching && dap::session().params == "{\"pid\":9}");
+    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "attach");
+    dap::wire().handle = 0;
+    dap::reset();
+    dap::points.entries.clear();
+    dap::points.sources.clear();
+    dap::points.data.clear();
+}
+
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -2308,5 +2389,8 @@ fn main() {
     test_thread_cache();
     test_dynamic_symbols();
     test_persistent_diagnostics();
+    test_dap_locations();
+    test_breakpoint_prompts();
+    test_dap_restarts();
     print("Service tests passed");
 }

@@ -35,6 +35,12 @@ python3 scripts/import_themes.py
 
 The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime` before rebuilding the indexes. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
 
+The [encoding converter](../scripts/port_encodings.py) reads the label and single-byte indexes from the `encoding_rs` crate. It verifies the archive against the Helix lockfile before writing Goose tables. A default Cargo cache after building the fork supplies the input.
+
+```sh
+python3 scripts/port_encodings.py ../helix ~/.cargo/registry/cache/index.crates.io-*/encoding_rs-0.8.35.crate
+```
+
 To re-extract the original integration cases, install a Rust toolchain compatible with the source fork and run
 
 ```sh

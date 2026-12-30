@@ -14,6 +14,7 @@ import view.files;
 import view.register;
 import term.args;
 import term.commands.windows;
+import term.commands.options;
 import term.commands.movement;
 
 let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
@@ -165,8 +166,9 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             if !reload(e) { break; }
         }
         if e.doc != current { switch(e,current,0,false); }
-    } else if cmd == "encoding" { set_encoding(e,arg); }
-    else if cmd == "show-directory" { message(e,e.cwd); }
+    } else if cmd == "encoding" {
+        if !set_encoding(e,arg,args.items.len > 0) { command_error(e,cmd,"unknown encoding"); }
+    } else if cmd == "show-directory" { message(e,e.cwd); }
     else if cmd == "show-directory-stack" {
         message(e,e.cwd);
         for dir in split(e.dirs,0) { if dir.len > 0 { format(e.status," ",dir); } }

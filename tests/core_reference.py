@@ -497,7 +497,8 @@ fn main() -> io::Result<()> {
     let mut buffer = String::new();
     io::stdin().read_to_string(&mut buffer)?;
     let mut out = io::BufWriter::new(io::stdout());
-    let mut searcher = SearcherBuilder::new().binary_detection(BinaryDetection::quit(b'\x00')).multi_line(true).build();
+    let default_searcher = SearcherBuilder::new().binary_detection(BinaryDetection::quit(b'\x00')).multi_line(true).build();
+    let mut searcher = default_searcher.clone();
     let mut expressions: [Option<(&str,Option<RegexMatcher>)>;2] = [None,None];
     let mut ignores: Option<(&str,Gitignore)> = None;
     let mut section: Option<&str> = None;
@@ -545,7 +546,17 @@ fn main() -> io::Result<()> {
                     write!(out,"{first},{last};")?;
                     Ok(true)
                 });
-                searcher.search_reader(&*matcher,text.as_bytes(),sink)?;
+                if mode == "B" || mode == "Z" {
+                    let bytes = (0..text.len()).step_by(2).map(|p| u8::from_str_radix(&text[p..p+2],16).unwrap()).collect::<Vec<_>>();
+                    if mode == "Z" {
+                        // Each large file starts with a fresh 64 KiB buffer.
+                        let _ = default_searcher.clone().search_reader(&*matcher, bytes.as_slice(), sink);
+                    } else {
+                        let _ = searcher.search_reader(&*matcher, bytes.as_slice(), sink);
+                    }
+                } else {
+                    searcher.search_reader(&*matcher,text.as_bytes(),sink)?;
+                }
             } else {
                 write!(out,"!")?;
             }

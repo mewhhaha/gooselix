@@ -9,6 +9,7 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
     if session().stage == Stage.Ending { return; }
     if name == msg::Initialized {
         active_adapter = current_adapter;
+        svc::status("Debugger initialized...");
         configure_breakpoints();
     } else if name == msg::Stopped {
         active_adapter = current_adapter;
@@ -45,9 +46,11 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
     } else if name == msg::Output {
         let category = rpc::string(body, "category");
         if category != "telemetry" {
-            svc::status(trim(rpc::string(body, "output")), if category == "stderr" {
-                event::Severity.Error
-            } else { event::Severity.Info });
+            var line: u8[>..] = [];
+            if category.len > 0 { format(line, "Debug (", category, "): "); }
+            else { line.append("Debug: "); }
+            line.append(trim(rpc::string(body, "output")));
+            svc::status(line);
         }
     } else if name == msg::ProgressStart || name == msg::ProgressUpdate || name == msg::ProgressEnd {
         let phase = if name == msg::ProgressStart { "begin" } else if name == msg::ProgressEnd { "end" } else { "report" };
@@ -59,13 +62,21 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
     } else if name == msg::Breakpoint && active() {
         breakpoint_event(body);
     } else if name == msg::Exited {
-        var message: u8[>..] = [];
-        format(message, "Program exited with code ", rpc::integer(body, "exitCode"));
-        svc::status(message);
+        resume();
+        let code = rpc::integer(body, "exitCode");
+        if code != 0 {
+            var message: u8[>..] = [];
+            format(message, "Debuggee failed to exit successfully (exit code: ", code, ").");
+            svc::status(message, event::Severity.Error);
+        }
     } else if name == msg::Terminated {
         session().stage = Stage.Ending;
+        session().configured_notice = false;
         invalidate_stop();
-        let _ = request(wire(), msg::Disconnect, "");
+        let arg .= json::member(body, "restart");
+        let value, boolean = json::as_bool(arg);
+        if rpc::nonnull(arg) && (!boolean || value) { rpc::value(session().relaunch, arg); }
+        let _ = request(wire(), msg::Disconnect, if value { "{\"restart\":true}" } else { "{\"restart\":false}" });
     }
 }
 
@@ -98,6 +109,7 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     if method == msg::Initialize { initialized(body); }
     else if method == msg::Launch || method == msg::Attach { answer_parent(true, ""); }
     else if method == msg::SetBreakpoints { receive_breakpoints(meta, body); }
+    else if method == msg::ConfigurationDone { session().configured_notice = true; }
     else if method == msg::Threads { receive_threads(body, meta.context); }
     else if method == msg::StackTrace { receive_stack(body, meta.context); }
     else if method == msg::Scopes { receive_scopes(body); }
@@ -110,8 +122,22 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     } else if method == msg::Terminate {
         let _ = request(wire(), msg::Disconnect, "");
     } else if method == msg::Disconnect {
-        svc::status("Debug session ended");
-        reset();
+        if session().relaunch.len > 0 {
+            clear_stack();
+            session().thread = -1;
+            session().thread_states.clear();
+            session().pending_configuration = 0;
+            for &source in points.sources { source.sync[current_adapter] = Sync {}; }
+            session().params.clear();
+            session().params.append(session().relaunch);
+            session().relaunch.clear();
+            session().stage = Stage.Launching;
+            let command = if session().request == msg::Attach { msg::Attach } else { msg::Launch };
+            let _ = request(wire(), command, session().params);
+        } else {
+            if !session().manual_termination { svc::status("Terminated debugging session and disconnected debugger."); }
+            reset();
+        }
     }
 }
 
@@ -176,8 +202,15 @@ fn poll_adapter() {
         dispatch(body);
     }
     if !running() { return; }
+    if session().configured_notice {
+        session().configured_notice = false;
+        if active() && session().stage != Stage.Ending { svc::status("Debugged application started"); }
+    }
     if wire().failed || wire().eof {
-        svc::status(if session().stage == Stage.Ending { "Debug session ended" } else { "Debug adapter disconnected" });
+        if !session().manual_termination {
+            svc::status(if session().stage == Stage.Ending { "Terminated debugging session and disconnected debugger." }
+                        else { "Debug adapter disconnected" });
+        }
         reset();
     } else if rpc::queued(wire()) { let _ = rpc::flush(wire()); }
 }

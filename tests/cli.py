@@ -397,17 +397,37 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),
                            ("utf-16-be", codecs.BOM_UTF16_BE), ("utf-32-le", codecs.BOM_UTF32_LE),
                            ("utf-32-be", codecs.BOM_UTF32_BE), ("cp1252", b"")]:
-            if codec != "utf-8" and not shutil.which("iconv"):
-                continue
             with self.subTest(codec=codec):
                 path = self.file("sample", bom + "café\r\n".encode(codec))
                 result = self.snapshot("i1<ret>2<esc>:w<ret>", path.name)
                 self.assertFalse(result["error"], result)
                 self.assertEqual(path.read_bytes(), bom + "1\r\n2café\r\n".encode(codec))
-        if shutil.which("iconv"):
-            path = self.file("latin", b"\xa3\n")
-            self.assertTrue(self.snapshot("i😀<esc>:w<ret>", path.name)["error"])
-            self.assertEqual(path.read_bytes(), b"\xa3\n")
+        path = self.file("latin", b"\xa3\n")
+        self.assertTrue(self.snapshot("i😀<esc>:w<ret>", path.name)["error"])
+        self.assertEqual(path.read_bytes(), b"\xa3\n")
+
+    def test_encoding_labels(self):
+        for label, canonical, value, expected in [
+            ("LATIN1", "windows-1252", "€", b"\x80\n"),
+            ("' CPoem '", None, "", b""),
+            ("' cp1251 '", "windows-1251", "Я", b"\xdf\n"),
+            ("iso-8859-8-i", "ISO-8859-8-I", "ש", b"\xf9\n"),
+            ("x-user-defined", "x-user-defined", "\uf7ff", b"\xff\n"),
+            ("utf-16", "UTF-16LE", "😺", "😺\n".encode("utf-16-le")),
+            ("utf-32", None, "", b""),
+            ("''", None, "", b""),
+        ]:
+            with self.subTest(label=label):
+                keys = f":encoding {label}<ret>"
+                if canonical is None:
+                    self.assertEqual(self.snapshot(keys)["status"], "'encoding': unknown encoding")
+                    continue
+                self.assertEqual(self.snapshot(keys + ":encoding<ret>")["status"], canonical)
+                path = self.file("out", (value + "\n").encode())
+                self.assertFalse(self.snapshot(keys + ":w<ret>", path.name)["error"])
+                self.assertEqual(path.read_bytes(), expected)
+        self.assertEqual(self.snapshot(":encoding latin1<ret>:character-info<ret>", data="😀\n".encode())["status"],
+                         "'character-info': '😀' cannot be mapped to windows-1252")
 
     def test_large_io_and_history(self):
         text = b"\xce\xbbx\n" * 80000

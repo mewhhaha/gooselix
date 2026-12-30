@@ -179,8 +179,8 @@ fn typed(e: Editor&, line: const u8[:]) {
             if e.status.len > 0 { e.status.push(' '); }
             e.status.append(reg::get(args,i));
         }
-    } else if cmd == "indent-style" { indent_style(e,arg); }
-    else if cmd == "line-ending" { line_ending(e,arg); }
+    } else if cmd == "indent-style" { indent_style(e,arg,n > 0); }
+    else if cmd == "line-ending" { line_ending(e,arg,n > 0); }
     else if cmd == "set-language" { set_buffer_language(e,arg); }
     else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value,n); }
     else if cmd == "theme" {
@@ -188,7 +188,7 @@ fn typed(e: Editor&, line: const u8[:]) {
         if arg.len > 0 && !e.error { tui::constant_theme(e.config.view); }
     }
     else if cmd == "sort" { sort_selections(e,has_flag(flags,"insensitive"),has_flag(flags,"reverse")); }
-    else if cmd == "reflow" { reflow(e,arg); }
+    else if cmd == "reflow" { reflow(e,arg,n > 0); }
     else if cmd == "character-info" { character_info(e); }
     else if cmd == "get-option" || cmd == "set-option" || cmd == "toggle-option" {
         command_option(e,cmd,arg,value);

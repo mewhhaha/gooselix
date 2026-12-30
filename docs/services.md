@@ -69,7 +69,7 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | Completion | [completion](../src/lsp/completion.goose), [snippets](../src/core/snippets) | Server items and resolution, word and path candidates, multi-cursor edits, nested placeholders, choices, variables, transforms and tabstops |
 | Save | [save](../src/lsp/save.goose), [files](../src/view/files.goose) | Ordered code actions, action resolution, configured external formatter or LSP formatting, write flags |
 | Workspace edits | [edits](../src/lsp/edits.goose), [result](../src/lsp/result.goose) | Versioned text changes, multiple files, resource operations, deferred command dispatch and server acknowledgments |
-| DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, lazy variable expansion, evaluation, stepping, pause, restart and termination |
+| DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, scoped variable display, evaluation, stepping, pause, restart and termination |
 | Git | [vcs](../src/vcs), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
 
 Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. A restart reopens associated files using their current contents.
@@ -86,7 +86,9 @@ Use `Space s` for document symbols and `Space S` for workspace symbols. Search s
 
 Without a symbol provider, Gooselix reads Tree-sitter [tags](../src/lsp/tags.goose) when available and uses a structural scan otherwise. The syntax workspace picker accepts regular expressions of at least three bytes. It scans open buffers first, including unsaved edits, then searches files under the nearest workspace marker using the file picker’s ignore rules. Without a marker, a named buffer searches only open documents. Typing delays the scan by 275 milliseconds. Pasting and recalling the last accepted query with Enter start it immediately.
 
-Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combines responses from all supporting servers, omits disabled actions and ranks quick fixes ahead of refactorings. Within a category it prioritizes actions associated with diagnostics, then preferred actions. If the server cannot resolve an incomplete action, Gooselix tries the original edit or command.
+To show workspace-wide counts, put `"workspace-diagnostics"` in the statusline layout. Counts include closed files and all reported severities. The `workspace-diagnostics` array under `[editor.statusline]` controls which severities are shown.
+
+Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combines responses from all supporting servers, omits disabled actions and ranks quick fixes ahead of refactorings. Within a category it prioritizes actions associated with diagnostics, then preferred actions. If the server cannot resolve an incomplete action, Gooselix tries the original edit or command. Put `"code-action-hint"` in a gutter or statusline layout to show an indicator for available actions. The [hint handler](../src/lsp/action_hint.goose) waits 200 milliseconds after changes to the focused view and ignores canceled requests.
 
 Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly. Continue typing or press Backspace to filter an unselected menu. The [completion filter](../src/lsp/filter.goose) reuses complete lists, asks providers for updated incomplete lists and maps edits through the text typed since each response. File suggestions replace matching prefixes in the same directory as the primary cursor. Their documentation shows the file type, permissions and path.
 
@@ -104,7 +106,9 @@ File creation, renaming and deletion affect the filesystem immediately. Followin
 
 ### Debugging and Git
 
-The debugger keeps stack frames for each stopped thread. The thread and frame pickers preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. When more than one thread can be paused, select a thread in the picker.
+The debugger keeps stack frames for each stopped thread. `Space G s t` opens the thread picker and `Space G s f` lists stack frames. Both preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. When more than one thread can be paused, select a thread in the picker.
+
+Use `Space G v` to show variables grouped by scope and `:debug-eval` to evaluate an expression in the current stack frame. The debugger fetches up to four scopes concurrently and displays them in their original order. `Space G r` restarts the last launch or attach request with the same arguments when the adapter supports restart. A pending edit to a breakpoint follows its adapter ID if the debugger moves it and fails if that breakpoint disappears.
 
 For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The [Git jobs](../src/vcs/jobs.goose) run in the background. Opening a different file cancels the previous lookup, and a motion or reset can wait for the pending comparison. The changed-file picker runs a separate status job. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
 
@@ -139,7 +143,7 @@ python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
 
-The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests and changes to hidden buffers. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
+The integration suite runs Git, two language servers with different offset encodings, multi-document edits and diagnostic refreshes across focus changes, a fragmented stdio debugger, an external terminal recorder, a child debugger and a spawned TCP adapter. The editor suite drives the actual editor over a pseudo-terminal, including multi-file rename, save ordering, workspace resource requests, changes to hidden buffers, debugger variables and column filters. Installing the Rust grammar with `make test-grammars` also enables the native workspace tag test. The optional real-server checks require `pylsp` from `python-lsp-server` on `PATH` and `debugpy` in the active Python environment.
 
 ```sh
 python3 -B tests/services/pylsp.py
@@ -160,10 +164,10 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 
 ## Current limits
 
-- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Inlays and automatic reference highlights refresh for the focused document.
+- A session supports up to five language server processes and five debug adapters. When all server slots are in use, focusing a new language can evict an inactive server. Inlays, automatic reference highlights and code action hints refresh for the focused document.
 - Workspace resource operations support regular files. Recursive deletion, directory operations, symlinks and overlapping operations on the same path are rejected. Changes are checked before handoff, but a disk error can interrupt a multi-file operation after earlier steps have succeeded.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
-- Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
+- Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker skips files larger than 1 MiB during the disk scan.
 - DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. Environment overrides from these requests are ignored. Breakpoints persist across debugging sessions for the lifetime of the editor.
 - Git uses the installed Git CLI. The interactive loop reads process output in batches and computes the line diff in the editor after a debounce. Diagnostics for invalid Git revisions can differ from the Rust libraries.
 - Review locking requires Linux `/proc/self/fd`. Sidecar IDs and numeric positions use signed 64-bit integers.

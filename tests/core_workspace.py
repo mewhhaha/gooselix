@@ -20,6 +20,7 @@ EXPECTED = {
     "gitignore": "03d5690d4f85b7f0f86cead2a40bfaab434a1b06e58d60caece3fa61d90cc8b1",
     "editorconfig": "56b68479cb22f6ca43b3bdf5240b551106e2ae17055bf9948f0a8b571cec6f73",
     "language": "ebe5020723c48d11ef27f87a7cc0da32d886f62ea580a88b19de8fd37b215fae",
+    "input_bytes": "5eec57776961ab1bf6b3148d8d71a1f031881eb88e12153075943b834ec8dc80",
 }
 
 texts = [
@@ -552,6 +553,156 @@ def languages():
                 yield f"L\t{spec}\t{prefix}{path}"
 
 
+# B records carry raw input as hex, including embedded NUL and invalid UTF-8.
+def encodings():
+    bodies = [
+        "",
+        "a",
+        "foo1\nFoo2\r\nfoo3",
+        "α\nÉ\nαα\n",
+        "\ufefffoo\nfoo\n",
+        "a\x00foo\n",
+        "foo\n\x00\nfoo\n",
+        "foo\nfoo\n",
+        "foo\nα\n🚀\nfoo\n",
+        "👩‍👩‍👦\n\n⌛",
+        "foo\n\nfoo\n",
+        "\r\n\n\r",
+        "a\nb\nc\n",
+        "...\n\nfoo\nfoo",
+        "a\nééé\nαβγ\né\n",
+        "🎉🌜\nß\n",
+        "foo\n\r\n",
+    ]
+    samples = [
+        b"\xff\xfe",
+        b"\xfe\xff",
+        b"foo\n\xff\nfoo\n",
+        b"\x80\nfoo\n",
+        b"\xfffoo\nfoo\n",
+        b"foo\n\xfffoo\nfoo\n",
+        b"foo\nxx\n\xfffoo\nfoo\n",
+        b"fo\xe2\x82\nfoo\n",
+        b"\xef\xbb\xbf\xef\xbb\xbffoo\n",
+        b"\xef\xbb\xbf\xff\nfoo\n",
+        b"\xff\xfe\x00\xd8",
+        b"\xfe\xff\xdb\xff",
+        b"\xff\xfe\x00\xd8a\x00",
+        b"\xfe\xff\xdb\xff\x20",
+        b"\xff\xfe\x00\xd8a",
+        b"\xff\xfe\x00",
+        b"\xff\xfe\xff\xfe\x00\xd8",
+        b"\xff\xfe\xff\xfe\x61\x00",
+    ]
+    for s in bodies:
+        samples.extend(
+            [
+                s.encode(),
+                s.encode("utf-8-sig"),
+                b"\xff\xfe" + s.encode("utf-16le"),
+                b"\xfe\xff" + s.encode("utf-16be"),
+            ]
+        )
+    for pattern in [
+        "foo",
+        "^foo",
+        r"foo\nfoo",
+        "foo$",
+        "α",
+        "🚀",
+        "a",
+        "é",
+        "ß",
+        ".",
+        "(?s).+",
+        "^.",
+        "�",
+        "�+",
+        r"^\u{FEFF}",
+        r"\b",
+        r"\B",
+        "(?-u:.+)",
+        r"(?-u:\xFF)",
+        r"^$",
+        r"^",
+        r"\s+",
+    ]:
+        for payload in samples:
+            yield f"B\t{pattern}\t{payload.hex()}"
+
+
+def malformed_bytes():
+    randomizer = random.Random(77325)
+    chars = [
+        b"a",
+        b"\n",
+        b"foo",
+        b"foo\n",
+        b"\xff",
+        b"\xe2",
+        b"\xc3\xa9",
+        b"\x80",
+        b"\x80\x80",
+        b"\xef\xbb\xbf",
+        b"\n\n",
+        b"x",
+        b"\t",
+        b"\x00",
+        b"\x00\xd8",
+        b"\x00\xdc",
+        b"b\x00",
+        b"\n\x00",
+        b"\r\x00",
+        b"\x00\n",
+        b"\x00a",
+    ]
+    payloads = []
+    for i in range(600):
+        payloads.append(
+            randomizer.choice(
+                [b"", b"", b"", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"]
+            )
+            + b"".join(
+                randomizer.choice(chars) for _ in range(randomizer.randint(1, 16))
+            )
+        )
+    for pat in [
+        r".",
+        r"\b",
+        r"\B",
+        r"\b{start-half}",
+        r"\b{end-half}",
+        r"(?-u:.)",
+        r"\w+",
+        r"foo",
+        r"^foo",
+        r"(?s).+",
+        r"(?-u:\x80)",
+        r"�",
+        r"�{2}",
+        r"\n",
+        r"^",
+        r"$",
+        r"[a-z]",
+        r"\s+",
+        r"\pL",
+    ]:
+        for payload in payloads:
+            yield f"B\t{pat}\t{payload.hex()}"
+
+
+# Z records use a fresh searcher for each 64 KiB boundary check.
+def binary_blocks():
+    for pat in ["foo", r"^foo"]:
+        for n in [65534, 65536, 65552, 65568, 65570, 131077]:
+            for payload in [
+                b"foo\n" + b"X" * (n - 4) + b"\nfoo\n\0\nfoo\n",
+                b"foo\n" + b"X" * (n - 4) + b"\nfoo\0foo\nfoo\n",
+                b"foo\n" + b"X" * (n - 4) + b"\nfoo\nX\nfoo\n",
+            ]:
+                yield f"Z\t{pat}\t{payload.hex()}"
+
+
 def multiline():
     for i, data in enumerate([*cases(), *random_cases(10_000)]):
         yield f"R\t{i % 2}\t{data.split(chr(9), 1)[1]}"
@@ -631,6 +782,7 @@ def main():
             ("greedy", random_cases()),
             ("byte_workspace", byte_cases()),
             ("multi", multiline()),
+            ("input_bytes", [*encodings(), *malformed_bytes(), *binary_blocks()]),
             ("gitignore", loaders(False)),
             ("editorconfig", loaders(True)),
             ("language", languages()),

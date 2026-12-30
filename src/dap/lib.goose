@@ -41,13 +41,7 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
     }
     if name == "debug-remote" || name == "dbg-tcp" { launch(arg, true); return true; }
     if name == "prepare_condition" || name == "prepare_log" {
-        let source = find_source(svc::buffer.path);
-        let line = hx::line_number(svc::buffer.text, cursor);
-        if find_point(source, line) < 0 { svc::status("No breakpoint on this line"); return true; }
-        let condition = name == "prepare_condition";
-        svc::result.prompt_kind.append(if condition { "dap_edit_condition" } else { "dap_edit_log" });
-        svc::result.prompt.append(breakpoint_value(condition, cursor));
-        event::request_redraw(svc::redraw);
+        prepare_breakpoint(name == "prepare_condition", cursor);
         return true;
     }
     if name == "dap_toggle_breakpoint" || name == "dap_edit_condition" || name == "dap_edit_log" {

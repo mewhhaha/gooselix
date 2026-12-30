@@ -30,6 +30,24 @@ fn ensure_source(file: const u8[:]) -> i64 {
     points.sources.len - 1
 }
 
+struct BreakpointPrompt {
+    source: i64 = -1, line: i64 = -1, id: i64 = -1, condition: bool = false,
+}
+var editing = BreakpointPrompt {};
+
+fn prepare_breakpoint(condition: bool, cursor: i64) {
+    editing = BreakpointPrompt {};
+    let source = find_source(svc::buffer.path);
+    let line = hx::line_number(svc::buffer.text, cursor);
+    let index = find_point(source, line);
+    if index < 0 { return; }
+    let point = points.entries[index];
+    editing = BreakpointPrompt { source, line, point.id, condition };
+    svc::result.prompt_kind.append(if condition { "dap_edit_condition" } else { "dap_edit_log" });
+    svc::result.prompt.append(field(points.data, if condition { point.condition } else { point.log }));
+    event::request_redraw(svc::redraw);
+}
+
 fn supported(condition: bool, log: bool) -> bool {
     if condition && !session().can_condition {
         svc::status("Can't edit breakpoint: debugger does not support conditional breakpoints", event::Severity.Error);
@@ -76,6 +94,7 @@ fn send_breakpoints(source: i64) {
     let meta = rpc::Request { context: source, generation: points.sources[source].sync[current_adapter].generation, .. };
     points.sources[source].sync[current_adapter].queued = false;
     if request(wire(), msg::SetBreakpoints, params, meta) > 0 {
+        points.sources[source].sync[current_adapter].requested_revision = points.sources[source].revision;
         points.sources[source].sync[current_adapter].pending = true;
         if session().stage == Stage.Configuring { session().pending_configuration++; }
     }
@@ -94,8 +113,8 @@ fn set_breakpoints(source: i64) {
 fn configured() {
     if session().stage != Stage.Configuring || session().pending_configuration > 0 { return; }
     session().stage = Stage.Running;
-    let _ = request(wire(), msg::ConfigurationDone, "");
-    svc::status("Debug session started");
+    if session().can_configure { let _ = request(wire(), msg::ConfigurationDone, "{}"); }
+    else { session().configured_notice = true; }
 }
 
 fn configure_breakpoints() {
@@ -134,12 +153,17 @@ fn receive_breakpoints(meta: rpc::Request, body: json::Node?) {
     if session().pending_configuration > 0 { session().pending_configuration--; }
     if points.sources[source].sync[current_adapter].queued {
         send_breakpoints(source);
-    } else if active() && points.sources[source].sync[current_adapter].generation == meta.generation {
+    } else if active() && points.sources[source].sync[current_adapter].generation == meta.generation &&
+              points.sources[source].sync[current_adapter].requested_revision == points.sources[source].revision {
         var item .= rpc::first(json::member(body, "breakpoints"));
         for i in points.entries.len {
             if points.entries[i].source != source { continue; }
             if item {
+                let previous = points.entries[i];
                 apply_breakpoint(i, item);
+                if previous.line != points.entries[i].line || previous.column != points.entries[i].column {
+                    points.sources[source].revision++;
+                }
                 item .= item.next;
             } else { break; }
         }
@@ -179,26 +203,46 @@ fn breakpoint_event(body: json::Node?) {
         let current = points.entries[index];
         if reason == "changed" && point.line == current.line && point.column == current.column { return; }
     } else { return; }
+    points.sources[point.source].revision++;
     points.sources[point.source].sync[current_adapter].generation++;
 }
 
 fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
-    if svc::buffer.path.len == 0 { svc::status("Cannot set breakpoints in a scratch buffer"); return; }
-    let line = hx::line_number(svc::buffer.text, cursor);
-    let source = ensure_source(svc::buffer.path);
+    let toggle = name == "dap_toggle_breakpoint";
+    let condition = name == "dap_edit_condition";
+    let target = editing;
+    editing = BreakpointPrompt {};
+    let prepared = !toggle && target.source >= 0 && target.condition == condition;
+    if !prepared && svc::buffer.path.len == 0 {
+        svc::status("Can't set breakpoint: document has no path", event::Severity.Error);
+        return;
+    }
+    let line = if prepared { target.line } else { hx::line_number(svc::buffer.text, cursor) };
+    let source = if prepared { target.source } else { ensure_source(svc::buffer.path) };
     let online = session().stage == Stage.Configuring || session().stage == Stage.Running ||
                  session().stage == Stage.Paused || session().stage == Stage.Resuming;
-    let index = find_point(source, line);
-    if name == "dap_toggle_breakpoint" {
+    var index = -1;
+    if prepared && target.id >= 0 {
+        // The adapter may relocate or remove the breakpoint while the
+        // prompt is open. Never edit a new point at the old coordinates.
+        for point, i in points.entries {
+            if point.source == source && point.id == target.id { index = i; break; }
+        }
+    } else { index = find_point(source, line); }
+    if toggle {
         if index < 0 { points.entries.push(Breakpoint { source: source, line: line, .. }); }
         else { remove_point(index); }
     } else {
-        if index < 0 { svc::status("No breakpoint on this line"); return; }
-        if online && arg.len > 0 && !supported(name == "dap_edit_condition", name == "dap_edit_log") { return; }
+        if index < 0 {
+            if prepared { svc::status("Breakpoint was removed while editing", event::Severity.Error); }
+            return;
+        }
+        if online && arg.len > 0 && !supported(condition, !condition) { return; }
         let text = store(points.data, arg);
-        if name == "dap_edit_condition" { points.entries[index].condition = text; }
+        if condition { points.entries[index].condition = text; }
         else { points.entries[index].log = text; }
     }
+    points.sources[source].revision++;
     event::request_redraw(svc::redraw);
     if online { set_breakpoints(source); }
 }

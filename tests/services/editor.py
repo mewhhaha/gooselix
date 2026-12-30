@@ -175,7 +175,10 @@ exec "$ORIGINAL_GIT" "$@"
         self.send(b" Gsf")
         self.expect(b"inner")
         self.send(b"\x1b[27u Gt")
-        self.expect(b"ended")
+        self.expect(b"Terminating debug session")
+        deadline = time.monotonic() + 2
+        while "disconnect" not in (self.root / ".git/dap.log").read_text() and time.monotonic() < deadline:
+            time.sleep(0.01)
         self.send(b"\x1b[27u:q\r")
         self.finish()
         log = (self.root / ".git/dap.log").read_text()

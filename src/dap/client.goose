@@ -12,12 +12,12 @@ namespace msg = dap_types;
 enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running, Paused, Resuming, Ending }
 
 struct Field { start: i64 = 0, end: i64 = 0 }
-struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1 }
+struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1, last_col: i64 = 0 }
 struct ThreadState { thread: i64, reason: u8[..256] = [] }
 struct ThreadStack { thread: i64, first: i64, past: i64 }
 let MAX_ADAPTERS = 5;
-struct Sync { generation: i64 = 0, pending: bool = false, queued: bool = false }
-struct Source { path: Field, sync: Sync[MAX_ADAPTERS] = [Sync {}; MAX_ADAPTERS] }
+struct Sync { generation: i64 = 0, requested_revision: i64 = 0, pending: bool = false, queued: bool = false }
+struct Source { path: Field, revision: i64 = 0, sync: Sync[MAX_ADAPTERS] = [Sync {}; MAX_ADAPTERS] }
 struct Breakpoint {
     source: i64, line: i64,
     id: i64 = -1, verified: bool = false, column: i64 = -1, message: Field = Field {},
@@ -43,6 +43,8 @@ root struct Session {
     scopes: i64[>..] = [], scope_names: Field[>..] = [],
     scope_rows: Field[>..] = [], scope_first: i64 = 0, scope_sent: i64 = 0,
     pending_configuration: i64 = 0,
+    configured_notice: bool = false, manual_termination: bool = false,
+    relaunch: u8[>..] = [],
 }
 
 root struct Breakpoints {
@@ -240,6 +242,9 @@ fn reset() {
     session().stop_reason.clear();
     session().progress.clear();
     session().pending_configuration = 0;
+    session().configured_notice = false;
+    session().manual_termination = false;
+    session().relaunch.clear();
     clear_stack();
     for &src in points.sources { src.sync[current_adapter] = Sync {}; }
     if active() {
@@ -490,6 +495,8 @@ fn terminate() {
         return;
     }
     if session().stage == Stage.Ending { return; }
+    svc::status("Terminating debug session...");
+    session().manual_termination = true;
     session().stage = Stage.Ending;
     invalidate_stop();
     if session().can_terminate && session().request == msg::Launch {

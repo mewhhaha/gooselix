@@ -104,7 +104,7 @@ fn main() {
         let mode,rest,_ = split_once(line,'\t');
         let pattern,text,_ = split_once(rest,'\t');
         if mode == "E" { out.push(if editor_config(pattern,text) { '1' } else { '0' }); }
-        else if mode == "B" { encoded(pattern,text,out); }
+        else if mode == "B" || mode == "Z" { encoded(pattern,text,out); }
         else if mode == "L" { out.push(if language(pattern,text) { '1' } else { '0' }); }
         else if mode == "G" || mode == "D" {
             out.push(if ignored(pattern,text,mode == "D") { '1' } else { '0' });

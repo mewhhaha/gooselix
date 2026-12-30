@@ -30,10 +30,11 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `increment/mod`, `increment/integer`, `increment/date_time` | `increment`, `increment/integer`, `increment/date_time` | Signed 128-bit arithmetic, exponent-free integer formats, separators, calendar and clock increments |
 | `wrap` | `wrap` | Hard reflow with prefix handling, ASCII space separation and optimal-fit line penalties |
 | `doc_formatter`, `doc_formatter/test`, `text_annotations` | `src/term/ui/document`, `src/term/ui/formatter`, `src/lsp/decorations`, `src/test_tui` | Viewport layout, soft wrapping, annotations, display coordinates and rendering tests |
-| `search`, regex operations in `selection` | `search`, `search/{program,classes,parser,compiler,matcher,unicode}` | Find and till, regex matching, backward search, select, split, keep, remove and substitution |
-| Search commands in `helix-term/src/commands`, `helix-term/src/ui/{mod,prompt}` | `src/term/commands/{search,complete}`, `src/term/prompt`, `src/term/ui/line` | Live previews, query history, register selection, word movement, completion, restoring selections and viewport on cancellation |
+| `search`, regex operations in `selection` | `search`, `search/{program,classes,parser,compiler,matcher,unicode,workspace}` | Find and till, regex matching, backward search, select, split, keep, remove and substitution |
+| Search commands in `helix-term/src/commands`, `helix-term/src/ui/{mod,prompt}` | `src/term/commands/{search,complete,global_search}`, `src/term/prompt`, `src/term/ui/{line,prompt}`, `src/view/register` | Workspace matches, live previews, query history, register selection, word movement, completion, restoring selections and viewport on cancellation |
 | `command_line` | `command_line`, `src/view/expansion`, `src/term/commands/typed` | Tokenization, quoting, escaping, register, Unicode, variable and shell expansion, command dispatch |
 | `fuzzy` | `fuzzy`, `fuzzy_normalize`, `src/term/ui/picker_match` | Nucleo pattern atoms, smart case and normalization, scores, ranking and highlighted byte positions |
+| File pickers in `helix-term/src/ui/mod`, `helix-term/src/commands` | `src/loader/{walk,ignore,glob}`, `src/term/ui/picker_match` | Incremental traversal, ignore sources, symlink handling, fuzzy ordering and filtered labels |
 | `editor_config` | `editor_config`, `src/loader/editorconfig`, `src/loader/glob` | Section globs, inherited and unset properties, document defaults |
 | `transaction`, `history` | `transaction`, `history`, `history/compose` | Edit preparation and application, selection mapping, undo and redo branches |
 | `syntax`, `syntax/config`, `config` | `syntax`, `syntax/config`, `syntax/{tree_sitter,transport,layers,query,query_sources,query_result,predicates}`, `src/term/config` | Language table, configuration, parsing, injections and query evaluation |
@@ -56,6 +57,10 @@ The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the comman
 
 Search uses a prioritized Thompson automaton with Unicode properties, captures, anchors, word boundaries, character class operations and scoped flags. It uses the document's EOL setting when supplied. Parser errors and resource limits can differ from Rust's regex crate. `search/program` bounds programs at 32,768 nodes, recursive parsing at 96 levels, repetition counts at 10,000 and capture groups at 1,024. With multiple cursors, `*` deduplicates selected fragments in first-seen order. The fork uses a randomized hash set, so its status message may list equivalent alternatives in a different order. The fuzzy matcher processes labels synchronously. Its scoring and highlight traceback follow `nucleo-matcher` 0.3.1.
 
+Workspace searches apply smart case to literal characters and class endpoints. They support byte-mode expressions alongside Unicode atoms, merge adjacent matching rows for multiline expressions, and decode BOM-marked UTF-16 across read boundaries. Binary detection uses 64 KiB blocks. The Rust searcher's retained buffer size can affect hits before a NUL in later files with very long lines. The Goose scanner starts each file at the normal block size.
+
+The ignore walker, EditorConfig, language detection and LSP globs each use their own globset options. These patterns operate on path bytes, so `?` matches one byte. Workspace trust uses a separate scalar-based dialect.
+
 Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 data used by the pinned width library. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
 
 ## Verification
@@ -67,6 +72,8 @@ The offline suite includes 9,368 editor scenarios for incremental search, repeat
 Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
+
+Run `python3 -B tests/core_workspace.py` for 91,513 additional comparisons. They cover 17,000 multiline capture results, 15,305 workspace expressions and inputs, 13,328 encoded or malformed files, and 45,880 path decisions for ignore files, EditorConfig and language globs. Use `--reference-dir ../helix/target/debug/deps` to compare each response with the fork's pinned `helix_core`, `grep_regex`, `grep_searcher`, `ignore` and `serde_json` libraries.
 
 Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.
 
