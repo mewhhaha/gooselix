@@ -58,7 +58,7 @@ fn adapter(name: const u8[:]) -> Adapter {
     }
     if name == "javascript" {
         return Adapter {
-            name: "js-debug-dap", program: "js-debug-dap",
+            name: "js-debug-dap", program: "",
             args: "", port_arg: "{} 127.0.0.1",
             templates: "[{\"name\":\"source\",\"request\":\"launch\",\"completion\":[{\"name\":\"main\",\"completion\":\"filename\",\"default\":\"index.js\"}],\"args\":{\"program\":\"{0}\",\"skipFiles\":[\"<node_internals>/**\"]}}]",
             transport: "tcp",

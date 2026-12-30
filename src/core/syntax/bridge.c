@@ -12,6 +12,7 @@
  * In slot zero, bit 31 of the byte-range end requests a single branch
  * at the start byte. The low bits are the sibling limit (zero for all).
  * Responses contain status, byte count and node or query records.
+ * Version 3 appends subtree size to each slot 1 (highlights) capture.
  */
 #include <tree_sitter/api.h>
 #include <dlfcn.h>
@@ -193,7 +194,7 @@ static void metadata(const TSQuery *query) {
     }
 }
 
-static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, bool injection) {
+static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t past, uint32_t slot) {
     metadata(query);
     TSQueryCursor *cursor = ts_query_cursor_new();
     ts_query_cursor_set_byte_range(cursor, first, past);
@@ -210,7 +211,8 @@ static void captures(const TSQuery *query, TSNode root, uint32_t first, uint32_t
             number(ts_node_start_point(node).row);
             number(ts_node_end_point(node).row);
             name(ts_node_type(node));
-            if (injection) {
+            if (slot == 1) number(ts_node_descendant_count(node));
+            if (slot == 4) {
                 uint32_t children = ts_node_child_count(node);
                 number(children);
                 if (children) {
@@ -328,7 +330,7 @@ int main(int argc, char **argv) {
                 branch(ts_tree_root_node(tree), msg[1], msg[2] & 0x7fffffffu);
             else if (!slot) nodes(ts_tree_root_node(tree), msg[1], msg[2]);
             else if (!queries[slot]) status = 2;
-            else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot == 4);
+            else captures(queries[slot], ts_tree_root_node(tree), msg[1], msg[2], slot);
         }
         if (full) { status = 3; size = 0; }
         if (fwrite(&status, 4, 1, stdout) != 1 || fwrite(&size, 4, 1, stdout) != 1 ||

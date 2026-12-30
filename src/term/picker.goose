@@ -25,10 +25,14 @@ import term.commands.typed;
 import term.ui.line;
 import term.ui.picker_match;
 import term.ui.preview;
+import lsp.commands;
+import lsp.symbols;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     cancel_scan();
     e.service_dialog = false;
+    e.service_preview = false;
+    e.dynamic_symbols = false;
     e.picker_busy = false;
     e.picker_due = -1;
     e.picker_accept = -1;
@@ -100,6 +104,11 @@ fn publish_rows(e: Editor&, reset: bool) {
 
 fn refilter(e: Editor&, paste: bool = false) {
     e.picker_accept = -1;
+    if e.dynamic_symbols && e.picker == "service" && e.picker_pattern != e.query {
+        e.picker_pattern.clear();
+        e.picker_pattern.append(e.query);
+        svc::workspace_query(e.query);
+    }
     if e.picker == "global_search" {
         var pattern: u8[>..] = [];
         var path: u8[>..] = [];
@@ -189,7 +198,14 @@ fn picker_preview(e: Editor&) {
     var file: u8[>..] = [];
     picker_file(e,index,file);
     var id = -1;
-    if index < e.targets.len {
+    if e.picker == "service" {
+        if !e.service_preview { return; }
+        let row,last = svc::picker_target(index,file);
+        if row < 0 { return; }
+        e.preview_line = row;
+        e.preview_last_line = last;
+        if file.len == 0 { id = e.doc; }
+    } else if index < e.targets.len {
         let c = e.targets[index];
         e.preview_line = c.row;
         e.preview_last_line = c.last_row;
@@ -336,6 +352,8 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
 
 fn hide_picker(e: Editor&) {
     e.service_dialog = false;
+    e.service_preview = false;
+    e.dynamic_symbols = false;
     e.last_picker.clear();
     cancel_scan();
     e.picker_busy = false;
@@ -356,7 +374,13 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     if split == 0 && e.picker == "global_search" {
         if !reg::prepend(e.registers,e.picker_reg,e.picker_pattern) { fail(e,"Register does not support writing"); }
     }
-    if index < 0 { if split != 3 { hide_picker(e); } return; }
+    if index < 0 {
+        if split != 3 {
+            if e.picker == "service" { request(e,"dismiss",""); }
+            hide_picker(e);
+        }
+        return;
+    }
     let layout = if split == 3 { 0 } else { split };
     var file: u8[>..] = [];
     picker_file(e,index,file);

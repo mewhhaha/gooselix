@@ -128,24 +128,8 @@ fn render_labels(e: const Editor&, f: tui::Frame&) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if starts_with(e.pending,"select_textobject_") {
-        tui::info(f,if ends_with(e.pending,"around") { "Match around" } else { "Match inside" },
-            "w W   Word / WORD\np     Paragraph\nm     Closest pair\nf     Function\nt     Type\na     Argument\nc     Comment\nT     Test\ne     Entry\nx     XML element\ng     Change");
-    } else if starts_with(e.pending,"surround_") {
-        tui::info(f,"Surround","m     Nearest matching pair\n( )   Parentheses\n[ ]   Square brackets\n{ }   Braces\n< >   Angle brackets");
-    } else if e.pending == "insert_register" || e.pending == "select_register" || e.pending == "copy_between_registers" {
-        var body: u8[>..] = [];
-        for entry in e.registers.list {
-            if entry.items.start == entry.items.end { continue; }
-            var values = reg::Values {};
-            reg::saved(e.registers,entry.name,values);
-            let first = reg::get(values,0);
-            push_utf8(body,entry.name);
-            let end = hx::floor_grapheme(first,min(48,hx::line_end(first,0)));
-            format(body,"  ",first[..end],"\n");
-        }
-        if body.len > 0 { tui::info(f,"Registers",body); }
-    } else if e.prefix.len != 0 { tui::key_info(f,mode_name(e.mode),e.prefix); }
+    if e.pending.len > 0 { tui::pending_info(f,e.pending,e.pending_ch,e.registers); }
+    else if e.prefix.len != 0 { tui::key_info(f,mode_name(e.mode),e.prefix,e.config); }
 }
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
@@ -172,10 +156,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         var pending: u8[>..] = [];
         if e.count > 0 { format(pending,e.count); }
         if e.register >= 0 { pending.push('"'); push_utf8(pending,e.register); }
-        tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] });
+        tui::pending_keys(pending,if e.pending.len > 0 { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
+        render_info(e,f);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,e.restricted,e.recording); }
         else { tui::message(f,svc::diagnostic_at(cursor(e)),false,pending,e.restricted,e.recording); }
-        render_info(e,f);
     }
     if e.service_dialog {
         tui::select_dialog(f,e.title,e.choices,e.choice);
@@ -185,7 +169,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     e.preview,e.preview_name,e.preview_line,e.config.view,e.candidates.len,
                     e.picker == "global_search",e.picker_busy,e.picker_path,e.preview_last_line,
-                    e.picker_preview && e.picker != "service" && e.picker != "command_palette");
+                    e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette");
         e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
         var docs: u8[>..] = [];

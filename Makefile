@@ -86,7 +86,7 @@ test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
-	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py; fi
+	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"

@@ -12,7 +12,9 @@ namespace msg = dap_types;
 enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running, Paused, Resuming, Ending }
 
 struct Field { start: i64 = 0, end: i64 = 0 }
-struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64 }
+struct Frame { id: i64, name: Field, path: Field, line: i64, col: i64, last_line: i64 = -1 }
+struct ThreadState { thread: i64, reason: u8[..256] = [] }
+struct ThreadStack { thread: i64, first: i64, past: i64 }
 let MAX_ADAPTERS = 5;
 struct Sync { generation: i64 = 0, pending: bool = false, queued: bool = false }
 struct Source { path: Field, sync: Sync[MAX_ADAPTERS] = [Sync {}; MAX_ADAPTERS] }
@@ -32,7 +34,9 @@ root struct Session {
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false,
     exceptions: u8[>..] = [],
-    generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
+    generation: i64 = 1, stop_generation: i64 = 1, thread: i64 = -1, selected: i64 = -1,
+    thread_states: ThreadState[>..] = [], stop_reason: u8[..256] = [],
+    stacks: ThreadStack[>..] = [], cached_frames: Frame[>..] = [],
     frames: Frame[>..] = [], frame_data: u8[>..] = [],
     progress: rpc::Progress[>..] = [],
     vars: u8[>..] = [], var_rows: Field[>..] = [], references: i64[>..] = [],
@@ -145,8 +149,50 @@ fn invalidate() {
     session().scope_sent = 0;
 }
 
-fn clear_stack() {
+// Stop-scoped requests (thread and frame lists) survive selection changes.
+// Other requests, such as scopes and variables, require the same selection.
+fn invalidate_stop() {
+    session().stop_generation = next_generation;
+    next_generation++;
     invalidate();
+}
+
+fn thread_state(thread: i64) -> const u8[:] {
+    for &entry in session().thread_states {
+        if entry.thread == thread { return entry.reason[..]; }
+    }
+    "unknown"
+}
+
+fn remember_thread(thread: i64, reason: const u8[:]) {
+    if thread < 0 { return; }
+    var state = ThreadState { thread: thread, .. };
+    state.reason.append(reason[..hx::floor_char(reason, min(256, reason.len))]);
+    for i in session().thread_states.len {
+        if session().thread_states[i].thread == thread {
+            session().thread_states[i] = state;
+            return;
+        }
+    }
+    session().thread_states.push(state);
+}
+
+fn forget_stack(thread: i64) {
+    for i in session().stacks.len {
+        if session().stacks[i].thread == thread { session().stacks[i].thread = -1; }
+    }
+    var index = 0;
+    while index < wire().pending.len {
+        let r = wire().pending[index];
+        if r.method == msg::StackTrace && r.context == thread { let _ = rpc::cancel(wire(), r.id, false); }
+        else { index++; }
+    }
+}
+
+fn clear_stack() {
+    invalidate_stop();
+    session().stacks.clear();
+    session().cached_frames.clear();
     session().frames.clear();
     session().frame_data.clear();
     session().selected = -1;
@@ -191,6 +237,8 @@ fn reset() {
     session().can_restart = false;
     session().exceptions.clear();
     session().thread = -1;
+    session().thread_states.clear();
+    session().stop_reason.clear();
     session().progress.clear();
     session().pending_configuration = 0;
     clear_stack();
@@ -318,12 +366,16 @@ fn resume() {
     // The second one must not invalidate requests issued after the first.
     if session().stage == Stage.Running { return; }
     session().stage = Stage.Running;
+    remember_thread(session().thread, "running");
     session().thread = -1;
     clear_stack();
 }
 
 fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
-    let meta = rpc::Request { context: context, generation: session().generation, .. };
+    let generation = if command == msg::StackTrace || command == msg::Threads {
+        session().stop_generation
+    } else { session().generation };
+    let meta = rpc::Request { context: context, generation: generation, .. };
     return request(wire(), command, args, meta) > 0;
 }
 
@@ -332,25 +384,36 @@ fn threads(picker: bool) {
 }
 
 fn stack_trace(thread: i64) {
-    clear_stack();
-    session().thread = thread;
+    for pending in wire().pending {
+        if pending.method == msg::StackTrace && pending.context == thread &&
+           pending.generation == session().stop_generation { return; }
+    }
     var params: u8[>..] = [];
     format(params, "{\"threadId\":", thread, ",\"startFrame\":0}");
     let _ = guarded(msg::StackTrace, params, thread);
 }
 
-fn begin_stop(thread: i64, all_stopped: bool = false) {
+fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unknown") {
     // When a breakpoint stops a second thread, keep the current selection.
     // A new stop during resume takes precedence over the pending response.
     let selected = if session().thread >= 0 && (session().stage != Stage.Resuming || thread < 0) {
         session().thread
     } else { thread };
+    clear_stack();
     session().stage = Stage.Paused;
-    if selected >= 0 {
-        stack_trace(selected);
-        if all_stopped { let _ = guarded(msg::Threads, "", 3); }
-    }
-    else { clear_stack(); threads(false); }
+    session().thread = selected;
+    session().stop_reason.clear();
+    session().stop_reason.append(reason[..hx::floor_char(reason, min(256, reason.len))]);
+    remember_thread(thread, reason);
+    if selected >= 0 { stack_trace(selected); }
+    if all_stopped { let _ = guarded(msg::Threads, "", 3); }
+    else if selected < 0 { threads(false); }
+}
+
+fn pause_thread(thread: i64) {
+    var params: u8[>..] = [];
+    format(params, "{\"threadId\":", thread, "}");
+    let _ = guarded(msg::Pause, params);
 }
 
 fn step(command: const u8[:]) {
@@ -362,14 +425,14 @@ fn step(command: const u8[:]) {
         svc::status("Target is not running");
         return;
     }
-    if command == msg::Pause && session().thread < 0 {
+    if command == msg::Pause {
         let _ = guarded(msg::Threads, "", 2);
         return;
     }
     var params: u8[>..] = [];
     format(params, "{\"threadId\":", session().thread, "}");
-    invalidate();
-    if guarded(command, params) && command != msg::Pause { session().stage = Stage.Resuming; }
+    invalidate_stop();
+    if guarded(command, params) { session().stage = Stage.Resuming; }
 }
 
 fn set_exceptions(enabled: bool) {
@@ -400,7 +463,7 @@ fn terminate() {
     }
     if session().stage == Stage.Ending { return; }
     session().stage = Stage.Ending;
-    invalidate();
+    invalidate_stop();
     if session().can_terminate && session().request == msg::Launch { let _ = request(wire(), msg::Terminate, ""); }
     else {
         let _ = request(wire(), msg::Disconnect, if session().request == msg::Launch {

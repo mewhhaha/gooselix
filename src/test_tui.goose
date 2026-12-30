@@ -8,6 +8,7 @@ import term.ui.editor;
 import term.ui.completion_preview;
 import term.ui.bufferline;
 import term.ui.select;
+import term.ui.info;
 import term.ui.lsp.hover;
 import term.ui.lsp.signature_help;
 import term.ui.formatter;
@@ -53,6 +54,7 @@ fn main() {
     test_terminal();
     test_protocol();
     test_chrome();
+    test_help();
     test_status_config();
     test_formatter();
     test_visual_offsets();
@@ -262,6 +264,73 @@ fn test_terminal() {
     out.clear();
     tui::leave(out);
     assert(find(out,"\x1b[?25h") >= 0 && find(out,"\x1b[?1049l") >= 0);
+}
+
+fn test_help() {
+    var f = tui::Frame {};
+    var out: u8[>..] = [];
+    tui::begin_frame(f,96,16,"default");
+    tui::key_info(f,"normal","z");
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"┌View─") >= 0 && find(out,"up, k") >= 0 && find(out,"c, z") >= 0);
+
+    tui::begin_frame(f,96,16,"default");
+    tui::key_info(f,"select","g");
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Extend to column") > 0 && find(out,"Extend to column") < find(out,"Goto files/URLs"));
+    out.clear();
+    tui::pending_keys(out,"Z","Z");
+    assert(out.len == 0);
+    tui::pending_keys(out,"space G s","space G");
+    assert(out == "s");
+
+    var config = editor::Config {};
+    assert(keys::bind(config,"normal","m","s","no_op"));
+    assert(keys::bind(config,"normal","m","f","move_char_left"));
+    assert(keys::bind(config,"normal","m","left","move_char_left"));
+    assert(keys::bind(config,"normal","m","h","move_char_right"));
+    assert(keys::bind(config,"normal","m","h","move_char_left"));
+    assert(keys::bind(config,"normal","m","g",":q"));
+    assert(keys::bind(config,"normal","m","q",":e test.md"));
+    assert(keys::bind(config,"normal","m","A--","@abc"));
+    assert(keys::bind(config,"normal","m","j","move_line_down\0move_char_left"));
+    tui::begin_frame(f,96,20,"default");
+    tui::key_info(f,"normal","m",config);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"Surround add") < 0 && find(out,"Move right") < 0);
+    assert(find(out,"left, f, h") >= 0 && find(out,"Move left") >= 0);
+    assert(find(out,"Close the current view.") >= 0 && find(out,":open \"test.md\"") >= 0);
+    assert(find(out,"A-minus") >= 0 && find(out,"@abc") >= 0 && find(out,"[Multiple commands]") >= 0);
+
+    var registers = reg::Registers {};
+    var values = reg::Values {};
+    reg::add(values,"value\nnext");
+    reg::add(values,"second");
+    assert(reg::write(registers,'a',values));
+    assert(reg::set(registers,'b',""));
+    tui::begin_frame(f,96,16,"default");
+    tui::pending_info(f,"select_register",-1,registers);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"a  value") >= 0 && find(out,"b  <empty>") >= 0);
+    assert(find(out,"next") < 0 && find(out,"second") < 0 && find(out,"<selection contents>") >= 0);
+    reg::clear(registers,-1);
+
+    tui::begin_frame(f,96,16,"default");
+    tui::pending_info(f,"select_textobject_around",-1,registers);
+    out.clear();
+    tui::snapshot(f,f.bounds,out);
+    assert(find(out,"┌Match around") >= 0 && find(out,"Closest surrounding pair") >= 0);
+    for pass in 2 {
+        tui::begin_frame(f,96,16,"default");
+        tui::pending_info(f,"surround_replace",pass-1,registers);
+        out.clear();
+        tui::snapshot(f,f.bounds,out);
+        assert((find(out,"Nearest matching pair") >= 0) == (pass == 0));
+        assert(find(out,"Angled brackets") >= 0);
+    }
 }
 
 fn test_chrome() {

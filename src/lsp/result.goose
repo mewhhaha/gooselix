@@ -18,6 +18,7 @@ root struct Result {
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [], yank: u8[>..] = [],
     title: u8[>..] = [],
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
+    dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
     path: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false,
@@ -47,6 +48,9 @@ fn clear_result() {
     result.menu.clear();
     result.empty_menu = false;
     result.dialog = false;
+    result.dynamic_symbols = false;
+    result.refresh_menu = false;
+    result.preview = false;
     result.path.clear();
     result.row = 0;
     result.col = 0;
@@ -131,7 +135,7 @@ struct Item {
     kind: ItemKind = ItemKind.Jump,
     a: i64 = 0, b: i64 = 0,
     start: i64 = -1, end: i64 = -1,
-    row: i64 = 0, col: i64 = 0,
+    row: i64 = 0, col: i64 = 0, last_row: i64 = -1, last_col: i64 = -1,
     index: i64 = 0, provider: i64 = 0,
     pending: i64 = 0, resolved: bool = false,
 }
@@ -140,6 +144,7 @@ root struct Menu {
     items: Item[>..] = [],
     data: u8[>..] = [],
     version: i64 = -1,
+    dynamic_symbols: bool = false,
 }
 
 var menu = Menu {};
@@ -150,6 +155,7 @@ fn dismiss() {
     menu.items.clear();
     menu.data.clear();
     menu.version = -1;
+    menu.dynamic_symbols = false;
 }
 
 fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
@@ -160,6 +166,9 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
     result.menu.clear();
     result.empty_menu = false;
     result.dialog = false;
+    result.dynamic_symbols = false;
+    result.refresh_menu = false;
+    result.preview = false;
     result.completion = completion;
 }
 
@@ -174,6 +183,10 @@ fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
     menu.data.append(payload);
     item.b = menu.data.len;
     menu.items.push(item);
+    if item.kind == ItemKind.Jump || item.kind == ItemKind.Symbol ||
+       ((item.kind == ItemKind.Frame || item.kind == ItemKind.Thread) && payload.len != 0) {
+        result.preview = true;
+    }
     event::request_redraw(redraw);
 }
 

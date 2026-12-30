@@ -416,13 +416,71 @@ def compile_adapters(deps, tmp):
     )
 
 
-def native_adapter(deps, tmp, env, name, source):
+def native_adapter(deps, tmp, env, name, source, extras=()):
     from pathlib import Path
 
-    reference = compile_adapter(deps, tmp, name, source, ["helix_core"])
+    reference = compile_adapter(deps, tmp, name, source, ["helix_core", *extras])
     (tmp / "grammars").symlink_to(Path(env["GOOSELIX_RUNTIME"]).resolve() / "grammars")
     (tmp / "queries").symlink_to(
         Path(__file__).resolve().parents[1] / "runtime/queries"
     )
     env["HELIX_RUNTIME"] = str(tmp)
     return reference
+
+
+INSPECT = r"""
+use helix_core::{indent, syntax, Range, Rope, Syntax};
+use helix_view::theme::DEFAULT_THEME;
+use std::io::{self, Read, Write};
+
+fn main() -> io::Result<()> {
+    let loader = helix_core::config::default_lang_loader();
+    loader.set_scopes(DEFAULT_THEME.scopes().to_owned());
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    for line in buf.split_terminator('\0') {
+        let (lang, rest) = line.split_once('\t').unwrap();
+        let (points, content) = rest.split_once('\t').unwrap();
+        let doc = Rope::from_str(content);
+        let text = doc.slice(..);
+        let syntax = loader.language_for_name(lang).and_then(|id| Syntax::new(text, id, &loader).ok());
+        for pair in points.split(';') {
+            let (a, b) = pair.split_once(',').unwrap();
+            let a = a.parse::<usize>().unwrap();
+            let b = b.parse::<usize>().unwrap();
+            let cursor = Range::new(text.byte_to_char(a), text.byte_to_char(b)).cursor(text);
+            let pos = text.char_to_byte(cursor) as u32;
+            write!(out, "```json\n{:?}\n````\0", indent::get_scopes(syntax.as_ref(), text, cursor))?;
+            let Some(syntax) = syntax.as_ref() else {
+                write!(out, "'tree-sitter-layers': Syntax information is not available\0\0\0")?;
+                continue;
+            };
+            for (idx, layer) in syntax.layers_for_byte_range(pos, pos).enumerate() {
+                if idx > 0 { write!(out, ", ")?; }
+                write!(out, "{}",loader.language(syntax.layer(layer).language).config().language_id)?;
+            }
+            write!(out, "\0")?;
+            if let Some(node) = syntax.descendant_for_byte_range(a.min(b) as u32, a.max(b) as u32) {
+                let mut tree = String::new();
+                syntax::pretty_print_tree(&mut tree,node).unwrap();
+                write!(out, "```tsq\n{tree}\n```")?;
+            }
+            write!(out, "\0")?;
+            let mut query = syntax.highlighter(text, &loader, 0..text.len_bytes() as u32);
+            let mut marks = Vec::new();
+            while query.next_event_offset() <= pos {
+                let (event, additions) = query.advance();
+                if event == syntax::HighlightEvent::Refresh { marks.clear(); }
+                marks.extend(additions);
+            }
+            for (idx, mark) in marks.into_iter().enumerate() {
+                if idx > 0 { write!(out, ", ")?; }
+                write!(out, "{}",DEFAULT_THEME.scope(mark))?;
+            }
+            write!(out, "\0")?;
+        }
+    }
+    out.flush()
+}
+"""

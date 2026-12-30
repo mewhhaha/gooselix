@@ -30,14 +30,15 @@ import term.picker;
 import term.prompt;
 import term.ui.line;
 
-fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) {
+fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let split = e.picker_split;
     e.picker_split = 0;
     if file == e.docs[e.doc].path { push_jump(e); }
-    if !open_path(e,file,hx::Position {},split) { return; }
+    if !open_path(e,file,hx::Position {},split) { return false; }
     let start = hx::line_pos(e.text,max(0,row),e.docs[e.doc].revision);
     let pos = clamp(start+col,start,hx::line_end(e.text,start));
     select(e,hx::point(hx::floor_grapheme(e.text,pos)));
+    return true;
 }
 
 fn service_result(e: Editor&) {
@@ -48,7 +49,11 @@ fn service_result(e: Editor&) {
     }
     if svc::result.path.len > 0 {
         if svc::result.split > 0 { e.picker_split = svc::result.split; }
-        service_jump(e,svc::result.path,svc::result.row,svc::result.col);
+        if !service_jump(e,svc::result.path,svc::result.row,svc::result.col) {
+            // Returned byte ranges are relative to the target document.
+            if svc::has_workspace_edits() { svc::edits_applied(false); }
+            return;
+        }
     }
     if svc::has_workspace_edits() || svc::result.selections.len > 0 {
         if svc::result.push_jump { push_jump(e); }
@@ -74,6 +79,7 @@ fn service_result(e: Editor&) {
     if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
     if svc::result.menu.len > 0 || svc::result.empty_menu {
         if svc::result.completion {
+            if svc::result.empty_menu { dismiss_completion(e); return; }
             if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
             e.completion = true;
             e.completion_start = cursor(e);
@@ -81,8 +87,20 @@ fn service_result(e: Editor&) {
             e.completion_items.append(svc::result.menu);
             e.completion_selected = -1;
         } else {
-            picker_begin(e,"service",svc::result.title);
+            if svc::result.refresh_menu {
+                // A workspace-symbol reply replaces its rows while preserving
+                // the user's query, cursor and preview visibility.
+                if e.picker != "service" || !e.dynamic_symbols { return; }
+                e.choices.clear();
+                e.targets.clear();
+                e.choice_data.clear();
+                e.preview.clear();
+                e.preview_name.clear();
+                e.preview_index = -1;
+            } else { picker_begin(e,"service",svc::result.title); }
+            e.dynamic_symbols = svc::result.dynamic_symbols;
             e.service_dialog = svc::result.dialog;
+            e.service_preview = svc::result.preview;
             e.choices.append(svc::result.menu);
             refilter(e);
         }

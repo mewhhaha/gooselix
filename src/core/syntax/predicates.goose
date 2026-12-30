@@ -8,7 +8,7 @@ import core.search.matcher;
 import core.search.compiler;
 
 struct Step { kind: i64, id: i64 = -1, text: const u8[:] = "" }
-struct RawCapture { id: i64, start: i64, end: i64, row: i64, end_row: i64, kind: const u8[:], child_first: i64, child_end: i64, omit: bool = false }
+struct RawCapture { id: i64, start: i64, end: i64, row: i64, end_row: i64, kind: const u8[:], child_first: i64, child_end: i64, subtree: i64 = 1, omit: bool = false }
 struct Group {
     pattern: i64, first: i64, past: i64, next: i64, keep: bool = true,
     range_start: i64 = -1, range_end: i64 = -1,
@@ -171,7 +171,7 @@ fn metadata(r: Read&, names: const u8[:][>..]&, patterns: Pattern[>..]&, steps: 
 }
 
 fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
-           raw: RawCapture[>..]&, groups: Group[>..]&, injection: bool, base: i64, newline: i64) -> bool {
+           raw: RawCapture[>..]&, groups: Group[>..]&, injection: bool, base: i64, newline: i64, ranked: bool = false) -> bool {
     children.clear();
     var steps: Step[>..] = [];
     var r = Read {};
@@ -185,6 +185,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
             var item = RawCapture { id: number(r), start: number(r), end: number(r),
                                     row: number(r), end_row: number(r), kind: bytes(r),
                                     child_first: children.len, child_end: children.len, .. };
+            if ranked { item.subtree = number(r); }
             // Indent queries observe the hypothetical line break before
             // the editor has inserted it into the source document.
             if newline >= 0 {

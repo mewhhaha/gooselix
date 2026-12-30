@@ -28,6 +28,12 @@ instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
 16 line layouts. The cache skips lines containing transient inlays.
 
+The `gt`, `gc`, and `gb` commands locate the top, center, and bottom of the
+current view. They use the same wrap points, inlay widths, tab stops, and
+horizontal scroll offset as the renderer. The `zt`, `zc`, and `zb` commands
+align the cursor's visual row within the view. Scrolling past the last
+visual row lands at the end of the document.
+
 LSP diagnostics feed gutter marks, underlines, end-of-line summaries, and
 wrapped messages below source lines. The cursor line shows warnings and
 errors inline by default. Other messages use the available space at line
@@ -50,6 +56,15 @@ restores the original keyboard mode. The `"enabled"` and `"disabled"`
 settings force the corresponding behavior.
 
 ## Prompts and popups
+
+With `editor.auto-info` enabled, a prefix such as `g`, `z`, or `Space` opens
+a key reference. Keys with the same description share a row. Custom bindings
+replace the matching entries and `no_op` hides a key. Press `"` to preview
+registers or `mi` to see the available text objects.
+
+The workspace trust prompt and language server action dialogs display
+their choices under a centered message. Use the arrow keys to select an
+action, Enter to confirm, or Escape to dismiss the prompt.
 
 The command prompt shows matching names in columns above the input row.
 Type `:w` to see the write command's description, aliases and available
@@ -237,6 +252,10 @@ the ancestor chain at a byte and includes its immediate siblings. It
 keeps the first and last child in bounded mode and records the parser's
 child lookup result for hidden token gaps. Embedded syntax ranges exclude
 only nonempty children and merge adjacent pieces of the same capture.
+For identical ranges, the deepest embedded language supplies the highlight.
+Version 3 of the helper also reports subtree sizes so a child token can
+take precedence over its enclosing syntax node. Earlier version 2 helpers
+continue to work. Run `-g build` to enable the additional metadata.
 
 ## Verification and limits
 
@@ -265,8 +284,8 @@ constructs. It cannot reproduce a full parse. The native protocol limits
 source and response payloads to 32 MiB and bounds nested injections to
 eight levels and 128 rendering layers. Commands that also request language
 metadata for missing grammars can retain up to 2,048 layers. Very large
-responses, incompatible grammars,
-and unsupported queries can fall back to lexical or structural behavior.
+responses, incompatible grammars, and unsupported queries can fall back to
+lexical or structural behavior.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing and directory reads run synchronously. The first jump deep into a
 long wrapped line must establish line breaks up to the target. Popup Markdown

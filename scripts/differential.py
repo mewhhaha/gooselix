@@ -60,6 +60,11 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
     view.apply(&Transaction::new(doc.text()),doc);
     for key in parse_macro(spec["keys"].as_str().unwrap())? {
         app.handle_terminal_event(Ok(Event::Key(KeyEvent::from(key))));
+        // The normal application loop consumes configuration updates before
+        // returning control to the next command in an interactive session.
+        while let Ok(event) = app.editor.config_events.1.try_recv() {
+            app.handle_config_events(event);
+        }
     }
     let (view,doc) = current_ref!(app.editor);
     let sel = doc.selection(view.id);

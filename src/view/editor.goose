@@ -77,6 +77,8 @@ root struct Editor {
     trust_selection: i64 = 0,
     trust_prompted: u8[>..] = [],
     service_dialog: bool = false,
+    service_preview: bool = false,
+    dynamic_symbols: bool = false,
     trust_stale: bool = false,
     restricted: bool = false,
     config_changed: bool = false,
@@ -241,7 +243,7 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     if !e.config.auto_pairs { return; }
     let doc = e.docs[e.doc];
     let id = if ch == -2 || e.ranges.len == 0 { doc.language }
-             else { hx::pair_language(e.text,e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs) };
+             else { hx::pair_language(e.text,e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
     if id >= 0 && syntax::language(id).pairs != "default" {
         load_pairs(syntax::language(id).pairs,e.pairs);
     } else { load_pairs(e.config.pairs,e.pairs); }

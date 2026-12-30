@@ -7,6 +7,7 @@ import lsp.handlers;
 import lsp.requests;
 import lsp.commands;
 import std;
+import lsp.filter;
 import lsp.path;
 import lsp.save;
 import lsp.word_index;
@@ -789,7 +790,7 @@ fn test_symbols() {
     assert(svc::result.menu == "abc  function  1");
     svc::clear_result();
     svc::goto_locations(svc::connections[0], json::member(rpc::first(root), "location"));
-    assert(svc::result.selections[0] == hx::range(3, 6));
+    assert(svc::result.selections[0] == hx::range(6, 3));
     svc::clear_result();
 }
 
@@ -847,14 +848,14 @@ fn test_language_server(root: const u8[:]) {
     issue("signature_help");
     assert(svc::result.popup == "pr(input)\n\nShow input");
     issue("goto_definition");
-    assert(svc::result.selections[0] == hx::range(5, 7));
+    assert(svc::result.selections[0] == hx::range(7, 5));
     issue("goto_declaration");
     assert(ends_with(svc::result.path, "second.rs") && svc::result.col == 5);
     issue("goto_reference");
     assert(svc::menu.items.len == 2);
     svc::clear_result();
     svc::accept(1);
-    assert(svc::result.selections[0] == hx::range(8, 10));
+    assert(svc::result.selections[0] == hx::range(10, 8));
     issue("select_references_to_symbol_under_cursor", "", 8);
     assert(svc::result.selections.len == 2 && svc::result.primary == 1);
     svc::clear_result();
@@ -868,7 +869,7 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.selections.len == 0);
     assert(svc::document_highlights.len == 2 && svc::document_highlights[1] == hx::range(8, 10));
     issue("goto_reference");
-    assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(8, 10));
+    assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(10, 8));
     svc::lsp_options();
     assert(svc::document_highlights.len == 0);
     var renamed: u8[>..] = [];
@@ -1008,7 +1009,7 @@ fn test_adapter(root: const u8[:]) {
     svc::accept(1);
     assert(svc::result.selections[0] == hx::range(5, 6) && dap::current_line(file) == 0);
     issue("dap_switch_thread");
-    assert(svc::menu.items.len == 2);
+    assert(svc::menu.items.len == 2 && svc::result.menu == "main  breakpoint\nsecond  unknown");
     svc::clear_result();
     svc::accept(1);
     wait_service("response");
@@ -1047,6 +1048,10 @@ fn test_adapter(root: const u8[:]) {
     }
     assert(dap::session().stage == dap::Stage.Running);
     issue("dap_pause");
+    assert(svc::menu.items.len == 2 && svc::menu.items[0].col == 2);
+    svc::clear_result();
+    svc::accept(0);
+    wait_service("response");
     assert(dap::stopped() && dap::session().thread == 11);
     svc::clear_result();
     assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
@@ -1220,9 +1225,9 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::menu.items.len == 2);
     svc::clear_result();
     svc::accept(1);
-    assert(svc::result.selections[0] == hx::range(8, 10));
+    assert(svc::result.selections[0] == hx::range(10, 8));
     issue("goto_reference");
-    assert(svc::result.selections[0] == hx::range(5, 7));
+    assert(svc::result.selections[0] == hx::range(7, 5));
     issue("code_action");
     assert(svc::result.menu == "First\nSecond");
     svc::clear_result();
@@ -1869,7 +1874,7 @@ fn test_path_edits() {
 
     svc::update_buffer("/work/main.rs", "./f\n./fo\n", "rust", "/", true);
     svc::selections([hx::point(3), hx::point(8)], 1, false, 1);
-    let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, index: 8, row: 2, col: 0x81a0, .. };
+    let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
     svc::begin_menu("Completions", svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
     var info: u8[>..] = [];
@@ -1898,6 +1903,82 @@ fn test_path_edits() {
     var expanded: u8[>..] = [];
     svc::expand_path_variables("${GOOSELIX_ABSENT_VAR:-/docs}/file", expanded);
     assert(expanded == "/docs/file");
+}
+
+fn test_refilter_completion() {
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", true);
+    svc::selections([hx::point(2)], 0, false, 1);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse("{\"items\":[{\"label\":\"print\",\"textEdit\":{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"print()\"}},{\"label\":\"property\"}],\"isIncomplete\":true}", nodes, decoded);
+    assert(err.len == 0);
+    svc::complete(root, 2, false, 1234);
+    assert(svc::menu.items.len == 2 && svc::filter_active());
+    svc::clear_result();
+    svc::update_buffer("", "pri", "text", "/", false);
+    svc::selections([hx::point(3)], 0, false, 1);
+    assert(svc::refilter_completion(3));
+    assert(svc::result.menu == "print" && svc::result.completion);
+    var out: u8[>..] = [];
+    let a, b = svc::completion_preview(0, out);
+    assert(a == 0 && b == 3 && out == "print()");
+    svc::clear_result();
+    svc::update_buffer("", "pr", "text", "/", false);
+    svc::selections([hx::point(2)], 0, false, 1);
+    assert(svc::refilter_completion(2));
+    assert(svc::menu.items.len == 2);
+    svc::clear_result();
+    var other_nodes: json::Node[>..] = [];
+    var other_strings: u8[>..] = [];
+    let replacement, bad = json::parse("[{\"label\":\"problem\"}]", other_nodes, other_strings);
+    assert(bad.len == 0);
+    svc::replace_incomplete(1234, 2, replacement);
+    assert(svc::result.menu == "problem");
+    svc::clear_result();
+    svc::dismiss();
+    svc::update_buffer("", "prr", "text", "/", false);
+    assert(!svc::refilter_completion(3));
+    svc::clear_completion_cache();
+    let shifts = [lsp::CompletionShift { 0, 2, 4 }, lsp::CompletionShift { 0, 8, 12 }];
+    assert(lsp::completion_position(lsp::Position { 0, 2 }, shifts, true).character == 4);
+    assert(lsp::completion_position(lsp::Position { 0, 8 }, shifts, false).character == 10);
+    assert(lsp::completion_position(lsp::Position { 0, 9 }, shifts, true).character == 13);
+    assert(lsp::completion_position(lsp::Position { 1, 0 }, shifts, true).character == 0);
+}
+
+fn test_thread_cache() {
+    svc::clear_result();
+    dap::wire().handle = 1;
+    dap::wire().seq = 0;
+    dap::begin_stop(5, true, "breakpoint");
+    assert(dap::wire().pending.len == 2);
+    dap::select_thread(5);
+    assert(dap::wire().pending.len == 2);
+    dap::select_thread(6);
+    assert(dap::wire().pending.len == 3);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\"}]}}");
+    assert(dap::session().frames.len == 0);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\"}]}}");
+    assert(dap::session().frames[0].id == 60);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5},{\"id\":6}]}}");
+    assert(dap::thread_state(5) == "breakpoint" && dap::thread_state(6) == "breakpoint");
+    dap::select_thread(5);
+    assert(dap::wire().pending.len == 0 && dap::session().frames[0].id == 50);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"continued\",\"body\":{\"threadId\":6,\"allThreadsContinued\":false}}");
+    assert(dap::stopped() && dap::thread_state(6) == "running");
+    dap::select_thread(6);
+    assert(dap::wire().pending.len == 1);
+    dap::dispatch("{\"type\":\"event\",\"event\":\"thread\",\"body\":{\"threadId\":6,\"reason\":\"exited\"}}");
+    assert(!dap::stopped() && dap::wire().pending.len == 0 && dap::session().stacks.len == 0);
+    dap::step(dap_types::Pause);
+    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10}]}}");
+    assert(dap::wire().pending.len == 1 && dap::wire().pending[0].method == "pause");
+    dap::wire().handle = 0;
+    dap::session().stage = dap::Stage.Initializing;
+    dap::terminate();
+    assert(dap::session().thread_states.len == 0);
+    svc::clear_result();
 }
 
 fn main() {
@@ -1963,5 +2044,7 @@ fn main() {
     test_completion_rank();
     test_path_prefix();
     test_path_edits();
+    test_refilter_completion();
+    test_thread_cache();
     print("Service tests passed");
 }

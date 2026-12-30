@@ -193,6 +193,19 @@ fn pair_tests() {
     out.clear();
     let _, ok5 = hx::auto_pair_insert("foo", hx::point(2), '"', out);
     assert(!ok5 && out.len == 0);
+    let custom = [hx::Pair { open: '(',close:')' },hx::Pair { open:'[',close:')' }];
+    assert(hx::between_auto_pair("()",1,custom));
+    let _, handled = hx::auto_pair_insert("()",hx::range(1,2),' ',out,custom);
+    assert(!handled && out.len == 0);
+    let _, _, removed = hx::auto_pair_delete("()",hx::range(1,2),custom);
+    assert(!removed);
+    let _, _, paired = hx::auto_pair_delete("[)",hx::range(1,2),custom);
+    assert(paired);
+    assert(hx::possible_pair("()",1,' ',"default"));
+    assert(hx::possible_pair("(  )",2,-1,"default"));
+    assert(hx::possible_pair("«»",2,-1,"«»"));
+    assert(!hx::possible_pair("(  )",2,' ',"default"));
+    assert(!hx::possible_pair("hello world",5,-1,"default"));
     hx::to_camel_case("OttO_boTTO", out);
     assert(out == "ottoBotto");
     out.clear();
@@ -784,6 +797,14 @@ fn wrap_tests() {
     check_wrap("📖 abc def",6,"📖 abc\ndef");
     check_wrap("a bcdefgh",4,"a\nbcde\nfgh");
     check_wrap("one\ntwo   three",18,"one two   three");
+    // A very wide paragraph should still have balanced lines, without
+    // trying every possible start/end pair.
+    var wide: u8[>..] = [];
+    var result: u8[>..] = [];
+    for _ in 20000 { wide.append("a "); }
+    hx::reflow_hard_wrap(wide,20000,result);
+    assert(result.len == 39999 && result[19999] == '\n');
+    assert(result[..19999] == wide[..19999] && result[20000..] == wide[20000..39999]);
 }
 
 fn run_vector(v: vectors::Case) -> hx::Range {

@@ -6,7 +6,7 @@ Usage: gooselix [OPTIONS] [file[:row[:col]] ...]
   -h, --help                  Print this help
   -V, --version               Print version information
       --tutor                 Open the interactive tutorial
-      --health [CATEGORY]     Check the setup or a language, clipboard, languages or all
+      --health [CATEGORY]     Check a language, clipboard, languages, all-languages or all
   -g, --grammar fetch|build   Fetch or build Tree-sitter grammars
   -c, --config PATH           Use a different config.toml
   -w, --working-dir PATH      Change working directory

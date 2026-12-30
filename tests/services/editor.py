@@ -81,6 +81,11 @@ class Motions(Sandbox):
         self.assertEqual(result["text"], "./blueberry.cfgprefix\npr\n")
 
 
+    def test_local_refilter(self):
+        path = self.file("word.txt", b"work\nwater\nw\n")
+        keys = "2jA<C-x>a<C-n><ret><esc>"
+        self.assertEqual(self.snapshot(keys, path.name)["text"], "work\nwater\nwater\n")
+
     def test_completion_ctrl_y(self):
         path = self.file("word.txt", b"prefix\npr\n")
         self.assertEqual(self.snapshot("jA<C-x><C-n><C-y><esc>", path.name)["text"], "prefix\nprefixy\n")
@@ -519,6 +524,35 @@ exec "$ORIGINAL_GIT" "$@"
 
     def test_completion_replace(self):
         self.insert_replace(True, False)
+
+    def refilter(self, case, key, expected):
+        self.env["FILTER_ITEMS"] = case
+        if case == "additional":
+            self.source.write_text("pr next\n")
+        self.begin()
+        self.send(b"lli\x18" if case == "additional" else b"A\x18")
+        self.expect(b"property")
+        self.send(key)
+        if case == "incomplete":
+            self.expect(b"priorityResult")
+        self.send(b"\x0e\r\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(self.source.read_text(), expected)
+        self.transcript("completion", "didChange")
+        log = (self.root / "peer.log").read_text()
+        self.assertEqual(log.count("textDocument/completion"), 2 if case == "incomplete" else 1, log)
+
+    def test_refilter_insert(self):
+        self.refilter("insert", b"i", "printed\n")
+
+    def test_refilter_backspace(self):
+        self.refilter("backspace", b"\x7f", "peeked\n")
+
+    def test_refilter_additional_edits(self):
+        self.refilter("additional", b"i", "printed other\n")
+
+    def test_refilter_incomplete(self):
+        self.refilter("incomplete", b"i", "priority()\n")
 
     def test_snippet(self):
         self.begin()

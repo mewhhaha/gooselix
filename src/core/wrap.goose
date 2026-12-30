@@ -97,31 +97,66 @@ fn reflow_cost(width: i64, target: i64, last: bool, single: bool) -> i64 {
     return if single && 4 * width < target { 25 } else { 0 };
 }
 
-// Dynamic programming over word boundaries. A line ending at j has a
-// linear overflow penalty for every start before "fit". Its best start can
-// therefore be maintained incrementally, avoiding a scan of all prior lines.
+// A candidate is the best line start from its first winning column
+// through the column before the next candidate takes over.
+struct ReflowStart { index: i64, column: i64 }
+
+// For any two possible starts, the later start gets better relative to
+// the earlier one as the line end advances. This follows from the convex
+// penalty (squared slack, linear overflow). Beyond the later target both
+// penalties grow at the same rate. Resolve ties in favor of the earlier
+// start, matching textwrap's leftmost minimum.
+fn reflow_switch(a: i64, cost_a: i64, b: i64, cost_b: i64, column: i64, limit: i64) -> i64 {
+    var low = column;
+    var high = min(limit,b);
+    if cost_b + reflow_cost(low,b,false,false) < cost_a + reflow_cost(low,a,false,false) { return low; }
+    if high <= low || cost_b + reflow_cost(high,b,false,false) >= cost_a + reflow_cost(high,a,false,false) {
+        return -1;
+    }
+    while low+1 < high {
+        let mid = low+(high-low)/2;
+        if cost_b + reflow_cost(mid,b,false,false) < cost_a + reflow_cost(mid,a,false,false) {
+            high = mid;
+        } else { low = mid; }
+    }
+    return high;
+}
+
+// Online optimal-fit line breaking. The initial line has its own width,
+// and the last line uses a separate orphan penalty, so evaluate those
+// directly. Other lines use the ordered candidate list. Each candidate
+// enters and leaves at most once, with a binary search per comparison.
 fn reflow_breaks(words: const ReflowWord[:], initial: i64, subsequent: i64, breaks: i64[>..]&) {
     var costs: i64[>..] = [0];
     var prev: i64[>..] = [0];
-    var fit = 1;
-    var overflow = -1;
+    var candidates: ReflowStart[>..] = [];
+    var first = 0;
+    let tail = words[words.len-1];
+    let limit = tail.column+tail.width;
     for word,j in words {
         let col = word.column + word.width;
         let last = j + 1 == words.len;
         var best = reflow_cost(col,initial,last,j == 0);
         var idx = 0;
-        while fit <= j && col - words[fit].column > subsequent {
-            if overflow < 0 || costs[fit] - 2500 * words[fit].column < costs[overflow] - 2500 * words[overflow].column {
-                overflow = fit;
+        if last {
+            for i in 1..j+1 {
+                let cost = costs[i]+reflow_cost(col-words[i].column,subsequent,true,i == j);
+                if cost < best { best = cost; idx = i; }
             }
-            fit += 1;
-        }
-        if overflow >= 0 {
-            let cost = costs[overflow] + 2500 * (col - words[overflow].column - subsequent);
-            if cost < best { best = cost; idx = overflow; }
-        }
-        for i in fit..j + 1 {
-            let cost = costs[i] + reflow_cost(col - words[i].column,subsequent,last,i == j);
+        } else if j > 0 {
+            while first+1 < candidates.len && candidates[first+1].column <= col { first += 1; }
+            var begin = col;
+            while candidates.len > first {
+                let old = candidates[candidates.len-1];
+                let lo = max(col,old.column);
+                let at = reflow_switch(words[old.index].column+subsequent,costs[old.index],
+                                       word.column+subsequent,costs[j],lo,limit);
+                if at != lo { begin = at; break; }
+                let _ = candidates.pop();
+            }
+            if begin >= 0 { candidates.push(ReflowStart { index:j,column:begin }); }
+            let i = candidates[first].index;
+            let cost = costs[i]+reflow_cost(col-words[i].column,subsequent,false,false);
             if cost < best { best = cost; idx = i; }
         }
         costs.push(best + 1000);

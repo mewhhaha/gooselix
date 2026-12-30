@@ -90,7 +90,7 @@ def registry(root):
             debug.extend([
                 f"    if name == {name} " + "{",
                 "        return Adapter {",
-                f'            name: {goose(spec["name"])}, program: {goose(spec.get("command", spec["name"]))},',
+                f'            name: {goose(spec["name"])}, program: {goose(spec.get("command", ""))},',
                 f'            args: {goose(args)}, port_arg: {goose(spec.get("port-arg", ""))},',
                 f'            templates: {goose(compact(spec.get("templates", [])))},',
                 f'            transport: {goose(spec["transport"])},',

@@ -51,8 +51,7 @@ fn diagnostic_picker(workspace: bool) {
         if workspace { format(label, path::relative(file, buffer.cwd), ":"); }
         format(label, d.line + 1, "  ", diagnostic::label(d.level), "  ",
                diagnostic::field(diagnostics, d.message));
-        if local { add_item(label, Item { start: d.start, end: d.end, .. }); }
-        else { add_item(label, Item { row: d.line, .. }, file); }
+        add_item(label, Item { start: d.end, end: d.start, row: d.line, .. }, file);
     }
     if menu.items.len == 0 { status("No diagnostics"); }
 }

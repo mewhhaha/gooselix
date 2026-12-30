@@ -98,7 +98,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         if text.len > 0 { show(if method == req::HoverRequest { "Hover" } else { "Signature help" }, text); }
         else { status("No documentation available"); }
     } else if method == req::DocumentSymbolRequest || method == req::WorkspaceSymbolRequest {
-        symbol_picker(c, value, method == req::WorkspaceSymbolRequest);
+        symbol_picker(c, value, method == req::WorkspaceSymbolRequest, r.context);
     } else if method == req::PrepareRenameRequest {
         prepared(c, value);
     } else if method == req::Rename {
@@ -108,7 +108,8 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
             status("Failed to apply formatting edits", event::Severity.Error);
         }
     } else if method == req::Completion {
-        complete(value, r.cursor, r.context == 1, c.client.id);
+        if r.context == 2 { replace_incomplete(c.client.id, r.cursor, value); }
+        else { complete(value, r.cursor, r.context == 1, c.client.id); }
     } else if method == req::ResolveCompletionItem {
         resolved_preview(c, r, value);
     } else if method == req::CodeActionRequest {
@@ -136,9 +137,13 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
+    if r.method == req::WorkspaceSymbolRequest && r.context > 0 {
+        symbol_picker(c, null, true, r.context);
+        return;
+    }
     if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
     if r.method == req::Initialize { c.wire.failed = true; }
-    if r.method == req::Completion { complete(null, r.cursor, r.context == 1); }
+    if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); }
     let code = rpc::integer(error, "code");
     if code == lsp_errors::REQUEST_CANCELLED || code == lsp_errors::CONTENT_MODIFIED ||
        code == lsp_errors::SERVER_CANCELLED { return; }
@@ -231,13 +236,13 @@ fn language_item(item: Item, bytes: const u8[:]) -> bool {
                     let resolved, err = json::parse(answer, nodes, strings);
                     if err.len == 0 && rpc::string(resolved, "label").len > 0 {
                         buffer.encoding = c.client.encoding;
-                        apply_completion(resolved, item.index);
+                        apply_completion(resolved, item.index, c.client.id);
                         return true;
                     }
                 }
             }
             buffer.encoding = c.client.encoding;
-            apply_completion(value, item.index);
+            apply_completion(value, item.index, c.client.id);
         } else if data && c.client.resolve_action && !rpc::nonnull(json::member(value, "edit")) {
             let _ = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
         } else { perform_action(c, value); }

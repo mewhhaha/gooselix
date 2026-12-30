@@ -14,14 +14,38 @@ fn completion_kind(number: i64) -> const u8[:] {
     names[number]
 }
 
-fn completion_edit(doc: Document, item: json::Node?, cursor: i64, replace: bool) -> hx::Range, const u8[:] {
+// An active menu can outlive its request while the user continues typing
+// at one or more cursor gaps. Positions stay in the provider's negotiated
+// encoding until they have been mapped to the current document.
+struct CompletionShift { line: i64, original: i64, current: i64 }
+
+fn completion_position(pos: Position, offsets: const CompletionShift[:], after: bool) -> Position {
+    if offsets.len == 0 { return pos; }
+    var delta = 0;
+    for offset in offsets {
+        if offset.line < pos.line { continue; }
+        if offset.line > pos.line { break; }
+        if pos.character < offset.original || (!after && pos.character == offset.original) {
+            return Position { pos.line, min(pos.character + delta, offset.current) };
+        }
+        delta = offset.current - offset.original;
+    }
+    Position { pos.line, pos.character + delta }
+}
+
+fn shifted_completion(range: Range, offsets: const CompletionShift[:]) -> Range {
+    Range { completion_position(range.start, offsets, false), completion_position(range.end, offsets, true) }
+}
+
+fn completion_edit(doc: Document, item: json::Node?, cursor: i64, replace: bool,
+                   offsets: const CompletionShift[:] = []) -> hx::Range, const u8[:] {
     let edit .= json::member(item, "textEdit");
     let new_text, ok = json::as_string(json::member(edit, "newText"));
     if ok {
         let r = if json::member(edit, "range") != null { read_range(json::member(edit, "range")) }
                 else if replace { read_range(json::member(edit, "replace")) }
                 else { read_range(json::member(edit, "insert")) };
-        let mapped = lsp_range_to_range(doc, r);
+        let mapped = lsp_range_to_range(doc, shifted_completion(r, offsets));
         if mapped.anchor >= 0 { return mapped, new_text; }
     }
     let fallback = find_completion_range(doc.text, replace, cursor);

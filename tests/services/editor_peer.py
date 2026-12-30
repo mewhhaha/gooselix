@@ -190,12 +190,30 @@ def run(log):
             else:
                 result = dict(changes={uri: [edit], other: [edit]})
         elif method == "textDocument/completion":
-            assert p["position"] == span()["end"], p
-            if "INSERT_REPLACE" in os.environ:
+            case = os.environ.get("FILTER_ITEMS")
+            if case and p["context"]["triggerKind"] == 3:
+                assert case == "incomplete" and texts[uri] == "pri\n", (case, texts)
+                end = dict(line=0, character=3)
+                assert p["position"] == end
+                result = [dict(label="priorityResult", kind=3,
+                               textEdit=dict(range=dict(start=span()["start"], end=end), newText="priority()"))]
+            elif case:
+                assert p["position"] == span()["end"] and p["context"]["triggerKind"] == 1, p
+                edits = [] if case != "additional" else [
+                    dict(range=dict(start=dict(line=0, character=3), end=dict(line=0, character=7)),
+                         newText="other")]
+                result = dict(isIncomplete=case == "incomplete", items=[
+                    dict(label="print", kind=3, additionalTextEdits=edits,
+                         textEdit=dict(range=span(), newText="printed")),
+                    dict(label="property", preselect=True, kind=3),
+                    dict(label="peek", preselect=True, kind=3, textEdit=dict(range=span(), newText="peeked"))])
+            elif "INSERT_REPLACE" in os.environ:
+                assert p["position"] == span()["end"], p
                 replace = dict(start=span()["start"], end=dict(line=0, character=5))
                 result = [dict(label="print", kind=3, documentation="PREVIEWDOC",
                                textEdit=dict(insert=span(), replace=replace, newText="SUGGESTED"))]
             else:
+                assert p["position"] == span()["end"], p
                 result = [dict(label="print", kind=3, insertTextFormat=2,
                                textEdit=dict(range=span(), newText="print(${1:input})$0"))]
         elif method == "completionItem/resolve":

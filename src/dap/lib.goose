@@ -59,7 +59,7 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
     if name == "dap_terminate" { terminate(); return true; }
     if name == "dap_restart" {
         if !session().can_restart { svc::status("Debug adapter does not support restart"); }
-        else { invalidate(); let _ = guarded(msg::Restart, ""); }
+        else { invalidate_stop(); let _ = guarded(msg::Restart, ""); }
         return true;
     }
     if name == "debug-eval" { evaluate(arg); }

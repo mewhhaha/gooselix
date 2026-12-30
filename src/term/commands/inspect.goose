@@ -1,76 +1,63 @@
 // helix-term/src/commands/typed.rs -- Tree-sitter inspection commands.
 namespace editor;
 import std;
-import json;
 import core.syntax;
-import core.syntax.layers;
+import core.syntax.highlighter;
+import core.syntax.inspect;
 import core.syntax.tree_sitter;
-import core.syntax.query_result;
+import core.line_ending;
 import core.selection;
 import view.editor;
+import view.theme;
 import term.commands.typed;
+import term.commands.options;
+import tui.backend.protocol;
 
-fn pretty_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
-    var stack: i64[>..] = [];
-    for i in root..nodes.len {
-        let n = nodes[i];
-        while stack.len > 0 && stack[stack.len-1] != n.parent {
-            out.push(')');
-            let _ = stack.pop();
-        }
-        if i > root && stack.len == 0 { break; }
-        if i > root { out.push('\n'); }
-        for _ in stack.len { out.append("  "); }
-        if n.field.len > 0 { format(out,n.field,": "); }
-        if !n.named { json::format_string(out,n.kind); }
-        else { format(out,"(",n.kind); stack.push(i); }
+fn highlight_names(e: const Editor&, language: const u8[:], pos: i64, revision: i64,
+                   out: u8[>..]&) {
+    let node .= e.tree.nodes[e.tree.focus];
+    let row = node.vp.top;
+    let height = if node.vp.height > 0 { node.vp.height } else { max(1,node.area.height-1) };
+    let first = hx::line_pos(e.text,row,revision);
+    let past = hx::line_pos(e.text,row+height,revision);
+    var marks: ts::Mark[>..] = [];
+    if !ts::highlights(language,e.text,first,past,revision,0,marks) { return; }
+    var theme = tui::Theme {};
+    if !tui::load_theme(theme,tui::active_theme(e.config.theme)) {
+        let _ = tui::load_theme(theme,"default");
     }
-    for _ in stack.len { out.push(')'); }
+    for &m in marks {
+        if m.start <= pos && pos < m.end {
+            let idx = tui::scope_index(theme,m.name);
+            if idx >= 0 {
+                if out.len > 0 { out.append(", "); }
+                out.append(theme.entries[idx].name);
+            }
+        }
+    }
 }
 
 fn inspect_syntax(e: Editor&, command: const u8[:]) {
     let pos = cursor(e);
     let r = e.ranges[e.primary];
     let language = syntax::language_name(e.docs[e.doc].language);
-    ts::activate(language);
+    let revision = e.docs[e.doc].revision;
     var out: u8[>..] = [];
     if command == "tree-sitter-layers" {
-        var layers: ts::Layer[>..] = [];
-        var spans: ts::Span[>..] = [];
-        let _ = ts::layers(language,e.text,pos,pos+1,e.docs[e.doc].revision,layers,spans);
-        for layer in layers {
-            if layer.start <= pos && pos <= layer.end {
-                if out.len > 0 { out.append(", "); }
-                out.append(layer.language);
-            }
+        if !hx::syntax_languages(language,e.text,pos,revision,out) {
+            command_error(e,command,"Syntax information is not available");
+            return;
         }
-        if out.len == 0 { fail(e,"Syntax information is not available"); }
-        else { message(e,out); }
     } else if command == "tree-sitter-highlight-name" {
-        let captures = ts::captures(e.text,"highlights");
-        for item in captures {
-            if item.start <= pos && pos < item.end {
-                if out.len > 0 { out.append(", "); }
-                out.append(item.name);
-            }
-        }
-        message(e,if out.len > 0 { out[..] } else { "No highlight at cursor" });
-    } else {
-        let nodes = ts::nodes(e.text);
-        if nodes.len == 0 { fail(e,"Syntax information is not available"); return; }
-        if command == "tree-sitter-subtree" {
-            var selected = 0;
-            for n,i in nodes { if n.start <= hx::lo(r) && n.end >= hx::hi(r) { selected = i; } }
-            pretty_tree(nodes,selected,out);
-            show_popup(e,"Syntax tree",out);
-        } else {
-            for n in nodes {
-                if n.start <= pos && n.end > pos {
-                    if out.len > 0 { out.append(", "); }
-                    json::format_string(out,n.kind);
-                }
-            }
-            show_popup(e,"Scopes",out);
-        }
+        highlight_names(e,language,pos,revision,out);
+    } else if command == "tree-sitter-subtree" {
+        out.append("```tsq\n");
+        if !hx::syntax_subtree(language,e.text,hx::lo(r),hx::hi(r),revision,out) { return; }
+        out.append("\n```");
+    } else if command == "tree-sitter-scopes" {
+        out.append("```json\n");
+        hx::get_scopes(language,e.text,pos,revision,out);
+        out.append("\n````");
     }
+    if out.len > 0 { show_popup(e,"Hover",out); }
 }

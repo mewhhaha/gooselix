@@ -83,8 +83,9 @@ fn display_group(r: rpc::Request) {
     let actions = r.method == req::CodeActionRequest;
     let docs = r.method == req::HoverRequest;
     let completion = r.method == req::Completion;
+    if workspace && !current_symbols(r.context) { return; }
     if actions { begin_menu("Code actions", buffer.version); }
-    else if symbols { begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version); }
+    else if symbols { begin_symbols(workspace, workspace && r.context != 0); }
     else if !docs && !completion { begin_menu("Locations", buffer.version); }
     for c in connections {
         for answer in answers {
@@ -109,8 +110,9 @@ fn display_group(r: rpc::Request) {
     else if docs {
         if hover.len > 0 { show("Hover", hover); }
         else { status("No documentation available"); }
-    } else if symbols || actions {
-        if menu.items.len == 0 { status(if actions { "No code actions available" } else { "No symbols found" }); }
+    } else if symbols { finish_symbols(); }
+    else if actions {
+        if menu.items.len == 0 { status("No code actions available"); }
     } else { finish_locations(); }
 }
 

@@ -3,6 +3,7 @@ namespace svc;
 
 import lsp.documents;
 import lsp.path;
+import lsp.filter;
 import lsp.connections;
 import lsp_types.completion;
 import lsp_types.hover;
@@ -55,10 +56,9 @@ fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
     n >= needed
 }
 
-struct Response { provider: i64, value: json::Node? }
 struct Ranked {
     score: i64, weak: bool, preselect: bool, priority: i64,
-    order: i64, provider: i64, item: json::Node?, sort_key: const u8[:],
+    order: i64, sort_key: const u8[:],
 }
 
 root struct LocalItems {
@@ -70,8 +70,8 @@ fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64, m
     let a = items.labels.len;
     items.labels.append(label);
     items.items.push(Item {
-        kind: ItemKind.Completion, start: start, end: cursor, index: cursor,
-        row: if mode == 0 { 1 } else { 2 }, col: mode, a: a, b: items.labels.len, ..
+        kind: ItemKind.Completion, a: a, b: items.labels.len, start: start, end: cursor,
+        row: if mode == 0 { 1 } else { 2 }, col: mode, index: cursor, ..
     });
 }
 
@@ -130,37 +130,41 @@ fn better_completion(a: Ranked, b: Ranked) -> bool {
 }
 
 fn completions(sources: const Response[:], cursor: i64, auto: bool) {
+    cache_completions(sources, cursor, auto);
+    render_completions(cursor, false);
+    if menu.items.len == 0 && !auto { status("No completions available"); }
+}
+
+fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     let prefix = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+    filter_text.clear();
+    filter_text.append(prefix);
+    filter_version = buffer.version;
+    filter_cursor = cursor;
+    let divisor = if incremental { 2 } else { 3 };
     var matcher = fuzzy::Matcher {};
     completion::prepare_filter(matcher, prefix);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     var candidates: Ranked[>..] = [];
-    for source, priority in sources {
-        let items .= source.value;
-        let list .= if rpc::array(items) { items } else { json::member(items, "items") };
-        var item .= rpc::first(list);
-        while item {
-            let label = rpc::string(item, "label");
-            let filter, custom = json::as_string(json::member(item, "filterText"));
-            let raw = fuzzy::score(matcher, if custom { filter } else { label });
-            if label.len > 0 && raw >= 0 {
-                let score = raw / 3;
-                let key, ordered = json::as_string(json::member(item, "sortText"));
-                candidates.push(Ranked { score, score <= cutoff, rpc::boolean(item, "preselect"),
-                    -priority, candidates.len, source.provider, item, if ordered { key } else { label } });
-            }
-            item .= item.next;
+    for priority in completion_count {
+        let queue .= completion_slots[priority].list;
+        for item, i in queue.items {
+            let raw = fuzzy::score(matcher, cached_field(queue, item.filter));
+            if raw < 0 { continue; }
+            let score = raw / divisor;
+            candidates.push(Ranked { score, score <= cutoff, item.preselect, -priority, i,
+                                     cached_field(queue, item.sort_key) });
         }
     }
     var local = LocalItems {};
     if paths_enabled() { path_items(local, cursor); }
-    word_items(local, cursor, auto);
+    word_items(local, cursor, filter_auto);
     for entry, i in local.items {
         let raw = fuzzy::score(matcher, local.labels[entry.a..entry.b]);
         if raw < 0 { continue; }
-        let score = raw / 3;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, i, 0, null, "" });
+        let score = raw / divisor;
+        candidates.push(Ranked { score, score <= cutoff, false, 1, i, "" });
     }
     sort(candidates) { a, b => better_completion(a, b) };
     for ranked in candidates {
@@ -170,16 +174,27 @@ fn completions(sources: const Response[:], cursor: i64, auto: bool) {
             add_item(label, entry, label);
             format(result.menu, "\t", if entry.row == 1 { "word" } else { path_kind(entry.col) });
         } else {
-            let label = rpc::string(ranked.item, "label");
-            let kind = lsp::completion_kind(rpc::integer(ranked.item, "kind"));
-            var encoded: u8[>..] = [];
-            rpc::value(encoded, ranked.item);
-            add_item(label, Item { kind: ItemKind.Completion, index: cursor, provider: ranked.provider, .. }, encoded);
+            let queue .= completion_slots[-ranked.priority].list;
+            let item = queue.items[ranked.order];
+            let kind = lsp::completion_kind(item.kind);
+            add_item(cached_field(queue, item.label), Item { kind: ItemKind.Completion,
+                index: cursor, provider: queue.provider, .. }, cached_field(queue, item.encoded));
             if kind.len > 0 { format(result.menu, "\t", kind); }
         }
         if menu.items.len == 512 { break; }
     }
-    if menu.items.len == 0 && !auto { status("No completions available"); }
+}
+
+fn replace_incomplete(provider: i64, cursor: i64, value: json::Node?) {
+    if !filter_active() || filter_version != buffer.version || filter_cursor != cursor { return; }
+    for i in completion_count {
+        if completion_slots[i].list.provider != provider || !completion_slots[i].list.incomplete { continue; }
+        reset_queue(i);
+        cache_response(completion_slots[i].list, Response { provider, value }, cursor);
+        render_completions(cursor, false);
+        result.empty_menu = menu.items.len == 0;
+        return;
+    }
 }
 
 // Fetch lazy documentation via completionItem/resolve. Keep one in-flight preview per server, and
@@ -362,7 +377,7 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
     for c in connections {
         if c.client.id == item.provider && c.client.initialized { doc.encoding = c.client.encoding; break; }
     }
-    let target, text = lsp::completion_edit(doc, value, item.index, replace_completion);
+    let target, text = lsp::completion_edit(doc, value, item.index, replace_completion, completion_offsets(item.provider));
     completion_ranges(item.index, target, ranges);
     render_preview(ranges, text, rpc::integer(value, "insertTextFormat") == 2, target.anchor, out, edits,
                    selections, select_stops)
@@ -384,7 +399,7 @@ fn completion_preview(index: i64, out: u8[>..]&) -> i64, i64 {
 }
 
 fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool,
-                     extra: json::Node?, row: i64 = 0) {
+                     extra: json::Node?, row: i64 = 0, provider: i64 = -1) {
     var ranges: hx::Range[>..] = [];
     completion_ranges(cursor, target, ranges, row);
     var edits: Insertion[>..] = [];
@@ -392,8 +407,9 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     var additional: lsp::TextEdit[>..] = [];
     let _ = lsp::read_edits(extra, additional);
     for e in additional {
-        let a = lsp::lsp_pos_to_pos(document(), e.range.start);
-        let b = lsp::lsp_pos_to_pos(document(), e.range.end);
+        let range = lsp::shifted_completion(e.range, completion_offsets(provider));
+        let a = lsp::lsp_pos_to_pos(document(), range.start);
+        let b = lsp::lsp_pos_to_pos(document(), range.end);
         if a < 0 || b < a || (a < target.head && target.anchor < b) { continue; }
         edits.push(Insertion { a, b, false, e.new_text });
     }
@@ -449,10 +465,10 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     }
 }
 
-fn apply_completion(item: json::Node?, cursor: i64) {
-    let target, text = lsp::completion_edit(document(), item, cursor, replace_completion);
+fn apply_completion(item: json::Node?, cursor: i64, provider: i64 = -1) {
+    let target, text = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
     insert_completion(cursor, target, text, rpc::integer(item, "insertTextFormat") == 2,
-                      json::member(item, "additionalTextEdits"));
+                      json::member(item, "additionalTextEdits"), 0, provider);
 }
 
 fn local_completion(item: Item, label: const u8[:]) {

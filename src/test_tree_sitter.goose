@@ -113,8 +113,26 @@ fn rendering() {
     assert(f.native_cache.entries[0].revision < 0);
 }
 
+fn highlight_precedence() {
+    var marks: ts::Mark[>..] = [];
+    let rust = "fn f() { let response = json!({\"a\": 1, \"other\":false}); }\n";
+    assert(ts::highlights("rust",rust,0,rust.len,-1,0,marks));
+    for field in ["\"a\"","\"other\""] {
+        assert(scope_count(rust,marks,"variable.other.member",field) == 1);
+        assert(scope_count(rust,marks,"string",field) == 0);
+    }
+    marks.clear();
+    let source = "interface T { foo(x: string): void; }\n";
+    assert(ts::highlights("typescript",source,0,source.len,-1,0,marks));
+    if ts::subtree_sizes {
+        assert(scope_count(source,marks,"keyword.operator","void") == 1);
+        assert(scope_count(source,marks,"type.builtin","void") == 0);
+    }
+}
+
 fn additional_languages() {
     combined_layers();
+    highlight_precedence();
     for language in ["typescript","tsx","markdown","markdown.inline","css","json",
                      "go","bash","toml","yaml","lua"] {
         ts::activate(language);
@@ -237,6 +255,14 @@ fn bounded_ranges() {
     ts::include_mark(out,ranges[2..],m);
     assert(out.len == 2 && out[0].start == 5 && out[0].end == 10);
     assert(out[1].start == 17 && out[1].end == 20);
+    ts::mark(out,5,10,"outside",1,1);
+    ts::mark(out,3,11,"outer",2,4);
+    ts::mark(out,5,10,"inner",2,1);
+    ts::mark(out,3,11,"alias",1,1);
+    assert(ts::mark_before(out[3],out[5]));
+    ts::merge_marks(out,2);
+    assert(out.len == 4 && out[0].name == "string" && out[1].name == "string");
+    assert(out[2].name == "inner" && out[3].name == "alias");
 }
 
 fn combined_layers() {

@@ -12,20 +12,35 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
         configure_breakpoints();
     } else if name == msg::Stopped {
         active_adapter = current_adapter;
-        var reason: u8[>..] = [];
-        format(reason, "Stopped: ", rpc::string(body, "reason"));
-        let desc = rpc::string(body, "description");
-        if desc.len > 0 { format(reason, " (", desc, ")"); }
-        svc::status(reason);
-        begin_stop(rpc::integer(body, "threadId", -1), rpc::boolean(body, "allThreadsStopped"));
-    } else if name == msg::Continued {
-        if rpc::boolean(body, "allThreadsContinued", true) || rpc::integer(body, "threadId") == session().thread {
-            resume();
+        let thread = rpc::integer(body, "threadId", -1);
+        let all = rpc::boolean(body, "allThreadsStopped");
+        let reason = rpc::string(body, "reason");
+        var message: u8[>..] = [];
+        if thread >= 0 { format(message, "Thread ", thread); }
+        else { message.append("Target"); }
+        format(message, " stopped because of ", reason);
+        for key in ["description", "text"] {
+            let text = rpc::string(body, key);
+            if text.len > 0 { format(message, " ", text); }
         }
+        if all { message.append(" (all threads stopped)"); }
+        svc::status(message);
+        begin_stop(thread, all, reason);
+    } else if name == msg::Continued {
+        let thread = rpc::integer(body, "threadId", -1);
+        remember_thread(thread, "running");
+        forget_stack(thread);
+        if rpc::boolean(body, "allThreadsContinued", true) || thread == session().thread { resume(); }
     } else if name == msg::Thread {
-        if stopped() && rpc::string(body, "reason") == "exited" && rpc::integer(body, "threadId") == session().thread {
-            clear_stack();
-            threads(false);
+        let thread = rpc::integer(body, "threadId", -1);
+        let reason = rpc::string(body, "reason");
+        var message: u8[>..] = [];
+        format(message, "Thread ", thread, ": ", reason);
+        svc::status(message);
+        if reason == "exited" {
+            forget_stack(thread);
+            remember_thread(thread, reason);
+            if thread == session().thread { resume(); }
         }
     } else if name == msg::Output {
         let category = rpc::string(body, "category");
@@ -49,14 +64,18 @@ fn dispatch_event(name: const u8[:], body: json::Node?) {
         svc::status(message);
     } else if name == msg::Terminated {
         session().stage = Stage.Ending;
-        invalidate();
+        invalidate_stop();
         let _ = request(wire(), msg::Disconnect, "");
     }
 }
 
 fn current(meta: rpc::Request) -> bool {
-    meta.id != 0 && (meta.generation == 0 || meta.generation == session().generation ||
-                      meta.method == msg::SetBreakpoints)
+    if meta.id == 0 { return false; }
+    if meta.generation == 0 || meta.method == msg::SetBreakpoints { return true; }
+    if meta.method == msg::Threads || meta.method == msg::StackTrace {
+        return meta.generation == session().stop_generation;
+    }
+    meta.generation == session().generation
 }
 
 fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
@@ -80,7 +99,7 @@ fn dispatch_response(meta: rpc::Request, body: json::Node?) {
     else if method == msg::Launch || method == msg::Attach { answer_parent(true, ""); }
     else if method == msg::SetBreakpoints { receive_breakpoints(meta, body); }
     else if method == msg::Threads { receive_threads(body, meta.context); }
-    else if method == msg::StackTrace { receive_stack(body); }
+    else if method == msg::StackTrace { receive_stack(body, meta.context); }
     else if method == msg::Scopes { receive_scopes(body); }
     else if method == msg::Variables { receive_variables(body, meta.context); }
     else if method == msg::Evaluate { svc::show("Evaluation", rpc::string(body, "result")); }

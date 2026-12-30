@@ -78,6 +78,13 @@ fn main() {
     var t = hx::Transaction {};
     let id = syntax::language_id("html");
     assert(hx::pair_language(html,hx::range(13,12),id,-1,'<') == syntax::language_id("javascript"));
+    let inner = syntax::language_id("javascript");
+    assert(hx::pair_language(html,hx::range(13,12),id,-1,' ',"default",false) == id);
+    assert(hx::pair_language(html,hx::range(13,12),id,-1,' ',"default",true) == inner);
+    assert(hx::pair_language(html,hx::range(13,12),id,-1,' ',"  ",false) == inner);
+    assert(hx::pair_language("<script>()</script>",hx::range(10,9),id,-1,' ',"default",false) == id);
+    assert(hx::pair_language("<script>();</script>",hx::range(10,9),id,-1,32,"default",false) == inner);
+    assert(hx::pair_language("<script>(  )</script>",hx::range(11,10),id,-1,-1,"default",false) == inner);
     assert(hx::pair_language(html,hx::range(18,8),id,-1,'<') == id);
     assert(hx::pair_language(html,hx::range(13,12),id,-1,-2) == id);
     var content: u8[>..] = [];

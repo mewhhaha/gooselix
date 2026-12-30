@@ -24,6 +24,7 @@ import term.picker;
 import term.prompt;
 import term.ui.line;
 import lsp.services;
+import lsp.commands;
 import lsp.handlers;
 import lsp.state;
 import lsp.result;
@@ -99,7 +100,9 @@ fn app_key(e: Editor&, key: const u8[:]) {
     }
     let before = e.revision;
     e.completion_due = -1;
-    if e.completion && completion_input(e,key) {
+    let filter = e.completion && e.completion_selected < 0 && e.mode == Mode.Insert &&
+                 (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
+    if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
         return;
     }
@@ -118,6 +121,16 @@ fn app_key(e: Editor&, key: const u8[:]) {
     }
     if e.request.len > 0 { handle_request(e); }
     if !e.headless || e.service_active { sync_services(e); }
+    if filter && e.completion {
+        if e.mode == Mode.Insert && before != e.revision {
+            svc::selections(e.ranges,e.primary,false,e.request_count);
+            if svc::refilter_completion(cursor(e)) {
+                service_result(e);
+                return;
+            }
+        }
+        dismiss_completion(e);
+    }
     if !e.headless && e.mode == Mode.Insert && before != e.revision && e.config.auto_completion &&
        keys::character(key) >= 0 && !e.completion {
         e.completion_due = clock_ns()+e.config.completion_timeout*1000000;

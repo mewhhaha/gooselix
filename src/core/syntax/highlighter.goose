@@ -11,6 +11,7 @@ struct Mark {
     name: u8[..96] = "",
     pattern: i64,
     index: i64 = 0,
+    subtree: i64 = 0,
 }
 
 struct Ordered {
@@ -33,9 +34,9 @@ fn source_order(caps: const Capture[:], order: Ordered[>..]&) {
     sort(order) { a,b => ordered(a,b) };
 }
 
-fn mark(out: Mark[>..]&, start: i64, end: i64, name: const u8[:], pattern: i64) {
+fn mark(out: Mark[>..]&, start: i64, end: i64, name: const u8[:], pattern: i64, subtree: i64 = 0) {
     if start >= end || name.len == 0 || name.len > 96 { return; }
-    var token = Mark { start: start, end: end, pattern: pattern, index: out.len, .. };
+    var token = Mark { start: start, end: end, pattern: pattern, index: out.len, subtree: subtree, .. };
     token.name.append(name);
     out.push(token);
 }
@@ -232,6 +233,18 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&) {
     }
 }
 
+// A parent and its only child can cover identical source bytes (for
+// example TypeScript predefined_type and its anonymous "void" token).
+// Visit the parent first, then the child. Multiple captures of a single
+// node use query order. Local names and rainbow overlays have size zero.
+fn mark_before(a: const Mark&, b: const Mark&) -> bool {
+    if a.start != b.start { return a.start < b.start; }
+    if a.end != b.end { return a.end > b.end; }
+    if a.subtree != b.subtree { return a.subtree > b.subtree; }
+    if a.pattern != b.pattern { return a.pattern < b.pattern; }
+    a.index < b.index
+}
+
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
                revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var highlights: Capture[>..] = [];
@@ -247,16 +260,13 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     for &c in highlights {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
-        mark(marks,c.start,c.end,c.name,c.pattern);
+        mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
     captures.clear();
     if colors > 0 && layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
         rainbows(captures,colors,marks);
     }
-    sort(marks) { a,b =>
-        a.start < b.start || (a.start == b.start && (a.end > b.end ||
-        (a.end == b.end && (a.pattern < b.pattern || (a.pattern == b.pattern && a.index < b.index)))))
-    };
+    sort(marks) { a,b => mark_before(a,b) };
     let ranges = layer_ranges(layer,spans);
     for &m,i in marks {
         if i+1 < marks.len && marks[i+1].start == m.start && marks[i+1].end == m.end { continue; }
@@ -265,14 +275,40 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     true
 }
 
+// A language injection can capture exactly the same bytes as its
+// host. Keep only the deepest capture in that case, preserving the
+// existing drawing order for partially overlapping ranges.
+fn merge_marks(out: Mark[>..]&, first: i64) {
+    var order: Ordered[>..] = [];
+    for i in first..out.len {
+        let m .= out[i];
+        order.push(Ordered { start: m.start, end: m.end, pattern: 0, index: i });
+    }
+    sort(order) { a,b => ordered(a,b) };
+    for event,i in order {
+        if i+1 < order.len && order[i+1].start == event.start && order[i+1].end == event.end {
+            out[event.index].start = -1;
+        }
+    }
+    var write = first;
+    for read in first..out.len {
+        if out[read].start < 0 { continue; }
+        if read != write { out[write] = out[read]; }
+        write += 1;
+    }
+    out.pop_n(out.len-write);
+}
+
 fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
     if !layers(language,text,first,past,revision,stack,spans) { return false; }
     var parsed = false;
+    let begin = out.len;
     for layer in stack {
         if layer_marks(layer,spans,text,first,past,revision,colors,out) { parsed = true; }
     }
+    if stack.len > 1 { merge_marks(out,begin); }
     parsed
 }

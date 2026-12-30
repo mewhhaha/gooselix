@@ -9,6 +9,7 @@ import core.graphemes;
 import core.position;
 import core.selection;
 import core.search;
+import core.wrap;
 
 fn time_edit(text: u8[>..]&, at: i64, cursors: i64, count: i64, sum: i64&, indexed: bool) -> i64 {
     var add = hx::Transaction {};
@@ -98,8 +99,25 @@ fn bench_search() {
     print("reverse search ns/first ",after-before," ns/repeat ",elapsed/1000);
 }
 
+fn bench_reflow() {
+    var text: u8[>..] = [];
+    var result: u8[>..] = [];
+    for _ in 20000 { text.append("a "); }
+    for width in [80,500,5000,20000] {
+        let start = clock_ns();
+        for _ in 10 {
+            result.clear();
+            hx::reflow_hard_wrap(text,width,result);
+        }
+        let elapsed = clock_ns()-start;
+        assert(result.len == 39999);
+        print("20000 words width ",width," ns/refill ",elapsed/10);
+    }
+}
+
 fn main() {
     bench_flags();
+    bench_reflow();
     bench_search();
     for enabled in [false,true] {
         print("Line index enabled = ",enabled);

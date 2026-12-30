@@ -28,16 +28,17 @@ struct Capture {
     include_unnamed: bool = false,
     child_first: i64 = 0,
     child_end: i64 = 0,
+    subtree: i64 = 1,
 }
 
 fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
                   group: i64, id: i64, pattern: const Pattern&,
-                  child_first: i64 = 0, child_end: i64 = 0) {
+                  child_first: i64 = 0, child_end: i64 = 0, subtree: i64 = 1) {
     if name.len == 0 || name.len > 96 { return; }
     var value = Capture { start: start, end: end, group: group, pattern: id,
         combined: pattern.combined, include_children: pattern.include_children,
         negative_local: pattern.negative_local, include_unnamed: pattern.include_unnamed,
-        child_first: child_first, child_end: child_end, .. };
+        child_first: child_first, child_end: child_end, subtree: subtree, .. };
     value.name.append(name);
     if pattern.property.len <= value.property.cap { value.property.append(pattern.property); }
     out.push(value);
@@ -51,14 +52,15 @@ fn query_ranges(language: const u8[:], text: const u8[:], kind: const u8[:], fir
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
-    if !matches(text,names,patterns,raw,groups,kind == "injections",base,newline-base) { return false; }
+    if !matches(text,names,patterns,raw,groups,kind == "injections",base,newline-base,
+                kind == "highlights" && subtree_sizes) { return false; }
     for group,i in groups {
         if !group.keep { continue; }
         let pattern .= patterns[group.pattern];
         for j in group.first..group.past {
             let c = raw[j];
             if c.omit { continue; }
-            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,c.child_first,c.child_end);
+            append_capture(out,names[c.id],base+c.start,base+c.end,i,group.pattern,pattern,c.child_first,c.child_end,c.subtree);
         }
         if group.range_start >= 0 && group.range_end >= group.range_start {
             append_capture(out,pattern.range,base+group.range_start,base+group.range_end,i,group.pattern,pattern);

@@ -37,9 +37,13 @@ fn prompt(f: Frame&, prefix: const u8[:], text: const u8[:], cursor: i64) {
 
 // KeyEvent::key_sequence_format displays a single grapheme as itself
 // and brackets longer key names, including "space" and modifier chords.
-fn pending_keys(out: u8[>..]&, prefix: const u8[:]) {
+fn pending_keys(out: u8[>..]&, prefix: const u8[:], sticky: const u8[:] = "") {
+    if prefix == sticky { return; }
     var start = 0;
-    for p in 0..prefix.len+1 {
+    if sticky.len > 0 && starts_with(prefix,sticky) && prefix[sticky.len] == ' ' {
+        start = sticky.len+1;
+    }
+    for p in start..prefix.len+1 {
         if p < prefix.len && prefix[p] != ' ' { continue; }
         let key = prefix[start..p];
         if key.len > 0 {
@@ -54,7 +58,7 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
            restricted: bool = false, recording: i64 = -1) {
     if f.bounds.height == 0 { return; }
     let line = rect(0,f.bounds.height-1,f.bounds.width,1);
-    fill(f,line,f.base);
+    // A tall keymap help panel can extend to this row.
     let style = if error { themed(f,"error") } else { f.base };
     let used = set_string(f,line.x,line.y,text,line.width,style);
     if line.width-used <= 15 { return; }

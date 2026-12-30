@@ -44,7 +44,7 @@ fn normalize(ch: i64) -> i64 {
 
 fn classify(ch: i64, paths: bool, display: bool) -> Class {
     if hx::char_is_lowercase(ch) { return Class.Lower; }
-    if hx::char_is_uppercase(ch) { return Class.Upper; }
+    if hx::simple_case_fold(ch) != ch { return Class.Upper; }
     if hx::char_is_numeric(ch) { return Class.Number; }
     if ch >= 128 && hx::char_is_alphabetic(ch) { return Class.Letter; }
     if hx::char_is_space(ch) { return Class.Space; }
@@ -93,9 +93,18 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
     let start = m.needle.len;
     var fold = true;
     var plain = true;
+    var unicode = false;
+    for c in raw[p..limit] { if c >= 128 { unicode = true; break; } }
+    // Atom::new_inner has distinct byte and grapheme escape paths.
+    // In the latter the backslash itself is part of the parsed needle.
+    var escaped = false;
     while p < limit {
-        if syntax && raw[p] == '\\' && p + 1 < limit && raw[p + 1] == ' ' { p += 1; }
+        if syntax && !unicode && raw[p] == '\\' && p + 1 < limit && raw[p + 1] == ' ' { p += 1; }
         let ch = hx::char_at(raw,p);
+        if syntax && unicode {
+            if escaped && ch != ' ' { m.needle.push('\\'); }
+            escaped = ch == '\\';
+        }
         if hx::simple_case_fold(ch) != ch { fold = false; }
         if normalize(ch) != ch { plain = false; }
         m.needle.push(ch);
@@ -310,6 +319,9 @@ fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
 }
 
 fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, trace: bool) -> i64 {
+    // The case-sensitive ASCII exact matcher compares the complete
+    // byte strings, even for an anchored prefix or postfix.
+    if ascii && !atom.fold && atom.kind != Kind.Substring && needle.len != m.chars.len { return -1; }
     // Nucleo's ASCII substring prefilter searches for a literal prefix
     // when the first alphabetic byte follows several punctuation bytes.
     // Its candidate window ends at the last possible start for that byte.
@@ -322,6 +334,23 @@ fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, tra
         }
     }
     return contiguous(m.normalized,m.bonus,needle,atom.kind,trace,m.positions,m.paths,m.prefer_prefix);
+}
+
+// Nucleo's prefilter and exact matcher apply simple folding directly.
+// Its matrix matcher folds by character class when normalization is off.
+// Lowercase forms with a different simple fold (such as final sigma)
+// consequently keep their original code point in the matrix.
+fn matrix_fold(m: Matcher&, needle: const i64[:]) {
+    if needle.len <= 1 || m.chars.len <= needle.len || m.chars.len*needle.len > 100000 { return; }
+    var a = 0;
+    var b = m.chars.len;
+    while a < b && m.normalized[a] != needle[0] { a += 1; }
+    while b > a && m.normalized[b-1] != needle[needle.len-1] { b -= 1; }
+    if b-a <= needle.len { return; }
+    for i in a..b {
+        let c = m.chars[i];
+        if c != m.normalized[i] && hx::char_is_lowercase(c) { m.normalized[i] = c; }
+    }
 }
 
 // Most paths are ASCII and a single fuzzy atom rejects most candidates.
@@ -399,6 +428,7 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false) -> i64 {
         }
         let needle = m.needle[atom.start..atom.end];
         let ascii = m.chars.len == label.len;
+        if atom.kind == Kind.Fuzzy && atom.fold && !atom.normalize { matrix_fold(m,needle); }
         let substring = atom.kind == Kind.Substring || (atom.kind == Kind.Fuzzy && needle.len == 1);
         let value = if !ascii && substring && needle.len < m.chars.len {
             unicode_substring(m,needle,trace)

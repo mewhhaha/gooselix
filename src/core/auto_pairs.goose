@@ -30,10 +30,13 @@ fn auto_pair_for(ch: i64, pairs: const Pair[:]) -> Pair, bool {
     return Pair { open: -1, close: -1 }, false;
 }
 
-fn between_auto_pair(text: const u8[:], pos: i64, pairs: const Pair[:]) -> bool {
+// Newline checks the opener. Whitespace insertion and deletion look
+// up the closer, which can resolve to a different custom pair.
+fn between_auto_pair(text: const u8[:], pos: i64, pairs: const Pair[:],
+                     by_closer: bool = false) -> bool {
     let a = char_before(text, pos);
     let b = char_at(text, pos);
-    let pair, ok = auto_pair_for(a, pairs);
+    let pair, ok = auto_pair_for(if by_closer { b } else { a }, pairs);
     return ok && pair.open == a && pair.close == b;
 }
 
@@ -72,7 +75,7 @@ fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&,
     let candidate, found = auto_pair_for(ch, pairs);
     var pair = candidate;
     if !found {
-        if !char_is_space(ch) || !between_auto_pair(text, p, pairs) { return r, false; }
+        if !char_is_space(ch) || !between_auto_pair(text, p, pairs, true) { return r, false; }
         pair = Pair { open: ch, close: ch };
     }
     if ch == pair.close && char_at(text, p) == pair.close {
@@ -108,7 +111,7 @@ fn handle_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
 fn auto_pair_delete(text: const u8[:], r: Range, pairs: const Pair[:]) -> Range, Range, bool {
     let p = cursor(text, r);
     if p == 0 || p >= text.len { return point(p), r, false; }
-    if between_auto_pair(text, p, pairs) { return handle_pair_delete(text, r); }
+    if between_auto_pair(text, p, pairs, true) { return handle_pair_delete(text, r); }
     if char_is_space(char_before(text, p)) && char_is_space(char_at(text, p)) {
         let before = prev_grapheme(text, p);
         let after = next_grapheme(text, p);
@@ -133,7 +136,7 @@ var pair_generation = -1;
 var pair_keys: i64[>..] = [];
 
 fn pair_key(ch: i64, configured: const u8[:]) -> bool {
-    if ch < 0 || char_is_space(ch) { return true; }
+    if ch < 0 { return false; }
     if pair_generation != syntax::generation {
         pair_keys.clear();
         for p in DEFAULT_PAIRS {
@@ -164,13 +167,33 @@ fn pair_key(ch: i64, configured: const u8[:]) -> bool {
     return false;
 }
 
+// A space or a deletion away from either side of a possible pair never
+// needs a syntax query. Also check the second pair around two spaces for
+// Backspace. Each key lookup considers the union of every language's
+// configured delimiters, including custom whitespace delimiters.
+fn possible_pair(text: const u8[:], pos: i64, ch: i64, configured: const u8[:]) -> bool {
+    if pos == 0 || pos >= text.len { return false; }
+    let prev = char_before(text,pos);
+    let next = char_at(text,pos);
+    if pair_key(prev,configured) && pair_key(next,configured) { return true; }
+    if ch != -1 || !char_is_space(prev) || !char_is_space(next) { return false; }
+    let before = prev_grapheme(text,pos);
+    let after = next_grapheme(text,pos);
+    return before > 0 && after < text.len &&
+           pair_key(char_at(text,prev_grapheme(text,before)),configured) &&
+           pair_key(char_at(text,after),configured);
+}
+
 // helix-view/src/document.rs::auto_pairs chooses one pair map for all
 // cursors using the primary selection. An injection may override the root
 // even when it lacks its own parser (e.g. comments and format strings).
 fn pair_language(text: const u8[:], primary: Range, document: i64, revision: i64 = -1,
-                 ch: i64 = -1, configured: const u8[:] = "default") -> i64 {
-    if ch == -2 || document < 0 || text.len == 0 || hi(primary) >= text.len ||
-       !pair_key(ch,configured) { return document; }
+                 ch: i64 = -1, configured: const u8[:] = "default", multiple: bool = true) -> i64 {
+    if ch == -2 || document < 0 || text.len == 0 || hi(primary) >= text.len { return document; }
+    if !pair_key(ch,configured) {
+        if ch != -1 && !char_is_space(ch) { return document; }
+        if !multiple && !possible_pair(text,cursor(text,primary),ch,configured) { return document; }
+    }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
     let first = lo(primary);

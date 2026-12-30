@@ -113,7 +113,7 @@ fn method_for(name: const u8[:]) -> const u8[:] {
 }
 
 fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
-                  cursor: i64, start: i64, end: i64, p: u8[>..]&, auto: bool = false) {
+                  cursor: i64, start: i64, end: i64, p: u8[>..]&, auto: bool = false, incomplete: bool = false) {
     if method == req::WorkspaceSymbolRequest {
         p.append("{\"query\":");
         json::format_string(p, arg);
@@ -151,7 +151,8 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
         }
         if method == req::Completion {
             let trigger = trigger_character(c, cursor);
-            if auto && trigger.len > 0 {
+            if incomplete { p.append(",\"context\":{\"triggerKind\":3}"); }
+            else if auto && trigger.len > 0 {
                 p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
                 json::format_string(p, trigger);
                 p.push('}');
@@ -177,9 +178,9 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
 }
 
 fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
-                cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0) -> bool {
+                cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
     var params: u8[>..] = [];
-    request_params(c, method, arg, cursor, start, end, params, auto);
+    request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
     // Each fresh interactive request supersedes a pending one of the same kind.
     var i = 0;
@@ -189,8 +190,66 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
         if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
         else { i++; }
     }
-    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: if auto { 1 } else { 0 }, generation: group, .. };
+    let context = if method == req::WorkspaceSymbolRequest && menu.dynamic_symbols { symbol_generation }
+                  else if incomplete { 2 } else if auto { 1 } else { 0 };
+    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, .. };
     return rpc::request(c.wire, method, params, meta) > 0;
+}
+
+// Called after editing an unselected completion's filter. Complete lists
+// remain local. Only servers returning isIncomplete receive a new request.
+fn refilter_completion(cursor: i64) -> bool {
+    if !change_filter(cursor) { return false; }
+    let fresh = hx::fragment(buffer.text, completion::word_edit(buffer.text, cursor));
+    render_completions(cursor, fresh.len > filter_text.len);
+    if menu.items.len == 0 { return false; }
+    for i in completion_count {
+        if !completion_slots[i].list.incomplete { continue; }
+        let provider = completion_slots[i].list.provider;
+        for c in connections {
+            if c.client.id == provider && lsp::supports(c.client, req::Completion) {
+                let _ = send_request(c, req::Completion, "", cursor, cursor, cursor, true, 0, true);
+            }
+        }
+    }
+    true
+}
+
+fn workspace_query(pattern: const u8[:]) {
+    if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_query { return; }
+    symbol_generation++;
+    symbol_query.clear();
+    symbol_query.append(pattern);
+    event::schedule(symbol_due, rpc::now(), 100);
+    discard_group(req::WorkspaceSymbolRequest);
+    for c in connections {
+        var i = 0;
+        while i < c.wire.pending.len {
+            let r = c.wire.pending[i];
+            if r.method == req::WorkspaceSymbolRequest { let _ = rpc::cancel(c.wire, r.id); }
+            else { i++; }
+        }
+    }
+}
+
+fn poll_symbols() {
+    if busy() || !event::due(symbol_due, rpc::now()) || !current_symbols(symbol_generation) { return; }
+    var providers: Connection[..5] = [];
+    for c in connections {
+        if lsp::supports(c.client, req::WorkspaceSymbolRequest) { providers.push(c); }
+    }
+    var group = 0;
+    if providers.len > 1 { group = next_group; next_group++; }
+    var query: u8[>..] = [];
+    query.append(symbol_query);
+    var sent = 0;
+    for c in providers {
+        if send_request(c, req::WorkspaceSymbolRequest, query, 0, 0, 0, false, group) { sent++; }
+    }
+    if sent == 0 {
+        begin_symbols(true, true);
+        finish_symbols();
+    }
 }
 
 fn rename_prompt(text: const u8[:]) {
@@ -526,6 +585,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             if !multiple(method) { break; }
         }
         if providers.len > 0 {
+            if method == req::WorkspaceSymbolRequest && arg.len == 0 { start_workspace_symbols(); }
             discard_group(method);
             var group = 0;
             if providers.len > 1 { group = next_group; next_group++; }

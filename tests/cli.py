@@ -54,6 +54,39 @@ class CLI(Sandbox):
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
 
+    def test_health(self):
+        missing = self.invoke("--health", "foo")
+        self.assertIn(b"Language 'foo' not found", missing)
+        self.assertIn(b"Did you mean one of these: fennel, fish", missing)
+        self.assertNotIn(b"Did you mean", self.invoke("--health", "9xyz"))
+        self.file("config/helix/languages.toml", b'''
+use-grammars = { only = ["rust", "python"] }
+[language-server.rust-analyzer]
+command = "cat"
+[[language]]
+name = "rust"
+formatter = { command = "tr", args = ["a", "b"] }
+debugger = { name = "test-dap", command = "tee", transport = "stdio", templates = [] }
+''')
+        info = self.invoke("--health", "rust")
+        self.assertIn(b"rust-analyzer: " + os.fsencode(shutil.which("cat")), info)
+        for label, command in [("debug adapter", "tee"), ("formatter", "tr")]:
+            self.assertIn(f"Configured {label}:\n  ✓ {shutil.which(command)}\n".encode(), info)
+        for kind in (b"Highlight", b"Textobject", b"Indent", b"Tags", b"Rainbow"):
+            self.assertIn(kind + " queries: ✓".encode(), info)
+        selected = self.invoke("--health", "languages")
+        self.assertIn(b"use-grammars", selected)
+        self.assertIn(b"rust    ", selected)
+        self.assertIn(b"pytho", selected)
+        self.assertNotIn(b"ada     ", selected)
+        listing = self.invoke("--health", "all-languages")
+        self.assertNotIn(b"use-grammars", listing)
+        self.assertNotIn(b"\x1b[", listing)
+        self.assertIn(b"ada     ", listing)
+        self.assertGreater(len(listing.splitlines()), 341)
+        self.assertIn(b"System clipboard provider:", self.invoke("--health", "clipboard"))
+        self.assertIn(b"Log file: ", self.invoke("--health", "all"))
+
     def test_command_flags(self):
         for command, expected in {
             ":sort -r --reverse": "'sort': flag '--reverse' specified more than once",
@@ -411,7 +444,7 @@ args = ["a-z", "A-Z"]
 name = "rust"
 comment-token = "--"
 ''')
-        self.assertIn(b"custom\t", self.invoke("--health", "custom"))
+        self.assertIn(os.fsencode(shutil.which("tr")), self.invoke("--health", "custom"))
         self.file("src/templates/test.py")
         for path in ["foo.gx", "custom.go", "custom.lx", "src/templates/test.py"]:
             with self.subTest(path=path):
@@ -465,7 +498,7 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
     def test_language_config_errors(self):
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
         self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "empty.rs", rc=1))
-        self.assertIn(b"indent.tab-width", self.invoke("--health", "rust", rc=1))
+        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--health", "rust", rc=1))
 
     def test_search_messages(self):
         self.assertEqual(self.snapshot("/a<ret>n", data=b"a b a\n")["status"], "Wrapped around document")

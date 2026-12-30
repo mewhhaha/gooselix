@@ -10,27 +10,62 @@ fn encoding_id(enc: lsp::OffsetEncoding) -> i64 {
     match enc { Utf8 => 8, Utf16 => 16, Utf32 => 32, }
 }
 
+// File previews use inclusive zero-based rows. Prefer cached byte ranges
+// for local symbols and diagnostics. External locations keep LSP rows.
+fn picker_target(index: i64, file: u8[>..]&) -> i64, i64 {
+    if index < 0 || index >= menu.items.len { return -1, -1; }
+    let item = menu.items[index];
+    if item.kind != ItemKind.Jump && item.kind != ItemKind.Symbol &&
+       item.kind != ItemKind.Thread && item.kind != ItemKind.Frame { return -1, -1; }
+    let path = menu.data[item.a..item.b];
+    if item.start >= 0 && (path.len == 0 || path == buffer.path) {
+        let doc = lsp::Document { buffer.text, buffer.starts, lsp::OffsetEncoding.Utf8 };
+        let row = lsp::pos_to_lsp_pos(doc, min(item.start, item.end)).line;
+        let last = lsp::pos_to_lsp_pos(doc, max(item.start, item.end)).line;
+        file.append(buffer.path);
+        return row, last;
+    }
+    if path.len == 0 { return -1, -1; }
+    file.append(path);
+    return item.row, max(item.row, item.last_row);
+}
+
 fn location_item(c: Connection, loc: lsp::Location, file: const u8[:]) -> Item {
     if file == buffer.path {
         let r = lsp::lsp_range_to_range(current_document(c), loc.range);
-        if r.anchor >= 0 { return Item { start: r.anchor, end: r.head, .. }; }
+        // Keep the cursor at the start of the selected symbol.
+        if r.anchor >= 0 { return Item { start: r.head, end: r.anchor, .. }; }
     }
     Item { row: max(0, loc.range.start.line), col: max(0, loc.range.start.character),
+           last_row: loc.range.end.line, last_col: loc.range.end.character,
            index: encoding_id(c.client.encoding), .. }
 }
 
 fn open_location(item: Item, path: const u8[:]) {
-    if item.start >= 0 || item.index == 0 { open_item(item, path); return; }
+    if item.start >= 0 {
+        if path.len != 0 && path != buffer.path {
+            jump(path, item.row, item.col);
+            select(hx::range(item.start, item.end));
+        } else { open_item(item, path); }
+        return;
+    }
+    if item.index == 0 { open_item(item, path); return; }
     var col = item.col;
-    if item.index != 8 && col > 0 {
+    if item.last_row >= 0 || (item.index != 8 && col > 0) {
         var text: u8[>..] = [];
         if read_target(path, text) {
             var offsets: i64[>..] = [];
             lsp::index_document(text, offsets);
-            let enc = if item.index == 16 { lsp::OffsetEncoding.Utf16 } else { lsp::OffsetEncoding.Utf32 };
+            let enc = if item.index == 16 { lsp::OffsetEncoding.Utf16 }
+                      else if item.index == 8 { lsp::OffsetEncoding.Utf8 } else { lsp::OffsetEncoding.Utf32 };
             let doc = lsp::Document { text, offsets, enc };
             if item.row < offsets.len {
-                col = lsp::lsp_pos_to_pos(doc, lsp::Position { item.row, col }) - offsets[item.row];
+                let start = lsp::lsp_pos_to_pos(doc, lsp::Position { item.row, col });
+                col = start - offsets[item.row];
+                if item.last_row >= 0 && item.last_col >= 0 {
+                    let end = lsp::lsp_pos_to_pos(doc, lsp::Position { item.last_row, item.last_col });
+                    if end >= start { select(hx::range(end, start)); }
+                }
             }
         }
     }
@@ -70,10 +105,45 @@ fn finish_locations() {
     }
 }
 
-fn symbol_picker(c: Connection, items: json::Node?, workspace: bool) {
+// A dynamic picker is identified by its generation as well as by the
+// document revision. A late server reply cannot reopen a closed picker or
+// replace the rows of a newer query.
+var symbol_query: u8[>..] = [];
+var symbol_generation: i64 = 3;
+var symbol_due = event::Debounce {};
+
+fn begin_symbols(workspace: bool, refresh: bool) {
     begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version);
+    menu.dynamic_symbols = refresh;
+    result.dynamic_symbols = refresh;
+    result.refresh_menu = refresh;
+    result.preview = true;
+}
+
+fn start_workspace_symbols() {
+    symbol_query.clear();
+    symbol_generation++;
+    event::dismiss(symbol_due);
+    begin_symbols(true, true);
+    result.refresh_menu = false;
+    result.empty_menu = true;
+}
+
+fn current_symbols(context: i64) -> bool {
+    context == 0 || (context == symbol_generation && menu.dynamic_symbols && menu.version == buffer.version)
+}
+
+fn finish_symbols() {
+    if menu.items.len > 0 { return; }
+    if menu.dynamic_symbols { result.empty_menu = true; }
+    else { status("No symbols found"); }
+}
+
+fn symbol_picker(c: Connection, items: json::Node?, workspace: bool, context: i64 = 0) {
+    if !current_symbols(context) { return; }
+    begin_symbols(workspace, context != 0);
     append_symbols(c, items, workspace);
-    if menu.items.len == 0 { status("No symbols found"); }
+    finish_symbols();
 }
 
 fn append_symbols(c: Connection, items: json::Node?, workspace: bool) {
@@ -104,9 +174,10 @@ fn syntax_items(file: const u8[:], text: const u8[:], workspace: bool) {
         if workspace { format(label, path::relative(file, buffer.cwd), ":"); }
         format(label, row + 1);
         if file == buffer.path {
-            add_item(label, Item { start: p, end: symbol.name_end, .. });
+            add_item(label, Item { start: symbol.name_end, end: p, .. });
         } else {
-            add_item(label, Item { row: row, col: p - hx::line_start(text, p), .. }, file);
+            let start = hx::line_start(text, p);
+            add_item(label, Item { row: row, col: p - start, last_row: row, last_col: symbol.name_end - start, index: 8, .. }, file);
         }
     }
 }
@@ -155,7 +226,7 @@ fn syntax_picker(workspace: bool) {
             let metadata = path::metadata(full, false);
             if !path::regular(metadata) || metadata.size > 1024 * 1024 { continue; }
             var text: u8[>..] = [];
-            if read_file(full, text) && find(text, "\x00") < 0 { syntax_items(full, text, true); }
+            if read_target(full, text) && find(text, "\x00") < 0 { syntax_items(full, text, true); }
         }
     }
     if menu.items.len == 0 { status("No symbols found"); }

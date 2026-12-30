@@ -1,67 +1,225 @@
 // Port of helix-view/src/info.rs and helix-term/src/ui/info.rs.
 namespace tui;
 import std;
-import term.commands.static;
-import term.keymap.default;
+import view.register;
+import term.keymap;
 import tui.widgets.borders;
 import tui.widgets.paragraph;
 
-fn info(f: Frame&, title: const u8[:], body: const u8[:]) {
+fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     var rows: TextLine[>..] = [];
     item_lines(body,rows);
     var width = text_width(title);
     for row in rows { width = max(width,text_width(body[row.start..row.end])); }
-    let available = clip_bottom(f.bounds,2);
-    let w = min(available.width,width + 4);
-    let h = min(available.height,rows.len + 2);
+    if fixed > 0 { width = fixed; }
+    let w = min(f.bounds.width,width+4);
+    let h = min(f.bounds.height,rows.len+2);
     if w < 4 || h < 3 { return; }
-    let a = rect(right(available) - w,bottom(available) - h,w,h);
+    let a = rect(right(f.bounds)-w,max(0,bottom(f.bounds)-h-2),w,h);
     let base = themed(f,"ui.popup.info");
-    let content = bordered(f,a,title,base,base);
+    let content = bordered(f,a,"",base,base);
+    let _ = set_string(f,a.x+1,a.y,title,a.width-2,base);
     let spans: Highlight[0] = [];
     paragraph(f,inner(content,Margin { horizontal: 1, .. }),body,rows,0,
         patch(base,get_style(f.theme,"ui.text.info")),spans);
 }
 
-fn binding_label(binding: keys::Binding) -> const u8[:] {
-    if binding.title.len != 0 { return binding.title; }
-    for cmd in keys::COMMANDS { if cmd.name == binding.command { return cmd.doc; } }
-    binding.command
+// KeyEvent orders by KeyCode, then modifiers. Display uses the
+// canonical names even if the configured key came from an alias.
+fn help_key(text: u8[>..]&, key: const u8[:]) -> i64 {
+    let special = ["backspace","ret","left","right","up","down","home","end",
+                   "pageup","pagedown","tab","del","ins"];
+    var bits = 0;
+    var start = 0;
+    while start < key.len {
+        if starts_with(key[start..],"Meta-") { bits |= 8; start += 5; }
+        else if starts_with(key[start..],"S-") { bits |= 1; start += 2; }
+        else if starts_with(key[start..],"A-") { bits |= 4; start += 2; }
+        else if starts_with(key[start..],"C-") { bits |= 2; start += 2; }
+        else { break; }
+    }
+    if bits & 8 != 0 { text.append("Meta-"); }
+    if bits & 1 != 0 { text.append("S-"); }
+    if bits & 4 != 0 { text.append("A-"); }
+    if bits & 2 != 0 { text.append("C-"); }
+    let code = key[start..];
+    if code == "-" { text.append("minus"); }
+    else if code == "<" { text.append("lt"); }
+    else if code == ">" { text.append("gt"); }
+    else { text.append(code); }
+    for name,i in special { if name == code { return 16*i+bits; } }
+    if code == "null" { return 0x120000*16+bits; }
+    if code == "esc" { return 0x120001*16+bits; }
+    if code.len > 1 && (code[0] == 'F' || code[0] == 'f') && ascii::is_digit(code[1]) {
+        var number = 0;
+        for c in code[1..] {
+            if !ascii::is_digit(c) || number > 255 { break; }
+            number = number*10+c-'0';
+        }
+        return (16+number)*16+bits;
+    }
+    let ch = if code == "space" { 32 } else { hx::char_at(code,0) };
+    (4096+ch)*16+bits
 }
 
-fn effective_key(binding: keys::Binding, mode: const u8[:]) -> bool {
-    if binding.mode == mode { return true; }
-    if mode != "select" || binding.mode != "normal" { return false; }
-    for other in keys::BINDINGS {
-        if other.mode == mode && other.key == binding.key && other.prefix == binding.prefix { return false; }
+struct HelpKey { group: i64, start: i64, end: i64, order: i64 }
+struct HelpMapping { key: u8[..64], index: i64 }
+struct HelpGroup { start: i64, end: i64, width: i64 = 0 }
+root struct KeyHelp {
+    events: HelpKey[>..] = [],
+    groups: HelpGroup[>..] = [],
+    text: u8[>..] = [],
+    width: i64 = 0,
+}
+
+fn help_add(h: KeyHelp&, key: const u8[:], label: const u8[:]) {
+    var group = 0;
+    while group < h.groups.len {
+        let item = h.groups[group];
+        if h.text[item.start..item.end] == label { break; }
+        group += 1;
     }
-    true
+    if group == h.groups.len {
+        h.groups.push(HelpGroup { start: h.text.len, end: h.text.len+label.len, .. });
+        h.text.append(label);
+    } else { h.groups[group].width += 2; }
+    let start = h.text.len;
+    let order = help_key(h.text,key);
+    h.groups[group].width += text_width(h.text[start..]);
+    h.width = max(h.width,h.groups[group].width);
+    h.events.push(HelpKey { group: group, start: start, end: h.text.len, order: order });
+}
+
+fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const u8[:]) {
+    if action == "no_op" { return; }
+    if action.len == 0 { help_add(h,key,title); return; }
+    if find(action,"\0") >= 0 { help_add(h,key,"[Multiple commands]"); return; }
+    if action[0] == ':' {
+        let command = trim(action[1..]);
+        var end = 0;
+        while end < command.len && !hx::char_is_space(command[end]) { end += 1; }
+        let id = keys::typed(command[..end]);
+        if id >= 0 {
+            let item = keys::TYPABLE[id];
+            if end == command.len { help_add(h,key,item.doc); }
+            else {
+                var label: u8[>..] = [];
+                format(label,":",item.name," \"");
+                for ch in trim(command[end..]) {
+                    if ch == '"' || ch == '\\' { label.push('\\'); }
+                    label.push(ch);
+                }
+                label.push('"');
+                help_add(h,key,label);
+            }
+            return;
+        }
+    }
+    let id = keys::static_id(action);
+    if id >= 0 { help_add(h,key,keys::COMMANDS[id].doc); }
+    else { help_add(h,key,action); }
 }
 
 fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:]) {
+    var config = editor::Config {};
+    key_info(f,mode,prefix,config);
+}
+
+fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const editor::Config&) {
     if prefix.len == 0 { return; }
-    let split_at = rfind(prefix, " ");
+    let split_at = rfind(prefix," ");
     let parent: const u8[:] = if split_at < 0 { "" } else { prefix[..split_at] };
-    let name = prefix[split_at + 1..];
+    let name = prefix[split_at+1..];
     var title: u8[>..] = [];
-    var indexes: i64[>..] = [];
-    var width = 0;
-    for b, i in keys::BINDINGS {
-        if b.prefix == parent && b.key == name && effective_key(b,mode) {
-            title.append(b.title);
+    var h = KeyHelp {};
+    // Existing entries keep their position on override. The Rust TOML
+    // parser presents new key names in lexical order to KeyTrieNode::merge.
+    let parent_index = keys::lookup(mode,parent,name);
+    if parent_index >= 0 { title.append(keys::BINDINGS[parent_index].title); }
+    for original,i in keys::BINDINGS {
+        if original.prefix != prefix { continue; }
+        var index = i;
+        if mode == "select" {
+            // The fork creates Select by merging the extended commands
+            // into Normal. An overridden key retains its original row.
+            if original.mode == "normal" { index = keys::lookup(mode,prefix,original.key); }
+            else if original.mode != "select" || keys::lookup("normal",prefix,original.key) >= 0 { continue; }
+        } else if original.mode != mode { continue; }
+        let b = keys::BINDINGS[index];
+        let custom = keys::override_index(config,mode,prefix,b.key);
+        if custom < 0 { help_action(h,b.key,b.command,b.title); }
+        else {
+            let mapping .= config.bindings[custom];
+            help_action(h,b.key,config.commands[mapping.first..mapping.end],b.title);
         }
-        if b.prefix != prefix || !effective_key(b,mode) { continue; }
-        indexes.push(i);
-        width = max(width,text_width(b.key));
     }
-    if indexes.len == 0 { return; }
+    var additions: HelpMapping[>..] = [];
+    for &mapping,i in config.bindings {
+        if mapping.mode != mode || mapping.prefix != prefix { continue; }
+        if keys::lookup(mode,prefix,mapping.key) >= 0 { continue; }
+        additions.push(HelpMapping { key: mapping.key, index: i });
+    }
+    sort(additions) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.index < b.index) };
+    for entry,i in additions {
+        if i+1 < additions.len && entry.key == additions[i+1].key { continue; }
+        let mapping .= config.bindings[entry.index];
+        help_action(h,mapping.key,config.commands[mapping.first..mapping.end],"");
+    }
+    if h.events.len == 0 { return; }
+    sort(h.events) { a,b => a.group < b.group || (a.group == b.group && a.order < b.order) };
     var body: u8[>..] = [];
-    for i in indexes {
-        let b = keys::BINDINGS[i];
-        body.append(b.key);
-        for _ in width + 2 - text_width(b.key) { body.push(' '); }
-        body.append(binding_label(b));
+    var at = 0;
+    for row,i in h.groups {
+        let start = at;
+        while at < h.events.len && h.events[at].group == i {
+            if at != start { body.append(", "); }
+            let event = h.events[at];
+            body.append(h.text[event.start..event.end]);
+            at += 1;
+        }
+        for _ in h.width+2-row.width { body.push(' '); }
+        body.append(h.text[row.start..row.end]);
         body.push('\n');
     }
     info(f,title,body);
+}
+
+let OBJECT_HELP: const u8[:] = "w  Word\nW  WORD\np  Paragraph\nt  Type definition (tree-sitter)\nf  Function (tree-sitter)\na  Argument/parameter (tree-sitter)\nc  Comment (tree-sitter)\nT  Test (tree-sitter)\ne  Data structure entry (tree-sitter)\nm  Closest surrounding pair (tree-sitter)\ng  Change\nx  (X)HTML element (tree-sitter)\n   ... or any character acting as a pair";
+let PAIR_HELP: const u8[:] = "( or )  Parentheses\n{ or }  Curly braces\n< or >  Angled brackets\n[ or ]  Square brackets\n        ... or any character";
+let REGISTER_HELP: const u8[:] = "_  <empty>\n#  <selection indices>\n.  <selection contents>\n%  <document path>\n+  <system clipboard>\n*  <primary clipboard>";
+
+fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: const reg::Registers&) {
+    if starts_with(command,"select_textobject_") {
+        info(f,if ends_with(command,"around") { "Match around" } else { "Match inside" },OBJECT_HELP);
+    } else if command == "surround_add" {
+        info(f,"Surround selections with",PAIR_HELP);
+    } else if command == "surround_replace" && pending_char >= 0 {
+        info(f,"Replace with a pair of",PAIR_HELP);
+    } else if command == "surround_replace" || command == "surround_delete" {
+        var pairs: u8[>..] = [];
+        format(pairs,"m       Nearest matching pair\n",PAIR_HELP);
+        info(f,if command == "surround_replace" { "Replace surrounding pair of" }
+               else { "Delete surrounding pair of" },pairs);
+    } else if command == "insert_register" || command == "select_register" || command == "copy_between_registers" {
+        let title = if command == "insert_register" { "Insert register" }
+                    else if command == "select_register" { "Select register" }
+                    else if pending_char < 0 { "Copy from register" } else { "Copy into register" };
+        var body: u8[>..] = [];
+        for entry in registers.list {
+            if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
+            // Rust reverses values on write and previews the last entry.
+            // Goose keeps them in selection order, so preview the first.
+            let span = reg::spans.items[entry.items.start];
+            let data = reg::bytes.items[entry.data.start+span.start..entry.data.start+span.end];
+            let limit = min(data.len,128);
+            let stop = hx::floor_grapheme(data,hx::line_end(data[..limit],0));
+            push_utf8(body,entry.name);
+            body.append("  ");
+            if data.len == 0 { body.append("<empty>"); }
+            else { body.append(data[..stop]); }
+            body.push('\n');
+        }
+        body.append(REGISTER_HELP);
+        info(f,title,body,30);
+    }
 }

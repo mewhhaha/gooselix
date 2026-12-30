@@ -161,6 +161,7 @@ fn saved() {
 
 fn stop() {
     stop_git();
+    clear_completion_cache();
     cancel_signature();
     clear_highlights();
     clear_groups();
@@ -214,6 +215,7 @@ fn poll() -> bool {
     }
     send_prepared_command();
     poll_highlights();
+    poll_symbols();
     for c in connections { poll_connection(c); }
     resume_group();
     resume_command();
