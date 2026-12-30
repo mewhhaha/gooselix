@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Check all pinned grammars and compare original xtask results, including --dump."""
+import argparse
+import difflib
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+# mewhhaha/helix a4148d28, using all grammars selected by languages.toml.
+EXPECTED = "5402b993fe8779113d7c373c36b8fcdb1310379c6394c257efaf63e046e699c2"
+
+
+def fixtures():
+    for path in sorted((ROOT / "tests/indent").iterdir()):
+        if path.is_file():
+            yield path.stem, path.relative_to(ROOT)
+    for path in sorted((ROOT / "tests/query/highlights").glob("*/*")):
+        if path.is_file():
+            yield path.parent.name, path.relative_to(ROOT)
+
+
+def verify_grammars(runtime):
+    languages = tomllib.loads((ROOT / "languages.toml").read_text())
+    names = {grammar["name"] for grammar in languages["grammar"]}
+    selection = languages.get("use-grammars", {})
+    names.intersection_update(selection.get("only", names))
+    names.difference_update(selection.get("except", []))
+    missing = sorted(name for name in names if not (runtime / "grammars" / (name + ".so")).is_file())
+    if missing:
+        raise SystemExit("Missing grammar libraries for " + ", ".join(missing))
+    print(f"Found all {len(names)} default grammars", flush=True)
+
+
+def run(args, env):
+    result = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, timeout=120)
+    if result.returncode:
+        raise SystemExit(f"{args} failed\n{result.stderr.decode()}\n{result.stdout.decode()}")
+    if b"skipped (" in result.stdout or b"skipped (" in result.stderr:
+        raise SystemExit(f"{args} skipped a fixture\n{result.stderr.decode()}\n{result.stdout.decode()}")
+    return result.stdout
+
+
+def compare(goose, reference, env):
+    def checked(*task):
+        output = run([*goose, *task], env)
+        if reference:
+            rust = run([reference, *task], env)
+            if output != rust:
+                diff = difflib.unified_diff(rust.decode().splitlines(), output.decode().splitlines(),
+                                            "Helix", "Gooselix", lineterm="")
+                raise SystemExit(f"{task}\n" + "\n".join(diff)[:3000])
+        return output
+
+    digest = hashlib.sha256()
+    for task in ("indent-check", "highlight-check"):
+        result = checked(task)
+        digest.update(result + b"\0")
+        print(result.decode().splitlines()[-1], flush=True)
+
+    files = 0
+    count = 0
+    for language, path in fixtures():
+        result = checked("highlight-check", "--dump", language, path)
+        digest.update(path.as_posix().encode() + b"\0" + result + b"\0")
+        files += 1
+        count += result.count(b"\n")
+    actual = digest.hexdigest()
+    if actual != EXPECTED:
+        raise SystemExit(f"Unexpected corpus output in {files} files ({count} spans)\n"
+                         f"Got {actual}\nUse --reference to locate differences against Rust.")
+    print(f"{count} highlight spans in {files} files matched Helix")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path, default=ROOT / "build/ts_all/runtime")
+    parser.add_argument("--goose", type=Path, default=ROOT / "build/xtask")
+    parser.add_argument("--reference", type=Path, help="Helix xtask binary built from the pinned fork")
+    args = parser.parse_args()
+    runtime = args.runtime.resolve()
+    verify_grammars(runtime)
+    goose = [args.goose.resolve(), "--allow-files", "/", "--allow-env", "*", "--"]
+    with tempfile.TemporaryDirectory() as tmp:
+        # The Rust loader expects grammar libraries and query files under
+        # one root. Isolate both tools from any personal configuration.
+        directory = Path(tmp)
+        (directory / "grammars").symlink_to(runtime / "grammars", target_is_directory=True)
+        (directory / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, HELIX_RUNTIME=tmp, GOOSELIX_RUNTIME=tmp)
+        compare(goose, args.reference and args.reference.resolve(), env)
+
+
+if __name__ == "__main__":
+    main()

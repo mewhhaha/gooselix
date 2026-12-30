@@ -88,6 +88,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make test-large` | Edit and verify a 96 MiB file on x86-64 or 32 MiB on AArch64, then exercise file, encoding and history limits on a reduced build |
 | `make test-grammars` | Networked integration with four pinned grammars |
 | `make test-grammars-extended` | Networked integration with sixteen grammars, including injections and regex highlights |
+| `make test-grammars-all` | Build all 301 default grammars and check the full syntax corpus (network access and several GiB of disk space) |
 
 The offline suite uses Git, a shell, a pseudo-terminal, and local loopback sockets. Its 772 source integration cases come from the Rust test generators. Only initial state and inputs go into the Goose runner. A separate Python process compares the resulting text, selections, primary indices, and command messages. The [file-by-file source map](docs/module-map.md) links all 281 Rust files in the fork to their Goose counterparts, tests, or reasons for omission. [The porting notes](docs/porting.md) describe the source layout, generated fixtures, and optional live comparisons against the original Rust editor.
 

@@ -30,7 +30,7 @@ UNITS := platform encoding transaction history languages core core_lines core_co
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases services writer lsp_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 
-.PHONY: FORCE all xtask docgen bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended install
+.PHONY: FORCE all xtask docgen bootstrap clean check run test test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -140,6 +140,17 @@ test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
+
+# Use a separate runtime so the four- and sixteen-grammar runs stay reproducible.
+ALL_RUNTIME ?= $(abspath $(BUILD)/ts_all/runtime)
+test-grammars-all: export GOOSELIX_RUNTIME = $(ALL_RUNTIME)
+test-grammars-all: export XDG_CONFIG_HOME = $(abspath $(BUILD)/ts_all/config)
+test-grammars-all: export GOOSELIX_GRAMMARS =
+test-grammars-all: all $(BUILD)/xtask
+	$(BUILD)/hx --strict -g fetch
+	$(BUILD)/hx --strict -g build
+	$(BUILD)/xtask $(RUN_FLAGS) query-check
+	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"
