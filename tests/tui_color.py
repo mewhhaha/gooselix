@@ -100,29 +100,49 @@ def components():
         yield "a", rng.randrange(1 << 24), " ".join(map(str, v))
 
 
-def functional():
-    rng = random.Random(73441)
+def precise():
+    return functional(True)
+
+
+def functional(extended=False):
+    rng = random.Random(310 if extended else 73441)
+    scale = 10 if extended else 1
+
+    def scaled(value):
+        return value / scale if extended else value
+
     for name in FUNCTIONS:
-        for i in range(2100):
+        for i in range(33000 if extended else 2100):
             if name in ("rgb", "rgba"):
                 channels = [
-                    str(rng.randrange(-40, 300)) if rng.randrange(2) else f"{rng.randrange(-5, 131)}%"
+                    str(scaled(rng.randrange(-40, 300 * scale)))
+                    if rng.randrange(2)
+                    else f"{scaled(rng.randrange(-5, 131 * scale))}%"
                     for _ in range(3)
                 ]
             elif name in ("hsl", "hsla", "hwb"):
                 channels = [
                     rng.choice(
                         [
-                            str(rng.randrange(-900, 1080)),
+                            str(
+                                rng.randrange(-98000000, 108000000)
+                                if extended
+                                else rng.randrange(-900, 1080)
+                            ),
                             f"{rng.randrange(-300, 302) / 100}turn",
                             f"{rng.randrange(-600, 900)}grad",
-                            f"{rng.randrange(-360, 720)}deg",
+                            f"{rng.randrange(-36000, 72000) / 100 if extended else rng.randrange(-360, 720)}deg",
                             f"{rng.randrange(-760, 1761) / 100}rad",
                         ]
                     )
                 ]
                 channels += [
-                    rng.choice([f"{rng.randrange(-10, 120)}%", str(rng.randrange(0, 125) / 100)])
+                    rng.choice(
+                        [
+                            f"{scaled(rng.randrange(-10, 120 * scale))}%",
+                            str(rng.randrange(0, 125 * scale) / (100 * scale)),
+                        ]
+                    )
                     for _ in range(2)
                 ]
             else:
@@ -130,20 +150,23 @@ def functional():
                 channels = [
                     rng.choice(
                         [
-                            f"{rng.randrange(-10, 120)}%",
-                            str(rng.randrange(-100, 1234) / (1000 if ok else 10)),
+                            f"{scaled(rng.randrange(-10, 120 * scale))}%",
+                            str(rng.randrange(-100, 1234 * scale) / (scale * (1000 if ok else 10))),
                         ]
                     )
                 ]
                 for k in range(2):
                     if name.endswith("lch") and k:
-                        channels.append(f"{rng.randrange(-4000, 8001) / 10}deg")
+                        channels.append(f"{rng.randint(-4000 * scale, 8000 * scale) / (10 * scale)}deg")
                     else:
                         channels.append(
                             rng.choice(
                                 [
-                                    f"{rng.randint(-90, 100)}%",
-                                    str(rng.randint(-400, 401) / (1000 if ok else 4)),
+                                    f"{scaled(rng.randint(-90 * scale, 100 * scale))}%",
+                                    str(
+                                        rng.randint(-400 * scale, 400 * scale + 1)
+                                        / (scale * (1000 if ok else 4))
+                                    ),
                                 ]
                             )
                         )
@@ -336,6 +359,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--helix", type=Path, help="Helix checkout with a debug build of hx")
     parser.add_argument("--reference-dir", type=Path, help="override the debug/deps directory")
+    parser.add_argument(
+        "--extended", action="store_true", help="also exercise finer component steps and larger angles"
+    )
     args = parser.parse_args()
     binary = ROOT / "build/test_tui_color"
     subprocess.run(["make", "-s", "build/test_tui_color"], cwd=ROOT, check=True)
@@ -349,6 +375,13 @@ def main():
                 deps, Path(work), "color_reference", source, ["helix_view", "csscolorparser"]
             )
         count = sum(verify(binary, reference, *suite) for suite in SUITES)
+        if args.extended:
+            count += verify(
+                binary,
+                reference,
+                precise,
+                "33b87af3dc52ce1af9b288dde992f5b6874773371ca1339b19f0c2262de39d6f",
+            )
     print(f"{count} CSS and LSP color comparisons matched")
 
 

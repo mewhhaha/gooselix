@@ -4,6 +4,7 @@
 namespace css;
 import std;
 import math;
+import binary;
 import view.graphics;
 
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
@@ -73,13 +74,42 @@ fn sine(radians: f64) -> f32 {
     result as f32
 }
 
+// The only powers needed for sRGB transfer have positive f32 bases and
+// exponents of 2.4 or its reciprocal. Use a power of two and a mantissa
+// near one, so the log series has |z| <= 0.172. Reducing the exponential
+// by ln(2) keeps both series accurate beyond the final f32 rounding.
+fn positive_power(x: f32, power: f64) -> f32 {
+    if !is_finite(x) || x <= 0.0 { return x; }
+    let bits = binary::bits_of_f64(x);
+    var exponent = ((bits >> 52) as i64)-1023;
+    var m = binary::f64_of_bits((bits & 0x000fffffffffffff) | 0x3ff0000000000000);
+    if m > 1.414213562373095 {
+        m *= 0.5;
+        exponent += 1;
+    }
+    let z = (m-1.0)/(m+1.0);
+    let z2 = z*z;
+    var term = z;
+    var sum = z;
+    for i in 1..11 {
+        term *= z2;
+        sum += term/(2*i+1);
+    }
+    let ln2 = 0.6931471805599453;
+    let y = power*(2.0*sum+exponent*ln2);
+    let shift = floor(y/ln2+0.5);
+    let scale = binary::f64_of_bits(((shift+1023.0) as u64) << 52);
+    let r = y-shift*ln2;
+    var result = 1.0;
+    for i in 14 { result = 1.0+r*result/(14-i); }
+    return (result*scale) as f32;
+}
+
 fn gamma_srgb(x: f32) -> f32 {
     if x < 0.0031308 { return 12.92*x; }
-    if x >= 1.0 { return 1.0; }
-    // x^(1/2.4) = cbrt(x) * sqrt(sqrt(cbrt(x))).
-    var third = 1.0;
-    for _ in 11 { third = (2.0*third+x/(third*third))/3.0; }
-    1.055*((third*sqrt(sqrt(third))) as f32)-0.055
+    // Even at x = 1, the final multiply and subtraction round to just
+    // below one. This matters when compositing 50% white on black.
+    return 1.055*positive_power(x,(1.0/2.4) as f32)-0.055;
 }
 
 fn cube(x: f32) -> f32 { x*x*x }

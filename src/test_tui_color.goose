@@ -48,6 +48,8 @@ fn main() {
     assert(tui::parse_css_color("lch(50% 40 30)") == 0xb55d57);
     assert(tui::parse_css_color("oklab(-0.008 59% 16%)") == 0x0f0000);
     assert(tui::parse_css_color("oklch(39% -54% -371.5deg / 50%)",0xff) == 0x2222a2);
+    assert(tui::parse_css_color("oklch(100% 0 0 / 0.5)",0) == 0x7f7f7f);
+    assert(tui::parse_css_color("oklch(100% -12.3% 734.58deg / 0.5)",255) == 0x7f7fff);
     assert(tui::parse_css_color("rgb(100% 0% 0%)") == 0xff0000);
     assert(tui::parse_css_color("hsl(.5turn 100% 50%)") == 0x00ffff);
     assert(tui::parse_css_color("ReBeccaPurple") == 0x663399);
