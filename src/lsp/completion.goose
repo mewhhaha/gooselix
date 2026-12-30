@@ -9,8 +9,6 @@ import lsp.connections;
 import lsp_types.completion;
 import lsp_types.hover;
 
-var word_completion = true;
-var background_words = false;
 var word_options: u8[>..] = [];
 var have_word_options = false;
 var partial_words = false;
@@ -27,15 +25,11 @@ fn completion_options(replace: bool, preview: bool) {
 }
 
 fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64 = 7, asynchronous: bool = false) {
+    if background_words != asynchronous || word_completion != allow_words { publish_words(); }
     background_words = asynchronous;
     word_minimum = clamp(word_trigger, 1, 255);
     word_completion = allow_words;
     path_completion = allow_paths;
-}
-
-fn index_enabled(doc: OpenDocument) -> bool {
-    if doc.words >= 0 { return doc.words == 1; }
-    word_completion
 }
 
 fn words_enabled() -> bool {
@@ -98,6 +92,7 @@ fn awaiting_words() -> bool { word_work::pending > 0 }
 fn cancel_word_request() { word_work::cancel(); }
 
 fn prepare_word_index() -> bool {
+    expire_words(rpc::now());
     if word_work::invalid || (!background_words && word_work::active()) { stop_word_index(); }
     if word_work::active() {
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
@@ -120,8 +115,9 @@ fn prepare_word_index() -> bool {
                 if doc.version < 0 || !index_enabled(doc) { continue; }
                 if i == foreground { word_index::adjust(buffer.text,1); }
                 else { word_index::adjust(stored(doc.text),1); }
+                word_delay::rewind(i);
             }
-            if foreground < 0 { word_index::adjust(buffer.text,1); }
+            if foreground < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
         };
         if started {
             word_index::clear();
@@ -161,11 +157,11 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
-    if foreground < 0 { word_index::adjust(buffer.text, 1); }
+    if foreground < 0 { word_index::adjust(buffer.text,1); word_delay::rewind(-1); }
     word_index::suggestions(query,divisor) { word =>
         local_item(items, word, edit.anchor, cursor);
     };
-    if foreground < 0 { word_index::adjust(buffer.text, -1); }
+    if foreground < 0 { word_delay::replay(-1); word_index::adjust(buffer.text,-1); }
 }
 
 fn poll_words() {
@@ -181,7 +177,6 @@ fn poll_words() {
     partial_words = n == 512;
     have_word_options = true;
     render_completions(filter_cursor,word_incremental);
-    if menu.items.len == 0 && !filter_auto { status("No completions available"); }
 }
 
 fn path_items(items: LocalItems&, cursor: i64) {
@@ -231,7 +226,7 @@ fn show_completions(cursor: i64, auto: bool) {
     have_word_options = false;
     word_options.clear();
     render_completions(cursor, false);
-    if menu.items.len == 0 && !auto && !awaiting_words() { status("No completions available"); }
+    if !background_words && menu.items.len == 0 && !auto { status("No completions available"); }
 }
 
 // -1 normal, -2 deprecated, otherwise an RGB swatch and an optional

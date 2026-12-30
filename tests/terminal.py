@@ -309,6 +309,30 @@ class Terminal(Sandbox):
         self.finish()
         self.assertEqual(path.read_bytes(), b"Ylpha\nbravo\n")
 
+    def no_word_menu(self, duration=1.15):
+        # Read through the quiet interval. Ctrl-x before publication
+        # neither displays a menu nor retries the old request on expiry.
+        end = time.monotonic() + duration
+        while time.monotonic() < end:
+            if select.select([self.master], [], [], max(0, end - time.monotonic()))[0]:
+                self.read()
+        self.assertNotIn(b" word ", CSI.sub(b"", self.data))
+        self.assertNotIn(b"Nocompletionsavailable", CSI.sub(b"", self.data))
+        self.assertFalse(any(b" word " in row for row in self.frames.rendered))
+
+    def test_word_index_before_first_lookup(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
+        path = self.file("sample.txt", b"fn name_9() {}\n")
+        self.start(path.name)
+        self.send(b"iti\x18")
+        self.expect(b"INS")
+        self.no_word_menu()
+        self.send(b"\x18")
+        self.expect(b"tifn word")
+        self.send(b"\x03\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"tifn name_9() {}\n")
+
     def test_word_worker_refilter_and_live_edits(self):
         self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
         body = b"abc def ghi jkl\n" * 32768
@@ -321,6 +345,9 @@ class Terminal(Sandbox):
         self.expect(b"NOR")
         # A new identifier must become available without reopening the file.
         self.send(b"jinewIdentifier\x1b[27uonewIde\x18")
+        self.expect(b"newIdentifier")
+        self.no_word_menu()
+        self.send(b"\x18")
         self.expect(b"word", timeout=10)
         self.send(b"\x0e\r\x1b[27u:wq\r")
         self.finish()
@@ -409,7 +436,8 @@ class Terminal(Sandbox):
         # Remove the accepted identifier from the current buffer, then
         # remove the only other occurrence by closing the hidden buffer.
         self.send(b"xd:bc large.txt\rA\x18")
-        self.expect(b"No completions available", timeout=10)
+        self.expect(b"INS")
+        self.no_word_menu(.35)
         self.send(b"\x1b[27u:wq\r")
         self.finish()
         self.assertEqual(path.read_bytes(), b"uniquely\n")

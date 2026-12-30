@@ -103,7 +103,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
-        if !store_snapshot(index, text) { closed(file); return; }
+        if !store_snapshot(index,text,unix::document_limit(),true) { closed(file); return; }
         documents[index].version = version;
     }
     // A global capability change can stop every session. Rebind this
@@ -122,7 +122,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
     let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      cwd != buffer.cwd || (foreground < 0 && file.len > 0);
-    if switched && (foreground < 0 || file.len == 0) { stop_word_index(); }
+    if switched && (foreground < 0 || file.len == 0) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
     if !switched && unchanged(text,editor_revision) { forget_transaction(); return; }
     if switched {
@@ -146,9 +146,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false, editor_revision);
-        if (foreground >= 0 && documents[foreground].indexed) || (foreground < 0 && word_work::active()) {
-            word_work::update(buffer.text, text, current_changes);
-        }
+        track_words(foreground,buffer.text,text,current_changes);
         map_diagnostics(text);
     }
     clear_groups();
@@ -168,7 +166,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                 let doc = documents[foreground];
                 if stored(doc.text) == text { buffer.version = doc.version; }
                 else {
-                    if doc.indexed { word_work::update(stored(doc.text), text); }
+                    track_words(foreground,stored(doc.text),text);
                     map_document_diagnostics(file, stored(doc.text), text);
                 }
             }
@@ -222,6 +220,7 @@ fn stop() {
     answer_prompt("");
     stop_servers();
     stop_word_index(true);
+    publish_words();
     close_documents();
     stopped_servers.clear();
     inlay_windows.clear();

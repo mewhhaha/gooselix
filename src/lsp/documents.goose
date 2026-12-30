@@ -8,7 +8,7 @@ import platform.linux;
 import stdx.pool;
 import lsp.client;
 import lsp.state;
-import lsp.word_worker;
+import lsp.word_pending;
 import core.diagnostic;
 import vcs.diff.worker;
 
@@ -49,6 +49,37 @@ var document_text = slice_pool<u8> {};
 var documents: OpenDocument[>..] = [];
 var foreground: i64 = -1;
 
+var word_completion = true;
+var background_words = false;
+fn index_enabled(doc: OpenDocument) -> bool {
+    if doc.words >= 0 { return doc.words == 1; }
+    word_completion
+}
+
+fn indexed_words(index: i64) -> bool {
+    if index < 0 { return word_work::active(); }
+    documents[index].indexed
+}
+
+fn publish_words(index: i64 = word_delay::ALL) {
+    word_delay::publish(index) { id => indexed_words(id) };
+}
+
+fn expire_words(now: i64) {
+    if word_delay::deadline >= 0 && now >= word_delay::deadline { publish_words(); }
+}
+
+fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
+    if background_words {
+        let now = rpc::now();
+        expire_words(now);
+        let enabled = if index < 0 { word_completion } else { index_enabled(documents[index]) };
+        if enabled && word_delay::defer_change(index,old,fresh,edits,now) { return; }
+        publish_words(index);
+    }
+    if indexed_words(index) { word_work::update(old,fresh,edits); }
+}
+
 fn retain_bytes(text: const u8[:]) -> SavedSpan {
     if text.len == 0 { return SavedSpan {}; }
     let bytes = alloc_copy(document_bytes, text);
@@ -71,7 +102,7 @@ fn release_bytes(span: TextSpan) {
 // File names and server metadata must not consume the editor's open-text
 // budget. Retain the old snapshot intact if the incoming text would exceed
 // that budget. This can happen briefly during a multi-document operation.
-fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_limit()) -> bool {
+fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_limit(), edited: bool = false) -> bool {
     let old = documents[index].text;
     if text.len > limit { return false; }
     if text.len > limit - document_text.items.len {
@@ -81,7 +112,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
-    if index != foreground && documents[index].indexed { word_work::update(stored(old), text); }
+    if index != foreground && (edited || documents[index].indexed) { track_words(index,stored(old),text); }
     release_bytes(old);
     documents[index].text = TextSpan {};
     if text.len == 0 { return true; }
@@ -178,10 +209,12 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
 
 fn index_document_words(index: i64, enable: bool) {
     let doc = documents[index];
+    if !enable { publish_words(index); }
     if doc.indexed == enable || doc.version < 0 { return; }
     let delta = if enable { 1 } else { -1 };
     if index == foreground { word_work::adjust(buffer.text, delta); }
     else { word_work::adjust(stored(doc.text), delta); }
+    if enable { word_delay::rewind(index,!word_work::active()); }
     documents[index].indexed = enable;
 }
 

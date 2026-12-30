@@ -6,7 +6,7 @@ import core.completion;
 import core.diff;
 import core.fuzzy;
 import lsp.word_index;
-import lsp.word_worker;
+import lsp.word_pending;
 import platform.linux;
 
 fn test_word_windows() {
@@ -69,6 +69,63 @@ fn test_word_windows() {
     assert(word_index::count("another") == 16384);
     word_index::adjust(fresh,-1);
     assert(word_index::distinct == 0);
+}
+
+// The index may already exist, or it may be built from the current
+// text after several changes have arrived. Both views must agree.
+fn test_word_delay() {
+    var text: u8[>..] = [];
+    for _ in 1000 { text.append("😀"); }
+    assert(!word_delay::significant("",text,[]));
+    assert(!word_delay::significant(text,"",[diff::Change {0,text.len,0,0}]));
+    assert(word_delay::significant(text,"X",[diff::Change {0,text.len,0,1}]));
+    text.append("x");
+    assert(!word_delay::defer_change(3,"",text,[],0));
+    assert(word_delay::deadline < 0);
+    assert(word_delay::defer_change(1,"alpha shared","bravo shared",[],100));
+    assert(word_delay::deadline == 1100);
+    assert(word_delay::defer_change(1,"bravo shared","charlie shared",[],900));
+    assert(word_delay::deadline == 1900 && word_delay::windows.len == 1);
+    assert(word_delay::defer_change(2,"shared","delta",[],1500));
+    assert(word_delay::defer_change(2,"delta",text,[],2000));
+    assert(word_delay::deadline == 3000 && word_delay::windows.len == 2);
+    // Construct the latest view before reversing each document.
+    word_index::adjust("charlie shared",1);
+    word_index::adjust(text,1);
+    word_delay::rewind(2);
+    word_delay::rewind(1);
+    assert(word_index::count("shared") == 2 && word_index::count("alpha") == 1);
+    assert(word_index::distinct == 2);
+    // Removing document 2 before the deadline cannot remove document 1.
+    word_delay::publish(2) { id => id == 2 };
+    word_index::adjust(text,-1);
+    assert(!word_delay::contains(2) && word_delay::contains(1));
+    assert(word_index::count("shared") == 1 && word_delay::deadline == 3000);
+    word_delay::publish() { id => id == 1 };
+    assert(word_index::count("alpha") == 0 && word_index::count("charlie") == 1);
+    assert(word_delay::deadline < 0 && word_delay::data.len == 0);
+    word_index::adjust("charlie shared",-1);
+    assert(word_index::distinct == 0);
+
+    // Check an overlapping change while another document is being edited.
+    assert(word_delay::defer_change(-1,"abc","abc abc",[],0));
+    assert(word_delay::defer_change(5,"abc","xyz",[],1));
+    assert(word_delay::defer_change(-1,"abc abc","new abc",[],2));
+    word_index::adjust("new abc",1);
+    word_delay::rewind(-1);
+    assert(word_index::count("abc") == 1 && word_index::distinct == 1);
+    word_delay::replay(-1);
+    assert(word_index::count("abc") == 1 && word_index::count("new") == 1);
+    word_index::adjust("new abc",-1);
+    // A very large paste falls back to immediate publication. The edit
+    // preceding it still has to be applied exactly once.
+    text.resize(word_delay::MAX_BYTES,'a');
+    assert(!word_delay::defer_change(5,"xyz",text,[],3));
+    word_index::adjust("abc",1);
+    word_delay::publish() { id => id == 5 };
+    assert(word_index::count("xyz") == 1 && word_index::distinct == 1);
+    word_index::adjust("xyz",-1);
+    assert(word_index::distinct == 0 && word_delay::data.len == 0);
 }
 
 fn wait_for_words() {
@@ -220,6 +277,7 @@ fn main() {
     test_partitioned_words();
     test_word_worker();
     test_word_windows();
+    test_word_delay();
     var input: u8[>..] = [];
     read_stdin(input);
     var out: u8[>..] = [];

@@ -93,7 +93,7 @@ MOVED = {
     "view/handlers/dap": "dap/handlers",
     "view/handlers/diagnostics": "lsp/diagnostics lsp/reports",
     "view/handlers/lsp": "lsp/handlers lsp/edits lsp/resources view/sync view/files",
-    "view/handlers/word_index": "lsp/word_index lsp/word_changes lsp/word_worker",
+    "view/handlers/word_index": "lsp/word_index lsp/word_changes lsp/word_pending lsp/word_worker",
     "view/info": "term/ui/info",
     "view/keyboard": "view/input term/keymap term/keymap/codes",
     "view/view": "view/editor view/jump view/tree term/ui/formatter",
