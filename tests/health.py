@@ -19,12 +19,12 @@ from interactive_reference import controlling_tty
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
-    "excluded": "f3e5c34ee63e27733de29c96aa0da36c78f97efe65ef767091f92fa7a42711dd",
-    "workspace": "65179403ae07d414a639b8950d9201742b1c699cba3124daa5275e901902c895",
+    "excluded": "662897ae690ccc3c0c477dd0de4a7b848cbc59493bce0f32174586b3e6eec660",
+    "workspace": "80bb04b00bde47d3f5bf9814926e73b979dff2dc4884842477cf9458e32e7928",
     "defaults": "19b79b4f4b51ca90208c054af55b3dc3cd8ec137c684011dd0b1393cfe9b22a3",
-    "overlay": "461882be2b4843439c65602168cedf53b088177c93c17a840a45c62bbb47dd67",
-    "installed": "ccfdee3f91d9b90b8ef1c12a77d9f34fa43cca04a0547d5574a261c7223af7ef",
-    "terminal": "c0373ce1647b7e8d88c792afc6a4b1801a5d0a044fcb807d66464fdc28a845b5",
+    "overlay": "58ffe20976efb8a6cc0a701bcaa3e22493e711bce0ffdd3d672d37f8e2f13444",
+    "installed": "8a889745a8faa688e582012a53b4e4982a5686b76a1b9b7c166a15f591575ea9",
+    "terminal": "b03feadd4964cbcfcebbe55d77dd8bba874bee73d683dc3bf870c7c697103dff",
 }
 OVERLAY = """
 use-grammars = { only = ["rust","c","river","βeta","foo"] }
@@ -32,6 +32,10 @@ use-grammars = { only = ["rust","c","river","βeta","foo"] }
 command = "test-lsp"
 args = ["serve"]
 [language-server.unavailable]
+command = "unavailable-cli"
+[language-server."a\\u0000b"]
+command = "test-lsp"
+[language-server.""]
 command = "unavailable-cli"
 [[language]]
 name = "rust"
@@ -48,6 +52,7 @@ debugger = {name = "test adapter", transport = "stdio", command = "adapter", tem
 name = "βeta"
 scope = "source.β"
 file-types = ["βeta"]
+language-servers = ["a\\u0000b", "", "a", "b"]
 [[language]]
 name = "foo"
 scope = "source.foo"

@@ -509,9 +509,7 @@ fn prompt_name(name: const u8[:], out: u8[>..]&) {
 
 fn prompt_names(kind: const u8[:], out: u8[>..]&) {
     if kind == "configured_language_servers" {
-        var names: u8[>..] = [];
-        configured_names(names);
-        for name in split(names, '\x00') { prompt_name(name, out); }
+        configured_names(out);
         return;
     }
     for c in connections {
@@ -662,8 +660,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         var selected: u8[>..] = [];
         if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
         deferred.version = -1;
-        for id in split(selected, '\x00') {
-            if id.len == 0 { continue; }
+        var at = 0;
+        while at < selected.len {
+            let id = token_list::next(selected,at);
             if restart { unblock_provider(id); }
             else { block_provider(id); }
         }

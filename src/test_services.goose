@@ -2688,11 +2688,26 @@ fn test_completions() {
 }
 
 fn test_server_config() {
+    // An explicitly empty provider is distinct from restarting all
+    // providers. The stopped set must preserve the same boundaries.
+    assert(svc::matches_server("", "first"));
+    assert(!svc::matches_server("\xff", "first") && svc::matches_server("\xff", ""));
+    assert(svc::matches_server("a\0b\xffsecond\xff", "a\0b"));
+    assert(!svc::matches_server("a\0b\xffsecond\xff", "b"));
+    svc::block_provider("");
+    svc::block_provider("a\0b");
+    assert(svc::blocked("") && svc::blocked("a\0b"));
+    assert(!svc::blocked("a") && !svc::blocked("b"));
+    svc::unblock_provider("a\0b");
+    assert(!svc::blocked("a\0b") && svc::blocked(""));
+    svc::unblock_provider("");
+    assert(!svc::blocked(""));
+
     var user = toml::Tree {};
     service_source(user,"[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
     var names: u8[>..] = [];
     lsp::server_names(user, "foo", names);
-    assert(names == "my-lsp\x00second");
+    assert(names == "my-lsp\xffsecond\xff");
     var plan = lsp::ServerConfig {};
     lsp::configure(user, "my-lsp", plan);
     assert(plan.name == "my-lsp" && plan.program == "fake");

@@ -13,6 +13,7 @@ import loader.runtime;
 import loader.workspace_trust;
 import lsp.registry;
 import lsp.config;
+import stdx.token_list;
 import loader.toml_tree;
 import loader.language_config;
 import platform.linux;
@@ -52,14 +53,14 @@ fn health_item(out: u8[>..]&, color: bool, code: const u8[:], text: const u8[:])
     health_style(out,color,"");
 }
 
-fn binary_status(name: const u8[:], program: const u8[:], out: u8[>..]&, color: bool) {
+fn binary_status(name: const u8[:], program: const u8[:], out: u8[>..]&, color: bool, named: bool) {
     var executable: u8[>..] = [];
     let found = proc::which(program,executable);
     let code = if found { "32" } else { "31" };
     out.append("  ");
     health_item(out,color,code,if found { "✓" } else { "✘" });
     out.push(' ');
-    if name.len > 0 { format(out,name,": "); }
+    if named { format(out,name,": "); }
     health_style(out,color,code);
     if found { out.append(executable); }
     else { format(out,"'",program,"' not found in $PATH"); }
@@ -71,7 +72,7 @@ fn probe(kind: const u8[:], program: const u8[:], out: u8[>..]&, color: bool, co
     format(out,"Configured ",kind,":");
     if !configured && program.len == 0 { health_item(out,color,"33"," None"); out.push('\n'); return; }
     out.push('\n');
-    binary_status("",program,out,color);
+    binary_status("",program,out,color,false);
 }
 
 fn language_status(language: const u8[:], tree: const toml::Tree&, out: u8[>..]&) {
@@ -101,13 +102,14 @@ fn language_status(language: const u8[:], tree: const toml::Tree&, out: u8[>..]&
     lsp::server_names(tree,lang.name,names);
     out.append("Configured language servers:");
     var first = true;
-    for name in split(names,0) {
-        if name.len == 0 { continue; }
+    var at = 0;
+    while at < names.len {
+        let name = token_list::next(names,at);
         var plan = lsp::ServerConfig {};
         lsp::configure(tree,name,plan);
         if plan.program.len == 0 && langconfig::server(tree,name) < 0 { continue; }
         if first { out.push('\n'); first = false; }
-        binary_status(name,plan.program,out,color);
+        binary_status(name,plan.program,out,color,true);
     }
     if first { health_item(out,color,"33"," None"); out.push('\n'); }
     var adapter = dap::Config {};
@@ -164,8 +166,9 @@ fn table_row(table: HealthTable, id: i64, tree: const toml::Tree&, out: u8[>..]&
     var more: u8[>..] = [];
     lsp::server_names(tree,lang.name,names);
     var first = true;
-    for name in split(names,0) {
-        if name.len == 0 { continue; }
+    var at = 0;
+    while at < names.len {
+        let name = token_list::next(names,at);
         var plan = lsp::ServerConfig {};
         lsp::configure(tree,name,plan);
         if plan.program.len == 0 && langconfig::server(tree,name) < 0 { continue; }

@@ -11,6 +11,7 @@ import loader.language_services;
 import loader.language_config;
 import loader.language_snapshot;
 import stdx.string_list;
+import stdx.token_list;
 import lsp.registry;
 import lsp.lib;
 import loader.glob;
@@ -58,11 +59,16 @@ fn provider_name(t: const toml::Tree&, id: i64) -> const u8[:] {
 
 fn server_names(user: const toml::Tree&, lang: const u8[:], out: u8[>..]&) {
     let list = language_option(user,lang,"language-servers");
-    if list < 0 { out.append(language(lang).servers); return; }
+    if list < 0 {
+        // Generated defaults contain only nonempty, NUL-free names.
+        for name in split(language(lang).servers,0) {
+            if name.len > 0 { token_list::add(out,name); }
+        }
+        return;
+    }
     var i = toml::first(user,list);
     while i >= 0 {
-        if i != toml::first(user,list) { out.push(0); }
-        string_list::escape(out,provider_name(user,i));
+        token_list::add(out,provider_name(user,i));
         i = user.entries[i].next;
     }
 }

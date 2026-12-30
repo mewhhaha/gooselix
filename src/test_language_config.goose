@@ -75,14 +75,17 @@ fn services(t: const toml::Tree&, lang: const u8[:], out: u8[>..]&) {
     out.push(',');
     string_list::write(workspaces,out);
     format(out,",",words,",",paths,",",trigger,",",severity);
-    for value in [persistent[..],actions[..],names[..]] {
+    for value in [persistent[..],actions[..]] {
         out.push(',');
         json::format_string(out,value);
     }
+    out.push(',');
+    write_tokens(names,true,out);
     out.append(",[");
     var first = true;
-    for name in split(names,0) {
-        if name.len == 0 { continue; }
+    var at = 0;
+    while at < names.len {
+        let name = token_list::next(names,at);
         var plan = lsp::ServerConfig {};
         plan.name.append(name);
         lsp::language_features(t,lang,plan);

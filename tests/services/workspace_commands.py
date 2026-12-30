@@ -94,8 +94,8 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
         for command in ("lsp-stop", "lsp-restart"):
             send(f"{command} 'invalid server'", f"'{command}': Unknown language server: invalid server")
             valid = "'test server' " if server == SERVER else ""
-            send(f"{command} {valid}'' 'another name'",
-                 f"'{command}': Unknown language servers: , another name")
+            unknown = "servers: , another name" if server else "server: another name"
+            send(f"{command} {valid}'' 'another name'", f"'{command}': Unknown language {unknown}")
         send("lsp-workspace-command ''", "`` is not supported for any language server")
         send("lsp-workspace-command 'unknown command' 1", "`unknown command` is not supported for any language server")
         # Rejected streams must not send even their well-formed prefix.
@@ -112,7 +112,7 @@ args = {json.dumps(["-B", str(Path(__file__).resolve()), "--server", str(log)])}
         for raw, name, args in invocations():
             expected.append({"command": name, "arguments": args})
             send("lsp-workspace-command " + raw, f"RECEIVED{len(expected)}")
-        label = "'test server'" if server == SERVER else "special\t"
+        label = "'test server'" if server == SERVER else "special\t" if server else "''"
         send(f"lsp-stop {label}\r:lsp-workspace-command refresh", "`refresh` is not supported for any language server")
         expected.append("open")
         send(f"lsp-restart {label}", f"OPENED{len(expected)}")
@@ -133,7 +133,7 @@ def main():
     if args.server:
         serve(args.server)
         return
-    for server in [SERVER, "special\nserver\rname"]:
+    for server in [SERVER, "special\nserver\rname", "special\0server", ""]:
         if args.reference:
             check(args.reference.resolve(), server)
         check(EXE, server)

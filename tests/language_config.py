@@ -129,8 +129,8 @@ def expected_services(ref):
                 1 + ["error", "warning", "info", "hint"].index(p["diagnostic-severity"]),
                 "\0".join(p.get("persistent-diagnostic-sources") or []),
                 "\0".join(p["code-actions-on-save"] or []),
-                "\0".join(names),
-                [filters[name] for name in names if name],
+                names,
+                [filters[name] for name in names],
             ],
             strict=True,
         )
@@ -231,16 +231,16 @@ def refprofile(ref):
 SUITES = {
     "defaults": (
         cases.defaults_cases,
-        "1ef2c01673f2c0c0294e97983dd0d4a4afb19156bac9dbc13638e09770335849",
+        "faef762d394db238a5ec0ed055bd35b4e2ea34c289eff173d0393aac6fcb69d2",
     ),
-    "profiles": (cases.variants, "b11f4e2cc69582b6372b1d0615f887a95d6b8940184244eee6f545e55e3025af"),
+    "profiles": (cases.variants, "339f317146149f556ae0108ea37fc6a34ea5e372ee1e9d2429a5c1314ca91aae"),
     "services": (
         cases.service_variants,
-        "20f151bd0b913981d431360116c3ff55cdc9b0ddb6ce1fbbb541f729f6af4598",
+        "bdda3a97c5258cf34792ac7350641b64e0c24fa0d47053fe4e1df46cb482bb35",
     ),
     "debuggers": (
         cases.debugger_variants,
-        "c30d8f1660cce28f2d0e6e93d16e2403296c35e0877015a12f397adc2827226a",
+        "567b2f3b14ae6b9c93e62f4b30e421830bfdf407d26804ff8e28679ece39612a",
     ),
 }
 

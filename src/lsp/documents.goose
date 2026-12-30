@@ -9,6 +9,7 @@ import lsp.language_options;
 import slice_pool;
 import platform.linux;
 import stdx.pool;
+import stdx.token_list;
 import lsp.client;
 import loader.language_config;
 import loader.language_snapshot;
@@ -328,23 +329,19 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
 var stopped_servers: u8[>..] = [];
 
 fn blocked(name: const u8[:]) -> bool {
-    if name.len == 0 { return false; }
-    for entry in split(stopped_servers, '\x00') { if entry == name { return true; } }
-    false
+    token_list::includes(stopped_servers,name)
 }
 
 fn block_provider(name: const u8[:]) {
-    if name.len == 0 || blocked(name) { return; }
-    stopped_servers.append(name);
-    stopped_servers.push(0);
+    if !blocked(name) { token_list::add(stopped_servers,name); }
 }
 
 fn unblock_provider(name: const u8[:]) {
     var keep: u8[>..] = [];
-    for entry in split(stopped_servers, '\x00') {
-        if entry.len == 0 || entry == name { continue; }
-        keep.append(entry);
-        keep.push(0);
+    var at = 0;
+    while at < stopped_servers.len {
+        let entry = token_list::next(stopped_servers,at);
+        if entry != name { token_list::add(keep,entry); }
     }
     stopped_servers.clear();
     stopped_servers.append(keep);

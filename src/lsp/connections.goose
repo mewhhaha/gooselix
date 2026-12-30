@@ -4,6 +4,7 @@ namespace svc;
 
 import loader.toml_tree;
 import core.command_line;
+import stdx.token_list;
 
 import lsp.client;
 import lsp.reports;
@@ -94,25 +95,21 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
 }
 
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
-    if only.len == 0 { return true; }
-    // A restart hands off one name at a time. Spaces may be part
-    // of that name. Only NUL separates entries in a provider list.
-    for entry in split(only, '\x00') {
-        if entry == name { return true; }
-    }
-    false
+    // An empty filter applies to every server. A single terminator
+    // selects a provider with an explicitly empty TOML name.
+    only.len == 0 || token_list::includes(only,name)
 }
 
 fn configured_names(out: u8[>..]&) {
     for entry in overrides {
         if override_bytes[entry.a..entry.program] == buffer.language {
-            out.append(buffer.language);
+            token_list::add(out,buffer.language);
             return;
         }
     }
     var override: u8[>..] = [];
     if env("GOOSELIX_LSP", override) {
-        if override.len > 0 { out.append(buffer.language); }
+        if override.len > 0 { token_list::add(out,buffer.language); }
         return;
     }
     var user = toml::Tree {};
@@ -131,13 +128,11 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     } else {
         for c in connections {
             if !c.client.focused || c.wire.handle <= 0 { continue; }
-            names.append(svc_pool::bytes(c.client.name));
-            names.push(0);
+            token_list::add(names,svc_pool::bytes(c.client.name));
         }
     }
     if arg.len == 0 {
         out.append(names);
-        if out.len > 0 && out[out.len - 1] != 0 { out.push(0); }
         return true;
     }
     var missing: u8[>..] = [];
@@ -149,11 +144,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
         let token = cmdline::next_token(arg,pos,false,true,name,err);
         if token.kind == cmdline::TokenKind.End { break; }
         if token.kind == cmdline::TokenKind.Invalid { status(err,event::Severity.Error); return false; }
-        var found = false;
-        for entry in split(names, '\x00') {
-            if entry.len > 0 && entry == name { found = true; break; }
-        }
-        if found { out.append(name); out.push(0); continue; }
+        if token_list::includes(names,name) { token_list::add(out,name); continue; }
         if count > 0 { missing.append(", "); }
         count++;
         missing.append(name);
@@ -261,8 +252,7 @@ fn open_associated(c: Connection) {
     }
     if separate.len == 0 { return; }
     var name: u8[>..] = [];
-    name.append(svc_pool::bytes(c.client.name));
-    name.push(0);
+    token_list::add(name,svc_pool::bytes(c.client.name));
     var user = toml::Tree {};
     for i in separate {
         let doc = documents[i];
@@ -489,9 +479,11 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
     var names: u8[>..] = [];
     lsp::server_names(user, lang, names);
     var rank = 0;
-    for name in split(names, '\x00') {
+    var at = 0;
+    while at < names.len {
+        let name = token_list::next(names,at);
         rank++;
-        if name.len == 0 || !matches_server(only, name) { continue; }
+        if !matches_server(only,name) { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
@@ -517,8 +509,11 @@ fn start_servers(only: const u8[:] = "", restart: bool = false, explicit: bool =
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
     if restart && only.len > 0 {
         var report = RestartReport { enabled: true, explicit: explicit, .. };
-        for name in split(only, '\x00') {
-            if name.len > 0 { bind_document(foreground, user, name, true, report); }
+        var at = 0;
+        while at < only.len {
+            let start = at;
+            let _ = token_list::next(only,at);
+            bind_document(foreground,user,only[start..at],true,report);
         }
         if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
     } else {
