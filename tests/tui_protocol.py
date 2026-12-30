@@ -1,6 +1,7 @@
 """Exercise terminal negotiation and interactive layers in a real PTY."""
 import fcntl
 from pathlib import Path
+import re
 import struct
 import termios
 import time
@@ -93,6 +94,38 @@ C-A = ":echo alternate"
             terminal.Terminal.expect(self, message)
         self.send(b":q!\r")
         self.finish()
+
+    def test_batched_keys_and_paste_boundaries(self):
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion = false\n")
+        path = self.file("input.txt", b"tail\n" * 250)
+        self.start(path.name)
+        # A burst of movement keys yields before every 65th event.
+        self.send(b"j" * 191)
+        terminal.Terminal.expect(self, b"1 sel  192:1")
+        positions = [1] + [int(m[1]) for row in self.frames.rendered
+                           if (m := re.search(rb"1 sel +(\d+):1 *$", row))]
+        self.assertEqual(positions[-1], 192)
+        self.assertTrue(all(b-a <= 64 for a, b in zip(positions, positions[1:])), positions)
+        # Even when one read contains all three edits, a paste gets its
+        # own presentation between the preceding and following keys.
+        self.send(b"iabc\x1b[200~zz\x1b[201~d")
+        terminal.Terminal.expect(self, b"abczzdtail")
+        for expected in [b"abctail", b"abczztail"]:
+            self.assertTrue(any(expected in row for row in self.frames.rendered))
+        self.send(b"\x1b[27u:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"tail\n" * 191 + b"abczzd" + b"tail\n" * 59)
+
+    def test_paging_on_picker_open(self):
+        self.resize = lambda rows, cols: terminal.Terminal.resize(self, 13, 54)
+        path = self.file("palette.txt", b"first\nsecond\n")
+        self.start(path.name)
+        # The command palette needs its first render to measure a page.
+        self.send(b" ?\x04")
+        terminal.Terminal.expect(self, b"> move_visual_line_down")
+        self.send(b"\rrX:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"first\nXecond\n")
 
     def test_fragmented_keys_and_paste(self):
         path = self.file("fragmented.txt", b"tail\n")
@@ -296,11 +329,11 @@ render = true
         self.send(b":set-option bufferline always\r")
         self.expect(b"buffers.txt")
         self.send(b":w")
-        self.expect(b"write-quit-all")
-        visible = terminal.CSI.sub(b"", self.packet)
-        self.assertIn(b"Write changes to disk.", visible)
-        self.assertIn(b"Aliases: w", visible)
-        self.assertIn(b"--no-format", visible)
+        terminal.Terminal.expect(self, b"Write changes to disk.")
+        visible = "\n".join("".join(row) for row in self.frames.rows.values())
+        self.assertIn("write-quit-all", visible)
+        self.assertIn("Aliases: w", visible)
+        self.assertIn("--no-format", visible)
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 

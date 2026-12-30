@@ -118,6 +118,13 @@ used directly.
 Text from files and popups passes through the cell renderer, which displays
 control characters as glyphs.
 
+The event loop groups up to 64 ordinary keys per frame and yields after
+2 ms of key handling. Mouse, focus and paste events get separate frames.
+Prompts, completion menus and pickers also render between keys, so a page
+command sent with the opening key uses the actual menu height. Buffered
+events resume immediately after rendering. Incomplete events wait for more
+tty input without repeatedly copying the remaining bytes.
+
 The mouse wheel scrolls the text pane under the pointer. In another
 split it also moves that pane's selection when needed to preserve
 `scrolloff`. Keyboard focus stays in the active pane. The gutter and

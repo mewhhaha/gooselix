@@ -488,9 +488,14 @@ exit 9
         self.send(b":sh echo $$ > pid; exec sleep 45\r")
         pid = self.root / "pid"
         deadline = time.monotonic() + 5
-        while not pid.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertTrue(pid.exists())
+        while time.monotonic() < deadline:
+            if pid.exists() and pid.stat().st_size:
+                break
+            # Each typed command key can update the prompt and its
+            # completions. Drain those frames while waiting for the job.
+            if select.select([self.master], [], [], 0.01)[0]:
+                self.read()
+        self.assertTrue(pid.exists() and pid.stat().st_size)
         child = int(pid.read_text())
         self.send(b":qa!\r")
         self.finish()

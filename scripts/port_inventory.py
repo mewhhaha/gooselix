@@ -51,7 +51,7 @@ MOVED = {
     "stdx/range": "core/selection core/transaction",
     "stdx/rope": "core/chars core/graphemes core/line_index",
     "term/application/diagnostic_batch": "lsp/diagnostics lsp/pull",
-    "term/application/event_batch": "term/terminal term/application",
+    "term/application/event_batch": "term/application/event_batch term/terminal",
     "term/commands/dap": "dap/handlers dap/client term/application/handlers",
     "term/commands/lsp": "lsp/commands lsp/requests term/application/handlers",
     "term/compositor": "term/render term/application term/ui/overlay",

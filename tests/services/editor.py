@@ -1066,7 +1066,9 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.send(b"\x1b[27u r")
         self.expect(b"oldName")
         self.send(b"\x15newName\r")
-        self.expect(b"newName")
+        # The prompt also contains the new spelling before the server
+        # responds. Wait for the edit on the first document row.
+        self.expect(b"1  newName")
         self.send(b":wqa\r")
         self.finish()
         self.transcript("hover", "prepareRename", "rename")
@@ -1085,7 +1087,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.send(b" r")
         self.expect(b"oldName")
         self.send(b"\x15newName\r")
-        self.expect(b"newName")
+        self.expect(b"1  newName")
         self.assertEqual(self.other.read_text(), "pr();\n")
         self.send(b":wa\r")
         self.expect(b"SAVEDOTHER")

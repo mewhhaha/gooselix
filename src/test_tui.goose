@@ -4,6 +4,7 @@ import tui.layout;
 import tui.widgets.table;
 import tui.widgets.borders;
 import tui.widgets.paragraph;
+import term.application.event_batch;
 import term.ui.editor;
 import term.ui.completion_preview;
 import term.ui.bufferline;
@@ -54,6 +55,7 @@ fn main() {
     test_geometry();
     test_tree();
     test_input();
+    test_event_batch();
     test_themes();
     test_terminal();
     test_protocol();
@@ -276,6 +278,39 @@ fn test_input() {
     assert(tui::decode(decoder,"\x1b[200~:q!\x1b",false,key) == 10 && key.len == 0);
     assert(tui::decode(decoder,"\\i",false,key) == 1 && key.len == 0);
     assert(tui::decode(decoder,"i",false,key) == 1 && key == "i");
+}
+
+fn test_event_batch() {
+    var events = editor::TerminalEvents {};
+    assert(!editor::next_ready(events,false));
+    events.bytes.append("j\x1b[<65;4;3M\xe6\x9c");
+    events.pending = true;
+    assert(editor::next_ready(events,false) && events.key == "j" && editor::batchable_event(events.key));
+    editor::consume_event(events);
+    // A non-key starts the next frame. Looking ahead and polling again
+    // must keep the event available exactly once.
+    for i in 2 {
+        assert(editor::next_ready(events,false) && events.key == "mouse-scroll-down:3:2");
+        assert(!editor::batchable_event(events.key) && events.offset == 1);
+    }
+    editor::consume_event(events);
+    assert(!editor::next_ready(events,false) && !events.pending && events.bytes == "\xe6\x9c");
+    events.bytes.append("\x88\x1b[200~text\x1b[20");
+    events.pending = true;
+    assert(editor::next_ready(events,false) && events.key == "月");
+    editor::consume_event(events);
+    assert(!editor::next_ready(events,false) && !events.pending && events.offset == 0);
+    events.bytes.append("1~\x1b[I\x1b[O\x1b");
+    events.pending = true;
+    for name in ["paste","focus","blur"] {
+        assert(editor::next_ready(events,false) && events.key == name && !editor::batchable_event(name));
+        editor::consume_event(events);
+    }
+    assert(!editor::next_ready(events,false) && tui::escape_timeout(events.bytes));
+    events.pending = true;
+    assert(editor::next_ready(events,true) && events.key == "esc");
+    editor::consume_event(events);
+    assert(!events.pending && events.bytes.len == 0);
 }
 
 fn test_themes() {

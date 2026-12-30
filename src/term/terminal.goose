@@ -30,6 +30,7 @@ import term.handlers.auto_save;
 import term.handlers.shell;
 import term.commands.typed;
 import term.application.handlers;
+import term.application.event_batch;
 import term.input;
 import term.commands.edit;
 import term.commands.insert;
@@ -243,7 +244,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
     true
 }
 
-fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = true) {
+fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     if !e.config.mouse || e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
@@ -319,7 +320,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
     let column = if right && (gutter || status) { node.area.x } else { x };
-    var pos = source_at(e,f,view,column,y,use_frame && !status && !gutter);
+    var pos = source_at(e,f,view,column,y,!status && !gutter);
     if pos < 0 && !left && !right { return; }
     let fallback = gutter || status || (left && pos < 0);
     if e.tree.focus != view {
@@ -369,37 +370,43 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     ensure_cursor(e);
 }
 
-fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, decoder: tui::InputDecoder&) -> bool {
-    var key: u8[>..] = [];
-    var offset = 0;
-    while offset < bytes.len && !e.quit && !e.suspended {
-        let n = tui::decode(decoder,bytes[offset..],final,key);
-        if n <= 0 { break; }
-        if key == "paste" {
-            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
-            pasted(e,bytes[offset+tui::PASTE_START.len..offset+n-tui::PASTE_END.len]);
-        } else if key == "focus" || key == "blur" {
-            frame.terminal_focused = key == "focus";
-            if key == "blur" { let _ = auto_save(e,true); }
-            if key == "focus" { tui::invalidate(frame); }
-        } else if starts_with(key,"mouse-") {
-            // Earlier events in one terminal read may have scrolled or
-            // edited the view before the next screen can be painted.
-            mouse_event(e,frame,key,offset == 0);
-        }
-        else if key.len > 0 {
+// Popup geometry and picker page sizes depend on the preceding render.
+fn can_batch_terminal_keys(e: const Editor&) -> bool {
+    !e.ask_trust && !e.service_dialog && !e.completion &&
+    e.prompt_kind.len == 0 && e.picker.len == 0 && e.popup.len == 0
+}
+
+fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: bool) -> bool {
+    let deadline = clock_ns()+KEY_BATCH_NS;
+    let batch = can_batch_terminal_keys(e);
+    var events = 0;
+    while !e.quit && !e.suspended && next_ready(input,final) {
+        let key = input.key[..];
+        let ordinary = batchable_event(key);
+        if events > 0 && !ordinary { break; }
+        if ordinary && key.len != 0 {
             frame.provisional_mouse = false;
             frame.provisional = false;
             if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
             dispatch(e,key);
-        }
-        offset += n;
+        } else if key == "paste" {
+            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
+            let start = input.offset+tui::PASTE_START.len;
+            let end = input.offset+input.size-tui::PASTE_END.len;
+            pasted(e,input.bytes[start..end]);
+        } else if key == "focus" || key == "blur" {
+            frame.terminal_focused = key == "focus";
+            if key == "blur" { let _ = auto_save(e,true); }
+            if key == "focus" { tui::invalidate(frame); }
+        } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
+        consume_event(input);
+        events += 1;
+        if !batch || !ordinary || !input.pending || events >= KEY_BATCH_LIMIT ||
+           !can_batch_terminal_keys(e) || clock_ns() >= deadline { break; }
     }
-    if offset == 0 { return false; }
-    for i in bytes.len-offset { bytes[i] = bytes[offset+i]; }
-    bytes.pop_n(offset);
+    if events == 0 { return false; }
     sync_services(e);
-    return true;
+    true
 }
 
 fn interactive(e: Editor&) -> bool {
@@ -431,12 +438,11 @@ fn interactive(e: Editor&) -> bool {
     sync_services(e);
     svc::defer_inlays(e.config.idle_timeout);
     var out: u8[>..] = [];
-    var input: u8[>..] = [];
+    var input = TerminalEvents {};
     var buf: u8[32768] = [0;32768];
     var signal: u8[128] = [0;128];
     var dirty = true;
     var last_byte = 0;
-    var decoder = tui::InputDecoder {};
     while !e.quit {
         if e.suspended {
             if e.service_active { svc::suspend_git(); svc::suspend_tags(); svc::stop_word_index(); }
@@ -470,7 +476,7 @@ fn interactive(e: Editor&) -> bool {
         }
         // A slow read can split the opening marker of a paste, a Kitty
         // key report or a single character. Only time out ambiguous keys.
-        let escape = tui::escape_timeout(input);
+        let escape = !input.pending && tui::escape_timeout(input.bytes);
         var timeout = if escape { max(0,20-(clock_ns()-last_byte)/1000000) } else { 40 };
         timeout = save_timeout(e,timeout);
         timeout = svc::transport_timeout(timeout);
@@ -483,7 +489,7 @@ fn interactive(e: Editor&) -> bool {
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }
-        let ready = unix::hx_poll(tty.input,tty.signals,1,timeout);
+        let ready = unix::hx_poll(tty.input,tty.signals,1,if input.pending { 0 } else { timeout });
         if ready < 0 { fail(e,"Input polling failed"); return false; }
         if (ready & 2) != 0 && unix::hx_read(signal[..],tty.signals) == 128 {
             let code = path::number(signal,0,4);
@@ -496,15 +502,18 @@ fn interactive(e: Editor&) -> bool {
             }
             else { e.quit = true; e.exit_code = (128+code) as i32; break; }
         }
-        if (ready & 1) != 0 {
+        var final = false;
+        if !input.pending && (ready & 1) != 0 {
             let n = unix::hx_read(buf[..],tty.input);
             if n <= 0 { break; }
-            input.append(buf[..n]);
+            input.bytes.append(buf[..n]);
+            input.pending = true;
             last_byte = clock_ns();
-            dirty = process_input(e,frame,input,false,decoder) || dirty;
         } else if escape && clock_ns()-last_byte >= 20000000 {
-            dirty = process_input(e,frame,input,true,decoder) || dirty;
+            input.pending = true;
+            final = true;
         }
+        if input.pending { dirty = process_input(e,frame,input,final) || dirty; }
     }
     discard_formats(e);
     if !wait_for_saves(e) { return false; }
