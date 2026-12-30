@@ -122,6 +122,8 @@ Run `python3 -B tests/detect_encoding.py` for 78,099 checks of the encoding dete
 
 Run `python3 -B tests/core_walk.py` for 122 directory-walker comparisons. Temporary workspaces cover nested repository roots, ancestor ignore files, XDG overrides, symlink cycles, archive filters, malformed ignore files and linked Git worktrees. Add `--reference-dir ../helix/target/debug/deps` to invoke the pinned `ignore` crate directly.
 
+Run `python3 -B tests/editorconfig.py` after `make build/test_core_walk` to compare 9,530 paths across 953 pairs of nested EditorConfig files. The cases check inherited and unset values, root boundaries, invalid input, case folding, indentation, tab width, line endings, encoding, trimming, final newlines and maximum line length. Add `--reference-dir ../helix/target/debug/deps` to run the fork’s `EditorConfig::find` against the same directory trees.
+
 Run `python3 -B tests/core_workspace.py` for 95,436 additional comparisons. They cover 17,000 multiline capture results, 15,311 workspace expressions and inputs, 13,525 encoded or malformed files, and 49,600 path decisions for ignore files, EditorConfig and language globs. Use `--reference-dir ../helix/target/debug/deps` to compare each response with the fork's pinned `helix_core`, `grep_regex`, `grep_searcher`, `ignore` and `serde_json` libraries.
 
 Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.

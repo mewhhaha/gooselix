@@ -2,9 +2,25 @@ import os;
 import loader.walk;
 import loader.ignore;
 import loader.editorconfig;
+import core.editor_config;
 import term.settings;
 import view.document;
 import stdx.path;
+
+fn settings(out: u8[>..]&) {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    for filename in split(input,0) {
+        if filename.len == 0 { continue; }
+        let props = ec::lookup(filename);
+        let indent,tabs = ec::indent_settings(props);
+        let charset = props.values[ec::CHARSET];
+        let name = if charset < 0 { "-" } else { ec::ENCODINGS[charset] };
+        format(out,indent," ",tabs," ",props.values[ec::LINE_ENDING]," ",name," ",
+               props.values[ec::TRIM]," ",props.values[ec::FINAL_NEWLINE]," ",
+               props.values[ec::LINE_LENGTH],"\n");
+    }
+}
 
 fn main() {
     let av = args();
@@ -14,7 +30,8 @@ fn main() {
     var cfg = editor::Config {};
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    if mode == "config" {
+    if mode == "settings" { settings(out); }
+    else if mode == "config" {
         var doc = editor::Document {};
         doc.path.append(root);
         ec::apply(doc);
