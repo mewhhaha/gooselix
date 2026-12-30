@@ -39,6 +39,16 @@ def large_source():
     return "head\n" + (" " * 116 + 'x"\\🪿abc\\\n') * 16384
 
 
+def completion_item(index):
+    def edit(line, end, text):
+        return dict(range=dict(start=dict(line=line, character=0), end=dict(line=line, character=end)),
+                    newText=text)
+
+    return dict(label=f"candidate{index:04}", kind=3, textEdit=edit(0, 4, "replacement"),
+                additionalTextEdits=[edit(1, 3, "import")],
+                data=dict(index=index, nested=[None, "🪿\\\n", False, dict(ids=list(range(70)))]))
+
+
 def save_peer(log):
     def send(**fields):
         write(dict(jsonrpc="2.0", **fields))
@@ -104,10 +114,23 @@ def server(mode, log):
         print(method or message["id"], file=log, flush=True)
         if method == "initialize":
             caps = dict(textDocumentSync=dict(change=1, openClose=True))
+            if mode == "completion":
+                caps["completionProvider"] = dict(resolveProvider=True)
             send(id=message["id"], result=dict(capabilities=caps))
+        elif method == "textDocument/completion":
+            # A result preceding its ID is valid. These 4096 wire items fit
+            # in 16 MiB, but an expanded JSON tree exceeds the node budget.
+            send(result=dict(isIncomplete=False, items=[completion_item(i) for i in range(4096)]),
+                 id=message["id"])
+        elif method == "completionItem/resolve":
+            assert message["params"] == completion_item(0)
+            send(id=message["id"], result=dict(message["params"], documentation="RESOLVED"))
         elif method == "textDocument/didOpen":
             doc = message["params"]["textDocument"]
             uri, version = doc["uri"], doc["version"]
+            if mode == "completion":
+                send(method="window/showMessage", params=dict(type=3, message="BURSTSTART"))
+                continue
             if mode == "persistent":
                 write(persistent_report(uri, version))
                 barrier("original")
@@ -210,6 +233,15 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
         self.assertEqual(log.splitlines()[-2:], ["shutdown", "exit"])
         for message in messages:
             self.assertIn(message, log)
+
+    def test_deferred_completion(self):
+        self.begin("completion")
+        self.send(b"i\x18")
+        self.expect(b"candidate0000", 15)
+        self.send(b"\x0e")
+        self.expect(b"RESOLVED", 10)
+        self.end(b"\r\x1b[27u:wq\r", "textDocument/completion", "completionItem/resolve")
+        self.assertEqual(self.path.read_text(), "replacement\nimport\n" + "bad\n" * (COUNT - 1))
 
     def test_outgoing_snapshots(self):
         self.begin("save")

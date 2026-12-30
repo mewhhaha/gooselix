@@ -9,6 +9,7 @@ import std;
 import json;
 import os;
 import platform.linux;
+import lsp.jsonrpc;
 
 let THRESHOLD = 65536;
 let QUANTUM = 32768;
@@ -23,6 +24,8 @@ struct Reader {
     key: i64 = 0, key_end: i64 = 0,
     begin: i64 = 0, write_at: i64 = 0,
     limit: i64 = 0,
+    field_depth: i64 = 0, provisional: bool = false,
+    item_start: i64 = 0, ignored: i64 = 0,
     report: i64 = -1, report_start: i64 = 0, report_end: i64 = 0,
 }
 
@@ -42,14 +45,32 @@ var nodes: json::Node[>..] = [];
 // and retain completion payloads verbatim without re-encoding JSON.
 var report_offsets: u32[>..] = [];
 
-fn claim(length: i64) -> i64 {
-    if reader.ticket != 0 { return 0; }
-    serial++;
+// CompletionItem.data, text edits and commands stay in their original
+// wire representation until a candidate is selected. Each response is
+// associated with a pending request on its own connection.
+var completions: i64[>..] = [];
+
+fn initialize(ticket: i64, length: i64, limit: i64) {
+    completions.clear();
     nodes.clear();
     report_offsets.clear();
     frames.clear();
-    reader = Reader { ticket: serial, length: length, limit: unix::document_limit() / 64, .. };
+    reader = Reader { ticket: ticket, length: length, limit: limit, .. };
+}
+
+fn claim(length: i64) -> i64 {
+    if reader.ticket != 0 { return 0; }
+    serial++;
+    initialize(serial, length, unix::document_limit() / 64);
     serial
+}
+
+fn expect_completion(id: i64) { if id > 0 { completions.push(id); } }
+
+fn completion_response() -> bool {
+    let id = rpc::integer(nodes[0], "id");
+    for pending in completions { if id == pending { return true; } }
+    false
 }
 
 fn release(ticket: i64) {
@@ -76,10 +97,35 @@ fn following(at: i64) -> i64 {
     nodes.index_of(next)
 }
 
+// cache_option needs just the fields used for display and sorting.
+// Container index -1 suppresses allocation for an omitted subtree.
+// Tokenization, syntax checks, escape validation and deadlines are
+// identical for both retained and deferred values.
+fn option_field(key: const u8[:]) -> bool {
+    key == "label" || key == "filterText" || key == "sortText" || key == "kind" ||
+    key == "preselect" || key == "deprecated" || key == "tags" || key == "documentation"
+}
+
 fn append_value(value: json::Value) {
     let index = nodes.len;
-    if index >= reader.limit { reader.status = Result.Overflow; return; }
     let key = buffer[reader.key..reader.key_end];
+    reader.key = 0;
+    reader.key_end = 0;
+    reader.phase = Phase.Between;
+    if reader.field_depth > 0 {
+        // A selected item is parsed on its own. Preserve the node bound
+        // for every individual item, including all its deferred fields.
+        if index - reader.item_start + reader.ignored >= reader.limit {
+            reader.status = Result.Overflow;
+            return;
+        }
+        let parent = frames[frames.len - 1];
+        if parent.at < 0 || (frames.len == reader.field_depth && parent.object && !option_field(key)) {
+            reader.ignored++;
+            return;
+        }
+    }
+    if index >= reader.limit { reader.status = Result.Overflow; return; }
     let child .= nodes.push(json::Node { next: null, first: null, key: key, val: value });
     if frames.len > 0 {
         let parent .= frames[frames.len - 1];
@@ -88,16 +134,18 @@ fn append_value(value: json::Value) {
         parent.count++;
         parent.last = index;
     }
-    reader.key = 0;
-    reader.key_end = 0;
-    reader.phase = Phase.Between;
 }
 
 fn close_container() {
     let parent = frames[frames.len - 1];
-    if parent.at == reader.report { reader.report_end = reader.pos + 1; }
-    nodes[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
-                           else { json::Value.Arr { count: parent.count } };
+    if parent.at >= 0 {
+        if parent.at == reader.report {
+            reader.report_end = reader.pos + 1;
+            reader.field_depth = 0;
+        }
+        nodes[parent.at].val = if parent.object { json::Value.Obj { count: parent.count } }
+                               else { json::Value.Arr { count: parent.count } };
+    }
     frames.pop_n(1);
     reader.phase = Phase.Between;
     reader.pos++;
@@ -188,11 +236,15 @@ fn array_item(payload: const u8[:], ordinal: i64) -> const u8[:] {
 fn value_token(c: u8) -> bool {
     if reader.report >= 0 && frames.len > 0 && frames[frames.len - 1].at == reader.report {
         report_offsets.push((reader.pos - reader.report_start) as u32);
+        reader.item_start = nodes.len;
+        reader.ignored = 0;
     }
     if c == '"' { open_string(false); return string_part(); }
     if c == '{' || c == '[' {
         let index = nodes.len;
-        append_value(json::Value.Null);
+        // Make an earlier id available through json::member while the
+        // root envelope is still being parsed.
+        append_value(if c == '{' { json::Value.Obj { count: 0 } } else { json::Value.Null });
         if reader.status == Result.Overflow { return true; }
         // Both CompletionItem[] and CompletionList.items are valid wire
         // shapes. Pull diagnostics use the latter and push notifications
@@ -204,9 +256,17 @@ fn value_token(c: u8) -> bool {
                (frames.len == 1 && name == "result") {
                 reader.report = index;
                 reader.report_start = reader.pos;
+                if completions.len > 0 && name != "diagnostics" {
+                    // JSON objects are unordered. If the ID comes after
+                    // result, validate our assumption at the end of the
+                    // frame and replay unprojected on a mismatch.
+                    reader.provisional = member(0, "id") < 0;
+                    if reader.provisional || completion_response() { reader.field_depth = frames.len + 2; }
+                }
             }
         }
-        frames.push(Container { object: c == '{', at: index, .. });
+        let stored = if nodes.len == index { -1 } else { index };
+        frames.push(Container { object: c == '{', at: stored, .. });
         reader.phase = Phase.First;
         reader.pos++;
         return true;
@@ -273,8 +333,10 @@ fn step(bytes: const u8[:], deadline_ns: i64) -> Result {
             let limit = reader.pos + QUANTUM;
             for _ in 256 {
                 if reader.pos >= reader.length {
-                    reader.status = if reader.phase == Phase.Between && frames.len == 0 { Result.Ready }
-                                    else { Result.Invalid };
+                    if reader.phase != Phase.Between || frames.len > 0 { reader.status = Result.Invalid; }
+                    else if reader.provisional && !completion_response() {
+                        initialize(reader.ticket, reader.length, reader.limit);
+                    } else { reader.status = Result.Ready; }
                     break;
                 }
                 if !token() { reader.status = Result.Invalid; break; }

@@ -811,7 +811,57 @@ fn compare_incoming(data: const u8[:]) {
     incoming::release(id);
 }
 
+fn test_deferred_completion() {
+    fn decode(bytes: const u8[:], limit: i64) -> incoming::Result {
+        let ticket = incoming::claim(bytes.len);
+        assert(ticket > 0);
+        incoming::reader.limit = limit;
+        incoming::expect_completion(5);
+        incoming::expect_completion(7);
+        var state = incoming::Result.Pending;
+        while state == incoming::Result.Pending { state = incoming::step(bytes, 0); }
+        incoming::release(ticket);
+        state
+    }
+
+    var item: u8[>..] = [];
+    item.append("{\"label\":\"red\", \"kind\":16, \"deprecated\":true, \"tags\":[1], \"preselect\":true,\n");
+    item.append("\"filterText\":\"r\", \"sortText\":\"x\", \"documentation\":{\"kind\":\"plaintext\",\"value\":\"#ff0000\"},\n");
+    item.append("\"data\":[1,2,null,true,false,{\"escaped\":\"\\u00df\"}],\"insertText\":\"red()\",\"textEdit\":{\"x\":4}}");
+    for form in 2 {
+        var body: u8[>..] = [];
+        if form == 0 { body.append("{\"id\":7.0,\"result\":["); }
+        else { body.append("{\"result\":{\"items\":["); }
+        format(body, item, ",  \n", item);
+        if form == 0 { body.append("]}"); }
+        else { body.append("],\"isIncomplete\":true},\"id\":5}"); }
+        assert(!rpc::fits_nodes(body, 36));
+        assert(decode(body, 36) == incoming::Result.Ready);
+        assert(incoming::nodes.len < 36 && incoming::report_offsets.len == 2);
+        let option .= rpc::first(incoming::node(incoming::reader.report));
+        assert(rpc::string(option, "label") == "red" && rpc::string(option, "sortText") == "x");
+        assert(rpc::string(option, "filterText") == "r" && rpc::boolean(option, "preselect"));
+        assert(lsp::completion_style(option, rpc::integer(option, "kind")) == 0x1ff0000);
+        assert(json::member(option, "data") == null && json::member(option, "textEdit") == null);
+        assert(incoming::array_item(body, 0) == item && incoming::array_item(body, 1) == item);
+    }
+    // A reply to another request can use the same result shape. In
+    // either member order all of its fields must reach the consumer.
+    for body in ["{\"result\":[{\"data\":[1,2]}],\"id\":6}", "{\"id\":6,\"result\":[{\"data\":[1,2]}]}"] {
+        assert(decode(body, 16) == incoming::Result.Ready);
+        let option .= rpc::first(incoming::node(incoming::reader.report));
+        assert(rpc::number(rpc::nth(json::member(option, "data"), 1)) == 2);
+    }
+    for bad in ["[1,]", "false1", "1.2.3", "\"\\u123G\"", "[{\"x\":1} {}]", "[\"\\XX\"]"] {
+        var bytes: u8[>..] = [];
+        format(bytes, "{\"id\":5,\"result\":[{\"data\":", bad, "}]}");
+        assert(decode(bytes, 32) == incoming::Result.Invalid);
+    }
+    assert(decode("{\"id\":5,\"result\":[{\"data\":[1,2,3,4,5,6]}]}", 7) == incoming::Result.Overflow);
+}
+
 fn test_incoming() {
+    test_deferred_completion();
     for s in ["", " ", "[]", " \n{ }\t", "1", "1.25", "-3.141e+28", "0e8", "false", "null", "true",
               "\"str\"", "\"abc\\n\\u01e7\\ud83d\\ude80\\\\\"", "0.12.1", "tru", "falsE", "nulx", "true,", "+1",
               "[1 2]", "nope", "0x1", "[1,]", "[}", "{\"key\"}", "{\"x\":true,}", "{\"x\" []}", "[,]",

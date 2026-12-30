@@ -290,6 +290,9 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
     if c.wire.decode_ticket == 0 {
         c.wire.decode_ticket = incoming::claim(len);
         if c.wire.decode_ticket == 0 { return false; }
+        for r in rpc::pending(c.wire) {
+            if !r.save && r.method == req::Completion { incoming::expect_completion(r.id); }
+        }
     }
     let state = incoming::step(payload, deadline_ns);
     if state == incoming::Result.Pending { return false; }
