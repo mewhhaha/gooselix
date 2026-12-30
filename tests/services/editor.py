@@ -187,6 +187,22 @@ exec "$ORIGINAL_GIT" "$@"
         self.assertIn("stackTrace", log)
         self.assertTrue(log.endswith("disconnect\n"), log)
 
+    def test_typed_debug_arguments(self):
+        target = self.file("💡 test.rs", "💡 pr\npr\n".encode())
+        (self.root / ".git").mkdir()
+        self.env.update(GOOSELIX_LSP="", GOOSELIX_TEST_REPOSITORY=str(self.root),
+                        GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
+        self.start(target.name)
+        self.send(f":debug-start binary '{target}'\r".encode())
+        self.expect("▶".encode())
+        self.send(b" Gt")
+        self.expect(b"Terminating debug session")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        log = (self.root / ".git/dap.log").read_text()
+        self.assertIn("launch", log)
+        self.assertNotIn("Traceback", log)
+
     def test_debug_variables(self):
         self.env["GOOSELIX_LSP"] = ""
         self.source.write_text("fn example() {\n    let counter = 42;\n}\n")

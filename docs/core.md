@@ -73,6 +73,8 @@ Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It 
 
 To compare each case against a local Rust build, use `python3 -B tests/core_parity.py --reference-dir ../helix/target/debug/deps`. The directory must contain one compiled library each for `helix_core`, `nucleo_matcher` and `unicode_segmentation`. Use the Rust compiler that built them. The optional adapters in `tests/core_reference.py` compile in a temporary directory.
 
+Run `python3 -B tests/core_walk.py` for 92 directory-walker comparisons. Temporary workspaces cover nested repository roots, ancestor ignore files, XDG overrides, symlink cycles, archive filters and Git exclude files. Add `--reference-dir ../helix/target/debug/deps` to invoke the pinned `ignore` crate directly.
+
 Run `python3 -B tests/core_workspace.py` for 91,513 additional comparisons. They cover 17,000 multiline capture results, 15,305 workspace expressions and inputs, 13,328 encoded or malformed files, and 45,880 path decisions for ignore files, EditorConfig and language globs. Use `--reference-dir ../helix/target/debug/deps` to compare each response with the fork's pinned `helix_core`, `grep_regex`, `grep_searcher`, `ignore` and `serde_json` libraries.
 
 Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.

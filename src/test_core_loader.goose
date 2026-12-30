@@ -29,6 +29,8 @@ fn test_editor_config() {
         let spaces,width = ec::indent_settings(opts);
         assert(parsed && spaces == -1 && width == (if file == "main.rs" { 4 } else { 2 }));
     }
+    let unicode,valid_unicode = ec::properties("a.rs","　root = true\n　[*.rs]　\n indent_size =　+12　\n");
+    assert(valid_unicode && unicode.root && unicode.values[ec::SIZE] == 12);
     let settings = "[*]\nTAB_WIDTH = 23\nindent_style = space\nindent_size = tab\nmax_line_length = 97\ntrim_trailing_whitespace = false\ncharset = latin1\nend_of_line = crlf";
     let opts,parsed = ec::properties("main.rs",settings);
     assert(parsed);

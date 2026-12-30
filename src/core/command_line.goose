@@ -44,6 +44,18 @@ fn split_command(line: const u8[:]) -> const u8[:], const u8[:], bool {
     return line[..p],rest,p == 0 || (trim(rest).len == 0 && !blank(line[line.len - 1]));
 }
 
+// Serialize a token for the next command-line parser, preserving empty
+// strings, spaces, quotes and literal expansion markers.
+fn push_quoted(line: u8[>..]&, arg: const u8[:]) {
+    if line.len > 0 { line.push(' '); }
+    line.push('\'');
+    for c in arg {
+        if c == '\'' { line.push(c); }
+        line.push(c);
+    }
+    line.push('\'');
+}
+
 fn quoted(input: const u8[:], pos: i64&, open: u8, close: u8, out: u8[>..]&) -> bool {
     pos += 1;
     var level = 1;

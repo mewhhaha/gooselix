@@ -12,6 +12,7 @@ import loader.editorconfig;
 import core.selection;
 import core.transaction;
 import view.editor;
+import view.jump;
 import view.document;
 import view.files;
 import view.clipboard;
@@ -47,17 +48,57 @@ fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
     e.popup_offset = 0;
 }
 
-fn set_theme(e: Editor&, name: const u8[:]) {
-    if name.len == 0 { message(e,tui::active_theme(e.config.theme)); return; }
-    var theme = tui::Theme {};
-    if !tui::load_theme(theme,name) { fail(e,"Theme not found or invalid"); return; }
-    if !e.config.view.true_color && !tui::true_color() && !tui::is_16_color(theme) {
-        fail(e,"This theme requires true color. Set editor.true-color = true to enable it.");
+fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
+    if !specified {
+        if preview { e.prompt_theme.clear(); }
+        else {
+            var current: u8[>..] = [];
+            current.append(tui::active_theme(e.config.theme));
+            message(e,current);
+        }
         return;
     }
-    e.config.theme.clear();
-    e.config.theme.append(name);
-    e.redraw = true;
+    var theme = tui::Theme {};
+    if !tui::load_theme(theme,name) {
+        if !preview {
+            var err: u8[>..] = [];
+            format(err,"Could not load theme: File not found for: ",name);
+            command_error(e,"theme",err);
+        }
+        return;
+    }
+    if !e.config.view.true_color && !tui::is_16_color(theme) {
+        if !tui::protocol.active { tui::detect_capabilities(); }
+        if !tui::protocol.rgb {
+            command_error(e,"theme","Unsupported theme: theme requires true color support");
+            return;
+        }
+    }
+    if preview {
+        e.prompt_theme.clear();
+        e.prompt_theme.append(name);
+    } else {
+        e.config.theme.clear();
+        e.config.theme.append(name);
+        tui::constant_theme(e.config.view);
+        e.redraw = true;
+    }
+}
+
+// Update moves the cursor without changing the jump list. Validation stores
+// the selection from before the first update, even after several digits.
+fn command_goto(e: Editor&, number: i64, preview: bool) {
+    if preview { e.prompt_goto = true; }
+    else if e.prompt_goto && e.prompt_ranges.len > 0 {
+        checkpoint(e);
+        let view = e.tree.focus;
+        let _ = remember(e.jumps[view],view,e.doc,e.prompt_ranges,e.prompt_primary);
+    } else { push_jump(e); }
+    if number == 0 { return; }
+    let pos = hx::line_pos(e.text,min(number-1,last_row(e)),e.docs[e.doc].revision);
+    for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select); }
+    normalize(e);
+    e.follow = true;
 }
 
 fn set_buffer_language(e: Editor&, name: const u8[:]) {
@@ -154,8 +195,8 @@ fn typed_shell(e: Editor&, cmd: const u8[:], line: const u8[:]) {
 fn typed(e: Editor&, line: const u8[:]) {
     let command,tail,_ = cmdline::split_command(line);
     if command.len == 0 { return; }
-    let number,numeric = parse_int(command);
-    if numeric && number >= 0 && trim(tail).len == 0 { goto_line(e,number-1,e.mode == Mode.Select); return; }
+    let number,invalid = cmdline::unsigned_number(command);
+    if invalid.len == 0 && trim(tail).len == 0 { command_goto(e,number,false); return; }
     let index = keys::typed(command);
     var err: u8[>..] = [];
     if index < 0 { format(err,"no such command: '",command,"'"); fail(e,err); return; }
@@ -183,22 +224,22 @@ fn typed(e: Editor&, line: const u8[:]) {
     else if cmd == "line-ending" { line_ending(e,arg,n > 0); }
     else if cmd == "set-language" { set_buffer_language(e,arg); }
     else if cmd == "set-register" || cmd == "clear-register" { typed_register(e,cmd,arg,value,n); }
-    else if cmd == "theme" {
-        set_theme(e,arg);
-        if arg.len > 0 && !e.error { tui::constant_theme(e.config.view); }
-    }
+    else if cmd == "theme" { set_theme(e,arg,n > 0,false); }
     else if cmd == "sort" { sort_selections(e,has_flag(flags,"insensitive"),has_flag(flags,"reverse")); }
     else if cmd == "reflow" { reflow(e,arg,n > 0); }
     else if cmd == "character-info" { character_info(e); }
     else if cmd == "get-option" || cmd == "set-option" || cmd == "toggle-option" {
         command_option(e,cmd,arg,value);
     } else if cmd == "earlier" || cmd == "later" {
-        let steps,time,ok = hx::parse_undo_kind(arg);
-        if !ok { fail(e,"Invalid change count or duration"); return; }
-        travel(e,if cmd == "earlier" { -steps } else { steps },true,time);
+        let steps,time,ok = hx::parse_undo_kind(arg,err);
+        if !ok { command_error(e,cmd,err); return; }
+        if steps == 0 {
+            message(e,if cmd == "earlier" { "Already at oldest change" } else { "Already at newest change" });
+        } else { travel(e,if cmd == "earlier" { -steps } else { steps },true,time); }
     } else if cmd == "goto" {
-        let num,ok = parse_int(arg);
-        if ok { goto_line(e,num-1,e.mode == Mode.Select); } else { fail(e,"Invalid line number"); }
+        let num,problem = cmdline::unsigned_number(arg);
+        if problem.len > 0 { command_error(e,cmd,problem); return; }
+        command_goto(e,num,false);
     } else if find(cmd,"clipboard") >= 0 || cmd == "yank-join" {
         typed_clipboard(e,cmd,arg,n > 0);
     } else if cmd == "run-shell-command" || cmd == "pipe" || cmd == "pipe-to" ||
@@ -210,7 +251,18 @@ fn typed(e: Editor&, line: const u8[:]) {
     else if cmd == "format" && format_document(e,false) { return; }
     else {
         var arguments: u8[>..] = [];
-        reg::join(args," ",arguments);
+        if cmd == "debug-start" || cmd == "debug-remote" {
+            // The debug adapter parses the target, template and parameters
+            // separately. Do not lose the original token boundaries.
+            let first = if cmd == "debug-remote" { 1 } else { 0 };
+            for _,i in args.items {
+                let item = reg::get(args,i);
+                if i == first && i == n-1 && starts_with(trim(item),"{") {
+                    if i > 0 { arguments.push(' '); }
+                    arguments.append(item);
+                } else { cmdline::push_quoted(arguments,item); }
+            }
+        } else { reg::join(args," ",arguments); }
         request(e,cmd,arguments);
     }
 }

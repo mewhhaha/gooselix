@@ -21,6 +21,7 @@ import term.commands.movement;
 import term.commands.search;
 import term.commands.shell;
 import term.commands.typed;
+import term.commands.options;
 import term.ui.line;
 import dap.parameters;
 
@@ -118,16 +119,16 @@ fn finish_prompt(e: Editor&, commit: bool) {
     var input: u8[>..] = [];
     input.append(e.prompt);
     let regex = is_regex_prompt(kind);
-    if (!commit && regex) || e.prompt_goto {
+    if !commit && (regex || (e.prompt_goto && is_goto_command(input))) {
         restore_prompt_ranges(e);
         restore_prompt_view(e);
     }
-    e.prompt_goto = false;
+    if !commit { e.prompt_goto = false; }
     e.prompt_theme.clear();
     e.prompt_kind.clear();
     e.prompt_label.clear();
     e.prompt.clear();
-    if !regex || !commit { e.prompt_ranges.clear(); }
+    if !commit || (!regex && !e.prompt_goto) { e.prompt_ranges.clear(); }
     e.prompt_options.clear();
     if !commit {
         if kind == "dap_parameter" { dap::cancel_parameters(); }
@@ -145,6 +146,8 @@ fn finish_prompt(e: Editor&, commit: bool) {
     } else if kind == "command_mode" {
         if input.len > 0 && input != reg::get(previous,0) { let _ = reg::prepend(e.registers,':',input); }
         typed(e,input);
+        e.prompt_goto = false;
+        e.prompt_ranges.clear();
     } else if starts_with(kind,"shell_") {
         if input.len == 0 { return; }
         if input != reg::get(previous,0) { let _ = reg::prepend(e.registers,'|',input); }
@@ -155,26 +158,42 @@ fn finish_prompt(e: Editor&, commit: bool) {
     } else { request(e,kind,input); }
 }
 
+fn is_goto_command(input: const u8[:]) -> bool {
+    let command,tail,_ = cmdline::split_command(input);
+    let id = keys::typed(command);
+    if id >= 0 { return keys::TYPABLE[id].name == "goto"; }
+    let _,invalid = cmdline::unsigned_number(command);
+    return invalid.len == 0 && trim(tail).len == 0;
+}
+
 fn preview_command(e: Editor&) {
-    if e.prompt_goto { restore_prompt_ranges(e); e.prompt_goto = false; }
-    e.prompt_theme.clear();
     let command,tail,_ = cmdline::split_command(e.prompt);
     if command.len == 0 { return; }
     let id = keys::typed(command);
-    let name = if id >= 0 { keys::TYPABLE[id].name } else { "" };
-    if name == "theme" {
-        let theme = trim(tail);
-        if theme.len > 0 && tui::theme_index(theme) >= 0 { e.prompt_theme.append(theme); }
+    if id < 0 {
+        let n,problem = cmdline::unsigned_number(command);
+        if problem.len == 0 && trim(tail).len == 0 { command_goto(e,n,true); }
         return;
     }
-    let num,ok = parse_int(if name == "goto" { trim(tail) } else { command });
-    if ok && num >= 0 && (name == "goto" || trim(tail).len == 0) {
-        let pos = hx::line_pos(e.text,clamp(num-1,0,last_row(e)),e.docs[e.doc].revision);
-        for &r in e.ranges { r = hx::put_cursor(e.text,r,pos,e.mode == Mode.Select); }
-        normalize(e);
-        e.follow = true;
-        e.prompt_goto = true;
+    let name = keys::TYPABLE[id].name;
+    if name != "theme" && name != "goto" { return; }
+    // Update uses the first raw positional token. Expansions, including
+    // shell invocations, are evaluated only on validation.
+    var pos = 0;
+    var arg: u8[>..] = [];
+    var err: u8[>..] = [];
+    var token = cmdline::next_token(tail,pos,false,false,arg,err);
+    if arg == "--" { token = cmdline::next_token(tail,pos,false,false,arg,err); }
+    let present = token.kind != cmdline::TokenKind.End;
+    if name == "theme" { set_theme(e,arg,present,true); return; }
+    if !present {
+        if e.prompt_goto { restore_prompt_ranges(e); restore_prompt_view(e); }
+        e.prompt_goto = false;
+        return;
     }
+    let num,problem = cmdline::unsigned_number(arg);
+    if problem.len > 0 { command_error(e,name,problem); return; }
+    command_goto(e,num,true);
 }
 
 fn update_prompt(e: Editor&) {

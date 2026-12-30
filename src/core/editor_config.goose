@@ -3,6 +3,7 @@ namespace ec;
 
 import std;
 import core.indent;
+import core.chars;
 import loader.glob;
 
 const STYLE = 0;
@@ -59,6 +60,15 @@ fn property_value(key: i64, value: const u8[:]) -> i64 {
     return -1;
 }
 
+// Rust str::trim also recognizes Unicode White_Space.
+fn trim_field(text: const u8[:]) -> const u8[:] {
+    var a = 0;
+    var b = text.len;
+    while a < b && hx::char_is_space(hx::char_at(text,a)) { a = hx::next_char(text,a); }
+    while b > a && hx::char_is_space(hx::char_before(text,b)) { b = hx::prev_char(text,b); }
+    return text[a..b];
+}
+
 fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
     var props = Properties {};
     var preamble = true;
@@ -66,7 +76,7 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
     var patterns = glob::Set {};
     var data: u8[>..] = [];
     for raw in split(source,'\n') {
-        let line = trim(raw);
+        let line = trim_field(raw);
         if line.len == 0 || line[0] == ';' || line[0] == '#' { continue; }
         if line.len >= 2 && line[0] == '[' && line[line.len - 1] == ']' {
             preamble = false;
@@ -85,8 +95,8 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
         to_lower(data);
         let before,after,ok = split_once(data,'=');
         if !ok { continue; }
-        let key = trim(before);
-        let value = trim(after);
+        let key = trim_field(before);
+        let value = trim_field(after);
         if preamble {
             if key == "root" { props.root = value == "true"; }
             continue;

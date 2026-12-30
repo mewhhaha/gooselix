@@ -68,6 +68,8 @@ The third command checks 902 command-line sessions against the Rust editor, incl
 
 The fourth command compares 5,212 sessions that switch buffers, split windows, navigate jumps, edit and close documents. It also checks the active buffer's index and modified flag, the number of open buffers and the number of panes. Use `--windows` to run these checks with the editing sequences. After building `build/test_cases`, `python3 -B tests/windows.py` replays these command and window suites plus 2,208 scrolling sessions and 4,390 register and macro sessions offline against digests of the verified Helix results. The scrolling tests use a 120 by 150 terminal and check page, half-page, alignment and view-relative motions between redraws. Pass `--reference ../helix` to compare every result with the Rust application.
 
+The same test replays 1,048 text transformation and argument-validation cases, 1,668 command previews, and 590 shell filters. The preview cases compare changes to the selection, jump list and error status after accepting or cancelling a prompt. Shell tests use fixed commands in a temporary directory, including nonzero exits, stderr and malformed UTF-8 output.
+
 The build also runs 6,415 macro parser cases. These include the 53 named key codes extracted from `helix-view/src/input.rs`, all modifier orders and combinations, and malformed names and function keys. Run `python3 -B tests/keys.py --reference-dir ../helix/target/debug/deps` to check the canonical recordings and parser errors directly against a built copy of `helix-view`.
 
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.

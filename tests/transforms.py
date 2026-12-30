@@ -1,0 +1,102 @@
+"""Inputs for the live Helix comparison in windows.py.
+
+All command-mode cases use an isolated directory and the integration
+backend. Only literal shell commands and known fixture text are used.
+"""
+
+
+def selections(commands, *, pipes=False):
+    text = "hello world\nfoo bar\n"
+    starts = [
+        (text, [[0, 1]], 0),
+        (text, [[0, 5], [6, 9], [18, 13]], 1),
+        (text, [[0, 20]], 0),
+        ("abc\r\n中文\r\nzzz", [[0, 5], [5, 13]], 1),
+        ("hi\n", [[3, 3]], 0),
+    ]
+    if not pipes:
+        starts.extend([
+            ("abc\r\n中文\r\nzzz", [[5, 8]], 0),
+            ("12 -34 0x7f 099 005\n", [[0, 2], [6, 3], [7, 11], [12, 15], [16, 19]], 2),
+            ("𐐒é\n👩‍💻\n", [[7, 18]], 0),
+        ])
+    for text, ranges, primary in starts:
+        for keys in commands:
+            yield dict(input=text, primary=primary, ranges=ranges, keys=keys, commands=True)
+
+
+def transforms():
+    commands = []
+    for command, values in [
+        ("indent-style", "t tabs tab spaces 0 1 2 4 8 9 10 16 32 64 -1 weird 02 T"),
+        ("line-ending", "LF lf crlf cr FF 1 weird"),
+        ("encoding", "latin1 utf-16 UTF8 bad-name utf-32 cp1252"),
+        ("goto", "foo 0 -1 2 200 +3"),
+        ("earlier", "1 -1 1m 1h2m5s foo 0 1d 3min 2s2s"),
+        ("later", "1 -1 1m 1h2m5s foo 0 1d 3min 2s2s"),
+        ("theme", "default base16_default this-theme-is-unknown ../missing"),
+        ("reflow", "1 3 5 15 100 foo -2"),
+        ("sort", "-r -i -ir --insensitive"),
+        ("set-language", "rust text foo Rust plaintext c++ python"),
+        ("character-info", ""),
+    ]:
+        commands.append(f":{command}<ret>")
+        commands.extend(f":{command} {arg}<ret>" for arg in values.split())
+    commands.extend([
+        "<C-a>", "<C-x>", "3<C-a>", '"#<C-a>', '"#3<C-x>', "v<C-a>", "v<C-x>",
+        "~", "<A-~>", "<A-\x60>", "<A-:>", "<A-;>", "<A-,>", "<A-_>", "J", "<A-J>",
+        "<gt>", "<lt>", "=", "<C-c>", ":line-ending crlf<ret>u",
+        "iQ<esc>:earlier 1<ret>", "iQ<esc>:earlier<ret>:later<ret>",
+        "iQ<esc>:earlier 1h<ret>", "iQ<esc>:earlier 10<ret>",
+        ":line-ending crlf<ret>:line-ending<ret>", ":indent-style 4<ret>:indent-style<ret>",
+    ])
+    for duration in ["16 33", "seconds 22", "5s 3", "1 millennium", "2 seconds 6s",
+                     "18446744073709551616minutes", "18446744073709551615m",
+                     "2min 1day", "5 hr", "1m 20 seconds", "1d 3hr", "１s", "1x 3"]:
+        commands.append(f":earlier '{duration}'<ret>")
+    commands.extend([":reflow 0<ret>", ":reflow 18446744073709551616<ret>", ":encoding ''<ret>"])
+    yield from selections(commands)
+
+
+def command_previews():
+    values = [
+        "", "1", "2", "0", "01", "+3", "+0", "-1", "1.2", "3a", "2 1",
+        "1<backspace>", "1<backspace>0", "4<backspace>+1", "2<backspace><backspace>",
+        "2b<backspace>", "2b<backspace>4", "2<space>", "1<space>  3", "2<space><backspace>",
+        "2xx", "2x 4", "2 %u{0001}", "%u{0032}", "'3'", "'003'", '"2"', "'a'", "''",
+        "+", "-- -1", "---", "40", "2147483648", "9223372036854775808", "18446744073709551616",
+        "9999999999999999999999999999", "2<left>4", "2<left><C-w>3", "2<home><C-k>",
+        "2<home><C-k>echo x", "1<home><C-k>nosuch",
+    ]
+    commands = []
+    for prefix in [":goto ", ":g ", ":"]:
+        for end in ["<ret>", "<esc>", "<ret><C-o>"]:
+            commands.extend(prefix + arg + end for arg in values)
+    for name in ["", "default", "base16_default", "base16_default<backspace>", "no", "''", " ",
+                 "default<backspace>", "defaultxx", "dark_plus", "onedark", "base16_terminal",
+                 "adwaita-dark"]:
+        for end in ["<ret>", "<esc>", "<ret>:theme<ret>"]:
+            commands.append(":theme " + name + end)
+    text = "abc\ndef\nghi\njkl\nmno\npqr\nstu\nvwx\nyz\n"
+    many = [[0, 2], [9, 6], [12, 16]]
+    for ranges, primary, mode in [([[5, 6]], 0, ""), (many, 2, ""), ([[10, 9]], 0, "v"), (many, 1, "v")]:
+        for keys in commands:
+            yield dict(input=text, primary=primary, ranges=ranges, keys=mode + keys, commands=True)
+
+
+def shell_filters():
+    commands = []
+    for command in ["|", "<A-|>", "!", "<A-!>", "$", ":pipe ", ":pipe-to ", ":insert-output ", ":append-output "]:
+        for program in [
+            "cat", "tr a-z A-Z", "printf 'hello\\n'", "printf 'hêllo\\r\\n'", "printf '\\377'",
+            "false", "exit 5", "printf X 1<gt>&2", "printf err 1<gt>&2; exit 4",
+            "grep -q o", "grep -q w", "true",
+        ]:
+            commands.append(command + program + "<ret>")
+    commands.extend([
+        "|cat<ret>u", ":pipe tr a-z A-Z<ret>u", "|tr a-z A-Z<ret>u",
+        "|tr a-z A-Z<ret><esc>u", "|tr a-z A-Z<ret>uU", ":set shell []<ret>|cat<ret>",
+        ':set shell ["missing"]<ret>|cat<ret>', "|echo %{cursor_line}<ret>",
+        "|echo -n '%{selection}'<ret>", "|tr a-z A-Z<ret>|<ret>",
+    ])
+    yield from selections(commands, pipes=True)

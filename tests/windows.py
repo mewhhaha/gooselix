@@ -19,8 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
 from registers import register_cases
+from transforms import command_previews, shell_filters, transforms
 
 EXPECTED = {
+    "transforms": "a156c611ba0370a5f75d6a4e636d07bc2462d1be3d0ef929d07e0e11688a76ef",
+    "command_previews": "1208709cf561e0a17640c7832d681fd404910110e77424c85dfb9477f36c6f3b",
+    "shell_filters": "fe6d92fbb43afcf85e55b1b2b8df68d4099cdd473a664098cf5d80f7aee8cca0",
     "registers": "564528a060fa7f0af98c209eea0530113369bf8119bdf96e765d32ba3b8fa88b",
     "options": "52f987744c1e56b863d8e26b13d453d923cb5f63d31a7f55ea9d7c9f1027d66d",
     "viewport": "b45eeaf7741e99c233090b55d6f4437bce7bb0edfceb66f89be3403b52681b80",
@@ -99,6 +103,10 @@ def main():
         check(work, "windows", list(d.window_sequences()), oracle, fields)
         check(work, "viewport", list(viewport_cases()), oracle, fields)
         check(work, "registers", list(register_cases()), oracle, fields)
+        # Theme previews need the same bundled runtime on both sides.
+        os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
+        for group in [transforms, command_previews, shell_filters]:
+            check(work, group.__name__, list(group()), oracle, fields)
 
 
 if __name__ == "__main__":

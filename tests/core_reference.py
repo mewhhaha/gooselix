@@ -566,3 +566,112 @@ fn main() -> io::Result<()> {
     out.flush()
 }
 """
+
+
+WALK = r"""
+use ignore::{types::TypesBuilder, WalkBuilder};
+use std::env;
+use std::path::PathBuf;
+fn main() {
+    let args = env::args().collect::<Vec<_>>();
+    let root = PathBuf::from(&args[1]);
+    let mode = args[2].as_str();
+    let explorer = mode == "entries";
+    let search = mode == "search";
+    let hidden = !explorer && mode != "noignore" && mode != "show";
+    let parents = !explorer && mode != "parents";
+    let ignore = !explorer && mode != "noignore" && mode != "gitonly";
+    let git_ignore = !explorer && mode != "noignore" && mode != "globalonly";
+    let git_global = !explorer && mode != "gitonly";
+    let git_exclude = !explorer && mode != "gitonly" && mode != "globalonly";
+    let depth = if explorer || mode == "depth" {
+        Some(1)
+    } else {
+        None
+    };
+    let follow = !explorer && mode != "nofollow";
+    let dedup = !explorer && mode != "links";
+    let config = PathBuf::from(env::var_os("XDG_CONFIG_HOME").unwrap()).join("helix/ignore");
+    let mut walk = WalkBuilder::new(&root);
+    walk.hidden(hidden)
+        .parents(parents)
+        .ignore(ignore)
+        .follow_links(follow)
+        .git_ignore(git_ignore)
+        .git_global(git_global)
+        .git_exclude(git_exclude)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .max_depth(depth)
+        .add_custom_ignore_filename(config)
+        .add_custom_ignore_filename(".helix/ignore");
+    if !search {
+        let mut types = TypesBuilder::new();
+        types
+            .add(
+                "compressed",
+                "*.{zip,gz,bz2,zst,lzo,sz,tgz,tbz2,lz,lz4,lzma,lzo,z,Z,xz,7z,rar,cab}",
+            )
+            .unwrap();
+        types.negate("all");
+        walk.types(types.build().unwrap());
+    }
+    if !explorer {
+        let absolute = root.canonicalize().unwrap_or_else(|_| root.clone());
+        walk.filter_entry(move |e| {
+            if matches!(
+                e.file_name().to_str(),
+                Some(".git" | ".pijul" | ".jj" | ".hg" | ".svn")
+            ) {
+                return false;
+            }
+            if dedup && e.path_is_symlink() {
+                return e
+                    .path()
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|p| !p.starts_with(&absolute));
+            }
+            true
+        });
+    }
+    let mut rows = vec![];
+    for e in walk.build().flatten() {
+        let path = e.path();
+        if path == root {
+            continue;
+        }
+        if explorer {
+            let dir = path.is_dir();
+            let mut item = path.to_path_buf();
+            while dir {
+                let Some(mut entries) = item.read_dir().ok() else {
+                    break;
+                };
+                let Some(child) = entries.next().and_then(Result::ok) else {
+                    break;
+                };
+                if entries.next().is_some() || !child.path().is_dir() {
+                    break;
+                }
+                item = child.path();
+            }
+            rows.push((!dir, item));
+        } else if e.file_type().is_some_and(|k| k.is_file())
+            || (e.path_is_symlink() && path.is_file())
+        {
+            println!("{}", path.strip_prefix(&root).unwrap().to_string_lossy());
+        }
+    }
+    if explorer {
+        rows.sort();
+        println!("../");
+        for (file, p) in rows {
+            println!(
+                "{}{}",
+                p.strip_prefix(&root).unwrap().to_string_lossy(),
+                if file { "" } else { "/" }
+            );
+        }
+    }
+}
+"""

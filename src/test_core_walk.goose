@@ -21,6 +21,9 @@ fn main() {
         format(out,doc.indent,"|",doc.tab_width,"|",doc.text_width,"|",doc.trim_trailing,"|",doc.insert_final_newline,"|",doc.encoding);
     } else if mode == "entries" {
         assert(walk::entries(root,cfg,out,err));
+    } else if mode == "search" {
+        assert(walk::begin_files(root,cfg,err,true));
+        assert(!walk::next_files(out,-1));
     } else if mode == "complete" {
         let opts = walk::Options { explorer:true, depth:1, all_files:true, .. };
         assert(walk::enumerate(root,opts,out,err));
@@ -58,6 +61,9 @@ fn main() {
         assert(!walk::next_files(out,clock_ns()+1000000));
     } else {
         if mode == "noignore" { cfg.git_ignore = false; cfg.ignore = false; cfg.hidden = false; }
+        if mode == "show" { cfg.hidden = false; }
+        if mode == "globalonly" { cfg.git_ignore = false; cfg.git_exclude = false; }
+        if mode == "gitonly" { cfg.ignore = false; cfg.git_global = false; cfg.git_exclude = false; }
         if mode == "depth" { cfg.max_depth = 1; }
         if mode == "links" { cfg.deduplicate_links = false; }
         if mode == "parents" { cfg.parents = false; }

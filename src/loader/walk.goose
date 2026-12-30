@@ -24,7 +24,9 @@ fn vcs_name(name: const u8[:]) -> bool {
 }
 
 fn compressed(name: const u8[:]) -> bool {
-    let ext = path::extension(name);
+    let dot = path::last_separator(name,'.');
+    if dot < 0 { return false; }
+    let ext = name[dot+1..];
     if ext.len == 0 || ext.len > 4 { return false; }
     for suffix in ["zip","gz","bz2","zst","lzo","sz","tgz","tbz2","lz","lz4","lzma","z","Z","xz","7z","rar","cab"] {
         if ext == suffix { return true; }
@@ -39,8 +41,8 @@ fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
 }
 
 fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, path: const u8[:],
-            inode: i64, parent_git: i64) -> bool {
-    for frame in stack { if frame.inode == inode { return false; } }
+            inode: i64, parent_git: i64, symlink: bool = false) -> bool {
+    if symlink { for frame in stack { if frame.inode == inode { return false; } } }
     let start = names.len;
     if !list_dir(path,names) { names.pop_n(names.len - start); return false; }
     let rules = r.list.len;
@@ -69,10 +71,50 @@ fn flatten_dir(full: u8[>..]&) {
     }
 }
 
-fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
+// Canonicalize every path component for WalkBuilder's symlink filter.
+// Merely reading the last link misses targets inside a linked directory.
+// The picker still emits names relative to the root supplied by its caller.
+fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
+    if !starts_with(pathname,"/") { return false; }
+    var rest: u8[>..] = [];
     var target: u8[>..] = [];
+    var link: u8[4096] = [0;4096];
+    rest.append(pathname);
+    out.push('/');
+    var p = 1;
+    var links = 0;
+    while p < rest.len {
+        let start = p;
+        while p < rest.len && rest[p] != '/' { p += 1; }
+        let piece = rest[start..p];
+        if piece.len == 0 || piece == "." { p += 1; continue; }
+        if piece == ".." {
+            let parent = path::parent(out).len;
+            out.pop_n(out.len-parent);
+            p += 1;
+            continue;
+        }
+        let n = out.len;
+        if out.len > 1 { out.push('/'); }
+        out.append(piece);
+        let len = unix::hx_readlink(out,link[..]);
+        if len == -22 { p += 1; continue; }
+        if len <= 0 || len >= link.len || links >= 40 { return false; }
+        links += 1;
+        out.pop_n(out.len-(if link[0] == '/' { 1 } else { n }));
+        target.clear();
+        target.append(link[..len]);
+        target.append(rest[p..]);
+        rest.clear();
+        rest.append(target);
+        p = 0;
+    }
+    return true;
+}
+
+fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
     var absolute: u8[>..] = [];
-    if !path::resolve_target(pathname,target) || !path::canonicalize(target,absolute) { return true; }
+    if !physical(pathname,absolute) { return true; }
     return absolute == root || root == "/" ||
            (absolute.len > root.len && starts_with(absolute,root) && absolute[root.len] == '/');
 }
@@ -81,6 +123,8 @@ fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
 // A subtree restores both lengths before visiting its sibling. No reference
 // to the document, configuration or output survives an enumeration step.
 root struct Walker {
+    original: u8[>..] = [],
+    logical: u8[>..] = [],
     base: u8[>..] = [],
     full: u8[>..] = [],
     names: u8[>..] = [],
@@ -91,14 +135,19 @@ root struct Walker {
 }
 
 fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
-    if !path::canonicalize(root,w.base) || !is_dir(w.base) {
+    if !path::canonicalize(root,w.original) || !is_dir(w.original) {
         format(err,"Not a directory: ",root);
         return false;
     }
     if rules.options.depth == 0 { return true; }
+    if !physical(w.original,w.base) {
+        w.base.clear();
+        w.base.append(w.original);
+    }
+    if w.original != w.base { w.logical.append(w.original); }
     w.full.append(w.base);
     w.offset = if w.base.len == 1 { 1 } else { w.base.len + 1 };
-    let parent_git = initial_rules(rules,w.base);
+    let parent_git = initial_rules(rules,w.base,w.original);
     if !push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base).inode,parent_git) {
         format(err,"Cannot read directory: ",root);
         return false;
@@ -137,17 +186,22 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             if opts.dedup && linked_inside(w.full,w.base) { continue; }
             meta = path::metadata(w.full);
         }
-        if !meta.exists { continue; }
+        if !meta.exists && (!opts.explorer || opts.follow || !symlink) { continue; }
         let dir = (meta.mode & 0xF000) == 0x4000;
-        if ignored(rules,w.full,name,dir,frame.git) { continue; }
+        if w.logical.len != 0 {
+            w.logical.pop_n(w.logical.len-w.original.len);
+            if w.base.len == 1 { w.logical.push('/'); }
+            w.logical.append(w.full[w.base.len..]);
+        }
+        if ignored(rules,w.full,name,dir && (!symlink || opts.follow),frame.git,w.logical) { continue; }
         if dir {
             if opts.explorer {
                 if opts.flatten { flatten_dir(w.full); }
                 add(out,w.full[w.offset..],true);
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
-                let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git);
+                let _ = push_dir(rules,w.stack,w.names,w.full,meta.inode,frame.git,symlink);
             }
-        } else if path::regular(meta) && (opts.all_files || !compressed(name)) {
+        } else if (opts.explorer || path::regular(meta)) && (opts.all_files || !compressed(name)) {
             if opts.explorer { add(w.files_only,w.full[w.offset..],false); }
             else { add(out,w.full[w.offset..],false); }
         }
@@ -167,13 +221,16 @@ fn cancel_files() {
     pending_walk.names.clear();
     pending_walk.full.clear();
     pending_walk.base.clear();
+    pending_walk.original.clear();
+    pending_walk.logical.clear();
     pending_rules.clear();
     glob::restore(pending_patterns,glob::Mark { code:0,intervals:0,bytes:0 });
 }
 
-fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&) -> bool {
+fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&, all_files: bool = false) -> bool {
     cancel_files();
     pending_walk.opts = options(cfg,false);
+    pending_walk.opts.all_files = all_files;
     var rules = Rules { patterns:pending_patterns,list:pending_rules,options:pending_walk.opts };
     return begin(pending_walk,rules,root,err);
 }

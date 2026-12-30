@@ -3,6 +3,7 @@
 // move in creation order, even when that crosses a branch point.
 namespace hx;
 import os;
+import core.chars;
 import core.transaction;
 import core.history.compose;
 import core.selection;
@@ -258,32 +259,91 @@ fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary:
     return travel_mapped(h,b,text,ranges,primary,delta,chronological,by_time) { src,t,before => };
 }
 
-// Plain numbers specify revisions. Compound durations use s, m, h and d.
-fn parse_undo_kind(spec: const u8[:]) -> i64, bool, bool {
-    let s = trim(spec);
+// UndoKind::from_str. Plain numbers count revisions. Validate the entire
+// duration before reporting an unknown unit, a repeat or an overflow.
+fn duration_spaces(s: const u8[:], at: i64) -> i64 {
+    var p = at;
+    while p < s.len {
+        let c,q = decode_char(s,p);
+        if !char_is_space(c) { break; }
+        p = q;
+    }
+    return p;
+}
+
+struct DurationPart { number: i64, end: i64, unit: i64, next: i64 }
+
+fn duration_part(s: const u8[:], start: i64) -> DurationPart {
+    var p = start;
+    while p < s.len {
+        let c,q = decode_char(s,p);
+        if !((c >= '0' && c <= '9') || (c >= 128 && char_category_id(c) == 9)) { break; }
+        p = q;
+    }
+    let a = duration_spaces(s,p);
+    var b = a;
+    while b < s.len && s[b] >= 'a' && s[b] <= 'z' { b += 1; }
+    return DurationPart { number:start, end:p, unit:a, next:b };
+}
+
+fn duration_unit(name: const u8[:]) -> i64 {
+    if name == "s" || name == "sec" || name == "second" || name == "seconds" { return 0; }
+    if name == "m" || name == "min" || name == "minute" || name == "minutes" { return 1; }
+    if name == "h" || name == "hr" || name == "hour" || name == "hours" { return 2; }
+    if name == "d" || name == "day" || name == "days" { return 3; }
+    return -1;
+}
+
+fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
+    let a = duration_spaces(spec,0);
+    var b = spec.len;
+    while b > a {
+        let p = prev_char(spec,b);
+        if !char_is_space(char_at(spec,p)) { break; }
+        b = p;
+    }
+    let s = spec[a..b];
     if s.len == 0 { return 1,false,true; }
-    let steps, ok = parse_int(s);
-    if ok { return steps,false,steps >= 0; }
-    var seconds = 0;
+    let steps,ok = parse_uint(s);
+    if ok {
+        if steps > 9223372036854775807 { return 9223372036854775807,false,true; }
+        return steps as i64,false,true;
+    }
     var i = 0;
     while i < s.len {
-        let start = i;
-        while i < s.len && ascii::is_digit(s[i]) { i += 1; }
-        let value, valid = parse_int(s[start..i]);
-        if !valid || value < 0 || value > 9000000000 { return 0,false,false; }
-        while i < s.len && s[i] == ' ' { i += 1; }
-        let unit_start = i;
-        while i < s.len && ascii::is_alpha(s[i]) { i += 1; }
-        let unit = s[unit_start..i];
-        var mult = 0;
-        if unit == "s" || unit == "sec" || unit == "second" || unit == "seconds" { mult = 1; }
-        if unit == "m" || unit == "min" || unit == "minute" || unit == "minutes" { mult = 60; }
-        if unit == "h" || unit == "hour" || unit == "hours" { mult = 3600; }
-        if unit == "d" || unit == "day" || unit == "days" { mult = 86400; }
-        if mult == 0 { return 0,false,false; }
-        seconds += value*mult;
-        if seconds > 9000000000 { return 0,false,false; }
-        while i < s.len && s[i] == ' ' { i += 1; }
+        let part = duration_part(s,i);
+        if part.number == part.end || part.unit == part.next {
+            err.append("duration should be composed of positive integers followed by time units");
+            return 0,false,false;
+        }
+        i = duration_spaces(s,part.next);
     }
-    return seconds*1000000000,true,true;
+    var seen: bool[4] = [false;4];
+    let units = ["seconds","minutes","hours","days"];
+    let mult: u64[4] = [1,60,3600,86400];
+    let limit: u64 = 18446744073709551615;
+    var seconds: u64 = 0;
+    i = 0;
+    while i < s.len {
+        let part = duration_part(s,i);
+        let number = s[i..part.end];
+        let value,valid = parse_uint(number);
+        if !valid { format(err,"integer too large: ",number); return 0,false,false; }
+        let name = s[part.unit..part.next];
+        let id = duration_unit(name);
+        if id < 0 { format(err,"incorrect time unit: ",name); return 0,false,false; }
+        if seen[id] { format(err,units[id]," specified more than once"); return 0,false,false; }
+        seen[id] = true;
+        if value > (limit-seconds)/mult[id] { err.append("duration too large"); return 0,false,false; }
+        seconds += value*mult[id];
+        i = duration_spaces(s,part.next);
+    }
+    // A nanosecond offset this large encompasses every reachable revision.
+    if seconds > 9223372036 { return 9223372036854775807,true,true; }
+    return (seconds as i64)*1000000000,true,true;
+}
+
+fn parse_undo_kind(spec: const u8[:]) -> i64, bool, bool {
+    var err: u8[>..] = [];
+    return parse_undo_kind(spec,err);
 }

@@ -3,6 +3,7 @@
 namespace dap;
 
 import dap.client;
+import core.command_line;
 
 root struct Parameters {
     options: u8[>..] = [],
@@ -46,16 +47,6 @@ fn launch(arg: const u8[:], remote: bool) {
     }
 }
 
-fn parameter_word(arg: const u8[:]) {
-    if parameters.words.len > 0 { parameters.words.push(' '); }
-    parameters.words.push('\'');
-    for c in arg {
-        if c == '\'' { parameters.words.push(c); }
-        parameters.words.push(c);
-    }
-    parameters.words.push('\'');
-}
-
 fn next_parameter() {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -94,7 +85,7 @@ fn choose_template(raw: const u8[:]) {
     cancel_parameters();
     if err.len > 0 || !rpc::object(item) { svc::status("Invalid debug template"); return; }
     parameters.version = svc::buffer.version;
-    parameter_word(rpc::string(item, "name"));
+    cmdline::push_quoted(parameters.words,rpc::string(item, "name"));
     rpc::value(parameters.options, json::member(item, "completion"));
     next_parameter();
 }
@@ -105,8 +96,8 @@ fn submit_parameter(input: const u8[:]) {
         svc::status("Debug target changed", event::Severity.Error);
         return;
     }
-    if input.len == 0 { parameter_word(parameters.fallback); }
-    else { parameter_word(input); }
+    if input.len == 0 { cmdline::push_quoted(parameters.words,parameters.fallback); }
+    else { cmdline::push_quoted(parameters.words,input); }
     parameters.index++;
     next_parameter();
 }

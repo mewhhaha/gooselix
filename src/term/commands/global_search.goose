@@ -56,7 +56,7 @@ fn start_scan(e: Editor&) -> bool {
     clear_status(e);
     scan.multiline = hgrep::multiline(workspace_regex);
     var err: u8[>..] = [];
-    if !walk::begin_files(e.picker_root,e.config,err) { fail(e,err); return false; }
+    if !walk::begin_files(e.picker_root,e.config,err,true) { fail(e,err); return false; }
     scan.walking = true;
     return true;
 }

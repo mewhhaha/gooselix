@@ -6,6 +6,11 @@ namespace walk;
 import os;
 import loader.glob;
 import core.chars;
+import platform.linux;
+import core.search.compiler;
+import core.search.matcher;
+import core.search.program;
+import view.encoding;
 import stdx.path;
 import term.settings;
 
@@ -100,15 +105,18 @@ fn load_rules(r: Rules&, file: const u8[:], base: i64, source: i64) {
     for line in split(data[start..],'\n') { add_pattern(r,line,base,source); }
 }
 
-fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git_root: i64) -> bool {
+fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git_root: i64,
+           logical: const u8[:] = "") -> bool {
     var priority = 0;
     var skip = false;
     for offset in r.list.len {
         let rule = r.list[r.list.len - offset - 1];
+        if rule.source == CUSTOM && rule.base == -1 { continue; }
         if rule.source <= priority || (rule.directory && !directory) { continue; }
         if rule.source <= GIT && (git_root < 0 || (rule.source > GLOBAL && rule.base < git_root)) { continue; }
         let start = if rule.base == 1 { 1 } else { rule.base + 1 };
-        let candidate = if rule.anchored { full[min(start,full.len)..] } else { name };
+        let path = if rule.source == GLOBAL && logical.len != 0 { logical } else { full };
+        let candidate = if rule.anchored { path[min(start,path.len)..] } else { name };
         if glob::matches(r.patterns,rule.pattern,candidate) {
             skip = !rule.negate;
             priority = rule.source;
@@ -144,21 +152,26 @@ fn git_excludes(r: Rules&, dir: const u8[:], dot: const u8[:], file: bool) {
 
 // Return the nearest repository base. Its rules shadow the containing
 // repository when walking into a nested worktree.
-fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64) -> i64 {
+fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool = false) -> i64 {
     var git = parent_git;
     var pathbuf: u8[>..] = [];
-    if r.options.git_ignore || r.options.git_exclude || r.options.git_global {
+    if r.options.git_ignore || (r.options.git_exclude && !ancestor) {
         path::join(dir,".git",pathbuf);
         let meta = path::metadata(pathbuf);
         if meta.exists {
             git = dir.len;
-            if r.options.git_exclude { git_excludes(r,dir,pathbuf,path::regular(meta)); }
+            if r.options.git_exclude && (!ancestor || r.options.parents) {
+                git_excludes(r,dir,pathbuf,path::regular(meta));
+            }
         } else {
             pathbuf.clear();
             path::join(dir,".jj",pathbuf);
-            if is_dir(pathbuf) { git = dir.len; }
+            if path::metadata(pathbuf).exists { git = dir.len; }
         }
     }
+    // With parents disabled, a containing repository still enables local
+    // .gitignore and global Git rules without reading ancestor patterns.
+    if ancestor && !r.options.parents { return git; }
     if r.options.git_ignore && git >= 0 {
         pathbuf.clear();
         path::join(dir,".gitignore",pathbuf);
@@ -169,56 +182,72 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64) -> i64 {
         path::join(dir,".ignore",pathbuf);
         load_rules(r,pathbuf,dir.len,IGNORE);
     }
+    // WalkBuilder treats the absolute Helix ignore path as an extra
+    // ignore file in every directory. Reuse its compiled instructions.
+    var i = 0;
+    while i < r.list.len && r.list[i].source == CUSTOM && r.list[i].base == -1 {
+        var entry = r.list[i];
+        entry.base = dir.len;
+        r.list.push(entry);
+        i += 1;
+    }
     pathbuf.clear();
     path::join(dir,".helix/ignore",pathbuf);
     load_rules(r,pathbuf,dir.len,CUSTOM);
     return git;
 }
 
-fn configured_excludes(config_file: const u8[:], out: u8[>..]&) -> bool {
+// The ignore crate reads the first excludesFile line with an ASCII
+// case-insensitive regular expression. It accepts optional quotes and
+// trims surrounding whitespace, including whitespace inside the quotes.
+var excludes_expr = hxre::Program {};
+fn configured_excludes(config_file: const u8[:], home: const u8[:], out: u8[>..]&) -> bool {
     var contents: u8[>..] = [];
     if !read_file(config_file,contents) { return false; }
-    var key: u8[>..] = [];
-    for line in split(contents,'\n') {
-        let a,b,ok = split_once(line,'=');
-        if !ok { continue; }
-        key.clear();
-        key.append(trim(a));
-        to_lower(key);
-        if key != "excludesfile" && key != "core.excludesfile" { continue; }
-        let value = trim(b);
-        if value.len >= 2 && value[0] == '"' && value[value.len - 1] == '"' {
-            path::expand_tilde(value[1..value.len - 1],out);
-        } else { path::expand_tilde(value,out); }
-        return true;
+    if excludes_expr.ops.len == 0 {
+        var err: u8[>..] = [];
+        let pattern = "(?im-u)^\\s*excludesfile\\s*=\\s*\"?\\s*(\\S+?)\\s*\"?\\s*$";
+        if !hxre::compile(excludes_expr,pattern,false,false,err,true) { return false; }
     }
-    return false;
+    var machine = hxre::Machine {};
+    let hit = hxre::find_match(excludes_expr,machine,contents,0,contents.len,true);
+    if hit.start < 0 { return false; }
+    hxre::capture_slots(machine,hit.trail,excludes_expr.groups.len);
+    let value = contents[machine.slots[2]..machine.slots[3]];
+    if !encoding::valid_utf8(value) { return false; }
+    if home.len == 0 { out.append(value); }
+    else { format_replaced(out,value,"~",home); }
+    return true;
 }
 
-fn initial_rules(r: Rules&, root: const u8[:]) -> i64 {
+fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
     var home: u8[>..] = [];
     var xdg: u8[>..] = [];
     var file: u8[>..] = [];
     let _ = env("HOME",home);
     if !env("XDG_CONFIG_HOME",xdg) || xdg.len == 0 { path::join(home,".config",xdg); }
+    path::join(xdg,"helix/ignore",file);
+    load_rules(r,file,-1,CUSTOM);
+    file.clear();
     if r.options.git_global {
         var excluded: u8[>..] = [];
         path::join(home,".gitconfig",file);
-        if !configured_excludes(file,excluded) {
+        if !configured_excludes(file,home,excluded) {
             file.clear();
             path::join(xdg,"git/config",file);
-            if !configured_excludes(file,excluded) { path::join(xdg,"git/ignore",excluded); }
+            if !configured_excludes(file,home,excluded) { path::join(xdg,"git/ignore",excluded); }
         }
-        load_rules(r,excluded,root.len,GLOBAL);
+        var cwd: u8[>..] = [];
+        if unix::cwd(cwd) {
+            let prefix = if starts_with(original,cwd) { cwd.len } else { -1 };
+            load_rules(r,excluded,prefix,GLOBAL);
+        }
     }
-    file.clear();
-    path::join(xdg,"helix/ignore",file);
-    load_rules(r,file,root.len,CUSTOM);
     var git = -1;
-    if r.options.parents && root.len > 1 {
-        git = directory_rules(r,"/",git);
+    if (r.options.parents || r.options.git_ignore) && root.len > 1 {
+        git = directory_rules(r,"/",git,true);
         for i in 1..root.len {
-            if root[i] == '/' { git = directory_rules(r,root[..i],git); }
+            if root[i] == '/' { git = directory_rules(r,root[..i],git,true); }
         }
     }
     return git;
