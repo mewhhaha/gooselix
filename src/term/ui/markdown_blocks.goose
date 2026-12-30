@@ -1,0 +1,413 @@
+// Block events for the Markdown renderer. Lists are resolved before
+// rendering because a blank between later items changes earlier paragraphs.
+namespace tui;
+import std;
+import core.line_ending;
+import term.ui.color;
+import term.ui.markdown_inline;
+import term.ui.markdown_links;
+
+enum BlockKind { Paragraph, Heading, Code, Html, Rule, ListStart, Item, ItemEnd, ListEnd, Definition }
+
+struct BlockEvent {
+    kind: BlockKind,
+    first: i64 = 0,
+    past: i64 = 0,
+    value: i64 = 0,
+    list: i64 = -1,
+    depth: i64 = 0,
+}
+
+struct MdList {
+    marker: u8,
+    next: i64,
+    quote: i64,
+    indent: i64,
+    loose: bool = false,
+    empty: bool = false,
+}
+
+root struct MarkdownBlocks {
+    paragraph: i64 = -1,
+    quote: i64 = 0,
+    stack: i64[..64] = [],
+    lists: MdList[>..] = [],
+    events: BlockEvent[>..] = [],
+    source: u8[>..] = [],
+}
+
+struct MdLine {
+    base: i64,
+    end: i64,
+    next: i64,
+    content: i64,
+    indent: i64,
+    quote: i64,
+    extra: i64 = 0,
+    tab_offset: i64 = 0,
+}
+
+fn md_indent(body: const u8[:], at: i64, end: i64, offset: i64) -> i64,i64 {
+    var p = at;
+    var col = offset;
+    while p < end {
+        if body[p] == ' ' { col += 1; }
+        else if body[p] == '\t' { col += 4-col%4; }
+        else { break; }
+        p += 1;
+    }
+    return p,col;
+}
+
+fn md_line(body: const u8[:], at: i64, quote_limit: i64 = 64) -> MdLine {
+    let end = hx::line_end(body,at);
+    let next = if end == body.len { end } else if body[end] == '\r' { end+2 } else { end+1 };
+    var p = at;
+    var quote = 0;
+    var extra = 0;
+    var offset = 0;
+    while true {
+        let start,absolute = md_indent(body,p,end,extra+offset);
+        let col = absolute-offset;
+        if col > 3 || start == end || body[start] != '>' || quote == quote_limit {
+            return MdLine { base: p, end: end, next: next, content: start, indent: col,
+                            quote: quote, extra: extra, tab_offset: offset };
+        }
+        quote += 1;
+        p = start+1;
+        extra = 0;
+        offset = absolute+1;
+        if p < end && body[p] == ' ' { p += 1; offset += 1; }
+        else if p < end && body[p] == '\t' { extra = 3-offset%4; p += 1; offset += 1; }
+    }
+}
+
+fn md_strip(out: u8[>..]&, body: const u8[:], row: MdLine, need: i64, code: bool = false) {
+    var p = row.base;
+    var col = row.extra;
+    while p < row.content && col < need {
+        col += if body[p] == '\t' { 4-(col+row.tab_offset)%4 } else { 1 };
+        p += 1;
+    }
+    for _ in max(0,col-need) { out.push(' '); }
+    // A partially consumed indentation tab produces its own text event.
+    // Code renders each such event as a separate group of lines.
+    if code && col > need && p < row.end { out.push('\n'); }
+    out.append(body[p..row.end]);
+}
+
+fn md_setext(line: const u8[:]) -> i64 {
+    if line.len == 0 || (line[0] != '=' && line[0] != '-') { return 0; }
+    for ch in line { if ch != line[0] { return 0; } }
+    if line[0] == '=' { 1 } else { 2 }
+}
+
+fn md_heading(s: const u8[:]) -> i64 {
+    var level = 0;
+    while level < min(6,s.len) && s[level] == '#' { level += 1; }
+    if level == s.len || is_space(s[level]) { level } else { 0 }
+}
+
+fn md_rule(s: const u8[:]) -> bool {
+    if s.len < 3 || (s[0] != '-' && s[0] != '*' && s[0] != '_') { return false; }
+    var count = 0;
+    for c in s {
+        if c == s[0] { count += 1; }
+        else if !is_space(c) { return false; }
+    }
+    count >= 3
+}
+
+fn md_item(s: const u8[:]) -> i64,i64 {
+    if s.len == 0 { return 0,-1; }
+    if (s[0] == '-' || s[0] == '*' || s[0] == '+') && (s.len == 1 || is_space(s[1])) {
+        return 1,-1;
+    }
+    var at = 0;
+    var n = 0;
+    while at < min(s.len,9) && ascii::is_digit(s[at]) {
+        n = n*10+(s[at]-'0') as i64;
+        at += 1;
+    }
+    if at > 0 && at < s.len && (s[at] == '.' || s[at] == ')') &&
+       (at+1 == s.len || is_space(s[at+1])) { return at+1,n; }
+    return 0,-1;
+}
+
+fn md_fence_width(s: const u8[:]) -> i64 {
+    if s.len < 3 || (s[0] != 96 && s[0] != '~') { return 0; }
+    var n = 1;
+    while n < s.len && s[n] == s[0] { n += 1; }
+    if n < 3 || (s[0] == 96 && contains(s[n..],96 as u8)) { return 0; }
+    n
+}
+
+fn md_html_start(s: const u8[:]) -> i64 {
+    if s.len < 2 || s[0] != '<' { return 0; }
+    if starts_with(s,"<!--") { return 2; }
+    if starts_with(s,"<?") { return 3; }
+    if s[1] == '!' && s.len > 2 && ascii::is_alpha(s[2]) { return 4; }
+    if starts_with(s,"<![CDATA[") { return 5; }
+    let first = if s[1] == '/' { 2 } else { 1 };
+    var p = first;
+    while p < s.len && ascii::is_alnum(s[p]) { p += 1; }
+    if p == first { return 0; }
+    let word = s[first..p];
+    if p == s.len || is_space(s[p]) || s[p] == '>' || starts_with(s[p..],"/>") {
+        if first == 1 && (p == s.len || s[p] != '/') {
+            for name in ["script","pre","style","textarea"] {
+                if lower_equal(word,name) { return 1; }
+            }
+        }
+        for name in ["address","article","aside","base","basefont","blockquote","body","caption",
+                     "center","col","colgroup","dd","details","dialog","dir","div","dl","dt",
+                     "fieldset","figcaption","figure","footer","form","frame","frameset","h1","h2",
+                     "h3","h4","h5","h6","head","header","hr","html","iframe","legend","li","link",
+                     "main","menu","menuitem","nav","noframes","ol","optgroup","option","p","param",
+                     "search","section","summary","table","tbody","td","tfoot","th","thead","title",
+                     "tr","track","ul"] {
+            if lower_equal(word,name) { return 6; }
+        }
+    }
+    if md_tag(s) == s.len { 7 } else { 0 }
+}
+
+fn md_html_end(s: const u8[:], kind: i64) -> bool {
+    if kind == 1 {
+        for c,i in s {
+            if c != '<' { continue; }
+            for tag in ["</pre>","</script>","</style>","</textarea>"] {
+                if i+tag.len <= s.len && lower_equal(s[i..i+tag.len],tag) { return true; }
+            }
+        }
+    }
+    if kind == 2 { return find(s,"-->") >= 0; }
+    if kind == 3 { return find(s,"?>") >= 0; }
+    if kind == 4 { return find(s,">") >= 0; }
+    if kind == 5 { return find(s,"]]>") >= 0; }
+    false
+}
+
+fn md_html(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, kind: i64) -> i64 {
+    let offset = plan.source.len;
+    var row = first;
+    var p = row.next;
+    while true {
+        let raw = body[row.base..row.end];
+        if !starts_with(raw,"<code ") && !starts_with(raw,"<code>") &&
+           !(raw == "</code>" && row.end == row.next) {
+            md_strip(plan.source,body,row,need);
+            if row.next > row.end { plan.source.push('\n'); }
+        }
+        p = row.next;
+        if p == body.len || md_html_end(raw,kind) { break; }
+        row = md_line(body,p,first.quote);
+        if row.quote < first.quote || row.indent < need || (kind >= 6 && row.content == row.end) { break; }
+    }
+    plan.events.push(BlockEvent { kind: BlockKind.Html, first: offset, past: plan.source.len,
+                                  depth: plan.stack.len, .. });
+    p
+}
+
+fn md_code(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, count: i64) -> i64 {
+    let fenced = count > 0;
+    let offset = plan.source.len;
+    var p = first.next;
+    var any = false;
+    var tag = 0;
+    if fenced {
+        let language = trim(body[first.content+count..first.end]);
+        while tag < language.len && !is_space(language[tag]) && language[tag] != ',' { tag += 1; }
+        plan.source.append(language[..tag]);
+    } else {
+        md_strip(plan.source,body,first,need+4,true);
+        any = true;
+    }
+    var past = plan.source.len;
+    while p < body.len {
+        let row = md_line(body,p,first.quote);
+        if row.quote < first.quote { break; }
+        let empty = row.content == row.end;
+        if !empty && row.indent < need { break; }
+        if fenced {
+            let marker = trim(body[row.content..row.end]);
+            if row.indent < need+4 && marker.len >= count && marker[0] == body[first.content] {
+                var close = true;
+                for ch in marker { if ch != marker[0] { close = false; break; } }
+                if close { p = row.next; break; }
+            }
+        } else if !empty && row.indent < need+4 { break; }
+        if any { plan.source.push('\n'); }
+        md_strip(plan.source,body,row,if fenced { first.indent } else { need+4 },true);
+        any = true;
+        p = row.next;
+        if fenced || !empty { past = plan.source.len; }
+    }
+    plan.source.pop_n(plan.source.len-past);
+    plan.events.push(BlockEvent { kind: BlockKind.Code, first: offset, past: past,
+                                  value: if any { tag } else { -1 }, depth: plan.stack.len, .. });
+    p
+}
+
+fn md_finish_paragraph(plan: MarkdownBlocks&, level: i64 = 0) {
+    if plan.paragraph < 0 { return; }
+    var end = plan.source.len;
+    while end > plan.paragraph && is_space(plan.source[end-1]) { end -= 1; }
+    let depth = plan.stack.len;
+    let list = if depth > 0 && plan.lists[plan.stack[depth-1]].quote >= plan.quote {
+        plan.stack[depth-1]
+    } else { -1 };
+    plan.events.push(BlockEvent { kind: if level > 0 { BlockKind.Heading } else { BlockKind.Paragraph },
+                                  first: plan.paragraph, past: end, value: level, list: list, depth: depth });
+    plan.paragraph = -1;
+}
+
+fn md_end_lists(plan: MarkdownBlocks&, depth: i64) {
+    while plan.stack.len > depth {
+        plan.stack.pop_n(1);
+        plan.events.push(BlockEvent { kind: BlockKind.ItemEnd, .. });
+        plan.events.push(BlockEvent { kind: BlockKind.ListEnd, depth: plan.stack.len, .. });
+    }
+}
+
+fn md_depth(plan: const MarkdownBlocks&, row: MdLine) -> i64 {
+    var depth = plan.stack.len;
+    while depth > 0 {
+        let list = plan.lists[plan.stack[depth-1]];
+        if list.quote == row.quote && list.indent <= row.indent { break; }
+        depth -= 1;
+    }
+    depth
+}
+
+fn md_begin_item(plan: MarkdownBlocks&, body: const u8[:], row: MdLine&, width: i64, n: i64,
+                 sibling: bool) -> i64 {
+    let end = row.content+width;
+    let start,absolute = md_indent(body,end,row.end,row.indent+width+row.tab_offset);
+    let col = absolute-row.tab_offset;
+    let need = if start == row.end || col > row.indent+width+4 { row.indent+width+1 } else { col };
+    if sibling {
+        plan.events.push(BlockEvent { kind: BlockKind.ItemEnd, .. });
+    } else {
+        plan.stack.push(plan.lists.len);
+        plan.lists.push(MdList { marker: body[end-1], next: n, quote: row.quote, indent: need, .. });
+        plan.events.push(BlockEvent { kind: BlockKind.ListStart, depth: plan.stack.len, .. });
+    }
+    let id = plan.stack[plan.stack.len-1];
+    let ordinal = plan.lists[id].next;
+    plan.events.push(BlockEvent { kind: BlockKind.Item, value: ordinal, depth: plan.stack.len, .. });
+    if ordinal >= 0 { plan.lists[id].next += 1; }
+    plan.lists[id].indent = need;
+    plan.lists[id].empty = start == row.end;
+    row.base = end;
+    row.content = start;
+    row.extra = row.indent+width;
+    row.indent = col;
+    need
+}
+
+// Preserve paragraphs across soft breaks. Inline parsing will strip
+// surrounding whitespace from ordinary breaks and keep it in code spans.
+fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
+    var p = 0;
+    var blank = false;
+    while p < body.len {
+        let quotes = if plan.stack.len == 0 { 64 } else { plan.lists[plan.stack[plan.stack.len-1]].quote };
+        var row = md_line(body,p,quotes);
+        p = row.next;
+        if row.content == row.end {
+            md_finish_paragraph(plan);
+            blank = true;
+            continue;
+        }
+        var depth = md_depth(plan,row);
+        if depth > 0 && blank && plan.lists[plan.stack[depth-1]].empty { depth -= 1; }
+        var need = if depth > 0 { plan.lists[plan.stack[depth-1]].indent } else { 0 };
+        let s = trim(body[row.content..row.end]);
+        let valid = row.indent < need+4;
+        let width,number = md_item(s);
+        let marker = valid && width > 0 && !md_rule(s);
+        if plan.paragraph >= 0 {
+            let setext = if valid && depth == plan.stack.len && row.quote == plan.quote { md_setext(s) }
+                         else { 0 };
+            if setext > 0 {
+                md_finish_paragraph(plan,setext);
+                continue;
+            }
+            let html = if valid { md_html_start(s) } else { 0 };
+            let new_item = marker && (depth < plan.stack.len || row.quote < plan.quote ||
+                                      (s.len > width && number <= 1));
+            if row.quote <= plan.quote && (!valid || (!new_item && !starts_with(s,">") && md_heading(s) == 0 &&
+               md_fence_width(s) == 0 && !md_rule(s) && (html == 0 || html == 7))) {
+                plan.source.push('\n');
+                md_strip(plan.source,body,row,need);
+                continue;
+            }
+            md_finish_paragraph(plan);
+        }
+        let same = marker && depth < plan.stack.len &&
+                   plan.lists[plan.stack[depth]].quote == row.quote &&
+                   plan.lists[plan.stack[depth]].marker == s[width-1];
+        md_end_lists(plan,if same { depth+1 } else { depth });
+        if plan.stack.len > 0 {
+            let id = plan.stack[plan.stack.len-1];
+            if blank { plan.lists[id].loose = true; }
+            plan.lists[id].empty = false;
+        }
+        blank = false;
+        var sibling = same;
+        while row.indent < need+4 && (sibling || plan.stack.len < 64) {
+            let line = trim(body[row.content..row.end]);
+            if line.len == 0 || md_rule(line) { break; }
+            if line[0] == '>' {
+                row.content += 1;
+                if row.content < row.end && body[row.content] == ' ' { row.content += 1; }
+                row.base = row.content;
+                row.extra = need;
+                row.indent = need;
+                row.quote += 1;
+                continue;
+            }
+            let size,ordinal = md_item(line);
+            if size == 0 { break; }
+            need = md_begin_item(plan,body,row,size,ordinal,sibling);
+            sibling = false;
+        }
+        if row.content == row.end { continue; }
+        let line = trim(body[row.content..row.end]);
+        if row.indent >= need+4 { p = md_code(plan,body,row,need,0); continue; }
+        let fence = md_fence_width(line);
+        if fence > 0 { p = md_code(plan,body,row,need,fence); continue; }
+        let html = md_html_start(line);
+        if html > 0 { p = md_html(plan,body,row,need,html); continue; }
+        if md_rule(line) {
+            plan.events.push(BlockEvent { kind: BlockKind.Rule, depth: plan.stack.len, .. });
+            continue;
+        }
+        let level = md_heading(line);
+        if level > 0 {
+            let title = trim(line[level..]);
+            var tail = title.len;
+            while tail > 0 && title[tail-1] == '#' { tail -= 1; }
+            if tail > 0 && !is_space(title[tail-1]) { tail = title.len; }
+            let first = plan.source.len;
+            plan.source.append(trim(title[..tail]));
+            plan.events.push(BlockEvent { kind: BlockKind.Heading, first: first, past: plan.source.len,
+                                          value: level, depth: plan.stack.len, .. });
+            continue;
+        }
+        let stop,past = reference_definition(body,row.content);
+        if stop > 0 {
+            let first = plan.source.len;
+            plan.source.append(body[row.content+1..stop]);
+            p = past;
+            plan.events.push(BlockEvent { kind: BlockKind.Definition, first: first, past: plan.source.len, .. });
+            continue;
+        }
+        plan.paragraph = plan.source.len;
+        plan.quote = row.quote;
+        plan.source.append(body[row.content..row.end]);
+    }
+    md_finish_paragraph(plan);
+    md_end_lists(plan,0);
+}

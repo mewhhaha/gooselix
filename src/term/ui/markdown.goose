@@ -8,6 +8,8 @@ import tui.widgets.paragraph;
 import term.ui.color;
 import term.ui.markdown_entities;
 import term.ui.markdown_links;
+import term.ui.markdown_inline;
+import term.ui.markdown_blocks;
 import term.ui.syntax;
 import term.ui.text;
 import core.syntax.layers;
@@ -23,6 +25,7 @@ struct FencedCode {
 root struct Markdown {
     swatches: bool = false,
     values: bool = false,
+    inline_text: bool = false,
     measured_rows: i64 = 0,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
@@ -37,7 +40,14 @@ root struct Markdown {
 fn append_markdown(doc: Markdown&, text: const u8[:], style: Style) {
     if text.len == 0 { return; }
     let start = doc.text.len;
-    doc.text.append(text);
+    // Rust TUI treats tabs and line endings within a span as zero-width.
+    // Only explicit break events and block boundaries start a display row.
+    if doc.inline_text && (contains(text,'\t') || contains(text,'\n') || contains(text,'\r')) {
+        for ch in text {
+            if ch != '\t' && ch != '\r' && ch != '\n' { doc.text.push(ch); }
+        }
+        if doc.text.len == start { return; }
+    } else { doc.text.append(text); }
     if style == (Style {}) { return; }
     let i = doc.spans.len;
     if i > 0 && doc.spans[i - 1].style == style && doc.spans[i - 1].end == start {
@@ -99,7 +109,7 @@ fn markdown_entity(value: const u8[:]) -> i64 {
     }
     let hex = value[1] == 'x' || value[1] == 'X';
     let start = if hex { 2 } else { 1 };
-    if start >= value.len { return -1; }
+    if start >= value.len || value.len > 8 { return -1; }
     var number = 0;
     for c in value[start..] {
         let digit = if ascii::is_digit(c) { (c-'0') as i64 }
@@ -113,62 +123,18 @@ fn markdown_entity(value: const u8[:]) -> i64 {
     number
 }
 
-fn markdown_close(text: const u8[:], at: i64, run: i64) -> i64 {
-    let c = text[at];
-    var p = at+run;
-    if p == text.len || (c != 96 && is_space(text[p])) { return -1; }
-    while p < text.len {
-        if text[p] == '\\' && c != 96 && p+1 < text.len { p += 2; continue; }
-        if text[p] != c { p += 1; continue; }
-        let start = p;
-        while p < text.len && text[p] == c { p += 1; }
-        if run != p-start { continue; }
-        if c != 96 && is_space(text[start-1]) { continue; }
-        if c == '_' && p < text.len && ascii::is_alnum(text[p]) { continue; }
-        return start;
-    }
-    -1
+fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style, indent: i64 = 0) {
+    var tokens: InlineToken[>..] = [];
+    var pairs: EmphasisPair[>..] = [];
+    var styles: Style[>..] = [];
+    markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles);
 }
 
-fn markdown_html_tag(tag: const u8[:]) -> bool {
-    var p = if starts_with(tag,"/") { 1 } else { 0 };
-    if p >= tag.len || !ascii::is_alpha(tag[p]) { return false; }
-    while p < tag.len && (ascii::is_alnum(tag[p]) || tag[p] == '-') { p += 1; }
-    p == tag.len || (tag[p] == '/' && p+1 == tag.len) || is_space(tag[p])
-}
-
-fn setext_level(body: const u8[:], first: i64) -> i64 {
-    if first >= body.len { return 0; }
-    let raw = body[first..hx::line_end(body,first)];
-    if starts_with(raw,"    ") { return 0; }
-    let line = trim(raw);
-    if line.len == 0 || (line[0] != '=' && line[0] != '-') { return 0; }
-    for ch in line { if ch != line[0] { return 0; } }
-    if line[0] == '=' { 1 } else { 2 }
-}
-
-fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style) {
-    markdown_spans(doc,theme,text,base,0);
-}
-
-// A bounded nesting depth also bounds recursive work for a malformed
-// server response. Byte delimiters only consume complete ASCII code units.
-recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[:],
-                            base: Style, depth: i64) {
-    if depth >= 16 { append_markdown(doc,text,base); return; }
+fn md_text(doc: Markdown&, text: const u8[:], style: Style) {
     var p = 0;
     var start = 0;
-    let links = doc.references.len > 0 || find(text,"](") >= 0;
-    var no_tags = false;
     while p < text.len {
-        let c = text[p];
-        if c == '\\' && p+1 < text.len && text[p+1] > 32 && text[p+1] < 127 && !ascii::is_alnum(text[p+1]) {
-            append_markdown(doc,text[start..p],base);
-            start = p+1;
-            p += 2;
-            continue;
-        }
-        if c == '&' {
+        if text[p] == '&' {
             let semi = find(text[p..min(p+34,text.len)],";");
             if semi > 1 {
                 let entity = markdown_entity(text[p+1..p+semi]);
@@ -176,12 +142,10 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
                     var bytes: u8[>..] = [];
                     push_utf8(bytes,entity & 0x1fffff);
                     if entity > 0x1fffff { push_utf8(bytes,entity >> 21); }
-                    append_markdown(doc,text[start..p],base);
-                    // Entity references are separate Markdown spans. The
-                    // terminal skips standalone zero-width spans without
-                    // dropping joiners from ordinary emoji graphemes.
+                    append_markdown(doc,text[start..p],style);
+                    // A standalone zero-width entity produces no cell.
                     if entity > 0x1fffff || entity < 128 || ((hx::unicode_attrs(entity)>>13)&3) != 0 {
-                        append_markdown(doc,bytes,base);
+                        append_markdown(doc,bytes,style);
                     }
                     p += semi+1;
                     start = p;
@@ -189,130 +153,82 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
                 }
             }
         }
-        if c == 96 || c == '*' || c == '~' || c == '_' {
-            var run = 1;
-            while p+run < text.len && text[p+run] == c { run += 1; }
-            if (c == '_' && p > 0 && ascii::is_alnum(text[p-1])) ||
-               (c == '~' && run != 2) { p += run; continue; }
-            let close = markdown_close(text,p,run);
-            if close > p+run {
-                append_markdown(doc,text[start..p],base);
-                var item = text[p+run..close];
-                if c == 96 {
-                    if item.len > 2 && item[0] == ' ' && item[item.len-1] == ' ' && trim(item).len > 0 {
-                        item = item[1..item.len-1];
-                    }
-                    color_code(doc,theme,item,"",get_style(theme,"markup.raw.inline"));
-                } else {
-                    let modifier = if c == '~' { CROSSED_OUT } else if run % 2 == 0 { BOLD }
-                                   else if run >= 3 { ITALIC | BOLD } else { ITALIC };
-                    markdown_spans(doc,theme,item,patch(base,Style { add: modifier, .. }),depth+1);
-                }
-                p = close+run;
-                start = p;
-            } else { p += run; }
-            continue;
-        }
-        if c == '[' && links {
-            let close,end = markdown_link(text,p,doc.references,doc.labels);
-            if close > p {
-                let before = if p > start && text[p-1] == '!' { p-1 } else { p };
-                append_markdown(doc,text[start..before],base);
-                markdown_spans(doc,theme,text[p+1..close],base,depth+1);
-                p = end;
-                start = p;
-                continue;
-            }
-        }
-        if c == '<' && !no_tags {
-            let close = find(text[p+1..],">");
-            if close < 0 { no_tags = true; }
-            else {
-                let tag = text[p+1..p+1+close];
-                let end = p+close+2;
-                if tag == "code" || starts_with(tag,"code ") {
-                    let tail = find(text[end..],"</code>");
-                    if tail >= 0 {
-                        append_markdown(doc,text[start..p],base);
-                        color_code(doc,theme,text[end..end+tail],"",get_style(theme,"markup.raw.inline"));
-                        p = end+tail+7;
-                        start = p;
-                        continue;
-                    }
-                }
-                if find(tag," ") < 0 && (find(tag,"://") > 0 || find(tag,"@") > 0) {
-                    append_markdown(doc,text[start..p],base);
-                    append_markdown(doc,tag,base);
-                    p = end;
-                    start = p;
-                    continue;
-                }
-                // pulldown-cmark emits inline HTML separately from text.
-                // The terminal keeps tag contents and skips the delimiters.
-                if markdown_html_tag(tag) {
-                    append_markdown(doc,text[start..p],base);
-                    p = end;
-                    start = p;
-                    continue;
-                }
-            }
-        }
         p += 1;
     }
-    append_markdown(doc,text[start..],base);
+    append_markdown(doc,text[start..],style);
 }
 
-fn markdown_rule(s: const u8[:]) -> bool {
-    if s.len < 3 || (s[0] != '-' && s[0] != '*' && s[0] != '_') { return false; }
-    var count = 0;
-    for c in s {
-        if c == s[0] { count += 1; }
-        else if !is_space(c) { return false; }
+fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
+    var normalized: u8[>..] = [];
+    if find(source,"\n") >= 0 {
+        normalized.append(source);
+        for &c in normalized { if c == '\n' { c = ' '; } }
     }
-    count >= 3
+    let item = if normalized.len > 0 { normalized[..] } else { source };
+    let style = get_style(theme,"markup.raw.inline");
+    if item.len > 2 && item[0] == ' ' && item[item.len-1] == ' ' && trim(item).len > 0 {
+        color_code(doc,theme,item[1..item.len-1],"",style);
+    } else { color_code(doc,theme,item,"",style); }
 }
 
-fn markdown_item(s: const u8[:]) -> i64,i64 {
-    if s.len < 2 { return 0,-1; }
-    if (s[0] == '-' || s[0] == '*' || s[0] == '+') && is_space(s[1]) { return 2,-1; }
-    var at = 0;
-    var n = 0;
-    while at < min(s.len,9) && ascii::is_digit(s[at]) {
-        n = n*10+(s[at]-'0') as i64;
-        at += 1;
-    }
-    if at > 0 && at+1 < s.len && (s[at] == '.' || s[at] == ')') && is_space(s[at+1]) {
-        return at+2,n;
-    }
-    return 0,-1;
-}
-
-fn markdown_fence(doc: Markdown&, theme: const Theme&, body: const u8[:], first: i64,
-                  line: const u8[:], indent: i64) -> i64 {
-    var count = 3;
-    while count < line.len && line[count] == line[0] { count += 1; }
-    let fence = line[..count];
-    let language,_,_ = split_once(trim(line[count..]),' ');
-    let tag,_,_ = split_once(language,',');
-    var p = first;
-    var source: u8[>..] = [];
-    var any = false;
-    while p < body.len {
-        let end = hx::line_end(body,p);
-        let row = body[p..end];
-        p = hx::next_grapheme(body,end,true);
-        let marker = trim(row);
-        if starts_with(marker,fence) {
-            var close = true;
-            for c in marker[count..] { if c != fence[0] { close = false; break; } }
-            if close { break; }
+// Link labels may contain nested images. Delimiter matching itself is
+// iterative, so deeply nested emphasis never consumes the call stack.
+recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[:],
+                            base: Style, depth: i64, indent: i64, tokens: InlineToken[>..]&,
+                            pairs: EmphasisPair[>..]&, styles: Style[>..]&) {
+    if depth >= 16 { append_markdown(doc,text,base); return; }
+    let first_token = tokens.len;
+    let first_pair = pairs.len;
+    let first_style = styles.len;
+    inline_tokens(text,doc.references,doc.labels,tokens,pairs);
+    let last_token = tokens.len;
+    let normal = get_style(theme,"ui.text");
+    var style = base;
+    var p = 0;
+    var last_break = -1;
+    for i in first_token..last_token {
+        let token = tokens[i];
+        if token.first > p { md_text(doc,text[p..token.first],style); }
+        let start = token.first;
+        let end = token.past;
+        if token.event == InlineEvent.Delimiter {
+            if token.ends > 0 {
+                styles.pop_n(token.ends);
+                style = if styles.len == first_style { base } else { styles[styles.len-1] };
+            }
+            append_markdown(doc,text[start+token.left..end-token.right],style);
+            var pair = token.starts;
+            while pair >= 0 {
+                let matched = pairs[pair];
+                style = patch(normal,Style { add: matched.modifier, .. });
+                styles.push(style);
+                pair = matched.inner;
+            }
+        } else if token.event == InlineEvent.Code {
+            md_code_span(doc,theme,text[start+token.value..end-token.value]);
+        } else if token.event == InlineEvent.Link || token.event == InlineEvent.Image {
+            let first = if token.event == InlineEvent.Link { start+1 } else { start+2 };
+            markdown_spans(doc,theme,text[first..token.value],normal,depth+1,indent,tokens,pairs,styles);
+        } else if token.event == InlineEvent.Auto {
+            append_markdown(doc,text[start+1..end-1],normal);
+        } else if token.event == InlineEvent.Break {
+            if (doc.text.len > 0 && doc.text.len != last_break) || indent > 0 {
+                doc.text.push('\n');
+                md_prefix(doc,indent);
+                last_break = doc.text.len;
+            }
+        } else if token.event == InlineEvent.Escape {
+            append_markdown(doc,text[start+1..end],style);
         }
-        var remove = 0;
-        while remove < min(row.len,indent) && row[remove] == ' ' { remove += 1; }
-        if any { source.push('\n'); }
-        source.append(row[remove..]);
-        any = true;
+        p = end;
     }
+    md_text(doc,text[p..],style);
+    if doc.text.len == last_break && indent == 0 { doc.text.pop_n(1); }
+    tokens.pop_n(tokens.len-first_token);
+    pairs.pop_n(pairs.len-first_pair);
+}
+
+fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: const u8[:]) {
     var code = FencedCode { first: doc.text.len, past: 0, .. };
     code.swatch_start = doc.offsets.len;
     code.tab_start = doc.tabs.len;
@@ -347,7 +263,96 @@ fn markdown_fence(doc: Markdown&, theme: const Theme&, body: const u8[:], first:
         }
         doc.code.push(code);
     }
-    p
+}
+
+fn md_pending(doc: Markdown&, pending: Markdown&, force: bool) -> bool {
+    if !force && pending.text.len == 0 { return false; }
+    let start = doc.text.len;
+    for span in pending.spans {
+        var next = span;
+        next.start += start;
+        next.end += start;
+        doc.spans.push(next);
+    }
+    doc.text.append(pending.text);
+    doc.text.push('\n');
+    pending.text.clear();
+    pending.spans.clear();
+    true
+}
+
+fn md_prefix(pending: Markdown&, depth: i64) {
+    for _ in max(0,depth-1) { pending.text.append("  "); }
+}
+
+// Render the events in helix-term's push_line order. A tight list omits
+// paragraph tags. Code and rules are emitted before the pending item spans.
+fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlocks&) {
+    var pending = Markdown { swatches: doc.swatches, values: doc.values, inline_text: true, .. };
+    for ev in plan.events {
+        if ev.kind != BlockKind.Definition { continue; }
+        let first = pending.labels.len;
+        let hash = reference_key(plan.source[ev.first..ev.past],pending.labels);
+        if pending.labels.len > first {
+            pending.references.push(MarkdownReference { hash: hash, first: first, past: pending.labels.len });
+        }
+    }
+    sort(pending.references) { a,b => a.hash < b.hash };
+    let base = get_style(theme,"ui.text");
+    let raw = get_style(theme,"markup.raw.inline");
+    var blank = false;
+    for ev in plan.events {
+        let kind = ev.kind;
+        let depth = ev.depth;
+        let content = plan.source[ev.first..ev.past];
+        if (kind == BlockKind.ListStart && depth > 1) || kind == BlockKind.ItemEnd {
+            if md_pending(doc,pending,false) { blank = false; }
+        } else if kind == BlockKind.ListEnd {
+            if depth == 0 { doc.text.push('\n'); blank = true; }
+        } else if kind == BlockKind.Item {
+            md_prefix(pending,depth);
+            if ev.value < 0 { append_markdown(pending,"• ",get_style(theme,"markup.list.unnumbered")); }
+            else {
+                var prefix: u8[..32] = "";
+                format(prefix,ev.value,". ");
+                append_markdown(pending,prefix,get_style(theme,"markup.list.numbered"));
+            }
+        } else if kind == BlockKind.Rule {
+            append_markdown(doc,"───",get_style(theme,"punctuation.special"));
+            doc.text.append("\n\n");
+            blank = true;
+        } else if kind == BlockKind.Html {
+            if pending.text.len == 0 { md_prefix(pending,depth); }
+            append_markdown(pending,content,raw);
+        } else if kind == BlockKind.Code {
+            if pending.text.len == 0 { md_prefix(pending,depth); }
+            if ev.value >= 0 {
+                markdown_code(doc,theme,content[ev.value..],content[..ev.value]);
+                doc.text.push('\n');
+            }
+            let _ = md_pending(doc,pending,depth > 0);
+            doc.text.push('\n');
+            blank = true;
+        } else if kind == BlockKind.Heading || kind == BlockKind.Paragraph {
+            var style = base;
+            if kind == BlockKind.Heading {
+                var scope: u8[..32] = "";
+                format(scope,"markup.heading.",ev.value);
+                style = get_style(theme,scope);
+            }
+            let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
+            if !tight && pending.text.len == 0 { md_prefix(pending,depth); }
+            inline_markdown(pending,theme,content,style,depth);
+            if !tight {
+                let _ = md_pending(doc,pending,depth > 0);
+                doc.text.push('\n');
+                blank = true;
+            }
+        }
+    }
+    if md_pending(doc,pending,false) { blank = false; }
+    if blank && doc.text.len > 0 { doc.text.pop_n(1); }
+    if doc.text.len > 0 { doc.text.pop_n(1); }
 }
 
 fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
@@ -361,114 +366,16 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
     doc.measured_rows = 0;
     doc.swatches = swatches;
     doc.values = values;
-    markdown_references(body,doc.references,doc.labels);
+    doc.references.clear();
+    doc.labels.clear();
     let base = get_style(theme,"ui.text");
     if (swatches || values) && parse_css_color(body) >= 0 {
         color_code(doc,theme,body,"",base);
         return;
     }
-    var p = 0;
-    var paragraph_end = false;
-    var in_list = false;
-    var loose_list = false;
-    var after_html = false;
-    var list_indents: i64[..64] = [];
-    var list_numbers: i64[..64] = [];
-    while p < body.len {
-        let end = hx::line_end(body,p);
-        let row = body[p..end];
-        p = hx::next_grapheme(body,end,true);
-        var indent = 0;
-        while indent < row.len && row[indent] == ' ' { indent += 1; }
-        var line = trim(row);
-        while line.len > 0 && line[0] == '>' { line = trim(line[1..]); }
-        if line.len == 0 { paragraph_end = true; continue; }
-        if indent < 4 && doc.references.len > 0 && reference_definition(line) >= 0 { continue; }
-
-        let rule = markdown_rule(line);
-        let item,n = markdown_item(line);
-        let list = !rule && item > 0;
-        let fence = starts_with(line,"```") || starts_with(line,"~~~");
-        var level = 0;
-        while level < min(6,line.len) && line[level] == '#' { level += 1; }
-        let atx = level > 0 && (level == line.len || is_space(line[level]));
-        let underline = if indent < 4 && !atx && !rule && !list && !fence { setext_level(body,p) } else { 0 };
-        let heading = atx || underline > 0;
-        if underline > 0 {
-            p = hx::next_grapheme(body,hx::line_end(body,p),true);
-            level = underline;
-        }
-        let continuation = in_list && !list && !rule && !heading && !fence &&
-                           !paragraph_end && indent > 0;
-        if in_list && list && paragraph_end { loose_list = true; }
-        if line == "<br>" || line == "<br/>" || line == "<br />" {
-            paragraph_end = true;
-            continue;
-        }
-        if doc.text.len > 0 && !after_html {
-            doc.text.push('\n');
-            if paragraph_end || heading || fence || rule || (!continuation && in_list != list) {
-                doc.text.push('\n');
-            }
-            if loose_list && !list && !continuation { doc.text.push('\n'); }
-        }
-        after_html = starts_with(line,"<!--") && ends_with(line,"-->");
-        if after_html {
-            append_markdown(doc,line,get_style(theme,"markup.raw.inline"));
-            continue;
-        }
-        paragraph_end = heading || fence || rule;
-        in_list = list || continuation;
-        if !in_list { loose_list = false; }
-        if !in_list { list_indents.clear(); list_numbers.clear(); }
-        if fence { p = markdown_fence(doc,theme,body,p,line,indent); continue; }
-        if rule {
-            append_markdown(doc,"───",get_style(theme,"punctuation.special"));
-        } else if heading {
-            var scope: u8[>..] = [];
-            format(scope,"markup.heading.",level);
-            let title = if atx { trim(line[level..]) } else { line };
-            var tail = title.len;
-            if atx {
-                while tail > 0 && title[tail-1] == '#' { tail -= 1; }
-                if tail > 0 && !is_space(title[tail-1]) { tail = title.len; }
-            }
-            inline_markdown(doc,theme,trim(title[..tail]),get_style(theme,scope));
-        } else if list {
-            while list_indents.len > 0 && list_indents[list_indents.len-1] > indent {
-                list_indents.pop_n(1);
-                list_numbers.pop_n(1);
-            }
-            if list_indents.len < 64 &&
-               (list_indents.len == 0 || list_indents[list_indents.len-1] < indent) {
-                list_indents.push(indent);
-                list_numbers.push(n);
-            }
-            let depth = list_indents.len-1;
-            for _ in depth { append_markdown(doc,"  ",base); }
-            if n < 0 {
-                list_numbers[depth] = -1;
-                append_markdown(doc,"• ",get_style(theme,"markup.list.unnumbered"));
-            } else {
-                if list_numbers[depth] < 0 { list_numbers[depth] = n; }
-                var prefix: u8[..32] = "";
-                format(prefix,list_numbers[depth],". ");
-                list_numbers[depth] += 1;
-                append_markdown(doc,prefix,get_style(theme,"markup.list.numbered"));
-            }
-            inline_markdown(doc,theme,trim(line[item..]),base);
-        } else if indent >= 4 && !continuation {
-            append_markdown(doc,row[4..],get_style(theme,"markup.raw.inline"));
-        } else {
-            if continuation {
-                for _ in list_indents.len-1 { append_markdown(doc,"  ",base); }
-            }
-            inline_markdown(doc,theme,line,base);
-        }
-    }
-    // A loose list ends both a paragraph and a top-level list. The Rust
-    // renderer removes one final blank line, leaving the other visible.
-    if in_list && loose_list { doc.text.append("\n\n"); }
+    var plan = MarkdownBlocks {};
+    md_blocks(plan,body);
+    md_render_blocks(doc,theme,plan);
 }
 
 fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
@@ -544,7 +451,12 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
         }
     } else { render_markdown(f,doc,body); }
     let _ = wrap_text(doc.text,width,false,rows);
-    let measure,height = text_required_size(doc.text,max(0,width));
+    let measure,estimated = text_required_size(doc.text,max(0,width));
+    // Text joins a vector of lines. A final separator represents an
+    // additional empty row, for example at the end of a loose list.
+    let trailing = ends_with(doc.text,"\n");
+    let height = if trailing { estimated+1 } else { estimated };
+    if trailing { rows.push(TextLine { start: doc.text.len, end: doc.text.len, .. }); }
     doc.measured_rows = height;
     if body.len <= 131072 && doc.spans.len <= 8192 && rows.len <= 8192 {
         if !hit {

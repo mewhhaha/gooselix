@@ -137,8 +137,10 @@ servers answer `Space k`, the heading identifies the current server and
 its position in the response order. `Alt-n` and `Alt-p` cycle through
 these responses or through overloads in signature help. Signature help
 uses the active language's syntax colors and highlights the current
-parameter. Popup Markdown supports Setext headings, reference links,
-named and numeric character references, and fenced code. The renderer
+parameter. Popup Markdown handles nested emphasis and strikethrough,
+ATX and Setext headings, reference links, character references, block
+quotes, tight and loose lists, and indented and fenced code. Link and
+image labels are displayed without loading the destinations. The renderer
 keeps a single styled page and its line breaks in memory between frames.
 Theme and color setting changes invalidate the page. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
@@ -392,6 +394,12 @@ continue to work. Run `-g build` to enable the additional metadata.
 - `python3 -B tests/tui_entities.py` checks the HTML5 named character
   references used by popup Markdown against the Python standard library.
   Pass `--write` to regenerate the table.
+- `python3 -B tests/tui_markdown.py --reference-dir /path/to/target/debug/deps`
+  compares displayed text and emphasis with the fork's Markdown renderer
+  for 652 CommonMark examples and seven additional cases. This optional
+  check uses local Rust build artifacts and the pulldown-cmark 0.13.4
+  test corpus from the Cargo cache. Pass `--spec` to select its
+  `tests/suite/spec.rs` file explicitly.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's
   standard TOML parser across every bundled theme and scope. This test
   requires Python 3.11 or newer.

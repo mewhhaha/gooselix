@@ -1509,6 +1509,29 @@ fn test_markdown_layout() {
     assert(doc.text == "Header\n\nOther\n\n───\n\nName");
     tui::parse_markdown(doc,f.theme,"&eacute; &#x200D; &#39; &fjlig; &NotEqualTilde; &unknown;");
     assert(doc.text == "é  ' fj ≂̸ &unknown;");
+    // Code, HTML and links isolate their punctuation from outer emphasis.
+    tui::parse_markdown(doc,f.theme,"**outer *inner*** and ~removed~.\n\n`a\n   b` <b>name</b>");
+    assert(doc.text == "outer inner and removed.\n\na    b name");
+    cursor = tui::OverlayCursor {};
+    assert((tui::overlay_at(cursor,doc.spans,0).add & tui::BOLD) != 0);
+    let inner = tui::overlay_at(cursor,doc.spans,6).add;
+    assert((inner & tui::ITALIC) != 0 && (inner & tui::BOLD) == 0);
+    assert((tui::overlay_at(cursor,doc.spans,16).add & tui::CROSSED_OUT) != 0);
+    tui::parse_markdown(doc,f.theme,"[One][FoO bar] ![alt](a(b)) [bad](a b)\n\n[foo\n  bar]:\n<my url>\n  'title'");
+    assert(doc.text == "One alt [bad](a b)");
+    tui::parse_markdown(doc,f.theme,"[outer [inner](url)](url)\n\n<https://helix-editor.com>");
+    assert(doc.text == "[outer inner](url)\n\nhttps://helix-editor.com");
+    tui::parse_markdown(doc,f.theme,"1. Alpha\n   - nested\n2. Two\n\n   More info\n\n3. Three");
+    assert(doc.text == "1. Alpha\n\n  • nested\n2. Two\n\nMore info\n\n3. Three\n");
+    tui::parse_markdown(doc,f.theme,"> ## Header\n>\n> - A\n>   - B\n\n    a\tb\n    c");
+    assert(doc.text == "Header\n\n• A\n  • B\n\na    b\nc");
+    tui::parse_markdown(doc,f.theme,"<div>\n<strong>body</strong>\n</div>\n\nNext");
+    assert(doc.text == "<div><strong>body</strong></div>Next");
+    var unmatched: u8[>..] = [];
+    for _ in 12000 { unmatched.push('<'); }
+    unmatched.push('>');
+    tui::parse_markdown(doc,f.theme,unmatched);
+    assert(doc.text == unmatched);
     f.color_values = true;
     tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~");
     assert(doc.text == ".foo {    color: ■ red;    background: ■ #00f; }");
