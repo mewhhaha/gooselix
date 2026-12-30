@@ -36,10 +36,9 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
         box = rect(0,if above > below { 0 } else { bottom(available)-below },available.width,h);
         let _ = layout_markdown(f,doc,documentation,box.width-2,rows);
     }
-    let style = themed(f,"ui.popup");
+    let style = popup_style(f);
     if popup_border() {
-        let edge = patch(base_style(),get_style(f.theme,"ui.popup"));
-        let _ = bordered(f,box,"",style,edge);
+        let _ = bordered(f,box,"",style,style);
     }
     else { fill(f,box,style); }
     paragraph(f,inner(box,Margin { horizontal: 1, vertical: 1 }),doc.text,rows,0,style,doc.spans);

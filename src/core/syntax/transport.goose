@@ -218,6 +218,7 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -
     if parser_delayed(language,role,document,revision) { return -1; }
     var live = 0;
     var oldest = -1;
+    var oldest_preview = -1;
     var recent_document = -1;
     var id = -1;
     var idle = -1;
@@ -238,6 +239,9 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
+            if p.role == TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
+                oldest_preview = i;
+            }
             if p.role == DOCUMENT && (recent_document < 0 || p.used > parsers[recent_document].used) {
                 recent_document = i;
             }
@@ -258,6 +262,9 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -
     let h = start(language);
     if id < 0 { id = parsers.len; parsers.push(Parser {}); }
     if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
+        // A hover or picker can cycle through many unrelated languages.
+        // Recycle a preview before dropping another buffer's syntax tree.
+        if role == TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
         // A single Markdown viewport may contain more languages than
         // our pool permits. Retain its host during that traversal.
         if role != DOCUMENT && oldest == recent_document {

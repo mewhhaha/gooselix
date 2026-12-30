@@ -13,10 +13,11 @@ import term.ui.markdown_blocks;
 import term.ui.syntax;
 import term.ui.text;
 import core.syntax.layers;
+import core.syntax.transport;
 import core.syntax;
 
 struct FencedCode {
-    first: i64, past: i64, language: u8[..64] = "",
+    first: i64, past: i64, language: u8[..64] = "", language_id: i64 = -1,
     raw_start: i64 = 0, raw_end: i64 = 0,
     swatch_start: i64 = 0, swatch_end: i64 = 0,
     tab_start: i64 = 0, tab_end: i64 = 0,
@@ -228,14 +229,30 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
     pairs.pop_n(pairs.len-first_pair);
 }
 
+// highlighted_code_block uses normal text beneath a grammar's captures.
+// Unrecognized and plain code samples retain the raw Markdown style.
+fn code_base(theme: const Theme&, code: FencedCode&) -> Style {
+    if code.language.len > 0 && code.language != "plaintext" && code.language != "text" {
+        code.language_id = ts::injection_language(code.language);
+        if code.language_id >= 0 && ts::available(syntax::language_name(code.language_id)) {
+            return get_style(theme,"ui.text");
+        }
+    }
+    get_style(theme,"markup.raw.inline")
+}
+
 fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: const u8[:]) {
     var code = FencedCode { first: doc.text.len, past: 0, .. };
+    if tag.len > 0 && tag.len <= code.language.cap && doc.code.len < 16 {
+        code.language.append(tag);
+        to_lower(code.language);
+    }
     code.swatch_start = doc.offsets.len;
     code.tab_start = doc.tabs.len;
     // Both Markdown::dimensions and its syntax display replace tabs
     // by four spaces, independent of indentation and tab stops. Keep
     // the original source for grammars where a literal tab matters.
-    let style = get_style(theme,"markup.raw.inline");
+    let style = code_base(theme,code);
     if find(source,"\t") < 0 { color_code(doc,theme,source,tag,style,true); }
     else {
         var expanded: u8[>..] = [];
@@ -250,10 +267,8 @@ fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: 
         expanded.append(source[start..]);
         color_code(doc,theme,expanded,tag,style,true);
     }
-    if tag.len > 0 && tag.len <= 64 && code.first < doc.text.len {
+    if code.language.len > 0 && code.first < doc.text.len {
         code.past = doc.text.len;
-        code.language.append(tag);
-        to_lower(code.language);
         code.swatch_end = doc.offsets.len;
         code.tab_end = doc.tabs.len;
         if code.swatch_end > code.swatch_start || code.tab_end > code.tab_start {
@@ -388,9 +403,9 @@ fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
     byte+first*size // "■ " adds four UTF-8 bytes, expanded tabs add three.
 }
 
-// Reuse document syntax for language-tagged examples in hover messages
-// and completion details. Restrict native parsing to a single code sample
-// so a large documentation page cannot displace every open language.
+// Each language-tagged example uses a transient tree. The page cache
+// already retains the combined spans, so avoid evicting document
+// highlights for every block in a longer response.
 fn render_markdown(f: Frame&, doc: Markdown&, body: const u8[:]) {
     parse_markdown(doc,f.theme,body,f.color_swatches,f.color_values);
     highlight_markdown(f,doc);
@@ -410,14 +425,12 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         var opts = Options {};
         if code.language == "goose" { opts.language.append("goose"); }
         else {
-            let id = ts::injection_language(code.language);
-            if id < 0 { continue; }
-            opts.language.append(syntax::language_name(id));
+            if code.language_id < 0 { continue; }
+            opts.language.append(syntax::language_name(code.language_id));
         }
-        let native = doc.code.len == 1;
-        if native { opts.revision = preview_revision(f,text); }
+        opts.revision = preview_revision(f,text);
         var cache = LineCache {};
-        highlight_document(f,"",text,0,text.len,cache,opts,native);
+        highlight_document(f,"",text,0,text.len,cache,opts,true,-1,doc.code.len == 1);
         let order = doc.spans.len;
         for span in f.syntax_spans {
             let a = code_offset(tabs,span.start,3);
@@ -436,6 +449,7 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
 // the styled text. Very large responses are rendered without retention.
 fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
                    rows: TextLine[>..]&) -> i64 {
+    ensure_syntax_generation(f);
     let hit = body.len > 0 && f.popup_source == body &&
               f.popup_values == f.color_values && f.popup_swatches == f.color_swatches;
     if hit {

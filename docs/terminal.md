@@ -458,7 +458,10 @@ and transient previews use different trees from edited documents. For
 example, parsing a Rust macro's arguments no longer replaces the tree of
 the containing Rust file. Multiple documents in the same language can
 retain their own parse trees. The pool protects the most recently used
-document while displaying many embedded languages. A separate 16 MiB
+document while displaying many embedded languages. Fenced examples in
+hover and completion documentation use available grammars, up to 16
+examples and 128 KiB per page. When the pool fills, another example
+reuses a transient slot before displacing an edited document. A separate 16 MiB
 cache retains up to four sets of local declarations from before the
 viewport. It checks the source prefix and enclosing scopes after edits.
 

@@ -16,10 +16,10 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     let separator = find(body,"\n\n");
     let label = if separator < 0 { body } else { body[..separator] };
     var sig = Markdown {};
-    sig.text.append(label);
-    if language.len > 0 && language.len <= 64 {
-        var code = FencedCode { first: 0, past: label.len, .. };
-        code.language.append(language);
+    var code = FencedCode { first: 0, past: label.len, .. };
+    if language.len <= code.language.cap { code.language.append(language); }
+    append_markdown(sig,label,code_base(f.theme,code));
+    if code.language.len > 0 {
         sig.code.push(code);
         highlight_markdown(f,sig);
     }
@@ -44,7 +44,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     }
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len;
-    let style = themed(f,"ui.popup");
+    let style = popup_style(f);
     let a = popup_panel(f,width+2*padding,height+2*padding,true,draw,style,PopupKind.Signature);
     if area(a) == 0 { return; }
     let viewport = inner(a,Margin { horizontal: padding, vertical: padding });

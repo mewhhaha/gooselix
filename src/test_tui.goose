@@ -79,6 +79,7 @@ fn main() {
     test_cursor_column_walk();
     test_long_lines();
     test_markdown_syntax();
+    test_example_pressure();
     test_markdown_layout();
     test_diagnostic_options();
     test_inline_hints();
@@ -1045,6 +1046,51 @@ fn test_markdown_syntax() {
     assert(f.syntax_spans.len == 0);
     tui::render_markdown(f,doc,"~~~goose\nfn sample() {}\n~~~\n~~~python\ndef x(): pass\n~~~");
     assert(doc.code.len == 2 && doc.spans.len > 4);
+    // A second example must not change the first one's syntax colors
+    // or evict the editor's visible document highlights.
+    var single = tui::Markdown {};
+    tui::render_markdown(f,single,"~~~rust\nfn a(x: usize) -> usize { x * 2 }\n~~~");
+    let before = f.native_cache.clock;
+    tui::render_markdown(f,doc,"~~~rust\nfn a(x: usize) -> usize { x * 2 }\n~~~\n~~~python\ndef x(): pass\n~~~");
+    assert(starts_with(doc.text,single.text) && before == f.native_cache.clock);
+    var standalone = tui::OverlayCursor {};
+    var combined = tui::OverlayCursor {};
+    for pos in single.text.len {
+        assert(tui::overlay_at(standalone,single.spans,pos) == tui::overlay_at(combined,doc.spans,pos));
+    }
+    // This palette colors unparsed code green. Native code uses the
+    // ordinary text color for punctuation with no themed capture.
+    tui::begin_frame(f,90,30,"base16_terminal");
+    tui::render_markdown(f,doc,"~~~rust\nfn sample() {}\n~~~");
+    var code_cursor = tui::OverlayCursor {};
+    let paren = tui::overlay_at(code_cursor,doc.spans,find(doc.text,"("));
+    let scope = if ts::available("rust") { "ui.text" } else { "markup.raw.inline" };
+    assert(paren.fg == tui::get_style(f.theme,scope).fg);
+}
+
+fn test_example_pressure() {
+    if !ts::available("python") || !ts::available("rust") { return; }
+    ts::shutdown();
+    defer { ts::shutdown(); }
+    // Five active buffers leave one slot for both example languages.
+    // Each new example may replace the previous transient tree.
+    for i in ts::MAX_PARSERS-1 {
+        let revision = 71000+i;
+        ts::bind_document(i,revision);
+        assert(ts::parser_for("python",ts::DOCUMENT,revision) >= 0);
+    }
+    var f = tui::Frame {};
+    tui::begin_frame(f,90,25,"default");
+    var page = tui::Markdown {};
+    tui::render_markdown(f,page,"~~~rust\nfn sample() {}\n~~~\n~~~python\ndef x(): pass\n~~~");
+    var active = 0;
+    var preview = 0;
+    for &p in ts::parsers {
+        if p.handle <= 0 { continue; }
+        if p.role == ts::DOCUMENT && p.document >= 0 { active += 1; }
+        if p.role == ts::TRANSIENT { preview += 1; }
+    }
+    assert(active == ts::MAX_PARSERS-1 && preview == 1);
 }
 
 fn test_diagnostic_options() {
@@ -1897,6 +1943,7 @@ fn test_lsp_popups() {
         assert(find(out,"─────") >= 0 && (find(out,"┌") >= 0) == popup);
         let x = if popup { 16 } else { 15 };
         let y = if popup { 9 } else { 10 };
+        assert(tui::cell_at(f,x,y+1).style.fg == tui::RESET);
         assert(tui::cell_at(f,x,y).style.bg == tui::get_style(f.theme,"ui.selection").bg);
         assert(tui::cell_at(f,x+5,y).style.bg == tui::get_style(f.theme,"ui.selection").bg);
         assert(tui::cell_at(f,x+6,y).style.bg != tui::get_style(f.theme,"ui.selection").bg);
@@ -2075,6 +2122,9 @@ fn test_markdown_layout() {
     assert(same == width && rows.len == 11);
     let narrow = tui::layout_markdown(f,doc,source,10,rows);
     assert(narrow <= 10 && rows.len > 11);
+    f.syntax_generation -= 1;
+    tui::ensure_syntax_generation(f);
+    assert(f.popup_source.len == 0);
     f.color_swatches = false;
     f.color_values = false;
     let color = "`#abc`";

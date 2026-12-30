@@ -9,6 +9,12 @@ import tui.widgets.reflow;
 import tui.widgets.paragraph;
 import term.ui.markdown;
 
+// Popup::render starts with a cleared surface. Unset foregrounds on
+// borders, dividers and plain text use the terminal's default color.
+fn popup_style(f: const Frame&) -> Style {
+    patch(base_style(),get_style(f.theme,"ui.popup"))
+}
+
 fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool,
               column: i64 = -1) -> Rect {
     // Popups occupy a compositor layer above both the status and
@@ -27,7 +33,7 @@ fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool,
 fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, half_pages: i64) {
     f.popup_area = a;
     if area(a) == 0 { return; }
-    let style = themed(f,"ui.popup");
+    let style = popup_style(f);
     var content = a;
     if title.len != 0 && a.height >= 4 && a.width >= 5 {
         content = bordered(f,a,title,style,patch(style,get_style(f.theme,"ui.text.focus")));
@@ -103,7 +109,7 @@ fn shell_popup(f: Frame&, body: const u8[:], half_pages: i64) {
     var doc = Markdown {};
     var rows: TextLine[>..] = [];
     let width = layout_markdown(f,doc,markdown,max(0,limit.width-2),rows);
-    let style = themed(f,"ui.popup");
+    let style = popup_style(f);
     let height = doc.measured_rows+2;
     let a = popup_panel(f,width+2,height,false,draw,style,PopupKind.Shell);
     let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
@@ -156,9 +162,7 @@ fn text_popup(f: Frame&, body: const u8[:], panel: PopupKind) {
         }
         spans.push(Highlight { start: end+3, end: line.end, style: text, .. });
     }
-    // Popup<Text> clears both the border and the contents before
-    // applying ui.popup. An unset text color uses the terminal default.
-    let base = patch(base_style(),get_style(f.theme,"ui.popup"));
+    let base = popup_style(f);
     let a = popup_panel(f,min(limit.width,width),min(limit.height,lines.len),false,draw,base,panel);
     var rows: TextLine[>..] = [];
     let _ = wrap_text(body,a.width,false,rows);
