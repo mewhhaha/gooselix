@@ -549,6 +549,21 @@ fn load(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
     return true;
 }
 
+// Config::load_default validates trusted project settings, then pins
+// the workspace trust policy to the values from the user's file.
+fn load_workspace(c: editor::Config&, text: const u8[:], err: u8[>..]&) -> bool {
+    let level = c.trust_level;
+    let prompt = c.trust_prompt;
+    var trusted: u8[>..] = [];
+    trusted.append(c.trusted);
+    let ok = load(c,text,err);
+    c.trust_level = level;
+    c.trust_prompt = prompt;
+    c.trusted.clear();
+    c.trusted.append(trusted);
+    ok
+}
+
 fn user_dir(out: u8[>..]&) {
     if !env("XDG_CONFIG_HOME",out) || out.len == 0 { let _ = env("HOME",out); out.append("/.config"); }
     out.append("/helix");

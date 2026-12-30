@@ -43,7 +43,7 @@ Run `make native` to build `build/native/hx` with wtime's native CPU setting. Us
 
 ## Configuration and grammars
 
-The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it.
+The editor reads `$XDG_CONFIG_HOME/helix/config.toml` or `~/.config/helix/config.toml`. Use `-c FILE` for another config. Review a project's `.helix/` settings before using `:workspace-trust`. Changes to the local settings invalidate prior trust. Use `:workspace-untrust` to revoke it. The trust level, prompt and trusted paths always come from your user configuration, even in a trusted project.
 
 Press Tab in the command prompt to complete a command, flag, option, language or file name. Use `:get cursor-shape` to inspect the group, `:set cursor-shape.insert bar` to change one value, or `:toggle line-number absolute relative` to cycle. Use `:get` to see the JSON representation, including quotes around strings. Runtime changes last for this session.
 

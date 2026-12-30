@@ -1314,6 +1314,26 @@ undercurl = true
         self.file("nested/.helix/config.toml", b"")
         self.assertEqual(self.snapshot(cmd, "nested/readme.txt")["status"], allowed)
 
+    def test_workspace_trust_is_global(self):
+        self.file("config/helix/config.toml", b"""[editor.workspace-trust]
+level = "none"
+prompt = false
+trusted = ["~/other"]
+""")
+        self.file(".helix/config.toml", b"""[editor]
+line-number = "relative"
+[editor.workspace-trust]
+level = "insecure"
+prompt = true
+trusted = ["~/extra"]
+""")
+        get = ":get workspace-trust<ret>"
+        expected = {"level": "none", "prompt": False, "trusted": ["~/other"]}
+        for action in ["", ":workspace-trust<ret>", "", ":config-reload<ret>"]:
+            with self.subTest(action=action):
+                self.assertEqual(json.loads(self.snapshot(action + get)["status"]), expected)
+        self.assertEqual(self.snapshot(":get line-number<ret>")["status"], '"relative"')
+
     def test_local_trust(self):
         local = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
         get = ":get line-number<ret>"

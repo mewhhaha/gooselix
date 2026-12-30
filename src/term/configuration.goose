@@ -18,12 +18,13 @@ import term.config;
 import term.settings;
 import view.theme;
 
-fn load_settings(c: Config&, file: const u8[:], err: u8[>..]&) -> bool {
+fn load_settings(c: Config&, file: const u8[:], err: u8[>..]&, local: bool = false) -> bool {
     if !file_exists(file) { return true; }
     var src: u8[>..] = [];
     if !read_file(file,src) { format(err,"Failed to read ",file); return false; }
     var message: u8[>..] = [];
-    if !config::load(c,src,message) {
+    let ok = if local { config::load_workspace(c,src,message) } else { config::load(c,src,message) };
+    if !ok {
         format(err,"Error loading ",file,": ",message);
         return false;
     }
@@ -129,7 +130,7 @@ fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     if local {
         var file: u8[>..] = [];
         path::join(e.root,".helix/config.toml",file);
-        if !load_settings(c,file,err) { return invalid_config(e,err,preserve); }
+        if !load_settings(c,file,err,true) { return invalid_config(e,err,preserve); }
     }
     var user: u8[>..] = [];
     lsp::language_config(e.cwd,"",local,user);
