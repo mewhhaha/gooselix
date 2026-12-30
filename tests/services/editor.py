@@ -245,6 +245,37 @@ exec "$ORIGINAL_GIT" "$@"
         self.transcript("textDocument/documentSymbol")
         self.assertEqual(self.source.read_text(), "cursor-pr\n")
 
+    def test_hover_cycle(self):
+        peer = self.env.pop("GOOSELIX_LSP")
+        self.file("config/helix/languages.toml", f"""
+[[language]]
+name = "rust"
+language-servers = ["slow", "quick"]
+
+[language-server.slow]
+command = "{peer}"
+environment = {{ HOVER_PAGE = "Secondary" }}
+
+[language-server.quick]
+command = "{peer}"
+environment = {{ HOVER_PAGE = "Primary" }}
+""".encode())
+        self.begin()
+        log = self.root / "peer.log"
+        deadline = time.monotonic() + 2
+        while log.read_text().count("didOpen") < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.send(b" k")
+        self.expect(b"[1/2] quick")
+        self.send(b"\x1b[110;3u")
+        self.expect(b"Secondary")
+        self.send(b"\x1b[112;3u")
+        self.expect(b"Primary")
+        self.send(b"\x1b[27u:q\r")
+        self.finish()
+        self.transcript("hover")
+        self.assertEqual(log.read_text().count("textDocument/hover"), 2)
+
     def test_workspace_rename(self):
         self.begin()
         self.send(b" k")

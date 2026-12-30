@@ -4,7 +4,7 @@ namespace svc;
 
 import lsp.client;
 import lsp.file_event;
-import lsp.documents;
+import lsp.pull;
 import lsp_types.progress;
 import lsp_types.document_diagnostic;
 
@@ -182,18 +182,23 @@ fn stop_servers() {
 fn open_document(c: Connection) {
     if foreground < 0 || !c.client.focused { return; }
     let id = stored(documents[foreground].language_id);
-    let _ = lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version);
+    if lsp::did_open(c.client, c.wire, buffer.uri, id, buffer.text, buffer.version) {
+        schedule_pull(c.client, c.wire, foreground);
+    }
 }
 
-fn open_hidden(c: Connection, doc: OpenDocument) {
-    let _ = lsp::notify_open(c.client, c.wire, stored(doc.uri), stored(doc.language_id), stored(doc.text), doc.version);
+fn open_hidden(c: Connection, index: i64) {
+    let doc = documents[index];
+    if lsp::notify_open(c.client, c.wire, stored(doc.uri), stored(doc.language_id), stored(doc.text), doc.version) {
+        schedule_pull(c.client, c.wire, index);
+    }
 }
 
 // Startup may complete after several buffer switches. The server sees the
 // latest revision of each associated document exactly once at initialization.
 fn open_associated(c: Connection) {
     for doc, i in documents {
-        if i != foreground && associated(doc, c.client.id) { open_hidden(c, doc); }
+        if i != foreground && associated(doc, c.client.id) { open_hidden(c, i); }
     }
     if c.client.focused {
         open_document(c);
@@ -231,6 +236,7 @@ fn closed(file: const u8[:]) {
     let doc = documents[index];
     for c in connections {
         if !associated(doc, c.client.id) { continue; }
+        cancel_pull(c.client, c.wire, index);
         if c.client.initialized { lsp::notify_close(c.wire, stored(doc.uri)); }
         if index == foreground { lsp::detach(c.client); c.client.focused = false; }
     }
@@ -286,7 +292,7 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
                 send_changes(c);
             } else { open_document(c); }
         }
-    } else if c.client.initialized && !linked { open_hidden(c, doc); }
+    } else if c.client.initialized && !linked { open_hidden(c, index); }
 }
 
 fn bind_document(index: i64, user: const u8[:], only: const u8[:], spawn: bool) {
@@ -367,7 +373,8 @@ fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
         let pending = c.wire.pending[i];
-        if pending.version >= 0 && pending.version != buffer.version {
+        if pending.method != lsp_request::DocumentDiagnosticRequest &&
+           pending.version >= 0 && pending.version != buffer.version {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }

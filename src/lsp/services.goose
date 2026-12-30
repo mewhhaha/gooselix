@@ -73,6 +73,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     for c in connections {
         if !associated(doc, c.client.id) || !c.client.initialized { continue; }
         let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, false);
+        schedule_pull(c.client, c.wire, index, 250, true);
     }
     release_bytes(doc.text);
     documents[index].text = retain_bytes(text);
@@ -127,10 +128,12 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             documents[foreground].text = SavedSpan {};
         }
     } else { vcs::update_document(git_diff, rpc::now(), false); }
+    let edited = foreground >= 0 && documents[foreground].version != buffer.version;
     if foreground >= 0 { documents[foreground].version = buffer.version; }
     for c in connections {
         if !c.client.initialized { continue; }
         cancel_stale(c);
+        if edited && c.client.focused { schedule_pull(c.client, c.wire, foreground, 250, true); }
         if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
     }
 }

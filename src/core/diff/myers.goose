@@ -42,7 +42,10 @@ fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Toke
     var missing = 0;
     var common = 0;
     for status, i in frequency {
-        if i == 100 { missing = 0; common = 0; }
+        if i == 101 {
+            missing = if frequency[100] == 0 { 1 } else { 0 };
+            common = if frequency[100] == 2 { 1 } else { 0 };
+        }
         if status == 0 { missing++; changed[i] = true; continue; }
         if status == 1 { missing = 0; common = 0; }
         else {

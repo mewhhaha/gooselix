@@ -16,7 +16,7 @@ import view.editor;
 import view.document;
 import term.config;
 import term.settings;
-import term.commands.typed;
+import view.theme;
 
 fn load_settings(c: Config&, file: const u8[:], err: u8[>..]&) -> bool {
     if !file_exists(file) { return true; }
@@ -63,10 +63,11 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&) {
     e.redraw = true;
 }
 
-fn invalid_config(e: Editor&, err: const u8[:]) -> bool {
+fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
     // A formerly trusted project's commands must not follow the user
     // across a directory change or a revocation if the new files fail.
-    if !e.local_trust {
+    if !preserve {
+        e.local_trust = false;
         var c = Config {};
         config::paths(c,e.config.config_file,e.config.log_file);
         config::install(e.config,c);
@@ -96,15 +97,21 @@ fn terminal_defaults(c: Config&) {
     }
 }
 
-fn configure(e: Editor&, prompt: bool) -> bool {
+fn configure(e: Editor&, prompt: bool, reload: bool = false) -> bool {
     hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
     var err: u8[>..] = [];
     config::paths(c,e.config.config_file,e.config.log_file);
     terminal_defaults(c);
-    if !load_settings(c,c.config_file,err) { e.local_trust = false; return invalid_config(e,err); }
+    c.view.cell_width = e.config.view.cell_width;
+    c.view.cell_height = e.config.view.cell_height;
     let state = trust::status(e.root);
+    // Keep a working session on a bad reload unless its trust was revoked.
+    if !load_settings(c,c.config_file,err) {
+        return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
+    }
     let local,servers = trust::allowed(c,e.root,state);
+    let preserve = reload && e.local_trust == local && e.server_trust == servers;
     e.trust_stale = state == trust::Status.Stale;
     e.restricted = !local && state != trust::Status.Excluded &&
                    (!servers || e.trust_stale || trust::local_config(e.root));
@@ -122,24 +129,33 @@ fn configure(e: Editor&, prompt: bool) -> bool {
     if local {
         var file: u8[>..] = [];
         path::join(e.root,".helix/config.toml",file);
-        if !load_settings(c,file,err) { e.local_trust = false; return invalid_config(e,err); }
+        if !load_settings(c,file,err) { return invalid_config(e,err,preserve); }
     }
     var user: u8[>..] = [];
     lsp::language_config(e.cwd,"",local,user);
     var profiles = syntax::Profiles {};
-    if !syntax::load_profiles(profiles,user,err) { e.local_trust = false; return invalid_config(e,err); }
+    if !syntax::load_profiles(profiles,user,err) { return invalid_config(e,err,preserve); }
     config::install(e.config,c);
     clear_status(e);
     apply_profiles(e,profiles);
-    set_theme(e,c.theme);
-    if e.error {
-        e.config.theme.clear();
-        e.config.theme.append("default");
+    // The terminal chooses the adaptive variant and handles the fallback
+    // after probing color support. Only an explicit :theme should fail.
+    if e.headless {
+        var theme = tui::Theme {};
+        if !tui::load_theme(theme,c.theme) {
+            hxlog::record(hxlog::WARN,"helix_term::application","Failed to load theme ",c.theme);
+            e.config.theme.clear();
+            e.config.theme.append("default");
+        }
     }
-    if !e.error && e.trust_stale && !local {
+    if e.trust_stale && !local {
         message(e,"Workspace \x60.helix/\x60 config changed since \x60:workspace-trust\x60. Local config not loaded. Run \x60:workspace-trust\x60 to re-allow.");
     }
     return !e.error;
+}
+
+fn refresh_config(e: Editor&) {
+    if configure(e,false,true) && e.status.len == 0 { message(e,"Config refreshed"); }
 }
 
 fn workspace_command(e: Editor&, cmd: const u8[:]) {

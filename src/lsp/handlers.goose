@@ -7,9 +7,27 @@ import lsp_types.signature_help;
 
 namespace req = lsp_request;
 
-fn pull_diagnostics(c: Connection, value: json::Node?) {
-    if rpc::string(value, "kind") == "full" {
-        receive_diagnostics(c, buffer.uri, buffer.version, c.client.identifier, json::member(value, "items"));
+fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::Node?, error: json::Node?) {
+    let index = r.context - 1;
+    let slot = pull_slot(index, c.client.id);
+    if slot < 0 || r.id <= 0 || documents[index].pulls[slot].pending != r.id { return; }
+    documents[index].pulls[slot].pending = 0;
+    if r.version != documents[index].version { return; }
+    if error {
+        if rpc::boolean(json::member(error, "data"), "retriggerRequest") {
+            schedule_pull(c.client, c.wire, index, 500);
+        }
+        return;
+    }
+    let kind = rpc::string(value, "kind");
+    if kind != "full" && kind != "unchanged" { return; }
+    let id, exists = json::as_string(json::member(value, "resultId"));
+    release_bytes(documents[index].pulls[slot].previous);
+    documents[index].pulls[slot].previous = retain_bytes(id);
+    documents[index].pulls[slot].has_previous = exists;
+    if kind == "full" {
+        receive_diagnostics(c, stored(documents[index].uri), r.version, c.client.identifier,
+                            json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
     while related {
@@ -70,6 +88,7 @@ fn move_signature(delta: i64) -> bool {
 }
 
 fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
+    if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     let method = r.method;
@@ -83,19 +102,20 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
     } else if method == req::DocumentHighlightRequest {
         if r.context == 1 { receive_highlights(c, value, r.cursor); }
         else { select_references(c, value, r.cursor); }
-    } else if method == req::HoverRequest || method == req::SignatureHelpRequest {
+    } else if method == req::HoverRequest {
+        begin_hover();
+        append_hover(c.client.name, value);
+        show_hover(0);
+    } else if method == req::SignatureHelpRequest {
+        if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
+                              signature.version != r.version) { return; }
         var text: u8[>..] = [];
-        if method == req::HoverRequest { lsp::hover(value, text); }
-        else {
-            if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
-                                  signature.version != r.version) { return; }
-            receive_signature(value, text);
-        }
-        if method == req::SignatureHelpRequest && r.context == 1 {
+        receive_signature(value, text);
+        if r.context == 1 {
             signature.active = text.len > 0;
             if !signature.active { return; }
         }
-        if text.len > 0 { show(if method == req::HoverRequest { "Hover" } else { "Signature help" }, text); }
+        if text.len > 0 { show("Signature help", text); }
         else { status("No documentation available"); }
     } else if method == req::DocumentSymbolRequest || method == req::WorkspaceSymbolRequest {
         symbol_picker(c, value, method == req::WorkspaceSymbolRequest, r.context);
@@ -116,8 +136,6 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
         action_picker(c, value);
     } else if method == req::CodeActionResolveRequest {
         perform_action(c, value);
-    } else if method == req::DocumentDiagnosticRequest {
-        pull_diagnostics(c, value);
     } else if method == req::DocumentLinkRequest {
         receive_links(c, value);
     } else if method == req::DocumentLinkResolve {
@@ -135,6 +153,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::Node?) {
 }
 
 fn language_error(c: Connection, r: rpc::Request, error: json::Node?) {
+    if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
     if r.id == 0 || (r.version >= 0 && r.version != buffer.version) { return; }
     if r.generation > 0 { collect(c, r, null); return; }
     if r.method == req::WorkspaceSymbolRequest && r.context > 0 {
@@ -180,9 +199,11 @@ fn poll_connection(c: Connection) {
     let now = rpc::now();
     if event::due(c.client.changed, now) { send_changes(c); }
     if event::due(c.client.refresh, now) { refresh(c); }
+    issue_pulls(c.client, c.wire, now);
     let expired = rpc::expire(c.wire, now, true);
     if expired.id > 0 {
         if expired.method == req::Initialize { c.wire.failed = true; }
+        if expired.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, expired, null, null); }
         if expired.method == req::ResolveCompletionItem { resolved_preview(c, expired, null); }
         if expired.generation > 0 { collect(c, expired, null); }
         var message: u8[>..] = [];

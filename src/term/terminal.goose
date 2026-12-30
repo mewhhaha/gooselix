@@ -24,6 +24,7 @@ import tui.buffer;
 import tui.terminal;
 import tui.widgets.list;
 import term.application;
+import term.configuration;
 import term.handlers.auto_save;
 import term.application.handlers;
 import term.input;
@@ -324,7 +325,13 @@ fn interactive(e: Editor&) -> bool {
         if ready < 0 { fail(e,"Input polling failed"); return false; }
         if (ready & 2) != 0 && unix::hx_read(signal[..],tty.signals) == 128 {
             let code = path::number(signal,0,4);
-            if code == 28 { geometry(e,tty); dirty = true; }
+            if code == 28 || code == 18 { geometry(e,tty); dirty = true; }
+            else if code == 20 { e.suspended = true; continue; }
+            else if code == 10 {
+                refresh_config(e);
+                sync_services(e);
+                dirty = true;
+            }
             else { e.quit = true; e.exit_code = (128+code) as i32; break; }
         }
         if (ready & 1) != 0 {

@@ -5,6 +5,7 @@
 namespace svc;
 
 import lsp.symbols;
+import lsp.hover;
 import lsp.completion;
 
 namespace req = lsp_request;
@@ -77,16 +78,31 @@ fn display_group(r: rpc::Request) {
     var parsed: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     var sources: Response[>..] = [];
-    var hover: u8[>..] = [];
     let symbols = r.method == req::DocumentSymbolRequest || r.method == req::WorkspaceSymbolRequest;
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let actions = r.method == req::CodeActionRequest;
     let docs = r.method == req::HoverRequest;
     let completion = r.method == req::Completion;
     if workspace && !current_symbols(r.context) { return; }
+    if docs {
+        // The Rust FuturesUnordered collector preserves arrival order for
+        // hovers. Other pickers still honor configured provider priorities.
+        begin_hover();
+        for answer in answers {
+            if answer.meta.generation != r.generation || answer.a == answer.b { continue; }
+            for c in connections {
+                if c.client.id != answer.provider { continue; }
+                let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
+                if err.len == 0 { append_hover(c.client.name, value); }
+                break;
+            }
+        }
+        show_hover(0);
+        return;
+    }
     if actions { begin_menu("Code actions", buffer.version); }
     else if symbols { begin_symbols(workspace, workspace && r.context != 0); }
-    else if !docs && !completion { begin_menu("Locations", buffer.version); }
+    else if !completion { begin_menu("Locations", buffer.version); }
     for c in connections {
         for answer in answers {
             if answer.meta.generation != r.generation || c.client.id != answer.provider ||
@@ -94,23 +110,13 @@ fn display_group(r: rpc::Request) {
             let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
             if err.len > 0 { continue; }
             if completion { sources.push(Response { c.client.id, value }); }
-            else if docs {
-                var text: u8[>..] = [];
-                lsp::hover(value, text);
-                if text.len > 0 {
-                    if hover.len > 0 { hover.append("\n\n---\n\n"); }
-                    hover.append(text);
-                }
-            } else if symbols { append_symbols(c, value, workspace); }
+            else if symbols { append_symbols(c, value, workspace); }
             else if actions { append_actions(c, value); }
             else { append_locations(c, value); }
         }
     }
     if completion { completions(sources, r.cursor, r.context == 1); }
-    else if docs {
-        if hover.len > 0 { show("Hover", hover); }
-        else { status("No documentation available"); }
-    } else if symbols { finish_symbols(); }
+    else if symbols { finish_symbols(); }
     else if actions {
         if menu.items.len == 0 { status("No code actions available"); }
     } else { finish_locations(); }

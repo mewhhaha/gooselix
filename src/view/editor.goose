@@ -130,6 +130,7 @@ root struct Editor {
     prompt_register: bool = false,
     prompt_original: u8[>..] = [],
     prompt_offsets: i64[>..] = [],
+    prompt_matches: reg::Span[>..] = [],
     prompt_dirty: bool = true,
     prompt_goto: bool = false,
     prompt_theme: u8[>..] = [],

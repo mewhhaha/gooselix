@@ -8,6 +8,7 @@ fn markup(value: json::Node?, out: u8[>..]&) {
     if simple { out.append(source); return; }
     let body = rpc::string(value, "value");
     let language = rpc::string(value, "language");
+    if language == "markdown" { out.append(body); return; }
     if language.len > 0 { format(out, "\x60\x60\x60", language, "\n"); }
     out.append(body);
     if language.len > 0 { out.append("\n\x60\x60\x60"); }

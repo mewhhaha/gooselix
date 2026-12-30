@@ -26,6 +26,14 @@ fn snapshot_json(e: const Editor&, out: u8[>..]&) {
     json::format_string(out,e.status);
     out.append(",\"error\":");
     json::format_bool(out,e.error);
+    var buffers = 0;
+    var active = 0;
+    for doc,i in e.docs {
+        if !doc.active { continue; }
+        if i == e.doc { active = buffers; }
+        buffers += 1;
+    }
+    format(out,",\"buffers\":",buffers,",\"buffer_index\":",active);
     format(out,",\"views\":",e.tree.count,",\"register\":",e.register,",\"pending\":");
     json::format_string(out,e.pending);
     out.append("}\n");

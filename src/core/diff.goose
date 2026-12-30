@@ -5,6 +5,7 @@ namespace diff;
 import std;
 import dictionary;
 import core.diff.postprocess;
+import core.diff.myers;
 
 let MAX_CHAR_DIFF_CHARS = 16 * 1024;
 
@@ -99,58 +100,9 @@ fn emit(out: Change[>..]&, h: Change) {
 }
 
 root struct Work {
-    // Reuse the two Myers frontiers and the histogram across subproblems.
-    left: i64[>..] = [], right: i64[>..] = [],
+    // Reuse the histogram across subproblems.
     first: i64[>..] = [], count: i64[>..] = [], next: i64[>..] = [],
     stack: Change[>..<] = [],
-}
-
-fn middle(a: const i64[:], b: const i64[:], work: Work&) -> i64, i64 {
-    // Meet in the middle on the shortest edit path. The limit bounds work
-    // for very different files made of only a few repeated tokens.
-    let max_d = min((a.len + b.len + 1) / 2, 2048);
-    let center = max_d + 1;
-    work.left.clear();
-    work.right.clear();
-    work.left.resize(2 * center + 1, -1);
-    work.right.resize(2 * center + 1, -1);
-    work.left[center + 1] = 0;
-    work.right[center + 1] = 0;
-    let delta = a.len - b.len;
-    for d in 0..max_d + 1 {
-        var k = -d;
-        while k <= d {
-            let at = center + k;
-            var x = if k == -d || (k < d && work.left[at - 1] < work.left[at + 1]) {
-                work.left[at + 1]
-            } else { work.left[at - 1] + 1 };
-            var y = x - k;
-            while x < a.len && y < b.len && a[x] == b[y] { x++; y++; }
-            work.left[at] = x;
-            let rk = delta - k;
-            if (delta & 1) != 0 && rk > -d && rk < d &&
-               work.right[center + rk] + x >= a.len { return x, y; }
-            k += 2;
-        }
-        k = -d;
-        while k <= d {
-            let at = center + k;
-            var x = if k == -d || (k < d && work.right[at - 1] < work.right[at + 1]) {
-                work.right[at + 1]
-            } else { work.right[at - 1] + 1 };
-            var y = x - k;
-            while x < a.len && y < b.len && a[a.len - x - 1] == b[b.len - y - 1] { x++; y++; }
-            work.right[at] = x;
-            let lk = delta - k;
-            if (delta & 1) == 0 && lk >= -d && lk <= d &&
-               work.left[center + lk] + x >= a.len {
-                let lx = work.left[center + lk];
-                return lx, lx - lk;
-            }
-            k += 2;
-        }
-    }
-    return -1, -1;
 }
 
 // Anchor selection follows imara-diff 0.2.0's histogram/lcs.rs, Pascal
@@ -208,64 +160,54 @@ fn histogram(a: const i64[:], b: const i64[:], work: Work&) -> Change, bool {
     return best, common;
 }
 
-fn compute(input: const Input&, work: Work&, out: Change[>..]&) {
-    out.clear();
-    if input.tokens > 0 {
-        work.first.resize(input.tokens, 0);
-        work.count.resize(input.tokens, 0);
-        work.next.resize(input.before.len, 0);
+fn histogram_masks(input: const Input&, removed: bool[:], added: bool[:]) {
+    var work = Work {};
+    work.first.resize(input.tokens, 0);
+    work.count.resize(input.tokens, 0);
+    work.next.resize(input.before.len, 0);
+    var full = Change { 0, input.before.len, 0, input.after.len };
+    while full.start < full.end && full.a < full.b && input.before[full.start] == input.after[full.a] {
+        full.start++;
+        full.a++;
     }
-    work.stack.push(Change { 0, input.before.len, 0, input.after.len });
-    var top = true;
+    while full.start < full.end && full.a < full.b && input.before[full.end - 1] == input.after[full.b - 1] {
+        full.end--;
+        full.b--;
+    }
+    work.stack.push(full);
     while work.stack.len > 0 {
-        var h = work.stack.pop();
-        if top || input.tokens == 0 {
-            top = false;
-            while h.start < h.end && h.a < h.b && input.before[h.start] == input.after[h.a] {
-                h.start++;
-                h.a++;
+        let h = work.stack.pop();
+        if h.start < h.end && h.a < h.b {
+            let a = input.before[h.start..h.end];
+            let b = input.after[h.a..h.b];
+            let split, common = histogram(a, b, work);
+            if split.end > 0 {
+                work.stack.push(Change { h.start + split.end, h.end, h.a + split.b, h.b });
+                work.stack.push(Change { h.start, h.start + split.start, h.a, h.a + split.a });
+                continue;
             }
-            while h.start < h.end && h.a < h.b && input.before[h.end - 1] == input.after[h.b - 1] {
-                h.end--;
-                h.b--;
+            if common {
+                myers(a, b, removed[h.start..h.end], added[h.a..h.b]);
+                continue;
             }
         }
-        if h.start == h.end || h.a == h.b { emit(out, h); continue; }
-        let a = input.before[h.start..h.end];
-        let b = input.after[h.a..h.b];
-        var split = Change {};
-        if input.tokens > 0 {
-            let anchor, common = histogram(a, b, work);
-            if !common { emit(out, h); continue; }
-            split = anchor;
-        }
-        if split.end == 0 {
-            let x, y = middle(a, b, work);
-            if x < 0 || y < 0 || x > a.len || y > b.len || (x == 0 && y == 0) ||
-               (x == a.len && y == b.len) { emit(out, h); continue; }
-            split = Change { x, x, y, y };
-        }
-        // LIFO order emits hunks from left to right with no recursive calls.
-        work.stack.push(Change { h.start + split.end, h.end, h.a + split.b, h.b });
-        work.stack.push(Change { h.start, h.start + split.start, h.a, h.a + split.a });
+        for i in h.start..h.end { removed[i] = true; }
+        for i in h.a..h.b { added[i] = true; }
     }
 }
 
-fn line_changes(before: const u8[:], after: const u8[:], input: const Input&, out: Change[>..]&) {
-    var work = Work {};
-    compute(input, work, out);
-    if out.len == 0 { return; }
+fn compute(input: const Input&, before: const u8[:], after: const u8[:], out: Change[>..]&) {
+    out.clear();
     var removed: bool[>..] = [];
     var added: bool[>..] = [];
     removed.resize(input.before.len, false);
     added.resize(input.after.len, false);
-    for h in out {
-        for i in h.start..h.end { removed[i] = true; }
-        for i in h.a..h.b { added[i] = true; }
+    if input.tokens == 0 { myers(input.before, input.after, removed, added); }
+    else {
+        histogram_masks(input, removed, added);
+        slide(after, input.after_offsets, input.after, added, removed);
+        slide(before, input.before_offsets, input.before, removed, added);
     }
-    slide(after, input.after_offsets, input.after, added, removed);
-    slide(before, input.before_offsets, input.before, removed, added);
-    out.clear();
     var i = 0;
     var j = 0;
     while i < removed.len || j < added.len {
@@ -275,6 +217,11 @@ fn line_changes(before: const u8[:], after: const u8[:], input: const Input&, ou
         i = p + 1;
         j = q + 1;
     }
+}
+
+fn line_changes(before: const u8[:], after: const u8[:], input: const Input&, out: Change[>..]&) {
+    if before == after { out.clear(); return; }
+    compute(input, before, after, out);
 }
 
 fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..]&) {
@@ -287,9 +234,8 @@ fn refine(before: const u8[:], after: const u8[:], h: Change, result: Change[>..
         emit(result, v);
         return;
     }
-    var work = Work {};
     var changes: Change[>..] = [];
-    compute(chars, work, changes);
+    compute(chars, "", "", changes);
     for c in changes {
         emit(result, Change {
             v.start + chars.before_offsets[c.start], v.start + chars.before_offsets[c.end],

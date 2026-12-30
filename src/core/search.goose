@@ -222,16 +222,33 @@ fn prepare_search(cache: CachedSearch&, text: const u8[:], pattern: const u8[:],
     return true;
 }
 
+// A live prompt can validate the expression before pushing a jump and
+// then search the saved selection directly. Reuse the prepared program
+// only until the next call to prepare_query, search or regex_selections.
+fn prepare_query(text: const u8[:], pattern: const u8[:], smart_case: bool, err: u8[>..]&,
+                 line_ending: const u8[:] = "", revision: i64 = -1) -> bool {
+    search_wrapped = false;
+    search_exhausted = false;
+    return prepare_search(last_search,text,pattern,smart_case,err,line_ending,revision);
+}
+
+fn search_prepared(text: const u8[:], ranges: Range[>..]&, primary: i64&,
+                   delta: i64, extend: bool, wrap: bool) -> bool {
+    if !last_search.valid || ranges.len == 0 { return false; }
+    return search_compiled(text,ranges,primary,delta,extend,wrap,
+                           search_program,search_machine,search_reverse);
+}
+
 fn search(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
           delta: i64, extend: bool, wrap: bool, smart_case: bool, err: u8[>..]&,
           line_ending: const u8[:] = "", revision: i64 = -1) -> bool {
-    search_wrapped = false;
-    search_exhausted = false;
-    if ranges.len == 0 || !prepare_search(last_search,text,pattern,smart_case,err,line_ending,revision) {
+    if ranges.len == 0 {
+        search_wrapped = false;
+        search_exhausted = false;
         return false;
     }
-    return search_compiled(text,ranges,primary,delta,extend,wrap,
-                           search_program,search_machine,search_reverse);
+    if !prepare_query(text,pattern,smart_case,err,line_ending,revision) { return false; }
+    return search_prepared(text,ranges,primary,delta,extend,wrap);
 }
 
 fn search_compiled(text: const u8[:], ranges: Range[>..]&, primary: i64&,
@@ -273,12 +290,8 @@ enum RegexAction { Select, Split, Keep, Remove }
 
 // Selections are matched using their document context. Anchors may match
 // an edge of the document or line, never an artificial slice boundary.
-fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
-                    action: RegexAction, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
-    var p = hxre::Program {};
-    var m = hxre::Machine {};
-    if !compile_search(p,text,pattern,smart_case,err,line_ending) { return false; }
-    var result: Range[>..] = [];
+fn collect_matches(text: const u8[:], ranges: const Range[:], result: Range[>..]&,
+                   action: RegexAction, p: const hxre::Program&, m: hxre::Machine&) {
     for r in ranges {
         var start = lo(r);
         let end = hi(r);
@@ -301,12 +314,33 @@ fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, patte
         }
         if action == RegexAction.Split && start < end { result.push(range(start,end)); }
     }
-    if result.len == 0 { return false; }
+}
+
+// Source is the immutable selection from the start of the prompt. Write
+// directly into the editor's range array so large previews can reuse its
+// storage. An empty result leaves the source selection and primary intact.
+fn regex_prepared(text: const u8[:], source: const Range[:], ranges: Range[>..]&,
+                  primary: i64&, action: RegexAction) -> bool {
+    if !last_search.valid { return false; }
     ranges.clear();
-    ranges.append(result);
+    collect_matches(text,source,ranges,action,search_program,search_machine);
+    if ranges.len == 0 {
+        ranges.append(source);
+        return false;
+    }
     primary = 0;
     normalize(ranges,primary);
     ensure_invariants(text,ranges,primary);
+    return true;
+}
+
+fn regex_selections(text: const u8[:], ranges: Range[>..]&, primary: i64&, pattern: const u8[:],
+                    action: RegexAction, smart_case: bool, err: u8[>..]&, line_ending: const u8[:] = "") -> bool {
+    if !prepare_query(text,pattern,smart_case,err,line_ending) { return false; }
+    var result: Range[>..] = [];
+    if !regex_prepared(text,ranges,result,primary,action) { return false; }
+    ranges.clear();
+    ranges.append(result);
     return true;
 }
 

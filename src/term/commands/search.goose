@@ -53,49 +53,36 @@ fn restore_prompt_view(e: Editor&) {
     e.follow = false;
 }
 
-// A prompt update always begins at the saved selection. Evaluate into
-// a separate selection so validation can save the original jump before
-// applying the result. Invalid patterns restore the snapshot.
+// A prompt update always begins at the saved selection. Validate the
+// expression before recording a jump so invalid input never adds one.
 fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool) {
     if pattern.len == 0 { return; }
-    restore_prompt_ranges(e);
     var err: u8[>..] = [];
-    let smart = e.config.smart_case;
-    let searching = kind == "search" || kind == "rsearch";
-    var result: hx::Range[>..] = [];
-    result.append(e.ranges);
-    var primary = e.primary;
-    var matched = false;
     let doc .= e.docs[e.doc];
-    if searching {
-        // Count applies to n and N. The interactive prompt moves once.
-        matched = hx::search(e.text,result,primary,pattern,if kind == "search" { 1 } else { -1 },
-                             e.mode == Mode.Select,e.config.wrap_search,smart,err,eol(doc),doc.revision);
-    } else if kind == "select_regex" {
-        matched = hx::select_on_matches(e.text,result,primary,pattern,smart,err,eol(doc));
-    } else if kind == "split_selection" {
-        matched = hx::split_on_matches(e.text,result,primary,pattern,smart,err,eol(doc));
-    } else {
-        matched = hx::keep_or_remove_matches(e.text,result,primary,pattern,
-                                             kind == "remove_selections",smart,err,eol(doc));
-    }
-    if err.len > 0 {
+    if !hx::prepare_query(e.text,pattern,e.config.smart_case,err,eol(doc),doc.revision) {
+        restore_prompt_ranges(e);
         restore_prompt_view(e);
         if commit && !e.headless { show_popup(e,"Invalid regex",err); }
         return;
     }
+    let searching = kind == "search" || kind == "rsearch";
+    if searching || commit { restore_prompt_ranges(e); }
     e.follow = true;
-    if commit {
-        push_jump(e);
-        if searching { e.registers.last_search = selected_register(e,'/'); }
-        else if !matched {
-            fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
-        }
+    if commit { push_jump(e); }
+    if searching {
+        // Count applies to n and N. The interactive prompt moves once.
+        if commit { e.registers.last_search = selected_register(e,'/'); }
+        let _ = hx::search_prepared(e.text,e.ranges,e.primary,if kind == "search" { 1 } else { -1 },
+                                    e.mode == Mode.Select,e.config.wrap_search);
+        return;
     }
-    if matched {
-        e.ranges.clear();
-        e.ranges.append(result);
-        e.primary = primary;
+    let action = if kind == "select_regex" { hx::RegexAction.Select }
+                 else if kind == "split_selection" { hx::RegexAction.Split }
+                 else if kind == "remove_selections" { hx::RegexAction.Remove }
+                 else { hx::RegexAction.Keep };
+    e.primary = e.prompt_primary;
+    if !hx::regex_prepared(e.text,e.prompt_ranges,e.ranges,e.primary,action) && commit {
+        fail(e,if kind == "select_regex" { "nothing selected" } else { "no selections remaining" });
     }
 }
 

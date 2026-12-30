@@ -17,6 +17,7 @@ import term.commands.signature;
 import term.commands.complete;
 import term.ui.bufferline;
 import term.ui.lsp.hover;
+import lsp.hover;
 import term.ui.lsp.signature_help;
 import lsp.decorations;
 import vcs.service;
@@ -183,8 +184,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
             let index,count = svc::signature_index();
             tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
                                 a,b,index,count,e.popup_offset);
-        } else if e.title == "Hover" { tui::hover(f,e.popup,e.popup_offset); }
-        else { tui::popup(f,e.title,e.popup,e.popup_offset); }
+        } else if e.title == "Hover" {
+            let index,count = svc::hover_index();
+            tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
+        } else { tui::popup(f,e.title,e.popup,e.popup_offset); }
         if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
     }
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }

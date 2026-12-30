@@ -73,6 +73,9 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
     Ok(serde_json::json!({
         "text": doc.text().to_string(), "selections":ranges, "index":sel.primary_index(),
         "mode":format!("{:?}",app.editor.mode()).to_lowercase(),
+        "modified":doc.is_modified(), "views":app.editor.tree.views().count(),
+        "buffers":app.editor.documents.len(),
+        "buffer_index":app.editor.documents.keys().position(|id| *id == doc.id()).unwrap(),
         "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default()
     }))
 }
@@ -249,6 +252,30 @@ def commands():
                    keys=f":{command}<ret>", commands=True)
 
 
+def window_sequences(count=4600, seed=2772):
+    # The Rust adapter starts at a clean scratch containing the test text.
+    # Include modified and unmodified buffers, clones and independent panes.
+    actions = """
+        h j k l 3l gg ge w e x <C-s> <C-o> <C-i> iA<esc> aB<esc> % d u U
+        :new<ret> gn gp 2gn 3gp ga gm :bn<ret> :bp<ret> :bc<ret> :bc!<ret>
+        :bco<ret> :bco!<ret> :bca<ret> :bca!<ret>
+        :vs<ret> :hs<ret> :vnew<ret> :hnew<ret> <C-w>v <C-w>s <C-w>w
+        <C-w>h <C-w>j <C-w>k <C-w>l <C-w>H <C-w>J <C-w>K <C-w>L <C-w>t <C-w>o
+    """.split()
+    initial = dict(input="hello world\nfoo bar\nline three\n", ranges=[[0, 1]], primary=0, windows=True)
+    for prefix in ("", "jj", "iA<esc>", ":new<ret>", ":new<ret>iQ<esc>", "iP<esc>:new<ret>iQ<esc>",
+                   ":vs<ret>", ":hs<ret>j", ":vnew<ret>", ":hnew<ret>iX<esc>",
+                   "iM<esc>:new<ret>iN<esc>:new<ret>iO<esc>", "iQ<esc>:new<ret>iY<esc>ga<C-w>v"):
+        for action in actions:
+            yield dict(initial, keys=prefix + action)
+    rng = random.Random(seed)
+    for _ in range(count):
+        seq = rng.choices(actions, k=rng.randint(2, 15))
+        prefix = rng.choice(["", ":new<ret>", "iP<esc>:new<ret>iQ<esc>", "l:vs<ret>",
+                             ":vnew<ret>iN<esc>", "iQ<esc>"])
+        yield dict(initial, keys=prefix + "".join(seq))
+
+
 def build(source, work, oracle=ORACLE):
     tree = work / "helix"
     shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
@@ -304,11 +331,14 @@ def reference(oracle, cases, work):
 
 
 def compare(args, work, oracle):
-    cases = [] if args.commands_only else list(generate(args.random, args.seed))
-    if not args.commands_only:
+    cases = []
+    if not args.commands_only and not args.windows_only:
+        cases.extend(generate(args.random, args.seed))
         cases.extend(insert_sequences(args.insert, args.insert_seed))
     if args.commands or args.commands_only:
         cases.extend(commands())
+    if args.windows or args.windows_only:
+        cases.extend(window_sequences())
     binary = ROOT / "build/test_cases"
     proc = subprocess.run([binary, "--allow-files", "/", "--allow-env", "*", "--"],
                           cwd=work, input=wire(cases), stdout=subprocess.PIPE,
@@ -322,6 +352,8 @@ def compare(args, work, oracle):
 
     def project(state):
         fields = (*FIELDS, "status") if case.get("commands") else FIELDS
+        if case.get("windows"):
+            fields = (*FIELDS, "status", "modified", "views", "buffers", "buffer_index")
         return {key: state[key] for key in fields}
 
     errors = 0
@@ -358,6 +390,8 @@ def main():
     parser.add_argument("source", type=Path, help="Checkout of mewhhaha/helix")
     parser.add_argument("--commands", action="store_true", help="Also compare prompt status messages")
     parser.add_argument("--commands-only", action="store_true", help="Compare prompt cases only")
+    parser.add_argument("--windows", action="store_true", help="Also compare buffer and window changes")
+    parser.add_argument("--windows-only", action="store_true", help="Compare buffer and window cases only")
     parser.add_argument("--random", type=int, default=4500, help="Extra mixed command sequences")
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--insert", type=int, default=0, help="Extra insert/repeat/undo sequences")

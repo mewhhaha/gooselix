@@ -17,7 +17,8 @@ from core_editor import ROOT, check, positions
 EXPECTED = {
     "search": "a1357c672fb2ddef11d5323cb07ad62395f547dea70eb1cb2282e66ab341b922",
     "history": "a60d246f0f10ea86524f987fca39e5a5b49b5058aee912537cc3fa040db10161",
-    "editing": "9af791e5a4cbef6326455762d19e93419c33e8bfd56f318e24d1ab9db0f7677a",
+    "editing": "b0afc3641fb31cbc724b270eee9d47e8e8fb06a155915355710f981306f886fe",
+    "special": "8aec20c66d0d2b39557722209f1290018ba3a2805109d90c318028066327b65a",
     "registers": "794602e0a5ac844d2d78a5343abe42b85ac9f63921c7c656a6acdb66ea45889c",
 }
 
@@ -171,6 +172,50 @@ def editing():
             yield {"input": "abc\n", "ranges": [[0,1]], "primary": 0,
                        "keys": ":echo<space>"+keyseq(text)+keys+"<ret>","commands": True}
 
+    # Unbound modified characters still insert their printable component.
+    for mod in "AC":
+        for char in "abcdefghijklmnopqrstuvwxyz012345":
+            yield {"input": "abc hello\n", "ranges": [[0, 1]], "primary": 0,
+                   "keys": f":echo<space>abc<{mod}-{char}>XYZ<ret>", "commands": True}
+
+
+def special():
+    # Prompt movement uses GraphemeCursor in legacy mode. Check spacing
+    # marks, Indic conjuncts, prepend characters, flags and ZWJ sequences.
+    for text in [
+        "aि", "a\u0600b", "aा", "क्‍कि", "a\u0301", "😼😼😼", "🇬🇧🇻🇳🇯",
+        "👨‍👨‍👦‍👧", "a✌️🏽", "नमस्ते", "אֲ", "x ย้ำ",
+    ]:
+        for key in [
+            "<backspace>", "<left>x", "<left><left>x", "<left><del>", "<left><backspace>",
+            "<left><C-d>", "<left><right>x", "<left><C-r>.",
+        ]:
+            yield {"input": "xyz\n", "ranges": [[1, 2]], "primary": 0, "commands": True,
+                   "keys": ":echo<space>prefix"+keyseq(text)+key+"z<ret>"}
+
+    # Ctrl-r consumes the next unbound character. Keybindings can execute
+    # while that handler is pending.
+    for key in [
+        "<A-w>", "<C-w>z", "<C-k>z", "<C-b>z", "<C-r>z", "<C-r>.", "<C-s>z",
+        "<A-z>", "<C-z>", "<tab>z", "<tab>", "<tab><tab>", "<C-q>z", "<A-.>", "<A-#>", "<C-x>",
+    ]:
+        yield {"input": "xyz xxy\n", "ranges": [[1, 2]], "primary": 0, "commands": True,
+               "keys": '"zy:echo<space>foo<C-r>'+key+"q<ret>"}
+
+    # Completing from a read-only register uses the opening snapshot even
+    # if an intermediate search preview has changed the selection.
+    for pre in [
+        "/", "/x", "/y", "/a", "/x<left>", "/x<backspace>", "/x<up>", "/x<down>",
+        "/x<C-r>.", "/x<C-r>#", "/x<C-s>", "/x<C-q>",
+    ]:
+        for cursor in [[0, 1], [1, 2], [4, 6]]:
+            for reg in "._#":
+                for end in [
+                    "<tab><ret>", "<tab><tab><ret>", "<S-tab><ret>", "<ret>", "<up><ret>", "<down><ret>",
+                ]:
+                    yield {"input": "xyz xyz\n", "ranges": [cursor], "primary": 0,
+                           "keys": '/a<ret>"'+reg+pre+end}
+
 
 def registers():
     for register in ["a", "b", "/", "_", ".", "#", "%"]:
@@ -204,7 +249,7 @@ def main():
             oracle = options.oracle.resolve()
         elif options.reference:
             oracle = differential.build(options.reference.resolve(), work)
-        for group in (search, history, editing, registers):
+        for group in (search, history, editing, registers, special):
             name = group.__name__
             check(name, list(group()), differential, oracle, work, EXPECTED[name])
 

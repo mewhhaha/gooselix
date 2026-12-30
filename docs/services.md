@@ -76,9 +76,11 @@ Each open buffer keeps its server association and revision across focus changes.
 
 The active buffer uses UTF-8 byte offsets. Each server gets positions in its own negotiated encoding. A command that queries several servers keeps the provider ID with each result so selection, resolution and additional edits use the correct server. Editor updates go through [application handlers](../src/term/application/handlers.goose). Multi-file text edits validate each original file before changing any buffer. The user can inspect, undo and save the changes.
 
+When several servers answer a hover request, the popup displays the first reply and names its provider. Use `Alt-n` and `Alt-p` to cycle through the replies. In a signature popup, the same keys cycle overloads. Location pickers show a preview of the target and select the returned range with the cursor at its start. The workspace symbol picker opens immediately. As the query changes the editor waits 100 milliseconds, sends it to the providers and cancels older searches. A late reply cannot reopen a closed picker.
+
 Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates affected lines as buffers change. A word stays available until its final occurrence disappears from an enabled buffer. In insert mode, `Ctrl-x` requests completion explicitly. Continue typing or press Backspace to filter an unselected menu. The [completion filter](../src/lsp/filter.goose) reuses complete lists, asks providers for updated incomplete lists and maps edits through the text typed since each response. File suggestions replace matching prefixes in the same directory as the primary cursor. Their documentation shows the file type, permissions and path.
 
-Use `Ctrl-n` and `Ctrl-p` to navigate and Enter to accept a selected candidate. A selected item can request documentation from the server. Accepting it with Enter, typing or leaving insert mode waits up to one second for an outstanding resolution. If the server times out or returns an error, the editor inserts the original candidate. Use `Ctrl-c` to dismiss it. Preview edits use the same insertion ranges and snippet expansion as acceptance, without changing history or sending text updates. In a signature popup, `Alt-n` and `Alt-p` cycle overloads.
+Use `Ctrl-n` and `Ctrl-p` to navigate and Enter to accept a selected candidate. A selected item can request documentation from the server. Accepting it with Enter, typing or leaving insert mode waits up to one second for an outstanding resolution. If the server times out or returns an error, the editor inserts the original candidate. Use `Ctrl-c` to dismiss it. Preview edits use the same insertion ranges and snippet expansion as acceptance, without changing history or sending text updates.
 
 When a server requests a choice with `window/showMessageRequest`, Enter sends the selected action to the server. Escape and `Ctrl-c` cancel the dialog. An unrelated key cancels the dialog and continues to the editor.
 
@@ -90,7 +92,13 @@ The service interface starts the sequence with `svc::begin_save` and advances it
 
 File creation, renaming and deletion affect the filesystem immediately. Following text edits stay in unsaved buffers. An edit sent to the new URI after a rename updates the moved document. The editor keeps open documents available after deletion. Resource changes respect the protocol's overwrite and ignore flags. Providers with matching file-operation filters can return text edits from `workspace/willCreateFiles`, `workspace/willRenameFiles` and `workspace/willDeleteFiles`. A manual `:move` also asks the matching rename providers first. Overwriting an existing open destination is rejected.
 
+### Debugging and Git
+
+The debugger keeps stack frames for each stopped thread. The thread and frame pickers preview the corresponding source locations. Continuing a thread invalidates its frames. Late responses from earlier stops are ignored. When more than one thread can be paused, select a thread in the picker.
+
 For Git, `]g` and `[g` jump to the next and previous change. Use `mig` or `mag` to select a change and `:diffget` to restore the committed text. This compares against `HEAD`, including when the staging area contains a third version. The [Git jobs](../src/vcs/jobs.goose) run in the background. Opening a different file cancels the previous lookup, and a motion or reset can wait for the pending comparison. The changed-file picker runs a separate status job. The Git CLI receives literal paths and separate arguments. Trusted workspaces can use Git's worktree filters when reading the diff base. Untrusted workspaces use the raw blob with built-in line-ending conversion.
+
+Line comparisons use the [Histogram algorithm](../src/core/diff.goose) with [Myers](../src/core/diff/myers.goose) for highly repetitive input. The [placement pass](../src/core/diff/postprocess.goose) merges adjacent edits where the unchanged lines permit it and ranks equivalent splits by indentation and blank lines. Character edits refine the changed lines after excluding equal prefixes and suffixes. A changed region larger than 16,384 combined characters becomes a single replacement, matching the fork. These algorithms follow imara-diff 0.2.0 by Pascal Kuthe under [Apache 2.0](../src/core/diff/LICENSE-APACHE).
 
 ## Local review threads
 
@@ -106,7 +114,7 @@ build/hx review clean . --dry-run
 
 `start` records the target, merge base, current commit and content hashes. `add` rejects a stale snapshot. Lines and columns start at one. Columns count Unicode characters and an explicit end column is exclusive. Use `--side base` for removed lines. A new snapshot preserves thread IDs and anchors. `list` uses quote and context matching to relocate comments after edits. The other mutation commands are `reply`, `edit`, `resolve`, `reopen` and `remove`. Run `build/hx review --help` for their arguments.
 
-Comments stay in `FILE.review.json`. Edits take an exclusive lock on `FILE.review.json.lock`, validate the session and atomically replace the sidecar. Legacy stores migrate on write. The commands do not publish comments to GitHub.
+Comments stay in `FILE.review.json`. Edits take an exclusive lock on `FILE.review.json.lock`, validate the session and atomically replace the sidecar. The [sidecar validator](../src/term/review/schema.goose) checks known field names, types and duplicate fields before a write. Legacy stores migrate on write. The commands do not publish comments to GitHub.
 
 ## Checks and regeneration
 
@@ -116,6 +124,7 @@ Build with goose-to-wasm and wtime using the repository Makefile. The following 
 make build/hx build/test_services build/test_review
 build/test_services --allow-files / --allow-env '*' --
 python3 -B tests/services/integration.py
+python3 -B tests/services/hunks.py
 python3 -B tests/services/editor.py
 python3 -B tests/services/review.py --editor build/hx
 ```
@@ -127,9 +136,12 @@ python3 -B tests/services/pylsp.py
 python3 -B tests/services/debugpy_loopback.py
 ```
 
+The hunk suite checks 12,200 line comparisons, 12,057 single-line character edits and 12,200 multiline transactions against digests measured from the Rust checkout. To compare individual cases, pass the matching Cargo dependencies directory and use the Rust toolchain that built it.
+
 For differential review tests, build `hx` from the matching Rust checkout. The harness compares JSON, sidecars and concurrent writes by Rust and Goose processes. Regeneration requires Python 3.11 or newer.
 
 ```sh
+python3 -B tests/services/hunks.py --reference-dir ../helix/target/debug/deps
 python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
 python3 -B tests/services/generate.py ../helix
 ```
@@ -143,5 +155,5 @@ The generator reads protocol constants, error codes, server defaults, debugger t
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves and resource edits. There is no system-wide file watcher. The editor accepts text changes from pre-operation requests and skips recursive resource operations in those responses.
 - Document links follow the first matching link. External URLs are shown in a popup. The syntax workspace picker scans local files and skips files larger than 1 MiB.
 - DAP TCP endpoints accept IPv4 addresses and `localhost`. Reverse `runInTerminal` requests require a configured external terminal and literal arguments. Environment overrides from these requests are ignored. Breakpoints persist across debugging sessions for the lifetime of the editor.
-- Git uses the installed Git CLI. The interactive loop reads process output in batches and computes the line diff in the editor after a debounce. Diff placement for repeated lines and diagnostics for invalid Git revisions can differ from the Rust libraries.
+- Git uses the installed Git CLI. The interactive loop reads process output in batches and computes the line diff in the editor after a debounce. Diagnostics for invalid Git revisions can differ from the Rust libraries.
 - Review locking requires Linux `/proc/self/fd`. Sidecar IDs and numeric positions use signed 64-bit integers.

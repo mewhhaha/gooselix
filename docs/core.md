@@ -31,6 +31,7 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `wrap` | `wrap` | Hard reflow with prefix handling, ASCII space separation and optimal-fit line penalties |
 | `doc_formatter`, `doc_formatter/test`, `text_annotations` | `src/term/ui/document`, `src/term/ui/formatter`, `src/lsp/decorations`, `src/test_tui` | Viewport layout, soft wrapping, annotations, display coordinates and rendering tests |
 | `search`, regex operations in `selection` | `search`, `search/{program,classes,parser,compiler,matcher,unicode}` | Find and till, regex matching, backward search, select, split, keep, remove and substitution |
+| Search commands in `helix-term/src/commands`, `helix-term/src/ui/{mod,prompt}` | `src/term/commands/{search,complete}`, `src/term/prompt`, `src/term/ui/line` | Live previews, query history, register selection, word movement, completion, restoring selections and viewport on cancellation |
 | `command_line` | `command_line`, `src/view/expansion`, `src/term/commands/typed` | Tokenization, quoting, escaping, register, Unicode, variable and shell expansion, command dispatch |
 | `fuzzy` | `fuzzy`, `fuzzy_normalize`, `src/term/ui/picker_match` | Nucleo pattern atoms, smart case and normalization, scores, ranking and highlighted byte positions |
 | `editor_config` | `editor_config`, `src/loader/editorconfig`, `src/loader/glob` | Section globs, inherited and unset properties, document defaults |
@@ -53,13 +54,15 @@ The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. 
 
 The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. With no grammar or applicable query, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages.
 
-Search uses a prioritized Thompson automaton with Unicode properties, captures, anchors, word boundaries, character class operations and scoped flags. It uses the document's EOL setting when supplied. Parser errors and resource limits can differ from Rust's regex crate. `search/program` bounds programs at 32,768 nodes, recursive parsing at 96 levels, repetition counts at 10,000 and capture groups at 1,024. The fuzzy matcher processes labels synchronously. Its scoring and highlight traceback follow `nucleo-matcher` 0.3.1.
+Search uses a prioritized Thompson automaton with Unicode properties, captures, anchors, word boundaries, character class operations and scoped flags. It uses the document's EOL setting when supplied. Parser errors and resource limits can differ from Rust's regex crate. `search/program` bounds programs at 32,768 nodes, recursive parsing at 96 levels, repetition counts at 10,000 and capture groups at 1,024. With multiple cursors, `*` deduplicates selected fragments in first-seen order. The fork uses a randomized hash set, so its status message may list equivalent alternatives in a different order. The fuzzy matcher processes labels synchronously. Its scoring and highlight traceback follow `nucleo-matcher` 0.3.1.
 
 Grapheme data follows Unicode 17.0, with cell widths based on the Unicode 15.1 data used by the pinned width library. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
 
 ## Verification
 
 Run `make test` for the offline suite. It includes 518 translated Helix core vectors, 766 Unicode grapheme break vectors in both directions, 1,000 randomized edits checked against stateless line lookups, dedicated component tests and the upstream editor integration fixtures.
+
+The offline suite includes 8,760 editor scenarios for incremental search, repeating a match, selection filters, prompt history, register insertion and prompt editing. Run `python3 -B tests/core_prompt.py` for that suite alone or `python3 -B tests/core_prompt.py --reference ../helix` to compare each scenario with a Rust checkout.
 
 Run `python3 -B tests/core_parity.py` for 142,667 deterministic comparisons. It checks digests of Helix's wrapped text, movement and selection ranges, text objects, comment transactions, pair edits, increments, casing, indentation detection, regex captures, and Nucleo scores and highlight positions for text, file paths and completion prefix matching. The default run is offline and only builds the Goose tests.
 

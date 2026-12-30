@@ -193,7 +193,9 @@ def run(log):
                 dict(label=[3, 11], documentation="SIGNATURE")]),
                 dict(label="pr()", documentation="OVERLOAD")])
         elif method == "textDocument/hover":
-            result = dict(contents="Display the argument")
+            if os.environ.get("HOVER_PAGE") == "Secondary":
+                time.sleep(0.08)
+            result = dict(contents=os.environ.get("HOVER_PAGE", "Display the argument"))
         elif method == "textDocument/prepareRename":
             result = dict(range=span(), placeholder="oldName")
         elif method == "textDocument/rename":

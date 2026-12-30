@@ -45,10 +45,10 @@ fn register_options(e: const Editor&, out: u8[>..]&, preview: bool, writable: bo
         push_utf8(out,entry.name);
         if preview {
             var values = reg::Values {};
-            reg::saved(e.registers,entry.name,values);
+            reg::saved(e.registers,entry.name,values,1);
             let value = reg::get(values,0);
-            let end = hx::floor_grapheme(value,min(120,hx::line_end(value,0)));
-            format(out," ",value[..end]);
+            let end = hx::line_end(value,0);
+            format(out," ",if value.len == 0 { "<empty>" } else { value[..end] });
         }
     }
     for item in ["_ <empty>","# <selection indices>",". <selection contents>","% <document path>",
@@ -259,26 +259,43 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
     }
 }
 
-// commands.rs::search_completions. Keep the original values beside the
-// single-line labels so a selection containing newlines can be recalled
-// exactly even though each displayed candidate occupies just one line.
-fn search_options(e: Editor&) {
+// commands.rs::search_completions. Snapshot the first 200 items when
+// entering a prompt, before any preview can change a dynamic register.
+fn snapshot_search(e: Editor&) {
     var values = reg::Values {};
-    read_register(e,selected_register(e,'/'),values);
+    reg::read(e.registers,selected_register(e,'/'),e.text,e.ranges,
+              path::relative(e.docs[e.doc].path,e.cwd),values,200);
     var matches: const u8[:][>..] = [];
-    for i in min(values.items.len,200) {
-        let item = reg::get(values,i);
-        if starts_with(item,e.prompt) { matches.push(item); }
-    }
+    for i in values.items.len { matches.push(reg::get(values,i)); }
     sort(matches) { a,b => compare(a,b) < 0 };
-    e.prompt_original.clear();
     for &item,i in matches {
         if i > 0 && matches[i-1] == item { continue; }
+        let start = e.prompt_original.len;
+        e.prompt_original.append(item);
+        e.prompt_matches.push(reg::Span { start:start,end:e.prompt_original.len });
+    }
+}
+
+// Use single-line labels but retain exact bytes for multiline selections.
+fn search_options(e: Editor&) {
+    for span,i in e.prompt_matches {
+        let item = e.prompt_original[span.start..span.end];
+        if !starts_with(item,e.prompt) { continue; }
         if e.prompt_offsets.len > 0 { e.prompt_options.push('\n'); }
         format_replaced(e.prompt_options,item,"\n","⏎");
-        e.prompt_offsets.push(e.prompt_original.len);
-        e.prompt_original.append(item);
+        e.prompt_offsets.push(i);
     }
+}
+
+// Ctrl-r shows register previews as ordinary whole-line completions. A
+// later character resolves the actual register contents in the prompt.
+fn register_labels(e: Editor&) {
+    e.prompt_dirty = false;
+    e.prompt_complete = -1;
+    e.prompt_options.clear();
+    e.prompt_offsets.clear();
+    register_options(e,e.prompt_options,true);
+    for _ in line::count(e.prompt_options) { e.prompt_offsets.push(-1); }
 }
 
 fn option_labels(e: Editor&) {
@@ -287,10 +304,9 @@ fn option_labels(e: Editor&) {
     e.prompt_complete = -1;
     e.prompt_options.clear();
     e.prompt_offsets.clear();
+    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" { search_options(e); return; }
     e.prompt_original.clear();
     e.prompt_original.append(e.prompt);
-    if e.prompt_register { register_options(e,e.prompt_options,true); return; }
-    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" { search_options(e); return; }
     let shell = starts_with(e.prompt_kind,"shell_");
     if e.prompt_kind == "dap_parameter" {
         var input: u8[>..] = [];
@@ -323,14 +339,14 @@ fn complete_prompt(e: Editor&, direction: i64) {
     if n == 0 { return; }
     if e.prompt_complete < 0 && direction < 0 { e.prompt_complete = 0; }
     e.prompt_complete = (e.prompt_complete+direction+n)%n;
-    let offset = min(e.prompt_original.len,e.prompt_offsets[e.prompt_complete]);
+    let offset = e.prompt_offsets[e.prompt_complete];
     e.prompt.clear();
-    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" {
-        let end = if e.prompt_complete+1 < n { e.prompt_offsets[e.prompt_complete+1] }
-                  else { e.prompt_original.len };
-        e.prompt.append(e.prompt_original[offset..end]);
+    if offset < 0 { e.prompt.append(line::nth(e.prompt_options,e.prompt_complete)); }
+    else if e.prompt_kind == "search" || e.prompt_kind == "rsearch" {
+        let span = e.prompt_matches[offset];
+        e.prompt.append(e.prompt_original[span.start..span.end]);
     } else {
-        e.prompt.append(e.prompt_original[..offset]);
+        e.prompt.append(e.prompt_original[..min(e.prompt_original.len,offset)]);
         e.prompt.append(line::nth(e.prompt_options,e.prompt_complete));
     }
     e.prompt_pos = e.prompt.len;

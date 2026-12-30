@@ -16,7 +16,7 @@ fn replace(s: u8[>..]&, pos: i64&, a: i64, b: i64, by: const u8[:]) {
         s.pop_n(-offset);
     }
     for ch,i in by { s[a+i] = ch; }
-    pos = hx::ceil_grapheme(s,a+by.len);
+    pos = a+by.len;
 }
 
 // helix-term/src/ui/prompt.rs uses whitespace and the platform path
@@ -39,25 +39,28 @@ fn word_right(s: const u8[:], pos: i64) -> i64 {
     return p;
 }
 
-fn edit(s: u8[>..]&, pos: i64&, key: const u8[:]) -> bool {
-    if key == "left" || key == "C-b" { pos = hx::prev_grapheme(s,pos); }
-    else if key == "right" || key == "C-f" { pos = hx::next_grapheme(s,pos); }
+fn edit(s: u8[>..]&, pos: i64&, key: const u8[:], insert: bool = true) -> bool {
+    if key == "left" || key == "C-b" { pos = hx::prev_grapheme(s,pos,false,false); }
+    else if key == "right" || key == "C-f" { pos = hx::next_grapheme(s,pos,false,false); }
     else if key == "home" || key == "C-a" { pos = 0; }
     else if key == "end" || key == "C-e" { pos = s.len; }
     else if key == "C-left" || key == "A-b" { pos = word_left(s,pos); }
     else if key == "C-right" || key == "A-f" { pos = word_right(s,pos); }
-    else if key == "backspace" || key == "C-h" || key == "S-backspace" { replace(s,pos,hx::prev_grapheme(s,pos),pos,""); }
-    else if key == "del" || key == "C-d" { replace(s,pos,pos,hx::next_grapheme(s,pos),""); }
+    else if key == "backspace" || key == "C-h" || key == "S-backspace" { replace(s,pos,hx::prev_grapheme(s,pos,false,false),pos,""); }
+    else if key == "del" || key == "C-d" { replace(s,pos,pos,hx::next_grapheme(s,pos,false,false),""); }
     else if key == "C-w" || key == "A-backspace" || key == "C-backspace" { replace(s,pos,word_left(s,pos),pos,""); }
     else if key == "A-d" || key == "C-del" || key == "A-del" { replace(s,pos,pos,word_right(s,pos),""); }
     else if key == "C-u" { replace(s,pos,0,pos,""); }
     else if key == "C-k" { replace(s,pos,pos,s.len,""); }
     else {
-        let c = keys::character(key);
+        if !insert { return false; }
+        let c = keys::printable(key);
         if c < 0 { return false; }
         var encoded: u8[>..] = [];
         push_utf8(encoded,c);
+        let start = pos;
         replace(s,pos,pos,pos,encoded);
+        pos = hx::next_grapheme(s,start,false,false);
     }
     return true;
 }

@@ -58,7 +58,7 @@ fn odd_ri_before(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
     return ((pos-p) & 4) != 0;
 }
 
-fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
+fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0, extended: bool = true) -> bool {
     if pos <= 0 || pos >= text.len { return pos == 0 || pos == text.len; }
     if text[pos] < 128 && text[pos - 1] < 128 {
         return text[pos - 1] != '\r' || text[pos] != '\n';
@@ -79,10 +79,13 @@ fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
                            b == ucd::GCB_LV || b == ucd::GCB_LVT) { return false; }
     if (a == ucd::GCB_LV || a == ucd::GCB_V) && (b == ucd::GCB_V || b == ucd::GCB_T) { return false; }
     if (a == ucd::GCB_LVT || a == ucd::GCB_T) && b == ucd::GCB_T { return false; }
-    // GB9, GB9a, GB9b, GB9c.
-    if b == ucd::GCB_EXTEND || b == ucd::GCB_ZWJ || b == ucd::GCB_SPACINGMARK ||
-       a == ucd::GCB_PREPEND { return false; }
-    if ((after >> 4) & 3) == ucd::INCB_CONSONANT && indic_conjunct_before(text, pos) { return false; }
+    // Prompt editing uses the legacy segmentation mode of GraphemeCursor.
+    // GB9a, GB9b and GB9c apply only to extended grapheme clusters.
+    if b == ucd::GCB_EXTEND || b == ucd::GCB_ZWJ { return false; }
+    if extended {
+        if b == ucd::GCB_SPACINGMARK || a == ucd::GCB_PREPEND { return false; }
+        if ((after >> 4) & 3) == ucd::INCB_CONSONANT && indic_conjunct_before(text, pos) { return false; }
+    }
     if a == ucd::GCB_ZWJ && (after & 64) != 0 && pictograph_before(text, left) { return false; }
     if a == ucd::GCB_REGIONAL_INDICATOR && b == ucd::GCB_REGIONAL_INDICATOR {
         return !odd_ri_before(text, pos, origin);
@@ -90,7 +93,7 @@ fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
     return true;
 }
 
-fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
+fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: bool = true) -> i64 {
     if pos < 0 { return 0; }
     if pos >= text.len { return text.len; }
     if text[pos] < 128 {
@@ -102,11 +105,11 @@ fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
     }
     var p = next_char(text, floor_char(text, pos));
     let origin = if aligned { pos } else { 0 };
-    while p < text.len && !is_grapheme_boundary(text,p,origin) { p = next_char(text, p); }
+    while p < text.len && !is_grapheme_boundary(text,p,origin,extended) { p = next_char(text, p); }
     return p;
 }
 
-fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
+fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: bool = true) -> i64 {
     if pos <= 0 { return 0; }
     if pos > text.len { return text.len; }
     if text[pos - 1] < 128 {
@@ -119,7 +122,7 @@ fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false) -> i64 {
     var p = prev_char(text, pos);
     let origin = if aligned && pos >= 8 && regional_indicator(text,pos) &&
                     regional_indicator(text,pos-4) { pos-8 } else { 0 };
-    while p > 0 && !is_grapheme_boundary(text,p,origin) { p = prev_char(text, p); }
+    while p > 0 && !is_grapheme_boundary(text,p,origin,extended) { p = prev_char(text, p); }
     return p;
 }
 

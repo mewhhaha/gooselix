@@ -24,6 +24,7 @@ import term.picker;
 import term.prompt;
 import term.ui.line;
 import lsp.services;
+import lsp.hover;
 import lsp.commands;
 import lsp.handlers;
 import lsp.state;
@@ -41,7 +42,7 @@ fn handle_request(e: Editor&) {
         if ok { svc::accept(i); service_result(e); }
     } else if cmd == "dismiss" { svc::dismiss(); }
     else if cmd == "config-reload" {
-        if configure(e,false) { message(e,"Configuration reloaded"); }
+        refresh_config(e);
     } else if starts_with(cmd,"workspace-") { workspace_command(e,cmd); }
     else if starts_with(cmd,"tree-sitter-") { inspect_syntax(e,cmd); }
     else if (starts_with(cmd,"dap_") || starts_with(cmd,"debug-") || cmd == "prepare_condition" ||
@@ -92,9 +93,13 @@ fn app_key(e: Editor&, key: const u8[:]) {
         svc::dismiss();
         if key == "esc" || key == "C-c" { return; }
     }
-    if e.popup.len > 0 && e.title == "Signature help" && (key == "A-n" || key == "A-p") {
-        if svc::move_signature(if key == "A-n" { 1 } else { -1 }) {
+    if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
+        let delta = if key == "A-n" { 1 } else { -1 };
+        if (e.title == "Signature help" && svc::move_signature(delta)) ||
+           (e.title == "Hover" && svc::move_hover(delta)) {
+            let offset = e.popup_offset;
             service_result(e);
+            e.popup_offset = offset;
             return;
         }
     }

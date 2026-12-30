@@ -300,6 +300,47 @@ class Terminal(Sandbox):
         self.app.send_signal(signal.SIGTERM)
         self.finish(128 + signal.SIGTERM)
 
+    def test_signal_reload_configuration(self):
+        config = self.file("editor.toml", b'[editor]\nline-number = "absolute"\n')
+        target = self.file("reload.txt", b"unchanged\n")
+        self.start("-c", config.name, target.name)
+        self.send(b"iunsaved \x1b[27u")
+        self.expect(b"unsaved")
+        config.write_bytes(b'[editor]\nline-number = "relative"\n')
+        self.app.send_signal(signal.SIGUSR1)
+        self.expect(b"Config refreshed")
+        self.send(b":get line-number\r")
+        self.expect(b'"relative"')
+        config.write_bytes(b'[editor]\nline-number = "wrong"\n')
+        self.app.send_signal(signal.SIGUSR1)
+        self.expect(b"Invalid value")
+        self.send(b":get line-number\r")
+        self.expect(b'"relative"')
+        self.assertEqual(target.read_bytes(), b"unchanged\n")
+        self.send(b":wq\r")
+        self.finish()
+        self.assertEqual(target.read_bytes(), b"unsaved unchanged\n")
+
+    def test_external_suspend_resume(self):
+        self.start()
+        self.app.send_signal(signal.SIGTSTP)
+        self.expect(LEAVE)
+        until = time.monotonic() + 5
+        while True:
+            pid, status = os.waitpid(self.app.pid, os.WUNTRACED | os.WNOHANG)
+            if pid:
+                self.assertTrue(os.WIFSTOPPED(status))
+                break
+            self.assertLess(time.monotonic(), until)
+            time.sleep(.005)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.app.send_signal(signal.SIGCONT)
+        self.expect(b"\x1b[?1049h")
+        self.send(b":echo resumed\r")
+        self.expect(b"resumed")
+        self.send(b":q\r")
+        self.finish()
+
     def test_keyboard_escape_and_splits(self):
         path = self.file("out.txt", b"abc\n")
         self.start(path.name)

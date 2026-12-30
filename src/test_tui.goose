@@ -1142,6 +1142,13 @@ fn test_lsp_popups() {
         out.clear();
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,3,2,tui::BAR);
+        tui::hover(f,"Another response",0,"analyzer",1,2);
+        tui::snapshot(f,f.bounds,out);
+        assert(find(out,"[2/2] analyzer") >= 0 && find(out,"Another response") >= 0);
+        assert(find(out,"────────────────") >= 0);
+        out.clear();
+        tui::begin_frame(f,90,25,"default");
+        tui::set_cursor(f,3,2,tui::BAR);
         tui::completion(f,"one\ntwo",0,"**hello**");
         assert(tui::item_at(f,4,if menu { 4 } else { 3 }) == 0);
         let first = f.list_area.x;
@@ -1270,6 +1277,14 @@ fn test_markdown_layout() {
     assert(f.popup_source.len == 0);
     tui::parse_markdown(doc,f.theme,"\\* literal \\* x_y_z ` code ` <code>A_B</code> <https://helix-editor.com>");
     assert(doc.text == "* literal * x_y_z code A_B https://helix-editor.com");
+    tui::parse_markdown(doc,f.theme,"[One][tWO], ![alt](url), [two][], [missing]\n\n[two]: /page");
+    assert(doc.text == "One, alt, two, [missing]");
+    tui::parse_markdown(doc,f.theme,"[One][tWO]\n\n~~~\n[two]: /page\n~~~");
+    assert(doc.text == "[One][tWO]\n\n[two]: /page");
+    tui::parse_markdown(doc,f.theme,"Header\n===\n\nOther\n---\n\n---\n\n<b>****Name****</b>");
+    assert(doc.text == "Header\n\nOther\n\n───\n\nName");
+    tui::parse_markdown(doc,f.theme,"&eacute; &#x200D; &#39; &fjlig; &NotEqualTilde; &unknown;");
+    assert(doc.text == "é  ' fj ≂̸ &unknown;");
     f.color_values = true;
     tui::render_markdown(f,doc,"~~~css\n.foo { color: red; background: #00f; }\n~~~");
     assert(doc.text == ".foo { color: ■ red; background: ■ #00f; }");

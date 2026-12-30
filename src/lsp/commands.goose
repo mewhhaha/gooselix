@@ -135,11 +135,6 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
         p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
         diagnostic_context(c, start, end, p);
         p.append("]}");
-    } else if method == req::DocumentDiagnosticRequest {
-        if c.client.identifier.len > 0 {
-            p.append(",\"identifier\":");
-            json::format_string(p, c.client.identifier);
-        }
     } else if method != req::DocumentSymbolRequest && method != req::InlayHintRequest &&
               method != req::DocumentColor && method != req::DocumentLinkRequest {
         p.append(",\"position\":");
@@ -538,9 +533,6 @@ fn refresh(c: Connection) {
     }
     if c.client.colors { let _ = send_request(c, req::DocumentColor, "", 0, 0, 0); }
     if c.client.links { let _ = send_request(c, req::DocumentLinkRequest, "", 0, 0, 0); }
-    if c.client.diagnostic {
-        let _ = send_request(c, req::DocumentDiagnosticRequest, "", 0, 0, buffer.text.len);
-    }
 }
 
 fn initializing() -> bool {
@@ -619,6 +611,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     }
     if method == req::ExecuteCommand { workspace_commands(arg); }
     else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
+    else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
     else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming"); }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");

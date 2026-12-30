@@ -29,7 +29,9 @@ root struct Client {
     triggers: u8[>..] = [], signature_triggers: u8[>..] = [],
     identifier: u8[>..] = [],
     hints: bool = false, colors: bool = false, highlights: bool = false,
-    diagnostic: bool = false,
+    diagnostic: bool = false, inter_file: bool = false,
+    next_pull: event::Debounce = event::Debounce {},
+    all_pulls: event::Debounce = event::Debounce {},
     changed: event::Debounce = event::Debounce {},
     refresh: event::Debounce = event::Debounce {},
 }
@@ -66,6 +68,9 @@ fn reset(client: Client&) {
     client.colors = false;
     client.highlights = false;
     client.diagnostic = false;
+    client.inter_file = false;
+    event::dismiss(client.next_pull);
+    event::dismiss(client.all_pulls);
     event::dismiss(client.changed);
     event::dismiss(client.refresh);
 }
@@ -179,7 +184,9 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::Node?) -> b
     client.colors = has_feature(client, "document-colors") && rpc::enabled(caps, "colorProvider");
     client.highlights = has_feature(client, "document-highlight") && rpc::enabled(caps, "documentHighlightProvider");
     client.diagnostic = has_feature(client, "pull-diagnostics") && rpc::enabled(caps, "diagnosticProvider");
-    client.identifier.append(rpc::string(json::member(caps, "diagnosticProvider"), "identifier"));
+    let provider .= json::member(caps, "diagnosticProvider");
+    client.identifier.append(rpc::string(provider, "identifier"));
+    client.inter_file = rpc::boolean(provider, "interFileDependencies");
     client.initialized = true;
     if !rpc::notification(wire, notify::Initialized, "{}") { return false; }
     if client.settings.len > 0 && client.settings != "null" {

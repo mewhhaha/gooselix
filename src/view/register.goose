@@ -88,10 +88,12 @@ fn set(regs: Registers&, name: i64, value: const u8[:]) -> bool {
     return write(regs,name,v);
 }
 
-fn saved(regs: const Registers&, name: i64, out: Values&) {
+fn saved(regs: const Registers&, name: i64, out: Values&, limit: i64 = -1) {
     for entry in regs.list {
         if entry.name == name {
-            for s in spans.items[entry.items.start..entry.items.end] {
+            let end = if limit < 0 { entry.items.end }
+                      else { entry.items.start+min(limit,entry.items.end-entry.items.start) };
+            for s in spans.items[entry.items.start..end] {
                 add(out,bytes.items[entry.data.start+s.start..entry.data.start+s.end]);
             }
             break;
@@ -100,12 +102,13 @@ fn saved(regs: const Registers&, name: i64, out: Values&) {
 }
 
 fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::Range[:],
-        path: const u8[:], out: Values&) {
-    if name == '_' { return; }
+        path: const u8[:], out: Values&, limit: i64 = -1) {
+    if name == '_' || limit == 0 { return; }
     if name == '%' { add(out,if path.len == 0 { "[scratch]" } else { path }); return; }
     if name == '#' || name == '.' {
         var number: u8[>..] = [];
         for r,i in ranges {
+            if i == limit { break; }
             if name == '.' { add(out,hx::fragment(text,r)); }
             else {
                 number.clear();
@@ -115,18 +118,18 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
         }
         return;
     }
-    saved(regs,name,out);
-    if name == '*' || name == '+' {
-        var got: u8[>..] = [];
-        if !clipboard::transfer(name == '*',false,"",got) { return; }
-        var joined: u8[>..] = [];
-        join(out,"\n",joined);
-        if got != joined {
-            out.items.clear();
-            out.data.clear();
-            add(out,got);
-        }
-    }
+    if name != '*' && name != '+' { saved(regs,name,out,limit); return; }
+
+    // The clipboard represents all fragments joined into a single string.
+    // Verify that full value before returning a bounded prefix.
+    var got: u8[>..] = [];
+    if !clipboard::transfer(name == '*',false,"",got) { saved(regs,name,out,limit); return; }
+    var joined: u8[>..] = [];
+    var stored = Values {};
+    saved(regs,name,stored);
+    join(stored,"\n",joined);
+    if got == joined { saved(regs,name,out,limit); }
+    else { add(out,got); }
 }
 
 fn prepend(regs: Registers&, name: i64, value: const u8[:]) -> bool {

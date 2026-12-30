@@ -55,6 +55,8 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt.clear();
     e.prompt_original.clear();
     e.prompt_offsets.clear();
+    e.prompt_matches.clear();
+    if kind == "search" || kind == "rsearch" { snapshot_search(e); }
     e.prompt_dirty = true;
     e.prompt_goto = false;
     e.prompt_theme.clear();
@@ -174,25 +176,19 @@ fn update_prompt(e: Editor&) {
 
 fn prompt_key(e: Editor&, key: const u8[:]) {
     if key == "esc" || key == "C-c" { finish_prompt(e,false); return; }
-    if e.prompt_register && keys::character(key) >= 0 && key != "tab" && key != "ret" {
-        e.prompt_register = false;
-        e.prompt_dirty = true;
-        let ch = keys::character(key);
-        var values = reg::Values {};
-        read_register(e,ch,values);
-        let text = reg::get(values,0);
-        line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,text);
-        update_prompt(e);
-        return;
-    }
-    if key == "ret" || key == "C-j" || key == "C-m" {
+    if key == "ret" {
         if e.prompt_complete >= 0 && ends_with(e.prompt,"/") && !e.prompt_dirty {
             e.prompt_dirty = true;
             e.prompt_complete = -1;
         } else { finish_prompt(e,true); }
         return;
     }
-    if key == "C-r" { e.prompt_register = true; e.prompt_dirty = true; return; }
+    if key == "C-r" {
+        e.prompt_register = true;
+        update_prompt(e);
+        register_labels(e);
+        return;
+    }
     if key == "C-s" {
         let word = hx::textobject_word(e.text,e.ranges[e.primary],false,false);
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,hx::fragment(e.text,word));
@@ -210,8 +206,16 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
     else if key == "down" || key == "C-n" { prompt_history(e,-1); }
     else {
         let before = e.prompt.len;
-        if !line::edit(e.prompt,e.prompt_pos,key) { return; }
-        if e.prompt.len == before { return; }
+        if !line::edit(e.prompt,e.prompt_pos,key,!e.prompt_register) {
+            // Ctrl-r installs a one-shot character handler. Bound actions
+            // like Ctrl-b still run without consuming the next character.
+            let ch = keys::printable(key);
+            if !e.prompt_register || ch < 0 { return; }
+            e.prompt_register = false;
+            var values = reg::Values {};
+            read_register(e,ch,values);
+            line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,reg::get(values,0));
+        } else if e.prompt.len == before { return; }
     }
     e.prompt_options.clear();
     e.prompt_complete = -1;

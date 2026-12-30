@@ -142,6 +142,9 @@ fn test_diff() {
     check_diff("Ѐtail", "Ԁtail");
     check_diff("one\r\ntwo\r\nthree", "ONE\r\ntwo\nTHREE");
     check_diff("é", "e");
+    var pruned: diff::Change[>..] = [];
+    diff::compare_ropes("ddb", "bdbcccb", pruned);
+    assert(pruned.len == 1 && pruned[0] == diff::Change { 0, 2, 0, 6 });
     var a: u8[>..] = [];
     var b: u8[>..] = [];
     for i in 20000 { a.append("界é"); }
@@ -206,7 +209,18 @@ fn test_random_diff() {
             diff::compare_ropes(a, b, changes);
             var cost = 0;
             for h in changes { cost += h.end - h.start + h.b - h.a; }
-            assert(cost == min_diff_cost(a, b));
+            let minimum = min_diff_cost(a, b);
+            assert(cost >= minimum);
+            // Myers preprocessing drops common tokens surrounded by
+            // unmatched tokens. Where none are unmatched, the result must
+            // also agree with the independent shortest-edit oracle.
+            let prefix, suffix = diff::equal_edges(a, b);
+            let x = a[prefix..a.len - suffix];
+            let y = b[prefix..b.len - suffix];
+            var shared = true;
+            for c in x { if !contains(y, c) { shared = false; break; } }
+            for c in y { if !contains(x, c) { shared = false; break; } }
+            if shared { assert(cost == minimum); }
         }
     }
 }
@@ -800,7 +814,8 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
         let _ = svc::poll();
         if kind == "response" && svc::busy() { return; }
         if kind == "saved" && svc::result.status == "Saved" { return; }
-        if kind == "diagnostics" && svc::diagnostics.entries.len == 2 && svc::hints.items.len == 1 { return; }
+        if kind == "diagnostics" && svc::diagnostics.entries.len == 2 &&
+           svc::hints.items.len == 1 && svc::links.len == 2 { return; }
         if svc::result.status.len > 0 {
             print("service status: ", svc::result.status);
             svc::result.status.clear();
@@ -1208,12 +1223,29 @@ fn test_language_filters() {
     assert(lsp::has_feature(client, "completion"));
 }
 
+fn check_hover_pages() {
+    let index, count = svc::hover_index();
+    assert(index == 0 && count == 2);
+    let first = svc::hover_server() == "first";
+    assert(svc::hover_server() == "first" || svc::hover_server() == "second");
+    assert(svc::result.popup == (if first { "First" } else { "Second" }));
+    svc::clear_result();
+    assert(svc::move_hover(-1));
+    let next, total = svc::hover_index();
+    assert(next == 1 && total == 2);
+    assert(svc::hover_server() == (if first { "second" } else { "first" }));
+    assert(svc::result.popup == (if first { "Second" } else { "First" }));
+    svc::clear_result();
+    assert(svc::move_hover(1));
+    assert(svc::result.popup == (if first { "First" } else { "Second" }));
+}
+
 fn test_multiple_providers(directory: const u8[:]) {
     var file: u8[>..] = [];
     format(file, directory, "/main.test");
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
     issue("hover");
-    assert(svc::result.popup == "First\n\n---\n\nSecond");
+    check_hover_pages();
     assert(svc::diagnostics.entries.len == 1 && svc::diagnostic_at(6) == "Second");
     var names: u8[>..] = [];
     svc::prompt_names("configured_language_servers", names);
@@ -1250,21 +1282,23 @@ fn test_multiple_providers(directory: const u8[:]) {
     format(reversed, directory, "/other.test");
     svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
     issue("hover");
-    assert(svc::result.popup == "Second\n\n---\n\nFirst");
+    check_hover_pages();
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
     issue("hover");
-    assert(svc::result.popup == "First\n\n---\n\nSecond");
+    check_hover_pages();
     svc::clear_result();
     assert(svc::command("lsp-restart", "second", 0, 0, 0));
     assert(svc::connections[0].client.id == keep);
     let until = rpc::now() + 2000;
     while svc::initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
     issue("hover");
-    assert(svc::result.popup == "First\n\n---\n\nSecond");
+    check_hover_pages();
     svc::clear_result();
     assert(svc::command("lsp-stop", "second", 0, 0, 0));
     issue("hover");
     assert(svc::result.popup == "First");
+    let index, count = svc::hover_index();
+    assert(index == 0 && count == 1 && svc::hover_server() == "first");
     svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
     issue("hover");
     assert(svc::result.popup == "First");
@@ -1316,7 +1350,7 @@ fn test_pylsp(file: const u8[:]) {
     issue("hover", "", offset + 2, 10000);
     assert(find(svc::result.popup, "Return argument unchanged") >= 0);
     issue("goto_definition", "", offset + 2, 10000);
-    assert(svc::result.selections.len > 0 && svc::result.selections[0].anchor == 4);
+    assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(12, 4));
     issue("symbol_picker", "", 0, 10000);
     assert(find(svc::result.menu, "identity") >= 0);
     issue("completion", "", offset + 4, 10000);
@@ -2012,33 +2046,36 @@ fn test_dynamic_symbols() {
     assert(!svc::busy() && svc::menu.items.len == 0);
 }
 
-// Compare many pairs in a single Wasm invocation. NUL separates the two
-// text fields and SOH encodes line breaks, including the final newline.
-fn hunk_cases(path: const u8[:]) {
+// Compare many pairs in a single Wasm invocation. NUL separates records
+// and SOH separates the two UTF-8 fields within each record.
+fn hunk_cases(chars: bool) {
     var input: u8[>..] = [];
-    assert(read_file(path, input));
+    read_stdin(input);
     var changes: vcs::Hunk[>..] = [];
+    var edits: diff::Change[>..] = [];
     var out: u8[>..] = [];
-    var start = 0;
-    var mid = 0;
-    for i in input.len {
-        if input[i] == 1 { input[i] = '\n'; }
-        else if input[i] == 0 { mid = i; }
-        else if input[i] == '\n' {
-            assert(vcs::diff_hunks(input[start..mid], input[mid + 1..i], changes));
-            if start != 0 { out.push('\n'); }
+    for pair in split(input, 0) {
+        let before, after, ok = split_once(pair, 1);
+        if !ok { continue; }
+        out.clear();
+        if chars {
+            diff::compare_ropes(before, after, edits);
+            for h in edits { format(out, h.start, ",", h.end, ",", h.a, ",", h.b, ";"); }
+        } else {
+            assert(vcs::diff_hunks(before, after, changes));
             for h in changes {
                 format(out, h.before_start, ",", h.before_end, ",", h.after_start, ",", h.after_end, ";");
             }
-            start = i + 1;
         }
+        print(out);
     }
-    print(out);
 }
 
 fn main() {
-    var hunks: u8[>..] = [];
-    if env("GOOSELIX_TEST_HUNKS", hunks) { hunk_cases(hunks); return; }
+    if arg_count() > 1 {
+        let av = args();
+        if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
+    }
     var save: u8[>..] = [];
     if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];

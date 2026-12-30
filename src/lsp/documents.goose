@@ -9,11 +9,17 @@ import lsp.state;
 import lsp.word_index;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
+struct PullState {
+    previous: SavedSpan = SavedSpan {}, has_previous: bool = false,
+    deadline: i64 = -1, pending: i64 = 0,
+}
+
 struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     text: SavedSpan = SavedSpan {}, blocked: SavedSpan = SavedSpan {}, version: i64 = -1,
     providers: i64[5] = [0; 5],
+    pulls: PullState[5] = [PullState {}; 5],
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
 }
 
@@ -97,6 +103,7 @@ fn release_document(index: i64) {
     release_bytes(doc.language_id);
     release_bytes(doc.text);
     release_bytes(doc.blocked);
+    for state in doc.pulls { release_bytes(state.previous); }
     documents[index] = OpenDocument {};
     if index == foreground { foreground = -1; }
 }
@@ -122,8 +129,11 @@ fn associate(index: i64, provider: i64) {
 fn forget_provider(provider: i64, replacement: i64 = 0) {
     if provider <= 0 { return; }
     for &doc in documents {
-        for &id in doc.providers {
-            if id == provider { id = replacement; }
+        for &id, i in doc.providers {
+            if id != provider { continue; }
+            id = replacement;
+            release_bytes(doc.pulls[i].previous);
+            doc.pulls[i] = PullState {};
         }
     }
 }

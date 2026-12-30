@@ -68,7 +68,8 @@ export fn hx_tty_open() -> i64 {
 fn signal_mask(on: bool) -> i64 {
     var bytes: u8[8] = [0;8];
     let p = host_address(bytes[..]);
-    host_store64(p, 1 | 2 | (1 << 14) | (1 << 27)); // HUP, INT, TERM, WINCH
+    // HUP, INT, USR1 (reload), TERM, CONT, TSTP, WINCH on both Linux ABIs.
+    host_store64(p, 1 | 2 | (1 << 9) | (1 << 14) | (1 << 17) | (1 << 19) | (1 << 27));
     let rc = call(sys::RT_SIGPROCMASK, if on { 0 } else { 1 }, p, 0, 8);
     if rc < 0 || !on { return rc; }
     return call(sys::SIGNALFD4, -1, p, 8, 0x80800);

@@ -72,12 +72,15 @@ test: check all $(TESTS)
 	$(PYTHON) -B tests/core_walk.py
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_prompt.py
+	$(PYTHON) -B tests/windows.py
 	$(PYTHON) -B tests/tui_cursor.py
 	$(PYTHON) -B tests/tui_themes.py
+	$(PYTHON) -B tests/tui_entities.py
 	$(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/cli.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
+	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/editor.py
 	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx
