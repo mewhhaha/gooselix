@@ -276,26 +276,64 @@ fn map_ranges(text: const u8[:], t: const Transaction&, ranges: Range[:], origin
 
 // One memmove for ordinary typing. For many cursors build the new text in
 // a single forward pass instead of shifting the tail once per selection.
-fn apply_text(text: u8[>..]&, t: const Transaction&) {
+// A contiguous view of the active buffer. Small edits in the first
+// half can move the shorter prefix, keeping the large suffix in place.
+// A zero limit retains the ordinary standalone growable-array behavior.
+struct TextWindow { start: i64 = 0, limit: i64 = 0 }
+const FRONT_BYTES = 8192;
+const LARGE_DOCUMENT = 1024*1024;
+
+fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
+    let delta = data.len - (last-first);
+    let old = w.start;
+    let length = storage.len-old;
+    let size = length+delta;
+    let room = min(2*FRONT_BYTES,max(0,w.limit-size));
+    var start = min(old,room);
+    if delta != 0 && length >= LARGE_DOCUMENT && first < length-last &&
+       room > 0 && abs(delta) <= FRONT_BYTES {
+        let target = old-delta;
+        start = if target >= 0 && target <= room { target } else { min(FRONT_BYTES,room) };
+    }
+
+    // Move leftward gaps first, then rightward gaps in the reverse
+    // order. If the suffix stays put the only copy is the prefix.
+    let past = start+size;
+    let end = old+last;
+    let dst = start+last+delta;
+    if past > storage.len { storage.resize(past,0); }
+    if start < old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
+    if dst != end && last < length { storage[dst..past].move_from(storage[end..old+length]); }
+    if start > old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
+    if past < storage.len { storage.pop_n(storage.len-past); }
+    storage[start+first..dst].move_from(data);
+    w.start = start;
+}
+
+fn apply_in_window(storage: u8[>..]&, w: TextWindow&, t: const Transaction&) {
     if t.edits.len == 0 { return; }
     if t.edits.len == 1 {
         let op = t.edits[0];
-        let length = text.len;
-        if t.offset > 0 { text.resize(length+t.offset,0); }
-        if t.offset != 0 && op.end < length {
-            text[op.end+t.offset..length+t.offset].move_from(text[op.end..length]);
-        }
-        if t.offset < 0 { text.pop_n(-t.offset); }
-        text[op.start..op.end+t.offset].move_from(t.data[op.a..op.b]);
+        replace_span(storage,w,op.start,op.end,t.data[op.a..op.b]);
         return;
     }
+    let length = storage.len-w.start;
+    if w.start > 0 && storage.len+t.offset > w.limit {
+        storage[..length].move_from(storage[w.start..]);
+        storage.pop_n(w.start);
+        w.start = 0;
+    }
+    if t.offset > 0 { storage.resize(storage.len+t.offset,0); }
+    move_gaps(storage[w.start..],length,t);
+    if t.offset < 0 { storage.pop_n(-t.offset); }
+}
+
+fn move_gaps(text: u8[:], length: i64, t: const Transaction&) {
     // The gaps between edits are the only original bytes we need.
     // Move gaps whose destination is to the left in ascending order,
     // and those moving to the right in descending order. Destinations
     // are disjoint and ordered. A gap moving left cannot cover the
     // source of an earlier gap moving right, or vice versa.
-    let length = text.len;
-    if t.offset > 0 { text.resize(length+t.offset,0); }
     var shift = 0;
     var start = 0;
     for op in t.edits {
@@ -321,18 +359,27 @@ fn apply_text(text: u8[>..]&, t: const Transaction&) {
         if op.b > op.a { text[op.start+shift..past].move_from(t.data[op.a..op.b]); }
         end = op.start;
     }
-    if t.offset < 0 { text.pop_n(-t.offset); }
 }
 
-fn apply_changes(text: u8[>..]&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
-    if t.selection.len == 0 { map_ranges(text,t,ranges[..]); }
+fn apply_text(text: u8[>..]&, t: const Transaction&) {
+    var w = TextWindow {};
+    apply_in_window(text,w,t);
+}
+
+fn apply_window(text: u8[>..]&, w: TextWindow&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
+    if t.selection.len == 0 { map_ranges(text[w.start..],t,ranges[..]); }
     else {
         ranges.clear();
         ranges.append(t.selection);
         if t.primary >= 0 { primary = t.primary; }
     }
-    apply_text(text,t);
-    ensure_invariants(text,ranges,primary);
+    apply_in_window(text,w,t);
+    ensure_invariants(text[w.start..],ranges,primary);
+}
+
+fn apply_changes(text: u8[>..]&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
+    var w = TextWindow {};
+    apply_window(text,w,ranges,primary,t);
 }
 
 fn invert(text: const u8[:], t: const Transaction&, inverse: Transaction&) {

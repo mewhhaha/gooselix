@@ -181,7 +181,7 @@ fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64
     branch.pending = false;
 }
 
-fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
+fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&, w: TextWindow&,
           ranges: Range[>..]&, primary: i64&) {
     let revision = h.revisions[id];
     var t = Transaction {};
@@ -197,12 +197,12 @@ fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
                 change(t,patch.old_start,patch.old_start+removed,h.data[patch.inserted..patch.end]);
             }
         }
-        F(text,t,true);
-        apply_text(text,t);
-        F(text,t,false);
+        F(text[w.start..],t,true);
+        apply_in_window(text,w,t);
+        F(text[w.start..],t,false);
     }
     restore(h,if reverse { revision.before } else { revision.after },ranges,primary);
-    ensure_invariants(text,ranges,primary);
+    ensure_invariants(text[w.start..],ranges,primary);
 }
 
 fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64, bool {
@@ -231,7 +231,7 @@ fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool
 // Document::undo_redo_impl applies every available revision, then
 // reports whether the requested count was met. Keep these two results
 // separate so a partial undo still refreshes the editor and its views.
-fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ranges: Range[>..]&, primary: i64&,
           delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
     if delta == 0 { return false,true; }
     if delta > 0 && b.pending { return false,false; }
@@ -245,7 +245,7 @@ fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range
     var path: i64[>..] = [];
     while up != down {
         if up > down {
-            replay(h,up,true,text,ranges,primary) { src,t,before => F(src,t,before) };
+            replay(h,up,true,text,w,ranges,primary) { src,t,before => F(src,t,before) };
             up = h.revisions[up].parent;
         } else {
             path.push(down);
@@ -253,10 +253,18 @@ fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range
         }
     }
     while path.len > 0 {
-        replay(h,path.pop(),false,text,ranges,primary) { src,t,before => F(src,t,before) };
+        replay(h,path.pop(),false,text,w,ranges,primary) { src,t,before => F(src,t,before) };
     }
     b.current = goal;
     return true,complete;
+}
+
+fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
+    var w = TextWindow {};
+    return travel_window(h,b,text,w,ranges,primary,delta,chronological,by_time) {
+        src,t,before => F(src,t,before)
+    };
 }
 
 fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,

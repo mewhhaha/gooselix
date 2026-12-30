@@ -302,8 +302,92 @@ fn branching() {
     assert(ok && duration && n == 140000000000);
 }
 
+// Model window changes using an independent assembly of the expected
+// result. Include the transition to zero available space at the limit.
+fn window_spans() {
+    var seed = rng { s: 930231 };
+    var storage: u8[>..] = [];
+    var source: u8[>..] = [];
+    var expected: u8[>..] = [];
+    var insert: u8[>..] = [];
+    source.resize(hx::LARGE_DOCUMENT+65536,0);
+    for &byte,i in source { byte = (i%251) as u8; }
+    insert.resize(2*hx::FRONT_BYTES+1,'!');
+    for step in 90 {
+        let start = if step < 3 { 0 } else { rand_int(seed,2*hx::FRONT_BYTES+1) };
+        let room = if step%5 == 4 { 0 } else { 2*hx::FRONT_BYTES };
+        let limit = source.len+room;
+        var w = hx::TextWindow { start:start,limit:limit+start };
+        storage.clear();
+        storage.resize(start,0);
+        storage.append(source);
+        var t = hx::Transaction {};
+        if step < 3 { hx::change(t,step*17,step*17,"ab"); }
+        else {
+            let at = rand_int(seed,source.len-2*insert.len);
+            let add = rand_int(seed,insert.len+1);
+            let erase = rand_int(seed,insert.len+1);
+            hx::change(t,at,at+erase,insert[..add]);
+            if step%3 == 0 { hx::change(t,source.len-3,source.len-1,"xyz"); }
+        }
+        assert(hx::prepare(t,source.len));
+        if step%5 == 4 { w.limit = max(storage.len,source.len+t.offset); }
+        else { w.limit = max(w.limit,source.len+t.offset); }
+        expected.clear();
+        var last = 0;
+        for edit in t.edits {
+            expected.append(source[last..edit.start]);
+            expected.append(t.data[edit.a..edit.b]);
+            last = edit.end;
+        }
+        expected.append(source[last..]);
+        var inverse = hx::Transaction {};
+        hx::invert(source,t,inverse);
+        hx::apply_in_window(storage,w,t);
+        assert(w.start >= 0 && w.start <= 2*hx::FRONT_BYTES && storage.len <= w.limit);
+        assert(storage[w.start..] == expected);
+        if step < 3 { assert(w.start == hx::FRONT_BYTES); }
+        hx::apply_in_window(storage,w,inverse);
+        assert(storage[w.start..] == source && storage.len <= w.limit);
+    }
+}
+
+fn window_history() {
+    var storage: u8[>..] = [];
+    storage.resize(hx::LARGE_DOCUMENT,'x');
+    storage.append("\n");
+    var w = hx::TextWindow { start:0,limit:storage.len+9000 };
+    var h = hx::History {};
+    var b = hx::new_history(h);
+    var ranges: hx::Range[>..] = [hx::point(0)];
+    var primary = 0;
+    var at = 0;
+    for unit in ["A","β","🐈","é","\r\n"] {
+        var t = hx::Transaction {};
+        hx::change(t,at,at,unit);
+        hx::record(h,b,storage[w.start..],ranges,primary,t);
+        let old = storage.len;
+        hx::apply_window(storage,w,ranges,primary,t);
+        if at > 0 { assert(storage.len == old); }
+        assert(w.start > 0);
+        at += unit.len;
+    }
+    hx::checkpoint(h,b,ranges,primary);
+    let prefix = "Aβ🐈é\r\n";
+    assert(storage[w.start..w.start+at] == prefix);
+    let undo,done = hx::travel_window(h,b,storage,w,ranges,primary,-1) { src,t,before =>
+        if before { assert(starts_with(src,prefix)); } else { assert(src[0] == 'x'); }
+    };
+    assert(undo && done && storage.len-w.start == hx::LARGE_DOCUMENT+1);
+    let redo,full = hx::travel_window(h,b,storage,w,ranges,primary,1) { src,t,before => };
+    assert(redo && full && storage[w.start..w.start+at] == prefix);
+    assert(storage[storage.len-1] == '\n');
+}
+
 fn main() {
     editing();
+    window_spans();
+    window_history();
     arena_edits();
     bounded_edits();
     in_place_edits();
