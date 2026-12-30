@@ -18,9 +18,11 @@ import view.document;
 import view.editor;
 
 fn finish_action(e: Editor&) {
+    // A next-key callback is a separate event, even when the first
+    // command starts in Insert. Commit before the next key can edit.
+    if e.mode != Mode.Insert && finishing_repeat(e) { checkpoint(e); }
     if e.pending.len > 0 { e.register = -1; return; }
     if e.prompt_kind.len > 0 { return; }
-    if e.mode != Mode.Insert && finishing_repeat(e) { checkpoint(e); }
     e.count = 0;
     e.register = -1;
 }

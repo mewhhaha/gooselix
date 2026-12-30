@@ -502,7 +502,9 @@ fn tab_jumps(e: const Editor&) -> bool {
 }
 
 fn insert_command(e: Editor&, cmd: const u8[:], tabs: i64 = 1) -> bool {
-    if cmd == "normal_mode" { normal_mode(e); }
+    // A mapped sequence can leave and re-enter Insert on one key.
+    // The dispatcher commits history using the final mode of the event.
+    if cmd == "normal_mode" { normal_mode(e,false); }
     else if cmd == "insert_mode" || cmd == "append_mode" { insert_mode(e,cmd == "append_mode"); }
     else if cmd == "insert_at_line_start" || cmd == "insert_at_line_end" { insert_with_indent(e,cmd == "insert_at_line_end"); }
     else if cmd == "open_below" || cmd == "open_above" { open_lines(e,cmd == "open_below",true); }

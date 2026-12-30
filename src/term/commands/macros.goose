@@ -23,7 +23,10 @@ fn record_macro(e: Editor&) {
         msg.append("Recorded to register [");
         push_utf8(msg,name);
     } else {
+        // record_macro takes the command register. A later command
+        // in the same binding therefore sees its default register.
         e.recording = selected_register(e,'@');
+        e.register = -1;
         e.macro_keys.clear();
         msg.append("Recording to register [");
         push_utf8(msg,e.recording);

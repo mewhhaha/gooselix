@@ -18,6 +18,10 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_mapped_sequence": "21d81c922428b0b1ce3d5272fa0b4c3108ec8135e184d780d8ae4c0483735e56",
+    "multi_reentry_dot": "9e482c6b8b232b750f73e63103ea8e42a5a48504e804aa42dee2668f66aeed88",
+    "multi_pending_history": "7af4ab4ad4619a27d936cb9a0c77e85e45893715634cbde1079b1dc29ddecd16",
+    "multi_prompt_history": "1ed9bd93ca030ad86ba5e9561a22baa17c498a600efebcbebb3e30d465c932c9",
     "multi_line_dot": "88471382127ce0e6c888c665c021b2e943f401509c10caf761b5a6ea192e1085",
     "multi_tab_dot": "d07ac31f393cc60f56297086df3c8978d8f8f175e2181a48097744b9c3b4f405",
     "multi_indented_dot": "2c176a1a0c498286934ba32bbe0ef86d1bfcd980ed06ad1b659b9f60608db92a",
@@ -721,6 +725,112 @@ def multi_spaced_tabs():
         if i%2 == 0:
             keys += rng.choice(["d","u","uU","uu","<esc>","i!<esc>","a!<esc>","w",".","2."])
         yield {"input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),"keys":keys}
+
+
+def multi_mapped_sequence():
+    rng = random.Random(15978512)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        ["select_register","paste_after"], ["paste_before","select_register"], ["yank","paste_after"],
+        ["insert_register","normal_mode"], ["select_register","normal_mode"],
+        ["insert_mode","normal_mode","append_mode"], ["normal_mode","insert_mode","move_char_left"],
+        ["record_macro","yank"], ["yank","record_macro"], ["record_macro","paste_after"],
+        ["replay_macro","paste_before"], ["replay_macro","select_register"],
+        ["copy_between_registers","insert_mode"], ["insert_char_interactive","move_char_right"],
+    ]
+    for i in range(1536):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        ops = rng.choice(commands)
+        keymap = f"[keys.normal]\nz={json.dumps(ops)}\n"
+        reg = rng.choice(["a","b",'"',"_",".","#","%"])
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        if "replay_macro" in ops:
+            keys += '"aQiz<esc>Q'
+            reg = "a"
+        keys += '"' + reg + rng.choice(["z", "z", "2z"])
+        keys += rng.choice(["p","P","R","rp","yP","dP","wP","vp","<esc>P","XyP","bP","abP"])
+        if i%2 == 0:
+            keys += rng.choice(["u","Q",'"aP','"bP','<esc>.','<esc>p'])
+        yield {
+            "input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),
+            "keys":keys,"keymap":keymap,
+        }
+
+
+def multi_reentry_dot():
+    rng = random.Random(15493925)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        ["normal_mode","insert_mode"], ["normal_mode","append_mode"], ["normal_mode","change_selection"],
+        ["normal_mode","insert_mode","normal_mode"], ["normal_mode","insert_mode","move_char_left"],
+        ["select_mode","append_mode"], ["select_mode","insert_mode","select_mode"],
+        ["normal_mode","select_register"], ["select_register","normal_mode"],
+        ["insert_register","normal_mode"], ["normal_mode","insert_register"],
+        ["insert_mode","normal_mode"], ["normal_mode","replay_macro"], ["insert_register","append_mode"],
+        ["move_char_left","normal_mode"], ["normal_mode","move_char_right","insert_mode"],
+    ]
+    for i in range(1536):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        ops = rng.choice(commands)
+        keymap = f"[keys.insert]\nz={json.dumps(ops)}\n"
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        if "replay_macro" in ops: keys += 'QiA<esc>Q'
+        keys += rng.choice(["i","a","I","A"]) + rng.choice(["z","xz","zz","za","zB","zxl","XzX","z"]) + "<esc>"
+        keys += rng.choice([".","2.","3.",'\"a2.', "v.", "l.", "u.", "uU2."])
+        if i%2 == 0:
+            keys += rng.choice(["a","p","P","u","uU","z",'"aP','"bP','<esc>.','<esc>p'])
+        yield {
+            "input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),
+            "keys":keys,"keymap":keymap,
+        }
+
+
+def multi_pending_history():
+    rng = random.Random(183463)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        ("insert_register","a"), ("select_register","a"), ("find_next_char","a"),
+        ("replace","X"), ("surround_add","("), ("copy_between_registers","ab"),
+        ("select_textobject_inner","w"), ("append_char_interactive","!"),
+    ]
+    for i in range(1024):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        cmd, key = rng.choice(commands)
+        ops = ["normal_mode",cmd] if i%2 else [cmd,"normal_mode"]
+        keymap = f"[keys.insert]\nz={json.dumps(ops)}\n"
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        keys += rng.choice(["i","a","I","A"]) + rng.choice(["x","a(","<space>","XY"]) + "z" + key
+        keys += rng.choice(["u", "uU", "uu", "u.", "uUp", "uP", "uU.", "2u"])
+        yield {
+            "input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),
+            "keys":keys,"keymap":keymap,
+        }
+
+
+def multi_prompt_history():
+    rng = random.Random(243759)
+    texts = ["abc\ncd\n", "αβγ έ ", "a(a)b foo\n\n", "abc", "ab\ncd\r\n", "🙂🌿"]
+    commands = [
+        ("command_mode","reflow 8<ret>"), ("command_mode","<esc>"),
+        ("search","a<ret>"), ("select_regex","a<ret>"), ("split_selection","<esc>"),
+        ("keep_selections","<esc>"), ("command_mode","echo hello<ret>"),
+    ]
+    for i in range(1024):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4))
+        cmd, key = rng.choice(commands)
+        ops = ["normal_mode",cmd] if i%2 else [cmd,"normal_mode"]
+        keymap = f"[keys.insert]\nz={json.dumps(ops)}\n"
+        keys = rng.choice(['"ay', 'y', 'yl"ay', '"ayly', '"ayl"by'])
+        keys += rng.choice(["i","a","I","A"]) + rng.choice(["x","a(","<space>","XY"]) + "z" + key
+        keys += rng.choice(["u", "uU", "uu", "u.", "uUp", "uP", "uU.", "2u"])
+        yield {
+            "input":text,"ranges":ranges,"primary":rng.randrange(len(ranges)),
+            "keys":keys,"keymap":keymap,
+        }
 
 
 def multi_dot():
@@ -1868,6 +1978,10 @@ def main():
             multi_tab_dot,
             multi_indented_dot,
             multi_spaced_tabs,
+            multi_mapped_sequence,
+            multi_reentry_dot,
+            multi_pending_history,
+            multi_prompt_history,
             multi_dot,
             multi_movement_macro,
             multi_history,
