@@ -99,6 +99,7 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         let deadline = if e.headless || e.replaying.len > 0 { 0 }
                        else if deadline_ns < 0 { clock_ns()+4000000 } else { deadline_ns };
         if pick::filter_step(e.choices,query,e.candidates,e.filtered,start,true,deadline) {
+            if from == 0 && e.candidates.len > 0 { e.picker_total = pick::scored_rows(); }
             e.picker_busy = true;
             return;
         }
@@ -165,8 +166,9 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
     // Complete the current ranking before appending more labels. Input
     // events can replace the query between these passes.
     if pick::filter_pending() {
+        let empty = e.candidates.len == 0;
         publish_rows(e,false,deadline);
-        if pick::filter_pending() { return false; }
+        if pick::filter_pending() { return empty && e.candidates.len > 0; }
         e.picker_refresh = now+50000000;
         if !drain { return true; }
     }

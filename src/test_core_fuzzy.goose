@@ -59,6 +59,7 @@ fn main() {
     rank_tests();
     cancel_tests();
     refine_tests();
+    sliced_ranking_tests();
     var prefix = fuzzy::Matcher { prefer_prefix:true, .. };
     fuzzy::parse(prefix,"md");
     assert(fuzzy::score(prefix,"Moby Dick") == 64);
@@ -117,6 +118,47 @@ fn rank_tests() {
         pick::rank(actual);
         assert(actual == expected);
     }
+}
+
+fn sliced_ranking_tests() {
+    var labels: u8[>..] = [];
+    var candidates: i64[>..] = [];
+    var filtered: u8[>..] = [];
+    var expected: i64[>..] = [];
+    var text: u8[>..] = [];
+    for i in 20000 {
+        if i > 0 { labels.push('\n'); }
+        format(labels,"project",i%97,if i%3 == 0 { "/src/" } else { "/build/" },"child",i,".rs");
+    }
+    // A one-nanosecond deadline forces every histogram, scatter, and
+    // output chunk to resume. Published prefixes already have final ranks.
+    for query in ["c","ch","chi","child"] {
+        pick::filter(labels,query,expected,text,true,true);
+        var sorted = false;
+        var emitted = false;
+        var ticks = 0;
+        while pick::filter_step(labels,query,candidates,filtered,false,true,1) {
+            ticks += 1;
+            assert(ticks < 400);
+            if pick::scored_rows() == 20000 && candidates.len == 0 { sorted = true; }
+            if candidates.len > 0 {
+                emitted = true;
+                assert(candidates == expected[..candidates.len]);
+                assert(filtered == text[..filtered.len]);
+            }
+        }
+        assert(sorted && emitted && candidates == expected && filtered == text);
+    }
+    // Replace a query during a partial sort, then again during publication.
+    assert(pick::filter_step(labels,"rs",candidates,filtered,true,true,1));
+    while pick::scored_rows() < 20000 {
+        assert(pick::filter_step(labels,"rs",candidates,filtered,false,true,1));
+    }
+    assert(pick::filter_step(labels,"c",candidates,filtered,false,true,1));
+    while candidates.len == 0 { assert(pick::filter_step(labels,"c",candidates,filtered,false,true,1)); }
+    pick::filter_changes(labels,"build",candidates,filtered,false);
+    pick::filter(labels,"build",expected,text,true,true);
+    assert(candidates == expected && filtered == text);
 }
 
 fn cancel_tests() {
