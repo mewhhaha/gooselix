@@ -11,9 +11,10 @@ from child_adapter import connection
 
 
 def main():
-    mode, option, address = sys.argv[1:]
+    mode, option, address, *extra = sys.argv[1:]
     host, port = address.split(":")
     assert host == "127.0.0.1" and option == "--listen"
+    assert extra == ["", f"--twice={port}:{port}", "", ""], sys.argv
     if mode == "exit":
         sys.exit(9)
     assert mode == "slow"

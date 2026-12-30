@@ -100,6 +100,8 @@ def commands():
         yield "adapter", True, cmd, missing
     yield "empty", True, "debug-start", missing
     yield "empty", True, "debug-remote 127.0.0.1:0", missing
+    yield "noport", True, "debug-start", "TCP debug adapter requires a port-arg"
+    yield "port", True, "debug-start", missing
 
 
 def command_errors(reference):
@@ -132,6 +134,29 @@ file-types = ["empty"]
 name = "test"
 command = "unused"
 transport = "stdio"
+templates = []
+
+[[language]]
+name = "port"
+scope = "source.port"
+file-types = ["port"]
+language-servers = []
+[language.debugger]
+name = "test"
+command = "unused"
+transport = "tcp"
+templates = []
+port-arg = ""
+
+[[language]]
+name = "noport"
+scope = "source.noport"
+file-types = ["noport"]
+language-servers = []
+[language.debugger]
+name = "test"
+command = "unused"
+transport = "tcp"
 templates = []
 """)
         for ext, trusted, command, error in commands():

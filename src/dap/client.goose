@@ -341,7 +341,7 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
         svc_pool::add(session().host, config.host);
         session().port = config.port;
     } else {
-        if config.port_arg.len == 0 { return false; }
+        if !config.has_port_arg && config.port_arg.len == 0 { return false; }
         let port = proc::free_port();
         if port <= 0 { return false; }
         svc_pool::add(session().host, "127.0.0.1");

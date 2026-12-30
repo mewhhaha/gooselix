@@ -3211,6 +3211,14 @@ fn test_adapter_config() {
     var args: u8[>..] = [];
     dap::tcp_args(go, 2345, args);
     assert(args == "dap\x00-l\x00127.0.0.1:2345\x00");
+    go.port_arg.clear();
+    args.clear();
+    dap::tcp_args(go, 2345, args);
+    assert(args == "dap\x00\x00");
+    go.port_arg.append("  {{}:{{}}-{}\t{}   ");
+    args.clear();
+    dap::tcp_args(go, 8080, args);
+    assert(args == "dap\x00\x00\x00{8080:{8080}-8080\t8080\x00\x00\x00\x00");
     var user = dap::Config {};
     configure_adapter(user, "custom", "[[language]]\nname='custom'\n[language.debugger]\nname='custom'\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
     assert(user.program == "fixture" && user.arguments == "debug\0");
@@ -4125,7 +4133,7 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     config.program.append(program);
     config.arguments.append("slow");
     config.tcp = true;
-    config.port_arg.append("--listen 127.0.0.1:{}");
+    config.port_arg.append("--listen 127.0.0.1:{}  --twice={}:{}  ");
     config.request.append("launch");
     config.params.append("{}");
     assert(dap::connect(config, root));

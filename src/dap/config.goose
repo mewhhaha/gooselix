@@ -258,7 +258,7 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
             c.error.append("Invalid debug adapter argument");
             return false;
         }
-        if c.tcp && c.port_arg.len == 0 {
+        if c.tcp && !c.has_port_arg && c.port_arg.len == 0 {
             c.error.append("TCP debug adapter requires a port-arg");
             return false;
         }
@@ -348,11 +348,18 @@ fn tcp_args(config: const Config&, port: i64, out: u8[>..]&) {
     // Session-local callers may supply a final argument without its
     // terminator, just as proc::spawn accepts for a stdio launch.
     if out.len > 0 && out[out.len-1] != 0 { out.push(0); }
-    for part in split(config.port_arg, ' ') {
-        if part.len == 0 { continue; }
-        let start = find(part, "{}");
-        if start >= 0 { format(out, part[..start], port, part[start + 2..]); }
-        else { out.append(part); }
-        out.push(0);
+    // helix-dap/src/client.rs::tcp_process replaces every occurrence,
+    // then splits on literal spaces, retaining even the last empty arg.
+    var i = 0;
+    while i < config.port_arg.len {
+        let c = config.port_arg[i];
+        if c == '{' && i+1 < config.port_arg.len && config.port_arg[i+1] == '}' {
+            format(out, port);
+            i += 2;
+        } else {
+            out.push(if c == ' ' { 0 } else { c });
+            i++;
+        }
     }
+    out.push(0);
 }
