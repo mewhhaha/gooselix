@@ -172,7 +172,7 @@ fn query_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
     let start = line_start(text,pos);
     if !query_indents_at(tree,text,pos,true) { return false; }
     let target = containment_accounting(tree,text,pos,true,tab_width,unit);
-    if heuristic == "tree-sitter" || target.opaque {
+    if heuristic == "tree-sitter" {
         render_indentation(text,target,style,tab_width,out);
         return true;
     }

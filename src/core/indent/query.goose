@@ -6,9 +6,9 @@ namespace hx;
 import std;
 import core.syntax.layer_range;
 import core.chars;
+import core.comment;
 import core.graphemes;
 import core.line_ending;
-import core.position;
 import core.syntax.layers;
 import core.syntax.query;
 import core.syntax.query_result;
@@ -27,7 +27,7 @@ const OPAQUE = 128;
 struct Indentation {
     levels: i64 = 0,
     anchor: i64 = -1,
-    opaque: bool = false,
+    prefix_start: i64 = -1,
 }
 struct IndentNode {
     flags: i64 = 0,
@@ -321,7 +321,10 @@ fn containment_accounting(tree: const IndentTree&, text: const u8[:], pos: i64, 
         node = item.parent;
         if flags == 0 && info.anchor < 0 { continue; }
         if (flags & OPAQUE) != 0 && item.start < start && pos < item.end {
-            return Indentation { anchor:first_non_whitespace(text,start),opaque:true, .. };
+            // An all-whitespace line contributes its full RopeSlice,
+            // including the terminator. Keep the start explicitly because
+            // the alignment may end at the beginning of the next line.
+            return Indentation { anchor:skip_space(text,start,end),prefix_start:start, .. };
         }
         let header = (flags & HEADER_SCOPE) != 0 && item.parent >= 0;
         let begin = if header { tree.nodes[item.parent].start } else { item.start };
@@ -347,6 +350,7 @@ fn containment_accounting(tree: const IndentTree&, text: const u8[:], pos: i64, 
 
 fn alignment_prefix(text: const u8[:], indent: Indentation) -> const u8[:] {
     if indent.anchor < 0 { return text[..0]; }
+    if indent.prefix_start >= 0 { return text[indent.prefix_start..indent.anchor]; }
     return text[line_start(text,indent.anchor)..indent.anchor];
 }
 

@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from core_indent import ROOT, corpus
 
 EXPECTED = {
+    "opaque": "f451b866d288bb722a06b7f10317c3e173c201bb744ce7973db558332948cbeb",
     "multilingual": "8d1d7cd9c9b3a8584d8e24d2b15b2496bf10ae91b7afd915edad65ce06a4d93f",
     "rust": "889301a7584e77f5ed93245d1327c47fc5185340a9fd77e98c414fb5586d2b16",
 }
@@ -80,6 +81,56 @@ def multilingual():
                     points.append(i)
             points.append(len(data))
             yield f"{lang}-{n}", lang, width, data, points
+
+
+def opaque():
+    # The tree-sitter heuristic renders whitespace to matching cell
+    # widths. Hybrid can reuse the literal prefix of a nonempty line.
+    templates = {
+        "rust": [
+            'fn x() {\n    let x = r#"\n%s\n    "#;\n}\n',
+            'fn x() {\n    let x = "\n%s\n    ";\n}\n',
+            "fn x() {\n    /*\n%s\n    */\n}\n",
+        ],
+        "python": ['if True:\n    x = """\n%s\n    """\n'],
+        "go": ["package main\nfunc f(){\n\tx := `\n%s\n`\n}\n"],
+    }
+    for lang, values in templates.items():
+        for index, template in enumerate(values):
+            for ending in ("\n", "\r\n"):
+                for line in [
+                    "",
+                    " ",
+                    "   ",
+                    "\t ",
+                    "\u2003",
+                    "\u200b",
+                    "\ufeff",
+                    "\u3000",
+                    "\t\u00a0",
+                    "\u2029",
+                    "   a",
+                    "\u200b  a",
+                    "\u2003  a",
+                    "\u00a0💻",
+                    "    \u200d a",
+                    "  \u0301a",
+                    "\u0085a",
+                    "\t\u180efoo",
+                ]:
+                    text = (template % line).replace("\n", ending)
+                    start = len(template.split("%s")[0].replace("\n", ending).encode())
+                    data = text.encode()
+                    points = [
+                        start + len(line[:i].encode()) for i in range(len(line) + 1)
+                    ]
+                    yield (
+                        f"{lang}-{index}-{start}",
+                        lang,
+                        0 if lang == "go" else 4,
+                        data,
+                        points,
+                    )
 
 
 def rust(base):
@@ -154,6 +205,7 @@ def main():
                 args.reference_dir.resolve(), work, env, "indent", NEWLINES
             )
         check("multilingual", multilingual(), env, reference)
+        check("opaque", opaque(), env, reference)
         if args.repo:
             check("rust", rust(corpus(args.repo.resolve(), work)), env, reference)
 
