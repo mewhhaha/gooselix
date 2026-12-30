@@ -296,8 +296,18 @@ fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "join_selections" || cmd == "join_selections_space" { join_selections(e,cmd == "join_selections_space"); }
     else if cmd == "align_selections" { align_selections(e); }
     else if starts_with(cmd,"rotate_selection_contents") || cmd == "reverse_selection_contents" { reorder(e,cmd); }
-    else if cmd == "undo" || cmd == "redo" || cmd == "earlier" || cmd == "later" {
-        travel(e,if cmd == "undo" || cmd == "earlier" { -count(e) } else { count(e) },cmd == "earlier" || cmd == "later");
+    else if cmd == "undo" || cmd == "redo" {
+        travel(e,if cmd == "undo" { -count(e) } else { count(e) },false,false,true);
+    } else if cmd == "earlier" || cmd == "later" {
+        // Alt-u and Alt-U visit consecutive chronological revisions.
+        // On a branch, the last inverse transaction can restore a
+        // different selection than a direct :earlier or :later jump.
+        let delta = if cmd == "earlier" { -1 } else { 1 };
+        for _ in count(e) {
+            let revision = e.docs[e.doc].revision;
+            travel(e,delta,true);
+            if e.docs[e.doc].revision == revision { break; }
+        }
     } else if cmd == "jump_forward" || cmd == "jump_backward" { jump(e,if cmd == "jump_forward" { count(e) } else { -count(e) }); }
     else if cmd == "save_selection" { push_jump(e); message(e,"Selection saved to jumplist"); }
     else { return false; }

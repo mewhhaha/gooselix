@@ -18,6 +18,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_history": "0ab81024b7d787dc4a0ed8b7f464ea3629665368209de7d4612b169ff315bda8",
     "multi_interactive": "6fd4e6bd78fa19358755b6bbece4d5ac48b4bf421234928ff7379a53011dc4c8",
     "multi_pending": "d18e3ac94c3c73a589c7dbec58d6a9104639e37011f0457c445c0bc9f8e43559",
     "multi_pending_follow": "4ae2e2859bc708058ba77fab84ffdb861abe352e199e15465b462afde17498d7",
@@ -351,6 +352,31 @@ def multi_reorder():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def multi_history():
+    rng = random.Random(199010)
+    texts = ["", "abc def\n\n  A\n\nB C\n\nD\n\nx\n", "a\r\n\r\nb\r\n", "🌿\nαβ\n", "abc"]
+    commands = [
+        "u", "U", "2u", "2U", "3u", "3U", "12u", "12U", "2<A-u>", "2<A-U>",
+        "3<A-u>", "3<A-U>", "12<A-u>", "12<A-U>", "100000000u", "100000000U",
+        ":earlier<space>1<ret>", ":later<space>1<ret>",
+        ":earlier<space>12<ret>", ":later<space>12<ret>",
+    ]
+    for i in range(2048):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng,text,i,rng.randint(1,4)) if text else [[0,0]]
+        keys = rng.choice(["","iA<esc>","aX<esc>","cX<esc>","iA<esc>iB<esc>iC<esc>"])
+        keys += rng.choice(["","u","U","uu","<A-u>","uix<esc>","uia<esc>u","uic<esc>iJ<esc>"])
+        if i%4 == 2:
+            keys += rng.choice(commands)
+        keys += rng.choice(commands)
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
         }
 
 
@@ -1390,6 +1416,7 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_history,
             multi_interactive,
             multi_pending,
             multi_pending_follow,

@@ -653,16 +653,21 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     return true;
 }
 
-fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false) {
+fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false,
+          require_all: bool = false) {
+    if delta > 0 && e.docs[e.doc].branch.pending {
+        message(e,"Already at newest change");
+        return;
+    }
     checkpoint(e);
-    let moved = hx::travel_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
+    let moved,complete = hx::travel_steps_mapped(e.history,e.docs[e.doc].branch,e.text,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before { map_view_positions(e.tree,e.views,e.doc,src,t,e.docs[e.doc].revision); }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
     };
-    if !moved {
+    if !moved || (require_all && !complete) {
         message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
-        return;
+        if !moved { return; }
     }
     changed(e);
     hx::index_lines(e.text,e.docs[e.doc].revision);

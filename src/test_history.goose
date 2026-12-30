@@ -67,6 +67,39 @@ fn batch(seed: rng&) {
     assert(text == after && primary == new_primary && ranges == new_ranges);
 }
 
+fn counted_travel() {
+    var text: u8[>..] = "x";
+    var ranges: hx::Range[>..] = [hx::range(0,1)];
+    var primary = 0;
+    var h = hx::History {};
+    var b = hx::new_history(h);
+    for value in ["a","b"] {
+        var t = hx::Transaction {};
+        hx::change(t,0,0,value);
+        hx::record(h,b,text,ranges,primary,t);
+        hx::apply_changes(text,ranges,primary,t);
+        hx::checkpoint(h,b,ranges,primary);
+    }
+    let undone,full = hx::travel_steps_mapped(h,b,text,ranges,primary,-3) { src,t,before => };
+    assert(undone && !full && text == "x");
+    let empty,done = hx::travel_steps_mapped(h,b,text,ranges,primary,-1) { src,t,before => };
+    assert(!empty && !done && text == "x");
+    let redo,complete = hx::travel_steps_mapped(h,b,text,ranges,primary,2) { src,t,before => };
+    assert(redo && complete && text == "bax");
+    let moved,reached = hx::travel_steps_mapped(h,b,text,ranges,primary,-1,true) { src,t,before => };
+    assert(moved && reached && text == "ax");
+    let later,all = hx::travel_steps_mapped(h,b,text,ranges,primary,100000000,true) { src,t,before => };
+    assert(later && !all && text == "bax");
+    assert(hx::travel(h,b,text,ranges,primary,-1));
+    var t = hx::Transaction {};
+    hx::change(t,0,0,"c");
+    hx::record(h,b,text,ranges,primary,t);
+    hx::apply_changes(text,ranges,primary,t);
+    assert(b.pending && text == "cax");
+    assert(!hx::travel(h,b,text,ranges,primary,1) && b.pending && text == "cax");
+    assert(hx::travel(h,b,text,ranges,primary,-1) && !b.pending && text == "ax");
+}
+
 fn cancelled_branch() {
     var text: u8[>..] = [];
     var ranges: hx::Range[>..] = [hx::point(0)];
@@ -115,6 +148,7 @@ fn jumps() {
 fn main() {
     var seed = rng { s: 71062 };
     for _ in 5000 { batch(seed); }
+    counted_travel();
     cancelled_branch();
     jumps();
     print("5000 randomized history batches, cancelled edits and jump navigation passed");

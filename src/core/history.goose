@@ -205,7 +205,7 @@ fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&,
     ensure_invariants(text,ranges,primary);
 }
 
-fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64 {
+fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64, bool {
     var id = b.current;
     let forward = delta > 0;
     let now = h.revisions[id].timestamp;
@@ -225,14 +225,19 @@ fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool
         } else { n -= 1; }
         id = next;
     }
-    return id;
+    return id,by_time || n == 0;
 }
 
-fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
+// Document::undo_redo_impl applies every available revision, then
+// reports whether the requested count was met. Keep these two results
+// separate so a partial undo still refreshes the editor and its views.
+fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
+    if delta == 0 { return false,true; }
+    if delta > 0 && b.pending { return false,false; }
     checkpoint(h,b,ranges,primary);
-    let goal = target_revision(h,b,delta,chronological,by_time);
-    if b.current == goal { return false; }
+    let goal,complete = target_revision(h,b,delta,chronological,by_time);
+    if b.current == goal { return false,false; }
     // A parent is always older than its children. Step the newer side up
     // until the two walks meet, reversing only the path to the destination.
     var up = b.current;
@@ -251,7 +256,15 @@ fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&
         replay(h,path.pop(),false,text,ranges,primary) { src,t,before => F(src,t,before) };
     }
     b.current = goal;
-    return true;
+    return true,complete;
+}
+
+fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
+          delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
+    let moved,_ = travel_steps_mapped(h,b,text,ranges,primary,delta,chronological,by_time) {
+        src,t,before => F(src,t,before)
+    };
+    return moved;
 }
 
 fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
