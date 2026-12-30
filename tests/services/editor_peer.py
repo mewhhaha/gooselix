@@ -235,6 +235,12 @@ def run(log):
             texts[file] = doc["text"]
             if file == uri:
                 reports = [dict(range=span(), severity=2, message="Rename this call", source="lint", code=73)]
+                if "MOTION_DIAGNOSTICS" in os.environ:
+                    for col in (3, 6, 9, 12):
+                        target = span()
+                        target["start"]["character"] = col
+                        target["end"]["character"] = col + 2
+                        reports.append(dict(range=target, severity=2, message=f"Diagnostic {col}", source="lint"))
                 if "PICKER_COLUMNS" in os.environ:
                     reports.append(dict(range=span(), severity=1, message="Adjacent failure", source="probe", code="E42"))
                     write(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",

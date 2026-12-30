@@ -34,6 +34,11 @@ def counted_edits(root):
     for key in ["j", "k", "x", "w", "C", "<A-C>", "%", "<lt>"]:
         check(root, "1000000000" + key, data=original, expected=original)
 
+    # Repeating a motion stops at a fixed point or skips full cycles.
+    check(root, "fa1000000000<A-.>d", data=b"abacad", expected=b"abd")
+    check(root, "miw1000000000<A-.>d", data=b"foo bar", expected=b" bar")
+    check(root, "[p1000000000<A-.>d", data=b"abc", expected=b"bc")
+
     # Count CRLF in the destination and all copies across the cursor set.
     crlf = b"a\r\nb\r\n"
     check(root, "8000000]<space>", data=crlf, expected=b"a\r\n" + b"\r\n"*8000000 + b"b\r\n")

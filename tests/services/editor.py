@@ -44,6 +44,25 @@ class Motions(Sandbox):
         self.assertTrue(self.snapshot(":diffg<ret>", path.name)["error"])
         self.assertEqual(path.read_text(), current)
 
+    def test_repeat_change_motion(self):
+        self.git("init", "--initial-branch=main")
+        source = "".join(f"{i}\nx\n" for i in range(7))
+        path = self.file("changes.txt", source.encode())
+        self.git("add", ".")
+        self.git("commit", "-m", "Original")
+        path.write_text(source.replace("x", "z"))
+        for keys, expected in (
+            ("2]g<A-.>", [14, 16]),          # Repeat the original count.
+            ("2]g2<A-.>", [22, 24]),
+            ("2]g2<A-.><C-o>", [14, 16]),   # Each step pushed its own jump.
+            ("ge2[g2<A-.>", [4, 2]),
+            ("jmig2j<A-.>", [6, 8]),         # The change text object repeats too.
+            ("jmag2j<A-.>", [6, 8]),
+            ("]g1000000000<A-.>", [26, 28]),
+        ):
+            self.assertEqual(self.snapshot(keys, path.name)["selections"], [expected], keys)
+        self.assertEqual(path.read_text(), source.replace("x", "z"))
+
     def test_changed_files(self):
         self.git("init", "--initial-branch=main")
         original = self.file("original.txt", b"first\n")
@@ -933,6 +952,23 @@ time.sleep(10)
         self.transcript("textDocument/documentSymbol")
         self.assertEqual(self.source.read_text(), "pclass\n")
 
+    def test_repeat_diagnostic_motion(self):
+        self.env["MOTION_DIAGNOSTICS"] = "1"
+        self.source.write_text("pr aa bb cc dd\n")
+        self.begin()
+        # A count on ]d still goes to the nearest diagnostic. A count
+        # on Alt-. repeats the original one-step motion that many times.
+        self.send(b"2]d2\x1b[46;3u:echo \"found-%{selection}-here\"\r")
+        self.expect(b"found-cc-here")
+        self.send(b"\x0f:echo \"previous-%{selection}-jump\"\r")
+        self.expect(b"previous-bb-jump")
+        # [d reverses the selection of bb since that diagnostic starts
+        # before the forward block cursor. Two repeats reach pr.
+        self.send(b"[d2\x1b[46;3ucfix\x1b[27u:wq\r")
+        self.finish()
+        self.transcript("didSave")
+        self.assertEqual(self.source.read_text(), "fix aa bb cc dd\n")
+
     def test_diagnostic_columns(self):
         self.env["PICKER_COLUMNS"] = "1"
         self.begin()
@@ -1143,7 +1179,21 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.begin_interleaved_save(b"stale\n")
         self.send(b":w --no-code-actions\r")
         self.expect(b"FORMATWAIT")
-        self.send(b"A changed\x1b[27u")
+        # A stale format request is cancelled at the next service tick.
+        # Send one edit so that its boundary cannot depend on the 2 ms
+        # input batch budget or on how this PTY read was fragmented.
+        self.send(b"A!\x1b[27u")
+        self.expect(b"SAVEDMAIN")
+        self.assertEqual(self.source.read_text(), "stale!\n")
+        log = self.finish_interleaved_save()
+        self.assertNotIn("textDocument/codeAction", log)
+        self.assertIn("textDocument/didChange", log)
+
+    def test_save_while_pasting(self):
+        self.begin_interleaved_save(b"stale\n")
+        self.send(b":w --no-code-actions\r")
+        self.expect(b"FORMATWAIT")
+        self.send(b"A\x1b[200~ changed\x1b[201~\x1b[27u")
         self.expect(b"SAVEDMAIN")
         self.assertEqual(self.source.read_text(), "stale changed\n")
         log = self.finish_interleaved_save()

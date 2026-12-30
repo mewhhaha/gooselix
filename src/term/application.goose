@@ -3,6 +3,7 @@
 namespace editor;
 import os;
 import core.chars;
+import core.selection;
 import core.syntax.transport;
 import view.document;
 import view.editor;
@@ -41,7 +42,27 @@ fn handle_request(e: Editor&) {
     cmd.append(e.request);
     arg.append(e.request_arg);
     e.request.clear();
-    if cmd == "accept" {
+    if cmd == "repeat_service_motion" {
+        // Each diagnostic or change motion sees the selections produced
+        // by the previous one and contributes its own jump, as it would
+        // when typed separately. Do not replay after switching buffers.
+        let times = e.request_count;
+        let doc = e.doc;
+        let revision = e.docs[doc].revision;
+        e.request_count = e.last_count;
+        var before: hx::Range[>..] = [];
+        for i in times {
+            let primary = e.primary;
+            if i+1 < times { before.clear(); before.append(e.ranges); }
+            if !invoke_service(e,arg,"") {
+                command_error(e,arg,"Unavailable in this buffer");
+                break;
+            }
+            if e.quit || e.doc != doc || e.docs[doc].revision != revision { break; }
+            if i+1 < times && primary == e.primary && before[..] == e.ranges[..] { break; }
+        }
+        e.request_count = times;
+    } else if cmd == "accept" {
         let i,ok = parse_int(arg);
         if ok { svc::accept(i); service_result(e); }
     } else if cmd == "dismiss" { svc::dismiss(); }

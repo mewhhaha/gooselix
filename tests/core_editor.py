@@ -24,6 +24,7 @@ from core_syntax import EXAMPLES
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("text", "selections", "index", "mode", "status")
 EXPECTED = {
+    "syntax_repeat": "64d1cccc6c292d4704eab9cc73e7f7975a059a335450302953d9579d8141b3bc",
     "word": "322c9489701771602539665673d7bc7353857d4cd9ee3b6a621e11d9139cdd26",
     "syntax": "2597fcd13fd726f6c9d3f990b0b7fe4656cb2d470c40462697cf6d7cb8e22615",
     "comments": "33ae9b9aacd54bc7579074871e3828176b7cf781be287d658b7fb5342690eac2",
@@ -202,6 +203,37 @@ def multi_ranges(rng, text, i, count):
 
 
 # fmt: off
+def syntax_repeat():
+    rng = random.Random(396024)
+    examples = [
+        ("rust", "".join(f"// fn {i}\nfn f{i}(arg: u32, mut y: u8) {{ let q = arg; }}\n" for i in range(10))),
+        ("python", "".join(f"class C{i}:\n    def f(self, a, b):\n        return a + b\n\n" for i in range(8))),
+        ("javascript", "".join(f"// fn {i}\nfunction f{i}(x, y) {{ return x + y; }}\n" for i in range(10))),
+        ("html", "<body>\n" + "".join(f"<section><p>{i}</p><p>word</p></section>\n" for i in range(8)) + "</body>\n"),
+    ]
+    steps = [
+        "]f", "[f", "]a", "[a", "]x", "[x", "]t", "[t", "]c", "[c",
+        "maf", "mif", "maa", "mat", "max", "<A-o>", "<A-i>", "<A-n>", "<A-p>", "<A-a>",
+        "<A-o><A-i>", "<A-o><A-o><A-i>", "<A-n><A-o>", "<A-n><A-p>",
+    ]
+    for language, text in examples:
+        for i in range(384):
+            ranges = multi_ranges(rng, text, i, rng.randint(1, 4))
+            keys = f":lang<space>{language}<ret>" + rng.choice(["", "v"])
+            keys += rng.choice(["", "2", "3"]) + rng.choice(steps)
+            keys += rng.choice(["", "", "h", "l", ";", "v", "gg", "ge", "<esc>"])
+            keys += rng.choice(["", "", "2", "5"]) + "<A-.>"
+            if i % 4 == 0:
+                keys += rng.choice(["<C-o>", "<A-i>", "<A-.>", "v<A-.>"])
+            yield {
+                "input": text,
+                "ranges": ranges,
+                "primary": rng.randrange(len(ranges)),
+                "keys": keys,
+                "commands": True,
+            }
+
+
 def multi_comments():
     rng = random.Random(54512)
     cases = []
@@ -348,6 +380,7 @@ def main():
             ("edit", 3800, EDIT, EDIT_KEYS),
         ]:
             check(name, scenarios(count, documents, keys), differential, oracle, work)
+        check("syntax_repeat", list(syntax_repeat()), differential, oracle, work)
         check("comments", multi_comments(), differential, oracle, work)
 
 

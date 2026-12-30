@@ -39,6 +39,25 @@ import core.transaction;
 import core.selection;
 import os;
 
+fn repeat_motion_tests() {
+    // At the start of the buffer, [p keeps flipping the first range.
+    // Alt-. must preserve that alternation, even for an enormous count.
+    for keys,i in [
+        "[p100000000<A-.>", "[p99999999<A-.>", "fz100000000<A-.>",
+    ] {
+        var config = editor::Config {};
+        var history = hx::History {};
+        var registers = reg::Registers {};
+        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        editor::init(e);
+        editor::switch(e,editor::new_buffer(e,"","abc\n"));
+        assert(editor::run_keys(e,keys));
+        assert(e.ranges.len == 1 && e.primary == 0);
+        assert(e.ranges[0] == (if i == 0 { hx::range(1,0) } else { hx::range(0,1) }));
+        editor::release(e);
+    }
+}
+
 fn search_cycle_tests() {
     // All four commands wrap through three matches. A count of 100
     // million has one step left over after the last complete pass.
@@ -380,6 +399,7 @@ fn popup_keys() {
 }
 
 fn main() {
+    repeat_motion_tests();
     search_cycle_tests();
     popup_keys();
     picker_rescore_tests();

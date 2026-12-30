@@ -18,6 +18,7 @@ from unittest.mock import patch
 from core_editor import ROOT, check, multi_ranges, positions
 
 EXPECTED = {
+    "multi_repeat": "1fe17d5101321956107b0d17fc34da9e963cb7ba5b8eeb84ad2bc8df191cde8c",
     "multi_flag_edits": "7477042945a4aa2bfcdb51330b9bd6c2ebbf0fbc027d1bebbf3acfb2109ff019",
     "multi_flags": "0dca2ae5ab17fd8dfe2e0e17cc7a25a071d6f234dfe437c2d299cc97b6ce90f5",
     "multi_sticky": "b8c63b56433a77031db481348031ce8e374a02c2f5d57cae0f82f4cbde8ef50d",
@@ -346,6 +347,35 @@ def multi_reorder():
             "primary": rng.randrange(len(pairs)),
             "keys": keys,
             "keymap": keymap,
+        }
+
+
+def multi_repeat():
+    rng = random.Random(623478)
+    texts = [
+        "abc def\n\n  A\n\n\nB C\n\nD\n\nx\n", "a\r\n\r\nb\r\n\r\naba\r\n\r\nabc\r\n",
+        "a(a(a)a)a [a] a\n\na b a\n\nabbbcaade\n", "🇦🇧🇨🇨🇦\n\n🇦🇧🇨🇨🇦\n\n👩‍👩‍👧‍👦\n",
+        "ábáábábác\t\n\n\n\n\n", "a b c\n" * 7, "a\n\n" * 24,
+        "0abcdefg\n\n1abcdefg\n\n2abcdefg\n\n3abcdefg\n\n4abcdefg\n\n5abcdefg",
+    ]
+    first = [
+        "fa", "Fa", "ta", "Ta", "f<ret>", "T<ret>", "f🇧", "F🇨", "f\u0301", "f0", "miw", "maw",
+        "mip", "map", "mi(", "ma(", "mam", "mim", "[p", "]p", "[p", "]p", "[f", "]f",
+        "<A-o>", "<A-i>", "<A-n>", "<A-p>", "<A-a>", "<A-I>", "<A-N>", "<A-P>",
+    ]
+    for i in range(4096):
+        text = rng.choice(texts)
+        ranges = multi_ranges(rng, text, i, rng.randint(1, 8))
+        keys = rng.choice(["", "", "v"]) + rng.choice(["", "", "2", "3"]) + rng.choice(first)
+        keys += rng.choice(["", "", "h", "l", "w", "v", ";", "j", "k", "mm", "x", "<esc>", "gg", "ge", "fa]p", "Fa[p", "miw]p", "miw[p"])
+        keys += rng.choice(["", "", "2", "5", "17"]) + "<A-.>"
+        if i % 4 == 1:
+            keys += rng.choice(["d", "u", "<A-.>", "v<A-.>", "w<A-.>", "<esc>"])
+        yield {
+            "input": text,
+            "ranges": ranges,
+            "primary": rng.randrange(len(ranges)),
+            "keys": keys,
         }
 
 
@@ -1241,6 +1271,7 @@ def main():
             multi_align,
             multi_lines,
             multi_sticky,
+            multi_repeat,
             multi_flags,
             multi_flag_edits,
             multi_reorder,

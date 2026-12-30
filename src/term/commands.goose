@@ -43,14 +43,62 @@ fn remember(e: Editor&, cmd: const u8[:], ch: i64) {
     e.last_count = count(e);
 }
 
+fn is_service_motion(cmd: const u8[:]) -> bool {
+    cmd == "goto_next_diag" || cmd == "goto_prev_diag" ||
+    cmd == "goto_next_change" || cmd == "goto_prev_change" || cmd == "select_change"
+}
+
+// Editor::apply_motion captures the count of the original motion. A
+// count on Alt-. repeats that whole operation on the current selection.
 fn repeat_motion(e: Editor&) {
     if e.last_motion.len == 0 { return; }
     var cmd: u8[>..] = [];
     cmd.append(e.last_motion);
-    for _ in count(e) {
+    if is_service_motion(cmd) {
+        request(e,"repeat_service_motion",cmd);
+        return;
+    }
+    let times = count(e);
+    let outer = e.count;
+    e.count = e.last_count;
+    defer { e.count = outer; }
+    // Brent's cycle detection needs one snapshot. A paragraph motion
+    // at the start of the buffer can alternate the direction of its first
+    // selection even though the cursor no longer moves. Shrink can also
+    // consume an expansion stack entry while preserving the same ranges.
+    var before: hx::Range[>..] = [];
+    var remaining = times;
+    var primary = -1;
+    var depth = -1;
+    var span = 0;
+    var power = 1;
+    while remaining > 0 {
+        if span == 0 && remaining > 1 {
+            before.clear();
+            before.append(e.ranges);
+            primary = e.primary;
+            depth = e.syntax_stack.len;
+        }
         if is_find(cmd) { find_motion(e,cmd,e.last_char,e.last_count); }
-        else if starts_with(cmd,"select_textobject_") { select_object(e,e.last_char,ends_with(cmd,"around"),e.last_count); }
-        else { let _ = syntax_command(e,cmd); }
+        else if starts_with(cmd,"select_textobject_") {
+            select_object(e,e.last_char,ends_with(cmd,"around"),e.last_count);
+        } else if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" {
+            let _ = motion(e,cmd);
+        } else { let _ = syntax_command(e,cmd); }
+        remaining -= 1;
+        if remaining == 0 { break; }
+        span += 1;
+        if e.primary == primary && e.syntax_stack.len == depth && before[..] == e.ranges[..] {
+            if span == 1 { break; }
+            // Syntax jumps remember every distinct step. Keep enough
+            // complete final steps to replace the bounded jump list.
+            var tail = 0;
+            if starts_with(cmd,"goto_") && !ends_with(cmd,"_paragraph") {
+                tail = min(remaining,e.jumps[e.tree.focus].entries.cap);
+            }
+            remaining = tail+(remaining-tail)%span;
+        }
+        if span == power { span = 0; power *= 2; }
     }
 }
 
@@ -119,7 +167,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         }
     } else if starts_with(cmd,"surround_") { surround(e,cmd,ch); }
     else if starts_with(cmd,"select_textobject_") {
-        if ch == 'g' { request(e,"select_change",""); }
+        if ch == 'g' { remember(e,"select_change",ch); request(e,"select_change",""); }
         else { select_object(e,ch,ends_with(cmd,"around"),count(e)); remember(e,cmd,ch); }
     } else if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
         let mode = e.mode;
@@ -165,7 +213,16 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         return;
     }
     if insert_command(e,cmd) || motion(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
-       edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) { return; }
-    if keys::static_id(cmd) >= 0 { request(e,cmd,""); }
+       edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) {
+        if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" { remember(e,cmd,-1); }
+        return;
+    }
+    if is_service_motion(cmd) {
+        remember(e,cmd,-1);
+        request(e,cmd,"");
+        // Helix moves to the nearest diagnostic regardless of a count
+        // on ]d or [d. A count on Alt-. still repeats that single move.
+        if ends_with(cmd,"_diag") { e.request_count = 1; e.last_count = 1; }
+    } else if keys::static_id(cmd) >= 0 { request(e,cmd,""); }
     else { fail(e,"Unknown command"); }
 }
