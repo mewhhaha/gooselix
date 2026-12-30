@@ -231,6 +231,58 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.env["PATH"] = str(bin_dir)
         self.assertIn("Git is required", self.command("-g", "build", rc=1))
 
+    def test_long_grammar_checkout(self):
+        for size in (65, 252, 253):
+            name = "g" * size
+            self.env["GOOSELIX_GRAMMARS"] = name
+            self.config.write_text(self.grammar(name))
+            with self.subTest(length=size):
+                if size > 252:
+                    self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
+                else:
+                    self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+                    self.assertEqual((self.sources / name / "version").read_text(), "first\n")
+
+    @unittest.skipUnless(os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME"), "needs the parser runtime")
+    def test_long_native_grammar(self):
+        grammars = Path(os.environ["GOOSELIX_TEST_GRAMMAR_RUNTIME"]) / "grammars"
+        shutil.copytree(grammars / "sources" / self.vendor.parent.name / "vendor",
+                        self.vendor, dirs_exist_ok=True)
+        parser = self.root / "sample/src"
+        shutil.copytree(grammars / "sources/html/src", parser)
+        name = "g" * 252
+        alias = "🐝" * 40
+        source = parser / "parser.c"
+        source.write_text(f"#define tree_sitter_html tree_sitter_{name}\n" + source.read_text())
+        self.env.update(GOOSELIX_GRAMMARS=name, NO_COLOR="1")
+        self.config.write_text(
+            f"[[grammar]]\nname='{name}'\nsource={{path='sample'}}\n"
+            f"[[language]]\nname='{alias}'\nscope='source.example'\nfile-types=['custom']\n"
+            f"grammar='{name}'\n"
+        )
+        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        target = self.sources.parent / f"{name}.so"
+        previous = target.stat().st_ino
+        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        self.assertEqual(target.stat().st_ino, previous)
+        self.assertIn("Tree-sitter parser: ✓", self.command("--health", alias))
+        self.file("test.custom", b"<section>text</section>\n")
+        result = self.snapshot("ll<A-o>cX<esc>", "test.custom")
+        self.assertEqual(result["language"], alias)
+        self.assertEqual(result["text"], "<X>text</section>\n")
+
+        # A fixed injection marker can be longer than a capture name.
+        # Both profiles use this same grammar but have independent pairs.
+        child = "embedded_" + "β" * 70
+        with self.config.open("a") as out:
+            out.write(f"[[language]]\nname='{child}'\nscope='source.embedded'\nfile-types=[]\n"
+                      f"grammar='{name}'\nauto-pairs={{'?'='!'}}\n")
+        self.file(f"runtime/queries/{alias}/injections.scm",
+                  f'((script_element (raw_text) @injection.content) (#set! injection.language "{child}"))'.encode())
+        self.file("test.custom", b"<script>    </script>\n")
+        self.assertEqual(self.snapshot("9li?<esc>", "test.custom")["text"], "<script> ?!   </script>\n")
+        self.assertEqual(self.snapshot("i?<esc>", "test.custom")["text"], "?<script>    </script>\n")
+
     def compilers(self):
         # Record actual compiler invocations without downloading the native
         # runtime. Save the helper's stdin instead of linking a parser host.

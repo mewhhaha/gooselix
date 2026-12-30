@@ -29,8 +29,11 @@ const BINDINGS = "tree-house-bindings-0.3.2";
 const ARCHIVE = "https://static.crates.io/crates/tree-house-bindings/tree-house-bindings-0.3.2.crate";
 const DIGEST = "6f5d0eed0db98578618e598b8f6f413f7c172bade1f12f8242d71c38dd5deb0f";
 
+// Linux allows 255 bytes per component. Leave room for the .so suffix.
+const MAX_NAME = 252;
+
 struct Source {
-    name: u8[..64] = "",
+    name: u8[..MAX_NAME] = "",
     remote: u8[..1024] = "",
     rev: u8[..128] = "",
     subpath: u8[..512] = "",
@@ -44,7 +47,7 @@ root struct Plan {
 }
 
 fn identifier(name: const u8[:]) -> bool {
-    if name.len == 0 || name.len > 64 || name[0] == '.' || name[0] == '-' { return false; }
+    if name.len == 0 || name.len > MAX_NAME || name[0] == '.' || name[0] == '-' { return false; }
     for ch in name {
         if !ascii::is_alnum(ch) && ch != '-' && ch != '_' && ch != '+' && ch != '.' { return false; }
     }
@@ -260,7 +263,7 @@ fn fetch(source: const Source&, dir: const u8[:]) -> bool {
 
 fn temporary(name: const u8[:]) -> u8[>..] {
     var tmp: u8[>..] = [];
-    format(tmp,name,".",unix::hx_pid(),".",clock_ns(),".tmp");
+    format(tmp,path::parent(name),"/.gooselix-",unix::hx_pid(),".",clock_ns(),".tmp");
     return tmp;
 }
 
@@ -301,7 +304,13 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     var lib: u8[>..] = [];
     format(lib,dest,"/",source.name,".so");
     var stamp_path: u8[>..] = [];
-    format(stamp_path,lib,".stamp");
+    // A valid shared object filename may leave no room for a stamp
+    // suffix and the temporary filename used for atomic replacement.
+    if source.name.len > 192 {
+        format(stamp_path,dest,"/.gooselix-");
+        wrt::sha256_hex(source.name,stamp_path);
+        stamp_path.append(".stamp");
+    } else { format(stamp_path,lib,".stamp"); }
     var inputs = Inputs {};
     input_name(inputs,parser);
     // A local path may already point at the dialect subdirectory.

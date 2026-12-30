@@ -555,6 +555,11 @@ the same typed TOML parser and three-level merge. An entry with just a
 grammar name inherits its source. Specifying a source replaces the entire
 previous source, so a local path can override a Git checkout. Both inline
 arrays and `[[grammar]]` tables are supported.
+Grammar library identifiers allow ASCII letters, digits, `_`, `+`, `-` and
+`.`. They must not start with a dot or a hyphen. They can use up to 252
+bytes, leaving room for `.so`. A language name can contain Unicode and
+select a library by setting `grammar`.
+
 The builder checks the parser, selected scanner, headers under `src` and
 ancestor `common` directories, including shared headers beside a local
 dialect. A build stamp records content digests, compiler paths, sizes,

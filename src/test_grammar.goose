@@ -56,6 +56,11 @@ fn main() {
     assert(grammar::selected(labels,"rust,go","") && grammar::selected(labels,"",""));
     assert(!grammar::selected(labels,"rust","") && !grammar::selected(labels,"x",""));
     assert(!grammar::identifier("βeta") && !grammar::identifier("---"));
+    var name: u8[>..] = [];
+    name.resize(252,'x');
+    assert(grammar::identifier(name));
+    name.push('x');
+    assert(!grammar::identifier(name));
     print("Grammar configuration tests passed");
     if arg_count() > 1 {
         var action: u8[>..] = [];
