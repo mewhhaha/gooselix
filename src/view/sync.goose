@@ -58,6 +58,7 @@ fn sync_services(e: Editor&) {
                              e.config.display_messages,e.config.display_progress,e.config.hint_limit);
             svc::color_options(e.config.view.color_swatches || e.config.view.color_values);
             svc::set_enabled(e.config.lsp,e.config.display_hints);
+            if e.config_changed { svc::defer_inlays(e.config.idle_timeout); }
             svc::completion_options(e.config.completion_replace,e.config.preview_completion);
             svc::workspace_roots(e.config.workspace_roots);
             svc::set_completion(e.config.word_completion,e.config.path_completion,e.config.word_trigger,!e.headless);

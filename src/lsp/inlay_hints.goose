@@ -16,6 +16,20 @@ struct InlayWindow {
 var inlay_windows: InlayWindow[>..] = [];
 var hints = lsp::Inlays {};
 
+// EditorView resets the idle timer on input. Keep the existing mapped
+// hints while the cursor is moving, and request only the final viewport.
+var inlay_idle = event::Debounce {};
+
+fn defer_inlays(delay: i64) {
+    if !inlay_hints || !lsp_enabled { event::dismiss(inlay_idle); return; }
+    event::schedule(inlay_idle, rpc::now(), delay);
+}
+
+fn inlay_timeout(timeout: i64) -> i64 {
+    if !inlay_hints || !lsp_enabled || inlay_idle.deadline < 0 { return timeout; }
+    clamp(inlay_idle.deadline - rpc::now(), 0, timeout)
+}
+
 fn cancel_inlay(win: InlayWindow) {
     if win.pending <= 0 { return; }
     for c in connections {
@@ -155,6 +169,7 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
 
 fn poll_inlays() {
     if !inlay_hints || !lsp_enabled { return; }
+    if inlay_idle.deadline >= 0 && !event::due(inlay_idle, rpc::now()) { return; }
     for old, i in inlay_windows {
         let next = update_inlay(old);
         inlay_windows[i] = next;

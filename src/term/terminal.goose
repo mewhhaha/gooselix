@@ -269,6 +269,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:], use_frame: bool = t
     // part of the editor view and forwards its pointer events to it.
     if (e.picker.len != 0 && !e.service_dialog) || e.prompt_kind.len > 0 { return; }
     if kind != "move" {
+        svc::defer_inlays(e.config.idle_timeout);
         // The null-key dismissal in handle_non_key_input cancels a
         // partial binding while retaining a sticky parent such as Z.
         var sticky: u8[>..] = [];
@@ -382,6 +383,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, p
                 paste_at = bytes.len-offset-tui::PASTE_END.len+1;
                 break;
             }
+            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
             pasted(e,bytes[start..scan+stop]);
             paste_at = 0;
             offset = scan+stop+tui::PASTE_END.len;
@@ -401,6 +403,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, bytes: u8[>..]&, final: bool, p
         else if key.len > 0 {
             frame.provisional_mouse = false;
             frame.provisional = false;
+            if e.picker.len == 0 && e.prompt_kind.len == 0 { svc::defer_inlays(e.config.idle_timeout); }
             dispatch(e,key);
         }
         offset += n;
@@ -439,6 +442,7 @@ fn interactive(e: Editor&) -> bool {
     geometry(e,tty);
     e.async_writes = true;
     sync_services(e);
+    svc::defer_inlays(e.config.idle_timeout);
     var out: u8[>..] = [];
     var input: u8[>..] = [];
     var buf: u8[32768] = [0;32768];
@@ -483,6 +487,7 @@ fn interactive(e: Editor&) -> bool {
         var timeout = if escape { 22 } else { 40 };
         timeout = save_timeout(e,timeout);
         timeout = svc::incoming_timeout(timeout);
+        timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::words_pending() || shell::running() { timeout = min(timeout,5); }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();

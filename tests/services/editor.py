@@ -456,6 +456,29 @@ display-color-values = {value}
                 if provider == "primary":
                     self.assertGreaterEqual(log.count("hint " + name), 2, log)
 
+    def test_inlay_idle_timeout(self):
+        self.annotation_server()
+        config = self.root / "config/helix/config.toml"
+        config.write_text("[editor]\nidle-timeout = 500\n" + config.read_text())
+        self.source.write_text("".join(f"row-{i} #112233\n" for i in range(120)))
+        self.start(self.source.name)
+        self.wait_row("T:MAIN row-0 ■ #112233")
+        # A quick round trip must not send a request for the transient
+        # viewport or discard the first page's still-useful labels.
+        self.send(b"ge")
+        self.expect(b"row-119")
+        self.send(b"gg")
+        self.wait_row("T:MAIN row-0 ■ #112233")
+        start = time.monotonic()
+        self.send(b"ge")
+        self.expect(b"WAITINGVIEW")
+        self.assertGreaterEqual(time.monotonic() - start, 0.4)
+        self.send(b":qa!\r")
+        self.finish()
+        log = (self.root / "primary.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(log.count("hint main.rs"), 2, log)
+
     def test_inlay_scroll(self):
         self.annotation_server()
         self.source.write_text("".join(f"row-{i} #112233\n" for i in range(120)))
