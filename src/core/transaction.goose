@@ -276,8 +276,6 @@ fn map_ranges<T>(text: const u8[:], t: const T&, ranges: Range[:], originals: co
     }
 }
 
-// One memmove for ordinary typing. For many cursors build the new text in
-// a single forward pass instead of shifting the tail once per selection.
 // A contiguous view of the active buffer. Small edits in the first
 // half can move the shorter prefix, keeping the large suffix in place.
 // A zero limit retains the ordinary standalone growable-array behavior.
@@ -300,18 +298,25 @@ fn load_window(storage: u8[>..]&, w: TextWindow&, text: const u8[:], limit: i64)
     storage.append(text);
 }
 
+// An unchanged run preceded by an edit of net size "shift" can stay in
+// the same storage if we move the start of the logical document by -shift.
+// Refill the prefix only when the previous reserve is exhausted.
+fn window_start(w: TextWindow, length: i64, size: i64, shift: i64) -> i64 {
+    let room = min(2*FRONT_BYTES,max(0,w.limit-size));
+    if shift != 0 && length >= LARGE_DOCUMENT && room > 0 && abs(shift) <= FRONT_BYTES {
+        let target = w.start-shift;
+        return if target >= 0 && target <= room { target } else { min(FRONT_BYTES,room) };
+    }
+    min(w.start,room)
+}
+
 fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
     let delta = data.len - (last-first);
     let old = w.start;
     let length = storage.len-old;
     let size = length+delta;
-    let room = min(2*FRONT_BYTES,max(0,w.limit-size));
-    var start = min(old,room);
-    if delta != 0 && length >= LARGE_DOCUMENT && first < length-last &&
-       room > 0 && abs(delta) <= FRONT_BYTES {
-        let target = old-delta;
-        start = if target >= 0 && target <= room { target } else { min(FRONT_BYTES,room) };
-    }
+    let wanted = if first < length-last { delta } else { 0 };
+    let start = window_start(w,length,size,wanted);
 
     // Move leftward gaps first, then rightward gaps in the reverse
     // order. If the suffix stays put the only copy is the prefix.
@@ -334,48 +339,72 @@ fn apply_in_window(storage: u8[>..]&, w: TextWindow&, t: const Transaction&) {
         replace_span(storage,w,op.start,op.end,t.data[op.a..op.b]);
         return;
     }
-    let length = storage.len-w.start;
-    if w.start > 0 && storage.len+t.offset > w.limit {
-        storage[..length].move_from(storage[w.start..]);
-        storage.pop_n(w.start);
-        w.start = 0;
-    }
-    if t.offset > 0 { storage.resize(storage.len+t.offset,0); }
-    move_gaps(storage[w.start..],length,t);
-    if t.offset < 0 { storage.pop_n(-t.offset); }
+    replace_edits(storage,w,t.edits,t.data,t.offset);
 }
 
-fn move_gaps(text: u8[:], length: i64, t: const Transaction&) {
-    // The gaps between edits are the only original bytes we need.
-    // Move gaps whose destination is to the left in ascending order,
-    // and those moving to the right in descending order. Destinations
-    // are disjoint and ordered. A gap moving left cannot cover the
-    // source of an earlier gap moving right, or vice versa.
+// Keep an unchanged majority of the original file stationary. This may
+// be the tail after a block of cursors or an interior span between them.
+fn retained_shift(length: i64, edits: const Edit[:], delta: i64) -> i64 {
+    if length < LARGE_DOCUMENT || edits[0].start >= length/2 { return 0; }
+    if edits[edits.len-1].end < length/2 { return delta; }
+    var end = 0;
     var shift = 0;
-    var start = 0;
-    for op in t.edits {
-        if shift < 0 && start < op.start {
-            text[start+shift..op.start+shift].move_from(text[start..op.start]);
+    for op in edits {
+        if op.start-end > length/2 { return shift; }
+        shift += op.b-op.a-(op.end-op.start);
+        end = op.end;
+        if end >= length/2 { break; }
+    }
+    0
+}
+
+fn replace_edits(storage: u8[>..]&, w: TextWindow&, edits: const Edit[:], data: const u8[:], delta: i64) {
+    if edits.len == 0 { return; }
+    let old = w.start;
+    let length = storage.len-old;
+    let size = length+delta;
+    let shift = if w.limit > 0 { retained_shift(length,edits,delta) } else { 0 };
+    let start = window_start(w,length,size,shift);
+    let past = start+size;
+    if past > storage.len { storage.resize(past,0); }
+    move_gaps(storage,old,start,length,edits,data);
+    if past < storage.len { storage.pop_n(storage.len-past); }
+    w.start = start;
+}
+
+fn move_gaps(text: u8[:], old: i64, dest: i64, length: i64, edits: const Edit[:], data: const u8[:]) {
+    // All coordinates below are absolute positions in storage. Move gaps
+    // whose destination is to the left in ascending order, and those moving
+    // to the right in descending order. Destinations are disjoint and ordered.
+    // A gap moving left cannot cover an earlier gap moving right or vice versa.
+    var shift = dest-old;
+    var start = old;
+    for op in edits {
+        let past = old+op.start;
+        if shift < 0 && start < past {
+            text[start+shift..past+shift].move_from(text[start..past]);
         }
         shift += op.b-op.a-(op.end-op.start);
-        start = op.end;
+        start = old+op.end;
     }
-    if shift < 0 && start < length {
-        text[start+shift..length+shift].move_from(text[start..length]);
+    var end = old+length;
+    if shift < 0 && start < end {
+        text[start+shift..end+shift].move_from(text[start..end]);
     }
-    var end = length;
-    for i in t.edits.len {
-        let op = t.edits[t.edits.len-1-i];
-        if shift > 0 && op.end < end {
-            text[op.end+shift..end+shift].move_from(text[op.end..end]);
+    for i in edits.len {
+        let op = edits[edits.len-1-i];
+        let first = old+op.end;
+        if shift > 0 && first < end {
+            text[first+shift..end+shift].move_from(text[first..end]);
         }
         // Every untouched gap to our left either already moved, or
         // ends before this replacement in both coordinate systems.
-        let past = op.end+shift;
+        let past = first+shift;
         shift -= op.b-op.a-(op.end-op.start);
-        if op.b > op.a { text[op.start+shift..past].move_from(t.data[op.a..op.b]); }
-        end = op.start;
+        end = old+op.start;
+        if op.b > op.a { text[end+shift..past].move_from(data[op.a..op.b]); }
     }
+    if shift > 0 && old < end { text[dest..end+shift].move_from(text[old..end]); }
 }
 
 fn apply_text(text: u8[>..]&, t: const Transaction&) {

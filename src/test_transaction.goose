@@ -110,6 +110,19 @@ fn check_spans(original: const u8[:], t: Transaction&) {
     assert(text == expected);
     hx::apply_text(text,inverse);
     assert(text == original);
+
+    // Independent start positions exercise every sign combination of
+    // prefix, intermediate and tail shifts, including empty results.
+    for source in [0,17,40] {
+        let target = 40-source;
+        text.clear();
+        text.resize(max(source+original.len,target+expected.len),'#');
+        text[source..source+original.len].move_from(original);
+        hx::move_gaps(text,source,target,original.len,t.edits,t.data);
+        assert(text[target..target+expected.len] == expected);
+        hx::move_gaps(text,target,source,expected.len,inverse.edits,inverse.data);
+        assert(text[source..source+original.len] == original);
+    }
 }
 
 // Mix shrinking and growing spans so the cumulative byte shift crosses
@@ -356,6 +369,38 @@ fn window_spans() {
     }
 }
 
+fn scattered_edits() {
+    var base: u8[>..] = [];
+    base.resize(hx::LARGE_DOCUMENT+4096,0);
+    for &byte,i in base { byte = ('a'+i%26) as u8; }
+    var storage: u8[>..] = [];
+    var w = hx::TextWindow {};
+    for outside in [false,true] {
+        for erase in [false,true] {
+            hx::load_window(storage,w,base,base.len+2*hx::FRONT_BYTES);
+            var t = hx::Transaction {};
+            let right = if outside { base.len-30 } else { 350 };
+            let width = if erase { 4 } else { 0 };
+            hx::change(t,7,7+width,"xy");
+            hx::change(t,17,17+width,"z");
+            hx::change(t,right,right+1,"🐈");
+            let shift = if outside { 3-2*width } else { 6-2*width };
+            assert(hx::prepare(t,base.len));
+            var inverse = hx::Transaction {};
+            hx::invert(base,t,inverse);
+            hx::apply_in_window(storage,w,t);
+            assert(w.start == hx::FRONT_BYTES-shift);
+            assert(storage[20000..30000] == base[20000-hx::FRONT_BYTES..30000-hx::FRONT_BYTES]);
+            let text = storage[w.start..];
+            assert(text[7..9] == "xy" && text[19-width] == 'z');
+            let at = right+3-2*width;
+            assert(text[at..at+4] == "🐈");
+            hx::apply_in_window(storage,w,inverse);
+            assert(w.start == hx::FRONT_BYTES && storage[w.start..] == base);
+        }
+    }
+}
+
 fn window_history() {
     var storage: u8[>..] = [];
     storage.resize(hx::LARGE_DOCUMENT,'x');
@@ -391,6 +436,7 @@ fn window_history() {
 fn main() {
     editing();
     window_spans();
+    scattered_edits();
     window_history();
     arena_edits();
     bounded_edits();

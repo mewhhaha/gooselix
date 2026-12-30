@@ -87,7 +87,8 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
         start = time.monotonic()
         process = subprocess.Popen([editor, "-c", root / "config.toml", filename],
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
-        screen = Frames() if length is not None else None
+        multi = place == "edges" or place.startswith("top-")
+        screen = Frames() if length is not None or multi else None
         frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
         if length is not None:
@@ -100,7 +101,25 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
                   f"range {min(samples):6.2f} - {max(samples):6.2f} ms", flush=True)
             return True
         enter = b"li" if python else b"i"
-        frame(master, enter if place == "start" else b"geA")
+        cursors = []
+        if place == "edges":
+            # The first and last text characters, separated by the entire file.
+            cursors = [0, size * len(MIB) - 2]
+            enter = b"%s@\ri"
+        elif place.startswith("top-"):
+            n = int(place[4:])
+            cursors = [i * 64 for i in range(n)]
+            enter = f"{n - 1}Ci".encode()
+        elif place == "end":
+            enter = b"geA"
+        frame(master, enter, screen)
+        if multi:
+            for _ in range(10):
+                if "INS" in "".join(screen.rows[26]):
+                    break
+                frame(master, screen=screen)
+            else:
+                raise RuntimeError("Editor did not enter insert mode")
         before = python_parsers(process.pid) if runtime else set()
         keys = bytes(65 + i % 26 for i in range(count))
         samples = [frame(master, bytes([key])) for key in keys]
@@ -109,7 +128,14 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
         if process.wait(timeout=30):
             raise RuntimeError(f"Editor failed with exit status {process.returncode}")
         with (root / filename).open("rb") as f:
-            if place == "end":
+            if cursors:
+                assert os.fstat(f.fileno()).st_size == size * len(MIB) + len(keys) * len(cursors), place
+                for i, cursor in enumerate(cursors):
+                    f.seek(cursor + len(keys) * i)
+                    marker = b"@" if place == "edges" else b"x"
+                    assert f.read(len(keys) + 1) == keys + marker, (place, i)
+                f.seek(0)
+            elif place == "end":
                 f.seek(-len(keys) - 1, os.SEEK_END)
             elif python:
                 f.seek(1)
@@ -140,6 +166,8 @@ def main():
                         help="Measure incremental parsing with an installed Python grammar")
     syntax.add_argument("--lexical", action="store_true",
                         help="Measure the same Python edits without an installed grammar")
+    syntax.add_argument("--multi", action="store_true",
+                        help="Measure typing at 8 and 256 adjacent lines and at both file edges")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -161,6 +189,8 @@ def main():
         ok = True
         block = PYTHON_MIB if python else MIB
         scenarios = [("end", block), ("start", block)]
+        if args.multi:
+            scenarios = [("top-8", MIB), ("top-256", MIB), ("edges", MIB)]
         if args.selection:
             scenarios = [("ascii", MIB), ("mixed", MIXED_MIB)]
         for size in args.size_mib:
@@ -168,6 +198,11 @@ def main():
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
                         file.write(data)
+                    if place == "edges":
+                        file.seek(0)
+                        file.write(b"@")
+                        file.seek(-2, os.SEEK_END)
+                        file.write(b"@")
                 length = len(data.decode()) * size if args.selection else None
                 ok &= bench(args.editor.absolute(), root, size, place, args.samples, runtime, args.lexical, length)
         if not ok:
