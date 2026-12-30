@@ -101,17 +101,20 @@ fn first_row_after(starts: const i64[:], byte: i64) -> i64 {
 // A validated edit cannot split a CRLF on either side. Its replaced
 // starts therefore lie in (start, old_end]. All subsequent rows shift
 // by the same number of bytes, even when the replacement adds lines.
+// For a right-to-left pair of patches, the first replacement comes from
+// new_start in the final text but is still at start in the partial index.
 fn patch_rows(old: const u8[:], text: const u8[:], starts: i64[>..]&,
-              start: i64, old_end: i64, end: i64, compact_at: i64 = 0) -> bool {
+              start: i64, old_end: i64, end: i64, compact_at: i64 = 0, new_start: i64 = -1) -> bool {
     if starts.len == 0 { return false; }
     let first = first_row_after(starts,start);
     let past = first_row_after(starts,old_end);
-    let shift = end-old_end;
+    let src = if new_start < 0 { start } else { new_start };
+    let shift = end-src-(old_end-start);
     if starts[0] < 0 {
         // Keep the stride unless a newline in a sampled region changed.
         var breaks = false;
         row_breaks(old,start,old_end) { at => breaks = true; };
-        row_breaks(text,start,end) { at => breaks = true; };
+        row_breaks(text,src,end) { at => breaks = true; };
         if breaks { return false; }
         if shift != 0 { for i in first..starts.len { starts[i] += shift; } }
         return true;
@@ -121,9 +124,9 @@ fn patch_rows(old: const u8[:], text: const u8[:], starts: i64[>..]&,
     let room = limit - (starts.len - (past-first));
     var rows: i64[>..] = [];
     var overflow = false;
-    row_breaks(text,start,end) { at =>
+    row_breaks(text,src,end) { at =>
         if rows.len >= room { overflow = true; }
-        else { rows.push(at); }
+        else { rows.push(at-src+start); }
     };
     if overflow { return false; }
     let delta = rows.len - (past-first);

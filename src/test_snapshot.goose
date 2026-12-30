@@ -137,7 +137,64 @@ fn shifted_rows() {
     assert(left && right);
 }
 
+// Modify two separated groups without scanning or copying the middle.
+// The independent scalar pass verifies both dense and sampled line indexes.
+fn distant_changes() {
+    var base: u8[>..] = [];
+    for _ in 16384 { base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n"); }
+    // Shrinking below the optimization threshold can change the physical
+    // window during undo. Only the logical text and line index are fixed.
+    let length = base.len;
+    svc::refresh_snapshot(base,[]);
+    let shortened = [diff::Change { 0,1,0,0 },diff::Change { length-4,length-3,length-5,length-5 }];
+    let restored = [diff::Change { 0,0,0,1 },diff::Change { length-5,length-5,length-4,length-3 }];
+    var below: u8[>..] = [];
+    below.append(base[1..length-4]);
+    below.append(base[length-3..]);
+    svc::refresh_snapshot(below,shortened);
+    check_lines(below,0);
+    svc::refresh_snapshot(base,restored);
+    check_lines(base,0);
+
+    // Keep both sides of the following edits above the threshold.
+    base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n");
+    let n = base.len;
+    let sites = [2,67,n-100,n-32];
+    let values = ["", "q", "β", "🐈", "\n", "\r", "\r\n", "a\n\rb", "x\r\ny\nz"];
+    var text: u8[>..] = [];
+    var edits: diff::Change[>..] = [];
+    var inverse: diff::Change[>..] = [];
+    var seed = rng { s: 984215 };
+    for sample in [0,8,16387] {
+        svc::refresh_snapshot(base,[],sample);
+        for turn in 24 {
+            text.clear();
+            edits.clear();
+            inverse.clear();
+            var pos = 0;
+            for start in sites {
+                let end = start+rand_int(seed,5);
+                text.append(base[pos..start]);
+                let a = text.len;
+                text.append(values[rand_int(seed,values.len)]);
+                if a == text.len && start == end { text.append("x"); }
+                edits.push(diff::Change { start, end, a, text.len });
+                inverse.push(diff::Change { a, text.len, start, end });
+                pos = end;
+            }
+            text.append(base[pos..]);
+            svc::refresh_snapshot(text,edits,sample);
+            assert(svc::buffer.window.start == hx::FRONT_BYTES+edits[1].end-edits[1].b);
+            check_lines(text,sample);
+            svc::refresh_snapshot(base,inverse,sample);
+            assert(svc::buffer.window.start == hx::FRONT_BYTES);
+            check_lines(base,sample);
+        }
+    }
+}
+
 fn main() {
+    distant_changes();
     shifted_rows();
     large_snapshot();
     var seed = rng { s: 365459 };

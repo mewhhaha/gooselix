@@ -95,21 +95,42 @@ fn unchanged(text: const u8[:], editor_revision: i64) -> bool {
     snapshot_text() == text
 }
 
+fn snapshot_edit(edits: const diff::Change[:]) -> hx::Edit {
+    let first = edits[0];
+    let last = edits[edits.len-1];
+    hx::Edit { start:first.start, end:last.end, a:first.a, b:last.b }
+}
+
+fn patch_snapshot_rows(text: const u8[:], span: hx::Edit, compact_at: i64) -> bool {
+    lsp::patch_rows(snapshot_text(),text,buffer.starts,span.start,span.end,span.b,compact_at,span.a)
+}
+
 fn refresh_snapshot(text: const u8[:], edits: const diff::Change[:], compact_at: i64 = 0) {
     if edits.len == 0 {
         hx::load_window(buffer.text_bytes,buffer.window,text,unix::document_limit());
         lsp::index_document(text,buffer.starts,compact_at);
         return;
     }
-    let start = edits[0].start;
-    let last = edits[edits.len-1];
-    let end = last.b;
-    if !lsp::patch_rows(snapshot_text(),text,buffer.starts,start,last.end,end,compact_at) {
-        lsp::index_document(text,buffer.starts,compact_at);
+    let length = snapshot_text().len;
+    let span = snapshot_edit(edits);
+    if length >= hx::LARGE_DOCUMENT && edits.len > 1 && span.end-span.start > length/2 {
+        // Preserve the same long unchanged middle as the active document.
+        // Adjust the right end first, leaving the left coordinates intact.
+        for i in 1..edits.len {
+            if edits[i].start-edits[i-1].end > length/2 {
+                let left = snapshot_edit(edits[..i]);
+                let right = snapshot_edit(edits[i..]);
+                if !patch_snapshot_rows(text,right,compact_at) || !patch_snapshot_rows(text,left,compact_at) {
+                    lsp::index_document(text,buffer.starts,compact_at);
+                }
+                hx::replace_edits(buffer.text_bytes,buffer.window,[left,right],text,text.len-length);
+                return;
+            }
+            if edits[i].end >= length/2 { break; }
+        }
     }
-    // Replace the span from the first edit to the last. The active
-    // service snapshot has its own storage and may use a different start.
-    hx::replace_span(buffer.text_bytes,buffer.window,start,last.end,text[start..end]);
+    if !patch_snapshot_rows(text,span,compact_at) { lsp::index_document(text,buffer.starts,compact_at); }
+    hx::replace_span(buffer.text_bytes,buffer.window,span.start,span.end,text[span.a..span.b]);
 }
 
 fn begin_transaction(text: const u8[:], switched: bool, editor_revision: i64 = -1) {
