@@ -4,15 +4,15 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 
 | Route | Files | Meaning |
 | --- | ---: | --- |
-| Same path | 106 | The crate-relative name is preserved in Goose |
-| Split | 22 | The matching module shares behavior with additional files |
+| Same path | 105 | The crate-relative name is preserved in Goose |
+| Split | 23 | The matching module shares behavior with additional files |
 | Adapted | 78 | The implementation moved or uses a different abstraction |
-| Generated | 5 | A converter reads the original declarations or data |
+| Generated | 15 | A converter reads the original declarations or data |
 | Build | 2 | The Goose CLI and build handle versioning and grammar installation |
 | Extracted | 10 | The exporter captured cases from the original test generator |
 | Test | 30 | Related test coverage or support code, grouped by behavior |
 | Sample | 7 | Upstream input data with a Rust extension |
-| Omitted | 21 | No separate port for the reason shown |
+| Omitted | 11 | No separate port for the reason shown |
 
 The editor stores UTF-8 bytes in contiguous buffers, so rope readers and chunk iterators become byte slices and indexed operations. A Linux event loop, subprocesses and deferred work handle the tasks that use Tokio and thread pools in the Rust application. Protocol fields are decoded at their call sites when a standalone type is unnecessary.
 
@@ -109,7 +109,7 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | --- | --- | --- |
 | [`build.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/build.rs) | Build | [`main.goose`](../src/main.goose), [`term/health.goose`](../src/term/health.goose) |
 | [`src/config.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/config.rs) | Adapted | [`core/syntax/config.goose`](../src/core/syntax/config.goose), [`core/syntax/languages.goose`](../src/core/syntax/languages.goose), [`term/configuration.goose`](../src/term/configuration.goose) |
-| [`src/grammar.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/grammar.rs) | Split | [`loader/grammar.goose`](../src/loader/grammar.goose), [`core/syntax/bridge.c`](../src/core/syntax/bridge.c) |
+| [`src/grammar.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/grammar.rs) | Split | [`loader/grammar.goose`](../src/loader/grammar.goose), [`core/syntax/bridge.c`](../src/core/syntax/bridge.c), [`tests/grammars.py`](../tests/grammars.py) |
 | [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/lib.rs) | Adapted | [`term/configuration.goose`](../src/term/configuration.goose), [`loader/toml.goose`](../src/loader/toml.goose), [`stdx/path.goose`](../src/stdx/path.goose) |
 | [`src/main.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/main.rs) | Adapted | [`loader/grammar.goose`](../src/loader/grammar.goose), [`main.goose`](../src/main.goose) |
 | [`src/workspace_trust.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-loader/src/workspace_trust.rs) | Same path | [`loader/workspace_trust.goose`](../src/loader/workspace_trust.goose) |
@@ -118,9 +118,9 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 
 | Source | Route | Destination or reason |
 | --- | --- | --- |
-| [`src/call_hierarchy.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/call_hierarchy.rs) | Omitted | Library API without a bound editor command |
+| [`src/call_hierarchy.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/call_hierarchy.rs) | Generated | [`lsp_types/call_hierarchy.goose`](../src/lsp_types/call_hierarchy.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/code_action.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/code_action.rs) | Adapted | [`lsp/action.goose`](../src/lsp/action.goose), [`lsp/action_hint.goose`](../src/lsp/action_hint.goose) |
-| [`src/code_lens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/code_lens.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/code_lens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/code_lens.rs) | Generated | [`lsp_types/code_lens.goose`](../src/lsp_types/code_lens.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/color.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/color.rs) | Same path | [`lsp_types/color.goose`](../src/lsp_types/color.goose) |
 | [`src/completion.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/completion.rs) | Same path | [`lsp_types/completion.goose`](../src/lsp_types/completion.goose) |
 | [`src/document_diagnostic.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/document_diagnostic.rs) | Same path | [`lsp_types/document_diagnostic.goose`](../src/lsp_types/document_diagnostic.goose) |
@@ -129,26 +129,26 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/document_symbols.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/document_symbols.rs) | Same path | [`lsp_types/document_symbols.goose`](../src/lsp_types/document_symbols.goose) |
 | [`src/error_codes.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/error_codes.rs) | Generated | [`lsp_types/error_codes.goose`](../src/lsp_types/error_codes.goose), [`tests/services/generate.py`](../tests/services/generate.py) |
 | [`src/file_operations.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/file_operations.rs) | Adapted | [`lsp/file_operations.goose`](../src/lsp/file_operations.goose), [`lsp/file_requests.goose`](../src/lsp/file_requests.goose) |
-| [`src/folding_range.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/folding_range.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/folding_range.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/folding_range.rs) | Generated | [`lsp_types/folding_range.goose`](../src/lsp_types/folding_range.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/formatting.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/formatting.rs) | Adapted | [`lsp/save.goose`](../src/lsp/save.goose), [`lsp/commands.goose`](../src/lsp/commands.goose) |
 | [`src/hover.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/hover.rs) | Same path | [`lsp_types/hover.goose`](../src/lsp_types/hover.goose) |
 | [`src/inlay_hint.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inlay_hint.rs) | Same path | [`lsp_types/inlay_hint.goose`](../src/lsp_types/inlay_hint.goose) |
-| [`src/inline_completion.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inline_completion.rs) | Omitted | Protocol schema outside the editor command set |
-| [`src/inline_value.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inline_value.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/inline_completion.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inline_completion.rs) | Generated | [`lsp_types/inline_completion.goose`](../src/lsp_types/inline_completion.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
+| [`src/inline_value.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/inline_value.rs) | Generated | [`lsp_types/inline_value.goose`](../src/lsp_types/inline_value.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/lib.rs) | Same path | [`lsp_types/lib.goose`](../src/lsp_types/lib.goose) |
-| [`src/linked_editing.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/linked_editing.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/linked_editing.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/linked_editing.rs) | Generated | [`lsp_types/linked_editing.goose`](../src/lsp_types/linked_editing.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/lsif.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/lsif.rs) | Omitted | Protocol schema outside the editor command set |
-| [`src/moniker.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/moniker.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/moniker.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/moniker.rs) | Generated | [`lsp_types/moniker.goose`](../src/lsp_types/moniker.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/notification.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/notification.rs) | Generated | [`lsp_types/notification.goose`](../src/lsp_types/notification.goose), [`tests/services/generate.py`](../tests/services/generate.py) |
 | [`src/progress.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/progress.rs) | Same path | [`lsp_types/progress.goose`](../src/lsp_types/progress.goose) |
 | [`src/references.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/references.rs) | Adapted | [`lsp/requests.goose`](../src/lsp/requests.goose), [`lsp/commands.goose`](../src/lsp/commands.goose) |
 | [`src/rename.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/rename.rs) | Adapted | [`lsp/commands.goose`](../src/lsp/commands.goose), [`lsp/edits.goose`](../src/lsp/edits.goose) |
 | [`src/request.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/request.rs) | Generated | [`lsp_types/request.goose`](../src/lsp_types/request.goose), [`tests/services/generate.py`](../tests/services/generate.py) |
-| [`src/selection_range.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/selection_range.rs) | Omitted | Protocol schema outside the editor command set |
-| [`src/semantic_tokens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/semantic_tokens.rs) | Same path | [`lsp_types/semantic_tokens.goose`](../src/lsp_types/semantic_tokens.goose) |
+| [`src/selection_range.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/selection_range.rs) | Generated | [`lsp_types/selection_range.goose`](../src/lsp_types/selection_range.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
+| [`src/semantic_tokens.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/semantic_tokens.rs) | Split | [`lsp_types/semantic_tokens.goose`](../src/lsp_types/semantic_tokens.goose), [`lsp_types/schema/semantic_tokens.goose`](../src/lsp_types/schema/semantic_tokens.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`tests/lsp_types.py`](../tests/lsp_types.py) |
 | [`src/signature_help.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/signature_help.rs) | Same path | [`lsp_types/signature_help.goose`](../src/lsp_types/signature_help.goose) |
-| [`src/trace.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/trace.rs) | Omitted | Protocol schema outside the editor command set |
-| [`src/type_hierarchy.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/type_hierarchy.rs) | Omitted | Protocol schema outside the editor command set |
+| [`src/trace.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/trace.rs) | Generated | [`lsp_types/trace.goose`](../src/lsp_types/trace.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
+| [`src/type_hierarchy.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/type_hierarchy.rs) | Generated | [`lsp_types/type_hierarchy.goose`](../src/lsp_types/type_hierarchy.goose), [`lsp_types/codec.goose`](../src/lsp_types/codec.goose), [`scripts/port_protocol.py`](../scripts/port_protocol.py) |
 | [`src/window.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/window.rs) | Adapted | [`lsp/handlers.goose`](../src/lsp/handlers.goose), [`term/application/handlers.goose`](../src/term/application/handlers.goose) |
 | [`src/workspace_diagnostic.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/workspace_diagnostic.rs) | Adapted | [`lsp/pull.goose`](../src/lsp/pull.goose), [`lsp/reports.goose`](../src/lsp/reports.goose) |
 | [`src/workspace_folders.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-lsp-types/src/workspace_folders.rs) | Adapted | [`lsp/client.goose`](../src/lsp/client.goose), [`lsp/connections.goose`](../src/lsp/connections.goose) |

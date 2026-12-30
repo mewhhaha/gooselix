@@ -28,11 +28,15 @@ The terminal and noninteractive modes share the key dispatcher. Headless executi
 
 The Goose [LSP types](../src/lsp_types) include library APIs that the source editor does not bind to commands. For example, `semantic_tokens.goose` decodes the five-integer token representation and serializes full responses, partial results and edits. The editor does not request these tokens.
 
-`make test` checks the protocol conversions offline. To compare the same values directly with the Rust types, use a checkout with the fork's compiled Cargo dependencies.
+[The protocol converter](../scripts/port_protocol.py) extracts the field names, optional fields, nested arrays, flattened records and enum variants from the fork's Rust declarations. Import `lsp_types.codec` to use `protocol::transcode(protocol::Tag.CallHierarchyItem, node, out)` and the other generated definitions. The function validates a parsed JSON node, appends the serialized result to a byte buffer and returns a Boolean. Invalid input leaves the output unchanged. The source library's [MIT license](../src/lsp_types/LICENSE-MIT) applies to these conversions.
+
+`make test` checks the conversions offline. For a live comparison, compile the source crate with its proposed inline completion types in a separate target directory.
 
 ```sh
+python3 -B scripts/port_protocol.py ../helix --check
 make build/test_lsp_types
-python3 -B tests/lsp_types.py --reference-dir ../helix/target/debug/deps
+cargo build --manifest-path ../helix/Cargo.toml --locked -p helix-lsp-types --features proposed --target-dir build/reference-lsp
+python3 -B tests/lsp_types.py --reference-dir build/reference-lsp/debug/deps
 ```
 
 ## Regenerating data
@@ -41,6 +45,7 @@ From this checkout, with a matching read-only Helix source at `../helix`, run
 
 ```sh
 python3 scripts/port_tables.py ../helix
+python3 scripts/port_protocol.py ../helix
 python3 scripts/core_cases.py ../helix
 python3 scripts/import_highlights.py
 python3 scripts/import_themes.py

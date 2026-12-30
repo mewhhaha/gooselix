@@ -3,8 +3,11 @@
 import os;
 import json;
 import lsp_types.semantic_tokens;
+import lsp_types.codec;
 
 fn roundtrip(typename: const u8[:], n: json::Node?, out: u8[>..]&) -> bool {
+    let tag,known = protocol::lookup(typename);
+    if known { return protocol::transcode(tag,n,out); }
     var tokens = lsp::SemanticTokens {};
     if typename == "SemanticTokensEdit" {
         if !lsp::read_token_edit(n,tokens) { return false; }

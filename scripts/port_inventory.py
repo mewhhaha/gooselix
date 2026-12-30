@@ -101,7 +101,7 @@ MOVED = {
 # Generated method name constants alone do not count as a protocol client.
 OMITTED = {
     "core/macros": "Rust collection macro",
-    "lsp_types/call_hierarchy": "Library API without a bound editor command",
+    "lsp_types/lsif": "Protocol schema outside the editor command set",
     "tui/backend/crossterm": "The Linux build uses the Termina backend",
     "view/macros": "Rust borrow and lookup macros",
     "xtask/docgen": "Rust book generator",
@@ -109,11 +109,6 @@ OMITTED = {
     "xtask/main": "Cargo maintenance CLI",
     "xtask/path": "Rust maintenance paths",
 }
-for name in (
-    "code_lens folding_range inline_completion inline_value linked_editing lsif "
-    "moniker selection_range trace type_hierarchy"
-).split():
-    OMITTED["lsp_types/" + name] = "Protocol schema outside the editor command set"
 for crate in ("stdx", "tui", "view"):
     OMITTED[crate + "/lib"] = "Rust crate exports"
 
@@ -161,7 +156,8 @@ ADDITIONAL = {
     "core/indent": "core/indent/query",
     "core/search": "core/search/compiler core/search/matcher core/search/workspace",
     "core/syntax": "core/syntax/tree_sitter core/syntax/layers core/syntax/cursor",
-    "loader/grammar": "@src/core/syntax/bridge.c",
+    "loader/grammar": "@src/core/syntax/bridge.c @tests/grammars.py",
+    "lsp_types/semantic_tokens": "lsp_types/schema/semantic_tokens lsp_types/codec @tests/lsp_types.py",
     "lsp/client": "lsp/connections lsp/requests lsp/buffer @tests/services/transactions.py",
     "dap/client": "dap/handlers dap/registry",
     "term/application": "term/terminal term/application/handlers term/render term/startup",
@@ -185,6 +181,11 @@ GENERATED = {
     "lsp_types/notification": "@tests/services/generate.py",
     "lsp_types/error_codes": "@tests/services/generate.py",
 }
+for name in (
+    "call_hierarchy code_lens folding_range inline_completion inline_value linked_editing "
+    "moniker selection_range trace type_hierarchy"
+).split():
+    GENERATED["lsp_types/" + name] = "lsp_types/codec @scripts/port_protocol.py"
 BUILD = {
     "helix-loader/build": "main term/health",
     "helix-term/build": "loader/grammar @Makefile",
