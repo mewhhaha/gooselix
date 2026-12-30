@@ -54,6 +54,9 @@ It always redraws status lines and skips pane caching when breakpoints
 are present. Cursor positions and mouse coordinates travel with the cells.
 The terminal diff skips identical rows when both glyph arenas match.
 Otherwise it compares the actual UTF-8 bytes behind each changed glyph.
+Within a frame the backend sends only changed colors and text attributes.
+It emits underline colors and shapes separately for terminals that cannot
+parse their colon parameters alongside ordinary color changes.
 
 The `gt`, `gc`, and `gb` commands locate the top, center, and bottom of the
 current view. They use the same wrap points, inlay widths, tab stops, and

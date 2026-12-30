@@ -67,7 +67,7 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
             let x = index % f.bounds.width;
             let y = index / f.bounds.width;
             if x != next_x || y != next_y { ansi_position(out, x, y); }
-            if next_x == -1 || cell.style != last { ansi_style(out, cell.style); last = cell.style; }
+            if next_x == -1 || cell.style != last { ansi_style(out,cell.style,last); last = cell.style; }
             append_glyph(out, cell, f.glyphs);
             next_x = x + cell.width;
             next_y = y;

@@ -55,36 +55,81 @@ fn nearest_index(c: i64) -> i64 {
     if gray_dist < cube_dist { 232 + gray } else { 16 + cube }
 }
 
+// helix-tui/backend/termina.rs::draw. Keep the current SGR attributes
+// through positioning commands and emit only changes between cells.
 fn ansi_color(out: u8[>..]&, component: i64, color: i64) {
-    if color < 0 { return; }
+    if color < 0 { format(out,component+1); return; }
     if color >= INDEXED || !true_color() {
         let index = if color >= INDEXED { color - INDEXED } else { nearest_index(color) };
-        if component == 58 { format(out,";58:5:",index); }
-        else if index < 8 { format(out,";",component-8+index); }
-        else if index < 16 { format(out,";",component+44+index); }
-        else { format(out, ";", component, ";5;", index); }
+        if component == 58 { format(out,"58:5:",index); }
+        else if index < 8 { format(out,component-8+index); }
+        else if index < 16 { format(out,component+44+index); }
+        else { format(out,component,";5;",index); }
     } else if component == 58 {
-        format(out,";58:2::",(color >> 16) & 255,":",(color >> 8) & 255,":",color & 255);
+        format(out,"58:2::",(color >> 16) & 255,":",(color >> 8) & 255,":",color & 255);
     } else {
-        format(out, ";", component, ";2;", (color >> 16) & 255,
-            ";", (color >> 8) & 255, ";", color & 255);
+        format(out,component,";2;",(color >> 16) & 255,";",(color >> 8) & 255,";",color & 255);
     }
 }
 
-fn ansi_style(out: u8[>..]&, style: Style) {
-    out.append("\x1b[0");
-    if (style.add & BOLD) != 0 { out.append(";1"); }
-    if (style.add & DIM) != 0 { out.append(";2"); }
-    if (style.add & ITALIC) != 0 { out.append(";3"); }
-    if style.underline == 1 || (style.underline > 1 && !extended_underlines()) { out.append(";4"); }
-    else if style.underline > 1 { format(out, ";4:", style.underline); }
-    if (style.add & SLOW_BLINK) != 0 { out.append(";5"); }
-    if (style.add & RAPID_BLINK) != 0 { out.append(";6"); }
-    if (style.add & REVERSED) != 0 { out.append(";7"); }
-    if (style.add & HIDDEN) != 0 { out.append(";8"); }
-    if (style.add & CROSSED_OUT) != 0 { out.append(";9"); }
-    ansi_color(out, 38, style.fg);
-    ansi_color(out, 48, style.bg);
-    if extended_underlines() { ansi_color(out, 58, style.underline_color); }
-    out.push('m');
+fn sgr(out: u8[>..]&, start: i64, code: const u8[:] = "") {
+    if out.len == start { out.append("\x1b["); }
+    else { out.push(';'); }
+    if code.len > 0 { out.append(code); }
+}
+
+fn diff_modifiers(out: u8[>..]&, start: i64, before: i64, after: i64) {
+    let removed = before & ~after;
+    var added = after & ~before;
+    // Intensity and blink have shared reset codes. Restore a surviving
+    // attribute even when its bit was already set in the previous cell.
+    if (removed & (BOLD | DIM)) != 0 {
+        sgr(out,start,"22");
+        added |= after & (BOLD | DIM);
+    }
+    if (removed & ITALIC) != 0 { sgr(out,start,"23"); }
+    if (removed & (SLOW_BLINK | RAPID_BLINK)) != 0 {
+        sgr(out,start,"25");
+        added |= after & (SLOW_BLINK | RAPID_BLINK);
+    }
+    if (removed & REVERSED) != 0 { sgr(out,start,"27"); }
+    if (removed & HIDDEN) != 0 { sgr(out,start,"28"); }
+    if (removed & CROSSED_OUT) != 0 { sgr(out,start,"29"); }
+    if (added & BOLD) != 0 { sgr(out,start,"1"); }
+    if (added & DIM) != 0 { sgr(out,start,"2"); }
+    if (added & ITALIC) != 0 { sgr(out,start,"3"); }
+    if (added & SLOW_BLINK) != 0 { sgr(out,start,"5"); }
+    if (added & RAPID_BLINK) != 0 { sgr(out,start,"6"); }
+    if (added & REVERSED) != 0 { sgr(out,start,"7"); }
+    if (added & HIDDEN) != 0 { sgr(out,start,"8"); }
+    if (added & CROSSED_OUT) != 0 { sgr(out,start,"9"); }
+}
+
+fn ansi_style(out: u8[>..]&, style: Style, previous: Style = Style {}) {
+    // Terminals vary in how they parse colon parameters mixed with other
+    // SGRs. Match the separate color and underline commands from Termina.
+    let extended = extended_underlines();
+    if extended && max(RESET,style.underline_color) != max(RESET,previous.underline_color) {
+        out.append("\x1b[");
+        ansi_color(out,58,style.underline_color);
+        out.push('m');
+    }
+    let limit = if extended { 5 } else { 1 };
+    let underline = clamp(style.underline,0,limit);
+    if underline != clamp(previous.underline,0,limit) {
+        if underline == 0 { out.append("\x1b[24m"); }
+        else if underline == 1 { out.append("\x1b[4m"); }
+        else { format(out,"\x1b[4:",underline,"m"); }
+    }
+    let start = out.len;
+    if previous.add != style.add { diff_modifiers(out,start,previous.add,style.add); }
+    if max(RESET,style.fg) != max(RESET,previous.fg) {
+        sgr(out,start);
+        ansi_color(out,38,style.fg);
+    }
+    if max(RESET,style.bg) != max(RESET,previous.bg) {
+        sgr(out,start);
+        ansi_color(out,48,style.bg);
+    }
+    if out.len != start { out.push('m'); }
 }
