@@ -7,6 +7,7 @@ namespace hxre;
 import std;
 import os;
 import binary;
+import stdx.byte_lanes;
 import core.chars;
 import core.search.classes;
 import core.search.compiler;
@@ -198,11 +199,6 @@ fn compact_captures(m: Machine&, best: Hit&, count: i64) {
     m.saved.append(m.compact);
 }
 
-inline fn equal_byte_mask(x: u64) -> u64 {
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
-    return ~(((x & LOW) + LOW) | x | LOW);
-}
-
 inline fn valid_boundaries(p: const Program&, text: const u8[:], start: i64, end: i64) -> bool {
     if (p.boundaries & 1) != 0 && !check_assertion(text,start,BOUNDARY,p.literal_flags) { return false; }
     if (p.boundaries & 2) != 0 && !check_assertion(text,end,BOUNDARY,p.literal_flags) { return false; }
@@ -281,8 +277,8 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
         }
         if n == 0 && i+8 <= end {
             let word = binary::u64le(text,i);
-            var candidates = equal_byte_mask((word | fold_bits) ^ needle);
-            if alt != 0 { candidates |= equal_byte_mask(word ^ alt); }
+            var candidates = lanes::zero((word | fold_bits) ^ needle);
+            if alt != 0 { candidates |= lanes::zero(word ^ alt); }
             if candidates == 0 { i += 8; continue; }
             i += ctz(candidates) / 8;
         }

@@ -10,6 +10,7 @@ import lsp.requests;
 import lsp.commands;
 import std;
 import stdx.pool;
+import stdx.byte_lanes;
 import stdx.order;
 import core.transaction;
 import lsp.reports;
@@ -890,6 +891,19 @@ fn test_deferred_completion() {
 
 fn test_incoming() {
     test_deferred_completion();
+    for lane in 8 {
+        for byte in 256 {
+            let word = (byte as u64) << (lane * 8);
+            let bit = (128 as u64) << (lane * 8);
+            const ALL: u64 = 0x8080808080808080;
+            assert(lanes::control(word) == (if byte < 32 { ALL } else { ALL ^ bit }));
+            assert(lanes::zero(word) == (if byte == 0 { ALL } else { ALL ^ bit }));
+            var sample: u8[>..] = [];
+            sample.append("\"01234567nnnnnnnnn\"");
+            sample[1 + lane] = byte as u8;
+            compare_incoming(sample);
+        }
+    }
     for s in ["", " ", "[]", " \n{ }\t", "1", "1.25", "-3.141e+28", "0e8", "false", "null", "true",
               "\"str\"", "\"abc\\n\\u01e7\\ud83d\\ude80\\\\\"", "0.12.1", "tru", "falsE", "nulx", "true,", "+1",
               "[1 2]", "nope", "0x1", "[1,]", "[}", "{\"key\"}", "{\"x\":true,}", "{\"x\" []}", "[,]",

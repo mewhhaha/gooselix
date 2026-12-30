@@ -5,6 +5,7 @@ namespace hx;
 
 import std;
 import binary;
+import stdx.byte_lanes;
 
 fn str_is_line_ending(s: const u8[:]) -> bool {
     s == "\n" || s == "\r\n"
@@ -63,12 +64,8 @@ fn line_end(text: const u8[:], pos: i64) -> i64 {
     return p;
 }
 
-// Set the high bit for every LF in the word. Masking the high bits
-// before adding avoids carries (and false matches) between byte lanes.
 inline fn newline_mask(word: u64) -> u64 {
-    let x = word ^ 0x0a0a0a0a0a0a0a0a;
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
-    return ~(((x & LOW) + LOW) | x | LOW);
+    lanes::zero(word ^ 0x0a0a0a0a0a0a0a0a)
 }
 
 fn count_newlines(text: const u8[:], pos: i64) -> i64 {

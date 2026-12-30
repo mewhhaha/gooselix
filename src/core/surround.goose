@@ -4,6 +4,7 @@ namespace hx;
 import std;
 import dictionary;
 import binary;
+import stdx.byte_lanes;
 import core.chars;
 import core.graphemes;
 import core.match_brackets;
@@ -29,7 +30,7 @@ fn pair_mark(text: const u8[:], start: i64, end: i64, a: i64, b: i64, forward: b
     while from+8 <= past {
         let at = if forward { from } else { past-8 };
         let word = binary::u64le(text,at);
-        var bits = hxre::equal_byte_mask(word^x) | hxre::equal_byte_mask(word^y);
+        var bits = lanes::zero(word^x) | lanes::zero(word^y);
         while bits != 0 {
             let lane = if forward { ctz(bits)/8 } else { 7-clz(bits)/8 };
             let ch = char_at(text,at+lane);

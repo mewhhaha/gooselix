@@ -4,6 +4,7 @@ namespace fuzzy;
 
 import std;
 import binary;
+import stdx.byte_lanes;
 import core.chars;
 import core.graphemes;
 import core.fuzzy_normalize;
@@ -483,15 +484,8 @@ inline fn weight(label: const u8[:], at: i64, paths: bool) -> i64 {
     return ascii_weights[base/2+8*ascii_classes[base+left]+ascii_classes[base+label[at]]];
 }
 
-// Set just the high bit of each zero byte after XOR with a repeated
-// target byte. Masking the low seven bits avoids inter-byte carries.
-inline fn equal_bytes(x: u64) -> u64 {
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
-    ~(((x & LOW)+LOW) | x | LOW)
-}
-
 inline fn plain_chunk(bytes: u64, single_line: bool) -> bool {
-    (bytes & 0x8080808080808080) == 0 && (single_line || equal_bytes(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0)
+    (bytes & 0x8080808080808080) == 0 && (single_line || lanes::zero(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0)
 }
 
 fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool, single_line: bool) -> i64 {
@@ -507,7 +501,7 @@ fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool, single_line
     while p+8 <= label.len {
         let bytes = binary::u64le(label,p);
         if !plain_chunk(bytes,single_line) { return -2; }
-        var hits = equal_bytes((bytes | case_flag)^needle);
+        var hits = lanes::zero((bytes | case_flag)^needle);
         while hits != 0 && best < threshold {
             let at = p+ctz(hits)/8;
             best = max(best,weight(label,at,m.paths));

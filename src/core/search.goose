@@ -4,6 +4,7 @@ namespace hx;
 
 import std;
 import binary;
+import stdx.byte_lanes;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -29,7 +30,7 @@ fn scan_char(text: const u8[:], ch: i64, start: i64, end: i64, delta: i64) -> i6
         while a+8 <= b {
             let at = if forward { a } else { b-8 };
             if forward { a += 8; } else { b -= 8; }
-            var bits = hxre::equal_byte_mask(binary::u64le(text,at)^needle);
+            var bits = lanes::zero(binary::u64le(text,at)^needle);
             if bits == 0 { continue; }
             if ch < 128 {
                 let hits = popcount(bits);

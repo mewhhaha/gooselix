@@ -7,6 +7,8 @@ namespace incoming;
 
 import std;
 import json;
+import binary;
+import stdx.byte_lanes;
 import os;
 import platform.linux;
 import lsp.jsonrpc;
@@ -158,36 +160,40 @@ fn open_string(key: bool) {
     reader.write_at = reader.pos;
 }
 
-// scan_string handles almost every value in one pass. For a very long
-// string we split only between complete escapes, keeping a UTF-16 pair
-// together even when the high surrogate ends on a chunk boundary.
+// Scan each string once, pausing between complete escapes. A UTF-16
+// pair must stay together even if its high surrogate ends at the boundary.
 fn string_part() -> bool {
     let at = reader.pos;
     let bound = min(at + QUANTUM, reader.length);
-    let end, escapes = json::scan_string(buffer[..bound], at);
-    var escaped = escapes;
-    var next = end;
-    if end < 0 {
-        if bound == reader.length { return false; }
-        next = at;
-        while next < bound {
-            let c = buffer[next];
-            if c < 32 || c == '"' { return false; }
-            if c != '\\' { next++; continue; }
-            escaped = true;
-            if next + 1 >= reader.length { return false; }
-            if buffer[next + 1] != 'u' { next += 2; continue; }
-            if next + 6 > reader.length { return false; }
-            let a = ascii::hex_value(buffer[next + 2]);
-            let b = ascii::hex_value(buffer[next + 3]);
+    var escaped = false;
+    var next = at;
+    var closed = false;
+    while next < bound {
+        if next + 8 <= bound {
+            let word = binary::u64le(buffer, next);
+            let special = lanes::control(word) | lanes::zero(word ^ 0x2222222222222222) |
+                          lanes::zero(word ^ 0x5c5c5c5c5c5c5c5c);
+            if special == 0 { next += 8; continue; }
+            next += ctz(special) / 8;
+        }
+        let c = buffer[next];
+        if c < 32 { return false; }
+        if c == '"' { closed = true; break; }
+        if c != '\\' { next++; continue; }
+        escaped = true;
+        if next + 1 >= reader.length { return false; }
+        if buffer[next + 1] != 'u' { next += 2; continue; }
+        if next + 6 > reader.length { return false; }
+        let a = ascii::hex_value(buffer[next + 2]);
+        let b = ascii::hex_value(buffer[next + 3]);
+        next += 6;
+        if a == 13 && b >= 8 && b < 12 && next + 6 <= reader.length &&
+           buffer[next] == '\\' && buffer[next + 1] == 'u' &&
+           ascii::hex_value(buffer[next + 2]) == 13 && ascii::hex_value(buffer[next + 3]) >= 12 {
             next += 6;
-            if a == 13 && b >= 8 && b < 12 && next + 6 <= reader.length &&
-               buffer[next] == '\\' && buffer[next + 1] == 'u' &&
-               ascii::hex_value(buffer[next + 2]) == 13 && ascii::hex_value(buffer[next + 3]) >= 12 {
-                next += 6;
-            }
         }
     }
+    if !closed && bound == reader.length { return false; }
     if escaped {
         scratch.clear();
         let s, ok = json::decode_string(buffer, at, next, scratch);
@@ -200,7 +206,7 @@ fn string_part() -> bool {
         reader.write_at = b;
     }
     reader.pos = next;
-    if end < 0 { return true; }
+    if !closed { return true; }
     reader.pos++;
     if reader.phase == Phase.KeyText {
         reader.key = reader.begin;
