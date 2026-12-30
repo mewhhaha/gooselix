@@ -561,9 +561,9 @@ fn visible_rows(rows: VisualLine[>..]&, text: const u8[:], vp: Viewport&, opts: 
                 };
                 col = column_in_row(text, row, cursor, opts.tab_width, hints);
             }
+            // View::offset_coords_to_in_view tracks the first cell of
+            // the cursor grapheme. A tab may continue off the right edge.
             vp.left = scroll_to(vp.left, col, max(1, vp.width), opts.scrolloff);
-            let w = hx::grapheme_width(text, cursor, col, opts.tab_width);
-            if w <= vp.width { vp.left = max(vp.left, col + w - vp.width); }
         }
     } else if wrapped && (opts.follow_cursor || resized) {
         // A narrow split can switch to soft wrap when swapped into a
@@ -832,8 +832,6 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
         let col = if annotations.hints.len == 0 { hx::visual_col(text,cursor,opts.tab_width,opts.revision) }
                   else { column_in_row(text,row,cursor,opts.tab_width,annotations.hints) };
         vp.left = scroll_to(vp.left,col,max(1,vp.width),opts.scrolloff);
-        let width = hx::grapheme_width(text,cursor,col,opts.tab_width);
-        if width <= vp.width { vp.left = max(vp.left,col+width-vp.width); }
     } else { vp.left = 0; }
     let height = max(1,vp.height);
     let before = clamp(opts.scrolloff,0,(height-1)/2);

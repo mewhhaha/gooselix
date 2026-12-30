@@ -69,6 +69,7 @@ fn main() {
     test_status_config();
     test_formatter();
     test_guides_and_split_resize();
+    test_horizontal_clipping();
     test_visual_offsets();
     test_document();
     test_cursor_styles();
@@ -682,6 +683,47 @@ fn test_formatter() {
     let double_width = "123456789 测试 oui";
     tui::format_line(rows,double_width,0,0,double_width.len,13,opts,hints);
     assert(rows.len == 2 && rows[1].start == find(double_width,"试"));
+}
+
+fn test_horizontal_clipping() {
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    var out: u8[>..] = [];
+    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    opts.whitespace = true;
+    opts.rulers = [5];
+    opts.revision = 8162;
+    opts.tab_width = 4;
+    tui::begin_frame(f,13,6,"default");
+    tui::set_style(f.theme,"ui.virtual.ruler",tui::Style {});
+    tui::draw_view(f,f.bounds,vp,"abcdefghijkl\tmore\n",[hx::point(12)],0,"","normal",false,true,opts);
+    assert(vp.left == 0 && f.cursor.x == 12);
+    assert(tui::cell_at(f,4,0).style.bg == tui::cell_at(f,3,0).style.bg);
+    tui::snapshot(f,tui::rect(12,0,1,1),out);
+    assert(out == "→" && tui::source_byte(f,12,0) == 12);
+    opts.revision += 1;
+    tui::begin_frame(f,13,6,"default");
+    tui::draw_view(f,f.bounds,vp,"abcdefghijkl界more\n",[hx::point(12)],0,"","normal",false,true,opts);
+    assert(vp.left == 0 && f.cursor.x == 12);
+    assert(tui::source_byte(f,12,0) == 12 && tui::cell_at(f,12,0).style == tui::cell_at(f,12,2).style);
+
+    // Whitespace-only lines inherit their predecessor's indentation.
+    // A clipped source line contributes a guide only at complete levels.
+    let rows = "    x\n\t\t\t\t\t\n             x\n                x\n";
+    opts.indent_guides = true;
+    opts.indent_width = 4;
+    opts.revision += 1;
+    tui::begin_frame(f,13,7,"default");
+    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"","normal",false,true,opts);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,1,13,3),out);
+    assert(out == "│   →   →   →\n│···│···│····\n│···│···│···│");
+    opts.soft_wrap = true;
+    tui::begin_frame(f,13,8,"default");
+    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"","normal",false,true,opts);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,1,13,1),out);
+    assert(out == "│   →   →   →");
 }
 
 fn test_guides_and_split_resize() {

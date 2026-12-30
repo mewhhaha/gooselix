@@ -5,6 +5,7 @@ namespace tui;
 import term.ui.color;
 import term.ui.cursor_graphics;
 import std;
+import binary;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -100,8 +101,8 @@ fn draw_cursor_columns(f: Frame&, v: const ViewContext&, text: const u8[:],
 
 fn draw_rulers(f: Frame&, body: Rect, left: i64, opts: const Options&) {
     if opts.rulers.len == 0 && opts.ruler <= 0 { return; }
-    var style = get_style(f.theme,"ui.virtual.ruler");
-    if style == (Style {}) { style.bg = INDEXED+1; }
+    let ruler = scope_index(f.theme,"ui.virtual.ruler");
+    let style = if ruler < 0 { Style { bg: INDEXED+1, .. } } else { f.theme.entries[ruler].style };
     for i in opts.rulers.len+1 {
         let n = if i == opts.rulers.len { opts.ruler } else { opts.rulers[i] as i64 };
         let x = body.x+n-1-left;
@@ -145,6 +146,56 @@ fn draw_indent_guides(f: Frame&, v: const ViewContext&, opts: const Options&,
         let cell = cell_at(f,x,y);
         put(f,x,y,opts.indent_character,1,patch(cell.style,v.paint.guide),cell.source);
     }
+}
+
+// A line of spaces continues the previous indent, even if it overflows
+// the viewport. Cache the first nonblank byte beyond the screen so an
+// ordinary cursor move need not rescan a very long, empty line.
+struct IndentTail {
+    revision: i64 = -1, start: i64 = 0, end: i64 = 0, nonblank: i64 = 0,
+}
+var indent_tails: IndentTail[64] = [IndentTail {};64];
+
+fn indent_tail(text: const u8[:], row: VisualLine, start: i64, revision: i64) -> i64 {
+    let slot = row.line % indent_tails.len;
+    let old = indent_tails[slot];
+    if revision >= 0 && revision == old.revision && old.end == row.line_end &&
+       old.start <= start && start <= old.nonblank { return old.nonblank; }
+    var p = start;
+    while p < row.line_end {
+        if p+8 <= row.line_end {
+            let run = binary::u64le(text,p);
+            if run == 0x2020202020202020 || run == 0x0909090909090909 { p += 8; continue; }
+        }
+        if !hx::char_is_whitespace(hx::char_at(text,p)) { break; }
+        p = hx::next_grapheme(text,p,true);
+    }
+    if revision >= 0 && p-start > 1024 {
+        indent_tails[slot] = IndentTail { revision: revision, start: start, end: row.line_end, nonblank: p };
+    }
+    p
+}
+
+fn clipped_indent(text: const u8[:], row: VisualLine, start: i64, column: i64, limit: i64,
+                  opts: const Options&, hints: const Inlay[:], first: i64, previous: i64) -> i64 {
+    var end = indent_tail(text,row,start,opts.revision);
+    var visible = end < row.line_end;
+    for &hint in hints[first..] {
+        if hint.pos > end { break; }
+        if !hint.whitespace { end = hint.pos; visible = true; break; }
+    }
+    if !visible { return previous; }
+    // Measure only as far as the rightmost possible guide.
+    var col = column;
+    var p = start;
+    var i = first;
+    while col < limit && p < end {
+        col += inlay_width(hints,i,p,col,opts.tab_width);
+        let next = hx::next_grapheme(text,p,true);
+        col += source_width(text,p,col,opts.tab_width,next,hints,i);
+        p = next;
+    }
+    col
 }
 
 fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, overlay: Style,
@@ -339,8 +390,14 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                 } else if text[p] == '\t' {
                     draw_tab(f,v,opts,overlay_style,x,y,width,p);
                 } else if x < v.body.x || x + width > right(v.body) {
+                    // A cropped wide grapheme never paints half a glyph.
+                    // TextRenderer patches its visible tail only when it
+                    // starts to the left of the window. Retain the source
+                    // byte at both edges so a click still reaches the text.
                     for j in max(x,v.body.x)..min(x + width,right(v.body)) {
-                        put(f, j, y, " ", 1, patch(cell_at(f,j,y).style,overlay_style), p);
+                        let cell = cell_at(f,j,y).style;
+                        let style = if x < v.body.x { patch(cell,overlay_style) } else { cell };
+                        put(f,j,y," ",1,style,p);
                     }
                 } else if replacement >= 0 {
                     let h = f.inlays[replacement];
@@ -359,8 +416,9 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             p = next;
         }
         if opts.indent_guides {
-            if leading && p < row.line_end && col >= v.left+v.body.width {
-                indent_level = col+indent-1;
+            if leading && row.hint_end < 0 && p < row.line_end && col >= v.left+v.body.width {
+                let limit = (v.left+v.body.width+indent-1)/indent*indent;
+                indent_level = clipped_indent(text,row,p,col,limit,opts,f.inlays,hint,indent_level);
             }
             draw_indent_guides(f,v,opts,y,indent_level,indent);
         }
