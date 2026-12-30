@@ -4,9 +4,16 @@ namespace svc;
 
 import lsp.result;
 import lsp.jsonrpc;
+import lsp.connections;
+import lsp.incoming;
 
 struct Action {
-    priority: i64, sequence: i64, provider: i64, item: json::Node?,
+    priority: i64, sequence: i64, provider: i64, title: i64, payload: i64, end: i64,
+}
+
+root struct Actions {
+    entries: Action[>..] = [],
+    bytes: u8[>..] = [],
 }
 
 fn action_priority(item: json::Node?) -> i64 {
@@ -25,27 +32,46 @@ fn action_priority(item: json::Node?) -> i64 {
     priority
 }
 
-fn append_actions(provider: i64, items: json::Node?, choices: Action[>..]&) {
+// Large responses already expose each item's original bytes. Preserve
+// opaque extension fields exactly for a later codeAction/resolve request.
+fn append_actions(c: Connection, items: json::Node?, choices: Actions&) {
+    let use_wire = c.wire.decode_ticket != 0 && c.wire.decode_ticket == incoming::reader.ticket &&
+                   incoming::reader.report >= 0 && incoming::member(0, "result") == incoming::reader.report;
+    let payload = if use_wire { rpc::input(c.wire)[c.wire.consumed - incoming::reader.length..c.wire.consumed] }
+                  else { "" };
+    let limit = unix::document_limit();
+    var index = 0;
     var item .= rpc::first(items);
     while item {
         if !rpc::nonnull(json::member(item, "disabled")) {
-            choices.push(Action { action_priority(item), choices.len, provider, item });
+            let title = rpc::string(item, "title");
+            var encoded: u8[>..] = [];
+            if !use_wire { rpc::value(encoded, item); }
+            let bytes = if use_wire { incoming::array_item(payload, index) } else { encoded[..] };
+            let at = choices.bytes.len;
+            if choices.entries.len >= limit / 128 || at + title.len + bytes.len + choices.entries.len >= limit {
+                status("Code actions exceed memory limit", event::Severity.Error);
+                return;
+            }
+            choices.bytes.append(title);
+            choices.bytes.append(bytes);
+            choices.entries.push(Action { action_priority(item), choices.entries.len, c.client.id,
+                                          at, at + title.len, choices.bytes.len });
         }
+        index++;
         item .= item.next;
     }
 }
 
-fn display_actions(choices: Action[>..]&) {
-    if choices.len == 0 { status("No code actions available", event::Severity.Error); return; }
-    sort(choices) { a, b =>
+fn display_actions(choices: Actions&) {
+    if choices.entries.len == 0 { status("No code actions available", event::Severity.Error); return; }
+    sort(choices.entries) { a, b =>
         if a.priority != b.priority { a.priority > b.priority } else { a.sequence < b.sequence }
     }
     begin_menu("", buffer.version);
     result.dialog = true;
-    for choice in choices {
-        var bytes: u8[>..] = [];
-        rpc::value(bytes, choice.item);
+    for choice in choices.entries {
         let item = Item { kind: ItemKind.CodeAction, provider: choice.provider, .. };
-        add_item(rpc::string(choice.item, "title"), item, bytes);
+        add_item(choices.bytes[choice.title..choice.payload], item, choices.bytes[choice.payload..choice.end]);
     }
 }

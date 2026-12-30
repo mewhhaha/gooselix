@@ -13,11 +13,15 @@ import lsp.completion;
 namespace req = lsp_request;
 
 struct Answer {
-    meta: rpc::Request, provider: i64, a: i64, b: i64,
+    meta: rpc::Request, provider: i64, a: i64 = 0, b: i64 = 0,
     queue: CompletionQueue = CompletionQueue {}, stored: RowStorage = RowStorage {},
 }
 var answers: Answer[>..] = [];
-var answer_bytes: u8[>..] = [];
+// Only one generation per method can be live. Hover pages and equally
+// ranked actions preserve arrival order. The other result sets are joined
+// in configured provider order.
+var waiting_hover: u8[>..] = [];
+var waiting_actions = Actions {};
 var next_group = 1;
 
 fn multiple(method: const u8[:]) -> bool {
@@ -31,44 +35,47 @@ fn multiple(method: const u8[:]) -> bool {
 fn clear_groups() {
     for &entry in answers { reset_queue(entry.queue); release_rows(entry.stored); }
     answers.clear();
-    answer_bytes.clear();
+    waiting_hover.clear();
+    waiting_actions.entries.clear();
+    waiting_actions.bytes.clear();
 }
 
 fn discard_group(method: const u8[:]) {
     var count = 0;
-    var size = 0;
+    if method == req::HoverRequest { waiting_hover.clear(); }
+    if method == req::CodeActionRequest {
+        waiting_actions.entries.clear();
+        waiting_actions.bytes.clear();
+    }
     for i in answers.len {
         var entry = answers[i];
         if entry.meta.method == method { reset_queue(entry.queue); release_rows(entry.stored); continue; }
-        let length = entry.b - entry.a;
-        if size < entry.a {
-            answer_bytes[size..size + length].move_from(answer_bytes[entry.a..entry.b]);
-        }
-        entry.a = size;
-        size += length;
-        entry.b = size;
         answers[count] = entry;
         count++;
     }
     answers.pop_n(answers.len - count);
-    answer_bytes.resize(size, 0);
 }
 
 fn collect(c: Connection, meta: rpc::Request, value: json::Node?) {
-    let a = answer_bytes.len;
-    var item = Answer { meta: meta, provider: c.client.id, a: a, b: a, .. };
-    if meta.method == req::Completion && rpc::nonnull(value) {
-        if !cache_response(item.queue, Response { c.client.id, value }, meta.cursor) {
+    var item = Answer { meta: meta, provider: c.client.id, .. };
+    if meta.method == req::Completion {
+        if rpc::nonnull(value) && !cache_response(item.queue, Response { c.client.id, value }, meta.cursor) {
             reset_queue(item.queue);
             item.queue.provider = 0;
         }
-    } else if has_rows(c, meta) {
-        rows.ready = false;
-        retain_rows(item.stored);
-    } else if value {
-        rpc::value(answer_bytes, value);
-        item.b = answer_bytes.len;
-    }
+    } else if meta.method == req::HoverRequest {
+        var body: u8[>..] = [];
+        lsp::hover(value, body);
+        if waiting_hover.len + body.len <= unix::document_limit() {
+            item.a = waiting_hover.len;
+            waiting_hover.append(body);
+            item.b = waiting_hover.len;
+        } else { status("Hover documentation exceeds memory limit", event::Severity.Error); }
+    } else if meta.method == req::CodeActionRequest {
+        item.a = waiting_actions.entries.len;
+        append_actions(c, value, waiting_actions);
+        item.b = waiting_actions.entries.len;
+    } else { collect_rows(c, meta, value, item.stored); }
     answers.push(item);
 }
 
@@ -81,32 +88,36 @@ fn pending(group: i64) -> bool {
 
 fn display_group(r: rpc::Request) {
     if r.version != buffer.version { return; }
-    var parsed: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
     let symbols = r.method == req::DocumentSymbolRequest || r.method == req::WorkspaceSymbolRequest;
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let actions = r.method == req::CodeActionRequest;
     let docs = r.method == req::HoverRequest;
-    var choices: Action[>..] = [];
     let completion = r.method == req::Completion;
     if workspace && !current_symbols(r.context) { return; }
     if docs || actions {
         // The Rust FuturesUnordered collector preserves arrival order for
         // hovers and equally ranked actions.
         if docs { begin_hover(); }
+        var retained = 0;
         for answer in answers {
             if answer.meta.generation != r.generation || answer.a == answer.b { continue; }
             for c in connections {
                 if c.client.id != answer.provider { continue; }
-                let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
-                if err.len == 0 {
-                    if docs { append_hover(svc_pool::bytes(c.client.name), value); }
-                    else { append_actions(c.client.id, value, choices); }
+                if docs {
+                    append_hover_page(svc_pool::bytes(c.client.name), waiting_hover[answer.a..answer.b]);
+                } else {
+                    for i in answer.a..answer.b {
+                        waiting_actions.entries[retained] = waiting_actions.entries[i];
+                        retained++;
+                    }
                 }
                 break;
             }
         }
-        if docs { show_hover(0); } else { display_actions(choices); }
+        if docs { show_hover(0); } else {
+            waiting_actions.entries.pop_n(waiting_actions.entries.len - retained);
+            display_actions(waiting_actions);
+        }
         return;
     }
     if completion {
@@ -132,12 +143,7 @@ fn display_group(r: rpc::Request) {
         for answer in answers {
             if answer.meta.generation != r.generation || c.client.id != answer.provider ||
                !c.client.initialized { continue; }
-            if answer.stored.items.len > 0 { append_rows(answer.stored); continue; }
-            if answer.a == answer.b { continue; }
-            let value, err = json::parse(answer_bytes[answer.a..answer.b], parsed, decoded);
-            if err.len > 0 { continue; }
-            if symbols { append_symbols(c, value, workspace); }
-            else { append_locations(c, value); }
+            append_rows(answer.stored);
         }
     }
     if symbols { finish_symbols(); }

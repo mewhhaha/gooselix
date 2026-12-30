@@ -1179,6 +1179,45 @@ fn test_large_provider_lists() {
     answer(0, lsp_request::DocumentSymbolRequest, 0);
     assert(svc::menu.items.len == 2 * count && svc::menu.items[1].end == 1);
     assert(starts_with(svc::result.menu, "class\tP0\t\nmethod\tC0\t\nclass\tP1\t\n"));
+    svc::dismiss();
+    svc::clear_result();
+    // Two command groups can overlap. Hover pages preserve arrival order
+    // and clearing them must leave the pending action payloads intact.
+    fn large_dialog(i: i64, action: bool) {
+        let c = svc::connections[i];
+        let method = if action { lsp_request::CodeActionRequest } else { lsp_request::HoverRequest };
+        let request = rpc::request(c.wire, method, "{}", rpc::Request {
+            version: svc::buffer.version, generation: if action { 5 } else { 4 }, ..
+        });
+        var body: u8[>..] = [];
+        format(body, "{\"jsonrpc\":\"2.0\",\"id\":", request, ",\"result\":");
+        if action {
+            format(body, "[{\"title\":\"skip\",\"disabled\":{\"reason\":\"disabled\"}},\n",
+                   "{\"title\":\"Change ", i, "\",\"kind\":\"refactor\",\"data\": \"\\u00e9");
+        } else { format(body, "{\"contents\":{\"kind\":\"markdown\",\"value\":\"doc ", i, " "); }
+        body.resize(body.len + 70000, 't');
+        if action { format(body, "\"}, {\"title\":\"Fix ", i, "\",\"kind\":\"quickfix\"}]}"); }
+        else { body.append("\"}}}"); }
+        var packet: u8[>..] = [];
+        rpc::frame(packet, body);
+        rpc::restore_input(c.wire, packet);
+        finish_large(c);
+    }
+    large_dialog(1, false);
+    large_dialog(1, true);
+    large_dialog(0, false);
+    large_dialog(0, true);
+    svc::resume_group();
+    assert(starts_with(svc::result.popup, "doc 1 ") && svc::waiting_hover.len == 0);
+    svc::clear_result();
+    assert(svc::move_hover(1) && starts_with(svc::result.popup, "doc 0 "));
+    svc::clear_result();
+    svc::resume_group();
+    assert(svc::result.dialog && svc::result.menu == "Fix 1\nFix 0\nChange 1\nChange 0");
+    assert(svc::menu.items[2].provider == 2001 && svc::menu.items[3].provider == 2000);
+    let change = svc::menu.items[2];
+    assert(find(svc::menu.data[change.a..change.b], "\"data\": \"\\u00e9") > 0);
+    assert(svc::waiting_actions.entries.len == 0 && svc::waiting_actions.bytes.len == 0);
     for i in 2 {
         let c = svc::connections[i];
         c.wire.handle = 0;

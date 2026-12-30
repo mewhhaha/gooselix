@@ -15,15 +15,26 @@ fn symbol_kind(kind: i64) -> const u8[:] {
     labels[kind]
 }
 
+fn read_symbol(node: json::Node?, uri: const u8[:]) -> const u8[:], const u8[:], const u8[:], Location {
+    let location .= json::member(node, "location");
+    let target = if location != null { read_location(location) }
+        else { Location { uri, read_range(json::member(node, "selectionRange")) } };
+    return rpc::string(node, "name"), symbol_kind(rpc::integer(node, "kind")),
+           rpc::string(node, "containerName"), target;
+}
+
 fn each_symbol<F>(items: json::Node?, uri: const u8[:]) {
+    each_symbol_node(items) { node =>
+        let name, kind, container, target = read_symbol(node, uri);
+        F(name, kind, container, target);
+    };
+}
+
+fn each_symbol_node<F>(items: json::Node?) {
     var parents: json::Node?[>..<] = [];
     var node .= rpc::first(items);
     while node {
-        let location .= json::member(node, "location");
-        let target = if location != null { read_location(location) }
-            else { Location { uri, read_range(json::member(node, "selectionRange")) } };
-        F(rpc::string(node, "name"), symbol_kind(rpc::integer(node, "kind")),
-          rpc::string(node, "containerName"), target);
+        F(node);
         let child .= rpc::first(json::member(node, "children"));
         if child {
             parents.push(node.next);

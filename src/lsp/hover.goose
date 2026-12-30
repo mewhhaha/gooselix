@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.result;
+import platform.linux;
 import lsp_types.hover;
 
 struct HoverPage { start: i64, body: i64, end: i64 }
@@ -23,7 +24,15 @@ fn append_hover(name: const u8[:], value: json::Node?) {
     if !rpc::nonnull(json::member(value, "contents")) { return; }
     var body: u8[>..] = [];
     lsp::hover(value, body);
+    append_hover_page(name, body);
+}
+
+fn append_hover_page(name: const u8[:], body: const u8[:]) {
     if body.len == 0 { return; }
+    if hover_data.len + name.len + body.len > unix::document_limit() {
+        status("Hover documentation exceeds memory limit", event::Severity.Error);
+        return;
+    }
     let a = hover_data.len;
     hover_data.append(name);
     let b = hover_data.len;

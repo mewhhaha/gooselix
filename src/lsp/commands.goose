@@ -457,8 +457,8 @@ fn workspace_commands(arg: const u8[:]) {
 }
 
 fn action_picker(c: Connection, items: json::Node?) {
-    var choices: Action[>..] = [];
-    append_actions(c.client.id, items, choices);
+    var choices = Actions {};
+    append_actions(c, items, choices);
     display_actions(choices);
 }
 
