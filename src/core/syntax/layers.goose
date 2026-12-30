@@ -319,6 +319,48 @@ fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64
     indexed_layers(display_index,language,text,first,past,revision,out,spans,false)
 }
 
+// A later pattern can displace an entire injection even when it
+// matches outside the requested viewport. For example, a fenced code
+// block replaces the general comment injection for a JSDoc document.
+// Examine the containing matches before filtering the final layers.
+// Combined patterns also need all sibling matches in the host tree.
+fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
+                    first: i64, past: i64, revision: i64, results: Capture[>..]&) -> bool,bool {
+    var from = max(first,layer.start);
+    var to = min(past,layer.end);
+    if !layer_query(layer,spans,text,"injections",from,to,revision,results) { return false,false; }
+    var expanded = false;
+    while true {
+        var a = from;
+        var b = to;
+        var combined = false;
+        for &c in results {
+            if c.combined {
+                combined = true;
+                a = layer.start;
+                b = layer.end;
+                break;
+            }
+            if !expanded && c.name == "injection.content" && (c.include_children || c.include_unnamed) {
+                a = min(a,c.start);
+                b = max(b,c.end);
+            }
+        }
+        if a == from && b == to { return true,combined; }
+        results.clear();
+        if !layer_query(layer,spans,text,"injections",a,b,revision,results) {
+            // Recover the narrower matches and their child ranges if the
+            // wider response could not fit in the query buffer.
+            results.clear();
+            return layer_query(layer,spans,text,"injections",from,to,revision,results),false;
+        }
+        if combined { return true,true; }
+        expanded = true;
+        from = a;
+        to = b;
+    }
+}
+
 fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
                   first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
                   unavailable: bool) -> bool {
@@ -333,20 +375,9 @@ fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
     while i < out.len {
         let layer = out[i];
         results.clear();
-        if layer.depth < 8 && layer_query(layer,spans,text,"injections",first,past,revision,results) {
-            // Combined injections form a single parse across non-contiguous
-            // source ranges. A viewport crossing one of these ranges needs
-            // its siblings, even when they lie outside the current screen.
-            var combined = false;
-            for &c in results { if c.combined { combined = true; break; } }
-            if combined && (first > layer.start || past < layer.end) {
-                results.clear();
-                if !layer_query(layer,spans,text,"injections",layer.start,layer.end,revision,results) {
-                    combined = false;
-                    results.clear();
-                    let _ = layer_query(layer,spans,text,"injections",first,past,revision,results);
-                }
-            }
+        if layer.depth >= 8 { i += 1; continue; }
+        let ok,combined = query_injections(layer,spans,text,first,past,revision,results);
+        if ok {
             if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable) ||
                !indexed_children(index,revision,first,past,out,spans,unavailable) {
                 add_children(i,text,results,out,spans,first,past,unavailable,0,revision);

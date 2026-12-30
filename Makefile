@@ -187,6 +187,7 @@ test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 	$(BUILD)/xtask $(RUN_FLAGS) query-check
 	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 	$(PYTHON) -B tests/grammar_editing.py --runtime "$(ALL_RUNTIME)"
+	+$(PYTHON) -B tests/grammar_nodes.py --runtime "$(ALL_RUNTIME)"
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"

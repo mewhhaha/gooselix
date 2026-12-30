@@ -73,6 +73,14 @@ EXAMPLES = {
 }
 
 
+def split_points(data):
+    # Every scalar boundary, except the middle of a CRLF.
+    return [
+        i for i, byte in enumerate(data)
+        if byte & 192 != 128 and data[i - 1 : i + 1] != b"\r\n"
+    ] + [len(data)]
+
+
 def multilingual():
     for lang, texts in EXAMPLES.items():
         width = 4
@@ -82,13 +90,7 @@ def multilingual():
             width = 2
         for n, text in enumerate(texts):
             data = text.encode()
-            # Every scalar boundary, except the middle of a CRLF.
-            points = [0]
-            for i in range(1, len(data)):
-                if data[i] & 192 != 128 and data[i - 1 : i + 1] != b"\r\n":
-                    points.append(i)
-            points.append(len(data))
-            yield f"{lang}-{n}", lang, width, data, points
+            yield f"{lang}-{n}", lang, width, data, split_points(data)
 
 
 def opaque():
@@ -162,7 +164,7 @@ def rust(base):
             yield path.relative_to(base), "rust", 4, data, sorted(points)
 
 
-def check(name, cases, env, reference):
+def check(name, cases, env, reference, digests=EXPECTED):
     rows = []
     labels = []
     for label, lang, width, text, points in cases:
@@ -183,8 +185,8 @@ def check(name, cases, env, reference):
         ):
             assert got == expected, f"{label} Helix {expected!r}, Goose {got!r}"
     digest = hashlib.sha256(actual).hexdigest()
-    assert digest == EXPECTED[name], (
-        f"{name} produced {digest}. Install extended grammars or use --reference-dir for details."
+    assert digest == digests[name], (
+        f"{name} produced {digest}. Check installed grammars or use --reference-dir for details."
     )
     print(f"{len(labels)} {name} split indentation cases passed", flush=True)
 

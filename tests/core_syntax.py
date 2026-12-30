@@ -112,13 +112,15 @@ ACTIONS += [f"ma{ch} x{n}" for ch in "m([{<\"'|" + chr(96) for n in (1, 2)]
 ACTIONS += [f"{op}{ch}" for ch in "ftacTex" for op in ("mi", "ma", "]", "[")]
 
 
-def batch():
+def batch(examples=EXAMPLES, seed=222):
     labels = []
     inputs = []
-    rng = random.Random(222)
-    for lang, texts in EXAMPLES.items():
+    rng = random.Random(seed)
+    for lang, texts in examples.items():
         for i, text in enumerate(texts):
-            offsets = [len(text[:i].encode()) for i in range(len(text) + 1)]
+            offsets = [0]
+            for ch in text:
+                offsets.append(offsets[-1] + len(ch.encode()))
             pairs = [(i, i + 1) if i % 2 == 0 else (i + 1, i) for i in range(len(text))]
             for _ in range(9):
                 pairs.append(tuple(rng.choices(range(len(text)), k=2)))
@@ -146,18 +148,7 @@ def compare(labels, actual, expected):
             assert a == b, f"{label} {action} Helix {b!r}, Goose {a!r}"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--reference-dir",
-        type=Path,
-        help="Cargo deps directory of a built Helix checkout",
-    )
-    args = parser.parse_args()
-    subprocess.run(["make", "build/test_core_syntax"], cwd=ROOT, check=True)
-    env = dict(os.environ)
-    env.setdefault("GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
-    labels, data = batch()
+def check(labels, data, env, reference_dir, digest_expected):
     cmd = [
         ROOT / "build/test_core_syntax",
         "--allow-files",
@@ -170,19 +161,35 @@ def main():
     actual = subprocess.check_output(cmd, input=data, env=env)
     count = len(labels) * len(ACTIONS)
     assert actual.count(b"\t") == count, "Incomplete syntax results"
-    if args.reference_dir:
+    if reference_dir:
         from core_reference import SYNTAX, native_adapter
 
         with TemporaryDirectory() as tmp:
             reference = native_adapter(
-                args.reference_dir.resolve(), Path(tmp), env, "syntax", SYNTAX
+                reference_dir.resolve(), Path(tmp), env, "syntax", SYNTAX
             )
             expected = subprocess.check_output([reference], input=data, env=env)
         compare(labels, actual, expected)
     digest = hashlib.sha256(actual).hexdigest()
-    assert digest == EXPECTED, (
-        f"Unexpected result {digest}. Install extended grammars or use --reference-dir."
+    assert digest == digest_expected, (
+        f"Unexpected result {digest}. Check installed grammars or use --reference-dir."
     )
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--reference-dir",
+        type=Path,
+        help="Cargo deps directory of a built Helix checkout",
+    )
+    args = parser.parse_args()
+    subprocess.run(["make", "build/test_core_syntax"], cwd=ROOT, check=True)
+    env = dict(os.environ)
+    env.setdefault("GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
+    labels, data = batch()
+    count = check(labels, data, env, args.reference_dir, EXPECTED)
     print(f"{count} structural editing cases passed in {len(EXAMPLES)} languages")
 
 

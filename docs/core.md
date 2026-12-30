@@ -168,11 +168,14 @@ python3 -B tests/core_editor.py --reference ../helix
 
 The full grammar build also runs 9,216 editing sessions with embedded languages and 4,736 cursor placements and commands in Rust macros, strings and comments. The suite compares text, selections and their direction, primary index, mode, language, buffer and view state, registers and status. An empty interpolation or a missing expression can produce a zero-width syntax node at the cursor. Gooselix distinguishes point lookups from a tree cursor seeking the first child that extends past that byte.
 
+The same build checks 134,212 structural operations and 4,276 split-line results across the injection fixtures and 1,328 JSDoc inspection popups. If a later injection pattern includes a fenced code example, its priority can change the parser used for the entire comment. The tests inspect positions before, inside and after the example.
+
 With the parsers from `make test-grammars-all`, run
 
 ```sh
 python3 -B tests/grammar_editing.py
 python3 -B tests/grammar_editing.py --reference ../helix
+python3 -B tests/grammar_nodes.py --reference-dir ../helix/target/debug/deps
 ```
 
 For a local microbenchmark, run
