@@ -151,7 +151,7 @@ fn message(f: Frame&, text: const u8[:], error: bool = false, pending: const u8[
     let line = rect(0,f.bounds.height-1,f.bounds.width,1);
     // A tall keymap help panel can extend to this row.
     let style = get_style(f.theme,if error { "error" } else { "ui.text" });
-    let used = set_string(f,line.x,line.y,text,line.width,style,true);
+    let used = set_string(f,line.x,line.y,text,line.width,style,true,true);
     if line.width-used <= 15 { return; }
     let keys = get_style(f.theme,"ui.text");
     let badge = patch(keys,Style { fg: INDEXED+3, add: BOLD, .. });

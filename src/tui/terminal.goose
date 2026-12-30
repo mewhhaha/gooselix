@@ -69,8 +69,21 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
             if x != next_x || y != next_y { ansi_position(out, x, y); }
             if next_x == -1 || cell.style != last { ansi_style(out,cell.style,last); last = cell.style; }
             append_glyph(out, cell, f.glyphs);
-            next_x = x + cell.width;
+            // Termina assumes adjacency only for consecutive cell
+            // coordinates. Reposition after wide glyphs because terminal
+            // Unicode width tables can disagree with the editor's.
+            next_x = x + 1;
             next_y = y;
+            // Buffer::diff skips the first continuation cell and draws
+            // any remaining padding. Clear stale text when a cluster
+            // measured as four or more cells renders as a single emoji.
+            if cell.width > 2 {
+                ansi_position(out,x+2,y);
+                ansi_style(out,Style {},last);
+                last = Style {};
+                for _ in 2..cell.width { out.push(' '); }
+                next_x = x+cell.width;
+            }
         }
     }
     if !started && !full && !refresh && f.cursor == f.presented { return; }

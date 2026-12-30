@@ -380,6 +380,20 @@ render = true
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 
+    def test_wide_cells_and_status_spans(self):
+        symbol = "👩🏼‍❤️‍💋‍👨🏽".encode()
+        original = "界end\n".encode() + symbol + b" next\n"
+        path = self.file("unicode.txt", original)
+        self.start(path.name)
+        self.assertIn("界\x1b[1;10H".encode(), self.packet)
+        self.assertNotIn(symbol, self.packet)
+        self.assertIn("�".encode(), self.packet)
+        self.send(b':echo "one%u{9}two%u{a}three"\r')
+        terminal.Terminal.expect(self, b"onetwothree")
+        self.send(b":wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), original)
+
     def test_command_file_styles(self):
         self.file("config/helix/config.toml", b'theme = "paths"\n[editor]\ntrue-color = true\n')
         self.file("config/helix/themes/paths.toml", b"""

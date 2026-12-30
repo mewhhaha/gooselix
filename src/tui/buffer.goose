@@ -490,6 +490,10 @@ fn erase_overlap(f: Frame&, index: i64) {
     for j in head..end { f.cells[j] = Cell { style: f.cells[j].style, .. }; }
 }
 
+// helix-tui/src/buffer.rs::Symbol stores at most 28 UTF-8 bytes per cell.
+// The display fallback never changes a source range in the document.
+const SYMBOL_CAPACITY = 28;
+
 // glyph is one complete grapheme, never an escape sequence. Control bytes,
 // including those in filenames or a language server message, cannot reach
 // the terminal as control commands.
@@ -502,7 +506,10 @@ fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, 
     else if glyph.len > 0 {
         cell.glyph = f.glyphs.len;
         let ch = hx::char_at(glyph, 0);
-        if ch < 32 { push_utf8(f.glyphs, 0x2400 + ch); }
+        if glyph.len > SYMBOL_CAPACITY {
+            push_utf8(f.glyphs,0xfffd);
+            cell.width = 1;
+        } else if ch < 32 { push_utf8(f.glyphs, 0x2400 + ch); }
         else if ch == 127 { push_utf8(f.glyphs, 0x2421); }
         else if (ch >= 128 && ch < 160) || ch == 0xfffd { push_utf8(f.glyphs, 0xfffd); }
         else { f.glyphs.append(glyph); }
@@ -510,7 +517,8 @@ fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, 
     }
     f.cells[index] = cell;
     for i in index + 1..index + width {
-        f.cells[i] = Cell { style: style, width: 0, source: source, .. };
+        if cell.width == 1 { f.cells[i] = Cell { source:source, .. }; }
+        else { f.cells[i] = Cell { style: style, width: 0, source: source, .. }; }
     }
 }
 

@@ -432,7 +432,7 @@ fn test_terminal() {
         tui::set_cursor(f,1,0,tui::BAR);
         tui::end_frame(f,out);
         if i == 0 {
-            assert(find(out,"a界é") >= 0 && find(out,"\x1b[6 q") >= 0);
+            assert(find(out,"a界\x1b[1;4Hé") >= 0 && find(out,"\x1b[6 q") >= 0);
             out.clear();
         } else { assert(out.len == 0); }
     }
@@ -465,6 +465,20 @@ fn test_terminal() {
     out.clear();
     tui::end_frame(f,out);
     assert(find(out,"␛[2J") >= 0);
+    out.clear();
+    tui::begin_frame(f,24,2,"default");
+    let _ = tui::set_string(f,0,0,"🤘🏻X",24,f.base);
+    tui::end_frame(f,out);
+    assert(find(out,"🤘🏻\x1b[1;3H") >= 0 && find(out,"X") >= 0);
+    tui::begin_frame(f,24,2,"default");
+    // Keep an oversized grapheme's source and layout without copying it
+    // into the terminal symbol. Only the displayed glyph is replaced.
+    let overlong = "👩🏼‍❤️‍💋‍👨🏽";
+    assert(overlong.len > tui::SYMBOL_CAPACITY);
+    tui::put(f,0,0,overlong,12,f.base,42);
+    out.clear();
+    tui::snapshot(f,tui::rect(0,0,12,1),out);
+    assert(out == "�           " && tui::source_byte(f,11,0) == 42);
     out.clear();
     tui::leave(out);
     assert(find(out,"\x1b[?25h") >= 0 && find(out,"\x1b[?1049l") >= 0);
@@ -580,6 +594,10 @@ fn test_chrome() {
     tui::message(f,"Oops",true,"gg");
     tui::snapshot(f,tui::rect(0,4,50,1),out);
     assert(starts_with(out,"Oops") && out[35..37] == "gg");
+    out.clear();
+    tui::message(f,"́one\ttwo\r\nthree\nfour\x1b[2J",true,"gg");
+    tui::snapshot(f,tui::rect(0,4,50,1),out);
+    assert(starts_with(out,"onetwothreefour[2J") && out[35..37] == "gg");
     out.clear();
     var pending: u8[>..] = [];
     tui::pending_keys(pending,"space C-w m");

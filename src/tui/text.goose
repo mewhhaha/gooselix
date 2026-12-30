@@ -18,15 +18,19 @@ fn text_width(text: const u8[:], column: i64 = 0, tab_width: i64 = 4) -> i64 {
 }
 
 fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: Style,
-              overlay: bool = false) -> i64 {
+              overlay: bool = false, unicode_width: bool = false) -> i64 {
     let room = min(limit, f.bounds.width - x);
     if room <= 0 || y < 0 || y >= f.bounds.height { return 0; }
     var p = 0;
     var col = 0;
     while p < text.len && col < room {
-        if text[p] == '\n' || text[p] == '\r' { break; }
+        if !unicode_width && (text[p] == '\n' || text[p] == '\r') { break; }
         let end = hx::next_grapheme(text,p,true);
-        let width = hx::grapheme_width(text, p, col, 4,end);
+        // Plain status spans use UnicodeWidthStr directly. Tabs, line
+        // endings and isolated combining marks produce no terminal cell.
+        let width = if unicode_width { hx::unicode_span_width(text,p,end) }
+                    else { hx::grapheme_width(text,p,col,4,end) };
+        if width == 0 { p = end; continue; }
         if col + width > room { break; }
         if text[p] == '\t' {
             for j in width {

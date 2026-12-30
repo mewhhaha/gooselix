@@ -126,7 +126,11 @@ map to `C-4` through `C-7`. For Kitty character keys the shifted alternate
 code point wins when supplied. Without one the reported character is
 used directly.
 Text from files and popups passes through the cell renderer, which displays
-control characters as glyphs.
+control characters as glyphs. Single-line status messages skip tabs, line
+breaks and other zero-width graphemes. The backend repositions the cursor
+after wide characters so later text stays aligned across different terminal
+width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
+as `�`. The document keeps its original bytes.
 
 The event loop groups up to 64 ordinary keys per frame and yields after
 2 ms of key handling. Mouse, focus and paste events get separate frames.
