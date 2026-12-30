@@ -109,6 +109,7 @@ var helper: u8[>..] = [];
 var checked: bool = false;
 var subtree_sizes: bool = false;
 var rainbow_parents: bool = false;
+var legacy_node_seek: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
@@ -148,6 +149,7 @@ fn installed() -> bool {
         checked = true;
         rainbow_parents = false;
         subtree_sizes = false;
+        legacy_node_seek = false;
         if grammar::runtime(helper) {
             let base = helper.len;
             // Older parsers remain usable until the next -g build.
@@ -157,6 +159,7 @@ fn installed() -> bool {
                 if unix::hx_access(helper,1) == 0 {
                     rainbow_parents = name == grammar::EXECUTABLE;
                     subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
+                    legacy_node_seek = name != grammar::EXECUTABLE;
                     return true;
                 }
             }
