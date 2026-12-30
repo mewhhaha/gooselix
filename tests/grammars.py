@@ -313,6 +313,30 @@ else:
         return log
 
     @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
+    def test_local_source_resolution(self):
+        self.compilers()
+        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        (self.root / "project/entry").mkdir(parents=True)
+        (self.root / "alias").symlink_to("project/entry")
+        self.file("project/dialect/src/parser.c", b"int parser(void) { return 7; }\n")
+        self.file("~/dialect/src/parser.c", b"int parser(void) { return 8; }\n")
+        self.file("dialect/src/parser.c", b"int parser(void) { return 9; }\n")
+        target = self.sources.parent / "sample.so"
+
+        def build(path, rc=0):
+            self.config.write_text(f'[[grammar]]\nname="sample"\nsource={{path="{path}"}}\n')
+            self.command("-g", "build", "--strict", rc=rc)
+            return target.read_bytes()
+
+        ordinary = build("dialect")
+        linked = build("alias/../dialect")
+        self.assertNotEqual(linked, ordinary)
+        self.assertEqual(linked, build("project/dialect"))
+        literal = build("~/dialect")
+        self.assertNotIn(literal, (ordinary, linked))
+        self.assertEqual(literal, build("missing/../dialect", rc=1))
+
+    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
     def test_large_header(self):
         log = self.compilers()
         self.env["GOOSELIX_GRAMMARS"] = "sample"

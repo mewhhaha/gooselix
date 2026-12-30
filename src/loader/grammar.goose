@@ -337,8 +337,10 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
 fn run_one(action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) -> bool {
     var cwd: u8[>..] = [];
     if source.local.len > 0 {
-        var local: u8[>..] = [];
-        if !path::canonicalize(source.local,local) || !path::physical(local,cwd,true) { return false; }
+        // GrammarSource::Local uses std::fs::canonicalize directly.
+        // Tildes are literal and ".." follows the previous component,
+        // which may itself be a symlink.
+        if !path::physical(source.local,cwd,true) { return false; }
     } else { path::join(sources,source.name,cwd); }
     return if action == "fetch" { fetch(source,cwd) } else { build(source,cwd,dest) };
 }

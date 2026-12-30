@@ -568,6 +568,10 @@ the same typed TOML parser and three-level merge. An entry with just a
 grammar name inherits its source. Specifying a source replaces the entire
 previous source, so a local path can override a Git checkout. Both inline
 arrays and `[[grammar]]` tables are supported.
+A local grammar `source.path` is a filesystem path relative to the build
+process's working directory unless absolute. The filesystem resolves
+symbolic links before a following `..`. A leading `~` is a literal directory
+name here.
 Grammar library identifiers allow ASCII letters, digits, `_`, `+`, `-` and
 `.`. They must not start with a dot or a hyphen. They can use up to 252
 bytes, leaving room for `.so`. A language name can contain Unicode and
