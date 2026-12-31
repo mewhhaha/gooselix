@@ -1,23 +1,30 @@
 // Instructions of the scanner machine (vm.goose), which cc/emit.goose
-// generates. An instruction is a little-endian u64:
-//
-//   bits 0-7   operation
-//   bits 8-19  register a, usually the result
-//   bits 20-31 register b
-//   bits 32-63 register c or a signed immediate
-//
-// A conditional jump has its target in the top 24 bits. Below it are a
-// signed 20-bit immediate (bits 20-39), or registers b and nothing.
+// generates and cc/fuse.goose combines.
 //
 // Registers have 64 bits and are numbered from the start of the current
 // function's window. Integers are kept sign- or zero-extended from their C
 // type, so that one compare, divide or right shift suits every width.
+//
+// Operations that differ only in the size of memory come in groups. The
+// order in a group is signed 8 bits, unsigned 8, signed 16 and so on to 64
+// for loads, and 8, 16, 32, 64 for stores.
 namespace code;
+import std;
+
+struct Instruction {
+    op: u8 = 0,
+    size: u8 = 0,           // factor of an index, or what is added in a step
+    a: u16 = 0,             // registers, `a` usually the result
+    b: u16 = 0,
+    c: u16 = 0,
+    imm: i32 = 0,
+    target: i32 = 0,        // instruction of a jump, or a second constant
+}
 
 const TRAP = 0;             // stops the scanner for good
 const MOVE = 1;
 const SET = 2;              // a = immediate
-const SET_WIDE = 3;         // a = the next word
+const SET_WIDE = 3;         // a = constant number imm
 
 // a = b op c. The same operation plus IMMEDIATE takes a constant for c.
 const ADD = 4;
@@ -47,6 +54,7 @@ const DIV_S = 27;
 const DIV_U = 28;
 const MOD_S = 29;
 const MOD_U = 30;
+const PAST_REGISTERS = 31;
 const IMMEDIATE = 32;       // subtracts b from the constant for SUB
 const ADD_I = 36;
 const ADD_S32_I = 37;
@@ -75,6 +83,7 @@ const DIV_S_I = 59;
 const DIV_U_I = 60;
 const MOD_S_I = 61;
 const MOD_U_I = 62;
+const ADD_U16_I = 63;
 
 const SIGN_8 = 64;          // a = b extended
 const SIGN_16 = 65;
@@ -83,125 +92,221 @@ const ZERO_8 = 67;
 const ZERO_16 = 68;
 const ZERO_32 = 69;
 
-// a = memory at b+c, or memory at b+c = a. ABSOLUTE variants ignore b.
-const LOAD_S8 = 72;
-const LOAD_U8 = 73;
-const LOAD_S16 = 74;
-const LOAD_U16 = 75;
-const LOAD_S32 = 76;
-const LOAD_U32 = 77;
-const LOAD_64 = 78;
-const STORE_8 = 79;
-const STORE_16 = 80;
-const STORE_32 = 81;
-const STORE_64 = 82;
-const ABSOLUTE = 16;
-const LOAD_S8_AT = 88;
-const LOAD_U8_AT = 89;
-const LOAD_S16_AT = 90;
-const LOAD_U16_AT = 91;
-const LOAD_S32_AT = 92;
-const LOAD_U32_AT = 93;
-const LOAD_64_AT = 94;
-const STORE_8_AT = 95;
-const STORE_16_AT = 96;
-const STORE_32_AT = 97;
-const STORE_64_AT = 98;
-const COPY = 100;           // c bytes from the address in b to that in a
-const CLEAR = 101;          // c zero bytes at a
+const LOAD = 70;            // a = memory at b+imm
+const LOAD_S8 = 70;
+const LOAD_U8 = 71;
+const LOAD_S16 = 72;
+const LOAD_U16 = 73;
+const LOAD_S32 = 74;
+const LOAD_U32 = 75;
+const LOAD_64 = 76;
+const LOAD_AT = 77;         // a = memory at imm
+const LOAD_S8_AT = 77;
+const LOAD_U8_AT = 78;
+const LOAD_S16_AT = 79;
+const LOAD_U16_AT = 80;
+const LOAD_S32_AT = 81;
+const LOAD_U32_AT = 82;
+const LOAD_64_AT = 83;
+const TABLE = 84;           // a = memory at b*size+imm
+const TABLE_S8 = 84;
+const TABLE_U8 = 85;
+const TABLE_S16 = 86;
+const TABLE_U16 = 87;
+const TABLE_S32 = 88;
+const TABLE_U32 = 89;
+const TABLE_64 = 90;
+const INDEX = 91;           // a = memory at b+c*size+imm
+const INDEX_S8 = 91;
+const INDEX_U8 = 92;
+const INDEX_S16 = 93;
+const INDEX_U16 = 94;
+const INDEX_S32 = 95;
+const INDEX_U32 = 96;
+const INDEX_64 = 97;
+const STORE = 98;           // memory at b+imm = a
+const STORE_8 = 98;
+const STORE_16 = 99;
+const STORE_32 = 100;
+const STORE_64 = 101;
+const STORE_AT = 102;       // memory at imm = a
+const STORE_8_AT = 102;
+const STORE_16_AT = 103;
+const STORE_32_AT = 104;
+const STORE_64_AT = 105;
+const STORE_INDEX = 106;    // memory at b+c*size+imm = a
+const STORE_8_INDEX = 106;
+const STORE_16_INDEX = 107;
+const STORE_32_INDEX = 108;
+const STORE_64_INDEX = 109;
+const STORE_CONSTANT = 110; // memory at b+imm = target
+const STORE_8_CONSTANT = 110;
+const STORE_16_CONSTANT = 111;
+const STORE_32_CONSTANT = 112;
+const STORE_64_CONSTANT = 113;
+const BUMP = 114;           // memory at b+imm += target
+const BUMP_16 = 115;
+const BUMP_32 = 116;
+const BUMP_64 = 117;
+const COPY = 118;           // c bytes from b+target to a+imm
+const CLEAR = 119;          // c zero bytes at a+imm
+const ADDRESS_TABLE = 120;  // a = b*size+imm
+const ADDRESS_INDEX = 121;  // a = b+c*size+imm
 
-const JUMP = 104;
-const JUMP_ZERO = 106;
-const JUMP_NONZERO = 107;
-const JUMP_EQ = 108;        // compares a and b
-const JUMP_NE = 109;
-const JUMP_LT_S = 110;
-const JUMP_LT_U = 111;
-const JUMP_LE_S = 112;
-const JUMP_LE_U = 113;
-const JUMP_EQ_I = 114;      // compares a and an immediate
-const JUMP_NE_I = 115;
-const JUMP_LT_S_I = 116;
-const JUMP_LT_U_I = 117;
-const JUMP_LE_S_I = 118;
-const JUMP_LE_U_I = 119;
-const JUMP_GT_S_I = 120;
-const JUMP_GT_U_I = 121;
-const JUMP_GE_S_I = 122;
-const JUMP_GE_U_I = 123;
-// These test memory: the byte at a+immediate, or the signed 32 bits at a
-// against an immediate, which is mostly the lookahead of the lexer.
-const JUMP_ZERO_8 = 124;
-const JUMP_NONZERO_8 = 125;
-const JUMP_EQ_32 = 126;
-const JUMP_NE_32 = 127;
-// a-first table: the next word is the first value, then follow c targets
-// and the target for every other value.
-const SWITCH = 102;
+// Jumps that compare a and b, or a and imm.
+const JUMP_EQ = 124;
+const JUMP_NE = 125;
+const JUMP_LT_S = 126;
+const JUMP_LE_S = 127;
+const JUMP_LT_U = 128;
+const JUMP_LE_U = 129;
+const JUMP_EQ_I = 130;
+const JUMP_NE_I = 131;
+const JUMP_LT_S_I = 132;
+const JUMP_GE_S_I = 133;
+const JUMP_LT_U_I = 134;
+const JUMP_GE_U_I = 135;
+// If a is a character in the set of ASCII characters whose bits the constants
+// imm and imm+1 have, or if it is not.
+const JUMP_IN = 136;
+const JUMP_OUT = 137;
+const JUMP = 138;
+// To jump_tables[target+a-imm], or to entry b if that is less.
+const SWITCH = 139;
+// a = the lookahead of the lexer, and a jump that tests it.
+const LOOK_EQ = 140;
+const LOOK_NE = 141;
+const LOOK_IN = 142;
+const LOOK_OUT = 143;
+// a = memory at b+c, and a jump that compares it with imm.
+const LOAD_JUMP = 144;
+const LOAD_S8_EQ = 144;
+const LOAD_U8_EQ = 145;
+const LOAD_S16_EQ = 146;
+const LOAD_U16_EQ = 147;
+const LOAD_S32_EQ = 148;
+const LOAD_U32_EQ = 149;
+const LOAD_64_EQ = 150;
+const LOAD_S8_NE = 151;
+const LOAD_U8_NE = 152;
+const LOAD_S16_NE = 153;
+const LOAD_U16_NE = 154;
+const LOAD_S32_NE = 155;
+const LOAD_U32_NE = 156;
+const LOAD_64_NE = 157;
+// a = memory at b+c*size, and such a jump.
+const INDEX_JUMP = 158;
+const INDEX_S8_EQ = 158;
+const INDEX_U8_EQ = 159;
+const INDEX_S16_EQ = 160;
+const INDEX_U16_EQ = 161;
+const INDEX_S32_EQ = 162;
+const INDEX_U32_EQ = 163;
+const INDEX_64_EQ = 164;
+const INDEX_S8_NE = 165;
+const INDEX_U8_NE = 166;
+const INDEX_S16_NE = 167;
+const INDEX_U16_NE = 168;
+const INDEX_S32_NE = 169;
+const INDEX_U32_NE = 170;
+const INDEX_64_NE = 171;
+// a = b+size, and a jump if a < c, or if a < imm. The addition wraps around
+// at the named width. That for 64 bits compares without a sign.
+const STEP_S32 = 172;
+const STEP_U16 = 173;
+const STEP_U32 = 174;
+const STEP_64 = 175;
+const STEP_S32_I = 176;
+const STEP_U16_I = 177;
+const STEP_U32_I = 178;
+const STEP_64_I = 179;
+const STEP_U32_GE_I = 180;  // the same, with a jump if a >= imm
+const STEP_U32_LE = 181;    // or if a <= c
+const PAST_STEP = 182;
+// Moves the index a of a loop over elements ahead to the first one that the
+// loop does something with, but not past the last. The jump back must come
+// next and has the limit. An element is a value of one of the kinds of LOAD, or
+// the length of a string, at b+a*size+imm. `target` says how it compares with
+// c in the elements to pass over, see SEEK_WITHOUT_BASE and vm.goose.
+const SEEK = 184;
+const SEEK_S8 = 184;
+const SEEK_U8 = 185;
+const SEEK_S16 = 186;
+const SEEK_U16 = 187;
+const SEEK_S32 = 188;
+const SEEK_U32 = 189;
+const SEEK_64 = 190;
+const SEEK_STRLEN = 191;
+const PAST_SEEK = 192;
+const SEEK_WITHOUT_BASE = 16;   // b is not used
+const SEEK_CONSTANT = 32;       // the other value is target >> 8 instead of c
+const SEEK_DOWN = 64;           // the index goes down, before the element is read
+// How elements compare with the other value.
+const IS_EQUAL = 0;
+const IS_OTHER = 1;
+const IS_LESS_S = 2;
+const IS_LEAST_S = 3;           // not less
+const IS_MOST_S = 4;            // not greater
+const IS_GREATER_S = 5;
+const IS_LESS_U = 6;
+const IS_LEAST_U = 7;
+const IS_MOST_U = 8;
+const IS_GREATER_U = 9;
 
-const ENTER = 128;          // a = c bytes of stack memory
-const CALL = 129;           // window at a, target c
-const CALL_POINTER = 130;   // window at a, function address in b
-const NATIVE = 131;         // arguments and result at a except the first in b, function c
-const RETURN = 132;         // a
-const CLASSIFY = 133;       // a = character class bits c of b
-const LOWER = 134;
-const UPPER = 135;
+const ENTER = 200;          // a = imm bytes of stack memory
+const CALL = 201;           // a = result of the function at target, window at b
+const CALL_POINTER = 202;   // a = result of the function at address c, window at b
+const ARGUMENT = 203;       // register c of the next call's window = b
+const NATIVE = 204;         // a = native function imm of b, c and register target
+const RETURN = 205;         // a
+const CLASSIFY = 206;       // a = character class bits imm of b
+const LOWER = 207;
+const UPPER = 208;
+const PAST_UPPER = 209;
 
 // The TSLexer of the scan.
-const ADVANCE = 140;        // c: whether to skip
-const ADVANCE_IF = 141;     // a: whether to skip
-const MARK_END = 142;
-const COLUMN = 143;
-const RANGE_START = 144;
-const AT_EOF = 145;
+const ADVANCE = 210;        // imm: whether to skip
+const ADVANCE_IF = 211;     // a: whether to skip
+const MARK_END = 212;
+const COLUMN = 213;
+const RANGE_START = 214;
+const AT_EOF = 215;
+const RETURN_CONSTANT = 216;    // imm
 
-const FLOAT_ADD = 150;
-const FLOAT_SUB = 151;
-const FLOAT_MUL = 152;
-const FLOAT_DIV = 153;
-const FLOAT_EQ = 154;
-const FLOAT_LT = 155;
-const FLOAT_LE = 156;
-const FLOAT_ROUND = 157;    // to 32-bit precision
-const FLOAT_OF_S = 158;
-const FLOAT_OF_U = 159;
-const FLOAT_TO_S = 160;
-const FLOAT_TO_U = 161;
-const LOAD_F32 = 162;
-const STORE_F32 = 163;
+const FLOAT_ADD = 220;
+const FLOAT_SUB = 221;
+const FLOAT_MUL = 222;
+const FLOAT_DIV = 223;
+const FLOAT_EQ = 224;
+const FLOAT_LT = 225;
+const FLOAT_LE = 226;
+const FLOAT_ROUND = 227;    // to 32-bit precision
+const FLOAT_OF_S = 228;
+const FLOAT_OF_U = 229;
+const FLOAT_TO_S = 230;
+const FLOAT_TO_U = 231;
+const LOAD_F32 = 232;       // a = memory at b
+const STORE_F32 = 233;      // memory at b = a
 
-// Loads from an array. An index in a register is multiplied with a size of
-// up to 255. The order of the operations is that of the other loads.
-const TABLE = 170;          // a = memory at b*size+offset: see pack_table
-const TABLE_S8 = 170;
-const TABLE_U8 = 171;
-const TABLE_S16 = 172;
-const TABLE_U16 = 173;
-const TABLE_S32 = 174;
-const TABLE_U32 = 175;
-const TABLE_64 = 176;
-const INDEX = 177;          // a = memory at b+c*size+offset: see pack_index
-const INDEX_S8 = 177;
-const INDEX_U8 = 178;
-const INDEX_S16 = 179;
-const INDEX_U16 = 180;
-const INDEX_S32 = 181;
-const INDEX_U32 = 182;
-const INDEX_64 = 183;
-// The same loads as the first of a loop that `seeks` accepts, which go on
-// to the first element where the loop has something to do.
-const SEEK = 184;
-const SEEK_64 = 197;
-const ADDRESS_TABLE = 198;  // a = the address itself
-const ADDRESS_INDEX = 199;
-
-const MAX_CODE = 1 << 18;   // words
+const MAX_CODE = 1 << 18;   // instructions
+const MAX_TABLES = 1 << 18;
+const MAX_CONSTANTS = 1 << 16;
+const WINDOW = 1 << 12;     // registers of a function
 
 // ---- memory layout -------------------------------------------------------
 
-// Nothing is mapped below this address, so a null pointer always faults.
-const DATA_BASE = 4096;
+// Nothing is mapped below the first address, so a null pointer always
+// faults. The first part is a copy of the TSLexer structure, the buffer for
+// serialized states and the stack. What lasts between two calls follows: the
+// static data, the external lex states and the heap.
+const LEXER_BASE = 4096;
+const LEXER_SIZE = 64;
+const BUFFER_BASE = LEXER_BASE+LEXER_SIZE;
+const BUFFER_SIZE = 1024;   // TREE_SITTER_SERIALIZATION_BUFFER_SIZE
+const STACK_BASE = BUFFER_BASE+BUFFER_SIZE;
+const STACK_SIZE = 1 << 18;
+const DATA_BASE = STACK_BASE+STACK_SIZE;
+const MAX_DATA = 1 << 24;
 // Function pointers are numbers outside the scanner's memory: the index of
 // a function, or NATIVE_BASE plus that of a native one.
 const FUNCTION_BASE = 1 << 40;
@@ -240,74 +345,96 @@ const NATIVE_COUNT = 48;
 // Class bits as glibc returns them, in the order of the names above.
 let CLASS_BITS: i64[12] = [8,1024,1,2,2048,32768,512,16384,4,8192,256,4096];
 
+let CLASSES: u16[128] = character_classes();
+
+fn character_classes() -> u16[128] {
+    var table: u16[128] = [0; 128];
+    for i in 128 {
+        let digit = i >= '0' && i <= '9';
+        let lower = i >= 'a' && i <= 'z';
+        let upper = i >= 'A' && i <= 'Z';
+        let graph = i > ' ' && i < 127;
+        let letter = lower || upper;
+        let bits = [letter || digit, letter, i == ' ' || i == '\t', i < 32 || i == 127, digit, graph, lower,
+                    graph || i == ' ', graph && !letter && !digit, i == ' ' || (i >= 9 && i <= 13), upper,
+                    digit || (i|32 >= 'a' && i|32 <= 'f' && letter)];
+        for set, k in bits { if set { table[i] |= CLASS_BITS[k] as! u16; } }
+    }
+    return table;
+}
+
+// All classes of a character.
+inline fn classes(ch: i64) -> i64 { if (ch as! u64) < 128 { CLASSES[ch] } else { 0 } }
+
 // Offsets in TSLexer.
 const LOOKAHEAD = 0;
 const RESULT_SYMBOL = 4;
 const LEXER_METHODS = 8;
-const LEXER_SIZE = 64;
 
-fn pack(operation: i64, a: i64, b: i64, c: i64) -> u64 {
-    (operation | a << 8 | (b & 0xfff) << 20 | c << 32) as! u64
+// ---- shapes --------------------------------------------------------------
+
+// What an operation does with the fields of its instruction.
+const DEFINES = 1;          // writes register a
+const USES_A = 2;
+const USES_B = 4;
+const USES_C = 8;
+const USES_TARGET = 16;     // a register in `target`
+const JUMPS = 32;           // to `target`, or goes on
+const ENDS = 64;            // never goes on
+const PURE = 128;           // nothing but the result, from the operands alone
+const READS = 256;          // memory
+const WRITES = 512;
+const HAS_CONSTANT = 1024;  // number imm
+const HAS_SET = 2048;       // constants imm and imm+1
+
+let SHAPES: u32[256] = all_shapes();
+
+fn shape(op: i64) -> i64 { SHAPES[op & 255] }
+
+fn all_shapes() -> u32[256] {
+    var shapes: u32[256] = [0; 256];
+    for op in 256 { shapes[op] = shape_of(op) as u32; }
+    return shapes;
 }
 
-// The size takes 8 bits. An offset has 24 bits in a table, else 12.
-fn pack_table(operation: i64, a: i64, b: i64, size: i64, offset: i64) -> u64 {
-    pack(operation,a,b,size) | (offset as! u64) << 40
-}
-fn pack_index(operation: i64, a: i64, b: i64, c: i64, size: i64, offset: i64) -> u64 {
-    pack(operation,a,b,c) | (size as! u64) << 44 | (offset as! u64) << 52
-}
-fn table_address(i: u64, index: i64) -> i64 { index*((i >> 32) & 255) as i64+(i >> 40) as i64 }
-fn index_address(i: u64, base: i64, index: i64) -> i64 { base+index*((i >> 44) & 255) as i64+(i >> 52) as i64 }
-
-// Without a target, which `link` adds.
-fn pack_jump(operation: i64, a: i64, b: i64) -> u64 { (operation | a << 8 | (b & 0xfffff) << 20) as! u64 }
-
-fn link(word: u64, target: i64) -> u64 { (word & 0xffffffffff) | (target as! u64) << 40 }
-
-fn is_jump(operation: i64) -> bool { operation >= JUMP && operation <= JUMP_NE_32 }
-
-fn operation_of(word: u64) -> i64 { (word & 0xff) as i64 }
-fn register_a(word: u64) -> i64 { ((word >> 8) & 0xfff) as i64 }
-fn register_b(word: u64) -> i64 { ((word >> 20) & 0xfff) as i64 }
-fn register_c(word: u64) -> i64 { ((word >> 32) & 0xfff) as i64 }
-fn jump_target(word: u64) -> i64 { (word >> 40) as i64 }
-
-fn instruction_words(word: u64) -> i64 {
-    match operation_of(word) {
-        SET_WIDE => 2,
-        SWITCH => ((word >> 32) & 0x7fffffff) as i64+3,
-        _ => 1,
+fn shape_of(op: i64) -> i64 {
+    match op {
+        TRAP => ENDS,
+        JUMP => ENDS|JUMPS,
+        SWITCH, RETURN => ENDS|USES_A,
+        SET => DEFINES|PURE,
+        SET_WIDE => DEFINES|PURE|HAS_CONSTANT,
+        ADD..PAST_REGISTERS, ADDRESS_INDEX, FLOAT_ADD..FLOAT_ROUND => DEFINES|USES_B|USES_C|PURE,
+        MOVE, ADD_I..LOAD, ADDRESS_TABLE, CLASSIFY..PAST_UPPER, FLOAT_ROUND..LOAD_F32 => DEFINES|USES_B|PURE,
+        LOAD..LOAD_AT, TABLE..INDEX, LOAD_F32 => DEFINES|USES_B|READS,
+        LOAD_AT..TABLE => DEFINES|READS,
+        INDEX..STORE => DEFINES|USES_B|USES_C|READS,
+        STORE..STORE_AT, STORE_F32 => USES_A|USES_B|WRITES,
+        STORE_AT..STORE_INDEX => USES_A|WRITES,
+        STORE_INDEX..STORE_CONSTANT => USES_A|USES_B|USES_C|WRITES,
+        STORE_CONSTANT..BUMP => USES_B|WRITES,
+        BUMP_16..COPY => USES_B|READS|WRITES,
+        COPY => USES_A|USES_B|READS|WRITES,
+        CLEAR => USES_A|WRITES,
+        JUMP_EQ..JUMP_EQ_I => USES_A|USES_B|JUMPS,
+        JUMP_EQ_I..JUMP_IN => USES_A|JUMPS,
+        JUMP_IN, JUMP_OUT => USES_A|JUMPS|HAS_SET,
+        LOOK_EQ, LOOK_NE => DEFINES|READS|JUMPS,
+        LOOK_IN, LOOK_OUT => DEFINES|READS|JUMPS|HAS_SET,
+        LOAD_JUMP..INDEX_JUMP => DEFINES|USES_B|READS|JUMPS,
+        INDEX_JUMP..STEP_S32 => DEFINES|USES_B|USES_C|READS|JUMPS,
+        STEP_S32..STEP_S32_I, STEP_U32_LE => DEFINES|USES_B|USES_C|JUMPS,
+        STEP_S32_I..STEP_U32_LE => DEFINES|USES_B|JUMPS,
+        SEEK..PAST_SEEK => DEFINES|USES_A|USES_B|USES_C|READS,
+        RETURN_CONSTANT => ENDS,
+        ENTER, RANGE_START, AT_EOF => DEFINES,
+        COLUMN => DEFINES|WRITES,
+        ADVANCE => WRITES,
+        ADVANCE_IF => USES_A|WRITES,
+        CALL => DEFINES|READS|WRITES,
+        CALL_POINTER => DEFINES|USES_C|READS|WRITES,
+        ARGUMENT => USES_B,
+        NATIVE => DEFINES|USES_B|USES_C|USES_TARGET|READS|WRITES,
+        _ => 0,
     }
-}
-
-// Whether the load of an array element at `at` starts a search:
-//
-//   at: value = array[index]
-//       jump to next if value ...
-//       ...
-//   next: index += 1
-//       jump to at if index < limit
-fn seeks(code: const u64[:], at: i64) -> bool {
-    let load = code[at];
-    let is_table = operation_of(load) < INDEX || (operation_of(load) >= SEEK && operation_of(load) < SEEK+INDEX-TABLE);
-    let index = if is_table { register_b(load) } else { register_c(load) };
-    let value = register_a(load);
-    if value == index || (!is_table && register_b(load) == value) || at+1 >= code.len { return false; }
-    let skip = code[at+1];
-    let next = jump_target(skip);
-    if operation_of(skip) < JUMP_EQ || operation_of(skip) > JUMP_GE_U_I || next <= at || next+1 >= code.len { return false; }
-    let step = code[next];
-    if operation_of(step) < ADD_I || operation_of(step) > ADD_U32_I || step >> 32 != 1 { return false; }
-    if register_a(step) != index || register_b(step) != index { return false; }
-    let test = code[next+1];
-    let is_test = operation_of(test) == JUMP_LT_S || operation_of(test) == JUMP_LT_U || operation_of(test) == JUMP_LT_S_I || operation_of(test) == JUMP_LT_U_I;
-    if !is_test || register_a(test) != index || jump_target(test) != at { return false; }
-    // One side of the first jump is the element. The other and the limit
-    // stay the same.
-    let has_other = operation_of(skip) < JUMP_EQ_I;
-    let other = if register_a(skip) == value { register_b(skip) } else { register_a(skip) };
-    if register_a(skip) != value && (!has_other || register_b(skip) != value) { return false; }
-    if has_other && (other == value || other == index) { return false; }
-    operation_of(test) >= JUMP_EQ_I || (register_b(test) != value && register_b(test) != index)
 }

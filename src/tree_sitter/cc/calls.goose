@@ -9,9 +9,11 @@ import tree_sitter.cc.nodes;
 import tree_sitter.cc.places;
 import tree_sitter.cc.emit;
 
-// Nodes in a function that is always inlined.
-const INLINE_WEIGHT = 48;
+// Nodes in a function that is always inlined, and in one with a single call.
+const INLINE_WEIGHT = 100;
+const SINGLE_WEIGHT = 2000;
 const INLINE_DEPTH = 12;
+const MOST_SEPARATE = 1 << 12;    // bytes of the frame
 
 // ---- functions -----------------------------------------------------------
 
@@ -38,11 +40,13 @@ fn function_address(u: Unit&, function: i64) -> i64 {
     code::FUNCTION_BASE+function
 }
 
-// Memory in the stack frame.
-fn frame_space(u: Unit&, size: i64, align: i64) -> i64 {
-    let offset = align_up(u.emit.frame,align);
+// Memory in the stack frame for `count` values of a type.
+fn frame_space(u: Unit&, ty: i64, count: i64 = 1) -> i64 {
+    let size = max(size_of(u,ty)*count,1);
+    let offset = align_up(u.emit.frame,max(u.types[ty].align,8));
     u.emit.frame = offset+size;
     u.emit.frame_size = max(u.emit.frame_size,u.emit.frame);
+    u.objects.push(FrameObject { first: offset, past: offset+size, ty: if count == 1 { ty } else { -1 } });
     offset
 }
 
@@ -53,7 +57,7 @@ fn needs_memory(u: const Unit&, local: i64) -> bool {
 fn give_home(u: Unit&, local: i64) {
     let ty: i64 = u.locals[local].ty;
     if needs_memory(u,local) {
-        let offset = frame_space(u,max(size_of(u,ty),1),u.types[ty].align);
+        let offset = frame_space(u,ty);
         u.homes[local] = Home { kind: IN_FRAME, value: offset, .. };
     } else { u.homes[local] = Home { kind: IN_REGISTER, register: grab(u) as i32, .. }; }
 }
@@ -79,12 +83,16 @@ fn function_code(u: Unit&, function: i64) {
     u.emit = Emitter { function: function, body: function, top: count+1, frame_register: count, result_home: entry.result, .. };
     u.emit.first_label = u.label_at.len-entry.first_label;
     for _ in entry.label_total { u.label_at.push(-1); }
-    let enter = u.code.len;
+    u.code.clear();
+    u.tables.clear();
+    u.objects.clear();
     put(u,code::ENTER,count);
     for i in count {
         let local: i64 = entry.first_local+i;
         let ty: i64 = u.locals[local].ty;
-        if is_record(u,ty) { u.homes[local] = Home { kind: AT_POINTER, register: i as i32, .. }; }
+        let is_buffer = entry.has_buffer && i == 1 && !u.locals[local].addressed && u.locals[local].writes == 0;
+        if is_buffer { u.homes[local] = Home { kind: IS_CONSTANT, value: code::BUFFER_BASE, .. }; }
+        else if is_record(u,ty) { u.homes[local] = Home { kind: AT_POINTER, register: i as i32, .. }; }
         else if u.locals[local].addressed {
             give_home(u,local);
             store_place(u,Place { register: count, offset: u.homes[local].value, .. },ty,i);
@@ -95,10 +103,8 @@ fn function_code(u: Unit&, function: i64) {
     statement_code(u,entry.body);
     u.functions[function].active = false;
     put(u,code::RETURN,0);
-    // Without a stack frame a call enters after the first instruction.
-    let size = align_up(u.emit.frame_size,16);
-    u.code[enter] = code::pack(code::ENTER,count,0,size);
-    u.functions[function].entry = (if size > 0 { enter } else { enter+1 }) as i32;
+    u.code[0].imm = align_up(u.emit.frame_size,16) as i32;
+    u.functions[function].entry = finish_function(u,count,entry.has_payload) as i32;
 }
 
 // ---- calls ---------------------------------------------------------------
@@ -124,61 +130,63 @@ recursive fn call_value(u: Unit&, node: i64, wanted: i64, place: i64 = -1) -> i6
     plain_call(u,entry,function,wanted,place)
 }
 
-// Puts the next value of a window in place.
-recursive fn argument(u: Unit&, node: i64) {
-    let slot = u.emit.top;
-    if is_record(u,type_of(u,node)) {
-        // The callee owns its copy.
-        let ty = type_of(u,node);
-        let offset = frame_space(u,size_of(u,ty),8);
-        let from = aggregate(u,node);
-        u.emit.top = max(u.emit.top,slot+1);
-        let copy = grab(u);
-        put(u,code::ADD+code::IMMEDIATE,copy,u.emit.frame_register,offset);
-        copy_bytes(u,copy,from,size_of(u,ty));
-        move(u,slot,copy);
-    } else { move(u,slot,value(u,node)); }
-    u.emit.top = slot+1;
+// The register with the value of an argument. A record is a copy that the
+// callee owns.
+recursive fn argument(u: Unit&, node: i64) -> i64 {
+    let ty = type_of(u,node);
+    if !is_record(u,ty) { return value(u,node); }
+    let offset = frame_space(u,ty);
+    let from = aggregate(u,node);
+    let copy = grab(u);
+    put_constant(u,code::ADD,copy,u.emit.frame_register,offset);
+    copy_bytes(u,copy,from,size_of(u,ty));
+    copy
 }
 
-fn result_space(u: Unit&, ty: i64) {
-    let offset = frame_space(u,size_of(u,ty),8);
-    put(u,code::ADD+code::IMMEDIATE,grab(u),u.emit.frame_register,offset);
+fn result_space(u: Unit&, ty: i64) -> i64 {
+    let offset = frame_space(u,ty);
+    let d = grab(u);
+    put_constant(u,code::ADD,d,u.emit.frame_register,offset);
+    d
 }
 
 recursive fn plain_call(u: Unit&, entry: Node, function: i64, wanted: i64, place: i64) -> i64 {
-    var target = -1;
-    if function < 0 { target = grab(u); move(u,target,value(u,entry.a)); u.emit.top = target+1; }
-    let window = u.emit.top;
-    if is_record(u,entry.ty) { if place >= 0 { move(u,grab(u),place); } else { result_space(u,entry.ty); } }
+    let mark = u.emit.top;
+    let pointer = if function < 0 { value(u,entry.a) } else { -1 };
+    let first = u.arguments.len;
+    if is_record(u,entry.ty) { u.arguments.push((if place >= 0 { place } else { result_space(u,entry.ty) }) as i32); }
     var fixed = entry.value;
     if function >= 0 { fixed = u.functions[function].parameters; }
     else {
         let ty = base_of(u,type_of(u,entry.a));
         if u.types[ty].count >= 0 { fixed = u.types[ty].count; }
     }
-    let rest_size = (entry.value-fixed)*8;
-    let rest = if rest_size > 0 { frame_space(u,rest_size,8) } else { 0 };
+    let rest_count = entry.value-fixed;
+    let rest = if rest_count > 0 { frame_space(u,I64,rest_count) } else { 0 };
     var i: i64 = entry.b;
     var at = 0;
     while i >= 0 {
-        let slot = u.emit.top;
-        argument(u,i);
-        if at >= fixed {
-            put(u,code::STORE_64,slot,u.emit.frame_register,rest+(at-fixed)*8);
-            u.emit.top = slot;
-        }
+        let register = argument(u,i);
+        if at >= fixed { put(u,code::STORE_64,register,u.emit.frame_register,0,rest+(at-fixed)*8); }
+        else { u.arguments.push(register as i32); }
         at += 1;
         i = u.nodes[i].next;
     }
-    if rest_size > 0 { put(u,code::ADD+code::IMMEDIATE,grab(u),u.emit.frame_register,rest); }
+    if rest_count > 0 {
+        let d = grab(u);
+        put_constant(u,code::ADD,d,u.emit.frame_register,rest);
+        u.arguments.push(d as i32);
+    }
+    for register, slot in u.arguments[first..] { put(u,code::ARGUMENT,0,register,slot); }
+    if u.arguments.len-first > MOST_ARGUMENTS { fail(u,"too many arguments"); }
+    u.arguments.pop_n(u.arguments.len-first);
+    u.emit.top = mark;
+    let d = target_register(u,wanted);
     if function >= 0 {
         need(u,function);
-        u.calls.push(Fixup { at: u.code.len as i32, target: function as i32 });
-        put(u,code::CALL,window);
-    } else { put(u,code::CALL_POINTER,window,target); }
-    u.emit.top = window+1;
-    into(u,window,wanted)
+        put(u,code::CALL,d,0,0,0,function);
+    } else { put(u,code::CALL_POINTER,d,0,pointer); }
+    d
 }
 
 recursive fn native_call(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64 {
@@ -194,21 +202,36 @@ recursive fn native_call(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64
         let d = target_register(u,wanted);
         if native == code::TOLOWER || native == code::TOWLOWER { put(u,code::LOWER,d,source); return d; }
         if native == code::TOUPPER || native == code::TOWUPPER { put(u,code::UPPER,d,source); return d; }
-        put(u,code::CLASSIFY,d,source,code::CLASS_BITS[(native-code::ISALNUM)%code::CLASS_BITS.len]);
+        put(u,code::CLASSIFY,d,source,0,code::CLASS_BITS[(native-code::ISALNUM)%code::CLASS_BITS.len]);
         return d;
     }
+    let known = known_native(u,entry,native,wanted);
+    if known >= 0 { return known; }
+    var registers = [0,0,0];
     var i: i64 = entry.b;
-    // The first argument can stay in its register.
-    var first = window;
-    if i >= 0 && !is_record(u,type_of(u,i)) {
-        first = value(u,i);
-        u.emit.top = window+1;
+    for &register, at in registers {
+        // Missing ones have the value of the last.
+        if i < 0 { if at > 0 { register = registers[at-1]; } continue; }
+        register = argument(u,i);
         i = u.nodes[i].next;
     }
-    while i >= 0 { argument(u,i); i = u.nodes[i].next; }
-    put(u,code::NATIVE,window,first,native);
-    u.emit.top = window+1;
-    into(u,window,wanted)
+    u.emit.top = window;
+    let d = target_register(u,wanted);
+    put(u,code::NATIVE,d,registers[0],registers[1],native,registers[2]);
+    d
+}
+
+// memcpy and memset of a constant size need no call. Returns -1 for others.
+recursive fn known_native(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64 {
+    if (native != code::MEMCPY && native != code::MEMSET) || entry.value != 3 { return -1; }
+    let second: i64 = u.nodes[entry.b].next;
+    let size, constant = known_value(u,u.nodes[second].next);
+    let byte, cleared = known_value(u,second);
+    if !constant || size < 0 || size >= LARGE || (native == code::MEMSET && (!cleared || byte & 0xff != 0)) { return -1; }
+    let to = value(u,entry.b);
+    if native == code::MEMSET { if size > 0 { put(u,code::CLEAR,to,0,size); } }
+    else { copy_bytes(u,to,value(u,second),size); }
+    into(u,to,wanted)
 }
 
 // ---- the lexer -----------------------------------------------------------
@@ -230,7 +253,7 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
     if method == 0 {
         if second < 0 { fail(u,"advance without its argument"); }
         let skip, known = known_value(u,second);
-        if known { put(u,code::ADVANCE,0,0,skip); } else { put(u,code::ADVANCE_IF,value(u,second)); }
+        if known { put(u,code::ADVANCE,0,0,0,skip); } else { put(u,code::ADVANCE_IF,value(u,second)); }
         u.emit.top = mark;
         return target_register(u,wanted);
     }
@@ -250,7 +273,7 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
 
 fn can_inline(u: const Unit&, function: i64, arguments: i64) -> bool {
     let entry .= u.functions[function];
-    entry.parameters == arguments && !entry.nested && entry.weight <= INLINE_WEIGHT && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
+    entry.parameters == arguments && !entry.nested && entry.weight <= (if entry.calls == 1 { SINGLE_WEIGHT } else { INLINE_WEIGHT }) && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
         u.emit.top+entry.locals < MAX_REGISTERS/2
 }
 
@@ -265,9 +288,7 @@ recursive fn bind_arguments(u: Unit&, first: i64, function: i64) {
         let constant, known = known_value(u,node);
         let writable = u.locals[local].addressed || u.locals[local].writes > 0;
         if is_record(u,ty) {
-            let slot = u.emit.top;
-            argument(u,node);
-            u.homes[local] = Home { kind: AT_POINTER, register: slot as i32, .. };
+            u.homes[local] = Home { kind: AT_POINTER, register: argument(u,node) as i32, .. };
         } else if known && !writable { u.homes[local] = Home { kind: IS_CONSTANT, value: constant, .. }; }
         else if !writable { u.homes[local] = Home { kind: IN_REGISTER, register: value(u,node) as i32, .. }; }
         else if u.locals[local].addressed {
@@ -294,8 +315,8 @@ recursive fn inlined_call(u: Unit&, entry: Node, function: i64, wanted: i64, pla
     let result = if place >= 0 { place } else { target_register(u,if is_record(u,entry.ty) { -1 } else { wanted }) };
     let after = u.emit.top;
     if is_record(u,entry.ty) && place < 0 {
-        let offset = frame_space(u,size_of(u,entry.ty),8);
-        put(u,code::ADD+code::IMMEDIATE,result,u.emit.frame_register,offset);
+        let offset = frame_space(u,entry.ty);
+        put_constant(u,code::ADD,result,u.emit.frame_register,offset);
     }
     bind_arguments(u,entry.b,function);
     if target.result >= 0 { u.homes[target.result] = Home { kind: IN_REGISTER, register: result as i32, .. }; }
@@ -315,7 +336,8 @@ recursive fn inlined_call(u: Unit&, entry: Node, function: i64, wanted: i64, pla
     u.functions[function].active = false;
     place_label(u,label);
     let size = u.emit.frame_size;
-    let frame = if is_record(u,entry.ty) { u.emit.frame } else { outer.frame };
+    // Variables that do not share memory are more likely to get registers.
+    let frame = if is_record(u,entry.ty) || u.emit.frame < MOST_SEPARATE { u.emit.frame } else { outer.frame };
     u.emit = outer;
     u.emit.top = after;
     u.emit.frame = frame;

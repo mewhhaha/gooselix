@@ -15,6 +15,7 @@ import tree_sitter.cc.initializer;
 import tree_sitter.cc.statement;
 import tree_sitter.cc.emit;
 import tree_sitter.cc.calls;
+import tree_sitter.cc.finish;
 import tree_sitter.cc.namespaces;
 import tree_sitter.cc.classes;
 import tree_sitter.cc.cplusplus;
@@ -56,7 +57,7 @@ fn plain_call_node(u: Unit&, function: i64) -> i64 {
 fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const u8[:], lang: language::Language&) -> bool {
     parse(u,file,include_dir);
     // Instruction 0 is a trap, for functions without code.
-    put(u,code::TRAP,0);
+    u.output.push(code::Instruction {});
     for name in split(entries,0) {
         if name.len == 0 { continue; }
         var function = find_function(u,name);
@@ -65,6 +66,8 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
         need(u,function);
         lang.scan_entries.push(function as u32);
     }
+    count_calls(u);
+    note_entries(u,lang.scan_entries);
     u.homes.resize(u.locals.len,Home {});
     for i in u.functions.len { if u.functions[i].needed { need(u,i); } }
     var next = 0;
@@ -72,39 +75,32 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
         next += 1;
         function_code(u,u.queue[next-1]);
     }
-    for jump in u.jumps {
-        if u.label_at[jump.target] < 0 { fail(u,"jump into code that is not there"); }
-        u.code[jump.at] = code::link(u.code[jump.at],u.label_at[jump.target]);
-    }
-    for jump in u.jumps { u.code[jump.at] = code::link(u.code[jump.at] & 0xffffffffff,final_target(u,jump.at)); }
-    mark_searches(u);
-    for call in u.calls { u.code[call.at] |= (u.functions[call.target].entry as! u64) << 32; }
-    if u.code.len > code::MAX_CODE { fail(u,"scanner is too large"); }
-    lang.scan_code.append(u.code);
+    if u.output.len > code::MAX_CODE || u.output_tables.len > code::MAX_TABLES || u.constants.len > code::MAX_CONSTANTS ||
+       u.data.len+lang.external_states.len > code::MAX_DATA { fail(u,"scanner is too large"); }
+    for &i in u.output { if i.op == code::CALL { i.target = u.functions[i.target].entry; } }
+    lang.scan_code.append(u.output);
+    lang.scan_constants.append(u.constants);
+    lang.scan_tables.append(u.output_tables);
     lang.scan_data.append(u.data);
     for &entry in lang.scan_entries { entry = u.functions[entry].entry as! u32; }
     for function in u.functions { lang.scan_functions.push(max(function.entry,0) as! u32); }
+    language::renew(lang);
     true
 }
 
-// Loops that look for something in an array can do so in one instruction.
-fn mark_searches(u: Unit&) {
-    var at = 0;
-    while at < u.code.len {
-        let operation = code::operation_of(u.code[at]);
-        if operation >= code::TABLE && operation <= code::INDEX_64 && code::seeks(u.code[..],at) { u.code[at] += (code::SEEK-code::TABLE) as u64; }
-        at += code::instruction_words(u.code[at]);
+fn count_calls(u: Unit&) {
+    for node in u.nodes {
+        if node.op == CALL && u.nodes[node.a].op == FUNCTION_NODE { u.functions[u.nodes[node.a].a].calls += 1; }
     }
 }
 
-// Follows jumps to jumps, but not around a circle of them.
-fn final_target(u: const Unit&, at: i64) -> i64 {
-    var target = (u.code[at] >> 40) as i64;
-    for _ in 8 {
-        if (u.code[target] & 255) as i64 != code::JUMP { break; }
-        target = (u.code[target] >> 40) as i64;
+// What the machine passes to functions that only it calls is known.
+fn note_entries(u: Unit&, entries: const u32[:]) {
+    for function, which in entries {
+        if u.functions[function].calls > 0 { continue; }
+        u.functions[function].has_payload = which != language::SCAN_CREATE;
+        u.functions[function].has_buffer = which == language::SCAN_SERIALIZE;
     }
-    target
 }
 
 fn fail_missing(u: Unit&, name: const u8[:]) {

@@ -12,6 +12,7 @@ import os;
 import tree_sitter.language;
 import tree_sitter.lexer;
 import tree_sitter.length;
+import tree_sitter.opcodes;
 import tree_sitter.vm;
 import tree_sitter.cc.compile;
 import tree_sitter.cc.grammar;
@@ -69,7 +70,7 @@ fn scan_from(lang: const language::Language&, s: scanner::Scanner&, at: i64) {
 fn run() {
     var lang = language::Language {};
     if !scanner_language(lang) { return; }
-    var out: u8[scanner::BUFFER_SIZE] = [0; scanner::BUFFER_SIZE];
+    var out: u8[code::BUFFER_SIZE] = [0; code::BUFFER_SIZE];
     for test in number_arg(4) {
         var s = scanner::Scanner {};
         start(lang,s,test);
@@ -90,7 +91,7 @@ fn run() {
 fn faults() {
     var lang = language::Language {};
     if !scanner_language(lang) { return; }
-    var out: u8[scanner::BUFFER_SIZE] = [0; scanner::BUFFER_SIZE];
+    var out: u8[code::BUFFER_SIZE] = [0; code::BUFFER_SIZE];
     for test in number_arg(4) {
         var s = scanner::Scanner {};
         start(lang,s,test);
@@ -106,6 +107,17 @@ struct Random { state: u32 = 1 }
 fn below(r: Random&, limit: i64) -> i64 {
     r.state = r.state*1103515245+12345;
     ((r.state >> 8) as i64)%limit
+}
+
+// Changes one bit.
+fn flip(i: code::Instruction&, bit: i64) {
+    if bit < 8 { i.op ^= (1 as u8) << bit; }
+    else if bit < 16 { i.size ^= (1 as u8) << (bit-8); }
+    else if bit < 32 { i.a ^= (1 as u16) << (bit-16); }
+    else if bit < 48 { i.b ^= (1 as u16) << (bit-32); }
+    else if bit < 64 { i.c ^= (1 as u16) << (bit-48); }
+    else if bit < 96 { i.imm ^= (1 as i32) << (bit-64); }
+    else { i.target ^= (1 as i32) << (bit-96); }
 }
 
 fn damage() {
@@ -138,7 +150,8 @@ fn damage() {
     for _ in 300 {
         let at = below(r,lang.scan_code.len);
         let kept = lang.scan_code[at];
-        lang.scan_code[at] ^= (1 as u64) << below(r,64);
+        flip(lang.scan_code[at],below(r,128));
+        language::renew(lang);
         if language::valid_scanner(lang) {
             var s = scanner::Scanner {};
             start(lang,s,3);
@@ -155,7 +168,7 @@ fn scan_from_quietly(lang: const language::Language&, s: scanner::Scanner&) {
     let source = sitter::Source { head: text, tail: none, .. };
     let ranges = [sitter::Range { start_byte: 0, end_byte: 0xffffffff, .. }];
     var l = sitter::Lexer { source: source, ranges: ranges[..], chunk: none, .. };
-    var out: u8[scanner::BUFFER_SIZE] = [0; scanner::BUFFER_SIZE];
+    var out: u8[code::BUFFER_SIZE] = [0; code::BUFFER_SIZE];
     for state in lang.external_states.len/lang.external_token_count {
         sitter::lexer_reset(l,sitter::Length { bytes: 5, .. });
         sitter::lexer_start(l);

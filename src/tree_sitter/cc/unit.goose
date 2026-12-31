@@ -3,6 +3,7 @@
 namespace cc;
 import std;
 import os;
+import tree_sitter.opcodes;
 import tree_sitter.cc.keywords;
 
 // ---- tokens --------------------------------------------------------------
@@ -42,6 +43,9 @@ struct Context { at: i64, past: i64, macro: i64 = -1, barrier: bool = false }
 struct File { name_at: i64, name_len: i64, at: i64, past: i64, line: i64 = 1, starts_line: bool = true, once: bool = false }
 
 struct Span { first: i64 = 0, past: i64 = 0 }
+
+// A variable in a stack frame. The type is -1 if several share the memory.
+struct FrameObject { first: i64, past: i64, ty: i64 }
 
 struct Type {
     kind: i32,
@@ -124,6 +128,9 @@ struct Function {
     returned: i32 = -1,     // local of a structure that every return names, -2 if they differ
     rest: i32 = -1,         // local that points at variable arguments
     weight: i32 = 0,
+    calls: i32 = 0,         // in the source
+    has_payload: bool = false,  // the machine calls it with a scanner's payload
+    has_buffer: bool = false,   // and then with the serialization buffer
     entry: i32 = -1,
     needed: bool = false,
     active: bool = false,
@@ -152,8 +159,6 @@ const AT_POINTER = 3;       // where a register points
 const IS_CONSTANT = 4;      // an argument of an inlined call
 
 struct Home { kind: i32 = 0, register: i32 = 0, value: i64 = 0 }
-
-struct Fixup { at: i32, target: i32 }
 
 struct Case { low: i64, high: i64, label: i64 }
 
@@ -228,7 +233,7 @@ root struct Unit {
     templates: Template[>..] = [],
     template_words: i32[>..] = [],
     instances: Instance[>..] = [],
-    arguments: i32[>..<] = [],      // of the calls being parsed
+    arguments: i32[>..<] = [],      // of the calls being parsed or generated
     temporaries: Temporary[>..<] = [],
     choices: i64 = 0,               // depth of code that may not run
     returned: i64 = -1,             // type of the first result of a lambda
@@ -239,14 +244,17 @@ root struct Unit {
     enumeration: i64 = -1,          // class of the constants of the type that named_type read
     split: i64 = -1,                // a `>>` whose first half was used
 
-    // Generated code. Jumps and calls get their targets at the end.
-    code: u64[>..<] = [],
+    // The code of one function. Its jumps and tables have labels as targets.
+    code: code::Instruction[>..<] = [],
+    tables: i32[>..<] = [],
+    objects: FrameObject[>..<] = [],       // variables in its stack frame
+    constants: i64[>..] = [],
+    // All code. Calls have the number of a function as their target.
+    output: code::Instruction[>..] = [],
+    output_tables: u32[>..] = [],
     homes: Home[>..] = [],          // of `locals`
     cleanups: Cleanup[>..<] = [],   // destructors to run on the way out
     label_at: i32[>..] = [],
-    last_label: i64 = -1,           // position of the latest label
-    jumps: Fixup[>..<] = [],        // to labels
-    calls: Fixup[>..] = [],         // to functions
     queue: i32[>..] = [],           // functions to generate
     cases: Case[>..<] = [],
 }

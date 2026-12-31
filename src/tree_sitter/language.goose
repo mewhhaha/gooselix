@@ -21,9 +21,9 @@
 // - names are zero-terminated in one section, located by an offset each.
 // - lex_* hold the automata compiled from ts_lex and ts_lex_keywords (see
 //   lex.goose).
-// - scan_* hold the external scanner (see vm.goose): its instructions, the
-//   image of its static data, where each function starts and where the five
-//   entry points do.
+// - scan_* hold the external scanner (see vm.goose): its instructions, wide
+//   constants and jump tables, the image of its static data, where each
+//   function starts and where the five entry points do.
 //
 // The hash rejects damaged files. `valid` then checks every index stored in
 // a table, so the parser may follow them without further tests.
@@ -34,7 +34,7 @@ import binary;
 import tree_sitter.opcodes;
 
 let MAGIC: const u8[:] = "gooseTSG";
-const VERSION = 3;
+const VERSION = 4;
 const HEADER = 24;
 
 const ERROR = 0xffff;
@@ -119,7 +119,11 @@ root struct Language {
     lex_wide_class: u16[>..] = [],
 
     // All empty for a grammar without an external scanner.
-    scan_code: u64[>..] = [],
+    // `serial` tells the scanner machine whose code it has.
+    serial: i64 = 0,
+    scan_code: code::Instruction[>..] = [],
+    scan_constants: i64[>..] = [],
+    scan_tables: u32[>..] = [],
     scan_data: u8[>..] = [],
     scan_functions: u32[>..] = [],
     scan_entries: u32[>..] = [],
@@ -412,6 +416,10 @@ fn put(out: u8[>..]&, value: u64) { for i in 8 { out.push((value >> (i*8)) as! u
 
 fn align(out: u8[>..]&) { while out.len & 7 != 0 { out.push(0); } }
 
+var last_serial = 0;
+
+fn renew(lang: Language&) { last_serial += 1; lang.serial = last_serial; }
+
 fn put_array<T>(out: u8[>..]&, items: const T[:]) {
     put(out,items.len as u64);
     out.append(bytes_of(items));
@@ -442,7 +450,8 @@ fn sections<F>(lang: Language&) {
     F(&lang.supertype_symbols); F(&lang.supertype_map_slices); F(&lang.supertype_map_entries);
     F(&lang.lex_state_at); F(&lang.lex_code); F(&lang.lex_columns);
     F(&lang.lex_wide_at); F(&lang.lex_wide_start); F(&lang.lex_wide_class);
-    F(&lang.scan_code); F(&lang.scan_data); F(&lang.scan_functions); F(&lang.scan_entries);
+    F(&lang.scan_code); F(&lang.scan_constants); F(&lang.scan_tables); F(&lang.scan_data);
+    F(&lang.scan_functions); F(&lang.scan_entries);
 }
 
 fn encode(lang: Language&, out: u8[>..]&) {
@@ -506,10 +515,29 @@ fn read(r: Reader&, data: const u8[:], out: u64[>..]&) {
     for i in out.len { out[i] = binary::u64le(src,i*8); }
 }
 
+fn read(r: Reader&, data: const u8[:], out: i64[>..]&) {
+    let src = take(r,data,8);
+    out.clear();
+    for i in src.len/8 { out.push(binary::u64le(src,i*8) as! i64); }
+}
+fn read(r: Reader&, data: const u8[:], out: code::Instruction[>..]&) {
+    let src = take(r,data,16);
+    out.clear();
+    for i in src.len/16 {
+        let low = binary::u64le(src,i*16);
+        let high = binary::u64le(src,i*16+8);
+        out.push(code::Instruction {
+            op: low as! u8, size: (low >> 8) as! u8, a: (low >> 16) as! u16, b: (low >> 32) as! u16, c: (low >> 48) as! u16,
+            imm: high as! i32, target: (high >> 32) as! i32,
+        });
+    }
+}
+
 // False leaves `lang` unusable. Load it again before anything else.
 fn decode(lang: Language&, data: const u8[:]) -> bool {
     if data.len < HEADER || !starts_with(data,MAGIC) || binary::u64le(data,8) != VERSION ||
        binary::u64le(data,16) != hash(data[HEADER..]) { return false; }
+    renew(lang);
     var r = Reader { at: HEADER, .. };
     scalars(lang) { value => { value = take_word(r,data) as! i64; } };
     sections(lang) { table => read(r,data,table) };
@@ -720,38 +748,31 @@ fn valid_lexer(lang: const Language&) -> bool {
 }
 
 // The machine checks what a scanner does to memory. That it stays in its
-// code is checked here: every target has to start an instruction, and none
-// may follow the last one.
+// code, tables and registers is checked here.
 fn valid_scanner(lang: const Language&) -> bool {
     let code = lang.scan_code[..];
     if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
-    if lang.scan_entries.len != 5 || code.len < 2 || code.len > code::MAX_CODE { return false; }
-    if (code[code.len-1] & 0xff) as i64 != code::RETURN { return false; }
-    var starts: bool[>..] = [];
-    starts.resize(code.len,false);
-    var at = 0;
-    while at < code.len {
-        starts[at] = true;
-        at += code::instruction_words(code[at]);
-    }
-    if at != code.len { return false; }
-    at = 0;
-    while at < code.len {
-        let word = code[at];
-        let operation = (word & 0xff) as i64;
-        if code::is_jump(operation) && !is_start(starts,(word >> 40) as i64) { return false; }
-        if operation == code::CALL && !is_start(starts,(word >> 32) as i64) { return false; }
-        if operation == code::ENTER && (word as! i64) < 0 { return false; }
-        if operation >= code::SEEK && operation <= code::SEEK_64 && !code::seeks(code,at) { return false; }
-        let past = at+code::instruction_words(word);
-        if operation == code::SWITCH {
-            for target in code[at+2..past] { if !is_start(starts,(target >> 40) as i64) { return false; } }
-        }
-        at = past;
-    }
-    for entry in lang.scan_entries { if !is_start(starts,entry) { return false; } }
-    for entry in lang.scan_functions { if entry < NATIVE_ENTRY && !is_start(starts,entry) { return false; } }
-    true
+    if lang.scan_entries.len != 5 || code.len == 0 || code.len > code::MAX_CODE || lang.scan_tables.len > code::MAX_TABLES ||
+       lang.scan_constants.len > code::MAX_CONSTANTS || lang.scan_data.len+lang.external_states.len > code::MAX_DATA { return false; }
+    if code::shape(code[code.len-1].op) & code::ENDS == 0 { return false; }
+    for &i in code { if !valid_instruction(lang,i) { return false; } }
+    for entry in lang.scan_functions { if entry < NATIVE_ENTRY && entry >= code.len { return false; } }
+    below(lang.scan_tables[..],code.len) && below(lang.scan_entries[..],code.len)
 }
 
-fn is_start(starts: const bool[:], at: i64) -> bool { at < starts.len && starts[at] }
+fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool {
+    let shape = code::shape(i.op);
+    let code_len = lang.scan_code.len;
+    if (shape & (code::DEFINES|code::USES_A) != 0 && i.a >= code::WINDOW) || (shape & code::USES_B != 0 && i.b >= code::WINDOW) ||
+       (shape & code::USES_C != 0 && i.c >= code::WINDOW) { return false; }
+    if shape & code::HAS_CONSTANT != 0 && (i.imm < 0 || i.imm >= lang.scan_constants.len) { return false; }
+    if shape & code::HAS_SET != 0 && (i.imm < 0 || i.imm >= lang.scan_constants.len-1) { return false; }
+    if shape & code::JUMPS != 0 && (i.target < 0 || i.target >= code_len) { return false; }
+    match i.op {
+        code::CALL => i.b < code::WINDOW && i.target >= 0 && i.target < code_len,
+        code::CALL_POINTER => i.b < code::WINDOW,
+        code::SWITCH => i.target >= 0 && i.target < lang.scan_tables.len-i.b,
+        code::ENTER => i.imm >= 0,
+        _ => true,
+    }
+}

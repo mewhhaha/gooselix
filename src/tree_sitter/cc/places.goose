@@ -13,6 +13,7 @@ struct Place {
     register: i64 = -1,         // else its base address, -1 for none
     offset: i64 = 0,
     member: i64 = -1,           // a bit-field
+    mixed: bool = false,        // a part of a union
 }
 
 // ---- addresses -----------------------------------------------------------
@@ -39,6 +40,7 @@ recursive fn place(u: Unit&, node: i64) -> Place {
         MEMBER => {
             var at = if is_plain_place(u,entry.a) { place(u,entry.a) } else { Place { register: aggregate(u,entry.a), .. } };
             at.offset += entry.value;
+            at.mixed = at.mixed || u.types[type_of(u,entry.a)].overlaps;
             if entry.b >= 0 && u.members[entry.b].bits > 0 { at.member = entry.b; }
             at
         },
@@ -64,6 +66,7 @@ recursive fn pointed(u: Unit&, node: i64) -> Place {
     let address, known = known_value(u,node);
     if known && address >= 0 && fits(address,32) { return Place { offset: address, .. }; }
     let entry = u.nodes[node];
+    if is_lexer(u,entry.ty) && is_plain_place(u,node) { return Place { offset: code::LEXER_BASE, .. }; }
     if entry.op == ADDRESS_NODE && op_of(u,entry.a) != FUNCTION_NODE { return place(u,entry.a); }
     if entry.op == CAST_NODE && size_of(u,type_of(u,entry.a)) == 8 && !is_float(u,entry.a) { return pointed(u,entry.a); }
     if entry.op == ADD {
@@ -119,17 +122,31 @@ fn base_register(u: Unit&, at: Place) -> i64 {
     if at.register >= 0 && at.offset == 0 { return at.register; }
     let d = grab(u);
     if at.register < 0 { set_register(u,d,at.offset); }
-    else { put(u,code::ADD+code::IMMEDIATE,d,at.register,at.offset); }
+    else { put_constant(u,code::ADD,d,at.register,at.offset); }
     d
 }
 
+// More than an instruction can say.
+const LARGE = 1 << 16;
+
 fn copy_bytes(u: Unit&, to: i64, from: i64, size: i64) {
-    if to != from && size > 0 { put(u,code::COPY,to,from,size); }
+    if to == from || size <= 0 { return; }
+    if size < LARGE { put(u,code::COPY,to,from,size); return; }
+    let count = grab(u);
+    set_register(u,count,size);
+    put(u,code::NATIVE,count,to,from,code::MEMMOVE,count);
 }
 
 recursive fn clear_place(u: Unit&, node: i64) {
     let size = size_of(u,type_of(u,node));
-    if size > 0 { put(u,code::CLEAR,base_register(u,place(u,node)),0,size); }
+    if size <= 0 { return; }
+    let at = base_register(u,place(u,node));
+    if size < LARGE { put(u,code::CLEAR,at,0,size); return; }
+    let zero = grab(u);
+    set_register(u,zero,0);
+    let count = grab(u);
+    set_register(u,count,size);
+    put(u,code::NATIVE,count,at,zero,code::MEMSET,count);
 }
 
 // ---- loads and stores ----------------------------------------------------
@@ -145,9 +162,24 @@ fn store_operation(size: i64) -> i64 {
     match size { 1 => code::STORE_8, 2 => code::STORE_16, 4 => code::STORE_32, _ => code::STORE_64 }
 }
 
-fn put_memory(u: Unit&, operation: i64, register: i64, at: Place) {
-    if at.register < 0 { put(u,operation+code::ABSOLUTE,register,0,at.offset); }
-    else { put(u,operation,register,at.register,at.offset); }
+// What an access through a type may share memory with: anything for 0,
+// all pointers for ANY_POINTER, else only the same number. This is the rule
+// of C that optimizing compilers rely on.
+const ANY_POINTER = 5;
+
+fn access_class(u: const Unit&, ty: i64) -> i64 {
+    match kind_of(u,ty) {
+        I16, U16 => 1, I32, U32 => 2, I64, U64 => 3, F32, F64 => 4,
+        POINTER => if base_of(u,ty) == VOID { ANY_POINTER } else { ANY_POINTER+1+ty },
+        _ => 0,
+    }
+}
+
+// Loads and stores have the class in `target` until finish.goose drops it.
+fn put_memory(u: Unit&, operation: i64, register: i64, at: Place, class: i64) {
+    let is_fixed = at.register < 0;
+    let absolute = if operation >= code::STORE { code::STORE_AT-code::STORE } else { code::LOAD_AT-code::LOAD };
+    put(u,if is_fixed { operation+absolute } else { operation },register,max(at.register,0),0,at.offset,if at.mixed { 0 } else { class });
 }
 
 fn load_place(u: Unit&, at: Place, ty: i64, wanted: i64) -> i64 {
@@ -155,19 +187,20 @@ fn load_place(u: Unit&, at: Place, ty: i64, wanted: i64) -> i64 {
     let d = target_register(u,wanted);
     let kind = kind_of(u,ty);
     if kind == F32 { put(u,code::LOAD_F32,d,base_register(u,at)); u.emit.top = max(d+1,u.emit.top-1); return d; }
-    put_memory(u,load_operation(kind),d,at);
+    put_memory(u,load_operation(kind),d,at,if at.member >= 0 { 0 } else { access_class(u,ty) });
     if at.member >= 0 {
         let field = u.members[at.member];
         let unused = 64-field.bits;
-        put(u,code::SHL+code::IMMEDIATE,d,d,unused-field.shift);
-        put(u,(if is_unsigned_kind(kind) { code::SHR_U } else { code::SHR_S })+code::IMMEDIATE,d,d,unused);
+        put_constant(u,code::SHL,d,d,unused-field.shift);
+        put_constant(u,if is_unsigned_kind(kind) { code::SHR_U } else { code::SHR_S },d,d,unused);
     }
     d
 }
 
 // The sum of a pointer and an index in the address of a place, and the
-// constant offset beside it. -1 if there is no index.
-fn element_sum(u: const Unit&, node: i64) -> i64, i64 {
+// constant offset beside it. -1 if there is no index. `mixed` tells
+// whether the place is a part of a union.
+fn element_sum(u: const Unit&, node: i64, mixed: bool&) -> i64, i64 {
     var offset = 0;
     var i = node;
     var is_address = false;
@@ -177,6 +210,7 @@ fn element_sum(u: const Unit&, node: i64) -> i64, i64 {
             MEMBER => {
                 if entry.b >= 0 && u.members[entry.b].bits > 0 { return -1, 0; }
                 offset += entry.value;
+                mixed = mixed || u.types[type_of(u,entry.a)].overlaps;
             },
             DEREFERENCE => { is_address = true; },
             ADDRESS_NODE => { is_address = false; },
@@ -202,13 +236,15 @@ recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
 
 // The address of such an element, or of any sum with a multiple.
 recursive fn element_address(u: Unit&, node: i64, wanted: i64) -> i64 {
-    let at, _ = element_sum(u,node);
+    var mixed = false;
+    let at, _ = element_sum(u,node,mixed);
     if at < 0 || op_of(u,u.nodes[at].b) != MUL { return -1; }
     element(u,node,code::ADDRESS_TABLE,code::ADDRESS_INDEX,wanted)
 }
 
 recursive fn element(u: Unit&, node: i64, table_operation: i64, index_operation: i64, wanted: i64) -> i64 {
-    let at, offset = element_sum(u,node);
+    var mixed = false;
+    let at, offset = element_sum(u,node,mixed);
     if at < 0 { return -1; }
     let sum = u.nodes[at];
     var index: i64 = sum.b;
@@ -216,22 +252,23 @@ recursive fn element(u: Unit&, node: i64, table_operation: i64, index_operation:
     let factor, scaled = if op_of(u,index) == MUL { known_value(u,u.nodes[index].b) } else { known_value(u,index) };
     if scaled && factor > 0 && factor < 256 { size = factor; index = u.nodes[index].a; }
     let table, static = known_value(u,sum.a);
-    if static && (table+offset < 0 || table+offset >= 1 << 24) { return -1; }
+    if static && (table+offset < 0 || !fits(table+offset,32)) { return -1; }
+    let class = if mixed || table_operation == code::ADDRESS_TABLE { 0 } else { access_class(u,type_of(u,node)) };
     let mark = u.emit.top;
     if static {
         let source = value(u,index);
         u.emit.top = mark;
         let d = target_register(u,wanted);
-        u.code.push(code::pack_table(table_operation,d,source,size,table+offset));
+        put(u,table_operation,d,source,0,table+offset,class,size);
         return d;
     }
     var base = pointed(u,sum.a);
     base.offset += offset;
-    if base.register < 0 || base.offset < 0 || base.offset >= 1 << 12 { base = Place { register: base_register(u,base), .. }; }
+    if base.register < 0 || !fits(base.offset,32) { base = Place { register: base_register(u,base), .. }; }
     let source = value(u,index);
     u.emit.top = mark;
     let d = target_register(u,wanted);
-    u.code.push(code::pack_index(index_operation,d,base.register,source,size,base.offset));
+    put(u,index_operation,d,base.register,source,base.offset,class,size);
     d
 }
 
@@ -250,7 +287,7 @@ fn store_place(u: Unit&, at: Place, ty: i64, register: i64) {
     let mark = u.emit.top;
     if kind == F32 { put(u,code::STORE_F32,register,base_register(u,at)); }
     else if at.member >= 0 { store_field(u,at,ty,register); }
-    else { put_memory(u,store_operation(size_of(u,ty)),register,at); }
+    else { put_memory(u,store_operation(size_of(u,ty)),register,at,access_class(u,ty)); }
     u.emit.top = mark;
 }
 
@@ -260,14 +297,14 @@ fn store_field(u: Unit&, at: Place, ty: i64, register: i64) {
     let whole = grab(u);
     let part = grab(u);
     let mask = grab(u);
-    put_memory(u,code::LOAD_64-(if size_of(u,ty) == 8 { 0 } else if size_of(u,ty) == 4 { 1 } else if size_of(u,ty) == 2 { 3 } else { 5 }),whole,at);
+    put_memory(u,code::LOAD_64-(if size_of(u,ty) == 8 { 0 } else if size_of(u,ty) == 4 { 1 } else if size_of(u,ty) == 2 { 3 } else { 5 }),whole,at,0);
     set_register(u,mask,~(ones << field.shift));
     put(u,code::AND,whole,whole,mask);
     set_register(u,mask,ones);
     put(u,code::AND,part,register,mask);
-    put(u,code::SHL+code::IMMEDIATE,part,part,field.shift);
+    put_constant(u,code::SHL,part,part,field.shift);
     put(u,code::OR,whole,whole,part);
-    put_memory(u,store_operation(size_of(u,ty)),whole,at);
+    put_memory(u,store_operation(size_of(u,ty)),whole,at,0);
 }
 
 // A store drops the upper bits, so a cast that only drops them is not

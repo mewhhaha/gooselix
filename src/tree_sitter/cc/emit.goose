@@ -19,7 +19,20 @@ const MAX_REGISTERS = 4000;
 
 // ---- instructions --------------------------------------------------------
 
-fn put(u: Unit&, operation: i64, a: i64, b: i64 = 0, c: i64 = 0) { u.code.push(code::pack(operation,a,b,c)); }
+// `target` is a label here.
+fn put(u: Unit&, operation: i64, a: i64, b: i64 = 0, c: i64 = 0, imm: i64 = 0, target: i64 = 0, size: i64 = 0) {
+    u.code.push(code::Instruction { op: operation as u8, size: size as u8, a: a as u16, b: b as u16, c: c as u16, imm: imm as i32, target: target as i32 });
+}
+
+// With a constant as the second operand.
+fn put_constant(u: Unit&, operation: i64, a: i64, b: i64, value: i64) { put(u,operation+code::IMMEDIATE,a,b,0,value); }
+
+// The number of a constant that needs more than 32 bits.
+fn wide_constant(u: Unit&, value: i64) -> i64 {
+    for known, i in u.constants { if known == value { return i; } }
+    u.constants.push(value);
+    u.constants.len-1
+}
 
 fn fits(value: i64, bits: i64) -> bool { value >= -(1 << (bits-1)) && value < 1 << (bits-1) }
 
@@ -34,9 +47,8 @@ fn grab(u: Unit&) -> i64 {
 fn target_register(u: Unit&, wanted: i64) -> i64 { if wanted >= 0 { wanted } else { grab(u) } }
 
 fn set_register(u: Unit&, register: i64, value: i64) {
-    if fits(value,32) { put(u,code::SET,register,0,value); return; }
-    put(u,code::SET_WIDE,register);
-    u.code.push(value as! u64);
+    if fits(value,32) { put(u,code::SET,register,0,0,value); return; }
+    put(u,code::SET_WIDE,register,0,0,wide_constant(u,value));
 }
 
 fn move(u: Unit&, to: i64, from: i64) { if to != from { put(u,code::MOVE,to,from); } }
@@ -46,34 +58,32 @@ fn new_code_label(u: Unit&) -> i64 {
     u.label_at.len-1
 }
 
-fn place_label(u: Unit&, label: i64) {
-    // A jump to the next instruction does nothing.
-    while u.jumps.len > 0 && u.last_label < u.code.len {
-        let last = u.jumps[u.jumps.len-1];
-        if last.target != label || last.at != u.code.len-1 || (u.code[last.at] & 255) as i64 != code::JUMP { break; }
-        u.jumps.pop_n(1);
-        u.code.pop_n(1);
-    }
-    u.label_at[label] = u.code.len as i32;
-    u.last_label = u.code.len;
-}
+fn place_label(u: Unit&, label: i64) { u.label_at[label] = u.code.len as i32; }
 
-fn jump(u: Unit&, label: i64) { put_jump(u,code::JUMP,0,0,label); }
+fn jump(u: Unit&, label: i64) { put(u,code::JUMP,0,0,0,0,label); }
 
-fn put_jump(u: Unit&, operation: i64, a: i64, b: i64, label: i64) {
-    u.jumps.push(Fixup { at: u.code.len as i32, target: label as i32 });
-    u.code.push(code::pack_jump(operation,a,b));
-}
+fn put_jump(u: Unit&, operation: i64, a: i64, b: i64, label: i64) { put(u,operation,a,b,0,0,label); }
+
+// Compares a register with a constant.
+fn put_test(u: Unit&, operation: i64, a: i64, value: i64, label: i64) { put(u,operation,a,0,0,value,label); }
 
 fn body_label(u: const Unit&, label: i64) -> i64 { u.emit.first_label+label }
 
 // ---- constants -----------------------------------------------------------
+
+// Whether a type is a pointer to the TSLexer, of which there is one.
+fn is_lexer(u: const Unit&, ty: i64) -> bool {
+    if !is_pointer(u,ty) { return false; }
+    let word: i64 = u.types[base_of(u,ty)].word;
+    word >= 0 && u.words[word].len == 7 && word_text(u,word) == "TSLexer"
+}
 
 recursive fn known_value(u: const Unit&, node: i64) -> i64, bool {
     let entry = u.nodes[node];
     match entry.op {
         NUMBER_NODE => { return entry.value, true; },
         LOCAL => {
+            if is_lexer(u,entry.ty) { return code::LEXER_BASE, true; }
             let home = u.homes[entry.a];
             return home.value, home.kind == IS_CONSTANT;
         },
@@ -160,7 +170,7 @@ recursive fn address_value(u: Unit&, target: i64, node: i64, wanted: i64) -> i64
     u.emit.top = mark;
     let d = target_register(u,wanted);
     if at.register < 0 { set_register(u,d,at.offset); }
-    else { put(u,code::ADD+code::IMMEDIATE,d,at.register,at.offset); }
+    else { put_constant(u,code::ADD,d,at.register,at.offset); }
     d
 }
 
@@ -226,7 +236,7 @@ recursive fn unary_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
         u.emit.top = max(mark,d+1);
         return d;
     }
-    put(u,sized(code::SUB,kind)+code::IMMEDIATE,d,source,if entry.op == NEGATE { 0 } else { -1 });
+    put_constant(u,sized(code::SUB,kind),d,source,if entry.op == NEGATE { 0 } else { -1 });
     d
 }
 
@@ -260,7 +270,7 @@ recursive fn operation_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
         // Constant offsets can turn out to be zero.
         if constant == 0 && (entry.op == ADD || entry.op == SUB) { u.emit.top = max(mark,a+1); return into(u,a,wanted); }
         let d = target_register(u,wanted);
-        put(u,operation+code::IMMEDIATE,d,a,constant);
+        put_constant(u,operation,d,a,constant);
         return narrowed_quotient(u,entry.op,kind,d);
     }
     if immediate && entry.op == SUB { operation = sized(code::SUB,kind); }
@@ -288,7 +298,7 @@ recursive fn float_operation(u: Unit&, entry: Node, kind: i64, wanted: i64) -> i
         EQ, NE => code::FLOAT_EQ, LT => code::FLOAT_LT, _ => code::FLOAT_LE,
     };
     put(u,operation,d,a,b);
-    if entry.op == NE { put(u,code::XOR+code::IMMEDIATE,d,d,1); }
+    if entry.op == NE { put_constant(u,code::XOR,d,d,1); }
     if entry.op < EQ && kind == F32 { put(u,code::FLOAT_ROUND,d,d); }
     d
 }
@@ -298,10 +308,10 @@ recursive fn truth_value(u: Unit&, node: i64, wanted: i64) -> i64 {
     let no = new_code_label(u);
     let end = new_code_label(u);
     branch(u,node,no,false);
-    put(u,code::SET,d,0,1);
+    set_register(u,d,1);
     jump(u,end);
     place_label(u,no);
-    put(u,code::SET,d,0,0);
+    set_register(u,d,0);
     place_label(u,end);
     d
 }
@@ -418,26 +428,9 @@ recursive fn branch(u: Unit&, node: i64, label: i64, sense: bool) {
     else if entry.op == CAST_NODE && !is_float(u,node) && !is_float(u,entry.a) &&
             contains_kind(kind_of(u,entry.ty),kind_of(u,type_of(u,entry.a))) { branch(u,entry.a,label,sense); }
     else if !(entry.op == CALL && branch_on_call(u,node,label,sense)) {
-        let at, tested = tested_place(u,node,1);
-        if at.register >= 0 && !at.direct && fits(at.offset,20) {
-            put_jump(u,if sense { code::JUMP_NONZERO_8 } else { code::JUMP_ZERO_8 },at.register,at.offset,label);
-        } else {
-            let register = if tested { load_place(u,at,entry.ty,-1) } else { value(u,node) };
-            put_jump(u,if sense { code::JUMP_NONZERO } else { code::JUMP_ZERO },register,0,label);
-        }
+        put_test(u,if sense { code::JUMP_NE_I } else { code::JUMP_EQ_I },value(u,node),0,label);
     }
     u.emit.top = mark;
-}
-
-// The place of an object of some size, which a jump may be able to test in
-// memory. False without any code for other values.
-recursive fn tested_place(u: Unit&, node: i64, size: i64) -> Place, bool {
-    let op = op_of(u,node);
-    let ty = type_of(u,node);
-    if (op != MEMBER && op != DEREFERENCE) || !is_scalar(u,ty) || size_of(u,ty) != size || is_float(u,node) { return Place {}, false; }
-    let sum, _ = element_sum(u,node);
-    if sum >= 0 || (op == MEMBER && u.nodes[node].b >= 0 && u.members[u.nodes[node].b].bits > 0) { return Place {}, false; }
-    return place(u,node), true;
 }
 
 recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
@@ -449,15 +442,8 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
         let constant = if on_left { least } else { most };
         let other = if on_left { entry.b } else { entry.a };
         if (on_left || on_right) && constant == 0 { branch(u,other,label,!equal); return; }
-        if (on_left || on_right) && fits(constant,20) {
-            let ty = type_of(u,other);
-            let at, tested = tested_place(u,other,if kind_of(u,ty) == I32 { 4 } else { 0 });
-            if at.register >= 0 && !at.direct && at.offset == 0 {
-                put_jump(u,if equal { code::JUMP_EQ_32 } else { code::JUMP_NE_32 },at.register,constant,label);
-                return;
-            }
-            let register = if tested { load_place(u,at,ty,-1) } else { value(u,other) };
-            put_jump(u,if equal { code::JUMP_EQ_I } else { code::JUMP_NE_I },register,constant,label);
+        if (on_left || on_right) && fits(constant,32) {
+            put_test(u,if equal { code::JUMP_EQ_I } else { code::JUMP_NE_I },value(u,other),constant,label);
             return;
         }
         let a = value(u,entry.a);
@@ -467,17 +453,17 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
     }
     // not a < b is b <= a.
     let strict = (entry.op == LT) == sense;
-    let shift = if unsigned { 1 } else { 0 };
-    if on_right && fits(most,20) {
-        let operation = if sense { if strict { code::JUMP_LT_S_I } else { code::JUMP_LE_S_I } }
-            else { if strict { code::JUMP_GT_S_I } else { code::JUMP_GE_S_I } };
-        put_jump(u,operation+shift,value(u,entry.a),most,label);
+    let shift = if unsigned { code::JUMP_LT_U-code::JUMP_LT_S } else { 0 };
+    // Against a constant there are only a < k and a >= k. An unsigned one
+    // has no sign in 32 bits.
+    if on_right && is_test_constant(unsigned,most) {
+        let bound = if entry.op == LE { most+1 } else { most };
+        put_test(u,shift+(if sense { code::JUMP_LT_S_I } else { code::JUMP_GE_S_I }),value(u,entry.a),bound,label);
         return;
     }
-    if on_left && fits(least,20) {
-        let operation = if sense { if strict { code::JUMP_GT_S_I } else { code::JUMP_GE_S_I } }
-            else { if strict { code::JUMP_LT_S_I } else { code::JUMP_LE_S_I } };
-        put_jump(u,operation+shift,value(u,entry.b),least,label);
+    if on_left && is_test_constant(unsigned,least) {
+        let bound = if entry.op == LT { least+1 } else { least };
+        put_test(u,shift+(if sense { code::JUMP_GE_S_I } else { code::JUMP_LT_S_I }),value(u,entry.b),bound,label);
         return;
     }
     let a = value(u,entry.a);
@@ -485,6 +471,8 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
     let operation = (if strict { code::JUMP_LT_S } else { code::JUMP_LE_S })+shift;
     if sense { put_jump(u,operation,a,b,label); } else { put_jump(u,operation,b,a,label); }
 }
+
+fn is_test_constant(unsigned: bool, value: i64) -> bool { value < 0x7fffffff && (value >= 0 || (!unsigned && fits(value,32))) }
 
 // ---- statements ----------------------------------------------------------
 
@@ -528,7 +516,7 @@ recursive fn clean_up(u: Unit&, first: i64) {
         let mark = u.emit.top;
         let skip = new_code_label(u);
         let flag = place(u,new_node(u,LOCAL,BOOL,entry.flag));
-        put_jump(u,code::JUMP_ZERO,load_place(u,flag,BOOL,-1),0,skip);
+        put_test(u,code::JUMP_EQ_I,load_place(u,flag,BOOL,-1),0,skip);
         u.emit.top = mark;
         effect(u,entry.node);
         place_label(u,skip);
@@ -612,16 +600,15 @@ recursive fn dispatch(u: Unit&, register: i64, unsigned: bool, first: i64, past:
     if count == 0 { jump(u,otherwise); return; }
     let low = u.cases[first].low;
     let range = u.cases[past-1].high-low+1;
-    if count >= 4 && range > 0 && range <= count*4+16 {
-        put(u,code::SWITCH,register,0,range);
-        u.code.push(low as! u64);
+    if count >= 4 && range > 0 && range <= count*4+16 && range < 1 << 16 && fits(low,32) {
+        put(u,code::SWITCH,register,range,0,low,u.tables.len);
         var next = low;
         for i in first..past {
             let entry = u.cases[i];
-            while next < entry.low { table_entry(u,otherwise); next += 1; }
-            while next <= entry.high { table_entry(u,entry.label); next += 1; }
+            while next < entry.low { u.tables.push(otherwise as i32); next += 1; }
+            while next <= entry.high { u.tables.push(entry.label as i32); next += 1; }
         }
-        table_entry(u,otherwise);
+        u.tables.push(otherwise as i32);
         return;
     }
     if count <= 3 {
@@ -629,7 +616,7 @@ recursive fn dispatch(u: Unit&, register: i64, unsigned: bool, first: i64, past:
             let entry = u.cases[i];
             if entry.low == entry.high { case_jump(u,register,code::JUMP_EQ,entry.low,entry.label); continue; }
             let next = new_code_label(u);
-            let shift = if unsigned { 1 } else { 0 };
+            let shift = if unsigned { code::JUMP_LT_U-code::JUMP_LT_S } else { 0 };
             case_jump(u,register,code::JUMP_LT_S+shift,entry.low,next);
             case_jump(u,register,code::JUMP_LE_S+shift,entry.high,entry.label);
             place_label(u,next);
@@ -645,13 +632,14 @@ recursive fn dispatch(u: Unit&, register: i64, unsigned: bool, first: i64, past:
     dispatch(u,register,unsigned,first,middle,otherwise);
 }
 
-fn table_entry(u: Unit&, label: i64) {
-    u.jumps.push(Fixup { at: u.code.len as i32, target: label as i32 });
-    u.code.push(0);
-}
-
+// Jumps if the register is equal to a constant, less, or not greater.
 fn case_jump(u: Unit&, register: i64, operation: i64, constant: i64, label: i64) {
-    if fits(constant,20) { put_jump(u,operation+(code::JUMP_EQ_I-code::JUMP_EQ),register,constant,label); return; }
+    let unsigned = operation == code::JUMP_LT_U || operation == code::JUMP_LE_U;
+    if (operation == code::JUMP_EQ && fits(constant,32)) || (operation != code::JUMP_EQ && is_test_constant(unsigned,constant)) {
+        let test = if operation == code::JUMP_EQ { code::JUMP_EQ_I } else if unsigned { code::JUMP_LT_U_I } else { code::JUMP_LT_S_I };
+        put_test(u,test,register,if operation == code::JUMP_LE_S || operation == code::JUMP_LE_U { constant+1 } else { constant },label);
+        return;
+    }
     let mark = u.emit.top;
     let other = grab(u);
     set_register(u,other,constant);
