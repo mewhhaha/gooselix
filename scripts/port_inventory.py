@@ -24,7 +24,7 @@ MOVED = {
     "core/lib": "core/selection core/transaction",
     "core/rope_reader": "view/encoding view/files",
     "core/syntax/display": "core/syntax/highlighter term/ui/syntax",
-    "core/syntax/rainbow": "core/syntax/highlighter core/syntax/transport tree_sitter/worker",
+    "core/syntax/rainbow": "core/syntax/rainbow core/syntax/highlighter tree_sitter/worker",
     "core/text_annotations": "term/ui/inline term/ui/formatter term/ui/text_decorations",
     "core/uri": "stdx/uri lsp/lib",
     "event/cpu": "term/application term/terminal",

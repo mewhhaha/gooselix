@@ -170,6 +170,25 @@ def parsed(*steps, config="", files=DATA, **options):
     return case(*steps, config=config, files=files, args=[next(iter(files))], grammars=True, **options)
 
 
+# Commands without a key of their own, on keys after Z and Q.
+UNBOUND = {
+    "Z": """yank_to_primary_clipboard yank_joined_to_clipboard yank_joined_to_primary_clipboard
+        yank_main_selection_to_primary_clipboard replace_selections_with_primary_clipboard
+        paste_primary_clipboard_after paste_primary_clipboard_before reverse_selection_contents
+        yank_joined rotate_selections_first rotate_selections_last extend_line extend_line_above
+        select_line_above select_line_below extend_to_line_end_newline extend_to_first_nonwhitespace
+        extend_to_file_end goto_file_end make_search_word_bounded""".split(),
+    "Q": """half_page_up half_page_down page_cursor_up page_cursor_down rotate_view_reverse
+        extend_prev_word_end extend_prev_long_word_end extend_next_sub_word_start
+        extend_prev_sub_word_start extend_next_sub_word_end extend_prev_sub_word_end
+        file_picker_in_current_buffer_directory file_explorer_in_current_directory symbol_picker
+        syntax_symbol_picker workspace_symbol_picker syntax_workspace_symbol_picker""".split(),
+}
+UNBOUND_KEYS = "".join(
+    f'[keys.{mode}.{key}]\n' + "".join(f'{chr(97 + i)} = "{name}"\n' for i, name in enumerate(names))
+    for mode in ("normal", "select") for key, names in UNBOUND.items())
+
+
 CASES = {
     "file picker": case(*FILE_PICKER),
     "file picker, 8 rows": case(*FILE_PICKER, size=(8, 24)),
@@ -375,6 +394,21 @@ CASES = {
         b"o./x\x7f", b"d", ESC, b"o" + b"./dir/ho", ESC, b"gg%*", b"s", ESC, b"/", UP, ESC,
         files={"a.txt": b"one foo(\n  bar\tx \x01 \r\n z\x7f\xe2\x80\x8bend\n",
                "dir/hood": b"", "dir/shoe/a": b"", "dir/much_longer_name_of_a_file": b""}),
+    "clipboard commands without keys": case(
+        b"Z", ESC, b"%s\\w+\r", b"Za", b":reg\r", ESC, b"Zb", b":reg\r", ESC, b"Zc", b":reg\r", ESC, b",Zd", b":reg\r",
+        ESC, b"wZe", b"Zf", b"Zg", b"xs\\w+\r", b"2Zc", b"Zi", b"Zh", b"Zk", b"Zj", b":reg\r", ESC,
+        b":primary-clipboard-yank-join ,\r", b":primary-clipboard-paste-after\r", b":primary-clipboard-paste-before\r",
+        b":primary-clipboard-paste-replace\r", b":clipboard-yank-join -\r", b":clipboard-paste-after\r",
+        b":clipboard-paste-before\r", b":clipboard-paste-replace\r", b"u",
+        files={"a.txt": b"one two\n  three four_five\n\nsix\n"}, config=UNBOUND_KEYS, size=(20, 80)),
+    "movements without keys": case(
+        b"Q", ESC, b"5gg", b"Qb", b"Qb", b"Qa", b"Qd", b"Qc", b"9gg4wvQf", b"Qg", b"Qh", b"Qj", b"Qi", b"Qk", ESC, b"Zn",
+        b"2Zn", b"3Zo", b"Zl", b"2Zl", b"Zm", b"2Zm", b"kvZq", b"Zp", b"*Zt", b"/", ESC, b"gg", b"vZr", ESC, b"Zs",
+        b":vs\r", b":hs\r", b"Qe", b"Qe", config=UNBOUND_KEYS, size=(20, 80)),
+    "pickers without keys": parsed(
+        b"Qn", ESC, b"Qo", b"last", b"\r", b"Qp", ESC, b"Qq", b"other", b"\r", b"Qm", ESC, b"Ql", ESC,
+        b":config-open-workspace\r", b"Ql", ESC, b"Qm", files={**DATA, ".git/HEAD": b"ref: refs/heads/main\n",
+        ".helix/config.toml": b""}, config=UNBOUND_KEYS),
     "no grammar": case(
         b"o{\ra(\r", ESC, b"k", b"\x1bo", b"\x1bn", b"\x1ba", b"mm", b"mam", b"]f", b"mif", b" s", b" S", b"abc", ESC,
         b"x\x03", b"%=", b":tree-sitter-scopes\r", b":tree-sitter-layers\r", b":tree-sitter-subtree\r",
