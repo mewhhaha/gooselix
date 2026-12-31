@@ -12,6 +12,7 @@ import git.mapping;
 import git.store;
 import git.odb;
 import platform.linux;
+import stdx.wtime.digest;
 import view.encoding;
 
 let NO_ATTRIBUTES = "Failed to read Git attributes";
@@ -305,6 +306,41 @@ fn blob_id(data: const u8[:], size: i64) -> Id {
     format(head,"blob ",data.len,"\0");
     hash_pair(head,data,size,hash);
     id_at(hash,0,size)
+}
+
+// The name of an open file as a blob, without its content in memory. The
+// name is null if the file does not have the given length. Return false if
+// the file cannot be read.
+fn file_id(fd: i64, length: i64, size: i64) -> Id, bool {
+    var data: u8[65536] = [0;65536];
+    var head: u8[>..] = [];
+    var hash: u8[>..] = [];
+    var sha1 = sha1_start();
+    var sha256 = wrt::Sha256 {};
+    format(head,"blob ",length,"\0");
+    copy_from(data[..head.len],head);
+    var at = head.len;
+    var total = 0;
+    loop {
+        let n = unix::hx_read(data[at..],fd);
+        if n == -4 { continue; }
+        if n < 0 { return Id {},false; }
+        at += n;
+        total += n;
+        if n > 0 && at < data.len { continue; }
+        if size == 32 { wrt::sha256_update(sha256,data[..at]); }
+        else if at == data.len { sha1_blocks(sha1,data[..]); }
+        if n == 0 { break; }
+        at = 0;
+    }
+    if total != length { return Id {},true; }
+    if size == 32 { wrt::sha256_finish(sha256,hash); }
+    else {
+        let whole = at-at%64;
+        sha1_blocks(sha1,data[..whole]);
+        sha1_finish(sha1,data[whole..at],head.len+length,hash);
+    }
+    return id_at(hash,0,size),true;
 }
 
 // Convert a blob to the content of its file: ident, line endings,

@@ -73,9 +73,22 @@ fn sha1_blocks(state: u32[5]&, blocks: const u8[:]) {
     }
 }
 
+fn sha1_start() -> u32[5] { [0x67452301,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0] }
+
+// Hash the last bytes of a message with the given length.
+fn sha1_finish(state: u32[5]&, rest: const u8[:], length: i64, out: u8[>..]&) {
+    var edge: u8[>..] = [];
+    edge.append(rest);
+    edge.push(0x80);
+    edge.resize(edge.len+(56-edge.len)%64,0);
+    binary::write_u64be(edge,(length as u64)*8);
+    sha1_blocks(state,edge);
+    for value in state { binary::write_u32be(out,value); }
+}
+
 // Hash a short header followed by a document without joining them.
 fn sha1_pair(head: const u8[:], data: const u8[:], out: u8[>..]&) {
-    var state: u32[5] = [0x67452301,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0];
+    var state = sha1_start();
     var edge: u8[>..] = [];
     edge.append(head);
     let start = min(-head.len%64,data.len);
@@ -87,11 +100,7 @@ fn sha1_pair(head: const u8[:], data: const u8[:], out: u8[>..]&) {
         edge.clear();
         edge.append(data[end..]);
     }
-    edge.push(0x80);
-    edge.resize(edge.len+(56-edge.len)%64,0);
-    binary::write_u64be(edge,((head.len+data.len) as u64)*8);
-    sha1_blocks(state,edge);
-    for value in state { binary::write_u32be(out,value); }
+    sha1_finish(state,edge,head.len+data.len,out);
 }
 
 fn hash_pair(head: const u8[:], data: const u8[:], size: i64, out: u8[>..]&) {

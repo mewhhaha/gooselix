@@ -158,14 +158,16 @@ fn open_failure(t: Tracker&, file: const u8[:]) -> bool {
 }
 
 // Read the content of a new file the way it would enter the repository.
-// A missing file counts as an empty one.
+// A missing file counts as an empty one, which is similar to nothing. A
+// file that does not fit in memory gets the same treatment.
 fn load_file(t: Tracker&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
              file: const u8[:], id: Id, out: u8[>..]&) -> bool {
     let v,ok = conversion_at(f,s,repo,map,file,t.error);
     if !ok { return false; }
     let parent = enter_directory(w,parent_dir(file));
     let status = if parent < 0 { parent } else { read_all(file_name(file),out,false,parent) };
-    if status == ENOENT { return true; }
+    if status == EFBIG { out.clear(); }
+    if status == ENOENT || status == EFBIG { return true; }
     if status < 0 { return open_failure(t,file); }
     raw(v) || to_git(f,repo,v,file,id,out,t.error)
 }

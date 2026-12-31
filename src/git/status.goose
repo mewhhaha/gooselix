@@ -375,8 +375,14 @@ fn name_file(c: Changes&, i: i64, always: bool, w: Worktree&, f: Filters&, s: At
     w.data.clear();
     if link {
         if !read_link(parent,file_name(file),w.data) { w.error.append("Could not read worktree link content"); return false; }
+    } else if raw(v) {
+        var stat = FileStat {};
+        if stat_file(parent,file_name(file),stat) < 0 { return true; }
+        let id,_ = raw_id(parent,file,stat.size,repo.id_size);
+        c.list[i].id = id;
+        return true;
     } else if read_all(file_name(file),w.data,false,parent) < 0 { return true; }
-    else if !raw(v) && !to_git(f,repo,v,file,Id {},w.data,w.error) { return false; }
+    else if !to_git(f,repo,v,file,Id {},w.data,w.error) { return false; }
     c.list[i].id = blob_id(w.data,repo.id_size);
     true
 }

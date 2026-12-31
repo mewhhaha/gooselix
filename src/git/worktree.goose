@@ -195,13 +195,27 @@ fn clean_file(w: Worktree&, f: Filters&, repo: Repo&, v: Conversion, file: const
     to_git(f,repo,v,name,id,w.data,reason)
 }
 
+// Name a file as it is. The name is null if it changes in the meantime.
+fn raw_id(parent: i64, file: const u8[:], length: i64, size: i64) -> Id, bool {
+    let fd = unix::hx_open_at(file_name(file),parent,0);
+    if fd < 0 { return Id {},false; }
+    let id,ok = file_id(fd,length,size);
+    let _ = unix::hx_close(fd);
+    return id,ok;
+}
+
 // Compare the content of a file with its blob.
 fn compare_file(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
-                parent: i64, file: const u8[:], id: Id) -> Check {
+                parent: i64, file: const u8[:], id: Id, length: i64) -> Check {
     w.data.clear();
     let v,ok = conversion_at(f,s,repo,map,file,w.error);
+    if ok && raw(v) {
+        let found,readable = raw_id(parent,file,length,repo.id_size);
+        if !readable { return Check.Failed; }
+        return if found == id { Check.Same } else { Check.Modified };
+    }
     if !ok || read_all(file_name(file),w.data,false,parent) < 0 { return Check.Failed; }
-    if !raw(v) && !clean_file(w,f,repo,v,file,id) { return Check.Failed; }
+    if !clean_file(w,f,repo,v,file,id) { return Check.Failed; }
     if blob_id(w.data,repo.id_size) == id { Check.Same } else { Check.Modified }
 }
 
@@ -252,7 +266,7 @@ fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map
     // A size of zero can mean that Git wants the content to be compared.
     if e.size != stat.size && (e.size != 0 || empty) { return Check.Modified; }
     var result = Check.Same;
-    if found != MODE_LINK { result = compare_file(w,f,s,repo,map,parent,file,e.id); }
+    if found != MODE_LINK { result = compare_file(w,f,s,repo,map,parent,file,e.id,stat.size); }
     else if e.mode & MODE_TYPE == MODE_LINK { result = compare_link(w,repo,parent,file,e.id); }
     else { result = compare_linked(w,f,s,repo,map,file,e.id,stat.size); }
     if result == Check.Same && mode != ModeChange.None { Check.Modified } else { result }
