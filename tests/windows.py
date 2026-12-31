@@ -21,13 +21,14 @@ import differential as d
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
-from keymaps import keymaps, selection_modes, switch_modes
+from keymaps import keymaps, selection_modes, switch_modes, last_edits
 from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
 )
 
 EXPECTED = {
+    "last_edits": "4ae300e2b8ad133451848adb0b33b3f0fa6754903148b26e8acbb4502ae1dc01",
     "switch_modes": "3822db5a49d92512966c6b16b42f978949f3828e5bc4e300f3674c953746684f",
     "selection_modes": "c0b2b1e37f14eb76059aef2f3a1d548cb62e087e3eee58eba388ecdb73bb3d4d",
     "open_regex_prompts": "29618c2133ffe13ced5a45b0ed00cbbe9f337c330d6d35de8bfdfe5c2c61136f",
@@ -107,6 +108,39 @@ def check(work, name, cases, oracle, expected=None):
     assert digest == (expected or EXPECTED[name]), (name, digest, "Use --reference for a direct comparison")
     print(f"{len(rows)} {name} sessions passed", flush=True)
     return rows
+
+
+def check_edit_positions(work, oracle):
+    cases = list(last_edits())
+    # In each group an Insert binding jumps to a committed edit whose
+    # scalar index is now beyond EOF. Helix asserts in graphemes.rs.
+    starts = [1089, 1161, 2457, 9297, 10593]
+    positions = [start + n for start in starts for n in range(3)]
+    recovery = [cases[i] for i in positions]
+    if oracle:
+        for case, ref in zip(recovery, d.reference(oracle, recovery, work), strict=True):
+            assert "graphemes.rs" in ref.get("panic", ""), (case, ref)
+    output = subprocess.check_output(
+        [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
+        cwd=work, input=d.wire(recovery),
+    )
+    reports = [json.loads(line) for line in output.splitlines()]
+    assert len(reports) == len(recovery)
+    for i, index in enumerate(starts):
+        jumped, again, undone = reports[3 * i:3 * i + 3]
+        end = len(jumped["text"].encode())
+        assert jumped["mode"] == "insert" and jumped["selections"] == [[end, end]], cases[index]
+        assert again["mode"] == undone["mode"] == "normal", cases[index]
+        assert jumped["text"] == again["text"] == undone["text"], cases[index]
+        assert undone["selections"] == jumped["selections"], cases[index]
+        for report in (jumped, again, undone):
+            assert not report["error"] and report["index"] == 0, (cases[index], report)
+            for pair in report["selections"]:
+                for at in pair:
+                    assert 0 <= at <= end
+                    report["text"].encode()[:at].decode()
+    print(f"{len(recovery)} last edit recovery checks passed", flush=True)
+    check(work, "last_edits", [case for i, case in enumerate(cases) if i not in positions], oracle)
 
 
 def check_boundaries(work):
@@ -214,6 +248,7 @@ def main():
         check(work, "keymaps", list(keymaps()), oracle)
         check(work, "selection_modes", list(selection_modes()), oracle)
         check(work, "switch_modes", list(switch_modes()), oracle)
+        check_edit_positions(work, oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,

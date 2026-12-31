@@ -25,7 +25,6 @@ struct Revision {
     end: i64 = 0,
     before: State = State {},
     after: State = State {},
-    last_pos: i64 = 0,
     delta: i64 = 0,
     can_cancel: bool = true,
 }
@@ -88,7 +87,6 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     }
     let first = h.patches.len;
     var offset = 0;
-    var edit_pos = -1;
     for op in t.edits {
         let old_pos = h.data.len;
         h.data.append(text[op.start..op.end]);
@@ -98,13 +96,9 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
             old_start:op.start, new_start:op.start+offset,
             deleted:old_pos, inserted:new_pos, end:h.data.len,
         });
-        if edit_pos < 0 || overlaps(range(op.start,op.end),ranges[primary]) {
-            edit_pos = op.start+offset+op.b-op.a;
-        }
         offset += op.b-op.a-(op.end-op.start);
     }
     h.steps.push(Step { first:first, end:h.patches.len });
-    h.revisions[branch.current].last_pos = edit_pos;
     h.revisions[branch.current].end = h.steps.len;
     h.revisions[branch.current].delta += offset;
     if h.revisions[branch.current].delta < 0 { h.revisions[branch.current].can_cancel = false; }
@@ -243,6 +237,35 @@ fn committed_ranges(h: History&, id: i64, text: const u8[:], ranges: Range[:]) {
         r.anchor = if forward { start } else { end };
         r.head = if forward { end } else { start };
     }
+}
+
+// helix-core/src/history.rs::last_edit_pos. Read the composed revision
+// which entered history. Its inversion stores the original selection,
+// and the first change overlapping its primary takes precedence.
+fn last_edit_pos(h: History&, branch: Branch, text: const u8[:]) -> i64 {
+    var id = branch.current;
+    if branch.pending { id = h.revisions[id].parent; }
+    let rev = h.revisions[id];
+    if rev.parent < 0 { return -1; }
+    let primary = h.ranges[rev.before.start+rev.before.primary];
+    let step = h.steps[rev.first];
+    var pos = -1;
+    for patch in h.patches[step.first..step.end] {
+        let start = patch.old_start;
+        let end = start+patch.inserted-patch.deleted;
+        let matched = overlaps(range(start,end),primary);
+        if pos < 0 || matched { pos = patch.new_start+patch.end-patch.inserted; }
+        if matched { break; }
+    }
+    if branch.pending && pos >= 0 {
+        compose_revision(h,branch.current);
+        let pending = h.revisions[branch.current];
+        if pending.end == pending.first+1 {
+            var c = CommittedCursor {};
+            return committed_byte(h,h.steps[pending.first],text,c,pos);
+        }
+    }
+    return pos;
 }
 
 fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&, w: TextWindow&,

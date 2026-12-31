@@ -122,3 +122,34 @@ def switch_modes():
                     for after in ["", "<esc>gn", "<esc><C-w>w", "<esc>u", "<esc><C-o>"]:
                         keys = prefix + before + "Q" + after
                         yield dict(input=text, ranges=ranges, primary=primary, keys=keys, keymap=keymap)
+
+
+def last_edits():
+    keymap = '[keys.insert]\nQ = "goto_last_modification"\n'
+    texts = [
+        ("", [[0, 0]], 0),
+        ("x", [[0, 1]], 0),
+        ("αβç e\u0301\n日!🐣\n", [[0, 0], [10, 10]], 1),
+        ("(abc def)\nfoo bar 12\n", [[2, 4], [12, 16]], 0),
+        ("(abc def)\nfoo bar 12\n", [[4, 2], [16, 12], [21, 21]], 1),
+        ("   first\r\n second\r\ns3\r\n", [[3, 8], [17, 11]], 0),
+        ("a\nb\nc", [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]], 2),
+        ("foo_bar + 9999\n\t <abc>!\n", [[0, 7], [14, 10], [17, 22]], 1),
+    ]
+    inserts = ["X", "é日🙂", "X<left>Y", "X<right>Y", "x<up>y", "x<down>y", "x<home>y",
+               "日<end>é", "x<left><left>Z", "x<ret>y", "x<backspace>Y", "x<del>", "(x)",
+               "a<C-s>z", "x<tab>y", "x<ret>z<up>y", "<del><right>x", "<backspace>x",
+               "x<left><ret>", "λ<left>字<end>X"]
+    simple = ["", "d", "cX<esc>", "yp", "rX", "<gt>", "J", "<C-a>", "R", "yR", "~",
+              "iX<esc>u", "iX<esc>uU", "a<esc>", "iX<esc>.u", "iZ<esc>uix<esc><A-u>"]
+    for text, ranges, primary in texts:
+        spec = dict(input=text, ranges=ranges, primary=primary, keymap=keymap)
+        edits = simple + [cmd + body + "<esc>" for cmd in ("i", "a", "A", "I", "o", "O", "c") for body in inserts]
+        for edit in edits:
+            for tail in ["g.", "vg.", "ggg.", "geg.", "g.<C-o>", "g.uU"]:
+                yield dict(spec, keys=edit+tail)
+        for previous in ["", "iλ<esc>", "a😃<esc>gg", "geiAZ<esc>gg", "cw<esc>", "iél<esc>u"]:
+            for body in ["", "X", "X<left>", "私", "λ<right>🙂", "<ret>"]:
+                for cmd in ["i", "a", "o", "c"]:
+                    for tail in ["Q", "Q<esc>g.", "Qx<esc>u"]:
+                        yield dict(spec, keys=previous+cmd+body+tail)

@@ -66,8 +66,8 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
     } else if cmd == "goto_file_end" || cmd == "extend_to_file_end" {
         goto_position(e,active_text(e).len,ext);
     } else if cmd == "goto_last_modification" {
-        let rev = e.history.revisions[e.docs[e.doc].branch.current];
-        if rev.parent >= 0 { goto_position(e,rev.last_pos,e.mode == Mode.Select); }
+        let pos = hx::last_edit_pos(e.history,e.docs[e.doc].branch,active_text(e));
+        if pos >= 0 { goto_position(e,pos,e.mode == Mode.Select); }
     } else if cmd == "goto_line_start" || cmd == "extend_to_line_start" ||
               cmd == "goto_line_end" || cmd == "extend_to_line_end" ||
               cmd == "goto_line_end_newline" || cmd == "extend_to_line_end_newline" ||
