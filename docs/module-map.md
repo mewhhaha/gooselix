@@ -5,8 +5,8 @@ This index covers all 281 tracked `.rs` files at [`mewhhaha/helix@a4148d28`](htt
 | Route | Files | Meaning |
 | --- | ---: | --- |
 | Same path | 105 | The crate-relative name is preserved in Goose |
-| Split | 27 | The matching module shares behavior with additional files |
-| Adapted | 79 | The implementation moved or uses a different abstraction |
+| Split | 26 | The matching module shares behavior with additional files |
+| Adapted | 80 | The implementation moved or uses a different abstraction |
 | Generated | 16 | A converter reads the original declarations or data |
 | Build | 2 | The Goose CLI and build handle versioning and grammar installation |
 | Extracted | 10 | The exporter captured cases from the original test generator |
@@ -318,9 +318,9 @@ Regenerate this index with `python3 scripts/port_inventory.py ../helix`. Add `--
 | [`src/diff/line_cache.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/diff/line_cache.rs) | Same path | [`vcs/diff/line_cache.goose`](../src/vcs/diff/line_cache.goose) |
 | [`src/diff/worker.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/diff/worker.rs) | Same path | [`vcs/diff/worker.goose`](../src/vcs/diff/worker.goose) |
 | [`src/diff/worker/test.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/diff/worker/test.rs) | Test | [`tests/services/hunks.py`](../tests/services/hunks.py), [`test_services.goose`](../src/test_services.goose) |
-| [`src/git.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/git.rs) | Split | [`vcs/git.goose`](../src/vcs/git.goose), [`vcs/baseline.goose`](../src/vcs/baseline.goose), [`vcs/jobs.goose`](../src/vcs/jobs.goose), [`git/repository.goose`](../src/git/repository.goose), [`git/refs.goose`](../src/git/refs.goose), [`git/odb.goose`](../src/git/odb.goose), [`git/index.goose`](../src/git/index.goose) |
-| [`src/git/test.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/git/test.rs) | Test | [`tests/services/git_store.py`](../tests/services/git_store.py), [`tests/services/editor.py`](../tests/services/editor.py), [`test_services.goose`](../src/test_services.goose) |
-| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/lib.rs) | Adapted | [`vcs/baseline.goose`](../src/vcs/baseline.goose), [`vcs/service.goose`](../src/vcs/service.goose) |
+| [`src/git.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/git.rs) | Adapted | [`vcs/baseline.goose`](../src/vcs/baseline.goose), [`vcs/status.goose`](../src/vcs/status.goose), [`git/repository.goose`](../src/git/repository.goose), [`git/refs.goose`](../src/git/refs.goose), [`git/odb.goose`](../src/git/odb.goose), [`git/index.goose`](../src/git/index.goose), [`git/status.goose`](../src/git/status.goose), [`git/worktree.goose`](../src/git/worktree.goose), [`git/dirwalk.goose`](../src/git/dirwalk.goose), [`git/filter.goose`](../src/git/filter.goose) |
+| [`src/git/test.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/git/test.rs) | Test | [`tests/services/git_store.py`](../tests/services/git_store.py), [`tests/services/git_library.py`](../tests/services/git_library.py), [`tests/services/status.py`](../tests/services/status.py), [`test_services.goose`](../src/test_services.goose) |
+| [`src/lib.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/lib.rs) | Adapted | [`vcs/baseline.goose`](../src/vcs/baseline.goose), [`vcs/service.goose`](../src/vcs/service.goose), [`vcs/status_task.goose`](../src/vcs/status_task.goose) |
 | [`src/status.rs`](https://github.com/mewhhaha/helix/blob/a4148d280a6f63b36356db23088f70e09a43a406/helix-vcs/src/status.rs) | Same path | [`vcs/status.goose`](../src/vcs/status.goose) |
 
 ## helix-view
