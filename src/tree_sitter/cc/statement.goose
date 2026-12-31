@@ -128,7 +128,7 @@ recursive fn statement(u: Unit&) -> i64 {
 }
 
 fn named_label(u: Unit&, word: i64, places: bool) -> i64 {
-    for &entry in u.label_words {
+    for &entry in u.label_words[u.first_label_word..] {
         if entry.word != word { continue; }
         if places && entry.placed { fail(u,"label is defined twice"); }
         if places { entry.placed = true; u.label_living[entry.label] = u.living as i32; }
@@ -308,12 +308,21 @@ recursive fn return_statement(u: Unit&) -> i64 {
     let ty = base_of(u,u.functions[u.current].ty);
     var value = -1;
     if u.cplusplus && !at(u,';') && (is_reference(u,ty) || class_index(u,ty) >= 0) { return object_return(u,ty); }
-    if !at(u,';') {
+    if kind_of(u,ty) == DEPENDENT && !at(u,';') { note_result(u); }
+    else if !at(u,';') {
         value = whole_expression(u);
         value = if kind_of(u,ty) == VOID { cast(u,decay(u,value),VOID) } else { convert(u,value,ty) };
     }
     expect(u,';');
     new_node(u,RETURN,VOID,value)
+}
+
+// A lambda is first read for the type of its result alone.
+recursive fn note_result(u: Unit&) {
+    let mark = u.temporaries.len;
+    let value = decay(u,expression(u));
+    u.temporaries.pop_n(u.temporaries.len-mark);
+    if u.returned < 0 { u.returned = type_of(u,value); }
 }
 
 // The caller owns the object that a call returns, so that it is made apart

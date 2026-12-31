@@ -305,9 +305,11 @@ recursive fn named_value(src: Source&, name: const u8[:]) -> i64 {
     found.value
 }
 
+// One of the counts at the top of the file. Symbols and states have 16 bits.
 fn constant(src: Source&, name: const u8[:]) -> i64 {
     let found = find_name(src,name);
     guard found else { fail(src,name); return 0; }
+    if found.value < 0 || found.value > 0x10000 { fail(src,name); }
     found.value
 }
 

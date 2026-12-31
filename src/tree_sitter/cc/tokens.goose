@@ -212,10 +212,22 @@ fn decode_escape(text: const u8[:], at: i64&, universal: bool&) -> i64 {
     }
 }
 
+fn opening_quote(text: const u8[:]) -> i64 {
+    if text[0] == '"' || text[0] == '\'' { 0 } else if text[1] == '8' { 2 } else { 1 }
+}
+
+fn check_closed(u: Unit&, token: Token) {
+    let text = spelling(u,token);
+    let quote = opening_quote(text);
+    var at = quote+1;
+    while at < text.len && text[at] != text[quote] { at += if text[at] == '\\' { 2 } else { 1 }; }
+    if at >= text.len { fail_at(u,token,"missing closing quote"); }
+}
+
 // Calls F(value, code point) for each unit between the quotes. A wide
 // literal has code points where a narrow one has the bytes of UTF-8.
 fn each_unit<F>(text: const u8[:], wide: bool) {
-    let quote = if text[0] == '"' || text[0] == '\'' { 0 } else if text[1] == '8' { 2 } else { 1 };
+    let quote = opening_quote(text);
     let body = text[quote+1..text.len-1];
     var at = 0;
     while at < body.len {
@@ -231,7 +243,8 @@ fn each_unit<F>(text: const u8[:], wide: bool) {
 
 fn is_wide(text: const u8[:]) -> bool { text[0] == 'L' || text[0] == 'U' || (text[0] == 'u' && text[1] != '8') }
 
-fn character_value(u: const Unit&, token: Token) -> i64 {
+fn character_value(u: Unit&, token: Token) -> i64 {
+    check_closed(u,token);
     let text = spelling(u,token);
     let wide = is_wide(text);
     var result = 0;

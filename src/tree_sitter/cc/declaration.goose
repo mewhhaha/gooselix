@@ -63,8 +63,8 @@ fn is_storage(word: i64) -> bool {
 fn starts_type(u: const Unit&, token: Token) -> bool {
     if token.kind != NAME { return false; }
     if is_type_word(u,token.word) { return true; }
-    let symbol = lookup(u,token.word);
-    symbol >= 0 && (u.symbols[symbol].kind == TYPE_SYMBOL || find_template(u,token.word) >= 0)
+    let symbol = lookup_token(u,token);
+    symbol >= 0 && (u.symbols[symbol].kind == TYPE_SYMBOL || find_template(u,token) >= 0)
 }
 
 // __attribute__((...)). Only `packed` has a meaning here.
@@ -210,7 +210,10 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
         loop {
             var declared = if at(u,':') { Declared { ty: base.ty, .. } } else { declarator(u,base.ty) };
             var bits = -1;
-            if accept(u,':') { bits = integer_constant(u,ternary(u)); }
+            if accept(u,':') {
+                if !is_integer(u,declared.ty) { fail(u,"bit-field of another type than an integer"); }
+                bits = integer_constant(u,ternary(u));
+            }
             let _ = attributes(u);
             if bits < 0 && !u.types[declared.ty].complete && !(kind_of(u,declared.ty) == ARRAY && at(u,';')) {
                 fail(u,"member has an incomplete type");
@@ -387,7 +390,11 @@ recursive fn declarator(u: Unit&, base: i64) -> Declared {
     }
     if word < 0 && is_identifier(u,token(u)) { word = identifier(u); }
     if owner >= 0 && word == u.classes[owner].word { word = CONSTRUCTOR; }
-    Declared { ty: declarator_suffix(u,ty), word: word, owner: owner }
+    // Parameters of a method see the names of its class.
+    if owner >= 0 { enter_scope(u); declare_members(u,u.classes[owner].ty); }
+    ty = declarator_suffix(u,ty);
+    if owner >= 0 { leave_scope(u); }
+    Declared { ty: ty, word: word, owner: owner }
 }
 
 recursive fn declarator_suffix(u: Unit&, base: i64) -> i64 {
@@ -441,7 +448,7 @@ recursive fn function_suffix(u: Unit&, result: i64) -> i64 {
     expect(u,')');
     let _ = attributes(u);
     var returned = result;
-    while u.cplusplus && (at_name(u,KW_CONST) || at_name(u,KW_NOEXCEPT) || at_name(u,KW_OVERRIDE)) { u.at += 1; }
+    while u.cplusplus && (at_name(u,KW_CONST) || at_name(u,KW_NOEXCEPT) || at_name(u,KW_OVERRIDE) || at_name(u,KW_MUTABLE)) { u.at += 1; }
     if u.cplusplus && accept(u,ARROW) { returned = type_name_here(u); }
     let first = u.parameters.len;
     u.parameters.append(list);
@@ -574,19 +581,23 @@ recursive fn define_special(u: Unit&) {
     expect(u,SCOPE);
     let destroys = accept(u,'~');
     u.at += 1;
+    enter_scope(u);
+    declare_members(u,u.classes[class].ty);
     let plain = function_suffix(u,VOID);
+    leave_scope(u);
     define_method(u,class,if destroys { DESTRUCTOR } else { CONSTRUCTOR },plain);
 }
 
 // What a function that starts puts aside.
-struct Outer { function: i64, living: i64, choices: i64, nodes: i64 }
+struct Outer { function: i64, living: i64, choices: i64, nodes: i64, labels: i64 }
 
 fn begin_function(u: Unit&, index: i64, ty: i64) -> Outer {
-    let outer = Outer { function: u.current, living: u.living, choices: u.choices, nodes: u.nodes.len };
+    let outer = Outer { function: u.current, living: u.living, choices: u.choices, nodes: u.nodes.len, labels: u.first_label_word };
     if outer.function >= 0 { u.functions[outer.function].nested = true; }
     u.current = index;
     u.living = 0;
     u.choices = 0;
+    u.first_label_word = u.label_words.len;
     u.functions[index].ty = ty as i32;
     u.functions[index].first_local = u.locals.len as i32;
     u.functions[index].first_label = u.label_count as i32;
@@ -615,12 +626,13 @@ fn end_function(u: Unit&, index: i64, body: i64, outer: Outer) {
     u.current = outer.function;
     u.living = outer.living;
     u.choices = outer.choices;
+    u.label_words.pop_n(u.label_words.len-u.first_label_word);
+    u.first_label_word = outer.labels;
 }
 
 recursive fn function_body(u: Unit&, index: i64, ty: i64) {
     if u.functions[index].body >= 0 && !u.functions[index].library { fail(u,"function is defined twice"); }
     let opening = token(u);
-    u.label_words.clear();
     let outer = begin_function(u,index,ty);
     let entry = u.functions[index];
     var body = 0;
@@ -630,7 +642,7 @@ recursive fn function_body(u: Unit&, index: i64, ty: i64) {
         add_statement(u,list,compound(u));
         body = list.compound;
     } else { body = compound(u); }
-    for label in u.label_words { if !label.placed { fail(u,"goto to a missing label"); } }
+    for label in u.label_words[u.first_label_word..] { if !label.placed { fail(u,"goto to a missing label"); } }
     end_function(u,index,body,outer);
     u.functions[index].library = !starts_with(file_name(u,opening),"/");
 }

@@ -1,7 +1,7 @@
 // The parts of the C++ library that scanners use. Every C++ header is this
-// one text. Iterators are plain pointers, and the containers that hash or
-// link in a real library are sorted vectors here: the order of a map or set
-// is that of the keys, and an insertion moves the elements after it.
+// one text. Most iterators are plain pointers, and maps and sets are sorted
+// vectors here: their order is that of the keys, and an insertion moves the
+// elements after it.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -247,7 +247,121 @@ template <typename T> struct vector {
 };
 
 template <typename T> struct deque : vector<T> {};
-template <typename T> struct list : vector<T> {};
+
+// Elements of a list stay where they are, so that iterators remain valid.
+struct __link { __link *__previous; __link *__next; };
+template <typename T> struct __item : __link {
+  T __value;
+  __item(const T &value) : __value(value) {}
+};
+template <typename T> struct __list_iterator {
+  __link *__at;
+  __list_iterator() : __at(0) {}
+  explicit __list_iterator(__link *at) : __at(at) {}
+  T &operator*() const { return ((__item<T> *)__at)->__value; }
+  T *operator->() const { return &((__item<T> *)__at)->__value; }
+  __list_iterator &operator++() { __at = __at->__next; return *this; }
+  __list_iterator &operator--() { __at = __at->__previous; return *this; }
+  __list_iterator operator++(int) { __list_iterator old(__at); __at = __at->__next; return old; }
+  __list_iterator operator--(int) { __list_iterator old(__at); __at = __at->__previous; return old; }
+  bool operator==(const __list_iterator &other) const { return __at == other.__at; }
+};
+template <typename T> struct __list_reverse_iterator {
+  __link *__at;
+  __list_reverse_iterator() : __at(0) {}
+  explicit __list_reverse_iterator(__link *at) : __at(at) {}
+  __list_iterator<T> base() const { return __list_iterator<T>(__at->__next); }
+  T &operator*() const { return ((__item<T> *)__at)->__value; }
+  T *operator->() const { return &((__item<T> *)__at)->__value; }
+  __list_reverse_iterator &operator++() { __at = __at->__previous; return *this; }
+  __list_reverse_iterator &operator--() { __at = __at->__next; return *this; }
+  __list_reverse_iterator operator++(int) { __list_reverse_iterator old(__at); __at = __at->__previous; return old; }
+  __list_reverse_iterator operator--(int) { __list_reverse_iterator old(__at); __at = __at->__next; return old; }
+  bool operator==(const __list_reverse_iterator &other) const { return __at == other.__at; }
+};
+
+template <typename T> struct list {
+  typedef T value_type;
+  typedef T &reference;
+  typedef const T &const_reference;
+  typedef size_t size_type;
+  typedef __list_iterator<T> iterator;
+  typedef __list_iterator<T> const_iterator;
+  typedef __list_reverse_iterator<T> reverse_iterator;
+  typedef __list_reverse_iterator<T> const_reverse_iterator;
+
+  // Both neighbours of the elements, in a circle.
+  __link *__ends;
+  size_t __size;
+
+  list() : __size(0) {
+    __ends = (__link *)malloc(sizeof(__link));
+    __ends->__previous = __ends->__next = __ends;
+  }
+  explicit list(size_t count) : list() { resize(count); }
+  list(size_t count, const T &value) : list() { while (count-- > 0) push_back(value); }
+  list(const list &other) : list() { insert(end(), other.begin(), other.end()); }
+  ~list() { clear(); free(__ends); }
+  list &operator=(const list &other) {
+    if (this != &other) { clear(); insert(end(), other.begin(), other.end()); }
+    return *this;
+  }
+
+  iterator begin() const { return iterator(__ends->__next); }
+  iterator end() const { return iterator(__ends); }
+  iterator cbegin() const { return begin(); }
+  iterator cend() const { return end(); }
+  reverse_iterator rbegin() const { return reverse_iterator(__ends->__previous); }
+  reverse_iterator rend() const { return reverse_iterator(__ends); }
+  size_t size() const { return __size; }
+  bool empty() const { return __size == 0; }
+  T &front() const { return *begin(); }
+  T &back() const { return *rbegin(); }
+
+  iterator insert(iterator position, const T &value) {
+    __link *next = position.__at;
+    __item<T> *item = new __item<T>(value);
+    item->__previous = next->__previous;
+    item->__next = next;
+    next->__previous->__next = item;
+    next->__previous = item;
+    ++__size;
+    return iterator(item);
+  }
+  iterator insert(iterator position, iterator first, iterator last) {
+    __link *before = position.__at->__previous;
+    for (; first != last; ++first) insert(position, *first);
+    return iterator(before->__next);
+  }
+  iterator erase(iterator position) {
+    __link *next = position.__at->__next;
+    next->__previous = position.__at->__previous;
+    next->__previous->__next = next;
+    delete (__item<T> *)position.__at;
+    --__size;
+    return iterator(next);
+  }
+  iterator erase(iterator first, iterator last) {
+    while (first != last) first = erase(first);
+    return last;
+  }
+  void push_back(const T &value) { insert(end(), value); }
+  void push_front(const T &value) { insert(begin(), value); }
+  void __append(const T &value) { push_back(value); }
+  void pop_back() { erase(iterator(__ends->__previous)); }
+  void pop_front() { erase(begin()); }
+  void clear() { erase(begin(), end()); }
+  void resize(size_t count) {
+    while (__size > count) pop_back();
+    while (__size < count) push_back(T());
+  }
+  void swap(list &other) {
+    __link *ends = __ends;
+    size_t size = __size;
+    __ends = other.__ends; __size = other.__size;
+    other.__ends = ends; other.__size = size;
+  }
+};
 
 template <typename T, typename S = vector<T> > struct stack {
   S c;
@@ -281,6 +395,33 @@ template <typename T, size_t N> struct array {
   T &front() { return __items[0]; }
   T &back() { return __items[N-1]; }
   void fill(const T &value) { for (size_t i = 0; i < N; ++i) __items[i] = value; }
+};
+
+// A byte for each bit, so that `bits[i]` is a plain reference.
+template <size_t N> struct bitset {
+  bool __bits[N];
+  bitset() { reset(); }
+  bitset(unsigned long value) { for (size_t i = 0; i < N; ++i) __bits[i] = i < 64 && (value >> i & 1); }
+  bool &operator[](size_t index) { return __bits[index]; }
+  bool test(size_t index) const { if (index >= N) abort(); return __bits[index]; }
+  size_t size() const { return N; }
+  size_t count() const { size_t total = 0; for (size_t i = 0; i < N; ++i) total += __bits[i]; return total; }
+  bool any() const { return count() > 0; }
+  bool none() const { return count() == 0; }
+  bool all() const { return count() == N; }
+  bitset &set() { memset(__bits, 1, N); return *this; }
+  bitset &set(size_t index, bool value = true) { if (index >= N) abort(); __bits[index] = value; return *this; }
+  bitset &reset() { memset(__bits, 0, N); return *this; }
+  bitset &reset(size_t index) { return set(index, false); }
+  bitset &flip() { for (size_t i = 0; i < N; ++i) __bits[i] = !__bits[i]; return *this; }
+  bitset &flip(size_t index) { return set(index, !__bits[index]); }
+  unsigned long to_ulong() const {
+    unsigned long value = 0;
+    for (size_t i = 0; i < N && i < 64; ++i) value |= (unsigned long)__bits[i] << i;
+    return value;
+  }
+  unsigned long long to_ullong() const { return to_ulong(); }
+  bool operator==(const bitset &other) const { return memcmp(__bits, other.__bits, N) == 0; }
 };
 
 // ---- strings ---

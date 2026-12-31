@@ -6,6 +6,8 @@
 #include <set>
 #include <stack>
 #include <string>
+#include <bitset>
+#include <list>
 #include <vector>
 
 namespace {
@@ -193,10 +195,78 @@ static void strings() {
       (int)std::count(text.begin(), text.end(), 'a'));
 }
 
+// Declared in the class and defined after it, by overload.
+struct Counter {
+  int count_;
+  string label_;
+  Counter();
+  Counter(int count, const string &label);
+  int total(const vector<int> &items) const;
+  void each(int times);
+};
+Counter::Counter() : count_(1), label_("default") {}
+Counter::Counter(int count, const string &label) : count_(count), label_(label) {}
+int Counter::total(const vector<int> &items) const {
+  int sum = 0;
+  auto add = [&](int item) { sum += item * count_; };
+  for (int item : items) add(item);
+  return sum;
+}
+void Counter::each(int times) {
+  auto step = [this, times]() mutable { while (times-- > 0) label_ += '.'; return label_.size(); };
+  say("%d ", (int)step());
+  say("%d %s ", (int)step(), label_.c_str());
+}
+
+static void lambdas() {
+  say("%d %d ", Counter().total({1, 2, 3}), Counter(3, "x").total({4, 5}));
+  Counter counter(2, "dots");
+  counter.each(2);
+  int base = 10;
+  string prefix = "p";
+  auto copied = [=](int value) -> int { return base + value; };
+  auto named = [&prefix, base](const char *text) { prefix += text; return prefix + (base > 5 ? "+" : "-"); };
+  base = 1;
+  say("%d %s ", copied(1), named("q").c_str());
+  say("%s %s ", prefix.c_str(), named("r").c_str());
+  vector<int> values = {4, 8, 15, 16};
+  auto even = [](int value) { if (value % 2) return false; return true; };
+  auto outer = [&] { auto inner = [&] { return ++base; }; return inner() * inner(); };
+  say("%d ", (int)std::count_if(values.begin(), values.end(), even));
+  say("%d ", std::any_of(values.begin(), values.end(), [&](int value) { return value > base * 10; }));
+  say("%d ", outer());
+  say("%d\n", base);
+}
+
+static void lists() {
+  std::list<string> list;
+  list.push_back("b");
+  list.push_back("d");
+  std::list<string>::iterator kept = list.begin();
+  list.push_front("a");
+  list.insert(list.end(), "e");
+  auto position = kept;
+  list.insert(++position, "c");
+  for (int i = 0; i < 20; i++) list.push_back("x");
+  while (list.size() > 5) list.pop_back();
+  say("%s ", kept->c_str());
+  std::list<string> copy(list);
+  kept = list.erase(kept);
+  say("%s %d %d ", kept->c_str(), (int)list.size(), (int)copy.size());
+  for (const string &item : copy) say("%s", item.c_str());
+  say(" ");
+  for (std::list<string>::reverse_iterator it = list.rbegin(); it != list.rend(); it++) say("%s", it->c_str());
+  std::bitset<12> bits;
+  bits[3] = true;
+  bits.set(7);
+  bits.set(7, bits[2]);
+  bits.set(11);
+  say(" %d %d %d %d\n", (int)bits.to_ulong(), (int)bits.count(), bits.any(), bits.test(4));
+}
 }
 
 static void run_test(int test) {
-  static void (*const TESTS[])() = {lives, classes, overloads, containers, strings};
+  static void (*const TESTS[])() = {lives, classes, overloads, containers, strings, lambdas, lists};
   TESTS[test]();
 }
 

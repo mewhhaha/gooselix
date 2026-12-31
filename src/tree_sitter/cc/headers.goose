@@ -6,7 +6,7 @@ namespace cc;
 import std;
 
 let CPLUSPLUS: const u8[:] = embed_file("cplusplus.txt");
-let CPLUSPLUS_HEADERS: const u8[:] = " algorithm array deque functional initializer_list iterator limits list map memory numeric optional queue set stack stdexcept string string_view tuple type_traits unordered_map unordered_set utility vector ";
+let CPLUSPLUS_HEADERS: const u8[:] = " algorithm array bitset deque functional initializer_list iostream iterator limits list locale map memory numeric optional queue regex set stack stdexcept string string_view tuple type_traits unordered_map unordered_set utility vector ";
 let HEADERS: const u8[:] = embed_file("headers.txt");
 
 fn section(all: const u8[:], name: const u8[:]) -> const u8[:], bool {

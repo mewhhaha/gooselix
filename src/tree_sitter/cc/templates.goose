@@ -17,8 +17,8 @@ import tree_sitter.cc.overloads;
 
 // The class template of this name, also inside the class, where the name
 // alone means the instance.
-fn find_template(u: const Unit&, word: i64) -> i64 {
-    var i = lookup(u,word);
+fn find_template(u: const Unit&, token: Token) -> i64 {
+    var i = lookup_token(u,token);
     while i >= 0 && u.symbols[i].kind == TYPE_SYMBOL { i = u.symbols[i].previous; }
     if i < 0 || u.symbols[i].kind != TEMPLATE_SYMBOL || u.templates[u.symbols[i].value].function { return -1; }
     u.symbols[i].value
@@ -54,7 +54,7 @@ fn starts_type_at(u: const Unit&, at: i64) -> bool {
         let is_plain = (word >= KW_VOID && word <= KW_BOOL_1) || word == KW_WCHAR_T || word == KW_AUTO;
         return !is_plain || !is_made(u,next);
     }
-    let symbol = lookup(u,word);
+    let symbol = lookup_token(u,t);
     var ty: i64 = if u.symbols[symbol].kind == TYPE_SYMBOL { u.symbols[symbol].ty } else { -1 };
     if follows(u,next,'<') { next = past_angles(u,next); ty = -1; }
     while follows(u,next,SCOPE) && u.tokens[next+1].kind == NAME {
@@ -76,14 +76,14 @@ fn is_made(u: const Unit&, at: i64) -> bool {
 // Reads `name<...>::name`. The type of an enumeration is just an integer,
 // so `u.enumeration` tells it apart.
 recursive fn named_type(u: Unit&) -> i64 {
-    let word: i64 = token(u).word;
-    let template = if is_punctuator(ahead(u,1),'<') { find_template(u,word) } else { -1 };
+    let name = token(u);
+    let template = if is_punctuator(ahead(u,1),'<') { find_template(u,name) } else { -1 };
     u.at += 1;
     var ty = 0;
     u.enumeration = -1;
     if template >= 0 { ty = template_type(u,template); }
     else {
-        let symbol = lookup(u,word);
+        let symbol = lookup_token(u,name);
         if symbol < 0 || u.symbols[symbol].kind != TYPE_SYMBOL { u.at -= 1; fail(u,"expected a type"); }
         ty = u.symbols[symbol].ty;
         u.enumeration = u.symbols[symbol].value-1;

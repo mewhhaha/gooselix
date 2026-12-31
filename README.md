@@ -14,7 +14,7 @@ build/hx --tutor
 
 `make bootstrap` downloads checksum-pinned releases of `goosew` and [`wtime-aot`](https://github.com/mewhhaha/wtime) into `.tools/`. Skip it if both tools are already on your PATH. Normal builds and tests use the checked-in Goose sources and runtime data. Cargo is only needed for optional comparisons against the original editor.
 
-The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/hx` links to the `build/gooselix` launcher. Keep the launcher and `gooselix.elf` together. The launcher grants the editor access to files and environment variables with the caller’s permissions. Shell commands, formatters, language servers, debug adapters and native grammars run as the current user.
+The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/hx` links to the `build/gooselix` launcher. Keep the launcher and `gooselix.elf` together. The launcher grants the editor access to files and environment variables with the caller’s permissions. Shell commands, formatters, language servers and debug adapters run as the current user.
 
 ```sh
 build/gooselix src/main.goose:20:3

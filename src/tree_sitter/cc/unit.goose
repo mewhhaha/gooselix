@@ -18,6 +18,7 @@ const PLACEMARKER = 6;      // an empty operand of ##
 const STARTS_LINE = 1;
 const AFTER_SPACE = 2;
 const FROZEN = 4;           // a macro name inside its own expansion
+const QUALIFIED = 8;        // a name after `namespace::`, which is left out
 
 // `word` is the interned name, or the characters of a punctuator with the
 // first one in the low byte.
@@ -212,7 +213,8 @@ root struct Unit {
     locals: Local[>..] = [],
     functions: Function[>..] = [],
     current: i64 = -1,              // function being parsed
-    label_words: Label[>..<] = [],  // named labels of the current function
+    label_words: Label[>..<] = [],  // named labels
+    first_label_word: i64 = 0,      // of the current function in `label_words`
     label_count: i64 = 0,
     switches: i32[>..<] = [],
     data: u8[>..] = [],
@@ -228,6 +230,7 @@ root struct Unit {
     arguments: i32[>..<] = [],      // of the calls being parsed
     temporaries: Temporary[>..<] = [],
     choices: i64 = 0,               // depth of code that may not run
+    returned: i64 = -1,             // type of the first result of a lambda
     demanded: i32[>..] = [],        // functions with a body to parse
     startup: i32[>..] = [],         // initializers that need code
     living: i64 = 0,                // cleanups at this point of a function
