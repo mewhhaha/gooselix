@@ -18,6 +18,7 @@ const CALL_DEPTH = 1 << 12;
 // few steps, so this only ends one that goes nowhere. It takes about as long
 // as the editor allows for a parse.
 const STEPS = 1 << 26;
+const CALL_STEPS = 16;              // the time that SEEK and BATCH take to begin, in steps
 // What the memory functions may touch in one call of the scanner.
 const MAX_TOUCHED = 1 << 30;
 // The heap grows in steps, and some of it stays mapped past the last block:
@@ -769,6 +770,8 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
                     note_write(at);
                     set_16(at,get_16(at)+1);
                 }
+                steps -= 1;
+                if steps < 0 { break; }
                 advance(l,i.imm & 1 != 0);
                 is_marked = i.imm & code::MARKS_END != 0;
                 // Tests of the next character mostly follow.
@@ -815,7 +818,7 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
         match i.op {
             code::ADVANCE_IF => { advance(l,registers[window+i.a] != 0); },
             code::COLUMN => { registers[window+i.a] = column(l); },
-            code::BATCH => { steps -= run_batch(program[(pc-1) & (code::MAX_CODE-1)],pc)/BATCH_STEP; },
+            code::BATCH => { steps -= CALL_STEPS+run_batch(program[(pc-1) & (code::MAX_CODE-1)],pc)/BATCH_STEP; },
             code::RANGE_START => { registers[window+i.a] = flag(sitter::is_at_included_range_start(l)); },
             code::CALL_POINTER => {
                 let entry = function_entry(registers[window+i.c]);
@@ -869,7 +872,7 @@ fn seek(i: const code::Instruction&, jump: const code::Instruction&, window: i64
     let step = if goes_down { -(i.size as i64) } else { i.size };
     let passed = if i.op == code::SEEK_STRLEN { pass_strings(at,step,count,least,span,sense) }
         else { pass_values(i.op as i64-code::SEEK,at,step,count,least,span,sense) };
-    steps -= passed/BATCH_STEP;
+    steps -= CALL_STEPS+passed/BATCH_STEP;
     registers[window+i.a] = if goes_down { first-passed } else { first+passed };
 }
 

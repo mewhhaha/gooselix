@@ -101,6 +101,10 @@ fn faults() {
         let _ = scanner::serialize(lang,s,out[..]);
         print("test ",test,if s.failed { " stopped" } else { " went on" });
     }
+    var s = scanner::Scanner {};
+    start(lang,s,0);
+    scan_from(lang,s,0);
+    print("scan",if s.failed { " stopped" } else { " went on" });
 }
 
 // ---- damage --------------------------------------------------------------

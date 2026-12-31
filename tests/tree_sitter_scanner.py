@@ -71,9 +71,11 @@ def check_features(binary):
 
 def check_faults(binary):
     lines = goose(binary, "faults", FIXTURES / "faults.c", HTML, FAULTS).splitlines()
-    expected = ["test 0 went on"] + [f"test {test} stopped" for test in range(1, FAULTS)]
+    # The end is a scan, whose own line comes before what became of it.
+    del lines[FAULTS:-1]
+    expected = ["test 0 went on"] + [f"test {test} stopped" for test in range(1, FAULTS)] + ["scan stopped"]
     return [f"faults: {got!r} instead of {want!r}" for want, got in zip(expected, lines) if want != got] + \
-        (["faults: missing tests"] if len(lines) != FAULTS else [])
+        (["faults: missing tests"] if len(lines) != len(expected) else [])
 
 
 def check_errors(binary, scratch):

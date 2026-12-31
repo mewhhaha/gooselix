@@ -37,4 +37,8 @@ static void run_test(int test) {
     case 22: for (;; zero++) for (int i = 0; i < (int)sizeof(large); i++) large[i] = zero; break;
   }
 }
-static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }
+// Does not notice the end of the text.
+static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) {
+  while (lexer->lookahead != 1) lexer->advance(lexer, false);
+  return true;
+}
