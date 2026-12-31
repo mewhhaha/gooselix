@@ -4193,7 +4193,11 @@ fn test_document_words() {
     svc::sync("/first.name", "shar", "markdown", "/");
     svc::sync_hidden("/other.name", "sharedword\nsharedword\n", "text", "/");
     assert(svc::word_threshold() == 4);
-    assert(!svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
+    // completion/word.rs counts the letters after the cursor too.
+    assert(svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
+    assert(!svc::long_word("sha", 3, 4) && svc::long_word("a shar", 5, 4));
+    assert(!svc::long_word("a s.har", 3, 4) && !svc::long_word("a. ", 0, 1));
+    assert(!svc::typed_letters("a.b", 3, 2) && svc::typed_letters("b", 1, 2));
     svc::complete(null, 4, true);
     assert(svc::result.menu == "sharedword\tword" && word_index::count("sharedword") == 2);
     svc::clear_result();

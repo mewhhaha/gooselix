@@ -215,9 +215,8 @@ fn completion_trigger(cursor: i64, min_length: i64) -> bool {
     }
     if awaiting_completion() { return false; }
     if paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0 { return true; }
-    if !server && !words_enabled() { return false; }
-    let needed = if server { min_length } else { max(min_length, word_threshold()) };
-    enough_words(snapshot_text(), cursor, needed)
+    if !typed_letters(snapshot_text(), cursor, min_length) { return false; }
+    server || (words_enabled() && long_word(snapshot_text(), cursor, word_threshold()))
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -708,8 +707,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             discard_group(method);
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
-            let words = local && words_enabled() &&
-                        enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 });
+            let words = local && words_enabled() && (if auto {
+                long_word(snapshot_text(), cursor, word_threshold())
+            } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
             let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
             var group = 0;
             if providers.len > 1 || words || paths { group = next_group; next_group++; }
