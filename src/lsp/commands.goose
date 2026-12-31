@@ -723,9 +723,8 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         }
     }
     // As in Helix, a server that is still starting provides no completions.
-    // Words and paths are available at once. The headless driver exits after
-    // the last key, so it answers any other command without waiting either.
-    if method != req::Completion && background_completion && initializing() {
+    // Words and paths are available at once.
+    if method != req::Completion && initializing() {
         deferred.name.clear();
         deferred.name.append(name);
         deferred.arg.clear();
