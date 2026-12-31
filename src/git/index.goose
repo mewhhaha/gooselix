@@ -16,6 +16,9 @@ let ENTRY_EXTENDED = 1 << 14;
 let ENTRY_INTENT_TO_ADD = 1 << 29;
 let ENTRY_SKIP_WORKTREE = 1 << 30;
 
+// No file has a longer name. In version 4 a few bytes repeat a whole path.
+let PATH_LIMIT = 4096;
+
 struct IndexTime { seconds: u32 = 0, nanoseconds: u32 = 0 }
 
 struct IndexEntry {
@@ -66,8 +69,18 @@ fn path_number(data: const u8[:], at: i64&) -> i64 {
     -1
 }
 
+// Every search in the index relies on the order of its entries. The changes
+// of a split index start with those that replace an entry and have no path.
+fn follows_last(index: const Index&, path: Span, flags: i64) -> bool {
+    if index.entries.len == 0 { return true; }
+    let last = index.entries[index.entries.len-1];
+    let order = compare(entry_path(index,last),index.paths[path.start..path.end]);
+    order < 0 || (order == 0 && (path.start == path.end || entry_stage(last) <= (flags >> 12) & 3))
+}
+
 // Append the entry at position at. Version 4 replaces the end of the
-// previous path instead of storing the whole path.
+// previous path instead of storing the whole path. A path with NUL would
+// not name a file.
 fn read_entry(index: Index&, data: const u8[:], at: i64&, size: i64, version: i64) -> bool {
     let start = at;
     if data.len-start < 42+size { return false; }
@@ -89,7 +102,8 @@ fn read_entry(index: Index&, data: const u8[:], at: i64&, size: i64, version: i6
         if strip < 0 { return false; }
         if index.entries.len > 0 {
             let previous = index.entries[index.entries.len-1].path;
-            if strip > previous.end-previous.start { return false; }
+            if strip > previous.end-previous.start ||
+               previous.end-previous.start > unix::document_limit()-from-data.len { return false; }
             index.paths.append(index.paths[previous.start..previous.end-strip]);
         }
     }
@@ -99,15 +113,16 @@ fn read_entry(index: Index&, data: const u8[:], at: i64&, size: i64, version: i6
         index.paths.append(data[at..at+end]);
         at += end+1;
     } else {
-        if data.len-at < length { return false; }
+        if data.len-at < length || find(data[at..at+length],"\0") >= 0 { return false; }
         index.paths.append(data[at..at+length]);
         at += length+1;
     }
     // One to eight NUL bytes align the next entry.
     if version != 4 { at = start+((at-start+7) & ~7); }
-    if at > data.len { return false; }
+    let path = Span { start:from, end:index.paths.len };
+    if at > data.len || path.end-from > PATH_LIMIT || !follows_last(index,path,flags) { return false; }
     index.entries.push(IndexEntry {
-        path:Span { start:from, end:index.paths.len },
+        path:path,
         id:id_at(head,40,size),
         // Only the bits of the modes that Git writes.
         mode:(binary::u32be(head,24) as i64) & 0xe1ed,
@@ -204,7 +219,8 @@ fn read_index_file(index: Index&, name: const u8[:], size: i64, checked: bool, l
     if data.len < 12+size || data[..4] != "DIRC" { return EIO; }
     let version = binary::u32be(data,4) as i64;
     let count = binary::u32be(data,8) as i64;
-    if version < 2 || version > 4 || count > data.len/42 { return EIO; }
+    if version < 2 || version > 4 || count > data.len/42 ||
+       count > unix::document_limit()/bytes_of([IndexEntry {}]).len { return EIO; }
     if checked && !valid_checksum(data,size) { return EIO; }
     var at = 12;
     for _ in count { if !read_entry(index,data[..data.len-size],at,size,version) { return EIO; } }
@@ -223,7 +239,7 @@ fn join_split(index: Index&, changes: Index&, link: const u8[:], size: i64) -> b
     if link.len == size { return true; }
     var second = at;
     // The replacements come second in the link and first in effect.
-    let valid = each_bit(link,second) { bit => true };
+    let valid = each_bit(link,second) { bit => bit < shared };
     if !valid { return false; }
     var deleted: u64[>..] = [];
     deleted.resize(shared/64+1,0);

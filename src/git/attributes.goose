@@ -312,8 +312,10 @@ fn enter_attributes(s: AttributeStack&, repo: Repo&, map: const BlobMap&, dir: c
     var at = s.levels[s.levels.len-1];
     while at < dir.len {
         at++;
+        let start = at;
         while at < dir.len && dir[at] != '/' { at++; }
-        if !push_attribute_directory(s,repo,map,dir[..at]) { return false; }
+        // As in gix, a path of a damaged index does not lead out.
+        if dir[start..at] == ".." || !push_attribute_directory(s,repo,map,dir[..at]) { return false; }
     }
     true
 }
