@@ -9,7 +9,7 @@
 // last byte, source length, query length, and included range count. Then
 // come the source, a pair of offsets per range, and the query.
 // - A source length of 0xffffffff keeps the previous tree. An empty query
-//   keeps the one in its slot.
+//   keeps the one in its slot. A complete source starts a new tree.
 // - Bit 31 of the source length marks a replacement. Its other bits give
 //   the size of the new text, preceded by five numbers: previous length,
 //   lengths of the unchanged prefix and suffix, and row and byte column of
@@ -68,6 +68,9 @@ var tail: i64 = 0;
 // Where the text starts in the whole document. Error recovery counts the
 // bytes before the first token too.
 var origin: i64 = 0;
+// Whether the tree came from edits, so that its text alone can parse
+// differently.
+var patched: bool = false;
 
 // ---- requests ------------------------------------------------------------
 
@@ -178,32 +181,19 @@ fn parse_text(ranges: const sitter::Range[:]) {
     tree.ranges.append(result.ranges);
 }
 
-fn edit(first: i64, old_end: i64, new_end: i64, start: sitter::Point, before: sitter::Point, after: sitter::Point) {
-    sitter::edit_tree(forest, tree, sitter::InputEdit {
-        start_byte: first as u32, old_end_byte: old_end as u32, new_end_byte: new_end as u32,
-        start: start, old_end: before, new_end: after,
-    });
-}
-
-// Take a complete source. If a tree is left, find the part that changed.
+// Take a complete source. It can be another document, so nothing of the
+// tree is reused, unless the same text was already parsed from scratch.
 fn replace_text(count: i64, unchanged: bool&) -> bool {
     move_gap(head + tail);
     var old: u8[>..] = [];
-    if tree.root != 0 { old.append(text[..head]); }
+    if tree.root != 0 && !patched { old.append(text[..head]); }
     text.clear();
     if !receive_bytes(text, count) { return false; }
     head = count;
     tail = 0;
-    if tree.root == 0 { return true; }
-    var first = 0;
-    while first < min(old.len, count) && old[first] == text[first] { first += 1; }
-    var old_end = old.len;
-    var end = count;
-    unchanged = first == old_end && first == end;
-    if unchanged { return true; }
-    while old_end > first && end > first && old[old_end - 1] == text[end - 1] { old_end -= 1; end -= 1; }
-    let start = measure(sitter::Point {}, text[..first]);
-    edit(first, old_end, end, start, measure(start, old[first..old_end]), measure(start, text[first..end]));
+    unchanged = tree.root != 0 && !patched && old[..] == text[..];
+    if !unchanged { sitter::delete_tree(forest, tree); }
+    patched = false;
     true
 }
 
@@ -240,7 +230,12 @@ fn replace_part(count: i64) -> bool {
         head += piece.len;
     };
     if !complete { return false; }
-    edit(first, size - rest, head, start, before, measure(start, text[first..head]));
+    let after = measure(start, text[first..head]);
+    sitter::edit_tree(forest, tree, sitter::InputEdit {
+        start_byte: first as u32, old_end_byte: (size - rest) as u32, new_end_byte: head as u32,
+        start: start, old_end: before, new_end: after,
+    });
+    patched = true;
     true
 }
 
