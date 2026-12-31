@@ -314,7 +314,13 @@ fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
             travel(e,delta,true);
             if e.docs[e.doc].revision == revision { break; }
         }
-    } else if cmd == "jump_forward" || cmd == "jump_backward" { jump(e,if cmd == "jump_forward" { count(e) } else { -count(e) }); }
+    } else if cmd == "jump_forward" || cmd == "jump_backward" {
+        if jump(e,if cmd == "jump_forward" { count(e) } else { -count(e) }) {
+            let opts = display_options(e.config,e.docs[e.doc]);
+            var line = SearchLine {};
+            center_search_hit(e,opts,line);
+        }
+    }
     else if cmd == "save_selection" { push_jump(e); message(e,"Selection saved to jumplist"); }
     else { return false; }
     return true;

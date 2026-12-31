@@ -119,6 +119,10 @@ struct SaveJob {
     writer: disk::Writer = disk::Writer {},
 }
 
+// Document::saved_file_times. A document that moved to another path knows
+// when it last read or wrote the earlier one.
+struct SaveTime { doc: i64, mtime: i64, path: u8[..4096] = "" }
+
 root struct Editor {
     config: Config&,
     history: hx::History&,
@@ -224,7 +228,6 @@ root struct Editor {
     prompt_ranges: hx::Range[>..] = [],
     regex: RegexPreview = RegexPreview {},
     scan_ranges: hx::PreviewRun[>..] = [],
-    more_keys: bool = false,
     prompt_primary: i64 = 0,
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,
@@ -855,13 +858,14 @@ fn jump_to(e: Editor&, state: ViewState) {
     e.follow = true;
 }
 
-fn jump(e: Editor&, delta: i64) {
+fn jump(e: Editor&, delta: i64) -> bool {
     // Backward may save the current selection. Forward only reads an
     // existing entry, even when invoked by a custom Insert binding.
     if delta < 0 { checkpoint(e); }
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
-    if index < 0 { return; }
+    if index < 0 { return false; }
     let state = e.jumps[view].entries[index];
     jump_to(e,state);
+    return true;
 }

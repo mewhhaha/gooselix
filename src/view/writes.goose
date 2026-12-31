@@ -33,10 +33,6 @@ fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     else { e.hidden_changed = true; }
 }
 
-// Document::saved_file_times. A document that moved to another path knows
-// when it last read or wrote the earlier one.
-struct SaveTime { doc: i64, mtime: i64, path: u8[..4096] = "" }
-
 fn remember_save(e: Editor&, id: i64) {
     let doc .= e.docs[id];
     for &entry in e.save_times {

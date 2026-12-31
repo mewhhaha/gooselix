@@ -28,8 +28,10 @@ from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
 )
+from viewport_mix import viewport_mix
 
 EXPECTED = {
+    "viewport_mix": "415d86e3b3ce7f94438f4fe4a84182691503f637bdbf7bc6429e2408ab25f8d6",
     "clipboard_commands": "9c4560015c1c71f1776c67b698d36ab7473219de7ccac3ac1e7b84a4dd116dd1",
     "closed_views": "9ff15b807bbc88104bedb87be586fd5d8c38e22dd8caf7cd85077bb3177b839b",
     "command_mix": "02367baa11d6077ce0e2e612ca6c698a0afb520dcb6686e1576f23db23d66a31",
@@ -88,7 +90,7 @@ def viewport_cases():
         yield case(pos, "".join(rng.choices(actions, k=rng.randint(2, 7))))
 
 
-def check(work, name, cases, oracle, expected=None):
+def check(work, name, cases, oracle, expected=None, fields=d.EDITOR_FIELDS):
     binary = ROOT / "build/test_cases"
     output = subprocess.check_output(
         [binary, "--allow-files", "/", "--allow-env", "*", "--"],
@@ -96,7 +98,7 @@ def check(work, name, cases, oracle, expected=None):
     )
 
     def project(state):
-        return [state[field] for field in d.EDITOR_FIELDS]
+        return [state[field] for field in fields]
 
     rows = [project(json.loads(line)) for line in output.splitlines()]
     assert len(rows) == len(cases)
@@ -284,6 +286,7 @@ def main():
                       shell_filters, insert_edges, adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
                       selection_previews, motion_previews, open_regex_prompts]:
             check(work, group.__name__, list(group()), oracle)
+        check(work, "viewport_mix", list(viewport_mix()), oracle, fields=(*d.EDITOR_FIELDS, "scroll"))
         os.environ["PATH"] = install_clipboard(work) + ":" + os.environ["PATH"]
         check(work, "clipboard_commands", list(clipboard_commands()), oracle)
 

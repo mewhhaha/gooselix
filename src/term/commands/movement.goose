@@ -122,20 +122,40 @@ fn find_motion(e: Editor&, cmd: const u8[:], ch: i64, n: i64) {
 // gc or gb before a screen is drawn. Keep the viewport current on input.
 fn ensure_cursor(e: Editor&) {
     if !e.follow || e.quit || e.doc < 0 || e.tree.focus == 0 { return; }
-    let opts = display_options(e.config,e.docs[e.doc]);
     let node .= e.tree.nodes[e.tree.focus];
-    tui::measure_viewport(active_text(e),node.vp,opts,node.area);
-    let vp .= node.vp;
-    let at = cursor(e);
-    let row = hx::line_number(active_text(e),at,opts.revision);
-    if tui::follow_annotations(active_text(e),vp,opts,at,row) { return; }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    follow_cursor(active_text(e),node.vp,opts,node.area,cursor(e));
+}
+
+fn follow_cursor(text: const u8[:], vp: tui::Viewport&, opts: const tui::Options&, area: tui::Rect, at: i64) {
+    tui::measure_viewport(text,vp,opts,area);
+    let row = hx::line_number(text,at,opts.revision);
+    if tui::follow_annotations(text,vp,opts,at,row) { return; }
     if tui::wraps(vp.width,opts) {
-        tui::follow_wrapped(active_text(e),vp,opts,at,row);
+        tui::follow_wrapped(text,vp,opts,at,row);
     } else {
         vp.wrap_offset = 0;
         vp.top = tui::scroll_to(vp.top,row,max(1,vp.height),opts.scrolloff);
-        let col = hx::visual_col(active_text(e),at,opts.tab_width,opts.revision);
+        let col = hx::visual_col(text,at,opts.tab_width,opts.revision);
         vp.left = tui::scroll_to(vp.left,col,max(1,vp.width),opts.scrolloff);
+    }
+}
+
+// Editor::_refresh. A split or a closed view resizes the other panes. They
+// follow their own cursors at once, before another key moves the borders.
+fn refresh_panes(e: Editor&) {
+    for &node,id in e.tree.nodes {
+        if id == e.tree.focus || !tui::is_view(e.tree,id) || node.vp.refresh != tui::ViewRefresh.Ensure { continue; }
+        let index = state_index(e,id,node.doc);
+        if index < 0 { continue; }
+        let state .= e.views[index];
+        let doc = e.docs[node.doc];
+        let text = if e.doc == node.doc { active_text(e)[..] } else { stored_text(doc) };
+        let at = hx::cursor(text,stored_ranges(state)[state.primary]);
+        let opts = display_options(e.config,doc);
+        follow_cursor(text,node.vp,opts,node.area,at);
+        node.vp.refresh = tui::ViewRefresh.Automatic;
+        state.vp = node.vp;
     }
 }
 

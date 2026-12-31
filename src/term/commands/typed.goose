@@ -71,6 +71,7 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
             return;
         }
     }
+    tui::refresh_views(e.tree);
     if preview {
         e.prompt_theme.clear();
         e.prompt_theme.append(name);
@@ -92,10 +93,12 @@ fn command_goto(e: Editor&, number: i64, preview: bool) {
         let _ = remember(e.jumps[view],view,e.doc,e.prompt_ranges,e.prompt_primary);
     } else { push_jump(e); }
     if number == 0 { return; }
+    // The view follows every digit, not only the final line number.
     let pos = hx::line_pos(active_text(e),min(number-1,last_row(e)),e.docs[e.doc].revision);
     for &r in e.ranges { r = hx::put_cursor(active_text(e),r,pos,e.mode == Mode.Select); }
     normalize(e);
     e.follow = true;
+    ensure_cursor(e);
 }
 
 fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {

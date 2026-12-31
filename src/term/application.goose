@@ -173,10 +173,10 @@ fn route_key(e: Editor&, key: const u8[:]) {
             sync_services(e);
         }
     }
-    let editing = e.picker.len == 0 && e.prompt_kind.len == 0;
     if key.len == 0 && repeating_insert(e) { repeat_entry(e); }
     else { handle_key(e,key); }
-    if editing { ensure_cursor(e); }
+    ensure_cursor(e);
+    refresh_panes(e);
     if e.root_changed {
         e.root_changed = false;
         var status: u8[>..] = [];
@@ -235,13 +235,8 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
     while p < keys.len && !e.quit {
         p = keys::parse_macro(keys,p,key);
         if p < 0 { fail(e,"Invalid key sequence"); break; }
-        e.more_keys = e.headless && p < keys.len;
         dispatch(e,key);
     }
-    e.more_keys = false;
-    // A key stream can end with an open prompt or a cursor motion.
-    // The returned selection must reflect the last complete preview.
-    if e.headless { let _ = regex_preview_tick(e,0); }
     return p >= 0;
 }
 

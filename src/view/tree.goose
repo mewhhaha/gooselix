@@ -105,6 +105,11 @@ fn recalculate(t: Tree&, refresh: ViewRefresh = ViewRefresh.Ensure) {
     }
 }
 
+// Editor::_refresh after a new theme or configuration.
+fn refresh_views(t: Tree&) {
+    for &node,id in t.nodes { if is_view(t,id) { node.vp.refresh = ViewRefresh.Ensure; } }
+}
+
 fn resize(t: Tree&, r: Rect) {
     if r != t.area { t.area = r; recalculate(t); }
 }

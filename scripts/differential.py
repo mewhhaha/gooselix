@@ -78,6 +78,14 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
     let sel = doc.selection(view.id);
     let bytes = |i| doc.text().char_to_byte(i);
     let ranges: Vec<_> = sel.iter().map(|r| [bytes(r.anchor),bytes(r.head)]).collect();
+    // The first visible line, the visual rows hidden above it and the first
+    // visible column.
+    let offset = doc.view_offset(view.id);
+    let line = doc.text().char_to_line(offset.anchor);
+    let hidden = helix_core::visual_offset_from_block(
+        doc.text().slice(..),doc.text().line_to_char(line),offset.anchor,
+        &doc.text_format(view.inner_width(doc),None),&view.text_annotations(doc,None),
+    ).0.row + offset.vertical_offset;
     Ok(serde_json::json!({
         "text": doc.text().to_string(), "selections":ranges, "index":sel.primary_index(),
         "mode":format!("{:?}",app.editor.mode()).to_lowercase(),
@@ -87,7 +95,8 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
         "error":app.editor.is_err(),
         "register":app.editor.selected_register.map(|ch| ch as i64).unwrap_or(-1),
         "language":doc.language_name().unwrap_or(helix_view::document::DEFAULT_LANGUAGE_NAME),
-        "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default()
+        "status":app.editor.status_msg.as_ref().map(|s| s.0.as_ref()).unwrap_or_default(),
+        "scroll":[line,hidden,offset.horizontal_offset]
     }))
 }
 

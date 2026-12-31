@@ -58,6 +58,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: 
         refresh_pairs(e);
     }
     e.config_changed = true;
+    tui::refresh_views(e.tree);
     e.redraw = true;
 }
 
@@ -275,6 +276,7 @@ fn workspace_command(e: Editor&, cmd: const u8[:], prompt: bool = false) {
         e.server_trust = e.server_trust && servers;
         configure_workspaces(e,state);
         e.config_changed = true;
+        tui::refresh_views(e.tree);
         e.redraw = true;
         return;
     }
