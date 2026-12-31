@@ -215,12 +215,37 @@ fn sparse_tests() {
     }
 }
 
+// Repeated non-ASCII prefixes can tie a later highest-scoring path.
+// Compare the score shortcut with full traceback both inside and
+// outside the optimal matcher's fixed-size scratch space.
+fn prefix_scores() {
+    var m = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    for query in ["a0","ー字","foo","δλ","cafe","éÑ","Σß","ςς","12","áß"," :","()","/foo"] {
+        for mode in 4 {
+            m.prefer_prefix = mode%2 == 0;
+            fuzzy::parse(m,query,mode >= 2,false);
+            for size in [0,1,16,128,16384] {
+                label.clear();
+                label.append(query);
+                for _ in size { label.append("x"); }
+                label.append("猫 /");
+                label.append(query);
+                let result = fuzzy::score(m,label);
+                let length = m.length;
+                assert(fuzzy::score(m,label,true) == result && m.length == length);
+            }
+        }
+    }
+}
+
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     single_tests();
     unicode_tests();
     single_line_tests();
     sparse_tests();
+    prefix_scores();
     stream_tests();
     rank_tests();
     cancel_tests();

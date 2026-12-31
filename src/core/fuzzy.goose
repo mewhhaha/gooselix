@@ -274,6 +274,12 @@ fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sc
         if k == 0 { start = p; }
         p += 1;
     }
+    // A matched prefix at a maximal boundary receives the highest
+    // possible score for each character. Tracebacks still need a tie
+    // break between equal scores, so only skip the matrix for scoring.
+    if !trace && p == needle.len && base == 0 && bonus[0] == (if paths { 9 } else { 10 }) {
+        return needle.len*(16+bonus[0])+bonus[0]+prefix_bonus(0,prefer);
+    }
     var end = hay.len;
     while end > p && hay[end-1] != needle[needle.len-1] { end -= 1; }
     if end-start == needle.len {
@@ -561,7 +567,7 @@ inline fn plain_chunk(bytes: u64, single_line: bool) -> bool {
 }
 
 fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool, single_line: bool) -> i64 {
-    if c > 127 { return -2; }
+    if c > 127 { return if plain_suffix(label,0,single_line) { -1 } else { -2 }; }
     let threshold = if m.paths { 8 } else { 10 };
     let needle = (c as u64)*0x0101010101010101;
     // OR with 0x20 has exactly two ASCII preimages for a lowercase
