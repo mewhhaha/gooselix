@@ -57,7 +57,16 @@ struct Type {
     overlaps: bool = false, // a union
 }
 
-struct Member { word: i32, ty: i32, offset: i32, bits: i32 = 0, shift: i32 = 0, next: i32 = -1, base: bool = false }
+struct Member {
+    word: i32,
+    ty: i32,
+    offset: i32,
+    bits: i32 = 0,          // -1 for an unnamed field of width 0
+    shift: i32 = 0,
+    next: i32 = -1,
+    base: bool = false,     // the C++ base class
+    initial: i64 = -1,      // token of a C++ member's own initializer
+}
 
 struct Symbol {
     kind: i32,
@@ -67,6 +76,39 @@ struct Symbol {
     previous: i32 = -1,     // the symbol this one hides
     scope: i32 = 0,
 }
+
+// ---- C++ -----------------------------------------------------------------
+
+struct Class {
+    ty: i32,
+    word: i32,
+    methods: i32 = -1,          // first in `methods`
+    first_binding: i32 = 0,     // template arguments
+    bindings: i32 = 0,
+    first_nested: i32 = -1,
+    // Functions that the compiler writes, by SPECIAL_*. -1 if not yet.
+    special: i32[4] = [-1; 4],
+}
+
+struct Method { word: i32, function: i32, next: i32 = -1 }
+
+// A name that belongs to a class: a type, a constant or a static object,
+// with the kind of its symbol.
+struct Nested { word: i32, ty: i32, kind: i32, value: i64 = 0, next: i32 = -1 }
+
+// What a template parameter stands for.
+struct Binding { word: i32, ty: i32, value: i64 = 0, constant: bool = false }
+
+// `parameters` has a word, whether it is a constant, and the token of the
+// default argument or -1, for each one.
+struct Template { word: i32, at: i64, first_parameter: i32, parameters: i32, function: bool }
+
+struct Instance { template: i32, first_binding: i32, result: i32 }  // a type or function
+
+// An object without a name, which dies with the full expression.
+struct Temporary { local: i32, flag: i32 }
+
+struct Cleanup { node: i32, flag: i32 }
 
 struct Local { ty: i32, word: i32 = -1, addressed: bool = false, writes: i32 = 0, reference: bool = false }
 
@@ -86,6 +128,15 @@ struct Function {
     first_label: i32 = 0,
     label_total: i32 = 0,
     library: bool = false,  // from a system header, which users may redefine
+    overload: i32 = -1,     // next function of the same name
+    owner: i32 = -1,        // class of a method
+    is_static: bool = false,
+    body_at: i64 = -1,      // token where a body starts that waits to be parsed
+    demanded: bool = false,
+    special: i32 = -1,      // SPECIAL_* if the compiler writes the body
+    nested: bool = false,   // an initializer's function lies between its locals
+    first_binding: i32 = 0,
+    bindings: i32 = 0,
 }
 
 struct Node { op: i32, ty: i32 = 0, a: i32 = -1, b: i32 = -1, c: i32 = -1, next: i32 = -1, value: i64 = 0, at: i32 = 0 }
@@ -119,6 +170,9 @@ struct Emitter {
     break_label: i64 = -1,
     continue_label: i64 = -1,
     first_label: i64 = 0,       // of the current body
+    first_cleanup: i64 = 0,
+    loop_cleanup: i64 = 0,      // what `break` leaves alone
+    continue_cleanup: i64 = 0,
     depth: i64 = 0,
 }
 
@@ -164,9 +218,27 @@ root struct Unit {
     data: u8[>..] = [],
     emit: Emitter = Emitter {},
 
+    classes: Class[>..] = [],
+    methods: Method[>..] = [],
+    nested: Nested[>..] = [],
+    bindings: Binding[>..] = [],
+    templates: Template[>..] = [],
+    template_words: i32[>..] = [],
+    instances: Instance[>..] = [],
+    arguments: i32[>..<] = [],      // of the calls being parsed
+    temporaries: Temporary[>..<] = [],
+    choices: i64 = 0,               // depth of code that may not run
+    demanded: i32[>..] = [],        // functions with a body to parse
+    startup: i32[>..] = [],         // initializers that need code
+    living: i64 = 0,                // cleanups at this point of a function
+    label_living: i32[>..] = [],
+    enumeration: i64 = -1,          // class of the constants of the type that named_type read
+    split: i64 = -1,                // a `>>` whose first half was used
+
     // Generated code. Jumps and calls get their targets at the end.
     code: u64[>..<] = [],
     homes: Home[>..] = [],          // of `locals`
+    cleanups: Cleanup[>..<] = [],   // destructors to run on the way out
     label_at: i32[>..] = [],
     last_label: i64 = -1,           // position of the latest label
     jumps: Fixup[>..<] = [],        // to labels

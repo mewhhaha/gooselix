@@ -65,6 +65,22 @@ fn include(u: Unit&, file: File&, token: Token) {
     }
     path::join(u.include_dir,name,candidate);
     if include_path(u,candidate) { return; }
+    if u.cplusplus { include_cplusplus(u,name,token); } else { include_system(u,name,token); }
+}
+
+// C++ has one text for all headers of its own, and <cname> for <name.h>.
+fn include_cplusplus(u: Unit&, name: const u8[:], token: Token) {
+    if is_cplusplus_header(name) {
+        if !read_once(u,"c++") { open_file(u,"c++",CPLUSPLUS); }
+        return;
+    }
+    if name.len < 2 || name[0] != 'c' || find(name,".") >= 0 { include_system(u,name,token); return; }
+    var plain: u8[>..] = [];
+    format(plain,name[1..],".h");
+    include_system(u,plain,token);
+}
+
+fn include_system(u: Unit&, name: const u8[:], token: Token) {
     if read_once(u,name) { return; }
     let header, known = system_header(name);
     if !known {
@@ -87,6 +103,14 @@ fn read_line(u: Unit&, file: File&, index: i64) -> Span {
         u.pool.push(token);
     }
     Span { first: first, past: u.pool.len }
+}
+
+// #error with its text.
+fn fail_directive(u: Unit&, hash: Token, line: Span) {
+    var what: u8[>..] = [];
+    what.append("#error");
+    for token in u.pool[line.first..line.past] { what.push(' '); what.append(spelling(u,token)); }
+    fail_at(u,Token { line: hash.line, file: hash.file, .. },what);
 }
 
 fn directive(u: Unit&, hash: Token) {
@@ -117,7 +141,7 @@ fn directive(u: Unit&, hash: Token) {
         if u.conditions.len == 0 { fail_at(u,name,"unexpected conditional"); }
         let _ = u.conditions.pop();
     }
-    else if word == "error" { fail_at(u,hash,"#error"); }
+    else if word == "error" { fail_directive(u,hash,line); }
     else if word == "pragma" {
         if line.first < line.past && is_name(u.pool[line.first],KW_ONCE) { file.once = true; }
     }

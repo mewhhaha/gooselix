@@ -230,7 +230,7 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
 
 fn can_inline(u: const Unit&, function: i64, arguments: i64) -> bool {
     let entry .= u.functions[function];
-    entry.parameters == arguments && entry.weight <= INLINE_WEIGHT && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
+    entry.parameters == arguments && !entry.nested && entry.weight <= INLINE_WEIGHT && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
         u.emit.top+entry.locals < MAX_REGISTERS/2
 }
 
@@ -288,6 +288,7 @@ recursive fn inlined_call(u: Unit&, entry: Node, function: i64, wanted: i64) -> 
     u.emit.result = if returns { result } else { -1 };
     u.emit.result_home = target.result;
     u.emit.return_label = label;
+    u.emit.first_cleanup = u.cleanups.len;
     u.emit.depth += 1;
     u.functions[function].active = true;
     statement_code(u,target.body);

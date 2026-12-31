@@ -9,6 +9,9 @@ import tree_sitter.cc.types;
 import tree_sitter.cc.nodes;
 import tree_sitter.cc.expression;
 import tree_sitter.cc.declaration;
+import tree_sitter.cc.statement;
+import tree_sitter.cc.classes;
+import tree_sitter.cc.objects;
 
 const MAX_DATA = 1 << 26;
 
@@ -25,7 +28,7 @@ struct Target {
     address: i64 = 0,
     counting: bool = false, // only looks for the length of an array
     count: i64 = 0,
-    compound: i64 = -1,
+    compound: i64 = -1,     // the statements for what is not constant
     last: i64 = -1,
 }
 
@@ -50,9 +53,30 @@ recursive fn static_object(u: Unit&, declared: i64) -> i64, i64 {
     let ty = completed(u,declared);
     if !u.types[ty].complete { fail(u,"object has an incomplete type"); }
     let address = allocate(u,size_of(u,ty),u.types[ty].align);
-    var target = Target { address: address, .. };
-    initialize(u,target,ty,0);
+    initialized_object(u,ty,address);
     return address, ty;
+}
+
+// C++ also has static objects that need code. Each gets a function that
+// runs before the scanner is created.
+recursive fn initialized_object(u: Unit&, ty: i64, address: i64) {
+    var target = Target { address: address, .. };
+    if !u.cplusplus { initialize(u,target,ty,0); return; }
+    let first = u.parameters.len as i32;
+    let kind = new_type(u,Type { kind: FUNCTION, size: 1, base: VOID, count: 0, first: first, .. });
+    u.functions.push(Function { word: KW_STATIC, ty: kind as i32, .. });
+    let function = u.functions.len-1;
+    let outer = begin_function(u,function,kind);
+    let mark = u.temporaries.len;
+    target.compound = new_node(u,BLOCK,VOID);
+    if !at(u,'(') && !is_object(u,ty) { let _ = accept(u,'='); initialize(u,target,ty,0); }
+    else {
+        let place = new_node(u,STATIC,ty,-1,-1,-1,address);
+        let bare = !at(u,'(') && !at(u,'{') && !is_punctuator(u.tokens[u.at-1],'=') && !at(u,'=');
+        add_statement(u,target,if bare { default_object(u,place) } else { initialized(u,place) });
+    }
+    end_function(u,function,finish(u,mark,target.compound),outer);
+    if target.last >= 0 { u.startup.push(function as i32); }
 }
 
 recursive fn local_initializer(u: Unit&, declared: i64, local: i64) -> i64, i64 {
@@ -68,26 +92,30 @@ recursive fn local_initializer(u: Unit&, declared: i64, local: i64) -> i64, i64 
     return compound, ty;
 }
 
+// The part of the object at an offset.
+fn target_place(u: Unit&, target: const Target&, ty: i64, offset: i64, member: i64) -> i64 {
+    if target.local < 0 { return new_node(u,STATIC,ty,-1,-1,-1,target.address+offset); }
+    let whole = new_node(u,LOCAL,u.locals[target.local].ty,target.local);
+    if type_of(u,whole) == ty && offset == 0 && member < 0 { whole } else { new_node(u,MEMBER,ty,whole,member,-1,offset) }
+}
+
 fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i64 = -1) {
     if target.counting { return; }
     let converted = convert(u,value,ty);
     if target.local >= 0 {
-        let whole = new_node(u,LOCAL,u.locals[target.local].ty,target.local);
-        let place = if type_of(u,whole) == ty && offset == 0 && member < 0 { whole }
-            else { new_node(u,MEMBER,ty,whole,member,-1,offset) };
-        let assignment = assign(u,place,converted);
+        let assignment = assign(u,target_place(u,target,ty,offset,member),converted);
         add_statement(u,target,new_node(u,EXPRESSION,VOID,assignment));
         return;
     }
     if is_record(u,ty) {
         // A constant record can only be a copy of a compound literal.
         let from, known = constant_address(u,if op_of(u,converted) == COMMA { u.nodes[converted].b } else { converted });
-        if !known { fail(u,"initializer is not constant"); }
+        if !known { store_later(u,target,ty,offset,converted); return; }
         move_object(u,from,target.address+offset,size_of(u,ty));
         return;
     }
     let constant, known = constant_value(u,converted);
-    if !known { fail(u,"initializer is not constant"); }
+    if !known { store_later(u,target,ty,offset,converted); return; }
     var bits = constant;
     if kind_of(u,ty) == F32 { bits = bits_of_f32(float_of(constant) as f32) as i64; }
     let at = target.address+offset-code::DATA_BASE;
@@ -100,6 +128,11 @@ fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i6
     for i in size_of(u,ty) { u.data[at+i] = (bits >> (i*8)) as! u8; }
 }
 
+fn store_later(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64) {
+    if target.compound < 0 { fail(u,"initializer is not constant"); }
+    add_statement(u,target,wrap_expression(u,assign(u,target_place(u,target,ty,offset,-1),value)));
+}
+
 extern fn bits_of_f32(v: f32) -> u32 = "gs_f32_to_bits";
 
 fn is_text(u: const Unit&, ty: i64) -> bool {
@@ -109,6 +142,11 @@ fn is_text(u: const Unit&, ty: i64) -> bool {
 
 recursive fn initialize(u: Unit&, target: Target&, ty: i64, offset: i64, member: i64 = -1) {
     if is_text(u,ty) { initialize_text(u,target,ty,offset); return; }
+    if u.cplusplus && (is_reference(u,ty) || (is_object(u,ty) && !(at(u,'{') && find_method(u,ty,CONSTRUCTOR) < 0))) {
+        let make = initialized(u,target_place(u,target,ty,offset,member));
+        if !target.counting { add_statement(u,target,make); }
+        return;
+    }
     if at(u,'{') { initialize_braced(u,target,ty,offset,member); return; }
     let kind = kind_of(u,ty);
     if kind == RECORD {
@@ -232,6 +270,23 @@ recursive fn initialize_members(u: Unit&, target: Target&, ty: i64, offset: i64,
         }
         next = if overlaps { -1 } else { u.members[next].next };
     }
+    if braced && !overlaps && u.cplusplus { initialize_rest(u,target,offset,next); }
+}
+
+// C++ members that the braces leave out can have values in the class.
+recursive fn initialize_rest(u: Unit&, target: Target&, offset: i64, first: i64) {
+    let past = u.at;
+    var i = first;
+    while i >= 0 {
+        let member = u.members[i];
+        if member.initial >= 0 {
+            u.at = member.initial;
+            let _ = accept(u,'=');
+            initialize(u,target,member.ty,offset+member.offset,i);
+        }
+        i = member.next;
+    }
+    u.at = past;
 }
 
 // The direct member that is or contains the named one.

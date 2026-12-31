@@ -12,6 +12,9 @@ const FUNCTION_SYMBOL = 2;  // value: function
 const TYPE_SYMBOL = 3;
 const CONSTANT_SYMBOL = 4;  // value
 const TAG_SYMBOL = 5;
+const FIELD_SYMBOL = 6;     // value: member of the class around this scope
+const METHOD_SYMBOL = 7;    // value: function
+const TEMPLATE_SYMBOL = 8;  // value: template
 
 fn declare(u: Unit&, kind: i64, word: i64, ty: i64, value: i64) -> i64 {
     let index = u.symbols.len as i32;
@@ -48,5 +51,6 @@ fn new_local(u: Unit&, ty: i64, word: i64 = -1) -> i64 {
 
 fn new_label(u: Unit&) -> i64 {
     u.label_count += 1;
+    u.label_living.push(u.living as i32);
     u.label_count-1
 }

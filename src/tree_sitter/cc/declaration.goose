@@ -10,14 +10,24 @@ import tree_sitter.cc.nodes;
 import tree_sitter.cc.expression;
 import tree_sitter.cc.initializer;
 import tree_sitter.cc.statement;
+import tree_sitter.cc.classes;
+import tree_sitter.cc.objects;
+import tree_sitter.cc.overloads;
+import tree_sitter.cc.templates;
 
 const IS_TYPEDEF = 1;
 const IS_EXTERN = 2;
 const IS_STATIC = 4;
+const IS_CONSTEXPR = 8;
 
 struct Specifiers { ty: i64, storage: i64 = 0 }
 
-struct Declared { ty: i64, word: i64 = -1 }
+// `owner` is the class in `Class::name`.
+struct Declared { ty: i64, word: i64 = -1, owner: i64 = -1 }
+
+// Values in `parameters` for each one: type, name, and the token of the
+// default argument or -1.
+const PARAMETER = 3;
 
 // ---- specifiers ----------------------------------------------------------
 
@@ -27,7 +37,7 @@ fn at_assertion(u: const Unit&) -> bool {
 
 fn is_type_word(u: const Unit&, word: i64) -> bool {
     match word {
-        KW_BOOL_1, KW_WCHAR_T => u.cplusplus,
+        KW_BOOL_1, KW_WCHAR_T, KW_CLASS, KW_TYPENAME, KW_CONSTEXPR, KW_MUTABLE, KW_DECLTYPE => u.cplusplus,
         KW_VOID, KW_CHAR, KW_SHORT, KW_INT, KW_LONG, KW_FLOAT, KW_DOUBLE, KW_SIGNED, KW_SIGNED_1, KW_UNSIGNED,
         KW_BOOL, KW_STRUCT, KW_UNION, KW_ENUM, KW_TYPEOF, KW_TYPEOF_1, KW_TYPEOF_2 => true,
         _ => is_qualifier(word) || is_storage(word),
@@ -54,7 +64,7 @@ fn starts_type(u: const Unit&, token: Token) -> bool {
     if token.kind != NAME { return false; }
     if is_type_word(u,token.word) { return true; }
     let symbol = lookup(u,token.word);
-    symbol >= 0 && u.symbols[symbol].kind == TYPE_SYMBOL
+    symbol >= 0 && (u.symbols[symbol].kind == TYPE_SYMBOL || find_template(u,token.word) >= 0)
 }
 
 // __attribute__((...)). Only `packed` has a meaning here.
@@ -101,6 +111,10 @@ recursive fn specifiers(u: Unit&) -> Specifiers {
                 KW_TYPEDEF => { storage |= IS_TYPEDEF; },
                 KW_EXTERN => { storage |= IS_EXTERN; },
                 KW_STATIC => { storage |= IS_STATIC; },
+                KW_CONSTEXPR => { storage |= IS_CONSTEXPR; },
+                KW_AUTO => { if u.cplusplus { ty = new_type(u,Type { kind: DEPENDENT, .. }); } },
+                KW_TYPENAME => { ty = named_type(u); },
+                KW_CLASS => { ty = record_specifier(u,false); },
                 KW_ATTRIBUTE, KW_ATTRIBUTE_1, KW_ALIGNAS => { skip_parentheses(u); },
                 KW_LONG => { long += 1; },
                 KW_SHORT => { short = true; },
@@ -111,15 +125,14 @@ recursive fn specifiers(u: Unit&) -> Specifiers {
                 KW_STRUCT => { ty = record_specifier(u,false); },
                 KW_UNION => { ty = record_specifier(u,true); },
                 KW_ENUM => { ty = enum_specifier(u); },
-                KW_TYPEOF, KW_TYPEOF_1, KW_TYPEOF_2 => { ty = typeof_specifier(u); },
+                KW_TYPEOF, KW_TYPEOF_1, KW_TYPEOF_2, KW_DECLTYPE => { ty = typeof_specifier(u); },
                 _ => {},
             }
             continue;
         }
         let seen = ty >= 0 || basic >= 0 || long > 0 || short || signed || unsigned;
         if seen || !starts_type(u,t) { break; }
-        ty = u.symbols[lookup(u,word)].ty;
-        u.at += 1;
+        ty = named_type(u);
     }
     if ty < 0 { ty = basic_type(u,basic,long,short,signed,unsigned); }
     Specifiers { ty: ty, storage: storage }
@@ -158,7 +171,10 @@ fn tagged_type(u: Unit&, word: i64, defines: bool) -> i64 {
         if known >= 0 && (!defines || u.symbols[known].scope == u.scope) { return u.symbols[known].ty; }
     }
     let ty = new_type(u,Type { kind: RECORD, word: word as i32, complete: false, .. });
-    if word >= 0 { let _ = declare(u,TAG_SYMBOL,word,ty,0); }
+    if word >= 0 {
+        let _ = declare(u,TAG_SYMBOL,word,ty,0);
+        if u.cplusplus { let _ = declare(u,TYPE_SYMBOL,word,ty,0); }
+    }
     ty
 }
 
@@ -166,6 +182,13 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
     var packed = attributes(u);
     var word = -1;
     if is_identifier(u,token(u)) { word = identifier(u); }
+    if u.cplusplus && (at(u,'{') || at(u,':')) {
+        let ty = tagged_type(u,word,true);
+        if u.types[ty].complete { fail(u,"class is defined twice"); }
+        let class = new_class(u,ty,word);
+        class_body(u,ty,class,overlaps,packed);
+        return ty;
+    }
     if !at(u,'{') {
         if word < 0 { fail(u,"expected a structure"); }
         return tagged_type(u,word,at(u,';'));
@@ -175,15 +198,13 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
     u.at += 1;
     // Members are chained in one step at the end, since a nested record
     // adds members of its own in between.
-    var first = -1;
     var last = -1;
     while !accept(u,'}') {
         if at_assertion(u) { static_assertion(u); continue; }
         let base = specifiers(u);
         // An unnamed record contributes its members.
         if accept(u,';') {
-            if is_record(u,base.ty) { last = link_member(u,first,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
-            if first < 0 { first = last; }
+            if is_record(u,base.ty) { last = link_member(u,ty,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
             continue;
         }
         loop {
@@ -194,24 +215,22 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
             if bits < 0 && !u.types[declared.ty].complete && !(kind_of(u,declared.ty) == ARRAY && at(u,';')) {
                 fail(u,"member has an incomplete type");
             }
-            last = link_member(u,first,last,Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0,
+            last = link_member(u,ty,last,Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0,
                                                      bits: if bits < 0 { 0 } else if bits == 0 { -1 } else { bits as i32 }, .. });
-            if first < 0 { first = last; }
             if !accept(u,',') { break; }
         }
         expect(u,';');
     }
     if attributes(u) { packed = true; }
-    u.types[ty].first = first as i32;
     u.types[ty].overlaps = overlaps;
     lay_out(u,ty,overlaps,packed);
     ty
 }
 
-fn link_member(u: Unit&, first: i64, last: i64, member: Member) -> i64 {
+fn link_member(u: Unit&, ty: i64, last: i64, member: Member) -> i64 {
     u.members.push(member);
     let index = u.members.len-1;
-    if first >= 0 { u.members[last].next = index as i32; }
+    if last >= 0 { u.members[last].next = index as i32; } else { u.types[ty].first = index as i32; }
     index
 }
 
@@ -251,15 +270,21 @@ fn lay_out(u: Unit&, ty: i64, overlaps: bool, packed: bool) {
 // Enumerations use unsigned int unless a value is negative or too large.
 recursive fn enum_specifier(u: Unit&) -> i64 {
     let _ = attributes(u);
+    let scoped = u.cplusplus && (accept_name(u,KW_CLASS) || accept_name(u,KW_STRUCT));
     var word = -1;
     if is_identifier(u,token(u)) { word = identifier(u); }
+    // C++ and C23 can give the type.
+    let chosen = if accept(u,':') { specifiers(u).ty } else if scoped { I32 } else { -1 };
     if !accept(u,'{') {
         if word < 0 { fail(u,"expected an enumeration"); }
         let known: i64 = u.tag_of[word];
         // Used before its definition, as compilers permit.
         if known >= 0 { return u.symbols[known].ty; }
-        return U32;
+        return if chosen >= 0 { chosen } else { U32 };
     }
+    let first = u.visible.len;
+    if scoped { enter_scope(u); }
+    let first_symbol = u.symbols.len;
     var next = 0;
     var least = 0;
     var most = 0;
@@ -267,7 +292,7 @@ recursive fn enum_specifier(u: Unit&) -> i64 {
         let name = identifier(u);
         let _ = attributes(u);
         if accept(u,'=') { next = integer_constant(u,ternary(u)); }
-        let ty = if next >= -0x80000000 && next <= 0x7fffffff { I32 } else if next >= 0 && next <= 0xffffffff { U32 } else { I64 };
+        let ty = if chosen >= 0 { chosen } else if next >= -0x80000000 && next <= 0x7fffffff { I32 } else if next >= 0 && next <= 0xffffffff { U32 } else { I64 };
         let _ = declare(u,CONSTANT_SYMBOL,name,ty,next);
         least = min(least,next);
         most = max(most,next);
@@ -275,9 +300,24 @@ recursive fn enum_specifier(u: Unit&) -> i64 {
         if !accept(u,',') { expect(u,'}'); break; }
     }
     let _ = attributes(u);
-    let kind = if least >= 0 && most <= 0xffffffff { U32 } else if least >= -0x80000000 && most <= 0x7fffffff { I32 } else { I64 };
-    if word >= 0 { let _ = declare(u,TAG_SYMBOL,word,kind,0); }
+    let past_symbol = u.symbols.len;
+    if scoped { leave_scope(u); }
+    let kind = if chosen >= 0 { chosen } else if least >= 0 && most <= 0xffffffff { U32 } else if least >= -0x80000000 && most <= 0x7fffffff { I32 } else { I64 };
+    if word < 0 { return kind; }
+    let _ = declare(u,TAG_SYMBOL,word,kind,0);
+    if u.cplusplus { declare_enumeration(u,word,kind,first_symbol,past_symbol); }
     kind
+}
+
+// The name as a type, with a class for the constants of `name::constant`.
+fn declare_enumeration(u: Unit&, word: i64, kind: i64, first: i64, past: i64) {
+    u.classes.push(Class { ty: kind as i32, word: word as i32, .. });
+    let class = u.classes.len-1;
+    let _ = declare(u,TYPE_SYMBOL,word,kind,class+1);
+    for i in first..past {
+        let symbol = u.symbols[i];
+        if symbol.kind == CONSTANT_SYMBOL { add_nested(u,class,symbol); }
+    }
 }
 
 recursive fn static_assertion(u: Unit&) {
@@ -296,14 +336,28 @@ recursive fn static_assertion(u: Unit&) {
 fn opens_declarator(u: const Unit&) -> bool {
     if !at(u,'(') { return false; }
     let next = ahead(u,1);
+    if at_method_pointer(u,u.at+1) { return true; }
     is_punctuator(next,'*') || is_punctuator(next,'(') || is_punctuator(next,'&') ||
         (next.kind == NAME && !starts_type(u,next)) || is_name(next,KW_ATTRIBUTE)
+}
+
+// `Class::*`, a pointer to a method.
+fn at_method_pointer(u: const Unit&, at: i64) -> bool {
+    u.cplusplus && follows(u,at+1,SCOPE) && follows(u,at+2,'*') && starts_type(u,u.tokens[at])
 }
 
 recursive fn declarator(u: Unit&, base: i64) -> Declared {
     var ty = base;
     loop {
         if accept(u,'*') { ty = pointer_to(u,ty); }
+        else if u.cplusplus && (accept(u,'&') || accept(u,AND_AND)) { ty = reference_to(u,ty); }
+        else if at_method_pointer(u,u.at) {
+            let class = class_index(u,named_type(u));
+            u.at += 2;
+            if class < 0 || kind_of(u,ty) != FUNCTION { fail(u,"pointers to data members are not supported"); }
+            ty = method_type(u,class,ty);
+            ty = pointer_to(u,ty);
+        }
         else if token(u).kind == NAME && is_qualifier(token(u).word) { u.at += 1; }
         else if at_name(u,KW_ATTRIBUTE) { let _ = attributes(u); }
         else { break; }
@@ -321,12 +375,27 @@ recursive fn declarator(u: Unit&, base: i64) -> Declared {
         return result;
     }
     var word = -1;
-    if is_identifier(u,token(u)) { word = identifier(u); }
-    Declared { ty: declarator_suffix(u,ty), word: word }
+    var owner = -1;
+    if u.cplusplus {
+        if token(u).kind == NAME && is_punctuator(ahead(u,1),SCOPE) {
+            owner = class_index(u,named_type(u));
+            if owner < 0 { fail(u,"expected a class"); }
+            expect(u,SCOPE);
+        }
+        if accept_name(u,KW_OPERATOR) { word = operator_name(u); }
+        else if accept(u,'~') { u.at += 1; word = DESTRUCTOR; }
+    }
+    if word < 0 && is_identifier(u,token(u)) { word = identifier(u); }
+    if owner >= 0 && word == u.classes[owner].word { word = CONSTRUCTOR; }
+    Declared { ty: declarator_suffix(u,ty), word: word, owner: owner }
 }
 
 recursive fn declarator_suffix(u: Unit&, base: i64) -> i64 {
-    if at(u,'(') { return function_suffix(u,base); }
+    if at(u,'(') {
+        // `T x(value)` gives x a value.
+        let declares = !u.cplusplus || is_punctuator(ahead(u,1),')') || is_punctuator(ahead(u,1),ELLIPSIS) || starts_type_at(u,u.at+1);
+        return if declares { function_suffix(u,base) } else { base };
+    }
     if accept(u,'[') {
         while token(u).kind == NAME && (is_qualifier(token(u).word) || at_name(u,KW_STATIC)) { u.at += 1; }
         var count = -1;
@@ -347,7 +416,7 @@ const MAX_ARGUMENTS = 64;
 
 recursive fn function_suffix(u: Unit&, result: i64) -> i64 {
     expect(u,'(');
-    var list: i32[..128] = [];
+    var list: i32[..192] = [];
     var variadic = false;
     var count = 0;
     if at(u,')') { count = if u.cplusplus { 0 } else { -1 }; }
@@ -357,19 +426,26 @@ recursive fn function_suffix(u: Unit&, result: i64) -> i64 {
             if accept(u,ELLIPSIS) { variadic = true; break; }
             let base = specifiers(u);
             let declared = declarator(u,base.ty);
-            let ty = decayed(u,declared.ty);
+            var ty = decayed(u,declared.ty);
+            if class_index(u,ty) >= 0 { ty = passed(u,ty); }
             if count == MAX_ARGUMENTS { fail(u,"too many parameters"); }
             list.push(ty as i32);
             list.push(declared.word as i32);
+            var default = -1;
+            if accept(u,'=') { default = u.at; skip_until(u,',',')'); }
+            list.push(default as i32);
             count += 1;
             if !accept(u,',') { break; }
         }
     }
     expect(u,')');
     let _ = attributes(u);
+    var returned = result;
+    while u.cplusplus && (at_name(u,KW_CONST) || at_name(u,KW_NOEXCEPT) || at_name(u,KW_OVERRIDE)) { u.at += 1; }
+    if u.cplusplus && accept(u,ARROW) { returned = type_name_here(u); }
     let first = u.parameters.len;
     u.parameters.append(list);
-    new_type(u,Type { kind: FUNCTION, size: 1, align: 1, base: result as i32, count: count as i32,
+    new_type(u,Type { kind: FUNCTION, size: 1, align: 1, base: returned as i32, count: count as i32,
                       first: first as i32, variadic: variadic, .. })
 }
 
@@ -386,9 +462,10 @@ fn find_function(u: const Unit&, name: const u8[:]) -> i64 {
 fn declare_function(u: Unit&, word: i64, ty: i64) -> i64 {
     let index = lookup(u,word);
     if index >= 0 && u.symbols[index].kind == FUNCTION_SYMBOL {
-        let function = u.symbols[index].value;
+        let function = if u.cplusplus { same_overload(u,u.symbols[index].value,ty) } else { u.symbols[index].value };
         // Keep the declaration that knows the parameters.
         if u.types[ty].count >= 0 || u.types[u.functions[function].ty].count < 0 {
+            keep_defaults(u,u.functions[function].ty,ty);
             u.functions[function].ty = ty as i32;
             u.symbols[index].ty = ty as i32;
         }
@@ -403,6 +480,37 @@ fn declare_function(u: Unit&, word: i64, ty: i64) -> i64 {
     function
 }
 
+// The overload with these parameters, which is new if there is none.
+fn same_overload(u: Unit&, first: i64, ty: i64) -> i64 {
+    var last = first;
+    loop {
+        if same_parameters(u,u.functions[last].ty,ty) { return last; }
+        if u.functions[last].overload < 0 { break; }
+        last = u.functions[last].overload;
+    }
+    u.functions.push(Function { word: u.functions[first].word, ty: ty as i32, .. });
+    u.functions[last].overload = (u.functions.len-1) as i32;
+    u.functions.len-1
+}
+
+// A later declaration does not repeat default arguments.
+fn keep_defaults(u: Unit&, known: i64, ty: i64) {
+    let from: i64 = u.types[known].first;
+    let to: i64 = u.types[ty].first;
+    for i in min(u.types[known].count,u.types[ty].count) {
+        let default = u.parameters[from+i*PARAMETER+2];
+        if default >= 0 { u.parameters[to+i*PARAMETER+2] = default; }
+    }
+}
+
+// `Type Class::name = value`, where the class already has the storage.
+recursive fn define_member(u: Unit&, declared: Declared) {
+    let nested = find_nested(u,u.classes[declared.owner].ty,declared.word);
+    if nested < 0 || u.nested[nested].kind == TYPE_SYMBOL { fail(u,"no such member in the class"); }
+    if u.nested[nested].kind == CONSTANT_SYMBOL || (!at(u,'=') && !at(u,'{') && !at(u,'(')) { return; }
+    initialized_object(u,u.nested[nested].ty,u.nested[nested].value);
+}
+
 fn declare_global(u: Unit&, declared: Declared, storage: i64) {
     let word = declared.word;
     var index = lookup(u,word);
@@ -410,7 +518,9 @@ fn declare_global(u: Unit&, declared: Declared, storage: i64) {
         index = declare(u,GLOBAL_SYMBOL,word,declared.ty,-1);
     }
     var ty = declared.ty;
-    if accept(u,'=') {
+    if u.cplusplus && storage & IS_EXTERN == 0 && (is_auto(u,ty) || is_reference(u,ty)) { fail(u,"unsupported type of a static object"); }
+    let constructs = u.cplusplus && storage & IS_EXTERN == 0 && needs_construction(u,ty);
+    if accept(u,'=') || constructs || (u.cplusplus && (at(u,'{') || at(u,'('))) {
         let address, full = static_object(u,ty);
         // A tentative definition may already have been used as a constant.
         if u.symbols[index].value > 0 { move_object(u,address,u.symbols[index].value,size_of(u,full)); }
@@ -430,6 +540,9 @@ recursive fn external_declaration(u: Unit&) {
     if accept(u,';') { return; }
     if at_assertion(u) { static_assertion(u); return; }
     if at_name(u,KW_EXTENSION) { u.at += 1; }
+    if at_name(u,KW_TEMPLATE) { template_declaration(u); return; }
+    if at_name(u,KW_USING) { type_alias(u); return; }
+    if at_special_method(u) { define_special(u); return; }
     if at_name(u,KW_ASM) || at_name(u,KW_ASM_1) { fail(u,"assembly is not supported"); }
     let base = specifiers(u);
     if accept(u,';') { return; }
@@ -438,45 +551,86 @@ recursive fn external_declaration(u: Unit&) {
         if declared.word < 0 { fail(u,"expected a declaration"); }
         if base.storage & IS_TYPEDEF != 0 { let _ = declare(u,TYPE_SYMBOL,declared.word,declared.ty,0); }
         else if kind_of(u,declared.ty) == FUNCTION {
+            if declared.owner >= 0 { define_method(u,declared.owner,declared.word,declared.ty); return; }
             let function = declare_function(u,declared.word,declared.ty);
             if at(u,'{') { function_body(u,function,declared.ty); return; }
         }
+        else if declared.owner >= 0 { define_member(u,declared); }
         else { declare_global(u,declared,base.storage); }
         if !accept(u,',') { break; }
     }
     expect(u,';');
 }
 
-recursive fn function_body(u: Unit&, index: i64, ty: i64) {
-    if u.functions[index].body >= 0 && !u.functions[index].library { fail(u,"function is defined twice"); }
-    let opening = token(u);
-    let outer = u.current;
+// `Class::Class(...)` or `Class::~Class()`, which have no result type.
+fn at_special_method(u: const Unit&) -> bool {
+    if !u.cplusplus || token(u).kind != NAME || !is_punctuator(ahead(u,1),SCOPE) { return false; }
+    is_punctuator(ahead(u,2),'~') || (ahead(u,2).word == token(u).word && is_punctuator(ahead(u,3),'('))
+}
+
+recursive fn define_special(u: Unit&) {
+    let class = class_index(u,named_type(u));
+    if class < 0 { fail(u,"expected a class"); }
+    expect(u,SCOPE);
+    let destroys = accept(u,'~');
+    u.at += 1;
+    let plain = function_suffix(u,VOID);
+    define_method(u,class,if destroys { DESTRUCTOR } else { CONSTRUCTOR },plain);
+}
+
+// What a function that starts puts aside.
+struct Outer { function: i64, living: i64, choices: i64, nodes: i64 }
+
+fn begin_function(u: Unit&, index: i64, ty: i64) -> Outer {
+    let outer = Outer { function: u.current, living: u.living, choices: u.choices, nodes: u.nodes.len };
+    if outer.function >= 0 { u.functions[outer.function].nested = true; }
     u.current = index;
+    u.living = 0;
+    u.choices = 0;
     u.functions[index].ty = ty as i32;
     u.functions[index].first_local = u.locals.len as i32;
     u.functions[index].first_label = u.label_count as i32;
-    u.label_words.clear();
-    let before = u.nodes.len;
     enter_scope(u);
     let result: i64 = u.types[ty].base;
     if is_record(u,result) { u.functions[index].result = new_local(u,pointer_to(u,result)) as i32; }
     let count = max(u.types[ty].count,0);
     for i in count {
-        let at: i64 = u.types[ty].first+i*2;
+        let at: i64 = u.types[ty].first+i*PARAMETER;
         let word: i64 = u.parameters[at+1];
         let local = new_local(u,u.parameters[at],word);
         if word >= 0 { let _ = declare(u,LOCAL_SYMBOL,word,u.parameters[at],local); }
     }
     u.functions[index].parameters = count;
     if u.types[ty].variadic { u.functions[index].rest = new_local(u,pointer_to(u,I8)) as i32; }
-    let body = compound(u);
+    outer
+}
+
+fn end_function(u: Unit&, index: i64, body: i64, outer: Outer) {
     leave_scope(u);
-    for label in u.label_words { if !label.placed { fail(u,"goto to a missing label"); } }
     let function .= u.functions[index];
-    function.library = !starts_with(file_name(u,opening),"/");
     function.label_total = u.label_count as i32-function.first_label;
     function.body = body as i32;
     function.locals = (u.locals.len-function.first_local) as i32;
-    function.weight = (u.nodes.len-before) as i32;
-    u.current = outer;
+    function.weight = (u.nodes.len-outer.nodes) as i32;
+    u.current = outer.function;
+    u.living = outer.living;
+    u.choices = outer.choices;
+}
+
+recursive fn function_body(u: Unit&, index: i64, ty: i64) {
+    if u.functions[index].body >= 0 && !u.functions[index].library { fail(u,"function is defined twice"); }
+    let opening = token(u);
+    u.label_words.clear();
+    let outer = begin_function(u,index,ty);
+    let entry = u.functions[index];
+    var body = 0;
+    if entry.owner >= 0 && (entry.word == CONSTRUCTOR || entry.word == DESTRUCTOR) {
+        var list = list_block(u);
+        method_prologue(u,index,list);
+        add_statement(u,list,compound(u));
+        body = list.compound;
+    } else { body = compound(u); }
+    for label in u.label_words { if !label.placed { fail(u,"goto to a missing label"); } }
+    end_function(u,index,body,outer);
+    u.functions[index].library = !starts_with(file_name(u,opening),"/");
 }

@@ -5,6 +5,8 @@
 namespace cc;
 import std;
 
+let CPLUSPLUS: const u8[:] = embed_file("cplusplus.txt");
+let CPLUSPLUS_HEADERS: const u8[:] = " algorithm array deque functional initializer_list iterator limits list map memory numeric optional queue set stack stdexcept string string_view tuple type_traits unordered_map unordered_set utility vector ";
 let HEADERS: const u8[:] = embed_file("headers.txt");
 
 fn section(all: const u8[:], name: const u8[:]) -> const u8[:], bool {
@@ -19,6 +21,11 @@ fn section(all: const u8[:], name: const u8[:]) -> const u8[:], bool {
         rest = rest[next+1..];
     }
     return all[..0], false;
+}
+
+fn is_cplusplus_header(name: const u8[:]) -> bool {
+    for header in split(CPLUSPLUS_HEADERS,' ') { if header.len > 0 && header == name { return true; } }
+    false
 }
 
 fn system_header(name: const u8[:]) -> const u8[:], bool {

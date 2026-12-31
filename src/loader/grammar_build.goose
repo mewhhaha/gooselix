@@ -90,8 +90,8 @@ fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
 }
 
 // `tmp` is a private file. Invalidate the old stamp before replacing the
-// output. An interrupted publish
-// then forces the next caller to rebuild rather than trusting stale data.
+// output. An interrupted publish then forces the next caller to rebuild
+// rather than trusting stale data.
 fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
                  stamp: const u8[:]) -> bool {
     let rc = unix::hx_unlink(stamp_path);
