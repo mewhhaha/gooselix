@@ -1,0 +1,193 @@
+=== c #any-of? "__VA_ARGS__" in vhdl/src/debug_macros.h
+#define debug(...) do { printf("%s", «__VA_ARGS__»); } while (0)
+---
+keyword.directive	"#define"
+function.special	"debug"
+punctuation.bracket	"("
+punctuation	"..."
+punctuation.bracket	")"
+keyword.control.repeat	"do"
+punctuation.bracket	"{"
+function	"printf"
+punctuation.bracket	"("
+string	"\"%s\""
+punctuation.delimiter	","
+constant.builtin	"__VA_ARGS__"
+punctuation.bracket	")"
+punctuation.delimiter	";"
+punctuation.bracket	"}"
+keyword.control.repeat	"while"
+punctuation.bracket	"("
+constant.numeric	"0"
+punctuation.bracket	")"
+=== c+comment #any-of? "NOTE" in c3/src/scanner.c
+// «NOTE» these suffixes are deprecated
+int x;
+---
+comment	"// "
+info	"NOTE"
+comment	" these suffixes are deprecated"
+type.builtin	"int"
+variable	"x"
+punctuation.delimiter	";"
+=== c #any-of? "__STDC_VERSION__" in gdscript/src/scanner.c
+#if «__STDC_VERSION__» >= 201112L
+#endif
+---
+keyword.directive	"#if"
+constant.builtin	"__STDC_VERSION__"
+operator	">="
+constant.numeric	"201112L"
+keyword.directive	"#endif"
+=== html #any-of? "src" in sql/index.html
+<script «src»="‹/python/binding.c›"></script>
+---
+punctuation.bracket	"<"
+tag	"script"
+attribute	"src"
+punctuation.delimiter	"="
+string	"\""
+markup.link.url	"/python/binding.c"
+string	"\""
+punctuation.bracket	">"
+punctuation.bracket	"</"
+tag	"script"
+punctuation.bracket	">"
+=== nix #eq? "import" in ld/flake.nix
+{ pkgs = «import» nixpkgs; }
+---
+punctuation.bracket	"{"
+variable.other.member	"pkgs"
+operator	"="
+keyword.control.import	"import"
+variable	"nixpkgs"
+punctuation.delimiter	";"
+punctuation.bracket	"}"
+=== python #any-of? "Exception" in solidity/.claude/scripts/grammar_updater.py
+try:
+    pass
+except «Exception» as e:
+    pass
+---
+keyword.control.exception	"try"
+punctuation.delimiter	":"
+keyword.control	"pass"
+keyword.control.exception	"except"
+type.builtin	"Exception"
+keyword.control	"as"
+variable	"e"
+punctuation.delimiter	":"
+keyword.control	"pass"
+=== python #any-of? "super" in rpmspec/setup.py
+«super»().finalize_options()
+---
+function.builtin	"super"
+punctuation.bracket	"("
+punctuation.bracket	")"
+punctuation.delimiter	"."
+function.method	"finalize_options"
+punctuation.bracket	"("
+punctuation.bracket	")"
+=== rust+rust-format-args #any-of? "println" in earthfile/xtask/src/bin/xtask.rs
+fn show() { «println»!("VERSION := ‹{›version}"); }
+---
+keyword.function	"fn"
+function	"show"
+punctuation.bracket	"("
+punctuation.bracket	")"
+punctuation.bracket	"{"
+function.macro	"println"
+function.macro	"!"
+punctuation.bracket	"("
+string	"\""
+string	"VERSION := "
+punctuation.special	"{"
+variable	"version"
+punctuation.special	"}"
+string	"\""
+punctuation.bracket	")"
+punctuation.delimiter	";"
+punctuation.bracket	"}"
+=== rust #any-of? "Option" in styx/crates/facet-styx/src/schema_types.rs
+fn first() -> «Option»<u8> { x }
+---
+keyword.function	"fn"
+function	"first"
+punctuation.bracket	"("
+punctuation.bracket	")"
+operator	"->"
+type.builtin	"Option"
+punctuation.bracket	"<"
+type.builtin	"u8"
+punctuation.bracket	">"
+punctuation.bracket	"{"
+variable	"x"
+punctuation.bracket	"}"
+=== rust #any-of? "Result" in styx/crates/styx-lsp/src/cache.rs
+type Shared = «Result»<u8, Error>;
+---
+keyword.storage.type	"type"
+type	"Shared"
+operator	"="
+type.builtin	"Result"
+punctuation.bracket	"<"
+type.builtin	"u8"
+punctuation.delimiter	","
+type	"Error"
+punctuation.bracket	">"
+punctuation.delimiter	";"
+=== rust #any-of? "Some"
+fn first() { «Some»(x) }
+---
+keyword.function	"fn"
+function	"first"
+punctuation.bracket	"("
+punctuation.bracket	")"
+punctuation.bracket	"{"
+type.enum.variant.builtin	"Some"
+punctuation.bracket	"("
+variable	"x"
+punctuation.bracket	")"
+punctuation.bracket	"}"
+=== markdown+c error recovery across the ranges of a quoted block, in styx/docs/content/reference/spec/parser.md
+> ```c
+> spec.selector.matchLabels app>web tier>frontend
+> /// styx
+> // Canonical
+>   selector {
+>     matchLabels {
+>   }
+> }
+> ```
+---
+punctuation.special	"> "
+punctuation.bracket	"```"
+label	"c"
+punctuation.special	"> "
+variable	"spec"
+punctuation.delimiter	"."
+variable.other.member	"selector"
+punctuation.delimiter	"."
+variable.other.member	"matchLabels"
+variable	"app"
+operator	">"
+variable	"web"
+variable	"tier"
+operator	">"
+variable	"frontend"
+punctuation.special	"> "
+comment	"/// styx"
+punctuation.special	"> "
+comment	"// Canonical"
+punctuation.special	"> "
+variable	"selector"
+punctuation.bracket	"{"
+punctuation.special	"> "
+type	"matchLabels"
+punctuation.bracket	"{"
+punctuation.special	"> "
+punctuation.bracket	"}"
+punctuation.special	"> "
+punctuation.bracket	"}"
+punctuation.special	"> "
+punctuation.bracket	"```"
