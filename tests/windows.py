@@ -114,6 +114,10 @@ def check_boundaries(work):
     text = "one\r\ntwo\r\nthree\r\n"
     cases = []
     for ranges, keys in [
+        ([[0, 0]], "l<A-s>gjCymm;2wi<backspace><esc>("),
+        ([[0, 1], [5, 3]], "2w~ygj~Rxi<backspace><esc>"),
+        ([[17, 17]], "2o}X<down><tab><S-backspace><home><esc>uU"),
+        ([[17, 17]], "2o<down><C-h><A-backspace><esc>"),
         ([[17, 17]], "2o<down>u<C-u><C-h>}<home><esc>uuU"),
         ([[17, 17]], "2o<right><C-h><C-u><backspace><C-s><esc>"),
         ([[8, 8]], "wn<C-x><A-;>o<esc>Ci<backspace><esc>,y<esc>"),

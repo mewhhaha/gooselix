@@ -146,6 +146,7 @@ python3 scripts/differential.py ../helix --commands --windows --random 40000 --s
 python3 scripts/differential.py ../helix --commands --windows --random 12000 --seed 50004 --insert 6800 --insert-seed 83411
 python3 scripts/differential.py ../helix --commands --windows --random 31000 --seed 114407 --insert 31000 --insert-seed 118745 --jobs 2
 python3 scripts/differential.py ../helix --commands --windows --random 34000 --seed 1552047 --insert 34000 --insert-seed 1788869 --jobs 2
+python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 801689 --insert 48000 --insert-seed 1234892 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares the final text, directed ranges, primary selection, mode, status message, error flag, language, selected register, modified flag, pane count, buffer count and active buffer index. The inputs include 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -182,7 +183,9 @@ The twelfth command matched all twelve fields for all 80,990 sessions. The run r
 
 The thirteenth command matched all twelve fields for 86,989 sessions. The Rust editor hit a grapheme assertion in one other session, after opening lines, moving right and deleting across a CRLF with the whole document selected backwards.
 
-The offline suite also checks all twenty inputs where the source editor panicked. Three additional checks follow the reversed CRLF selection through the original insertion, undo and a second redo. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
+The fourteenth command matched 111,986 sessions across all twelve fields. One search result matched on retry due to the order of alternatives. Four CRLF examples triggered the grapheme assertion in Rust.
+
+The offline suite also checks all twenty-four inputs where the source editor panicked. Three additional checks follow the reversed CRLF selection through the original insertion, undo and a second redo. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 
 The exit-status suite checks 54 invocations of `:cquit` and `:cquit!` in a terminal and through `--keys`. The editor parses a signed 32-bit integer, falls back to one if it is missing or invalid, and preserves the code if unsaved changes initially prevent quitting. Use `:cq -- -1` to pass a negative number. Linux reports the low eight bits to the shell. Run `python3 -B tests/exit_status.py --reference ../helix/target/debug/hx` to exercise the fork in a terminal too.
 
