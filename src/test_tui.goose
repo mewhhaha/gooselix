@@ -322,7 +322,7 @@ fn test_input() {
     assert(tui::decode("\x1b[4",false,key) == 0);
     assert(tui::decode("\x1b[At",false,key) == 3 && key == "up");
     assert(tui::decode("\xe2\x82",false,key) == 0);
-    assert(tui::decode("\xe2\x82x",false,key) == 2 && key == "�");
+    assert(tui::decode("\xe2\x82x",false,key) == 2 && key.len == 0);
     assert(tui::decode("\x1b\x1b",true,key) == 1 && key == "esc");
     var decoder = tui::InputDecoder {};
     for event in [paste,"\x1b]10;rgb:0/1/aA23\x07","\x1b]4;1;rgb:0/1/2\x1b\\",

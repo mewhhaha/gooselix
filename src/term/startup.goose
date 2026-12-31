@@ -6,6 +6,7 @@ import core.transaction;
 import core.selection;
 import core.syntax;
 import platform.linux;
+import stdx.debug;
 import stdx.path;
 import stdx.fs;
 import view.document;
@@ -56,7 +57,14 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     var n = 0;
     for file,i in opts.files {
         if i == 0 && directory { continue; }
-        if path::directory(file.path) { fail(e,"To open a directory pass it as the first argument"); return false; }
+        if path::directory(file.path) {
+            var problem: u8[>..] = [];
+            problem.append("expected a path to file, but found a directory: ");
+            debug::quoted(problem,file.path);
+            problem.append(". (to open a directory pass it as first argument)");
+            fail(e,problem);
+            return false;
+        }
         let meta = path::metadata(file.path);
         if meta.exists && !path::regular(meta) { continue; }
         let size = e.docs.len;

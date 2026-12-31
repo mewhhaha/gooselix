@@ -42,12 +42,12 @@ fn character(key: u8[>..]&, cp: i64, bits: i64) {
 }
 
 // UTF-8 input can cross read boundaries. Incomplete scalars wait for more
-// bytes. Invalid input consumes only the bad prefix, never the following key.
+// bytes. termina drops malformed input. Unlike it, keep the following key.
 fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64, shifted: bool&) -> i64 {
     let c: i64 = bytes[0];
     if c < 128 { shifted = hx::char_is_uppercase(c); character(key, c, bits); return 1; }
     var n = 1;
-    var cp = 0xfffd;
+    var cp = 0;
     var lo = 0x80;
     var hi = 0xbf;
     if c >= 0xc2 && c <= 0xdf { n = 2; cp = c & 31; }
@@ -59,13 +59,10 @@ fn decode_char(bytes: const u8[:], final: bool, key: u8[>..]&, bits: i64, shifte
         n = 4; cp = c & 7;
         if c == 0xf0 { lo = 0x90; }
         if c == 0xf4 { hi = 0x8f; }
-    }
+    } else { return 1; }
     for i in 1..n {
         if i >= bytes.len && !final { return 0; }
-        if i >= bytes.len || bytes[i] < lo || bytes[i] > hi {
-            character(key, 0xfffd, bits);
-            return i;
-        }
+        if i >= bytes.len || bytes[i] < lo || bytes[i] > hi { return i; }
         let b: i64 = bytes[i];
         cp = cp * 64 + (b & 63);
         lo = 0x80; hi = 0xbf;
