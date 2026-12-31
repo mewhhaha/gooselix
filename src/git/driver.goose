@@ -76,13 +76,13 @@ fn load_drivers(d: Filters&, repo: Repo&, c: const Config&, programs: bool, erro
     }
     if d.list.len == 0 { return true; }
     add_variable(d,"GIT_DIR",repo.git_dir);
-    if repo.has_work_dir { add_variable(d,"GIT_WORK_TREE",repo.work_dir); }
+    let namespace_name,named = config_string(c,"gitoxide.core.refsNamespace");
+    if named { add_variable(d,"GIT_NAMESPACE",namespace_name); }
     let replace = config_bool(c,"core.useReplaceRefs");
     if replace == Setting.On || replace == Setting.Off {
         add_variable(d,"GIT_NO_REPLACE_OBJECTS",if replace == Setting.On { "0" } else { "1" });
     }
-    let namespace_name,named = config_string(c,"gitoxide.core.refsNamespace");
-    if named { add_variable(d,"GIT_NAMESPACE",namespace_name); }
+    if repo.has_work_dir { add_variable(d,"GIT_WORK_TREE",repo.work_dir); }
     true
 }
 
@@ -116,6 +116,30 @@ fn shell_script(command: const u8[:]) -> bool {
     hx::valid_bytes(command) < command.len
 }
 
+fn quote_text(text: const u8[:], out: u8[>..]&) {
+    out.push('"');
+    for c in text {
+        if c == '"' || c == '\\' { out.push('\\'); }
+        if c == '\n' { out.append("\\n"); } else if c == '\t' { out.append("\\t"); } else { out.push(c); }
+    }
+    out.push('"');
+}
+
+// Name a command with its variables, as gix does in its messages.
+fn describe_command(d: const Filters&, command: const u8[:], out: u8[>..]&) {
+    for variable in split(d.variables,0) {
+        let name,value,ok = split_once(variable,'=');
+        if !ok { continue; }
+        format(out,name,"=");
+        quote_text(value,out);
+        out.push(' ');
+    }
+    if !shell_script(command) { quote_text(command,out); return; }
+    out.append("\"/bin/sh\" \"-c\" ");
+    quote_text(command,out);
+    out.append(" \"sh\"");
+}
+
 // Commands start in the directory of the editor. The signal that ends a
 // status task ends them as well.
 fn start_driver(d: Filters&, command: const u8[:], error: u8[>..]&) -> i64 {
@@ -123,7 +147,10 @@ fn start_driver(d: Filters&, command: const u8[:], error: u8[>..]&) -> i64 {
     if shell_script(command) { format(arguments,"-c\0",command,"\0sh\0"); }
     let program = if arguments.len > 0 { "/bin/sh" } else { command };
     let handle = proc::spawn(program,arguments,"",false,proc::Mode.Filter,d.variables);
-    if handle <= 0 { format(error,"Failed to spawn driver: ",command); }
+    if handle <= 0 {
+        error.append("Failed to spawn driver: ");
+        describe_command(d,command,error);
+    }
     handle
 }
 
@@ -186,7 +213,9 @@ fn run_command(d: Filters&, command: const u8[:], required: bool, input: const u
     proc::release(handle);
     let code = unix::wait_child(pid,true);
     if !sent || status < 0 || (required && code != 0) {
-        format(error,"Driver process ",command," failed");
+        error.append("Driver process ");
+        describe_command(d,command,error);
+        error.append(" failed");
         return Applied.Failed;
     }
     if d.input.len > unix::document_limit()-out.len { let _ = too_large(error); return Applied.Failed; }
