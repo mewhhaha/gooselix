@@ -4,11 +4,13 @@
 namespace svc;
 
 import lsp.commands;
+import lsp.reports;
+import lsp_types.responses;
 
 struct ActionHint {
     enabled: bool = false, visible: bool = false, found: bool = false,
     version: i64 = -1, start: i64 = -1, end: i64 = -1,
-    revision: i64 = -1, context: i64 = 2,
+    revision: i64 = -1, reports: i64 = 0, context: i64 = 2,
     timer: event::Debounce = event::Debounce {},
     waiting: bool = false,
 }
@@ -47,13 +49,28 @@ fn action_hint(enabled: bool) -> bool {
 fn receive_action_hint(r: rpc::Request, items: json::WireNode?) {
     if !automatic_action.waiting || r.context != automatic_action.context { return; }
     var item .= rpc::first(items);
+    var found = false;
     while item {
-        if !rpc::nonnull(json::member(item, "disabled")) {
-            automatic_action.found = true;
-            return;
-        }
+        // One malformed action fails the server's whole answer.
+        if !lsp::code_action(item) { return; }
+        found = found || !rpc::nonnull(json::member(item, "disabled"));
         item .= item.next;
     }
+    if found { automatic_action.found = true; }
+}
+
+// Changes with any report about the document. Reports about other files
+// leave its actions alone.
+fn reports_changed() -> bool {
+    if automatic_action.revision == report_revision { return false; }
+    automatic_action.revision = report_revision;
+    var sum = 0;
+    for d in reports {
+        if report_file(d) == buffer.path { sum += d.generation; }
+    }
+    let changed = sum != automatic_action.reports;
+    automatic_action.reports = sum;
+    changed
 }
 
 fn poll_action_hints() {
@@ -67,7 +84,8 @@ fn poll_action_hints() {
     }
     let moved = automatic_action.version != buffer.version || automatic_action.start != focus_start ||
                 automatic_action.end != focus_end || hint_providers != servers;
-    if moved || automatic_action.revision != report_revision {
+    let reported = reports_changed();
+    if moved || reported {
         if automatic_action.waiting { let _ = wait_action_hints(true); }
         automatic_action.waiting = false;
         automatic_action.context++;
@@ -77,7 +95,6 @@ fn poll_action_hints() {
         automatic_action.version = buffer.version;
         hint_providers.clear();
         hint_providers.append(servers);
-        automatic_action.revision = report_revision;
         if moved && automatic_action.visible {
             automatic_action.visible = false;
             event::request_redraw(redraw);

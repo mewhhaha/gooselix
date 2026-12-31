@@ -163,6 +163,12 @@ fn diagnostic_lines(parts: TextLine[>..]&, message: const u8[:], room: i64,
     lines
 }
 
+// Until the cursor has rested on its line, the fork applies the lesser of both
+// filters. Its order starts with disable, then rises from hint to error.
+fn settling_filter(c: InlineDiagnostics) -> i64 {
+    if c.cursor_line == 0 || c.other_lines == 0 { 0 } else { max(c.cursor_line,c.other_lines) }
+}
+
 // Both scrolling and drawing must reserve exactly the same rows.
 // During movement the caller needs only the resulting height.
 fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:], labels: const u8[:],
@@ -175,7 +181,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
     let enabled = width >= minimum+c.prefix_len && width > c.prefix_len+1;
     layout.max_start = max(0,width-max(2,minimum)-c.prefix_len);
     let filter = if !enabled { 0 } else if !current { c.other_lines }
-                 else if expanded { c.cursor_line } else { min(c.cursor_line,c.other_lines) };
+                 else if expanded { c.cursor_line } else { settling_filter(c) };
     var line = DiagnosticLine { first: layout.notes.len, .. };
     var count = 0;
     var stack_severity = 4;

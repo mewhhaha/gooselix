@@ -240,6 +240,46 @@ def annotations(s):
     d.shows("xxxxone two")
 
 
+def action_hints(s):
+    """The marker needs an enabled action in a well-formed answer."""
+    d = Session(s, '[editor]\ngutters = ["code-action-hint", "spacer", "line-numbers"]\n')
+    marked = lambda: "\u22ee" in s.screen.row(0)
+    action = dict(title="fix")
+    for value, expected in (([action], True), (None, False), ([dict(action, disabled=dict(reason="no"))], False),
+                            ([dict(title="run", command="run")], True), ([action, 5], False), ([action], True)):
+        d.on("codeAction", value)
+        d.press("l" if s.screen.row(22).endswith("1:1") else "h")
+        time.sleep(0.4)
+        s.settle()
+        assert marked() == expected, (value, s.text())
+    # Reports about this document ask again, others don't.
+    requests = []
+    for name in ("b.probe", "main.probe"):
+        s.drain()
+        report = dict(uri=d.location(name, 0, 0, 0)["uri"], diagnostics=[dict(range=span(0, 0, 3), message="m")])
+        d.peer.raw(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics", params=report))
+        time.sleep(0.4)
+        s.settle()
+        requests.append(sum(m.get("method") == "textDocument/codeAction" for _, m in s.drain()))
+    assert requests == [0, 1], requests
+
+
+def diagnostic_lines(s):
+    """The more permissive filter applies until the cursor has rested on its line."""
+    d = Session(s, '[editor.inline-diagnostics]\ncursor-line = "hint"\nother-lines = "error"\n')
+    items = [dict(range=span(0, 0, 3), message="first", severity=2), dict(range=span(1, 0, 3), message="second", severity=3)]
+    d.peer.raw(dict(jsonrpc="2.0", method="textDocument/publishDiagnostics",
+                    params=dict(uri=d.location("main.probe", 0, 0, 0)["uri"], diagnostics=items)))
+    s.settle()
+    d.shows("\u2514\u2500first")
+    d.press("j")
+    d.shows("\u2514\u2500second")
+    # Insert mode never finishes the wait.
+    d.press("ik")
+    d.press("\x1b[A")
+    d.shows("\u2514\u2500first")
+
+
 def slow_format(s):
     """Saving waits for a formatter as long as the server's own timeout allows."""
     d = Session(s, languages=LANGUAGES.replace("[[language]]", "[[language]]\nauto-format = true"),
@@ -251,7 +291,8 @@ def slow_format(s):
     s.wait(lambda: (d.root / "main.probe").read_text().startswith("formatted one"), "save")
 
 
-CASES = [locations, late, renames, prepares, commands, exits, questions, documents, annotations, slow_format]
+CASES = [locations, late, renames, prepares, commands, exits, questions, documents, annotations,
+         action_hints, diagnostic_lines, slow_format]
 
 
 def main():
