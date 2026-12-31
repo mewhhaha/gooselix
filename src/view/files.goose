@@ -86,7 +86,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
     if meta.exists { doc.last_disk = meta; }
-    doc.readonly = disk::readonly(name,meta);
+    doc.readonly = disk::readonly(name);
     // An explicit charset determines the output encoding and clears
     // the output BOM flag. The decoder still honors a BOM on input.
     doc.bom = bom && preferred.len == 0;
@@ -194,7 +194,7 @@ fn reload(e: Editor&, all: bool = false) -> bool {
     let updated .= e.docs[e.doc];
     updated.last_disk = meta;
     updated.branch.saved = updated.branch.current;
-    updated.readonly = disk::readonly(doc.path,meta);
+    updated.readonly = disk::readonly(doc.path);
     // A BOM can select the decoder for this read. As in reload_text,
     // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));

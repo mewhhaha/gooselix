@@ -26,6 +26,7 @@ fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     if doc.path.len > 0 { remember_save(e,id); }
     doc.path.clear();
     doc.path.append(target);
+    doc.readonly = disk::readonly(doc.path);
     if e.config.editor_config { doc.editor_config = ec::lookup(doc.path); }
     detect(doc,contents);
     if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }

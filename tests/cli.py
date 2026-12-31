@@ -768,8 +768,12 @@ file-types = []
         self.assertEqual(path.read_bytes(), b"YXold\n")
         self.assertEqual((self.root / "alias").stat().st_ino, inode)
         path.chmod(0o444)
-        self.assertTrue(self.snapshot("iZ<esc>:w<ret>", "original")["error"])
-        self.assertEqual(path.read_bytes(), b"YXold\n")
+        # The mode does not bind root.
+        writable = os.access(path, os.W_OK)
+        result = self.snapshot("iZ<esc>:w<ret>", "original")
+        self.assertEqual(result["error"], not writable, result)
+        self.assertEqual(path.read_bytes(), b"ZYXold\n" if writable else b"YXold\n")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
         self.assertFalse(list(self.root.glob(".gooselix-*")))
 
     def test_save_link_chains_and_in_place(self):
@@ -831,6 +835,7 @@ file-types = []
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 result = json.loads(proc.stdout)
                 self.assertTrue(result["error"], result["status"])
+                self.assertEqual(result["status"], "File too large (os error 27)")
                 self.assertTrue(result["modified"])
                 self.assertGreater(len(result["text"]), 4096)
                 self.assertEqual(target.stat().st_ino, before.st_ino)
@@ -838,6 +843,12 @@ file-types = []
                 if linked:
                     self.assertEqual((self.root / (name + "-other")).read_bytes(), original)
                 self.assertFalse(list(self.root.glob(".gooselix-*")))
+
+    def test_failed_temporary_file(self):
+        # procfs lists writable files but cannot hold a temporary one.
+        result = self.snapshot(":w! /proc/self/comm<ret>".replace(" ", "<space>"))
+        self.assertTrue(result["error"])
+        self.assertRegex(result["status"], r'^No such file or directory \(os error 2\) at path "/proc/self/\.')
 
     def test_encoding(self):
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),

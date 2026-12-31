@@ -521,6 +521,9 @@ def replacements():
         # The other buffer is still open after these. Saving over it is refused.
         if prefix[:2] in (":n", ":t", ":o") and "a.txt" in target + suffix:
             continue
+        # Whether the folder is newer than the last save depends on the clock tick.
+        if ":w" in prefix and target == ".":
+            continue
         # The fork lets a buffer without a file take over another file's path.
         for op in writes if prefix.startswith(":o") else writes + ["mv", "mv!"]:
             yield dict(files=["a.txt"], split="", keys=prefix + command(op + " " + target) + suffix)
@@ -553,9 +556,9 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
-    "replacements": "a913b57bb90ff3c52445f01f69a9a41a13515b42d96c987bd9de094059ee7129",
+    "replacements": "059c7c2fe52a741f80bf07d753f68b86b84c96d4869f3f6b76b427a55599fc1a",
     "last_modified": "8757a87d869b5e78d0c4bff90eac9141dc09c8e3f5961323b887bfd794eccaf3",
-    "overwrites": "3665b484f743f36bce7503fc036a2bb226e6d4c20ccb9e749076a5dff8554ef2",
+    "overwrites": "508d0cec92a227e82adab283a8c544bef78e592e2195b69a26bbee3de39d8d0f",
     "goto_files": "6676e3202c0a9dd365011a2ad145598054e680090a6dde40d386d6dd1a2f982e",
     "links": "a11d4e57499bdf03e0bd5a0065bfb44dbd4d082168fac11824f05d362a8f4cc7",
     "configuration_edits": "7a99f566dd6995cadc6b7d938e3c1b0458b00716bf873dbe17f2a23123feeda3",

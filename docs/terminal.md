@@ -448,7 +448,7 @@ explicit EditorConfig charset, the loader runs the [encoding detector](core.md)
 on the first 8 KiB. Short samples can be ambiguous. A malformed sequence
 in the chosen encoding displays as U+FFFD (�). Use `:encoding` to see the current name or
 `:encoding LABEL` to set the encoding for the next write. A character
-that cannot be represented causes a save error and leaves the file intact.
+that it cannot represent is written as a decimal character reference.
 
 ## Custom clipboard commands
 

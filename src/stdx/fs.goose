@@ -5,8 +5,11 @@ import os;
 import stdx.path;
 import platform.linux;
 
-fn readonly(name: const u8[:], meta: path::Metadata) -> bool {
-    return meta.exists && ((meta.mode & 0x92) == 0 || unix::hx_access(name,2) < 0);
+// helix-stdx/src/faccess.rs::readonly. The mode bits do not stop a user
+// with CAP_DAC_OVERRIDE, such as root.
+fn readonly(name: const u8[:]) -> bool {
+    let status = unix::hx_access(name,2);
+    return status < 0 && status != -2;
 }
 
 fn same(a: path::Metadata, b: path::Metadata) -> bool {
@@ -60,9 +63,20 @@ fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> bool {
     }
 }
 
-fn synced(fd: i64, in_place: bool) -> bool {
+fn sync(fd: i64, in_place: bool) -> i64 {
     let code = unix::hx_fsync(fd);
-    return code == 0 || (in_place && code == -95); // EOPNOTSUPP
+    return if in_place && code == -95 { 0 } else { code }; // EOPNOTSUPP
+}
+
+fn write(fd: i64, data: const u8[:]) -> i64 {
+    var at = 0;
+    while at < data.len {
+        let n = unix::hx_write(data[at..],fd);
+        if n < 0 { return n; }
+        if n == 0 { return -5; } // EIO
+        at += n;
+    }
+    return 0;
 }
 
 fn temporary(name: const u8[:], suffix: const u8[:], tmp: u8[>..]&) -> i64 {
@@ -73,7 +87,7 @@ fn temporary(name: const u8[:], suffix: const u8[:], tmp: u8[>..]&) -> i64 {
         let fd = unix::hx_open(tmp,194,384);
         if fd != -17 { return fd; }
     }
-    return -1;
+    return -17;
 }
 
 fn discard(tmp: const u8[:], expected: path::Metadata) {
@@ -82,37 +96,56 @@ fn discard(tmp: const u8[:], expected: path::Metadata) {
 
 // helix-stdx/src/faccess.rs::copy_metadata. If we cannot restore the old
 // group, the new group gets only the permissions granted to everyone.
-fn copy_metadata(fd: i64, original: path::Metadata, temp: path::Metadata) -> bool {
+fn copy_metadata(fd: i64, original: path::Metadata, temp: path::Metadata) -> i64 {
     var mode = original.mode & 0x1ff;
     if original.exists && original.gid != temp.gid && unix::hx_fchgrp(fd,original.gid) != 0 {
         mode = (mode & 0x1c7) | ((mode & 7) << 3);
     }
-    return unix::hx_fchmod(fd,mode) == 0;
+    return unix::hx_fchmod(fd,mode);
 }
 
-fn replace(name: const u8[:], data: const u8[:], meta: path::Metadata) -> bool {
+fn replace(name: const u8[:], data: const u8[:], meta: path::Metadata, err: u8[>..]&) -> bool {
     var tmp: u8[>..] = [];
     let fd = temporary(name,"",tmp);
-    if fd < 0 { return false; }
-    let temp = path::descriptor(fd);
-    let ok = temp.exists && unix::write_all(fd,data) && copy_metadata(fd,meta,temp) && synced(fd,false);
-    let closed = unix::hx_close(fd);
-    let current = path::metadata(name,false);
-    if !ok || closed != 0 || !same(meta,current) || meta.links != current.links ||
-       !path::same_file(temp,path::metadata(tmp,false)) || unix::hx_replace(tmp,name) != 0 {
-        discard(tmp,temp);
+    if fd < 0 {
+        path::os_error(err,fd);
+        format(err," at path \"",tmp,"\"");
         return false;
     }
-    return true;
+    let temp = path::descriptor(fd);
+    var status = write(fd,data);
+    if status == 0 { status = copy_metadata(fd,meta,temp); }
+    if status == 0 { status = sync(fd,false); }
+    let closed = unix::hx_close(fd);
+    if status == 0 { status = closed; }
+    let current = path::metadata(name,false);
+    if status == 0 && (!same(meta,current) || meta.links != current.links) {
+        err.append(EXTERNAL_CHANGE);
+    } else {
+        if status == 0 { status = unix::hx_replace(tmp,name); }
+        if status == 0 { return true; }
+        path::os_error(err,status);
+    }
+    discard(tmp,temp);
+    return false;
 }
 
-fn copy_bytes(source: i64, dest: i64) -> bool {
+fn copy_bytes(source: i64, dest: i64) -> i64 {
     var chunk: u8[65536] = [0;65536];
     loop {
         let n = unix::hx_read(chunk[..],source);
-        if n <= 0 { return n == 0; }
-        if !unix::write_all(dest,chunk[..n]) { return false; }
+        if n <= 0 { return n; }
+        let status = write(dest,chunk[..n]);
+        if status < 0 { return status; }
     }
+}
+
+fn restore(source: i64, fd: i64) -> i64 {
+    var status = unix::hx_rewind(source);
+    if status == 0 { status = unix::hx_rewind(fd); }
+    if status == 0 { status = unix::hx_ftruncate(fd,0); }
+    if status == 0 { status = copy_bytes(source,fd); }
+    return if status == 0 { sync(fd,true) } else { status };
 }
 
 fn matches_open(fd: i64, name: const u8[:], meta: path::Metadata) -> bool {
@@ -124,7 +157,7 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
     // Open the target without truncation. Back up hard links and indirect
     // symlinks in bounded chunks and restore through the same descriptor.
     let fd = unix::hx_open(name,if backup { 0x20802 } else { 0x20801 },0);
-    if fd < 0 { return false; }
+    if fd < 0 { path::os_error(err,fd); return false; }
     var tmp: u8[>..] = [];
     var copy = -1;
     var saved = path::Metadata {};
@@ -137,24 +170,31 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
             if !keep { discard(tmp,saved); }
         }
     }
-    if !matches_open(fd,name,meta) { return false; }
+    if !matches_open(fd,name,meta) { err.append(EXTERNAL_CHANGE); return false; }
     if backup {
         copy = temporary(name,".bck",tmp);
-        if copy >= 0 { saved = path::descriptor(copy); }
-        if !saved.exists || !copy_bytes(fd,copy) || !synced(copy,true) || unix::hx_rewind(fd) != 0 {
-            err.append("Could not back up file before writing");
-            return false;
+        var status = min(copy,0);
+        if copy >= 0 {
+            saved = path::descriptor(copy);
+            status = copy_bytes(fd,copy);
         }
+        if status == 0 { status = sync(copy,true); }
+        if status == 0 { status = unix::hx_rewind(fd); }
+        if status < 0 { path::os_error(err,status); return false; }
     }
-    if !matches_open(fd,name,meta) || unix::hx_ftruncate(fd,0) != 0 { return false; }
-    if unix::write_all(fd,data) && synced(fd,true) {
+    if !matches_open(fd,name,meta) { err.append(EXTERNAL_CHANGE); return false; }
+    var status = unix::hx_ftruncate(fd,0);
+    if status == 0 { status = write(fd,data); }
+    if status == 0 { status = sync(fd,true); }
+    if status == 0 {
         closed = true;
-        if unix::hx_close(fd) == 0 { return true; }
+        status = unix::hx_close(fd);
+        if status == 0 { return true; }
     }
-    if backup && (closed || unix::hx_rewind(copy) != 0 || unix::hx_rewind(fd) != 0 ||
-                  unix::hx_ftruncate(fd,0) != 0 || !copy_bytes(copy,fd) || !synced(fd,true)) {
+    path::os_error(err,status);
+    if backup && (closed || restore(copy,fd) < 0) {
         keep = true;
-        format(err,"Write failed. Original backed up at ",tmp);
+        format(err,". Original backed up at ",tmp);
     }
     return false;
 }
@@ -172,7 +212,7 @@ fn changed(meta: path::Metadata, expected: path::Metadata) -> bool {
 // Why Helix would not replace this destination, in the order of its checks.
 fn refusal(name: const u8[:], meta: path::Metadata, expected: path::Metadata, force: bool) -> const u8[:] {
     if !force && changed(meta,expected) { return EXTERNAL_CHANGE; }
-    if readonly(name,meta) { return "Path is read only"; }
+    if readonly(name) { return "Path is read only"; }
     return if path::directory(meta) { "Is a directory (os error 21)" } else { "" };
 }
 
@@ -180,18 +220,26 @@ fn refusal(name: const u8[:], meta: path::Metadata, expected: path::Metadata, fo
 fn special(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
     let fd = unix::hx_open(name,0x80241,438); // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
     if fd < 0 { path::os_error(err,fd); return false; }
-    var status = 0;
-    var at = 0;
-    while at < data.len && status >= 0 {
-        status = unix::hx_write(data[at..],fd);
-        at += max(0,status);
-    }
-    if status >= 0 { status = unix::hx_fsync(fd); }
-    if status == -95 { status = 0; } // EOPNOTSUPP
+    var status = write(fd,data);
+    if status == 0 { status = sync(fd,true); }
     let closed = unix::hx_close(fd);
     if status == 0 { status = closed; }
     if status < 0 { path::os_error(err,status); }
     return status == 0;
+}
+
+fn write_new(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
+    let fd = unix::hx_open(name,193,438);
+    if fd < 0 { path::os_error(err,fd); return false; }
+    let created = path::descriptor(fd);
+    var status = write(fd,data);
+    if status == 0 { status = sync(fd,true); }
+    let closed = unix::hx_close(fd);
+    if status == 0 { status = closed; }
+    if status == 0 { return true; }
+    path::os_error(err,status);
+    discard(name,created);
+    return false;
 }
 
 fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
@@ -206,8 +254,7 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
             if force { path::os_error(err,status); }
             else { err.append(MISSING_PARENT); }
         } else {
-            let access = unix::hx_access(name,2);
-            if access < 0 && access != -2 { err.append("Path is read only"); }
+            if readonly(name) { err.append("Path is read only"); }
             else { err.append("Cannot resolve file path"); }
         }
         return false;
@@ -222,22 +269,9 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
     let reason = refusal(target,meta,expected,force);
     if reason.len > 0 { err.append(reason); return false; }
     if meta.exists && !path::regular(meta) { return special(target,data,err); }
-    if !meta.exists {
-        let fd = unix::hx_open(target,193,438);
-        if fd >= 0 {
-            let created = path::descriptor(fd);
-            let ok = unix::write_all(fd,data) && synced(fd,true);
-            if unix::hx_close(fd) == 0 && ok { return true; }
-            discard(target,created);
-        }
-    } else if atomic && meta.links == 1 && depth <= 1 {
-        if replace(target,data,meta) { return true; }
-    } else {
-        if in_place(target,data,meta,atomic,err) { return true; }
-        if err.len > 0 { return false; }
-    }
-    format(err,"Failed to write ",name);
-    return false;
+    if !meta.exists { return write_new(target,data,err); }
+    if atomic && meta.links == 1 && depth <= 1 { return replace(target,data,meta,err); }
+    return in_place(target,data,meta,atomic,err);
 }
 
 // LSP CreateFile has a distinct lifecycle. The new empty file exists
