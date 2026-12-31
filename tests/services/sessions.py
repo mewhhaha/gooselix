@@ -17,6 +17,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 
 
+def expect_eof(name):
+    # The server may wait for its input stream to close before exiting.
+    assert sys.stdin.buffer.read(1) == b""
+    (Path(os.environ["GOOSELIX_TEST_SESSIONS"]) / (name + ".eof")).touch()
+
+
 def language(name, log):
     current = Path.cwd()
     uri = (current / "main.xyz").as_uri()
@@ -60,11 +66,16 @@ def language(name, log):
         elif method == "textDocument/didClose":
             assert text is not None
             text = None
+            if name == "peer1":
+                # Simulate final work ahead of shutdown on a busy server.
+                time.sleep(0.15)
         elif method == "shutdown":
             assert text is None
             if not name.startswith("peer"):
                 send(None)
         elif method == "exit":
+            if name == "peer2":
+                expect_eof(name)
             # Simulate several hung servers that never answer Shutdown
             # or honor SIGTERM. The parent must reap the entire batch.
             if name in {"peer0", "peer3", "peer6"}:
@@ -95,6 +106,8 @@ def debugger(index, log):
         elif command == "disconnect":
             assert message["arguments"]["terminateDebuggee"]
             reply(message)
+            if index == 2:
+                expect_eof("adapter2")
             if index in {1, 4}:
                 time.sleep(3)
             return
@@ -145,6 +158,7 @@ args = ["-B", {json.dumps(peer)}, "{name}"]
                 continue
             raise AssertionError(f"Child {name} survived shutdown")
         result.check_returncode()
+        assert {file.stem for file in root.glob("*.eof")} == {"peer2", "adapter2"}
         assert len(logs) == 23, logs  # 8 roots + 1 reopened, 7 providers, 7 debuggers.
         assert sum("textDocument/didSave" in text for text in logs.values()) == 15, logs
 

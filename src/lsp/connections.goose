@@ -193,21 +193,29 @@ fn begin_close(c: Connection) {
     lsp::reset(c.files);
 }
 
-fn close_connections(clients: Connection[:], only: const u8[:] = "") {
-    var batch: rpc::Closing[>..] = [];
+fn queue_close(clients: Connection[:], only: const u8[:], batch: rpc::Closing[>..]&) {
     for c in clients {
         if !matches_server(only, svc_pool::bytes(c.client.name)) { continue; }
         begin_close(c);
         batch.push(rpc::Closing { wire: c.wire, .. });
     }
+}
+
+fn close_connections(clients: Connection[:], only: const u8[:] = "") {
+    var batch: rpc::Closing[>..] = [];
+    queue_close(clients,only,batch);
     rpc::close_many(batch);
 }
 
 fn close_connection(c: Connection) { close_connections([c]); }
 
 fn stop_servers() {
-    let diagnostics .= edit_diagnostics();
     close_connections(connections);
+    reset_servers();
+}
+
+fn reset_servers() {
+    let diagnostics .= edit_diagnostics();
     for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);
     remove_reports(-1);

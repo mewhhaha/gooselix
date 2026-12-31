@@ -181,7 +181,7 @@ fn disconnect(t: Transport&) {
 // After flush, allow a scheduling window for work already ahead of Exit
 // (for example processing the last didSave/didClose). A peer closing the
 // stream ends its wait immediately. No reply is required for shutdown.
-struct Closing { wire: Transport&, launcher: i64 = 0 }
+struct Closing { wire: Transport&, launcher: i64 = 0, sealed: bool = false }
 
 fn close_many(batch: Closing[:], grace: i64 = 100) {
     if batch.len == 0 { return; }
@@ -197,7 +197,7 @@ fn close_many(batch: Closing[:], grace: i64 = 100) {
         var open = false;
         var pending = false;
         var progress = false;
-        for entry in batch {
+        for &entry in batch {
             let t .= entry.wire;
             if t.handle <= 0 || t.failed || t.eof { continue; }
             if queued(t) {
@@ -208,6 +208,13 @@ fn close_many(batch: Closing[:], grace: i64 = 100) {
                     let current = packets(t)[t.next];
                     if t.more_output || current.pos != previous.pos || current.offset != previous.offset { progress = true; }
                 } else { progress = true; }
+            }
+            // No packets can follow Exit or Disconnect. Signal EOF as
+            // soon as this endpoint's final byte is out, even if another
+            // server is blocked. Continue draining replies until it exits.
+            if !entry.sealed && !queued(t) {
+                proc::close_input(t.handle);
+                entry.sealed = true;
             }
             // Drain stdout and stderr together. A server may send enough
             // late output to block the final write into its stdin.

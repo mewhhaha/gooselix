@@ -284,9 +284,8 @@ fn reset() {
     }
 }
 
-fn shutdown() {
+fn begin_shutdown(batch: rpc::Closing[>..]&) {
     release_terminals();
-    var batch: rpc::Closing[>..] = [];
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
         if !running() { continue; }
@@ -295,10 +294,19 @@ fn shutdown() {
                 "{\"terminateDebuggee\":true}"
             } else { "{\"terminateDebuggee\":false}" });
         }
-        batch.push(rpc::Closing { wire(), session().launcher });
+        batch.push(rpc::Closing { wire:wire(), launcher:session().launcher, .. });
         session().launcher = 0;
     }
+}
+
+fn shutdown() {
+    var batch: rpc::Closing[>..] = [];
+    begin_shutdown(batch);
     rpc::close_many(batch, 80);
+    finish_shutdown();
+}
+
+fn finish_shutdown() {
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
         if running() { reset(); }

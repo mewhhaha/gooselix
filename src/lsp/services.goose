@@ -251,9 +251,17 @@ fn stop() {
     clear_groups();
     clear_links();
     reset_link_requests();
-    dap::shutdown();
+    // Queue every final message before waiting on any one child.
+    // Debuggers and language servers share one write deadline and
+    // process grace period. A peer can finish as soon as its pipe drains.
+    var batch: rpc::Closing[>..] = [];
+    dap::begin_shutdown(batch);
+    let adapters = batch.len;
     answer_prompt("");
-    stop_servers();
+    queue_close(connections,"",batch);
+    rpc::close_many(batch, if batch.len > adapters { 250 } else { 80 });
+    dap::finish_shutdown();
+    reset_servers();
     stop_word_index(true);
     path_work::cancel(true);
     publish_words();
