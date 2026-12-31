@@ -191,6 +191,8 @@ Workers receive edits in order, cancel obsolete lookups and return only the late
 
 When ranking a single fuzzy pattern, the matcher keeps a 64-entry cache of character properties for non-ASCII labels. It recomputes grapheme boundaries for each label. Combining marks, emoji sequences, Indic conjuncts and CRLF therefore keep their original positions. Changing the query clears the cache.
 
+The menu remembers up to 64 bytes of one prefix that reached the maximum score for the current query. An identical prefix can reuse the score when the match survives Nucleo’s second case-folding pass. For a one-character query the cache includes the first scalar of the next grapheme to preserve the exact-match bonus on shorter labels. A Unicode query needs a non-ASCII grapheme base in the prefix. Attached marks on ASCII bases may switch the label to byte scoring, so those prefixes use the full matcher. Pickers continue to compute the full label length for tie breaking.
+
 Run `make bench-completions` to measure ranking of 50,000 cached server options for each of 40 queries. The four lists use ASCII names, accented Latin and Greek names, Japanese identifiers, and a mixture of naming conventions. The timer excludes server transport and decoding. It reports the fastest of three runs following one warm-up, in microseconds. The test compares every ranked index with the full traceback scorer and a comparison sort.
 
 Run `make bench-words` to compare serial and two-worker scoring of 150,000 distinct labels. `GOOSELIX_BENCH_WORKERS=4 make bench-words` requests four workers. This local benchmark times each query and checks every returned page against the serial results.

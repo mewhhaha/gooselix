@@ -310,7 +310,7 @@ fn ranked<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
     candidates(query,cancel_fd) { id, raw =>
         let value = label(id);
         if value != query {
-            let score = fuzzy::score(matcher,value);
+            let score = completion::filter_score(matcher,value);
             if score >= 0 {
                 offer(entries,Candidate {id,score/divisor,raw});
             }

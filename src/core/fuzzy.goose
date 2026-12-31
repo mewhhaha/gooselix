@@ -42,6 +42,8 @@ root struct Matcher {
     paths: bool = false,
     prefer_prefix: bool = false,
     completion: bool = false,
+    menu_prefix: u8[..64] = [],
+    last_miss: i64 = -1,
     length: i64 = 0,
 }
 
@@ -142,6 +144,8 @@ fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = tr
     m.atoms.clear();
     m.paths = paths;
     m.completion = false;
+    m.menu_prefix.clear();
+    m.last_miss = -1;
     if !syntax { add_atom(m,query,false); return; }
     var start = 0;
     for ch,i in query {

@@ -45,6 +45,7 @@ fn mappings() {
 fn score_inputs() {
     var lines: u8[>..] = [];
     var matcher = fuzzy::Matcher {};
+    var previous: u8[>..] = [];
     let av = args();
     if av[1] == "--mappings" { mappings(); return; }
     if av[1] == "--ranking" { rank_inputs(); return; }
@@ -56,8 +57,14 @@ fn score_inputs() {
         let query,label,ok = split_once(line,'\t');
         if !ok { continue; }
         if av[1] == "--completion" {
-            completion::prepare_filter(matcher,query);
-            print(fuzzy::score(matcher,label));
+            if !matcher.completion || query != previous {
+                completion::prepare_filter(matcher,query);
+                previous.clear();
+                previous.append(query);
+            }
+            let fast = completion::filter_score(matcher,label);
+            assert(fast == fuzzy::score(matcher,label));
+            print(fast);
             continue;
         }
         let paths = av[1] == "--path-indices";
@@ -239,6 +246,43 @@ fn prefix_scores() {
     }
 }
 
+fn menu_prefixes() {
+    var m = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    completion::prepare_filter(m,"cafe");
+    assert(completion::filter_score(m,"CaféWord") == 122 && m.menu_prefix == "Café");
+    assert(completion::filter_score(m,"Caféπ") == 122);
+    completion::prepare_filter(m,"示");
+    assert(m.menu_prefix.len == 0);
+    assert(completion::filter_score(m,"示例") == 36 && m.menu_prefix == "示例");
+    assert(completion::filter_score(m,"示") == 44);
+    assert(completion::filter_score(m,"示́") == 44);
+    completion::prepare_filter(m,"K");
+    assert(completion::filter_score(m,"Kδ") == 36 && m.menu_prefix.len == 0);
+    assert(completion::filter_score(m,"Ka") == -1);
+    completion::prepare_filter(m,"ab");
+    assert(completion::filter_score(m,"ábδ") == 70 && m.menu_prefix.len == 0);
+    assert(completion::filter_score(m,"áb") < 70);
+    let parts = ["a","A","b","á","ß","ſ","ẞ","İ","e","É","é","Σ","ς","δ","ǆ","猫","👩‍⚕️","👍","ー","क्ष",
+                 "1","_","/"," ","\t","\r","\n","́"];
+    var pattern: u8[>..] = [];
+    for a in parts {
+        for b in parts {
+            pattern.clear();
+            format(pattern,a,b);
+            for query in [a,pattern[..]] {
+                completion::prepare_filter(m,query);
+                for tail in ["","aa","/a","µ","́","️","🐝","ςẞ","い\r\n","🏽","‍क","é","foo𝒇"] {
+                    label.clear();
+                    format(label,pattern,tail);
+                    let fast = completion::filter_score(m,label);
+                    assert(fast == fuzzy::score(m,label,true));
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     single_tests();
@@ -246,6 +290,7 @@ fn main() {
     single_line_tests();
     sparse_tests();
     prefix_scores();
+    menu_prefixes();
     stream_tests();
     rank_tests();
     cancel_tests();

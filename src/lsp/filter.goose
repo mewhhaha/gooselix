@@ -323,7 +323,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
     }
     while !completion_batch.overflow && completion_batch.scored < staged_options.len {
         let item .= staged_options[completion_batch.scored];
-        item.score = fuzzy::score(staged_matcher, staged_data[item.filter.a..item.filter.b]);
+        item.score = completion::filter_score(staged_matcher, staged_data[item.filter.a..item.filter.b]);
         let label = staged_data[item.label.a..item.label.b];
         let kind = lsp::completion_kind(item.kind);
         let at = staged_labels.len;

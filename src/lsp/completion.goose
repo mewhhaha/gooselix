@@ -239,7 +239,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         if letters != 0xffffffff && (option.letters & letters) != letters { option.matched = false; return; }
         let offset = if i == 0 { 0 } else { path_options[i-1].end as i64 };
         let label = path_names[offset..option.end];
-        let raw = fuzzy::score(matcher,label);
+        let raw = completion::filter_score(matcher,label);
         option.matched = raw >= 0;
         if raw < 0 { return; }
         include(i,raw);
@@ -354,7 +354,7 @@ fn score_provider(queue: CompletionQueue&, matcher: fuzzy::Matcher&, cursor: i64
             let display = lines.len > 0 && item.display.b > item.display.a && item.label == item.filter;
             let label = if display { lines[item.display.a..item.display.a + item.label.b - item.label.a] }
                         else { data[item.filter.a..item.filter.b] };
-            item.score = fuzzy::score(matcher, label, false, display);
+            item.score = completion::filter_score(matcher, label, display);
         }
         if item.score < 0 { return; }
         let value = item.score / divisor;
@@ -438,7 +438,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     var label: u8[>..] = [];
     for entry, i in local.items {
         let text = local.labels[entry.a..entry.b];
-        let raw = fuzzy::score(matcher, text);
+        let raw = completion::filter_score(matcher, text);
         if raw < 0 { continue; }
         let score = raw / divisor;
         candidates.push(Ranked { score, score <= cutoff, false, 1, (path_count + i) as u32, .. });
