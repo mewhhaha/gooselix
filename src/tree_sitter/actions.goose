@@ -76,7 +76,8 @@ fn reduce(p: Parser&, version: i64, action: ReduceAction, fragile: bool, ends_ex
             let other = p.s.slices[i];
             i += 1;
             let other_extras = without_extras(p,other);
-            let candidate = new_node(p.f,p.lang,action.symbol,p.s.popped[other.first..other_extras],action.production_id);
+            let children = p.s.popped[other.first..other_extras];
+            let candidate = new_node(p.f,p.lang,action.symbol,children,action.production_id);
             if select_tree(p,parent,candidate) {
                 release_popped(p,extras,past);
                 release(p.f,parent);

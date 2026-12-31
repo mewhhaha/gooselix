@@ -76,10 +76,10 @@ crate, unpacked beside the grammar sources:
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
 ```
 
-Four scanners differ on purpose or by accident of memory: `djot` reads
-uninitialized variables, `rst` overwrites the state that it restores, `jsonnet`
-keeps its state in globals across documents, and `earthfile` can loop forever
-in C, where the port gives up.
+A few scanners have undefined results in C. `djot` reads uninitialized
+variables. `jsonnet` keeps its state in globals across documents. On some
+broken input `earthfile` loops forever and `markdown` crashes, where the port
+gives up on the parse.
 
 `tests/tree_sitter_query.py` does the same for compiled queries, matches,
 captures and cursor limits, with good and broken queries. Every error has the
