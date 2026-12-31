@@ -38,7 +38,7 @@ def start(command, case, root):
         (config / "languages.toml").write_text(case["languages"])
     env = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "LANG": "C.UTF-8",
            "TERM": "xterm-256color", "COLORTERM": "truecolor",
-           "HELIX_RUNTIME": str(ROOT / "runtime"), "GOOSELIX_RUNTIME": str(ROOT / "runtime")}
+           "HELIX_RUNTIME": str(ROOT / "runtime"), "GOOSELIX_RUNTIME": str(ROOT / "runtime"), **case.get("env", {})}
     rows, columns = case.get("size", (24, 80))
     return Session([command, *case.get("args", ["a.txt"])], work, env, rows, columns)
 

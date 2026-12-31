@@ -1,5 +1,6 @@
 """A small terminal that keeps cells, styles, the cursor and terminal modes."""
 
+import base64
 import codecs
 import fcntl
 import os
@@ -12,11 +13,13 @@ import subprocess
 import termios
 import time
 import unicodedata
+import zlib
 
 MODIFIERS = {1: "b", 2: "d", 3: "i", 5: "k", 6: "K", 7: "r", 8: "h", 9: "s"}
 CLEARS = {22: "bd", 23: "i", 25: "kK", 27: "r", 28: "h", 29: "s"}
 STRING = re.compile(r"\x07|\x1b\\")
 CSI = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
+CELL = (10, 20)
 PLAIN = ("-", "-", "-", 0, "")
 
 
@@ -37,6 +40,7 @@ class Screen:
         self.modes, self.shape = {}, 0
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pending, self.queries = "", []
+        self.image, self.chunks = None, []
 
     def reset(self):
         self.color = {"f": "-", "b": "-", "u": "-"}
@@ -67,6 +71,8 @@ class Screen:
                 if not end:
                     break
                 self.queries.append(kind + text[at + 2 : end.start()])
+                if kind == "_" and text[at + 2] == "G":
+                    self.picture(*text[at + 3 : end.start()].partition(";")[::2])
                 at = end.end()
             elif kind == "[":
                 sequence = CSI.match(text, at)
@@ -148,10 +154,39 @@ class Screen:
                 base = {3: ("f", 0), 4: ("b", 0), 9: ("f", 8), 10: ("b", 8)}[code // 10]
                 self.color[base[0]] = str(code % 10 + base[1])
 
+    def picture(self, params, payload):
+        """Keep the last image that the Kitty graphics protocol placed."""
+        params = dict(pair.split("=", 1) for pair in params.split(","))
+        action = params.get("a")
+        if action == "d":
+            self.image = None
+        if action not in (None, "T"):
+            return
+        self.chunks.append((params, payload))
+        if params.get("m", "0") == "0":
+            self.image = (self.x, self.y, self.chunks[0][0], "".join(data for _, data in self.chunks))
+            self.chunks = []
+
+    def drawn(self):
+        """Return the visible rectangle of the image in pixels, and its color."""
+        x, y, params, payload = self.image
+        data = base64.b64decode(payload)
+        if params.get("o") == "z":
+            data = zlib.decompress(data)
+        columns = int(params["s"])
+        visible = [divmod(i // 4, columns) for i in range(0, len(data), 4) if data[i + 3]]
+        colors = {data[i : i + 3].hex() for i in range(0, len(data), 4) if data[i + 3]}
+        top, left = min(row for row, _ in visible), min(column for _, column in visible)
+        bottom, right = max(row for row, _ in visible), max(column for _, column in visible)
+        return [x * CELL[0] + int(params.get("X", 0)) + left, y * CELL[1] + int(params.get("Y", 0)) + top,
+                right - left + 1, bottom - top + 1, *sorted(colors)]
+
     def text(self, y):
         return "".join(ch for ch, _ in self.cells[y]).rstrip()
 
     def cursor(self):
+        if self.image:
+            return self.drawn()
         return [self.y, self.x, self.shape] if self.modes.get(25, True) else None
 
     def lines(self):
@@ -191,7 +226,7 @@ class Session:
         self.last = time.monotonic()
 
     def resize(self, rows, columns):
-        pixels = struct.pack("HHHH", rows, columns, columns * 10, rows * 20)
+        pixels = struct.pack("HHHH", rows, columns, columns * CELL[0], rows * CELL[1])
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, pixels)
         if self.process:
             self.process.send_signal(signal.SIGWINCH)

@@ -69,6 +69,8 @@ THEMES = {
     "palette": SELECTION + '"ui.cursor" = { bg = "mine" }\n"ui.linenr" = "good"\n'
                '[palette]\nmine = "red"\ngood = "#112233"\n',
     "nested": SELECTION + '[ui.cursor]\nbg = "red"\n',
+    "reversed": SELECTION + '"ui.cursor" = { modifiers = ["reversed"] }\n',
+    "trail": SELECTION + '"ui.cursor.smear" = { bg = "yellow", fg = "red" }\n',
     "child": 'inherits = "dracula"\n"ui.cursor" = { bg = "pink" }\n[palette]\npink = "#00ff00"\n',
     "sub/theme": SELECTION + '"ui.cursor" = "+7"\n"ui" = { fg = "cyan" }\nrainbow = 1\n',
 }
@@ -98,6 +100,7 @@ def release(x, y, button=0):
 
 
 DOWNWARD, UPWARD, DRAG = 65, 64, 32
+SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
 
 FILE_PICKER = (
     b" f", DOWN, DOWN, DOWN, b"\x10", b"\x04", b"\x15", b"\x1b[F", b"\x1b[H", b"txt", b" !a",
@@ -167,6 +170,16 @@ CASES = {
         b"\x1b[O", b"\x1b[I", b"\x1b[200~multi\nline\tpaste\x1b[201~", b"i\x1b[200~x\ry\r\nz\x1b[201~", ESC,
         b" f\x1b[200~b.txt\x1b[201~", ESC, b":\x1b[200~echo a\nb\x1b[201~", b"\r", b"/\x1b[200~be\x1b[201~", b"\r",
         b"v\x1b[200~Q\x1b[201~", ESC, b"f\x1b[200~e\x1b[201~", b"\x1b[200~\x1b[201~", b"u"),
+    "cursor smear": case(
+        b"w", b"5j", b"gg", b"jw", b"3jl", b"i", b"x", ESC, b"ve", ESC, b" ", ESC, b":", ESC, b"\x17v",
+        b"\x17w", b"\x04", b"ge", b"gg", b"jjglhh", b"4j", b"\x1b[O", b"\x1b[I", b"wwgg", b"gw", b"ab", (10, 40),
+        b"j", b":theme colors\r", b"i", ESC, b":theme reversed\r", b"l",
+        b":theme trail\r", b"%", b":set cursor-smear.enabled false\r",
+        b"j", config=SMEAR, env={"TERM": "xterm-kitty"}, themes=THEMES),
+    "cursor smear shapes": case(
+        b"2jw", b"i", b"\x0e", ESC, b"v5l", b"j", ESC, b"gl", b"5j", b"ge", (10, 26), b"gg", b"8jll", b"4h",
+        config=SMEAR + 'max-distance = 3\n[editor.cursor-shape]\nnormal = "bar"\ninsert = "underline"\n'
+        "[editor.soft-wrap]\nenable = true\n", env={"TERM": "xterm-kitty"}),
     "resize splits": case(
         b"\x17v", b"\x17s", b"\x17v", (24, 30), (6, 30), (4, 9), (3, 4), (24, 80),
         b"\x17o", (12, 200)),

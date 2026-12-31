@@ -272,8 +272,8 @@ fn draw_tab(f: Frame&, view: const ViewContext&, opts: const Options&, overlay: 
 fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i64, y: i64,
                     width: i64, style: Style) -> Style {
     let resolved = patch(style,v.paint.primary_cursor);
-    let fg = if resolved.fg >= 0 { resolved.fg } else if f.base.fg >= 0 { f.base.fg } else { 0xffffff };
-    let bg = if resolved.bg >= 0 { resolved.bg } else if f.base.bg >= 0 { f.base.bg } else { 0 };
+    let fg = if resolved.fg >= 0 { resolved.fg } else if f.base.fg >= 0 { f.base.fg } else { INDEXED+15 };
+    let bg = if resolved.bg >= 0 { resolved.bg } else if f.base.bg >= 0 { f.base.bg } else { INDEXED };
     let reversed = (resolved.add & REVERSED) != 0;
     var rgb = if reversed { fg } else { bg };
     let foreground = if reversed { bg } else { fg };
