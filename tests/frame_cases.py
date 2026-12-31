@@ -1,8 +1,8 @@
 """Interactive scenarios for tests/frames.py.
 
 Each case lists the raw bytes typed at every step, or a (rows, columns)
-tuple to resize. The files have no language, so that frames do not depend
-on installed grammars, and no step shows the temporary directory.
+tuple to resize. No step shows the temporary directory. The files have no
+language, except in cases with grammars.
 """
 
 from pathlib import Path
@@ -44,6 +44,7 @@ formatter = { command = "%s", args = [%s] }
 '''
 # The output popup is a block of shell code, which would depend on a grammar.
 PLAIN_SHELL = '[[language]]\nname = "bash"\ninjection-regex = "^never$"\n'
+PLAIN_QUERY, PLAIN_JSON = (f'[[language]]\nname = "{name}"\ngrammar = "missing"\n' for name in ("tsq", "json"))
 BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
@@ -120,6 +121,54 @@ OPTION_TOUR = (
     b"zt", b":vs b.txt\r", b"\x17w", b"G", b"\x02", b":o a.txt\r", b"ge", b"%", ESC,
     b";ggVv12j", b":bc!\r",
 )
+
+MARKUP = {"a.html": b"""<!DOCTYPE html>
+<html lang="en">
+<!-- A comment -->
+<head>
+  <title>One &amp; two</title>
+  <script>
+  {
+    "name": "helix", "list": [1, [2.5, null], {"a": true}],
+    "nested": {"b\\n": ["(", ")"]}
+  }
+  </script>
+</head>
+<body class='a b' data-x>
+  <ul>
+    <li>one
+    <li>two <em>nested <b>tags</b></em>
+  </ul>
+  <p>First<br>line</p>
+  </section>
+</body>
+</html>
+"""}
+DATA = {"a.json": b"""{
+  // A comment
+  "name": "helix",
+  "list": [1, 2.5, null, [3, [4]]],
+  "nested": {
+    "alpha": 1,
+    "beta": {"gamma": [true, false], "delta": "\\u00e9x"},
+    "broken": [1,, 2
+  },
+  "last": 0
+}
+""", "b.json": b'{"alphabet": {}, "other": 3}\n'}
+# A language without a grammar, whose text Gooselix does not color either.
+UNPARSED = """[[language]]
+name = "fk"
+scope = "source.fk"
+file-types = ["fk"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+"""
+
+
+def parsed(*steps, config="", files=DATA, **options):
+    return case(*steps, config=config, files=files, args=[next(iter(files))], grammars=True, **options)
+
 
 CASES = {
     "file picker": case(*FILE_PICKER),
@@ -252,6 +301,7 @@ CASES = {
         b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
         b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
         ESC, b" S", b"alpha", b"\x1b[B", ESC),
+    "no repository": case(b" g", b"a", b"\r", ESC, b" ga\r", b"l"),
     "diagnostics": served(
         b"j", b"j", b"3j", b"j", b"]d", b"]d", b"[d", b"]D", b"[D", b"ix", ESC, b" d", DOWN, ESC,
         b":set end-of-line-diagnostics disable\r", b"gg", b"j", ESC),
@@ -296,4 +346,38 @@ CASES = {
         ' "file-line-ending", "file-type", "register", "file-indent-style",'
         ' "primary-selection-length"]\nseparator = "|"\n'
         'mode = { normal = "NORMAL", insert = "INSERT", select = "漢" }\n'),
+    "syntax movements": parsed(
+        b"jjwl", b"\x1bo", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1bp", b"\x1ba", b",", b"\x1bI", b",", b"\x1be",
+        b"\x1bb", b"4ggf[mm", b"mm", b"mi[", b"ma{", b"2mam", b"mie", b"mae", b"]e", b"2]e", b"[e", b"mic",
+        b"ggmac", b"]c", b"]f", b"v]e", b"]e", ESC, b"%\x1bs", b"\x1bo", b","),
+    "syntax editing": parsed(
+        b"3ggo", b'"x": {', b"\r", b'"y": [', b"\r", b"1", ESC, b"u", b"U", b"5gg", b"O", b"a", ESC, b"%=", b"\x03",
+        b"\x03", b"ggd", b"u", b"f{r[", b"mm", b"u", b"3ggA\r\r", ESC, b"4ggms(", b"md(", b"mr[{", b"7ggxd", b"p", b".",
+        b"ge", b"o", ESC),
+    "syntax pickers": parsed(
+        b" s", b"a", b"%kind struct", ESC, b" S", b"alpha", DOWN, b"\r", b" '", ESC, b" s", DOWN, b"\r",
+        files={**DATA, ".git/HEAD": b"ref: refs/heads/main\n"}),
+    "syntax commands": parsed(
+        b"4gg14l", b":tree-sitter-scopes\r", b":tree-sitter-highlight-name\r", b":tree-sitter-layers\r",
+        b"\x1bo:tree-sitter-subtree\r", ESC, b"8gg14l", b":tree-sitter-scopes\r", b":tree-sitter-highlight-name\r",
+        b":tree-sitter-layers\r", b"\x1bo:tree-sitter-subtree\r", ESC, b"%:tree-sitter-subtree\r", b"\x04", ESC,
+        b"3gg:tree-sitter-highlight-name\r", files=MARKUP, size=(40, 100), languages=PLAIN_QUERY),
+    "injected syntax": parsed(
+        b"8gg", b"f{", b"\x1bo", b"\x1bo", b"\x1bo", b"\x1bi", b"mm", b"mix", b"max", b"o1", ESC, b"o[\r", ESC, b"uu",
+        b"6ggdd", b"u", b"14ggo", b"<b>", b"\r", ESC, b"\x03", b"u", b"]x", b"[x", b"v]x", b"]x", ESC, b"17ggO", ESC,
+        b"x\x03", b"%\x03", files=MARKUP, size=(26, 70)),
+    "syntax colors": parsed(
+        b"8ggf[", b":theme gruvbox\r", b":theme github_light\r", b":theme base16_transparent\r", b":theme onedark\r",
+        b":set rainbow-brackets false\r", b"i(", ESC, b"6ggx", b"v3j", ESC, b":sp a.html\r", b"iz", ESC, files=MARKUP,
+        config="rainbow-brackets = true\ncursorline = true\nindent-guides.render = true\n"
+        'whitespace.render = "all"\n', size=(26, 70)),
+    "completed paths and patterns": case(
+        b"o./x\x7f", b"d", ESC, b"o" + b"./dir/ho", ESC, b"gg%*", b"s", ESC, b"/", UP, ESC,
+        files={"a.txt": b"one foo(\n  bar\tx \x01 \r\n z\x7f\xe2\x80\x8bend\n",
+               "dir/hood": b"", "dir/shoe/a": b"", "dir/much_longer_name_of_a_file": b""}),
+    "no grammar": case(
+        b"o{\ra(\r", ESC, b"k", b"\x1bo", b"\x1bn", b"\x1ba", b"mm", b"mam", b"]f", b"mif", b" s", b" S", b"abc", ESC,
+        b"x\x03", b"%=", b":tree-sitter-scopes\r", b":tree-sitter-layers\r", b":tree-sitter-subtree\r",
+        b":tree-sitter-highlight-name\r", files={"a.fk": b"one {\n  two(\"three)\")\n}\n"}, args=["a.fk"],
+        languages=UNPARSED + PLAIN_JSON),
 }

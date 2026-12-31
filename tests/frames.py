@@ -5,6 +5,9 @@ rows that changed since the previous step. Record it again from a build of
 the reference commit with
 
     python3 -B tests/frames.py --record ../helix/target/debug/hx [NAME...]
+
+Cases with grammars use the small ones of small_grammars.py. Recording them
+needs a C compiler.
 """
 
 import argparse
@@ -14,6 +17,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import small_grammars
 from frame_cases import CASES
 from screen import Session
 
@@ -21,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RECORD = Path(__file__).with_name("frames.json")
 
 
-def start(command, case, root):
+def start(command, case, root, grammars):
     work = root / "work"
     for name, data in case.get("files", {"a.txt": b"hello world\n"}).items():
         file = work / name
@@ -30,6 +34,8 @@ def start(command, case, root):
     config = root / "home/.config/helix"
     config.mkdir(parents=True)
     (config / "config.toml").write_text(case.get("config", ""))
+    if case.get("grammars"):
+        (config / "runtime").symlink_to(grammars)
     for name, text in case.get("themes", {}).items():
         file = config / "themes" / f"{name}.toml"
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +44,7 @@ def start(command, case, root):
         (config / "languages.toml").write_text(case["languages"])
     env = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "LANG": "C.UTF-8",
            "TERM": "xterm-256color", "COLORTERM": "truecolor",
-           "HELIX_RUNTIME": str(ROOT / "runtime"), "GOOSELIX_RUNTIME": str(ROOT / "runtime"), **case.get("env", {})}
+           "HELIX_RUNTIME": str(ROOT / "runtime"), **case.get("env", {})}
     rows, columns = case.get("size", (24, 80))
     return Session([command, *case.get("args", ["a.txt"])], work, env, rows, columns)
 
@@ -58,10 +64,10 @@ def expand(frames):
         yield cursor, rows
 
 
-def record(command, case):
+def record(command, case, grammars):
     frames, rows = [], {}
     with tempfile.TemporaryDirectory() as temporary:
-        session = start(command, case, Path(temporary))
+        session = start(command, case, Path(temporary), grammars)
         try:
             for step in [None, *case["steps"]]:
                 if step is not None:
@@ -89,9 +95,9 @@ def difference(screen, cursor, rows):
     return "\n".join(out)
 
 
-def compare(command, case, frames):
+def compare(command, case, frames, grammars):
     with tempfile.TemporaryDirectory() as temporary:
-        session = start(command, case, Path(temporary))
+        session = start(command, case, Path(temporary), grammars)
         try:
             previous = None
             for step, (cursor, rows) in zip([None, *case["steps"]], expand(frames), strict=True):
@@ -124,9 +130,11 @@ def main():
     args = parser.parse_args()
     names = args.names or list(CASES)
     recorded = json.loads(RECORD.read_text()) if RECORD.exists() else {}
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(3) as pool, tempfile.TemporaryDirectory() as grammars:
+        small_grammars.build(args.binary, Path(grammars), shared=bool(args.record))
         if args.record:
-            runs = pool.map(lambda name: record(args.record, CASES[name]), names)
+            helix = Path(args.record).resolve()
+            runs = pool.map(lambda name: record(helix, CASES[name], grammars), names)
             recorded.update(zip(names, runs))
             rows = (f"{json.dumps(name)}: [\n" + ",\n".join(
                 json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
@@ -134,7 +142,7 @@ def main():
             RECORD.write_text("{\n" + ",\n".join(rows) + "\n}\n")
             return
         results = list(pool.map(
-            lambda name: compare(args.binary, CASES[name], recorded[name]), names))
+            lambda name: compare(args.binary, CASES[name], recorded[name], grammars), names))
     failed = [(name, text) for name, text in zip(names, results) if text]
     for name, text in failed:
         print(f"{name} {text}")
