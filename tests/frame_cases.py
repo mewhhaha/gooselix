@@ -151,6 +151,7 @@ CASES = {
     "diagnostics": served(
         b"j", b"j", b"3j", b"j", b"]d", b"]d", b"[d", b"]D", b"[D", b"ix", ESC, b" d", DOWN, ESC,
         b":set end-of-line-diagnostics disable\r", b"gg", b"j", ESC),
+    "diagnostics in a small window": served(b"3j", b"]D", b"[D", b"]d", b"20j", b"[d", size=(8, 34)),
     "inline diagnostics": served(
         b"j", b"3j", b"j", b"w", b"l", b"gg", b"\x05\x05\x05", b"20j", b"gg", b":set soft-wrap.enable true\r",
         (24, 40), b"j", (24, 30), config='inline-diagnostics.cursor-line = "hint"\n'

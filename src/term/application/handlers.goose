@@ -83,7 +83,7 @@ fn show_document(e: Editor&) -> bool {
     return true;
 }
 
-fn service_result(e: Editor&) {
+fn service_result(e: Editor&, late: bool = false) {
     defer { svc::clear_result(); }
     if svc::result.show_document {
         let success = show_document(e);
@@ -109,7 +109,7 @@ fn service_result(e: Editor&) {
     }
     if svc::has_workspace_edits() || svc::result.selections.len > 0 {
         if svc::result.push_jump { push_jump(e); }
-        let selecting = !svc::has_workspace_edits() && e.mode != Mode.Insert;
+        let selecting = late && !svc::has_workspace_edits() && e.mode != Mode.Insert;
         let ok = service_edits(e);
         svc::edits_applied(ok);
         if !ok { return; }
@@ -206,7 +206,8 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
-    if svc::poll() { service_result(e); }
+    let immediate = svc::busy();
+    if svc::poll() { service_result(e,!immediate); }
     return handled;
 }
 
@@ -257,7 +258,7 @@ fn service_tick(e: Editor&) -> bool {
     }
     svc::prompt_active(e.prompt_kind.len > 0);
     let changed = svc::poll();
-    if changed { service_result(e); sync_services(e); }
+    if changed { service_result(e,true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }
     return changed;
 }
