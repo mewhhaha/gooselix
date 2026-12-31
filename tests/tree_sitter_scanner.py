@@ -9,6 +9,7 @@ scanner must not do. src/test_scanner.goose runs all of them.
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ FIXTURES = ROOT / "tests/tree_sitter_scanner"
 HTML = ROOT / "tests/tree_sitter_core/html/src"
 # File, number of tests, number of scanners.
 FEATURES = [("features.c", 12, 4), ("features.cc", 7, 1)]
-FAULTS = 19
+FAULTS = 21
 
 PRELUDE = '#include "transcript.h"\n'
 UNUSED = "static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }\n"
@@ -35,6 +36,15 @@ ERRORS = [
     ("directive.c", "#error wrong\nstatic void run_test(int test) {}", "directive.c:2: #error wrong"),
     ("macro.c", "#define TWO(a, b) a\nstatic void run_test(int test) { TWO(1); }", "macro"),
     ("overload.cc", "static void f(int, int) {} static void run_test(int test) { f(test); }", "no function takes these arguments"),
+    ("nested.c", "static void run_test(int test) { test = " + "(" * 9999 + "1" + ")" * 9999 + "; }", "nested too deeply"),
+    ("itself.c", '#include "itself.c"', "includes are nested too deeply"),
+    ("laugh.c", "#define A0 1+\n" + "".join(f"#define A{i + 1} {f'A{i} ' * 10}\n" for i in range(12)) + "int a = A12 1;", "macro expansion is too large"),
+    ("paste.c", "#define C(a, b) a##b\n#define D(x) C(x, x)\n#define E(x) D(x)\nint " + "E(" * 40 + "a" + ")" * 40 + ";", "too large"),
+    ("quote.c", f"#define S(x) {'#x ' * 2000}\n#define T(x) S(x)\nchar *a = T(T(T(a)));", "too large"),
+    ("designator.c", "static int a[2] = {[-1] = 1}; static void run_test(int test) {}", "array index out of range"),
+    ("inner.c", "static int a[2][2] = {[1][2] = 1}; static void run_test(int test) {}", "array index out of range"),
+    ("template.cc", "template<int N> struct F { F<N + 1> x; }; F<0> f; static void run_test(int test) {}", "too many template instances"),
+    ("base.cc", "struct A : A {}; static void run_test(int test) {}", "expected a complete class"),
 ]
 
 
@@ -88,6 +98,71 @@ def check_errors(binary, scratch):
     return failures
 
 
+def write_grammar(directory, scanner):
+    """The HTML grammar with another scanner."""
+    source = directory / "src"
+    shutil.copytree(HTML, source)
+    (source / "scanner.c").write_text(scanner)
+    return source
+
+
+def check_includes(binary, scratch):
+    """A scanner includes files of its grammar, and each of them only so often."""
+    failures = []
+    (scratch / "secret.h").write_text("int secret;\n")
+    grammar = scratch / "includes"
+    source = write_grammar(grammar, '#include "../common/shared.h"')
+    (grammar / "common").mkdir()
+    (grammar / "common/shared.h").write_text('#include "local.h"')
+    local = grammar / "common/local.h"
+    os.mkfifo(source / "pipe.h")
+    (source / "zero.h").symlink_to("/dev/zero")
+    (source / "folder.h").mkdir()
+    for i in range(7):
+        (source / f"many{i}.h").write_text(f'#include "many{i + 1}.h"\n' * 50)
+    (source / "many7.h").write_text("")
+    (source / "big.h").write_text("int a;" * 100000)
+    for text, message in [
+        ("", "does not define"), ('#include "../../secret.h"', "cannot find header ../../secret.h"),
+        (f'#include "{scratch}/secret.h"', "cannot find header"), ('#include "/etc/passwd"', "cannot find header"),
+        ('#include "../src/pipe.h"', "cannot find header"), ('#include "../src/zero.h"', "cannot find header"),
+        ('#include "../src/folder.h"', "cannot find header"), ('#include "../src/many0.h"', "too many includes"),
+        ('#include "../src/big.h"\n' * 60, "too large"),
+    ]:
+        local.write_text(text)
+        output = goose(binary, "grammar", source).strip()
+        if message not in output:
+            failures.append(f"includes: {text[:40]}: {output!r} instead of {message!r}")
+    return failures
+
+
+def check_parsers(binary, scratch):
+    """Damaged forms of parser.c, which has to be a regular file."""
+    failures = []
+    source = write_grammar(scratch / "parsers", "")
+    parser = source / "parser.c"
+    original = parser.read_text()
+    for old, new, message in [
+        (".symbol_count = SYMBOL_COUNT", ".symbol_count = 99999999999", "count out of range"),
+        ("#define SYMBOL_COUNT ", "#define SYMBOL_COUNT 9999999", "SYMBOL_COUNT"),
+        ("[ts_builtin_sym_end] = ", "[1099511627776] = ", "out of range"),
+        ("= {", "= {{{{", "parser.c:"), ("ts_symbol_names[] = {", "ts_symbol_names[] = {\"", "parser.c:"),
+        ("REDUCE(", "REDUCE(99999999, ", "parser.c:"), ("static", "/*", "unsupported language version"),
+    ]:
+        if old not in original:
+            failures.append(f"parsers: the parser lacks {old}")
+        parser.write_text(original.replace(old, new, 1))
+        output = goose(binary, "grammar", source).strip()
+        if message not in output:
+            failures.append(f"parsers: {new}: {output!r} instead of {message!r}")
+    parser.unlink()
+    os.mkfifo(parser)
+    output = goose(binary, "grammar", source).strip()
+    if "cannot read" not in output:
+        failures.append(f"parsers: a pipe: {output!r}")
+    return failures
+
+
 def check_damage(binary):
     output = goose(binary, "damage", HTML).splitlines()
     return [] if output == ["shorter files accepted: 0", "done"] else [f"damage: {output}"]
@@ -103,7 +178,8 @@ def main():
         if args.record:
             (FIXTURES / "expected.txt").write_text(reference(scratch))
             return 0
-        failures = check_features(args.binary) + check_faults(args.binary) + check_errors(args.binary, scratch) + check_damage(args.binary)
+        failures = check_features(args.binary) + check_faults(args.binary) + check_errors(args.binary, scratch) + \
+            check_includes(args.binary, scratch) + check_parsers(args.binary, scratch) + check_damage(args.binary)
     for failure in failures:
         print(failure, file=sys.stderr)
     print(f"tree-sitter scanners: {len(failures)} failures")

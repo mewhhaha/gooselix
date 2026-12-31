@@ -155,7 +155,7 @@ recursive fn class_body(u: Unit&, ty: i64, class: i64, overlaps: bool, packed: b
     if accept(u,':') {
         let _ = accept_name(u,KW_PUBLIC) || accept_name(u,KW_PRIVATE) || accept_name(u,KW_PROTECTED);
         let base = specifiers(u).ty;
-        if !is_record(u,base) { fail(u,"expected a class"); }
+        if !is_record(u,base) || !u.types[base].complete { fail(u,"expected a complete class"); }
         last = link_member(u,ty,last,Member { word: -1, ty: base as i32, offset: 0, base: true, .. });
         if at(u,',') { fail(u,"multiple inheritance is not supported"); }
     }

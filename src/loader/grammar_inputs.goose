@@ -45,6 +45,8 @@ fn is_source(extension: const u8[:]) -> bool {
     false
 }
 
+fn unreadable(name: const u8[:]) -> bool { print("Cannot read grammar input ",name); false }
+
 fn collect_inputs(inputs: Inputs&) -> bool {
     var dir: u8[>..] = [];
     var resolved: u8[>..] = [];
@@ -55,7 +57,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
         dir.clear();
         dir.append(inputs.names[item.start..item.end]);
         let meta = path::metadata(dir);
-        if !path::directory(meta) { return false; }
+        if !path::directory(meta) { return unreadable(dir); }
         var seen = false;
         for &old in inputs.seen { if path::same_file(meta,old) { seen = true; break; } }
         if seen { continue; }
@@ -65,7 +67,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
         resolved.clear();
         if !path::resolve_target(dir,resolved) { return false; }
         children.clear();
-        if !disk::sorted_entries(resolved,meta,children) { return false; }
+        if !disk::sorted_entries(resolved,meta,children) { return unreadable(dir); }
         for child in split(children,0) {
             if child.len == 0 { continue; }
             name.clear();
@@ -74,7 +76,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
             if path::directory(info) {
                 input_name(inputs,name,true);
             } else if is_source(path::extension(child)) {
-                if !path::regular(info) { return false; }
+                if !path::regular(info) { return unreadable(name); }
                 input_name(inputs,name);
             }
         }
@@ -104,8 +106,7 @@ fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> b
         if i > 0 && name == names[files[i-1].start..files[i-1].end] { continue; }
         var state = wrt::Sha256 {};
         if !disk::hash_file(state,name,false,false,unused) {
-            print("Cannot read grammar input ",name);
-            return false;
+            return unreadable(name);
         }
         stamp_field(data,name);
         wrt::sha256_finish(state,data);

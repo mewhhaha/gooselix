@@ -116,9 +116,9 @@ fn table(src: Source&, lang: language::Language&, name: const u8[:]) {
 
 // ---- table contents ------------------------------------------------------
 
-// The largest table is a few megabytes. A designator beyond this limit is
-// a damaged file rather than a grammar.
-const MAX_CELLS = 1 << 28;
+// The largest table is a few megabytes. A designator or a count beyond this
+// limit is a damaged file rather than a grammar.
+const MAX_CELLS = 1 << 26;
 
 fn store<T>(src: Source&, out: T[>..]&, at: i64, item: i64) {
     if at >= out.len {
@@ -133,13 +133,14 @@ fn list<T>(src: Source&, out: T[>..]&) { each_item(src) { index => store(src,out
 
 fn rows<T>(src: Source&, out: T[>..]&, width: i64) {
     each_item(src) { row =>
+        if row >= MAX_CELLS { fail(src,"table index out of range"); }
         each_item(src) { index =>
             // An empty dimension leaves `[0] = {0}` without a place.
             let item = value(src);
             if index < width { store(src,out,row*width+index,item); }
             else if item != 0 { fail(src,"table column out of range"); }
         };
-        fit(out,(row+1)*width);
+        fit(src,out,(row+1)*width);
     };
 }
 
@@ -170,7 +171,7 @@ fn parse_table(src: Source&, out: u16[>..]&, symbols: i64) {
         let row = out[state*symbols..(state+1)*symbols];
         each_item(src) { symbol =>
             let item = cell(src);
-            if symbol >= symbols || item > 0xffff { fail(src,"parse table entry out of range"); }
+            if symbol >= symbols || item < 0 || item > 0xffff { fail(src,"parse table entry out of range"); }
             row[symbol] = item as! u16;
         };
     };
@@ -179,7 +180,7 @@ fn parse_table(src: Source&, out: u16[>..]&, symbols: i64) {
 fn small_parse_table(src: Source&, out: u16[>..]&) {
     each_item(src) { index =>
         let item = cell(src);
-        if index != out.len || item > 0xffff { fail(src,"small parse table entry out of range"); }
+        if index != out.len || item < 0 || item > 0xffff { fail(src,"small parse table entry out of range"); }
         out.push(item as! u16);
     };
 }
@@ -270,15 +271,22 @@ fn action_entry(src: Source&) -> u64 {
             if name == "count" || (name.len == 0 && position == 0) { count = item; } else { is_reusable = item != 0; }
         };
     };
+    if count < 0 || count > 255 { fail(src,"too many actions"); }
     language::pack_entry(count,is_reusable)
+}
+
+fn shifted(src: Source&) -> i64 {
+    let state = value(src);
+    if state < 0 || state > 0xffff { fail(src,"state out of range"); }
+    state
 }
 
 fn action(src: Source&) -> u64 {
     let kind = word(src);
     expect(src,'(');
     var result: u64 = 0;
-    if kind == "SHIFT" { result = language::pack_shift(value(src),false,false); }
-    else if kind == "SHIFT_REPEAT" { result = language::pack_shift(value(src),false,true); }
+    if kind == "SHIFT" { result = language::pack_shift(shifted(src),false,false); }
+    else if kind == "SHIFT_REPEAT" { result = language::pack_shift(shifted(src),false,true); }
     else if kind == "SHIFT_EXTRA" { result = language::pack_shift(0,true,false); }
     else if kind == "ACCEPT_INPUT" { result = language::ACCEPT; }
     else if kind == "RECOVER" { result = language::RECOVER; }
@@ -305,7 +313,8 @@ fn reduction(src: Source&) -> u64 {
         if named { production = value(src); } else { precedence = value(src); }
         position += 1;
     }
-    if children > 255 { fail(src,"too many children"); }
+    if children < 0 || children > 255 { fail(src,"too many children"); }
+    if symbol < 0 || symbol > 0xffff || production < 0 || production > 0xffff { fail(src,"reduction out of range"); }
     language::pack_reduce(symbol,children,precedence,production)
 }
 
@@ -326,20 +335,27 @@ fn language_record(src: Source&, lang: language::Language&, scanner: u8[>..]&) {
     expect(src,'}');
 }
 
+// Every count of a grammar fits in 16 bits, so products do not overflow.
+fn count(src: Source&) -> i64 {
+    let count = value(src);
+    if count < 0 || count > 0x10000 { fail(src,"count out of range"); }
+    count
+}
+
 fn language_field(src: Source&, lang: language::Language&, scanner: u8[>..]&, name: const u8[:]) {
     if name == "abi_version" || name == "version" { lang.abi_version = value(src); }
-    else if name == "symbol_count" { lang.symbol_count = value(src); }
-    else if name == "alias_count" { lang.alias_count = value(src); }
-    else if name == "token_count" { lang.token_count = value(src); }
-    else if name == "external_token_count" { lang.external_token_count = value(src); }
-    else if name == "state_count" { lang.state_count = value(src); }
-    else if name == "large_state_count" { lang.large_state_count = value(src); }
-    else if name == "production_id_count" { lang.production_id_count = value(src); }
-    else if name == "field_count" { lang.field_count = value(src); }
-    else if name == "max_alias_sequence_length" { lang.max_alias_sequence_length = value(src); }
-    else if name == "keyword_capture_token" { lang.keyword_capture_token = value(src); }
-    else if name == "supertype_count" { lang.supertype_count = value(src); }
-    else if name == "max_reserved_word_set_size" { lang.max_reserved_word_set_size = value(src); }
+    else if name == "symbol_count" { lang.symbol_count = count(src); }
+    else if name == "alias_count" { lang.alias_count = count(src); }
+    else if name == "token_count" { lang.token_count = count(src); }
+    else if name == "external_token_count" { lang.external_token_count = count(src); }
+    else if name == "state_count" { lang.state_count = count(src); }
+    else if name == "large_state_count" { lang.large_state_count = count(src); }
+    else if name == "production_id_count" { lang.production_id_count = count(src); }
+    else if name == "field_count" { lang.field_count = count(src); }
+    else if name == "max_alias_sequence_length" { lang.max_alias_sequence_length = count(src); }
+    else if name == "keyword_capture_token" { lang.keyword_capture_token = count(src); }
+    else if name == "supertype_count" { lang.supertype_count = count(src); }
+    else if name == "max_reserved_word_set_size" { lang.max_reserved_word_set_size = count(src); }
     else if name == "name" { string(src,lang.name); }
     else if name == "metadata" { version_fields(src,lang); }
     else if name == "external_scanner" {
@@ -360,19 +376,22 @@ fn version_fields(src: Source&, lang: language::Language&) {
     };
 }
 
-fn fit<T>(out: T[>..]&, count: i64) { if out.len < count { out.resize(count,0); } }
+fn fit<T>(src: Source&, out: T[>..]&, count: i64) {
+    if count > MAX_CELLS { fail(src,"table is too large"); }
+    if out.len < count { out.resize(count,0); }
+}
 
 // C fills the rest of a table with zeros.
 fn finish(src: Source&, lang: language::Language&) {
     if lang.abi_version < 13 || lang.abi_version > 15 { fail(src,"unsupported language version"); }
     let symbols = lang.symbol_count+lang.alias_count;
-    fit(lang.symbol_metadata,symbols);
-    fit(lang.public_symbol_map,symbols);
-    fit(lang.alias_sequences,lang.production_id_count*lang.max_alias_sequence_length);
-    fit(lang.lex_modes,lang.state_count*3);
-    fit(lang.external_symbol_map,lang.external_token_count);
-    if lang.abi_version >= 14 { fit(lang.primary_state_ids,lang.state_count); }
-    if lang.field_count > 0 { fit(lang.field_map_slices,lang.production_id_count); }
+    fit(src,lang.symbol_metadata,symbols);
+    fit(src,lang.public_symbol_map,symbols);
+    fit(src,lang.alias_sequences,lang.production_id_count*lang.max_alias_sequence_length);
+    fit(src,lang.lex_modes,lang.state_count*3);
+    fit(src,lang.external_symbol_map,lang.external_token_count);
+    if lang.abi_version >= 14 { fit(src,lang.primary_state_ids,lang.state_count); }
+    if lang.field_count > 0 { fit(src,lang.field_map_slices,lang.production_id_count); }
     if lang.small_parse_table_map.len == 0 { return; }
-    fit(lang.small_parse_table_map,lang.state_count-lang.large_state_count);
+    fit(src,lang.small_parse_table_map,lang.state_count-lang.large_state_count);
 }

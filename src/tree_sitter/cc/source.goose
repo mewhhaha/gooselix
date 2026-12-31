@@ -4,6 +4,7 @@
 namespace generated;
 import std;
 import os;
+import stdx.path;
 
 // What an identifier stands for.
 const CONSTANT = 0;
@@ -34,7 +35,7 @@ fn classes() -> u8[256] {
 
 fn open(src: Source&, file: const u8[:]) -> bool {
     src.text.clear();
-    if !read_file(file,src.text) { return false; }
+    if !path::regular(path::metadata(file)) || !read_file(file,src.text) { return false; }
     src.text.push(0);
     src.at = 0;
     src.names.clear();

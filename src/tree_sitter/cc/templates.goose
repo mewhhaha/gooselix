@@ -211,6 +211,14 @@ fn find_instance(u: const Unit&, template: i64, first: i64) -> i64 {
 
 // ---- instances -----------------------------------------------------------
 
+// A template can name another instance of itself without end.
+const MAX_INSTANCES = 1024;
+
+fn add_instance(u: Unit&, template: i64, first: i64, result: i64) {
+    if u.instances.len == MAX_INSTANCES { fail(u,"too many template instances"); }
+    u.instances.push(Instance { template: template as i32, first_binding: first as i32, result: result as i32 });
+}
+
 recursive fn template_type(u: Unit&, template: i64) -> i64 {
     expect(u,'<');
     let first = template_arguments(u,template,true);
@@ -218,7 +226,7 @@ recursive fn template_type(u: Unit&, template: i64) -> i64 {
     if known >= 0 { return known; }
     let entry = u.templates[template];
     let ty = new_type(u,Type { kind: RECORD, word: entry.word, complete: false, .. });
-    u.instances.push(Instance { template: template as i32, first_binding: first as i32, result: ty as i32 });
+    add_instance(u,template,first,ty);
     let class = new_class(u,ty,entry.word);
     u.classes[class].first_binding = first as i32;
     u.classes[class].bindings = entry.parameters;
@@ -294,6 +302,6 @@ recursive fn template_function(u: Unit&, template: i64, first: i64) -> i64 {
     if !at(u,'{') { fail(u,"template is not defined"); }
     u.functions.push(Function { word: entry.word, ty: ty as i32, body_at: u.at, first_binding: first as i32, bindings: entry.parameters, .. });
     let function = u.functions.len-1;
-    u.instances.push(Instance { template: template as i32, first_binding: first as i32, result: function as i32 });
+    add_instance(u,template,first,function);
     function
 }

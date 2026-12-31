@@ -17,8 +17,11 @@ const REGISTERS = 1 << 16;
 const WINDOW = 1 << 12;             // the most a function can address
 const CALL_DEPTH = 1 << 12;
 // Jumps back and calls in one scan. A scan of a large file advances every
-// few steps, so this only ends one that goes nowhere.
-const STEPS = 1 << 28;
+// few steps, so this only ends one that goes nowhere. It takes about as long
+// as the editor allows for a parse.
+const STEPS = 1 << 26;
+// What the memory functions may touch in one call of the scanner.
+const MAX_TOUCHED = 1 << 30;
 // The heap grows in steps, and some of it stays mapped past the last block:
 // scanners exist that read a little too far without harm.
 const HEAP_STEP = 1 << 16;
@@ -60,6 +63,7 @@ var return_stack: i64[CALL_DEPTH] = [0; CALL_DEPTH];
 var stack = 0;                      // first free address of the stack
 var depth = 0;
 var steps = 0;
+var touched = 0;
 
 // The data and the heap after a long state was deserialized, to be found by
 // the hash of the state. Scanners rebuild a list of all open elements from it,
@@ -271,10 +275,12 @@ fn for_blocks<F>(s: Scanner&, first: i64) {
 
 // ---- library -------------------------------------------------------------
 
+fn touch(size: i64) -> bool { touched += size; touched <= MAX_TOUCHED }
+
 fn text_length(at: i64) -> i64, bool {
     if !mapped(at,1) { return 0, false; }
     let end = position(memory[at..code::DATA_BASE+room],0);
-    return end, end >= 0;
+    return end, end >= 0 && touch(end);
 }
 
 fn order(a: u8, b: u8) -> i64 { (a as i64)-b }
@@ -290,7 +296,7 @@ fn compare_text(a: i64, b: i64, size: i64) -> i64, bool {
         if !mapped(a+i,1) || !mapped(b+i,1) { return 0, false; }
         let x = memory[a+i];
         let y = memory[b+i];
-        if x != y || x == 0 { return order(x,y), true; }
+        if x != y || x == 0 { return order(x,y), touch(i); }
     }
     return 0, true;
 }
@@ -302,16 +308,18 @@ fn upper(ch: i64) -> i64 { if ch >= 'a' && ch <= 'z' { ch-32 } else { ch } }
 // Runs a native function on the arguments a, b and c. False on a fault.
 fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) -> i64, bool {
     match index {
-        code::MALLOC => { return allocate(s,a), true; },
+        // Finding the size class takes about as long as this many bytes.
+        code::MALLOC => { return allocate(s,a), touch(256); },
         code::CALLOC => {
             if a < 0 || b < 0 || (b > 0 && a > MEMORY/b) { return 0, true; }
             let at = allocate(s,a*b);
+            if !touch(a*b) { return 0, false; }
             if at != 0 { fill(memory[at..at+a*b],0); }
             return at, true;
         },
         code::REALLOC => {
             if a != 0 && !is_block(s,a,LIVE) { return 0, false; }
-            return reallocate(s,a,b), true;
+            return reallocate(s,a,b), touch(max(b,0));
         },
         code::FREE => {
             if a == 0 { return 0, true; }
@@ -320,21 +328,21 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
             return 0, true;
         },
         code::MEMCPY, code::MEMMOVE => {
-            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            if !mapped(a,c) || !mapped(b,c) || !touch(c) { return 0, false; }
             if c > 0 { note_write(s,a); memory[a..a+c].move_from(memory[b..b+c]); }
             return a, true;
         },
         code::MEMSET => {
-            if !mapped(a,c) { return 0, false; }
+            if !mapped(a,c) || !touch(c) { return 0, false; }
             if c > 0 { note_write(s,a); fill(memory[a..a+c],b as! u8); }
             return a, true;
         },
         code::MEMCMP => {
-            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            if !mapped(a,c) || !mapped(b,c) || !touch(c) { return 0, false; }
             return compare_memory(a,b,c), true;
         },
         code::MEMCHR => {
-            if !mapped(a,c) { return 0, false; }
+            if !mapped(a,c) || !touch(c) { return 0, false; }
             let at = if c > 0 { position(memory[a..a+c],b as! u8) } else { -1 };
             return if at < 0 { 0 } else { a+at }, true;
         },
@@ -408,6 +416,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
     stack = s.stack;
     depth = 0;
     steps = STEPS;
+    touched = 0;
     var pc = entry;
     loop {
         let i = program[pc & (code::MAX_CODE-1)];

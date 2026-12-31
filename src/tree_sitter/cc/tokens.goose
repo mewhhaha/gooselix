@@ -57,9 +57,16 @@ fn punctuator_length(text: const u8[:], at: i64) -> i64 {
     1
 }
 
+// More text than any scanner has. Macros and includes can repeat a little
+// of it without end.
+const MAX_TEXT = 1 << 27;
+
+fn make_room(u: Unit&, more: i64) { if more > MAX_TEXT-u.text.len { fail_at(u,Token {},"the scanner is too large"); } }
+
 // Line continuations disappear here. The next line end makes up for the
 // lost line numbers.
 fn load_text(u: Unit&, text: const u8[:]) -> i64 {
+    make_room(u,text.len);
     let at = u.text.len;
     var owed = 0;
     var i = 0;
