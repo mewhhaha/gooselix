@@ -2,6 +2,7 @@ import std;
 import os;
 import git.inflate;
 import git.commit;
+import git.index;
 import git.odb;
 import git.repository;
 import git.tree;
@@ -122,6 +123,34 @@ fn list_tree(dir: const u8[:]) {
     if !ok { print("damaged\n"); }
 }
 
+// Print an index like git ls-files --stage --debug -z.
+fn list_index(dir: const u8[:]) {
+    var repo = git::Repo {};
+    var config = git::Config {};
+    assert(git::discover(repo,config,dir,true));
+    var index = git::Index {};
+    let begin = clock_ns();
+    let status = git::read_index(repo,config,index);
+    let took = clock_ns()-begin;
+    var out: u8[>..] = [];
+    if status < 0 { format(out,"error ",status,"\n"); }
+    for e in index.entries {
+        for i in 6 { out.push('0'+(((e.mode >> ((5-i)*3)) & 7) as u8)); }
+        out.push(' ');
+        print_id(out,repo,e.id);
+        format(out," ",git::entry_stage(e),"\t",git::entry_path(index,e),"\0",
+               "  ctime: ",e.ctime.seconds,":",e.ctime.nanoseconds,"\n  mtime: ",e.mtime.seconds,":",e.mtime.nanoseconds,
+               "\n  dev: ",e.device,"\tino: ",e.inode,"\n  uid: ",e.uid,"\tgid: ",e.gid,
+               "\n  size: ",e.size,"\tflags: ",e.flags,"\n");
+    }
+    write_stdout(out);
+    out.clear();
+    format(out,if index.sparse { "sparse " } else { "" });
+    if index.has_tree { out.append("tree "); print_id(out,repo,index.tree); }
+    format(out," ",took,"\n");
+    write_stderr(out);
+}
+
 fn main() {
     let av = args();
     if av.len > 3 && av[1] == "inflate" {
@@ -130,6 +159,7 @@ fn main() {
         inflate_file(av[2],size,repeat);
     }
     if av.len == 5 && av[1] == "describe" { describe(av[2],av[3] == "yes",av[4]); }
+    if av.len == 3 && av[1] == "index" { list_index(av[2]); }
     if av.len == 3 && av[1] == "tree" { list_tree(av[2]); }
     if av.len == 4 && av[1] == "objects" { print_objects(av[2],av[3]); }
 }
