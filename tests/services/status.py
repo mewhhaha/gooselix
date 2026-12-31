@@ -349,6 +349,32 @@ def check(reference_dir=None, moves=False):
                 os.utime(repo.root / name, ns=(1600000000000000000,) * 2)
                 compare(repo, f"partial status {name} {action}", expected + staged, io_error)
 
+        # Executable-bit changes short-circuit Git's content check.
+        # The Rust provider still reads files of equal index stat size.
+        for name in ("--debug.enc", "a\tb\nc.enc", ":(exclude)*.enc"):
+            for executable in (False, True):
+                for label, base, data, ignore, error, changed in [
+                    ("UTF-16LE", b"xyz", b"odd", False, io_error, False),
+                    ("UTF-16LE", b"abcd", b"odd", False, "", True),
+                    ("Shift_JIS", b"ab", b"\x87\x90", False, io_error, False),
+                    ("UTF-16LE", "€€".encode(), b"\xff\xfe" + b"\xac\x20" * 2, False, "", True),
+                    ("UTF-16LE", "€€".encode(), b"\xff\xfe" + b"\xac\x20" * 2, True, "", False),
+                ]:
+                    repo = create({name: base})
+                    path = repo.root / name
+                    path.chmod(0o755 if executable else 0o644)
+                    os.utime(path, ns=(1600000000000000000,) * 2)
+                    repo.git("--literal-pathspecs", "add", "--", name)
+                    if executable:
+                        repo.git("commit", "-m", "executable")
+                    if ignore:
+                        repo.git("config", "core.filemode", "false")
+                    repo.write(".git/info/attributes", f"*.enc working-tree-encoding={label}\n")
+                    path.chmod(0o644 if executable else 0o755)
+                    path.write_bytes(data)
+                    working = f"\tmodified\t{name}\n" if changed else ""
+                    compare(repo, f"{name!r} {label} {base!r} x={executable} ignore={ignore}", working, error)
+
         for driver in ("clean", "process"):
             repo = create({"a": "original", ".gitattributes": "a filter=example\n"})
             repo.git("config", "filter.example." + driver, "touch .git/ran-driver\ncat")

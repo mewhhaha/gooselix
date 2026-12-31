@@ -10,7 +10,7 @@ import vcs.submodules;
 
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
-    Root, Drivers, Status, WarnedIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    Root, Drivers, Status, WarnedIndex, ModeIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
     MoveAttributes, IndexBlobs, Complete,
 }
 root struct GitJob {
@@ -183,9 +183,15 @@ fn query_renames(job: GitJob&) {
     } else { query_blobs(job); }
 }
 
-fn after_listing(job: GitJob&) {
+fn after_index(job: GitJob&) {
     if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
     else { query_renames(job); }
+}
+
+fn after_listing(job: GitJob&) {
+    var args: u8[>..] = [];
+    if mode_queries(job.data,args) { optional_step(job,Step.ModeIndex,args); }
+    else { after_index(job); }
 }
 
 fn query_module(job: GitJob&) {
@@ -225,6 +231,9 @@ fn status_response(job: GitJob&, code: i64) {
     } else if job.step == Step.WarnedIndex {
         if code != 0 || job.output.len != 0 { job.tracked.clear(); }
         after_listing(job);
+    } else if job.step == Step.ModeIndex {
+        if code == 0 { mode_entries(job.output,job.tracked); }
+        after_index(job);
     } else if job.step == Step.ModulePaths {
         if code == 0 { module_config(job.modules, job.output, true); }
         if job.modules.entries.len == 0 { query_renames(job); }

@@ -75,6 +75,40 @@ fn warned_entries(index: u8[>..]&, warnings: const u8[:], quotes: const i64[:], 
     }
 }
 
+// In --debug output the five stat lines follow each NUL-terminated
+// name. Check their labels before using the size, as Git may change
+// the debug format. The optional fourth header field in our worker
+// record is this size. File names still start after the first tab.
+fn mode_entries(data: const u8[:], tracked: u8[>..]&) {
+    var p = 0;
+    let labels = ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "];
+    while p < data.len {
+        let n = find(data[p..],"\x00");
+        if n <= 0 { return; }
+        let row = data[p..p+n];
+        p += n+1;
+        var size = -1;
+        for label, i in labels {
+            let end = find(data[p..],"\n");
+            if end < label.len || !starts_with(data[p..],label) { return; }
+            if i == 4 {
+                let info = data[p+label.len..p+end];
+                let flags = find(info,"\tflags: ");
+                if flags < 1 { return; }
+                let bytes, ok = parse_int(info[..flags]);
+                if !ok || bytes < 0 || bytes > 4294967295 { return; }
+                size = bytes;
+            }
+            p += end+1;
+        }
+        let name = tracked_name(row);
+        if name.len == 0 || name.len >= 4096 { continue; }
+        if tracked.len+n+12 > 1024*1024 { return; }
+        let tab = row.len-name.len-1;
+        format(tracked,row[..tab]," ",size,row[tab..],"\x00");
+    }
+}
+
 fn tracked_queries(tracked: const u8[:], out: u8[>..]&) {
     for row in split(tracked,'\x00') {
         let tab = find(row,"\t");
@@ -84,14 +118,24 @@ fn tracked_queries(tracked: const u8[:], out: u8[>..]&) {
 
 enum TrackedResult { Skip, Same, Changed, Error }
 
-fn tracked_result(root: const u8[:], path_name: const u8[:], oid: const u8[:], executable: bool,
-                  filter: MoveFilter,
+fn tracked_result(root: const u8[:], row: const u8[:], tab: i64, filter: MoveFilter,
                   budget: i64&) -> TrackedResult {
     if filter.charset == 0 { return TrackedResult.Skip; }
+    let path_name = row[tab+1..];
+    let header = find(row[7..tab]," ");
+    if header < 0 { return TrackedResult.Skip; }
+    let oid = row[7..7+header];
     var file: u8[>..] = [];
     path::join(root,path_name,file);
     let meta = path::metadata(file,false);
     if !path::regular(meta) || meta.size > budget { return TrackedResult.Skip; }
+    // gix_status::FastEq skips reads for unequal lengths, except for
+    // nonempty index blobs with a stat size of zero (racy timestamps).
+    let size_at = 7+header+3;
+    if size_at < tab {
+        let size, ok = parse_int(row[size_at..tab]);
+        if !ok || (size != meta.size && (size != 0 || empty_blob(oid))) { return TrackedResult.Skip; }
+    }
     var actual: u8[>..] = [];
     if !path::physical(file,actual) || actual != file { return TrackedResult.Skip; }
     var bytes: u8[>..] = [];
@@ -101,12 +145,14 @@ fn tracked_result(root: const u8[:], path_name: const u8[:], oid: const u8[:], e
     if !clean_candidate(bytes,filter,unix::document_limit(),err) {
         return if err.len > 0 { TrackedResult.Error } else { TrackedResult.Skip };
     }
+    // Only porcelain knows whether core.fileMode made a permission
+    // change relevant. Entries with a recorded size came from that list.
+    if size_at < tab { return TrackedResult.Skip; }
     var id: u8[>..] = [];
     blob_name(bytes,oid.len,id);
     let hex = "0123456789abcdef";
     for b,i in id {
         if hex[b>>4] != oid[2*i] || hex[b&15] != oid[2*i+1] { return TrackedResult.Changed; }
     }
-    if ((meta.mode&64) != 0) != executable { return TrackedResult.Skip; }
     TrackedResult.Same
 }

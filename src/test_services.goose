@@ -5939,6 +5939,28 @@ fn test_tracked_warnings() {
     }
 }
 
+fn test_tracked_modes() {
+    var args: u8[>..] = [];
+    var records: u8[>..] = [];
+    format(records,"1 M. N... 100644 100755 100755 aa bb staged\0",
+                  "1 .M N... 100755 100755 100644 aa bb --\tfirst\nline\0",
+                  "1 .M N... 100644 100644 100755 aa bb second\0",
+                  "1 .T N... 100644 100644 120000 aa bb link\0");
+    assert(vcs::mode_queries(records,args));
+    assert(args == "ls-files\0--stage\0--debug\0-z\0--\0--\tfirst\nline\0second");
+    let oid = "1234567890abcdef1234567890abcdef12345678";
+    let stat = "  ctime: 1:2\n  mtime: 3:4\n  dev: 5\tino: 6\n  uid: 7\tgid: 8\n  size: ";
+    var data: u8[>..] = [];
+    format(data,"100755 ",oid," 0\t--\tfirst\nline\0",stat,"4294967295\tflags: 0\n");
+    format(data,"100644 ",oid," 0\tsecond\0",stat,"0\tflags: 0\n");
+    format(data,"100644 ",oid," 0\tthird\0",stat,"0\tunexpected: 0\n");
+    var expected: u8[>..] = [];
+    format(expected,"100755 ",oid," 0 4294967295\t--\tfirst\nline\0","100644 ",oid," 0 0\tsecond\0");
+    var tracked: u8[>..] = [];
+    vcs::mode_entries(data,tracked);
+    assert(tracked == expected);
+}
+
 fn test_background_status() {
     // The full listing exceeds the worker socket's capacity. Row separators,
     // paths with whitespace and both sides of a rename must survive packets.
@@ -7421,6 +7443,7 @@ fn main() {
     test_dap_restarts();
     test_large_diffs();
     test_tracked_warnings();
+    test_tracked_modes();
     test_background_status();
     test_background_diffs();
     test_index_batches();

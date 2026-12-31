@@ -46,7 +46,7 @@ fn change_kind(c: u8) -> ChangeKind {
 struct StatusMeta {
     mode: u8 = NO_REWRITE, oid: const u8[:] = "",
     head_mode: u8 = NO_REWRITE, head_oid: const u8[:] = "",
-    marker: i64 = -1,
+    marker: i64 = -1, mode_changed: bool = false,
 }
 
 fn entry_mode(raw: const u8[:]) -> u8 {
@@ -123,10 +123,29 @@ fn parse_status<F>(data: const u8[:]) -> bool {
         let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged, .. };
         let source_mode = if unstaged == ChangeKind.Untracked { NO_REWRITE } else { mode };
         let meta = StatusMeta { mode: source_mode, oid: fields[7], head_mode: entry_mode(fields[3]),
-                                head_oid: fields[6], marker: marker };
+                                head_oid: fields[6], marker: marker,
+                                mode_changed: y == 'M' && mode == REGULAR &&
+                                              entry_mode(fields[5]) == REGULAR && fields[4] != fields[5] };
         if !F(change, meta) { break; }
     }
     true
+}
+
+// Git can skip check-in conversion on a change to the executable bit.
+// Request the index stat size, which can differ from the blob's length
+// after CRLF or encoding conversion. Limit both the argv and file count.
+fn mode_queries(data: const u8[:], args: u8[>..]&) -> bool {
+    if find(data," 100644 100755 ") < 0 && find(data," 100755 100644 ") < 0 { return false; }
+    var count = 0;
+    let valid = parse_status(data) { c, meta =>
+        if meta.mode_changed && args.len+c.path.len+1 <= 65536 && c.path.len < 4096 {
+            if count == 0 { args.append("ls-files\x00--stage\x00--debug\x00-z\x00--"); }
+            format(args,"\x00",c.path);
+            count++;
+        }
+        count < 512
+    };
+    valid && count > 0
 }
 
 // An exact move can be resolved without fetching any blob data. Avoid
@@ -416,7 +435,7 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
         if tab < 10 || row.len <= tab+1 { continue; }
         let name = row[tab+1..];
         let filter = move_filter(attrs,cursor,name,config);
-        let result = tracked_result(root,name,row[7..tab-2],row[3] == '7',filter,budget);
+        let result = tracked_result(root,row,tab,filter,budget);
         if result == TrackedResult.Skip { continue; }
         if result == TrackedResult.Error {
             err.append("IO error while writing blob or reading file metadata or changing filetype");
