@@ -314,9 +314,12 @@ Eight interactive sessions exercise `:cd`, `:pushd` and `:popd` with
 and without a workspace marker. These commands keep the current theme,
 manual language selection and `:set` changes. Gooselix takes an extra
 precaution when a trusted project supplied global settings or language
-definitions. Leaving its root drops those overlays and restores the
-corresponding user settings from the last successful load. Use
-`:config-reload` to apply the new workspace's approved settings.
+definitions. Leaving its root drops those overlays, restores the corresponding user
+settings from the last successful load and adds "settings of the previous
+project no longer apply" to the message with the new directory. Use
+`:config-reload` to apply the new workspace's approved settings. It leaves
+an unapproved workspace on the user settings. Helix keeps the project's
+key bindings and settings active in whichever directory follows.
 
 Six startup sessions check a missing, empty or populated global config.
 Helix reads the global file before merging project keymaps and settings.
@@ -403,13 +406,15 @@ Add `--reference ../helix/target/debug/hx` to compare each report with the inter
 
 ## File writes
 
-A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open` or a split. Gooselix rejects that name at open time because file and service interfaces use NUL delimiters.
+A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open`, `:vsplit` or `:hsplit`. Gooselix rejects that name with "file name contained an unexpected NUL byte" because file and service interfaces use NUL delimiters. The part before the NUL never reaches the file system or a language server.
 
 The Linux host reports the device, inode, modification time and size used to detect external changes. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
 
 As in the fork, `:write-buffer-close` looks up the buffer to close before a save-as changes the path. Supplying a new name writes it, leaves it open and reports that the old buffer list had no entry for the new name. Use `:write new-name` followed by `:buffer-close` to close the renamed buffer. `:write-all` reports modified scratch buffers. `:write-all!` skips them without assigning a filename.
 
-Gooselix keeps one editable buffer per file path. It rejects a save-as onto a different open buffer even with `!`, and requires `:w!` to replace an existing, unopened destination. Helix can accept these operations when a destination's modification time predates the last save. The extra checks protect unsaved edits and avoid two language-server sessions for one URI.
+Gooselix keeps one editable buffer per file path. It rejects a save-as or a move onto a different open buffer with "A buffer for this file is already open", even with `!` and however the path is spelled. Save or close the other buffer first. Helix replaces the file, which leaves two buffers with one path, two language-server documents for one URI and the unsaved edits of the first buffer behind a stale file. After the refusal both buffers keep their text, undo history and server document.
+
+An existing destination that is not open needs `:w!`. Helix asks for it only if the file is newer than the last save of the current buffer, and replaces an older file without a question. Gooselix never read that file and reports "file modified by an external process, use :w! to overwrite", which Helix prints for a newer one. A symbolic link counts as its own path here, as in Helix. Saving to it writes the file behind it.
 
 An omitted save destination writes the current file. An explicit empty argument such as `:w ''` or an empty register expansion is a directory destination and fails, including with `!`. Commands that wait for a write, such as `:wq`, keep the pane open if it fails. As in the original editor, `:exit` and `:exit!` skip the write entirely for an unchanged buffer, even with a file name.
 

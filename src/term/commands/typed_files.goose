@@ -242,7 +242,8 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             let file,pos = cli::parse_file(reg::get(args,i));
             var path_name: u8[>..] = [];
             if !path::canonicalize(file,path_name) {
-                command_error(e,cmd,"path must be a regular file, symlink, or directory");
+                command_error(e,cmd,if contains(file,0) { path::UNEXPECTED_NUL }
+                                    else { "path must be a regular file, symlink, or directory" });
                 break;
             }
             if path::directory(path_name) {

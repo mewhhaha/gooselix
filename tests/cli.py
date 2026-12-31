@@ -1,5 +1,6 @@
 """Black-box checks against the installed launcher and wtime executable."""
 import codecs
+import itertools
 import json
 import os
 from pathlib import Path
@@ -638,6 +639,53 @@ file-types = []
         self.assertTrue(self.snapshot(":w other<ret>", target.name)["error"])
         self.assertEqual((self.root / "other").read_bytes(), b"existing content")
 
+    def test_saving_over_an_open_buffer(self):
+        # Helix lets a forced save replace the file of another buffer, whose
+        # unsaved edits then belong to a stale file and a second document.
+        first, second = self.file("a.txt", b"a\n"), self.file("d/b.txt", b"b\n")
+        os.utime(second, (1600000000, 1600000000))
+        edited = ":o d/b.txt<ret>iY<esc>gaiX<esc>"
+        for cmd, name in itertools.product(("w", "w!", "wq!", "wbc!", "mv!"),
+                                           ("d/b.txt", "./d/b.txt", "d/../d/b.txt", second)):
+            keys = f"{edited}:{cmd} {name}<ret>"
+            with self.subTest(keys=keys):
+                state = self.snapshot(keys, "a.txt")
+                self.assertTrue(state["error"])
+                self.assertIn("A buffer for this file is already open", state["status"])
+                self.assertEqual((state["file"], state["text"], state["buffers"]), (str(first), "Xa\n", 2))
+                self.assertEqual((first.read_bytes(), second.read_bytes()), (b"a\n", b"b\n"))
+        # Both buffers keep their unsaved text and their own undo history.
+        refused = edited + ":w! d/b.txt<ret>"
+        self.assertEqual(self.snapshot(refused + "u", "a.txt")["text"], "a\n")
+        state = self.snapshot(refused + "ga", "a.txt")
+        self.assertEqual((state["file"], state["text"], state["modified"]), (str(second), "Yb\n", True))
+        self.assertEqual(self.snapshot(refused + "gau", "a.txt")["text"], "b\n")
+        # A change on disk still needs a forced save of the buffer that owns it.
+        outside = refused + "ga:sh printf outside <gt> d/b.txt<ret>:w<ret>"
+        self.assertIn("external process", self.snapshot(outside, "a.txt")["status"])
+        self.assertEqual(second.read_bytes(), b"outside")
+        self.assertFalse(self.snapshot(refused + "ga:w<ret>", "a.txt")["error"])
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b"a\n", b"Youtside\n"))
+
+    def test_saving_over_an_older_file(self):
+        # Helix compares the time of the last save, so an old file is replaced
+        # without a question. Gooselix never read it and asks for a forced save.
+        self.file("a.txt", b"a\n")
+        for name in ("old.txt", "link.txt"):
+            old = self.file("old.txt", b"old\n")
+            os.utime(old, (1600000000, 1600000000))
+            if not (self.root / "link.txt").exists():
+                (self.root / "link.txt").symlink_to("old.txt")
+            state = self.snapshot(f"iX<esc>:w {name}<ret>", "a.txt")
+            self.assertEqual(state["status"], "file modified by an external process, use :w! to overwrite")
+            self.assertEqual((state["file"], state["text"], state["modified"]), (str(self.root / "a.txt"), "Xa\n", True))
+            self.assertEqual(self.snapshot(f"iX<esc>:w {name}<ret>u", "a.txt")["text"], "a\n")
+            self.assertEqual(old.read_bytes(), b"old\n")
+            state = self.snapshot(f"iX<esc>:w! {name}<ret>", "a.txt")
+            self.assertEqual((state["file"], state["modified"]), (str(self.root / name), False))
+            self.assertEqual(old.read_bytes(), b"Xa\n")
+            self.assertTrue((self.root / "link.txt").is_symlink())
+
     def test_explicit_empty_destination_does_not_save_or_close(self):
         path = self.file("original", b"before\n")
         os.utime(path, (1600000000, 1600000000))
@@ -698,7 +746,7 @@ file-types = []
         arg = '"target%u{0}more"'
         for cmd in ("open", "vsplit", "hsplit"):
             state = self.snapshot(f":{cmd} {arg}<ret>", source.name)
-            self.assertEqual(state["status"], f"'{cmd}': path must be a regular file, symlink, or directory")
+            self.assertEqual(state["status"], f"'{cmd}': file name contained an unexpected NUL byte")
             self.assertEqual((state["buffers"], state["views"], state["text"]), (1, 1, "original\n"))
         for cmd in ("w!", "mv!", "wq!", "wbc!"):
             state = self.snapshot(f"iX<esc>:{cmd} {arg}<ret>", source.name)
@@ -1715,6 +1763,34 @@ undercurl = true
             state = self.snapshot(keys + "<F7>", "sample.txt")
             self.assertEqual(state["status"], expected)
             self.assertFalse(state["error"])
+
+    def test_directory_changes_and_trust(self):
+        user = b'keys.normal.F7 = ":echo user"\n[editor]\nscrolloff = 3\n'
+        self.file("config/helix/config.toml", user)
+        self.file(".helix/config.toml", b'[editor]\ntext-width = 33\n[keys.normal]\nF7 = ":echo trusted"\n')
+        self.file(".helix/languages.toml", b'[[language]]\nname = "local"\nscope = "source.local"\n'
+                  b'file-types = ["local"]\n')
+        self.file("untrusted/.helix/config.toml", b'[keys.normal]\nF7 = ":echo untrusted"\n')
+        self.file("a.local", b"text\n")
+        self.snapshot(":workspace-trust<ret>", "a.local")
+        dropped = ", settings of the previous project no longer apply"
+        for move, back in ((":cd untrusted<ret>", ":cd -- -<ret>"), (":pushd untrusted<ret>", ":popd<ret>")):
+            here = f"Current working directory is now {self.root}/untrusted"
+            state = self.snapshot(move, "a.local")
+            self.assertEqual((state["status"], state["language"]), (here + dropped, "text"))
+            for keys, action, width, language in (
+                    ("", "trusted", "33", "local"), (move, "user", "80", "text"),
+                    (move + ":config-reload<ret>", "user", "80", "text"),
+                    (move + back, "user", "80", "text"),
+                    (move + back + ":config-reload<ret>", "trusted", "33", "local")):
+                with self.subTest(keys=keys):
+                    state = self.snapshot(keys + "<F7>", "a.local")
+                    self.assertEqual((state["status"], state["language"]), (action, language))
+                    self.assertEqual(self.snapshot(keys + ":get text-width<ret>", "a.local")["status"], width)
+                    self.assertEqual(self.snapshot(keys + ":get scrolloff<ret>", "a.local")["status"], "3")
+            # A second change has no project settings left to drop.
+            state = self.snapshot(move + back, "a.local")
+            self.assertEqual(state["status"], f"Current working directory is now {self.root}")
 
     def test_workspace_config_merge(self):
         self.file("config/helix/config.toml", b"""[editor]

@@ -10,6 +10,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import termios
 import time
 import unittest
@@ -1044,6 +1045,49 @@ sys.stdout.buffer.write(data.upper())
         self.send(b":w!\r:qa!\r")
         self.finish()
         self.assertEqual(path.read_bytes(), b"Xbefore\n")
+
+    def test_refused_saves_keep_the_server_documents(self):
+        self.file("server.py", f"""import sys
+sys.path.insert(0, {str(Path(__file__).resolve().parent / "services")!r})
+from peer import read, write
+while message := read():
+    uri = message.get("params", {{}}).get("textDocument", {{}}).get("uri")
+    if uri:
+        print(message["method"], uri, file=open("log", "a"), flush=True)
+    if "id" in message:
+        reply = {{"capabilities": {{"textDocumentSync": 1}}}} if message["method"] == "initialize" else None
+        write({{"jsonrpc": "2.0", "id": message["id"], "result": reply}})
+""".encode())
+        self.file("config/helix/languages.toml", f"""[language-server.log]
+command = {sys.executable!r}
+args = ["-B", "server.py"]
+[[language]]
+name = "logged"
+scope = "source.logged"
+file-types = ["logged"]
+language-servers = ["log"]
+""".encode())
+        first, second = self.file("a.logged", b"a\n"), self.file("b.logged", b"b\n")
+        self.file("c.logged", b"c\n")
+        self.start(first.name)
+        self.send(b":o b.logged\riY\x1b[27ugaiX\x1b[27u:w b.logged\r:w! b.logged\r")
+        self.expect(b"already open")
+        log = self.root / "log"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and (not log.exists() or log.read_text().count("didOpen") < 2):
+            time.sleep(.01)
+        for command in (b"open", b"vsplit", b"hsplit"):
+            self.send(b":" + command + b' "c.logged%u{0}.logged"\r')
+            self.expect(b"unexpected NUL byte")
+        self.send(b":w! ./b.logged\r:qa!\r")
+        self.finish()
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b"a\n", b"b\n"))
+        lines = [line.split() for line in log.read_text().splitlines()]
+        self.assertEqual({uri for _, uri in lines}, {first.as_uri(), second.as_uri()})
+        for path in (first, second):
+            methods = [method for method, uri in lines if uri == path.as_uri()]
+            self.assertEqual(methods.count("textDocument/didOpen"), 1)
+            self.assertNotIn("textDocument/didSave", methods)
 
     def test_force_write_creates_directories_in_background(self):
         target = self.root / "missing/nested/out.txt"
