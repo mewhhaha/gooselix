@@ -27,6 +27,8 @@ struct CheckOptions {
     owner: bool = true,
     nanoseconds: bool = false,
     device: bool = false,
+    // Whether names that differ only in case are the same in the walk.
+    fold: bool = false,
 }
 
 fn check_options(c: const Config&) -> CheckOptions {
@@ -38,6 +40,7 @@ fn check_options(c: const Config&) -> CheckOptions {
         owner:stat != "minimal",
         nanoseconds:config_flag(c,"gitoxide.core.useNsec",false),
         device:config_flag(c,"gitoxide.core.useStdev",false),
+        fold:config_flag(c,"core.ignoreCase",false),
     }
 }
 

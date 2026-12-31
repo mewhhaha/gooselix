@@ -116,6 +116,62 @@ fn tracked_entry(index: const Index&, level: WalkLevel, name: const u8[:], direc
     t
 }
 
+// The positions of the entries in the order of their paths without case.
+root struct FoldedIndex { order: i64[>..] = [] }
+
+fn compare_folded(a: const u8[:], b: const u8[:]) -> i64 {
+    for i in min(a.len,b.len) {
+        let order = folded(a[i],true) as i64-folded(b[i],true);
+        if order != 0 { return order; }
+    }
+    a.len-b.len
+}
+
+fn fold_index(index: const Index&, out: FoldedIndex&) {
+    for i in index.entries.len { out.order.push(i); }
+    let paths = index.paths[..];
+    let entries = index.entries[..];
+    sort(out.order) { a,b =>
+        let p = entries[a].path;
+        let q = entries[b].path;
+        let order = compare_folded(paths[p.start..p.end],paths[q.start..q.end]);
+        order < 0 || (order == 0 && a < b)
+    };
+}
+
+// The first position whose path does not sort before file and tail.
+fn lower_folded(index: const Index&, f: const FoldedIndex&, file: const u8[:], tail: const u8[:]) -> i64 {
+    var low = 0;
+    var high = f.order.len;
+    while low < high {
+        let middle = (low+high)/2;
+        let path = entry_path(index,index.entries[f.order[middle]]);
+        var order = compare_folded(path[..min(path.len,file.len)],file);
+        if order == 0 { order = compare(path[file.len..],tail); }
+        if order < 0 { low = middle+1; } else { high = middle; }
+    }
+    low
+}
+
+// Like tracked_entry with core.ignoreCase. As in gix, a file wins over a
+// directory of that name, unless the first entry of the directory is a
+// direct child of the one in the worktree, spelled alike.
+fn folded_entry(index: const Index&, f: const FoldedIndex&, file: const u8[:]) -> Tracked {
+    let inside = f.order[lower_folded(index,f,file,"/")..lower_folded(index,f,file,"0")];
+    var first = index.entries.len;
+    for i in inside { first = min(first,i); }
+    let at = lower_folded(index,f,file,"");
+    if at < f.order.len && same_name(entry_path(index,index.entries[f.order[at]]),file) {
+        let e = index.entries[f.order[at]];
+        let t = Tracked { found:true, mode:e.mode, fixed:e.flags & ENTRY_ASSUME_VALID != 0, .. };
+        if inside.len == 0 || e.mode & MODE_TYPE == MODE_COMMIT { return t; }
+        let child = entry_path(index,index.entries[first]);
+        if !starts_with(child,file) || find(child[file.len+1..],"/") >= 0 { return t; }
+    }
+    if inside.len == 0 { return Tracked {}; }
+    Tracked { found:true, mode:MODE_TREE, fixed:index.entries[first].flags & ENTRY_ASSUME_VALID != 0, .. }
+}
+
 fn directory_mode(mode: i64) -> bool { mode & MODE_TYPE == MODE_TREE || mode & MODE_TYPE == MODE_COMMIT }
 
 // Whether a directory is a repository of its own.
@@ -171,7 +227,7 @@ fn leave_level(walk: Visit&) -> bool {
 
 // Look at the next name of the current directory. Enter it if it is a
 // directory with something to find. Return false on failure.
-fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, s: IgnoreStack&, map: const BlobMap&,
+fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, f: const FoldedIndex&, s: IgnoreStack&, map: const BlobMap&,
               a: AttributeStack&, blobs: const BlobMap&, scope: Scope, out: Changes&) -> bool {
     let level .= walk.levels[walk.levels.len-1];
     let kind = walk.names[level.at];
@@ -179,8 +235,10 @@ fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, s: I
     let end = start+find(walk.names[start..],"\0");
     level.at = end+1;
     let name = walk.names[start..end];
-    if name == ".git" || kind == 0 { return true; }
-    let t = tracked_entry(index,level,name,kind == ENTRY_DIRECTORY);
+    if same_name(name,".git",w.options.fold) || kind == 0 { return true; }
+    var file: u8[>..] = [];
+    path::join(walk.dir,name,file);
+    let t = if w.options.fold { folded_entry(index,f,file) } else { tracked_entry(index,level,name,kind == ENTRY_DIRECTORY) };
     if t.skipped { return true; }
     // gix does not look at files that Git was told not to check.
     let directory = if t.fixed { directory_mode(t.mode) } else { kind == ENTRY_DIRECTORY };
@@ -190,8 +248,6 @@ fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, s: I
         level.kept++;
         return true;
     }
-    var file: u8[>..] = [];
-    path::join(walk.dir,name,file);
     if !known {
         // gix also reads the attributes there, without a use for them.
         if !enter_ignores(s,repo,map,walk.dir) || !enter_attributes(a,repo,blobs,walk.dir) {
@@ -222,6 +278,8 @@ fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, s: I
 fn walk_untracked(w: Worktree&, repo: Repo&, index: const Index&, s: IgnoreStack&, map: const BlobMap&,
                   a: AttributeStack&, blobs: const BlobMap&, scope: Scope, out: Changes&) -> bool {
     var walk = Visit {};
+    var f = FoldedIndex {};
+    if w.options.fold { fold_index(index,f); }
     defer { close_walk(walk); }
     let root = unix::hx_open(w.root,0x800,0);
     if root < 0 || !enter_level(walk,root,0,index.entries.len,true) { return read_failure(w,walk); }
@@ -230,7 +288,7 @@ fn walk_untracked(w: Worktree&, repo: Repo&, index: const Index&, s: IgnoreStack
             if leave_level(walk) && scope == Scope.AnyEntry && out.list.len == 0 { let _ = add_change(out,"",Found.Untracked); }
             continue;
         }
-        if !visit_name(walk,w,repo,index,s,map,a,blobs,scope,out) { return false; }
+        if !visit_name(walk,w,repo,index,f,s,map,a,blobs,scope,out) { return false; }
     }
     true
 }
