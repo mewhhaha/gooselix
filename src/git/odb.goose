@@ -11,6 +11,7 @@ import git.hash;
 import git.inflate;
 import git.loose;
 import git.pack;
+import git.refs;
 import git.store;
 
 // gix-quote's undo of C-style quotes, with exactly three octal digits.
@@ -102,7 +103,7 @@ fn list_packs(repo: Repo&) {
         var multi: u8[>..] = [];
         let path = add_text(repo,dir,"multi-pack-index");
         let size = regular_size(in_text(repo,path),false);
-        if size >= 0 {
+        if size >= 0 && repo.multi_pack {
             var index = PackIndex { file:StoreFile { path, size }, pack:repo.packs.len };
             if open_multi(repo,index,multi) {
                 repo.indexes.push(index);
@@ -171,15 +172,20 @@ fn tree_slot(pack: i64, offset: i64) -> i64 {
 
 // Neighbouring trees share the bases of their deltas. Dropping all of
 // them at once keeps the limit without tracking their age.
-fn remember_tree(repo: Repo&, pack: i64, offset: i64, data: const u8[:]) {
-    if data.len > TREE_CACHE_LIMIT/16 { return; }
-    if repo.trees.len+data.len > TREE_CACHE_LIMIT {
+fn make_room(repo: Repo&, size: i64) -> bool {
+    if size > TREE_CACHE_LIMIT/16 { return false; }
+    if repo.trees.len+size > TREE_CACHE_LIMIT {
         for &slot in repo.slots { slot = Cached {}; }
         repo.trees.clear();
     }
+    true
+}
+
+fn remember_tree(repo: Repo&, link: Link, data: const u8[:]) {
     let start = repo.trees.len;
     repo.trees.append(data);
-    repo.slots[tree_slot(pack,offset)] = Cached { pack:pack, offset:offset, data:Span { start:start, end:repo.trees.len } };
+    repo.slots[tree_slot(link.pack,link.offset)] =
+        Cached { pack:link.pack, offset:link.offset, data:Span { start:start, end:repo.trees.len } };
 }
 
 // Follow the chain of deltas from an entry to an object that is stored
@@ -243,7 +249,9 @@ fn read_packed(repo: Repo&, pack: i64, offset: i64, out: u8[>..]&) -> Kind {
         let ok = if swapped { apply_delta(repo.work,delta,out,limit) } else { apply_delta(out,delta,repo.work,limit) };
         if !ok { return Kind.Broken; }
         swapped = !swapped;
-        if kind == Kind.Tree { remember_tree(repo,link.pack,link.offset,if swapped { repo.work[..] } else { out[..] }); }
+        if kind == Kind.Tree && make_room(repo,if swapped { repo.work.len } else { out.len }) {
+            remember_tree(repo,link,if swapped { repo.work[..] } else { out[..] });
+        }
     }
     if swapped { out.clear(); out.append(repo.work); }
     kind
@@ -257,7 +265,8 @@ fn read_stored(repo: Repo&, id: Id, out: u8[>..]&) -> Kind {
 
 // Read an object by its name. A repack may have moved it since the
 // packs were listed.
-fn read_object(repo: Repo&, id: Id, out: u8[>..]&) -> Kind {
+fn read_object(repo: Repo&, name: Id, out: u8[>..]&) -> Kind {
+    let id = replaced(repo,name);
     repo.lost = false;
     let kind = read_stored(repo,id,out);
     if is_object(kind) || (kind == Kind.Broken && !repo.lost) { return kind; }

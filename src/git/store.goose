@@ -52,9 +52,20 @@ root struct Repo {
     work_dir: u8[>..] = [],
     has_work_dir: bool = false,
     bare: bool = false,
+    multi_pack: bool = true,
     id_size: i64 = 20,
     // Objects of an untrusted repository are limited in size.
     object_limit: i64 = 0,
+
+    // The prefix of all references, such as refs/namespaces/x/.
+    ref_prefix: u8[>..] = [],
+    packed_refs: u8[>..] = [],
+    packed_start: i64 = 0,
+    packed_loaded: bool = false,
+    packed_valid: bool = false,
+    packed_sorted: bool = false,
+    // References below this prefix replace objects.
+    replace_base: u8[>..] = [],
 
     // Directories and pack names. Spans point into text.
     text: u8[>..] = [],

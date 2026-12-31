@@ -1,7 +1,10 @@
 import std;
 import os;
 import git.inflate;
+import git.commit;
 import git.odb;
+import git.repository;
+import git.tree;
 import platform.linux;
 
 fn inflate_file(name: const u8[:], size: i64, repeat: i64) {
@@ -58,6 +61,67 @@ fn print_objects(dir: const u8[:], size: const u8[:]) {
     write_stdout(out);
 }
 
+fn print_id(out: u8[>..]&, repo: git::Repo&, id: git::Id) { git::write_id(out,id,repo.id_size); }
+
+// Describe a repository found from a directory: its paths, HEAD and the
+// root tree, one per line. With a path, look it up in the tree.
+fn describe(dir: const u8[:], trusted: bool, path: const u8[:]) {
+    var repo = git::Repo {};
+    var config = git::Config {};
+    if !git::discover(repo,config,dir,trusted) { print("none\n"); return; }
+    var out: u8[>..] = [];
+    format(out,"git ",repo.git_dir[..],"\ncommon ",repo.common_dir[..],"\nwork ",
+           if repo.has_work_dir { repo.work_dir[..] } else { "-" },"\nlimit ",repo.object_limit,"\n");
+    var name: u8[>..] = [];
+    var id = git::Id {};
+    let state = git::head(repo,name,id);
+    match state {
+        Broken => { out.append("broken"); }, Unborn => { out.append("unborn "); out.append(name); },
+        Branch => { out.append("branch "); out.append(name); }, Detached => { out.append("detached"); }
+    }
+    var data: u8[>..] = [];
+    let tree,ok = git::commit_tree(repo,id,data);
+    if ok {
+        out.append("\ncommit ");
+        print_id(out,repo,id);
+        out.append("\ntree ");
+        print_id(out,repo,tree);
+        if path.len > 0 {
+            var entry = git::TreeEntry {};
+            let found = git::tree_entry(repo,tree,path,entry);
+            if found == git::Lookup.Found {
+                format(out,"\nentry ",entry.mode," ");
+                print_id(out,repo,entry.id);
+            } else if found == git::Lookup.Missing { out.append("\nmissing"); } else { out.append("\ndamaged"); }
+        }
+    }
+    out.push('\n');
+    write_stdout(out);
+}
+
+// Print a tree like git ls-tree -r -t -z.
+fn list_tree(dir: const u8[:]) {
+    var repo = git::Repo {};
+    var config = git::Config {};
+    assert(git::discover(repo,config,dir,true));
+    var name: u8[>..] = [];
+    var id = git::Id {};
+    let _ = git::head(repo,name,id);
+    var data: u8[>..] = [];
+    let tree,_ = git::commit_tree(repo,id,data);
+    var out: u8[>..] = [];
+    let ok = git::tree_walk(repo,tree) { path,mode,id =>
+        for i in 6 { out.push('0'+(((mode >> ((5-i)*3)) & 7) as u8)); }
+        let kind = git::entry_type(mode);
+        out.append(if kind == git::MODE_TREE { " tree " } else if kind == git::MODE_COMMIT { " commit " } else { " blob " });
+        print_id(out,repo,id);
+        format(out,"\t",path,"\0");
+        git::Walk.Enter
+    };
+    write_stdout(out);
+    if !ok { print("damaged\n"); }
+}
+
 fn main() {
     let av = args();
     if av.len > 3 && av[1] == "inflate" {
@@ -65,5 +129,7 @@ fn main() {
         let repeat,_ = parse_int(if av.len > 4 { av[4] } else { "1" });
         inflate_file(av[2],size,repeat);
     }
+    if av.len == 5 && av[1] == "describe" { describe(av[2],av[3] == "yes",av[4]); }
+    if av.len == 3 && av[1] == "tree" { list_tree(av[2]); }
     if av.len == 4 && av[1] == "objects" { print_objects(av[2],av[3]); }
 }
