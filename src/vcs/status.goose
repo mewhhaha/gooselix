@@ -10,6 +10,7 @@ import vcs.diff;
 import vcs.rewrites;
 import vcs.blob_name;
 import vcs.clean;
+import vcs.tracked;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
 
@@ -386,7 +387,7 @@ fn detect_moves(cwd: const u8[:], blobs: const u8[:], entries: FileChange[:], mo
     }
 }
 
-fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
+fn status_index(entries: const FileChange[:], path: const u8[:], staged: bool = true) -> i64 {
     var start = 0;
     var end = entries.len;
     while start < end {
@@ -394,14 +395,58 @@ fn staged_index(entries: const FileChange[:], path: const u8[:]) -> i64 {
         let order = path::component_order(entries[middle].path, path);
         if order < 0 { start = middle + 1; }
         else if order > 0 { end = middle; }
-        else if entries[middle].staged != ChangeKind.None { return middle; }
+        else if !staged || entries[middle].staged != ChangeKind.None { return middle; }
         else { return -1; }
     }
     -1
 }
 
+// An index warning may describe a path that porcelain omitted. Re-read
+// only the named, tracked regular files with a working-tree encoding.
+// Leave executable bit changes intact when the cleaned bytes are equal.
+fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at: i64,
+                 config: MoveConfig, working: FileChange[>..]&, limit: i64, err: u8[>..]&) {
+    if tracked.len == 0 || at >= attrs.len || err.len > 0 { return; }
+    var cursor = at;
+    var budget = min(unix::document_limit(),64*1024*1024);
+    sort(working) { a,b => path::component_order(a.path,b.path) < 0 };
+    let original = working.len;
+    for row in split(tracked,'\x00') {
+        let tab = find(row,"\t");
+        if tab < 10 || row.len <= tab+1 { continue; }
+        let name = row[tab+1..];
+        let filter = move_filter(attrs,cursor,name,config);
+        let result = tracked_result(root,name,row[7..tab-2],row[3] == '7',filter,budget);
+        if result == TrackedResult.Skip { continue; }
+        if result == TrackedResult.Error {
+            err.append("IO error while writing blob or reading file metadata or changing filetype");
+            // gix streams the index and untracked paths independently.
+            // Retain earlier changes in index order. If a move lost its
+            // source, its destination is still an untracked path.
+            for &c in working {
+                if c.unstaged == ChangeKind.Renamed {
+                    if oid_order(c.from,name) >= 0 {
+                        c.unstaged = ChangeKind.Untracked;
+                        c.from = "";
+                    }
+                } else if c.unstaged != ChangeKind.Untracked && oid_order(c.path,name) >= 0 {
+                    c.unstaged = ChangeKind.None;
+                }
+            }
+            return;
+        }
+        let index = status_index(working[..original],name,false);
+        if index < 0 && result == TrackedResult.Changed && working.len < limit {
+            working.push(FileChange { path:name, staged:ChangeKind.None, unstaged:ChangeKind.Modified, .. });
+        } else if index >= 0 && result == TrackedResult.Same && working[index].unstaged == ChangeKind.Modified {
+            working[index].unstaged = ChangeKind.None;
+        }
+    }
+}
+
 fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
-                    err: u8[>..]&, attrs: const u8[:] = "", config: MoveConfig = MoveConfig {}) -> bool {
+                    err: u8[>..]&, attrs: const u8[:] = "", config: MoveConfig = MoveConfig {},
+                    tracked: const u8[:] = "") -> bool {
     err.clear();
     if config.invalid {
         err.append("Could not create diff-cache for similarity checks");
@@ -432,9 +477,10 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
     if !valid || !fits { return false; }
     let used = stage_moves(data, blobs, staged, config.algorithm);
     detect_moves(cwd, blobs[used..], working, modes, config.algorithm, encoded, err);
-    // The failed worktree iterator produces no rows. The independent
-    // HEAD-to-index scan can still yield staged modifications and moves.
+    // A failed untracked conversion produces no working rows. A tracked
+    // conversion can fail after earlier entries have been emitted.
     if err.len > 0 { working.clear(); }
+    else { check_tracked(cwd,tracked,attrs,attr_at,config,working,limit,err); }
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };
@@ -443,8 +489,8 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
         if item.unstaged == ChangeKind.None { continue; }
         var c = item;
         c.staged = ChangeKind.None;
-        var at = staged_index(staged, c.path);
-        if at < 0 && c.unstaged == ChangeKind.Renamed { at = staged_index(staged, c.from); }
+        var at = status_index(staged, c.path);
+        if at < 0 && c.unstaged == ChangeKind.Renamed { at = status_index(staged, c.from); }
         if at >= 0 {
             let old = staged[at];
             c.staged = old.staged;

@@ -302,6 +302,53 @@ def check(reference_dir=None, moves=False):
         repo.git("config", "core.checkRoundtripEncoding", "shift_jis,\tutf-16,  windows-1252")
         compare(repo, "space and comma separated encodings", "\tmodified\ta\n")
 
+        # Porcelain may omit an entry or report it modified on conversion
+        # failure. gix compares it with the index using its own decoder.
+        io_error = "IO error while writing blob or reading file metadata or changing filetype"
+        staged = "modified\t\ts\n"
+        for name in ("c.enc", "a\tb.enc", "one\nline.enc", "d/one' 'two.enc", "q'.enc", "β.enc"):
+            for label, base, data, error, changed in [
+                ("UTF-16LE", b"abcde", b"XXXXX", io_error, False),
+                ("BAD", b"old", b"new", io_error, False),
+                ("Shift_JIS", b"xx", b"\x87\x90", io_error, False),
+                ("UTF-16LE", "€€".encode(), b"\xff\xfe" + b"\xac\x20" * 2, "", False),
+                ("UTF-16", b"hello!", b"h\x00i\x00z\x00", "", True),
+            ]:
+                repo = create({"s": "base", name: base})
+                repo.write("s", "staged")
+                repo.git("add", "s")
+                repo.write(".git/info/attributes", f"*.enc working-tree-encoding={label}\n")
+                repo.write(name, data)
+                os.utime(repo.root / name, ns=(1600000000000000000,) * 2)
+                working = f"\tmodified\t{name}\n" if changed else ""
+                compare(repo, f"tracked {name!r} {label} {data!r}", working + staged, error)
+
+        for name in ("c.enc", "zz.enc"):
+            for action, expected in [
+                ("modified", "\tmodified\tsub/j\n"),
+                ("deleted", "\tdeleted\tsub/j\n"),
+                ("renamed", "\trenamed\tsub/j -> new\n"),
+                ("untracked", "\tuntracked\tnew\n"),
+            ]:
+                repo = create({"s": "base", name: b"a", "sub/j": b"old"})
+                repo.write("s", "staged")
+                repo.git("add", "s")
+                repo.write(".git/info/attributes", "*.enc working-tree-encoding=UTF-16LE\n")
+                other = repo.root / "sub/j"
+                if action == "deleted":
+                    other.unlink()
+                elif action == "renamed":
+                    other.rename(repo.root / "new")
+                elif action == "untracked":
+                    repo.write("new", b"new")
+                else:
+                    repo.write("sub/j", b"new data")
+                if name < "sub/j":
+                    expected = "\tuntracked\tnew\n" if action in ("renamed", "untracked") else ""
+                repo.write(name, b"\xff")
+                os.utime(repo.root / name, ns=(1600000000000000000,) * 2)
+                compare(repo, f"partial status {name} {action}", expected + staged, io_error)
+
         for driver in ("clean", "process"):
             repo = create({"a": "original", ".gitattributes": "a filter=example\n"})
             repo.git("config", "filter.example." + driver, "touch .git/ran-driver\ncat")

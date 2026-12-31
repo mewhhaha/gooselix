@@ -3,13 +3,14 @@
 namespace vcs;
 
 import vcs.git;
+import vcs.tracked;
 import platform.linux;
 import vcs.process;
 import vcs.submodules;
 
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
-    Root, Drivers, Status, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    Root, Drivers, Status, WarnedIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
     MoveAttributes, IndexBlobs, Complete,
 }
 root struct GitJob {
@@ -21,6 +22,7 @@ root struct GitJob {
     oid: u8[..64] = [], relative: u8[>..] = [], attr: Attributes = Attributes {},
     trusted: bool = false, success: bool = false,
     queries: u8[>..] = [], written: i64 = 0,
+    warnings: u8[>..] = [], quotes: i64[>..] = [], tracked: u8[>..] = [],
     move_attrs: u8[>..] = [], moves: MoveConfig = MoveConfig {},
     modules: Submodules = Submodules {},
     is_status: bool = false, have_listing: bool = false,
@@ -47,6 +49,9 @@ fn cancel_job(job: GitJob&) {
     job.branch.clear();
     job.queries.clear();
     job.written = 0;
+    job.warnings.clear();
+    job.quotes.clear();
+    job.tracked.clear();
     job.move_attrs.clear();
     job.moves = MoveConfig {};
     job.modules.entries.clear();
@@ -171,9 +176,16 @@ fn query_blobs(job: GitJob&) {
 fn query_renames(job: GitJob&) {
     job.output.clear();
     job.written = 0;
-    if index_queries(job.data, job.queries, true) {
+    let _ = index_queries(job.data, job.queries, true);
+    tracked_queries(job.tracked,job.queries);
+    if job.queries.len > 0 {
         optional_step(job, Step.MoveAttributes, MOVE_ATTRIBUTES);
     } else { query_blobs(job); }
+}
+
+fn after_listing(job: GitJob&) {
+    if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
+    else { query_renames(job); }
 }
 
 fn query_module(job: GitJob&) {
@@ -207,8 +219,12 @@ fn status_response(job: GitJob&, code: i64) {
     } else if job.step == Step.Status && code == 0 {
         job.data.append(job.output);
         job.have_listing = true;
-        if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
-        else { query_renames(job); }
+        if warned_quotes(job.warnings,job.quotes) {
+            optional_step(job, Step.WarnedIndex, "ls-files\x00--stage\x00-z");
+        } else { after_listing(job); }
+    } else if job.step == Step.WarnedIndex {
+        if code != 0 || job.output.len != 0 { job.tracked.clear(); }
+        after_listing(job);
     } else if job.step == Step.ModulePaths {
         if code == 0 { module_config(job.modules, job.output, true); }
         if job.modules.entries.len == 0 { query_renames(job); }
@@ -273,17 +289,27 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
             else { job.written += sent; }
             if job.written == job.queries.len { let _ = unix::hx_eof(child.io); }
         }
-        let n = proc::receive(job.handle, job.output, limit);
+        var n = 0;
+        if job.step == Step.Status && child.err >= 0 {
+            let _ = proc::drain(child.err,job.warnings,65536);
+            n = proc::drain(child.io,job.output,limit);
+        } else { n = proc::receive(job.handle, job.output, limit); }
         if n == -27 {
             abort_job(job);
             break;
         }
-        if n > 0 { continue; }
+        if n > 0 {
+            if job.step == Step.WarnedIndex {
+                warned_entries(job.output,job.warnings,job.quotes,job.tracked);
+            }
+            continue;
+        }
         if n == 0 {
             if !wait { break; }
             let _ = unix::hx_poll(child.io, child.err, if job.written < job.queries.len { 5 } else { 1 }, 25);
             continue;
         }
+        if job.step == Step.Status && child.err >= 0 && proc::drain(child.err,job.warnings,65536) > 0 { continue; }
         let code = unix::wait_child(child.pid, false);
         if code == -11 {
             if !wait { break; }
@@ -304,7 +330,7 @@ fn for_each_changed_file<F>(cwd: const u8[:], err: u8[>..]&) -> bool {
     var job = GitJob {};
     start_status(job, cwd);
     if !pump_job(job, true) || !job.success { cancel_job(job); return false; }
-    let valid = merged_status(job.cwd, job.data, job.output, err, job.move_attrs, job.moves) { change => F(change) };
+    let valid = merged_status(job.cwd, job.data, job.output, err, job.move_attrs, job.moves, job.tracked) { change => F(change) };
     cancel_job(job);
     valid
 }

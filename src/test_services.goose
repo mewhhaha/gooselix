@@ -5913,6 +5913,32 @@ fn test_large_diffs() {
     vcs::reset(other);
 }
 
+fn test_tracked_warnings() {
+    let warnings = "error: file 'a\tb' has encoding 'bad'\nerror: file 'one' 'two\nβ' has encoding 'bad'\n";
+    var quotes: i64[>..] = [];
+    assert(!vcs::warned_quotes("missing quote '",quotes));
+    assert(vcs::warned_quotes(warnings,quotes));
+    let oid = "1234567890abcdef1234567890abcdef12345678";
+    var index: u8[>..] = [];
+    format(index,"100644 ",oid," 0\ta\x00","100644 ",oid," 0\ta\tb\x00");
+    format(index,"120000 ",oid," 0\tbad\x00","100644 ",oid," 1\tbad\x00","100644 junk 0\tbad\x00");
+    format(index,"100755 ",oid," 0\tone' 'two\nβ\x00","100644 ",oid," 0\tother\x00");
+    var expected: u8[>..] = [];
+    format(expected,"100644 ",oid," 0\ta\tb\x00","100755 ",oid," 0\tone' 'two\nβ\x00");
+    for cut in index.len+1 {
+        var input: u8[>..] = [];
+        var tracked: u8[>..] = [];
+        input.append(index[..cut]);
+        vcs::warned_entries(input,warnings,quotes,tracked);
+        input.append(index[cut..]);
+        vcs::warned_entries(input,warnings,quotes,tracked);
+        assert(input.len == 0 && tracked == expected);
+        var names: u8[>..] = [];
+        vcs::tracked_queries(tracked,names);
+        assert(names == "a\tb\x00one' 'two\nβ\x00");
+    }
+}
+
 fn test_background_status() {
     // The full listing exceeds the worker socket's capacity. Row separators,
     // paths with whitespace and both sides of a rename must survive packets.
@@ -7394,6 +7420,7 @@ fn main() {
     test_breakpoint_prompts();
     test_dap_restarts();
     test_large_diffs();
+    test_tracked_warnings();
     test_background_status();
     test_background_diffs();
     test_index_batches();
