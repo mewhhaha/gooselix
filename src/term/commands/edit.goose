@@ -156,21 +156,20 @@ fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
         }
         hx::change_from(t,pos,pos,a);
     }
-    if !apply(e,t) { return; }
-    checkpoint(e);
-    exit_select(e);
+    if apply(e,t) { checkpoint(e); }
 }
 
 fn paste_text(e: Editor&, text: const u8[:]) {
     var v = reg::Values {};
     reg::add(v,text);
     paste(e,v,if e.mode == Mode.Normal { Paste.Before } else { Paste.Cursor },count(e));
+    exit_select(e);
 }
 
+// Select mode survives a paste by mouse, insert_register or a typed command.
 fn paste_register(e: Editor&, name: i64, action: Paste) {
     var v = reg::Values {};
     read_register(e,name,v);
-    if v.items.len == 0 { exit_select(e); return; }
     paste(e,v,action,count(e));
 }
 
@@ -297,6 +296,7 @@ fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
         var name = selected_register(e,e.config.yank_register);
         if find(cmd,"clipboard") >= 0 { name = if find(cmd,"primary") >= 0 { '*' } else { '+' }; }
         paste_register(e,name,if ends_with(cmd,"after") { Paste.After } else if ends_with(cmd,"before") { Paste.Before } else { Paste.Replace });
+        exit_select(e);
     } else if cmd == "switch_case" || cmd == "switch_to_uppercase" || cmd == "switch_to_lowercase" { transform_case(e,cmd); }
     else if cmd == "toggle_comments" || cmd == "toggle_line_comments" || cmd == "toggle_block_comments" { toggle_comments(e,cmd); }
     else if cmd == "join_selections" || cmd == "join_selections_space" { join_selections(e,cmd == "join_selections_space"); }

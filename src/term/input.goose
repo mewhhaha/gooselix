@@ -119,7 +119,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         finish_action(e);
         return;
     }
-    clear_status(e);
+    // The whole of dot is one key press, so a message from an event that
+    // it replays stays visible.
+    if !repeating_insert(e) { clear_status(e); }
     let mode = e.mode;
     // EditorView takes the selected register only for ordinary Normal
     // and Select commands. Insert events, next-key callbacks and dot

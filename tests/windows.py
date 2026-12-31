@@ -18,6 +18,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
+from command_mix import closed_views, command_mix
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
@@ -28,6 +29,8 @@ from transforms import (
 )
 
 EXPECTED = {
+    "closed_views": "9ff15b807bbc88104bedb87be586fd5d8c38e22dd8caf7cd85077bb3177b839b",
+    "command_mix": "02367baa11d6077ce0e2e612ca6c698a0afb520dcb6686e1576f23db23d66a31",
     "history_positions": "0f58b98ea713dd35cd60b206a2ee85706ebafda345f03a5261ece2f6a3fb9fe5",
     "mapped_modes": "19fc21e877ddce50b19dafc9dbabd5adf76485defffda85b70dc8a16ce95e885",
     "last_edits": "4ae300e2b8ad133451848adb0b33b3f0fa6754903148b26e8acbb4502ae1dc01",
@@ -274,7 +277,7 @@ def main():
         check(work, "mapped_modes", list(mapped_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
+        for group in [closed_views, command_mix, transforms, command_previews, encoding_commands, shell_filters, insert_edges,
                       adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
                       selection_previews, motion_previews, open_regex_prompts]:
             check(work, group.__name__, list(group()), oracle)

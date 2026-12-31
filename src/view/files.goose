@@ -159,6 +159,7 @@ fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
     visit.vp = e.tree.nodes[view].vp;
     let access = e.docs[id].last_access;
     activate(e,view,id);
+    e.mode = Mode.Normal;
     e.docs[id].last_access = access;
 }
 

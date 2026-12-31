@@ -34,17 +34,22 @@ fn reflow_unfill(text: const u8[:], flat: u8[>..]&) -> const u8[:], const u8[:],
     }
     p = 0;
     lines = 0;
+    // The last line keeps its ending if that is LF or if every other line
+    // with text ends in CRLF too. Blank lines have no say in this.
+    var ending = text[..0];
     while p < text.len {
         let end = line_end(text,p);
+        let next = next_line(text,p);
         if p < end {
             if lines > 0 { flat.push(' '); }
             let prefix = if lines == 0 { initial } else { subsequent };
             flat.append(text[min(p + prefix.len,end)..end]);
             lines += 1;
+            if next-end > 0 && ending.len != 1 { ending = text[end..next]; }
         }
-        p = next_line(text,p);
+        p = next;
     }
-    return initial,subsequent,lines > 0 && text.len > 0 && text[text.len - 1] == '\n';
+    return initial,subsequent,ending.len > 0 && ends_with(text,ending);
 }
 
 // The ASCII word separator runs before ANSI width calculation. Even

@@ -555,6 +555,7 @@ fn activate(e: Editor&, view: i64, doc: i64) {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
         hx::load_window(e.text_bytes,e.window,stored_text(e.docs[doc]),unix::document_limit());
         release_text(e.docs[doc]);
+        e.restore_cursor = false;
     }
     e.tree.focus = view;
     e.tree.nodes[view].doc = doc;
@@ -564,8 +565,6 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
     restore_view(e,view);
-    e.mode = Mode.Normal;
-    e.restore_cursor = false;
     e.follow = true;
     refresh_pairs(e);
 }

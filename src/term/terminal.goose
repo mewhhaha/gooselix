@@ -174,12 +174,6 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
     store_selection(state,ranges,primary);
 }
 
-fn mouse_paste(e: Editor&, action: Paste) {
-    let mode = e.mode;
-    paste_register(e,e.config.mouse_yank,action);
-    if mode == Mode.Select { e.mode = Mode.Select; }
-}
-
 fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
     let changed = if e.mouse_down.anchor >= 0 {
         e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
@@ -287,7 +281,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         return;
     }
     if kind == "alt-release-middle" {
-        if e.config.middle_click_paste { mouse_paste(e,Paste.Replace); }
+        if e.config.middle_click_paste { paste_register(e,e.config.mouse_yank,Paste.Replace); }
         return;
     }
     let view = tui::view_at(e.tree,x,y);
@@ -366,7 +360,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         select(e,hx::point(pos));
     } else if middle {
         select(e,hx::point(pos));
-        mouse_paste(e,Paste.Before);
+        paste_register(e,e.config.mouse_yank,Paste.Before);
     }
     e.follow = true;
     ensure_cursor(e);

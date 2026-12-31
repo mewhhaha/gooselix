@@ -125,7 +125,8 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         e.mode = e.pending_mode;
         return false;
     }
-    let ch = if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
+    let ch = if cmd == "surround_add" && keys::code(key) == "ret" { '\n' }
+             else if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
                 starts_with(cmd,"surround_") || starts_with(cmd,"select_textobject_") {
         keys::printable(key)
     } else { keys::character(keys::code(key)) };
