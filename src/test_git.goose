@@ -102,8 +102,8 @@ fn check_filters(root: const u8[:], out: u8[>..]&) {
     var data: u8[>..] = [];
     var made: u8[>..] = [];
     read_stdin(input);
-    if !git::discover(repo,c,root,true) || git::read_index(repo,c,index) < 0 { out.append("cannot open\n"); return; }
-    if !git::open_filters(f,stack,repo,c,true,error) { format(out,"error ",error,"\n"); return; }
+    assert(git::discover(repo,c,root,true) && git::read_index(repo,c,index) >= 0);
+    if !git::open_filters(f,stack,repo,c,true,error) { out.append("error\n"); return; }
     for line in split(input,'\n') {
         if line.len == 0 { continue; }
         let tab = find(line[2..],"\t")+2;

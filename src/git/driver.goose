@@ -20,7 +20,8 @@ struct Driver { name: Span, clean: Span, smudge: Span, process: Span, required: 
 // A running process and the operations it accepts.
 struct FilterClient { handle: i64, command: Span, clean: bool = false, smudge: bool = false }
 
-enum Applied { Unused, Done, Failed }
+// Unread is a failure that gix notices while it reads the output.
+enum Applied { Unused, Done, Failed, Unread }
 
 let PACKET_DATA = 65516;
 
@@ -37,6 +38,8 @@ root struct Filters {
     // Unread output of the process in use.
     input: u8[>..] = [],
     at: i64 = 0,
+    // The last status that it reported.
+    status: u8[>..] = [],
 }
 
 let NO_COMMAND: Span = Span { start:0, end:-1 };
@@ -216,7 +219,7 @@ fn run_command(d: Filters&, command: const u8[:], required: bool, input: const u
         error.append("Driver process ");
         describe_command(d,command,error);
         error.append(" failed");
-        return Applied.Failed;
+        return Applied.Unread;
     }
     if d.input.len > unix::document_limit()-out.len { let _ = too_large(error); return Applied.Failed; }
     out.append(d.input);
@@ -318,15 +321,19 @@ fn driver_client(d: Filters&, command: Span, error: u8[>..]&) -> i64 {
     d.clients.push(client);
     if ready { return d.clients.len-1; }
     forget_client(d,d.clients.len-1);
-    format(error,"Process handshake with command ",text," failed");
+    error.append("Process handshake with command ");
+    describe_command(d,text,error);
+    error.append(" failed");
     -1
 }
 
 enum Status { Broken, Success, Abort, Error, Other }
 
-// The last status line wins. No line at all leaves the last status as it was.
+// The last status line wins and its text stays in d.status. No line at all
+// leaves the last status as it was.
 fn read_status(d: Filters&, handle: i64) -> Status {
     var status = Status.Success;
+    d.status.clear();
     var lines = 0;
     loop {
         let kind,data = read_packet(d,handle);
@@ -336,6 +343,8 @@ fn read_status(d: Filters&, handle: i64) -> Status {
         lines++;
         if starts_with(line,"status=") {
             let name = trim_end(line[7..]);
+            d.status.clear();
+            d.status.append(name);
             status = if name == "success" { Status.Success } else if name == "abort" { Status.Abort }
                      else if name == "error" || name == "delayed" { Status.Error } else { Status.Other };
         } else if lines == 1 { status = Status.Other; }
@@ -369,9 +378,20 @@ fn receive_file(d: Filters&, handle: i64, out: u8[>..]&) -> Status {
         if data.end-data.start > unix::document_limit()-out.len { return Status.Broken; }
         out.append(d.input[data.start..data.end]);
     }
-    // gix keeps the process whatever this status is.
-    let status = read_status(d,handle);
-    if status == Status.Success || status == Status.Broken { status } else { Status.Error }
+    read_status(d,handle)
+}
+
+// Name the status of a process that did not take a file.
+fn refusal(d: const Filters&, operation: const u8[:], error: u8[>..]&) {
+    if d.status == "delayed" {
+        error.append("Filter process delayed an entry even though that was not requested");
+        return;
+    }
+    format(error,"The invoked command '",operation,"' in process indicated an error: ");
+    if d.status.len == 0 { error.append("Unset"); return; }
+    error.append("Named(");
+    quote_text(d.status,error);
+    error.push(')');
 }
 
 fn run_process(d: Filters&, command: Span, smudge: bool, file: const u8[:], input: const u8[:], out: u8[>..]&, error: u8[>..]&) -> Applied {
@@ -383,9 +403,16 @@ fn run_process(d: Filters&, command: Span, smudge: bool, file: const u8[:], inpu
     forget_output(d);
     var status = Status.Broken;
     if send_file(d,handle,operation,file,input) { status = read_status(d,handle); }
-    if status == Status.Success { status = receive_file(d,handle,out); }
-    if status == Status.Success { return Applied.Done; }
-    format(error,"The invoked command '",operation,"' in process indicated an error");
+    if status == Status.Success {
+        status = receive_file(d,handle,out);
+        if status == Status.Success { return Applied.Done; }
+        // gix keeps the process whatever it says after the content.
+        if status != Status.Broken { format(error,"Process indicated error after reading: ",d.status); return Applied.Unread; }
+        forget_client(d,i);
+        error.append("failed to fill whole buffer");
+        return Applied.Unread;
+    }
+    if status == Status.Broken { format(error,"Failed to invoke '",operation,"' command"); } else { refusal(d,operation,error); }
     if status == Status.Abort {
         if smudge { d.clients[i].smudge = false; } else { d.clients[i].clean = false; }
     } else if status != Status.Error { forget_client(d,i); }

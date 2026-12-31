@@ -274,14 +274,7 @@ fn contract_ident(data: u8[>..]&) {
 fn too_large(error: u8[>..]&) -> bool { error.append("Could not allocate buffer"); false }
 
 fn encode_worktree(text: const u8[:], codec: const u8[:], out: u8[>..]&, error: u8[>..]&) -> bool {
-    let at = hx::valid_bytes(text);
-    if at < text.len {
-        let size,incomplete = encoding::invalid_unit(text,at);
-        error.append("Input was not UTF-8 encoded: ");
-        if incomplete { format(error,"incomplete utf-8 byte sequence from index ",at); }
-        else { format(error,"invalid utf-8 sequence of ",size," bytes from index ",at); }
-        return false;
-    }
+    if hx::valid_bytes(text) < text.len { error.append("Input was not UTF-8 encoded"); return false; }
     // Encoders of UTF-16 labels write UTF-8.
     if starts_with(codec,"UTF-16") {
         if text.len > unix::document_limit()-out.len { return too_large(error); }
@@ -443,7 +436,12 @@ fn to_git(f: Filters&, repo: Repo&, v: Conversion, file: const u8[:], id: Id, da
     if v.driver >= 0 {
         var cleaned: u8[>..] = [];
         let used = run_driver(f,v.driver,false,file,data,cleaned,error);
-        if used == Applied.Failed { return false; }
+        // gix reads the output at once only for the other conversions.
+        if used == Applied.Unread && (v.codec > 0 || v.ident || v.lines != Lines.Binary) {
+            error.clear();
+            error.append("Copy of driver process output to memory failed");
+        }
+        if used == Applied.Failed || used == Applied.Unread { return false; }
         if used == Applied.Done { data.clear(); data.append(cleaned); }
     }
     if v.codec > 0 && !decode_worktree(f,v.codec,data,error) { return false; }

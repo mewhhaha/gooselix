@@ -29,8 +29,11 @@ struct Assignment { name: i64, state: State, macro: bool = false, start: i64 = 0
 
 struct AttributePattern { glob: Glob, first: i64, count: i64 }
 
-// A name seen in any file. A macro refers to the assignments it expands to.
-struct AttributeName { start: i64, end: i64, next: i64, macro: bool = false, first: i64 = 0, count: i64 = 0, filled: i64 = 0 }
+struct Macro { first: i64 = 0, count: i64 = 0 }
+
+// A name and the assignments it expands to if it is a macro. A new
+// definition is not in use at once: see refresh_macros.
+struct AttributeName { start: i64, end: i64, next: i64, known: bool = false, defined: Macro = Macro {}, used: Macro = Macro {}, filled: i64 = 0 }
 
 let NAME_BUCKETS = 1024;
 
@@ -48,6 +51,9 @@ root struct AttributeStack {
     words: u8[>..] = [],
     buckets: i64[NAME_BUCKETS] = [-1;NAME_BUCKETS],
     macros: Assignment[>..] = [],
+    // The names in valid lines, and how many there were at the last refresh.
+    known: i64 = 0,
+    refreshed: i64 = 0,
     pending: Assignment[>..] = [],
     generation: i64 = 0,
     result: Assignment[SELECTED] = [Assignment { name:0,state:State.Unspecified };SELECTED],
@@ -110,9 +116,15 @@ fn unquote_c(line: const u8[:], out: u8[>..]&) -> i64 {
     i
 }
 
+fn learn_name(s: AttributeStack&, id: i64) {
+    if !s.names[id].known { s.known++; }
+    s.names[id].known = true;
+}
+
 // Parse the assignments after a pattern. One invalid name drops the line.
 fn parse_assignments(s: AttributeStack&, text: const u8[:], macro: bool,
                      out: Assignment[>..]&, words: u8[>..]&) -> bool {
+    let first = out.len;
     var at = 0;
     while at < text.len {
         // bstr::fields separates words at any Unicode whitespace.
@@ -135,6 +147,7 @@ fn parse_assignments(s: AttributeStack&, text: const u8[:], macro: bool,
         }
         out.push(a);
     }
+    for a in out[first..] { learn_name(s,a.name); }
     true
 }
 
@@ -205,9 +218,19 @@ fn add_macro(s: AttributeStack&, name: const u8[:], text: const u8[:], allowed: 
     let first = s.macros.len;
     if !parse_assignments(s,text,true,s.macros,s.words) { s.macros.pop_n(s.macros.len-first); return; }
     let id = attribute_name(s,name);
-    s.names[id].macro = true;
-    s.names[id].first = first;
-    s.names[id].count = s.macros.len-first;
+    learn_name(s,id);
+    s.names[id].defined = Macro { first:first,count:s.macros.len-first };
+}
+
+// Like gix, notice new definitions of macros only together with a name
+// that no file had before, and never one without assignments.
+fn refresh_macros(s: AttributeStack&) {
+    if s.known == s.refreshed { return; }
+    s.refreshed = s.known;
+    for i in s.names.len {
+        let name .= s.names[i];
+        if name.defined.count > 0 { name.used = name.defined; }
+    }
 }
 
 fn load_attribute_file(s: AttributeStack&, file: const u8[:]) -> bool {
@@ -228,6 +251,8 @@ fn open_attributes(s: AttributeStack&, c: const Config&, common_dir: const u8[:]
     s.names.clear();
     s.words.clear();
     s.macros.clear();
+    s.known = 0;
+    s.refreshed = 0;
     s.common.clear();
     s.common.append(common_dir);
     for i in NAME_BUCKETS { s.buckets[i] = -1; }
@@ -305,9 +330,7 @@ fn fill_attributes(s: AttributeStack&, p: AttributePattern) {
         if name.filled == s.generation { continue; }
         name.filled = s.generation;
         if a.name < SELECTED { s.result[a.name] = a; }
-        if name.macro && a.state == State.Set {
-            s.pending.append(s.macros[name.first..name.first+name.count]);
-        }
+        if a.state == State.Set { s.pending.append(s.macros[name.used.first..name.used.first+name.used.count]); }
     }
 }
 
@@ -316,6 +339,7 @@ fn fill_attributes(s: AttributeStack&, p: AttributePattern) {
 fn find_attributes(s: AttributeStack&, repo: Repo&, map: const BlobMap&, file: const u8[:], directory: bool = false) -> bool {
     let name = path::last_separator(file,'/')+1;
     if !enter_attributes(s,repo,map,file[..max(0,name-1)]) { return false; }
+    refresh_macros(s);
     s.generation++;
     for i in SELECTED { s.result[i] = Assignment { name:i,state:State.Unspecified }; }
     var end = s.patterns.len;

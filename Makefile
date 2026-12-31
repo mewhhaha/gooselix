@@ -159,6 +159,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/diagnostic_sources.py
 	$(PYTHON) -B tests/services/git_filters.py --binary $(BUILD)/test_store
 	$(PYTHON) -B tests/services/git_store.py --binary $(BUILD)/test_store
+	$(PYTHON) -B tests/services/git_library.py --binary $(BUILD)/test_git
 	$(PYTHON) -B tests/services/git_clean.py --binary $(BUILD)/test_git
 	$(PYTHON) -B tests/services/rename_similarity.py --binary $(BUILD)/test_git
 	$(PYTHON) -B tests/services/snippets.py
