@@ -31,7 +31,7 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
-    popup: u8[>..] = [], dismiss_signature: bool = false,
+    popup: u8[>..] = [], popup_title: u8[>..] = [], dismiss_signature: bool = false,
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [],
     yank_register: i64 = '+',
     title: u8[>..] = [],
@@ -71,6 +71,7 @@ fn clear_result() {
     result.status.clear();
     result.clear_status = false;
     result.popup.clear();
+    result.popup_title.clear();
     result.dismiss_signature = false;
     result.prompt.clear();
     result.prompt_kind.clear();
@@ -152,8 +153,12 @@ fn select(r: hx::Range) {
     event::request_redraw(redraw);
 }
 
+// A completion menu and the signature popup can arrive together, so the
+// popup keeps its own title and replaces an earlier popup.
 fn show(title: const u8[:], content: const u8[:]) {
-    result.title.append(title);
+    result.popup_title.clear();
+    result.popup_title.append(title);
+    result.popup.clear();
     result.popup.append(content);
     event::request_redraw(redraw);
 }

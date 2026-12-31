@@ -537,10 +537,10 @@ fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, 
         cell.size = f.glyphs.len - cell.glyph;
     }
     f.cells[index] = cell;
-    for i in index + 1..index + width {
-        if cell.width == 1 { f.cells[i] = Cell { source:source, .. }; }
-        else { f.cells[i] = Cell { style: style, width: 0, source: source, .. }; }
-    }
+    // Buffer::set_string resets the cells behind a wide glyph. Their style
+    // shows when a popup later covers only the left half.
+    let covered = if cell.width == 1 { 1 } else { 0 };
+    for i in index + 1..index + width { f.cells[i] = Cell { width: covered, source: source, .. }; }
 }
 
 fn fill(f: Frame&, r: Rect, style: Style) {

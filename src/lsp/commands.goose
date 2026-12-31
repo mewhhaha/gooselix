@@ -205,18 +205,23 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     ""
 }
 
-fn completion_trigger(cursor: i64, min_length: i64) -> bool {
-    if cursor <= 0 || cursor > snapshot_text().len { return false; }
+enum TriggerKind { None, Word, Character }
+
+// helix-term/src/handlers/completion.rs::trigger_auto_completion.
+fn completion_trigger(cursor: i64, min_length: i64) -> TriggerKind {
+    let text = snapshot_text();
+    if cursor < 0 || cursor > text.len { return TriggerKind.None; }
     var server = false;
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
-        if trigger_character(c, cursor).len > 0 { return true; }
+        if trigger_character(c, cursor).len > 0 { return TriggerKind.Character; }
         if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
-    if awaiting_completion() { return false; }
-    if paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0 { return true; }
-    if !typed_letters(snapshot_text(), cursor, min_length) { return false; }
-    server || (words_enabled() && long_word(snapshot_text(), cursor, word_threshold()))
+    if paths_enabled() && cursor > 0 && text[cursor-1] == '/' { return TriggerKind.Character; }
+    if awaiting_completion() || !typed_letters(text, cursor, min_length) { return TriggerKind.None; }
+    let paths = paths_enabled() && find(completion::path_prefix(text, cursor), "/") >= 0;
+    let words = words_enabled() && long_word(text, cursor, word_threshold());
+    if server || paths || words { TriggerKind.Word } else { TriggerKind.None }
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {

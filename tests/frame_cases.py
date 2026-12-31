@@ -5,6 +5,8 @@ tuple to resize. The files have no language, so that frames do not depend
 on installed grammars, and no step shows the temporary directory.
 """
 
+from pathlib import Path
+
 PROSE = (
     "alpha beta gamma delta\n"
     "\tone tab and trailing  \n"
@@ -37,6 +39,18 @@ FILES = {
 BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
+SERVED = {"a.fk": b"alpha beta gamma\n  let foo = 1;\n    nested(line)\nmulti\nline range\nabc def\n"
+          b"same line deprecated\ntail\n" + b"filler text here\n" * 25}
+SERVER = f"""[language-server.frames]
+command = "python3"
+args = ["{Path(__file__).with_name("frame_server.py")}"]
+[[language]]
+name = "fk"
+scope = "source.fk"
+file-types = ["fk"]
+language-servers = ["frames"]
+"""
+
 ESC, TAB, BACKTAB = b"\x1b", b"\t", b"\x1b[Z"
 
 
@@ -45,6 +59,13 @@ LONG = {"long.txt": b"short\n" * 30 + b"abc " * 60 + b"end\n" + b"x\n" * 30}
 
 def case(*steps, config="", files=FILES, **options):
     return {"files": files, "config": BASE + config, "steps": list(steps), **options}
+
+
+def served(*steps, config="", **options):
+    """A buffer whose language server gives the answers of frame_server.py."""
+    base = BASE.replace("lsp.enable = false\n", "")
+    return {"files": SERVED, "config": base + config, "steps": list(steps),
+            "languages": SERVER, "args": ["a.fk"], **options}
 
 
 def click(x, y, button=0):
@@ -127,6 +148,24 @@ CASES = {
         b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
         b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
         ESC, b" S", b"alpha", b"\x1b[B", ESC),
+    "diagnostics": served(
+        b"j", b"j", b"3j", b"j", b"]d", b"]d", b"[d", b"]D", b"[D", b"ix", ESC, b" d", DOWN, ESC,
+        b":set end-of-line-diagnostics disable\r", b"gg", b"j", ESC),
+    "inline diagnostics": served(
+        b"j", b"3j", b"j", b"w", b"l", b"gg", b"\x05\x05\x05", b"20j", b"gg", b":set soft-wrap.enable true\r",
+        (24, 40), b"j", (24, 30), config='inline-diagnostics.cursor-line = "hint"\n'
+        'inline-diagnostics.other-lines = "hint"\nend-of-line-diagnostics = "hint"\n'),
+    "limited inline diagnostics": served(
+        b"j", b"6j", b"w", b"gg", config='inline-diagnostics.cursor-line = "warning"\n'
+        "inline-diagnostics.max-wrap = 5\ninline-diagnostics.prefix-len = 3\n"
+        'inline-diagnostics.max-diagnostics = 2\nend-of-line-diagnostics = "disable"\n'),
+    "color swatches and hints": served(
+        b"w", b"j", b"izz", ESC, b"v3l", ESC, b"x", b"d", b"u", config="lsp.display-inlay-hints = true\n"),
+    "server popups": served(
+        b" k", b"\x04", b"\x04", b"\x15", ESC, b" s", b"be", ESC, b"20j", b" h", b"l"),
+    "completion": served(
+        b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
+        b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
     "locations on long lines": case(
         b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
         b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),

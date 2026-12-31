@@ -9,6 +9,7 @@ import core.line_ending;
 import core.match_brackets;
 import core.object;
 import core.structure;
+import core.syntax.recognized;
 import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.layers;
@@ -33,6 +34,9 @@ struct Lexer {
     rainbow: bool,
 }
 
+// A user-defined language without a parser is shown like plain text.
+fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
+
 // EditorView::highlight_focused_view_elements. A brace in a string or
 // comment must not close a block in its parent. Ask the same syntax
 // matcher used by motions, but fetch only a branch at the cursor so a
@@ -42,8 +46,8 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text,at)) ||
        scope_exact(f.theme,"ui.cursor.match") < 0 { return -1; }
     let id = if opts.language == AUTO_LANGUAGE { syntax::detect(path,text) } else { opts.language };
+    if !has_syntax(id) && !ends_with(path,".goose") { return -1; }
     let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
-    if language == "text" && !ends_with(path,".goose") { return -1; }
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
     if ts::available(language) &&
@@ -476,7 +480,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
     if native && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
-    if lex.name == "text" { return; }
+    if !has_syntax(lex.id) { return; }
     if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
         cache.syntax_start = 0;
@@ -564,7 +568,7 @@ fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
                      rows: const VisualLine[:], opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
-    if lex.name == "text" { return; }
+    if !has_syntax(lex.id) { return; }
     var state = LexicalState {};
     let start = rows[0].line_start;
     var p = max(0,start-4096);

@@ -109,9 +109,13 @@ fn service_result(e: Editor&) {
     }
     if svc::has_workspace_edits() || svc::result.selections.len > 0 {
         if svc::result.push_jump { push_jump(e); }
+        let selecting = !svc::has_workspace_edits() && e.mode != Mode.Insert;
         let ok = service_edits(e);
         svc::edits_applied(ok);
         if !ok { return; }
+        // Selected references replace the selection when the answer
+        // arrives. The view follows them on the next key.
+        if selecting { e.follow = false; }
     }
     // Every goto, picker and stack frame lands in the middle of the view.
     if svc::result.center { center_jump(e); }
@@ -145,7 +149,7 @@ fn service_result(e: Editor&) {
         e.prompt_pos = e.prompt.len;
     }
     if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
-    if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
+    if svc::result.popup.len > 0 { show_popup(e,svc::result.popup_title,svc::result.popup); }
     if svc::menu_ready() || svc::result.empty_menu {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
@@ -206,6 +210,33 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     return handled;
 }
 
+// helix-term/src/handlers/completion/request.rs::handle_event. Letters
+// start or extend the delay, a trigger character shortens it, and other
+// characters leave a request that is already due alone.
+fn schedule_completion(e: Editor&, typed: bool, changed: bool) {
+    let entered = e.completion_entered;
+    e.completion_entered = false;
+    if e.headless || e.mode != Mode.Insert || !e.config.auto_completion || e.completion {
+        e.completion_due = -1;
+        return;
+    }
+    if entered || (typed && changed) {
+        let kind = svc::completion_trigger(cursor(e),e.config.trigger_len);
+        if kind == svc::TriggerKind.None { return; }
+        if kind == svc::TriggerKind.Character || e.completion_due < 0 {
+            e.completion_trigger = cursor(e);
+            e.completion_delay = if kind == svc::TriggerKind.Character { 5 } else { e.config.completion_timeout };
+        }
+    } else if !changed || e.completion_due < 0 { return; }
+    else if cursor(e) < e.completion_trigger { e.completion_due = -1; return; }
+    e.completion_due = clock_ns()+e.completion_delay*1000000;
+}
+
+fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
+    if e.completion_due < 0 { return timeout; }
+    clamp((e.completion_due-clock_ns()+999999)/1000000,0,timeout)
+}
+
 fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
         let r = e.ranges[e.primary];
@@ -219,7 +250,7 @@ fn service_tick(e: Editor&) -> bool {
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
         if e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 &&
-           svc::completion_trigger(cursor(e),e.config.trigger_len) {
+           cursor(e) >= e.completion_trigger {
             let _ = invoke_service(e,"auto_completion","");
             return true;
         }

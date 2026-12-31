@@ -3351,7 +3351,7 @@ fn test_adapter(root: const u8[:]) {
     wait_service("response");
     assert(dap::session().thread == 12 && dap::session().selected == 0);
     issue("dap_variables");
-    assert(svc::result.title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
+    assert(svc::result.popup_title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
     issue("dap_variables");
     var expected: u8[>..] = [];
     for i in 20..29 {
@@ -4194,7 +4194,7 @@ fn test_document_words() {
     svc::sync_hidden("/other.name", "sharedword\nsharedword\n", "text", "/");
     assert(svc::word_threshold() == 4);
     // completion/word.rs counts the letters after the cursor too.
-    assert(svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
+    assert(svc::completion_trigger(3, 2) == svc::TriggerKind.Word && svc::completion_trigger(4, 2) == svc::TriggerKind.Word);
     assert(!svc::long_word("sha", 3, 4) && svc::long_word("a shar", 5, 4));
     assert(!svc::long_word("a s.har", 3, 4) && !svc::long_word("a. ", 0, 1));
     assert(!svc::typed_letters("a.b", 3, 2) && svc::typed_letters("b", 1, 2));

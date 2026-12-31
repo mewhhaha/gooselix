@@ -276,13 +276,28 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
         let end = hx::line_end(text,pos);
         let room = right(body)-x;
         let line = text[pos..end];
-        if text_width(line) > room {
+        // Helix keeps the last column for the ellipsis, which it draws in
+        // the style that is already there, even if the text would just fit.
+        if text_width(line) >= room {
             let n = set_string(f,x,y,line,room-1,style);
-            put(f,x+n,y,"…",1,style,d.start);
+            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style,d.start);
             break;
         }
         x += set_string(f,x,y,line,room,style)+2;
         pos = hx::next_grapheme(text,end);
+    }
+}
+
+// Blank cells of a message have the style of whitespace in the text.
+fn draw_message_line(f: Frame&, x: i64, y: i64, text: const u8[:], room: i64, style: Style, ended: bool) {
+    let whitespace = get_style(f.theme,"ui.virtual.whitespace");
+    let n = set_string(f,x,y,text,room,style);
+    // The document formatter emits a blank grapheme for each line ending.
+    if ended && n < room { put(f,x+n,y," ",1,patch(style,whitespace)); }
+    for i in y*f.bounds.width+x..y*f.bounds.width+x+n {
+        let cell .= f.cells[i];
+        let ch = if cell.size == 1 { cell.glyph } else { hx::char_at(f.glyphs,cell.glyph) };
+        if cell.width > 0 && hx::char_is_whitespace(ch) { cell.style = patch(cell.style,whitespace); }
     }
 }
 
@@ -320,12 +335,6 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         diagnostic_branch(f,body,notes,start,row);
         row += 1;
     }
-    let virtual = themed(f,"ui.gutter.virtual");
-    if gutter > 0 {
-        let top = max(first,body.y);
-        let last = min(first+line.height,bottom(body));
-        fill(f,rect(body.x-gutter,top,gutter,last-top),virtual);
-    }
     var previous = if line.branch { start } else { body.width };
     for off in notes.len {
         let i = notes.len-1-off;
@@ -353,7 +362,8 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         for at in max(row,body.y)..min(end,bottom(body)) {
             if at > row && stacked { put(f,body.x+anchor,at,"│",1,inline_style(f,next),d.start); }
             let part = layout.parts[n.first+at-row];
-            let _ = set_string(f,x,at,text[part.start..part.end],right(body)-x,style);
+            let ended = at+1 == end || layout.parts[n.first+at-row+1].start > part.end;
+            draw_message_line(f,x,at,text[part.start..part.end],right(body)-x,style,ended);
             for cell in body.x-gutter..right(body) {
                 f.cells[at*f.bounds.width+cell].source = d.start;
             }

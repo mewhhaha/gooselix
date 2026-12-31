@@ -154,7 +154,6 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
     }
     let before = e.revision;
-    e.completion_due = -1;
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert &&
                  (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
     if e.completion { clear_status(e); }
@@ -203,10 +202,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         dismiss_completion(e);
     }
-    if !e.headless && e.mode == Mode.Insert && before != e.revision && e.config.auto_completion &&
-       keys::character(key) >= 0 && !e.completion {
-        e.completion_due = clock_ns()+e.config.completion_timeout*1000000;
-    }
+    schedule_completion(e,keys::character(key) >= 0,before != e.revision);
 }
 
 fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {

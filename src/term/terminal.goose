@@ -510,6 +510,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = !input.pending && tui::escape_timeout(input.bytes);
         var timeout = if escape { max(0,20-(clock_ns()-last_byte)/1000000) } else { 40 };
         timeout = save_timeout(e,timeout);
+        timeout = completion_wait(e,timeout);
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
