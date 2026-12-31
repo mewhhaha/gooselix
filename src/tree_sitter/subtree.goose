@@ -150,7 +150,7 @@ fn clear_forest(f: Forest&) {
 // parser gives up then, as it does at a deadline. It creates few subtrees
 // between two checks, but one of them may have very many children.
 fn forest_full(f: const Forest&) -> bool {
-    let limit = unix::document_limit()/2;
+    let limit = unix::document_limit()/4*3;
     f.nodes.len*76 > limit || f.slots.len*8 > limit || f.scanner_bytes.len > limit
 }
 

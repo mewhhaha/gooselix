@@ -67,7 +67,7 @@ fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
 }
 
 // A language can name a single query directory even when it is not
-// a valid shared library name. Never interpret it as a relative path.
+// a valid grammar file name. Never interpret it as a relative path.
 fn query_directory(name: const u8[:]) -> bool {
     name.len > 0 && name.len <= 255 && name != "." && name != ".." &&
     !contains(name,'/') && !contains(name,0)

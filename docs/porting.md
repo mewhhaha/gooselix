@@ -128,7 +128,11 @@ An additional comparison samples real files from the Helix checkout and the gram
 python3 -B tests/grammar_sources.py --reference ../helix/target/debug/xtask
 ```
 
-With the default seed and pinned sources, 763 of 773 files in 40 languages had identical dumps across a sample of 316,988 spans. In the other ten files a predicate result in the Rust build depended on where a token fell across Ropey chunks. Gooselix evaluates the full token. The script classifies a result as position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. Other differences fail the comparison. Use `--strict` to fail on every difference.
+The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones and two of deeply nested HTML. In the six a predicate result in the Rust build depends on where a token falls across Ropey chunks, while Gooselix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
+
+[tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
+
+The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. The scanner rebuilds the list of open elements for each tag, which takes the machine that runs scanners 0.2 to 0.5 seconds. On a busy computer that exceeds the 500 ms for a parse, and the file has no highlights. The compiled scanner of Helix needs 20 ms.
 
 ## Regenerating data
 

@@ -207,7 +207,7 @@ bench-latency: all
 test-large: all test-limits
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
 
-# Networked, optional tests with pinned native grammars.
+# Networked, optional tests with pinned grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent $(BUILD)/xtask
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
 	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py

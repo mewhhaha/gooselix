@@ -230,7 +230,7 @@ fn indent_for_newline(text: const u8[:], pos: i64, style: i64, tab_width: i64,
 
 // I and A pass the empty line itself to indent_for_newline. A simple
 // indent uses the current line's existing width, which is zero. Keep the
-// previous-line lexical heuristic only for a missing native parser.
+// previous-line lexical heuristic only for a missing parser.
 fn indent_for_empty_line(text: const u8[:], start: i64, style: i64, tab_width: i64,
                          syntax: bool, out: u8[>..]&, heuristic: const u8[:] = "hybrid",
                          revision: i64 = -1) {
