@@ -42,6 +42,7 @@ fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) 
 // longer rather than flicker.
 const COLORED_NS = 4000000;
 const PLAIN_NS = 100000000;
+const LEXER_NS = 4000000;
 // A popup shows the colors of the lexer until its parser is ready.
 const POPUP_NS = 30000000;
 const LEXED_NS = 400000000;
@@ -566,6 +567,18 @@ fn ensure_syntax_generation(f: Frame&) {
     }
 }
 
+// Start the lexer with up to 4 KiB of preceding complete lines.
+fn lex_nearby(f: Frame&, text: const u8[:], first: i64, past: i64, lex: const Lexer&, show_from: i64) {
+    var state = LexicalState {};
+    var p = max(0,first-4096);
+    if p > 0 { p += hx::line_pos(text[p..first],1); }
+    while p < past && p < text.len {
+        let end = hx::line_end(text[..past],p);
+        lex_line(f,text,p,end,lex,state,p >= first,show_from);
+        p = hx::next_grapheme(text,end);
+    }
+}
+
 fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i64,
                       past: i64, cache: LineCache&, opts: const Options&, native: bool = true,
                       display_start: i64 = -1, remember: bool = true, pane: bool = false) {
@@ -589,11 +602,23 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     let history = opts.revision >= 0 && first > 16384;
     var next = text.len+1;
     if history && p < first { next = lexical_restore(f,text.len,lex.id,opts.revision,first,p,state); }
+    let deadline = if pane && history && ts::interactive { clock_ns()+LEXER_NS } else { -1 };
+    var look = p+65536;
     while p < first {
         let end = hx::line_end(text,p);
         lex_line(f,text,p,end,lex,state,false);
         p = hx::next_grapheme(text,end);
         if p >= next { next = lexical_record(f,p,state); }
+        if deadline < 0 || p < look || p >= first { continue; }
+        look = p+65536;
+        if clock_ns() < deadline { continue; }
+        // The next frame continues here. Until then guess that the visible
+        // lines do not start inside a comment or a string.
+        let points .= f.lexical_points;
+        if points.len == 0 || points[points.len-1].byte < p { let _ = lexical_record(f,p,state); }
+        ts::postpone();
+        lex_nearby(f,text,first,past,lex,show_from);
+        return;
     }
     cache.syntax_start = first;
     cache.syntax_state = state;

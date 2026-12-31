@@ -87,10 +87,9 @@ class PendingColors(Sandbox):
         self.shown(session, "NOR")
         session.idle()
         for key in keys:
-            session.send(key)
+            self.type(session, [key])
             session.idle(0.1)
-        session.idle()
-        return self.body(session)
+        return session
 
     def signal(self, workers, number):
         for worker in workers:
@@ -110,11 +109,17 @@ class PendingColors(Sandbox):
             if text in session.screen.text(y):
                 return session.screen.cells[y][session.screen.text(y).index(text)][1][0]
 
-    def settles(self, session, expected):
-        """The colors are the expected ones, and stay that way."""
-        session.wait(lambda: self.body(session) == expected)
+    def settles(self, session, reference, word):
+        """Both show the same colors in the end, also for the new WORD."""
+        def done():
+            reference.poll(0)
+            return self.color(reference, word) != TEXT and self.body(session) == self.body(reference)
+
+        session.wait(done)
         session.idle()
-        self.assertEqual(self.body(session), expected)
+        reference.idle()
+        self.assertNotIn(self.color(reference, word), (None, TEXT))
+        self.assertEqual(self.body(session), self.body(reference))
 
     def test_draws_and_edits_before_the_first_parse(self):
         text = document(20000)
@@ -135,7 +140,7 @@ class PendingColors(Sandbox):
             # The lexer takes over after a while.
             self.assertTrue(session.wait(lambda: self.color(session, "key_3") != TEXT))
         self.signal(workers, signal.SIGCONT)
-        self.settles(session, self.undisturbed(text, keys))
+        self.settles(session, self.undisturbed(text, keys), 'new": [')
 
     def test_carries_colors_through_edits(self):
         text = document(400)
@@ -151,7 +156,7 @@ class PendingColors(Sandbox):
         for word, color in (("key_3", key), ("3, true", number), ("longer_key_6", key), ("6, true", number)):
             self.assertEqual(self.color(session, word), color, word)
         self.signal(workers, signal.SIGCONT)
-        self.settles(session, self.undisturbed(text, keys))
+        self.settles(session, self.undisturbed(text, keys), 'new": [')
         session.send(b":wq\r")
         self.assertEqual(session.process.wait(5), 0)
         lines = text.splitlines()
@@ -159,6 +164,24 @@ class PendingColors(Sandbox):
         del lines[2]
         lines[6] = lines[6].replace("key_6", "longer_key_6")
         self.assertEqual((self.root / "slow.json").read_text().splitlines(), lines)
+
+    def test_lexes_a_long_file_in_steps(self):
+        # C has no grammar here. Only the first line tells that the last is
+        # inside a comment.
+        count = 400000
+        session = self.open("long.c", "/* open\n" + "int number = 12;\n" * count)
+        self.shown(session, "int number")
+        session.idle(0.1)
+        comment = self.color(session, "number")
+        self.assertNotIn(comment, (None, TEXT))
+        session.send(b"ge")
+        self.shown(session, f"{count + 1} ", 2)
+        for word in ("int", "number", "12;"):
+            self.assertTrue(session.wait(lambda: self.color(session, word) == comment), word)
+        # The states up to here are still good after an edit.
+        self.type(session, [b"i", b"char", ESCAPE])
+        self.shown(session, "charint", 2)
+        self.assertEqual(self.color(session, "charint"), comment)
 
     def test_survives_a_lost_parser(self):
         session = self.open("lost.json", document(400))

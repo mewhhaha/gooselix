@@ -521,7 +521,7 @@ fn interactive(e: Editor&) -> bool {
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
-        if ts::pending { timeout = min(timeout,2); }
+        if ts::pending { timeout = min(timeout,if ts::postponed { 0 } else { 2 }); }
         if pending_regex(e) { timeout = 0; }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();

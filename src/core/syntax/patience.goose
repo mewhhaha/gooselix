@@ -33,6 +33,8 @@ var patient: bool = false;
 // of the frame, and the frame needs to be drawn again.
 var stopped: bool = false;
 var pending: bool = false;
+// The frame has left some work of its own to the next one.
+var postponed: bool = false;
 var frame_serial: i64 = 0;
 var waiting_since: i64 = 0;
 var limit_ns: i64 = 0;
@@ -48,6 +50,7 @@ var crowded: bool = false;
 fn begin_frame() {
     frame_serial += 1;
     pending = false;
+    postponed = false;
     waiting_since = 0;
 }
 
@@ -90,6 +93,12 @@ fn be_patient(revision: i64, limit: i64) {
     if waiting_since == 0 { waiting_since = clock_ns(); }
     patient = true;
     limit_ns = if crowded { max(limit,REPLY_NS) } else { limit };
+}
+
+fn postpone() {
+    stopped = true;
+    pending = true;
+    postponed = true;
 }
 
 // The visible text has colors by now, and further replies only refine them.
@@ -179,7 +188,7 @@ fn settle(p: Parser&) -> bool {
 // Whether it is worth drawing a frame again that lacked a reply.
 fn replies_arrived() -> bool {
     if !pending { return false; }
-    var arrived = false;
+    var arrived = postponed;
     var busy = false;
     for &p in parsers {
         if p.handle <= 0 || p.asked.since == 0 { continue; }
