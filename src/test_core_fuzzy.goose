@@ -1,6 +1,7 @@
 import os;
 import core.chars;
 import core.fuzzy;
+import core.completion;
 import term.ui.picker_match;
 
 fn rank_inputs() {
@@ -40,6 +41,11 @@ fn score_inputs() {
     for line in split(lines,'\n') {
         let query,label,ok = split_once(line,'\t');
         if !ok { continue; }
+        if av[1] == "--completion" {
+            completion::prepare_filter(matcher,query);
+            print(fuzzy::score(matcher,label));
+            continue;
+        }
         let paths = av[1] == "--path-indices";
         fuzzy::parse(matcher,query,paths);
         if av[1] == "--indices" || av[1] == "--prefix-indices" || paths {

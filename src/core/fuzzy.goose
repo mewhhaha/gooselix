@@ -40,6 +40,7 @@ root struct Matcher {
     positions: i64[>..] = [],
     paths: bool = false,
     prefer_prefix: bool = false,
+    completion: bool = false,
     length: i64 = 0,
 }
 
@@ -129,6 +130,7 @@ fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = tr
     init_ascii();
     m.atoms.clear();
     m.paths = paths;
+    m.completion = false;
     if !syntax { add_atom(m,query,false); return; }
     var start = 0;
     for ch,i in query {
@@ -400,6 +402,12 @@ fn class_match(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
         return contiguous(m.normalized,m.bonus,needle,Kind.Substring,trace,m.positions,
                           m.paths,m.prefer_prefix,0,m.classified);
     }
+    // The prefilter uses simple folding. Matrix entries use the
+    // class-sensitive form, so the first eligible match can move right
+    // without changing the prefix bonus's original starting column.
+    if fits_matrix(b-a,needle.len,false) {
+        return matrix(m.classified[a..b],m.bonus[a..b],needle,m.row,trace,m.parents,m.positions,m.prefer_prefix,a);
+    }
     return optimal(m.classified,m.bonus,needle,m.row,trace,m.parents,m.positions,m.paths,m.prefer_prefix,0,false);
 }
 
@@ -654,6 +662,24 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool, single_line: bool) -
     return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,first);
 }
 
+// The completion menu constructs Utf32Str directly. If all graphemes
+// start with ASCII scalars, Nucleo scores the original bytes, including
+// the bytes of any attached marks. High bytes cannot match an ASCII
+// needle, but affect the gap length and the next character's bonus.
+fn byte_score(m: Matcher&, label: const u8[:], trace: bool) -> i64 {
+    m.normalized.clear();
+    m.bonus.clear();
+    var prior = Class.Space;
+    for byte in label {
+        let kind = if byte < 128 { classify(byte,false,false) } else { Class.NonWord };
+        m.normalized.push(if kind == Class.Upper { byte+32 } else { byte });
+        m.bonus.push(bonus_for(prior,kind,false));
+        prior = kind;
+    }
+    m.length = label.len;
+    optimal(m.normalized,m.bonus,m.needle,m.row,trace,m.parents,m.positions,false,true)
+}
+
 // A caller that has just split on LF can set single_line. An isolated CR
 // is one whitespace grapheme, unlike the two-byte CRLF in arbitrary input.
 fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool = false) -> i64 {
@@ -673,6 +699,9 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool
         if m.chars.len != label.len {
             for c in m.chars { if c >= 128 { ascii_bases = false; break; } }
         }
+    }
+    if m.completion && ascii_bases && m.chars.len != label.len && !m.atoms[0].unicode {
+        return byte_score(m,label,trace);
     }
     m.length = m.chars.len;
     var total = 0;
@@ -717,7 +746,8 @@ fn indices(m: Matcher&, label: const u8[:], out: i64[>..]&) -> i64 {
     var last = -1;
     for idx in m.positions {
         if idx == last { continue; }
-        while n < idx { p = hx::next_grapheme(label,p,true); n += 1; }
+        if m.length == label.len { p = idx; }
+        else { while n < idx { p = hx::next_grapheme(label,p,true); n += 1; } }
         out.push(p);
         last = idx;
     }

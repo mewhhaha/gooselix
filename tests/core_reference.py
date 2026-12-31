@@ -232,7 +232,13 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--ranking") { return ranking(); }
     let mut matcher = Matcher::default();
     let paths = std::env::args().nth(1).as_deref() == Some("--path-indices");
-    matcher.config.prefer_prefix = std::env::args().nth(1).as_deref() == Some("--prefix-indices");
+    let completion = std::env::args().nth(1).as_deref() == Some("--completion");
+    if completion {
+        // Forward debug assertions as explicit rows. The caller checks
+        // their exact positions and a separate release output digest.
+        std::panic::set_hook(Box::new(|_| {}));
+    }
+    matcher.config.prefer_prefix = completion || std::env::args().nth(1).as_deref() == Some("--prefix-indices");
     let mut display = Matcher::default();
     if paths {
         matcher.config = nucleo_matcher::Config::DEFAULT.match_paths();
@@ -241,6 +247,23 @@ fn main() {
     let mut buf = Vec::new();
     for line in stdin().lock().lines().map(Result::unwrap) {
         let (query,word) = line.split_once('\t').unwrap();
+        if completion {
+            use nucleo_matcher::pattern::{Atom,AtomKind};
+            let atom = Atom::new(query,CaseMatching::Ignore,Normalization::Smart,AtomKind::Fuzzy,false);
+            let label = Utf32Str::new(word,&mut buf);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || atom.score(label,&mut matcher)
+            ));
+            match result {
+                Ok(score) => println!("{}",score.map_or(-1,i64::from)),
+                Err(_) => {
+                    println!("panic");
+                    matcher = Matcher::default();
+                    matcher.config.prefer_prefix = true;
+                }
+            }
+            continue;
+        }
         let p = Pattern::parse(query,CaseMatching::Smart,Normalization::Smart);
         let mut indices = Vec::new();
         let label = Utf32Str::new(word,&mut buf);

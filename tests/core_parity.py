@@ -18,7 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
+COMPLETION_DEBUG = "810ad9fab952c2f96421aa08d7d7accbb25a3ec66b544a4bdc2952aa089120d3"
 EXPECTED = {
+    "completion": "722651e90f03905413523f70c28ab58866cc145031598ad396dab4747e6cbe17",
     "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
     "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
     "all_casing": "099c1b3b76a51c0fb788a0b4d7de36c6993b9a05bb8d274426a4920100fb2a40",
@@ -376,6 +378,34 @@ def ranking():
         labels = [r.choice(roots) + "/" + r.choice(names) + r.choice(ext) for _ in range(count)]
         cases.append(query + "\t" + "\t".join(labels))
     return cases
+
+
+def completion_scores():
+    # The completion menu builds one literal fuzzy atom even for mixed
+    # case, spaces and punctuation with special meaning in picker patterns.
+    rng = random.Random(60823)
+    examples = []
+    queries = ["", "c", "C", "foo Bar", "A B", "a\\ b", "a!", "!x", "X$", "^X", "'X", "foo::",
+               "AZ", "aZ", "ä", "Ä", "ǅ", "Ša", "Σ", "ς", "σ", "ŉ", "İ", "ı", "I", "K", "ß", "ẞ",
+               "ł", "é", "É", "é", "Ｅ", "α", "Φ", "下", "が", "🇯🇵", "👍🏾", "👩‍💻", "०", "क्ष"]
+    for query in queries:
+        for label in queries + [" foo Bar ", "ab", "AAZZ", "xX", "AßßZ", "éÉva", "Åİ", "äaA", "AΒΣÉa", "🐈foo::"]:
+            examples.append(query + "\t" + label)
+    groups = ("abcdABCD01_. /:-$", "aébñöeÉßçÀ௨çŁźĐkİıÜÄẞæ", "ςσΣαάλχΤπЖяЯбĹǅ",
+              "東京関数名変換値測試候補試験平仮名かな", "₀₁₂ⅣＡＢＣｆｉﬀﬁᾀÅK",
+              ["x", "é", "́", "c", "🧑‍🍳", "🧑", "🏽", "🇯🇵", "🇺", "😀", "ب", "م", "क्ष", "क", "्", "각"])
+    for i in range(24000):
+        pool = groups[i % len(groups)]
+        label = list(rng.choices(pool, k=rng.randrange(1, 42)))
+        if i % 4:
+            n = rng.randint(1, min(len(label), 9))
+            query = "".join(label[j] for j in sorted(rng.sample(range(len(label)), n)))
+            if i % 4 == 2:
+                query = query.upper()
+        else:
+            query = rng.choice(queries)
+        examples.append(query + "\t" + "".join(label))
+    return examples
 
 
 def prefix_fuzzy():
@@ -1024,14 +1054,14 @@ def grammar():
 
 # fmt: on
 def batch(name, cases, reference):
-    picker = name in ("fuzzy", "paths", "prefix", "ranking")
+    picker = name in ("fuzzy", "paths", "prefix", "ranking", "completion")
     separator = b"\n" if picker else b"\0"
     data = separator.join(case.encode() for case in cases) + separator
     binary = ROOT / "build" / ("test_core_fuzzy" if picker else "test_core_parity")
     args = [binary, "--allow-files", "/", "--allow-env", "*", "--"]
     options = {
         "paths": "--path-indices", "prefix": "--prefix-indices",
-        "fuzzy": "--indices", "ranking": "--ranking",
+        "fuzzy": "--indices", "ranking": "--ranking", "completion": "--completion",
     }
     mode = [options[name]] if picker else []
     args.extend(mode)
@@ -1041,14 +1071,23 @@ def batch(name, cases, reference):
     if reference:
         output = subprocess.check_output([reference[picker], *mode], input=data)
         digest = hashlib.sha256(output).hexdigest()
+        # Nucleo's debug build asserts that the first prefiltered
+        # column still matches after class-sensitive case folding. A
+        # Greek final sigma can violate that assumption. Always verify
+        # the Goose scores against the digest of all release results.
+        debug = name == "completion" and digest == COMPLETION_DEBUG
+        if debug:
+            print("9 Nucleo debug assertions, comparing those rows with release scores")
         if output != actual:
             for i, (case, expected, received) in enumerate(
                 zip(cases, output.split(separator), actual.split(separator))
             ):
+                if debug and expected == b"panic":
+                    continue
                 assert expected == received, (
                     f"{name} case {i} {case!r}\nHelix {expected!r}\nGoose {received!r}"
                 )
-        assert digest == wanted, f"{name} reference result changed to {digest}"
+        assert debug or digest == wanted, f"{name} reference result changed to {digest}"
     got = hashlib.sha256(actual).hexdigest()
     assert got == wanted, (
         f"{name} produced {got}, expected {wanted}. Run with --reference-dir for details."
@@ -1119,6 +1158,7 @@ def main():
             ("paths", fuzzy),
             ("ranking", ranking),
             ("prefix", prefix_fuzzy),
+            ("completion", completion_scores),
         ]:
             batch(name, build(), reference)
 

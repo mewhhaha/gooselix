@@ -43,9 +43,16 @@ fn word_edits(text: const u8[:], ranges: const hx::Range[:], primary: i64, out: 
 fn prepare_filter(m: fuzzy::Matcher&, query: const u8[:]) {
     fuzzy::parse(m, query, false, false);
     m.prefer_prefix = true;
+    m.completion = true;
     if m.atoms.len > 0 {
         m.atoms[0].fold = true;
-        for i in m.needle.len { m.needle[i] = hx::simple_case_fold(m.needle[i]); }
+        // Atom::new applies CaseMatching::Ignore before deciding whether
+        // smart normalization is appropriate for the entire query.
+        m.atoms[0].normalize = true;
+        for &c in m.needle {
+            c = hx::simple_case_fold(c);
+            if fuzzy::normalize(c) != c { m.atoms[0].normalize = false; }
+        }
     }
 }
 
