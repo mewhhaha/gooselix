@@ -131,10 +131,8 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     if !resolve_root(w,root,err) { return false; }
     if rules.options.depth == 0 { return true; }
     let parent_git = initial_rules(rules,w.base,w.original);
-    if !push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git) {
-        format(err,"Cannot read directory: ",root);
-        return false;
-    }
+    // The ignore walker skips a directory that it cannot read, even the root.
+    let _ = push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git);
     w.parent_pending = rules.options.explorer && w.original.len > 1;
     return true;
 }
@@ -144,9 +142,9 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
 // A negative deadline drains the walk synchronously for callers of files().
 fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
     let opts = rules.options;
-    while w.stack.len > 0 {
+    while w.parent_pending || w.stack.len > 0 {
         if deadline_ns >= 0 && clock_ns() >= deadline_ns { return true; }
-        if w.parent_pending { add(out,"..",true); w.parent_pending = false; }
+        if w.parent_pending { add(out,"..",true); w.parent_pending = false; continue; }
         if w.flattening {
             if flatten_step(w) { continue; }
             add(out,w.full[w.offset..],true);

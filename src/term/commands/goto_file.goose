@@ -47,8 +47,20 @@ fn goto_path(e: Editor&, file: const u8[:], layout: i64) {
         e.pending_directories.append(file);
         e.directory_split = 0;
     } else {
-        let _ = open_path(e,file,hx::Position {},layout);
+        var reason: u8[>..] = [];
+        if !open_path(e,file,layout,reason) && reason.len > 0 { open_failed(e,file,reason); }
     }
+}
+
+// The fork prints the debug representation of its DocumentOpenError.
+fn open_failed(e: Editor&, file: const u8[:], reason: const u8[:]) {
+    var msg: u8[>..] = [];
+    msg.append("Open file failed: ");
+    let status = disk::open_error(file);
+    if reason == IRREGULAR_FILE { msg.append("IrregularFile"); }
+    else if status == 0 { msg.append(reason); }
+    else { msg.append("IoError("); path::debug_os_error(msg,status); msg.push(')'); }
+    fail(e,msg);
 }
 
 fn open_url(e: Editor&, url: const u8[:], layout: i64) {

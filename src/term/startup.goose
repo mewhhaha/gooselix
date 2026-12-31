@@ -51,7 +51,10 @@ fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: i64, fi
 }
 
 fn startup(e: Editor&, opts: const cli::Args&) -> bool {
-    if opts.tutor { return open_tutor(e); }
+    if opts.tutor {
+        var reason: u8[>..] = [];
+        return open_tutor(e,reason);
+    }
     let directory = opts.files.len > 0 && path::directory(opts.files[0].path);
     var n = 0;
     for file,i in opts.files {

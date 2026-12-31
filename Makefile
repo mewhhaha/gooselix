@@ -136,6 +136,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/picker_paths.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/path_completion.py
 	$(PYTHON) -B tests/buffers.py --quick
+	$(PYTHON) -B tests/permissions.py
 	$(PYTHON) -B tests/repeat.py
 	$(PYTHON) -B tests/language_editing.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py

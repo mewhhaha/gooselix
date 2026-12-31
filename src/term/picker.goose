@@ -665,6 +665,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     }
     let layout = if split == 3 || split == 0 { e.picker_default } else { split };
     var file: u8[>..] = [];
+    var reason: u8[>..] = [];
     picker_file(e,index,file);
     if e.picker == "file_explorer" && path::directory(file) { file_picker(e,file,true); return; }
     if e.picker == "command_palette" {
@@ -690,7 +691,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 normalize(e);
                 let _ = scroll(e,"align_view_center");
             }
-        } else if open_path(e,file,hx::Position {},layout) {
+        } else if open_path(e,file,layout,reason) {
             let rev = e.docs[e.doc].revision;
             if row.row >= hx::line_count(active_text(e),rev) {
                 fail(e,"The line you jumped to does not exist anymore because the file has changed.");
@@ -700,8 +701,16 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 select(e,hx::range(start,end));
                 let _ = scroll(e,"align_view_center");
             }
+        } else if reason.len > 0 {
+            var msg: u8[>..] = [];
+            format(msg,"Failed to open file '",file,"': ",reason);
+            fail(e,msg);
         }
-    } else if file.len > 0 { let _ = open_path(e,file,hx::Position {},layout); }
+    } else if file.len > 0 && !open_path(e,file,layout,reason) && reason.len > 0 {
+        var msg: u8[>..] = [];
+        format(msg,"unable to open \"",file,"\"");
+        fail(e,msg);
+    }
     if split != 3 { hide_picker(e); }
 }
 

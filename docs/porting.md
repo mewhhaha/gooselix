@@ -382,6 +382,8 @@ The encoded files cover UTF-8 and both UTF-16 byte orders with byte order marks,
 
 Run `python3 -B tests/buffers.py --reference ../helix` to compare directly with the Rust editor. It builds an integration adapter in a temporary copy and waits for pending pre-save jobs and disk writes before the next key. Mixed save-all cases check state after Escape since concurrent writes may finish in either order. The focused cases also check the status message after a single save.
 
+`python3 -B tests/permissions.py` runs 331 more file sessions on files and folders that the user may not read, write or enter. Under root they run as `nobody`. Pass `--oracle` with the executable that `tests/buffers.py --reference` builds to repeat them in the Rust editor.
+
 One mixed session undoes `:reload-all` on a document with selections in two panes. The fork gets its history view from the first key in a hash map. Both selections occurred in live comparisons. The adapter retries a differing reload result on fresh files and requires the complete state to match a real Rust outcome. Gooselix prefers the focused pane if it already has a selection for that document.
 
 ## Working directories
@@ -406,7 +408,7 @@ The Linux host reports the device, inode, modification time and size used to det
 
 As in the fork, `:write-buffer-close` looks up the buffer to close before a save-as changes the path. Supplying a new name writes it, leaves it open and reports that the old buffer list had no entry for the new name. Use `:write new-name` followed by `:buffer-close` to close the renamed buffer. `:write-all` reports modified scratch buffers. `:write-all!` skips them without assigning a filename.
 
-As in Helix, `:w name` replaces a file that is not open if it was last modified before the document was read or saved. A newer file needs `:w!`. For the document's own file Gooselix also compares the inode and size, so it notices a replacement with an older timestamp. Devices and pipes are written in place. A failed write reports the operating system's error. It restores an existing file and, unlike the fork, removes a new file that it could not finish.
+As in Helix, `:w name` replaces a file that is not open if it was last modified before the document was read or saved. A newer file needs `:w!`. For the document's own file Gooselix also compares the inode and size, so it notices a replacement with an older timestamp. If the file is gone, `:w` creates it again. Devices and pipes are written in place. A failed write reports the operating system's error. It restores an existing file and, unlike the fork, removes a new file that it could not finish.
 
 Gooselix keeps one editable buffer per file path. It rejects a save-as onto a different open buffer even with `!`, and does not let `:move` give a buffer without a file the path of an existing one. Helix accepts both. The next `:w` would then replace the other contents without a warning, and language servers would receive two documents with one URI.
 

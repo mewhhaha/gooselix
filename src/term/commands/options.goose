@@ -28,6 +28,13 @@ fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
     fail(e,msg);
 }
 
+// Name the command that failed. The status already holds the reason.
+fn explain(e: Editor&, cmd: const u8[:]) {
+    var reason: u8[>..] = [];
+    reason.append(e.status);
+    command_error(e,cmd,reason);
+}
+
 fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];

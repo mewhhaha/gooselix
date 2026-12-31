@@ -18,23 +18,32 @@ fn same(a: path::Metadata, b: path::Metadata) -> bool {
 
 // Read into the destination region. Some regular files, including
 // procfs entries, report a size of zero even when they have content.
-fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
-    var start = 0;
-    return read_prefixed(name,meta,data,start);
+fn open_error(name: const u8[:]) -> i64 {
+    let fd = unix::hx_open(name,0x800,0);
+    if fd < 0 { return fd; }
+    let _ = unix::hx_close(fd);
+    return 0;
 }
 
-fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> bool {
+fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
+    var start = 0;
+    return read_prefixed(name,meta,data,start) == 0;
+}
+
+// Return zero, the error that stopped the read or EFBIG for a document
+// over the size limit.
+fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> i64 {
     let fd = unix::hx_open(name,0x800,0);
-    if fd < 0 { return false; }
+    if fd < 0 { return fd; }
     defer { let _ = unix::hx_close(fd); }
-    if meta.size < 0 || meta.size > unix::document_limit() { return false; }
-    if start < 0 || start > unix::document_limit()-meta.size { return false; }
+    if meta.size < 0 || meta.size > unix::document_limit() { return TOO_LARGE; }
+    if start < 0 || start > unix::document_limit()-meta.size { return TOO_LARGE; }
     data.resize(start+meta.size,0);
     var pos: i64 = start;
     while pos < data.len {
         let n = unix::hx_read(data[pos..],fd);
-        if n < 0 { return false; }
-        if n == 0 { data.pop_n(data.len-pos); return true; }
+        if n < 0 { return n; }
+        if n == 0 { data.pop_n(data.len-pos); return 0; }
         pos += n;
     }
     return read_extra(fd,data,start);
@@ -42,19 +51,21 @@ fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start:
 
 fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
     var start = 0;
-    return read_extra(fd,data,start);
+    return read_extra(fd,data,start) == 0;
 }
 
-fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> bool {
+let TOO_LARGE = -27;
+
+fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> i64 {
     let limit = unix::document_limit();
     var extra: u8[32768] = [0;32768];
     loop {
         let n = unix::hx_read(extra[..],fd);
-        if n <= 0 { return n == 0; }
+        if n <= 0 { return n; }
         // A regular file can grow between stat and read. Reclaim
         // optional front space before rejecting any of the new bytes.
         if n > limit-data.len {
-            if n > limit-(data.len-start) { return false; }
+            if n > limit-(data.len-start) { return TOO_LARGE; }
             data[..data.len-start].move_from(data[start..]);
             data.pop_n(start);
             start = 0;
@@ -205,8 +216,8 @@ let EXTERNAL_CHANGE = "file modified by an external process, use :w! to overwrit
 // Helix compares modification times. If the previous contents are known,
 // any other difference in the file also counts as an external change.
 fn changed(meta: path::Metadata, expected: path::Metadata) -> bool {
-    if expected.exists { return !same(meta,expected); }
-    return meta.exists && meta.mtime > expected.mtime;
+    if !meta.exists { return false; }
+    return if expected.exists { !same(meta,expected) } else { meta.mtime > expected.mtime };
 }
 
 // Why Helix would not replace this destination, in the order of its checks.

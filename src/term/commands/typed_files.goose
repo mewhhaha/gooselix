@@ -26,7 +26,7 @@ let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
 // Both --tutor and :tutor open the first runtime copy like an ordinary
 // document. Preserve its encoding, language, selection and any unsaved
 // changes, then detach its path so a simple :write cannot modify it.
-fn open_tutor(e: Editor&) -> bool {
+fn open_tutor(e: Editor&, reason: u8[>..]&) -> bool {
     var file: u8[>..] = [];
     if !runtime::locate("tutor",file) {
         let id = new_buffer(e,"",TUTOR);
@@ -34,7 +34,7 @@ fn open_tutor(e: Editor&) -> bool {
         switch(e,id);
         return true;
     }
-    if !open_path(e,file,hx::Position {}) { return false; }
+    if !open_path(e,file,0,reason) { return false; }
     if e.service_active { svc::closed(file); }
     let workspace = remember_workspace(e,"");
     let doc .= e.docs[e.doc];
@@ -174,7 +174,12 @@ fn read_into_selection(e: Editor&, file: const u8[:]) {
         command_error(e,"read",err);
         return;
     }
-    if !read_document(e,name,meta,doc.encoding,text,enc,bom) { return; }
+    if !read_document(e,name,meta,doc.encoding,text,enc,bom) {
+        var err: u8[>..] = [];
+        format(err,"error ",if unix::hx_access(name,4) < 0 { "opening" } else { "reading" }," file: ",e.status);
+        command_error(e,"read",err);
+        return;
+    }
     var t = hx::Transaction {};
     for r in e.ranges {
         let p = r.head;
@@ -242,7 +247,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             let file,pos = cli::parse_file(reg::get(args,i));
             var path_name: u8[>..] = [];
             if !path::canonicalize(file,path_name) {
-                command_error(e,cmd,"path must be a regular file, symlink, or directory");
+                command_error(e,cmd,IRREGULAR_FILE);
                 break;
             }
             if path::directory(path_name) {
@@ -255,7 +260,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             }
             if !resolve_pending_path(e,path_name) { break; }
             let id = load_document(e,path_name);
-            if id < 0 { break; }
+            if id < 0 { explain(e,cmd); break; }
             switch(e,id,split);
             select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true,e.docs[id].revision)));
             let _ = scroll(e,"align_view_center");
@@ -264,16 +269,19 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });
     } else if cmd == "buffer-close" || cmd == "buffer-close-others" || cmd == "buffer-close-all" {
         close_buffers(e,cmd,args,force,skip_visible);
-    } else if cmd == "tutor" { let _ = open_tutor(e); }
+    } else if cmd == "tutor" {
+        var reason: u8[>..] = [];
+        if !open_tutor(e,reason) && reason.len > 0 { command_error(e,cmd,reason); }
+    }
     else if cmd == "move" { let _ = move_file(e,arg,force); }
     else if cmd == "read" { read_into_selection(e,arg); }
-    else if cmd == "reload" { let _ = reload(e); }
+    else if cmd == "reload" { if wait_for_saves(e,e.doc) && !reload(e) { explain(e,cmd); } }
     else if cmd == "reload-all" {
         var visit = begin_visit(e);
         for i in e.docs.len {
             if !e.docs[i].active || e.docs[i].path.len == 0 { continue; }
             visit_document(e,visit,i);
-            let _ = reload(e,true);
+            if wait_for_saves(e,i) { let _ = reload(e); }
         }
         finish_visit(e,visit);
     } else if cmd == "encoding" {
@@ -286,7 +294,8 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         var file: u8[>..] = [];
         if cmd == "config-open-workspace" { path::join(e.root,".helix/config.toml",file); }
         else { file.append(if cmd == "config-open" { e.config.config_file[..] } else { e.config.log_file[..] }); }
-        let _ = open_path(e,file,hx::Position {});
+        var reason: u8[>..] = [];
+        if !open_path(e,file,0,reason) && reason.len > 0 { command_error(e,cmd,reason); }
     } else { return false; }
     return true;
 }

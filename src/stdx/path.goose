@@ -362,6 +362,33 @@ let UNEXPECTED_NUL = "file name contained an unexpected NUL byte";
 // The Linux host returns negative errno values. Keep the error that
 // failed the operation, including when a forced command creates parents.
 fn os_error(out: u8[>..]&, status: i64) {
+    let start = out.len;
+    os_message(out,status);
+    if out.len > start { out.push(' '); }
+    format(out,"(os error ",-status,")");
+}
+
+// The derived Debug output of std::io::Error. Opening a file that exists
+// can return these kinds.
+fn debug_os_error(out: u8[>..]&, status: i64) {
+    let kind = if status == -1 || status == -13 { "PermissionDenied" }
+               else if status == -2 { "NotFound" }
+               else if status == -12 { "OutOfMemory" }
+               else if status == -16 { "ResourceBusy" }
+               else if status == -20 { "NotADirectory" }
+               else if status == -22 { "InvalidInput" }
+               else if status == -26 { "ExecutableFileBusy" }
+               else if status == -27 { "FileTooLarge" }
+               else if status == -40 { "FilesystemLoop" }
+               else if status == -110 { "TimedOut" }
+               else if status == -116 { "StaleNetworkFileHandle" }
+               else { "Uncategorized" };
+    format(out,"Os { code: ",-status,", kind: ",kind,", message: \"");
+    os_message(out,status);
+    out.append("\" }");
+}
+
+fn os_message(out: u8[>..]&, status: i64) {
     let names = [
         "Operation not permitted", "No such file or directory", "No such process",
         "Interrupted system call", "Input/output error", "No such device or address",
@@ -377,16 +404,15 @@ fn os_error(out: u8[>..]&, status: i64) {
         "Function not implemented", "Directory not empty", "Too many levels of symbolic links"
     ];
     let code = -status;
-    if code >= 1 && code <= names.len { format(out,names[code-1]," "); }
-    if code == 75 { out.append("Value too large for defined data type "); }
-    if code == 95 { out.append("Operation not supported "); }
-    if code == 110 { out.append("Connection timed out "); }
-    if code == 111 { out.append("Connection refused "); }
-    if code == 116 { out.append("Stale file handle "); }
-    if code == 117 { out.append("Structure needs cleaning "); }
-    if code == 121 { out.append("Remote I/O error "); }
-    if code == 122 { out.append("Disk quota exceeded "); }
-    format(out,"(os error ",code,")");
+    if code >= 1 && code <= names.len { out.append(names[code-1]); }
+    if code == 75 { out.append("Value too large for defined data type"); }
+    if code == 95 { out.append("Operation not supported"); }
+    if code == 110 { out.append("Connection timed out"); }
+    if code == 111 { out.append("Connection refused"); }
+    if code == 116 { out.append("Stale file handle"); }
+    if code == 117 { out.append("Structure needs cleaning"); }
+    if code == 121 { out.append("Remote I/O error"); }
+    if code == 122 { out.append("Disk quota exceeded"); }
 }
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }

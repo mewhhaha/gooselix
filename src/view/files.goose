@@ -36,15 +36,25 @@ import lsp.result;
 import lsp.edits;
 import lsp.file_requests;
 
+let IRREGULAR_FILE = "path must be a regular file, symlink, or directory";
+
+// On failure the status is the text of Helix's DocumentOpenError. Commands
+// add their own context to it.
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
                  text: u8[>..]&, label: u8[>..]&, bom: bool&, active: bool = false) -> bool {
-    if !path::regular(meta) { fail(e,"Path must be a regular file"); return false; }
+    if !path::regular(meta) { fail(e,IRREGULAR_FILE); return false; }
     if meta.size < 0 || meta.size > unix::document_limit() {
         fail(e,"File exceeds the document size limit for this build");
         return false;
     }
     var start = if active { hx::window_prefix(meta.size,unix::document_limit()) } else { 0 };
-    if !disk::read_prefixed(name,meta,text,start) { fail(e,"Failed to read file"); return false; }
+    let status = disk::read_prefixed(name,meta,text,start);
+    if status < 0 {
+        var reason: u8[>..] = [];
+        path::os_error(reason,status);
+        fail(e,reason);
+        return false;
+    }
     let decoded = if active { encoding::decode_window(text,preferred,label,bom,start) }
                   else { encoding::decode_in_place(text,preferred,label,bom) };
     if !decoded {
@@ -95,9 +105,13 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     return id;
 }
 
-fn open_path(e: Editor&, file: const u8[:], pos: hx::Position, split: i64 = 0) -> bool {
+// The caller explains why a file did not open. An empty reason means that
+// an earlier save failed, which the status already reports.
+fn open_path(e: Editor&, file: const u8[:], split: i64, reason: u8[>..]&) -> bool {
     if !resolve_pending_path(e,file) { return false; }
-    return open_resolved(e,file,pos,split);
+    if open_resolved(e,file,hx::Position {},split) { return true; }
+    reason.append(e.status);
+    return false;
 }
 
 // A server callback already owns the result slot used for save actions.
@@ -170,15 +184,13 @@ fn finish_visit(e: Editor&, visit: BufferVisit&) {
     e.follow = visit.follow;
 }
 
-fn reload(e: Editor&, all: bool = false) -> bool {
-    if !wait_for_saves(e,e.doc) { return false; }
+fn reload(e: Editor&) -> bool {
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { return true; }
     let meta = path::metadata(doc.path);
     if !meta.exists {
         var short: u8[>..] = [];
         var msg: u8[>..] = [];
-        if !all { msg.append("'reload': "); }
         msg.append("can't find file to reload from ");
         debug::quoted(msg,path::display(doc.path,e.cwd,short));
         fail(e,msg);
