@@ -12,7 +12,9 @@ esac
 page=65536
 limit=$(((( size << shift) + page - 1) / page * page))
 [ "$limit" -lt $((page * 2)) ] || limit=$((limit - page))
+# Some tests run make too, at the same time.
+tmp=$target.$$
 mkdir -p "$(dirname -- "$target")"
-{ cat "$source"; printf '\nexport fn hx_stack_limit() -> i64 { return %s; }\n' "$limit"; } > "$target.tmp"
+{ cat "$source"; printf '\nexport fn hx_stack_limit() -> i64 { return %s; }\n' "$limit"; } > "$tmp"
 # Keep the timestamp when nothing changed so that make has nothing to rebuild.
-if cmp -s "$target.tmp" "$target"; then rm "$target.tmp"; else mv "$target.tmp" "$target"; fi
+if cmp -s "$tmp" "$target"; then rm "$tmp"; else mv "$tmp" "$target"; fi

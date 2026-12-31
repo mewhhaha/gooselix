@@ -116,11 +116,18 @@ fn check_cell(text: const u8[:], start: i64, col: i64) {
     assert(cell.after == after);
     assert(cell.width == hx::grapheme_width(text,start,col,4,after));
     assert(cell.word == hx::char_is_word(hx::char_at(text,start)));
+    let kind,size = hx::cell_kind(text,start);
+    let next,_ = hx::cell_kind(text,start+size);
+    if kind&next&hx::CELL_ALONE != 0 {
+        assert(cell.after == start+size && cell.width == kind&hx::CELL_WIDTH);
+        assert(cell.word == (kind&hx::CELL_WORD != 0));
+    }
 }
 
 // Compare the combined display path with the three individual operations
 // across every scalar, both with a simple neighbor and in a varied context.
 fn display_cells() {
+    hx::prepare_cells();
     var text: u8[>..] = [];
     let suffixes = ["a","́","️","‍💻","🇦","क्ष","漢","ᅡ","\n","؀","১","","🙂","한","α","्ष"];
     for ch in 0x110000 {

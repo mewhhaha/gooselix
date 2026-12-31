@@ -38,9 +38,10 @@ fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start:
     defer { let _ = unix::hx_close(fd); }
     if meta.size < 0 || meta.size > unix::document_limit() { return TOO_LARGE; }
     if start < 0 || start > unix::document_limit()-meta.size { return TOO_LARGE; }
-    data.resize(start+meta.size,0);
     var pos: i64 = start;
-    while pos < data.len {
+    while pos < start+meta.size {
+        // Read each part while the pages that it cleared are in the cache.
+        if pos == data.len || pos == start { data.resize(min(start+meta.size,pos+READ_SIZE),0); }
         let n = unix::hx_read(data[pos..],fd);
         if n < 0 { return n; }
         if n == 0 { data.pop_n(data.len-pos); return 0; }
@@ -55,6 +56,7 @@ fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
 }
 
 let TOO_LARGE = -27;
+let READ_SIZE = 262144;
 
 fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> i64 {
     let limit = unix::document_limit();

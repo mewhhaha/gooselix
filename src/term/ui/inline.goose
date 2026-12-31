@@ -102,10 +102,52 @@ fn plain_break(text: const u8[:], first: i64, edge: i64, end: i64,
     let earliest = max(first + 1, edge - max_wrap);
     var word = edge;
     while word >= earliest {
-        if !hx::char_is_word(text[word - 1]) { return word; }
+        if hx::cell_kinds[text[word - 1]] & hx::CELL_WORD == 0 { return word; }
         word--;
     }
     edge
+}
+
+// The same rules as below for a row without inline text. Decode each scalar
+// once and look up its cell, except where clusters need more context.
+fn cell_break(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
+              at_text_width: bool, max_wrap: i64, tab_width: i64) -> i64,i64 {
+    var p = first;
+    var col = prefix;
+    var word = first;
+    var word_col = col;
+    var kind,size = hx::cell_kind(text,p);
+    while p < end {
+        var after = p+size;
+        var width = kind&hx::CELL_WIDTH;
+        var boundary = kind&hx::CELL_WORD == 0;
+        let next,next_size = hx::cell_kind(text,after);
+        let alone = kind&next&hx::CELL_ALONE != 0;
+        if !alone {
+            let cell = hx::display_cell(text,p,col,tab_width);
+            after = cell.after;
+            width = cell.width;
+            boundary = !cell.word;
+        }
+        if col+width > available && p > first {
+            if col < available && boundary { return after,after; }
+            let extent = if col < available { col+width } else { col };
+            if word > first && word < p && extent-word_col <= max_wrap { return word,after; }
+            return p,after;
+        }
+        col += width;
+        p = after;
+        if boundary { word = p; word_col = col; }
+        if alone { kind = next; size = next_size; }
+        else { kind,size = hx::cell_kind(text,p); }
+    }
+    // The line ending takes a cell of its own.
+    if p == end && end > first && col >= available && !(at_text_width && col == available) {
+        if word > first && word < end && col-word_col <= max_wrap { return word,end+1; }
+        return end,end+1;
+    }
+    p = max(p,end+1);
+    return p,p;
 }
 
 // Return the next source gap, hint index and end of the lookahead.
@@ -113,10 +155,15 @@ fn plain_break(text: const u8[:], first: i64, edge: i64, end: i64,
 fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64,
             at_text_width: bool, max_wrap: i64, tab_width: i64, hints: const Inlay[:],
             initial: i64) -> i64,i64,i64 {
+    hx::prepare_cells();
     let room = available - prefix;
     if room >= 8 && room <= end - first && (initial >= hints.len || hints[initial].pos > first + room) {
         let stop = plain_break(text, first, first + room, end, at_text_width, max_wrap);
         if stop >= 0 { return stop, initial, first + room; }
+    }
+    if initial >= hints.len || hints[initial].pos > end {
+        let stop,looked = cell_break(text,first,end,prefix,available,at_text_width,max_wrap,tab_width);
+        return stop,initial,looked;
     }
     var p = first;
     var col = prefix;
