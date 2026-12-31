@@ -651,6 +651,45 @@ def check(reference_dir=None, moves=False):
                         repo.git("rm", "-f", "--cached", name)
                         compare(repo, f"untracked repository over {original}", f"deleted\tuntracked\t{name}\n")
 
+        # A repository-wide policy overrides even a conflicting or
+        # malformed setting for a single submodule. Exercise both orders.
+        repo = create({"a": "original"})
+        module = add_module(repo, create({"b": "before"}))
+        for stage in ("clean", "untracked", "modified", "ahead", "staged", "missing", "file"):
+            if stage == "untracked":
+                module.write("new", "untracked")
+            if stage == "modified":
+                module.write("b", "after")
+            if stage == "ahead":
+                module.git("commit", "-am", "change")
+            if stage == "staged":
+                repo.git("add", path)
+                module.write("b", "again")
+            if stage == "missing":
+                module.root.rename(root / "removed-other")
+            if stage == "file":
+                repo.write(path, "replacement")
+            for outer in policies:
+                if outer in ("all", "untracked"):
+                    repo.invoke(["git"], ["config", "--unset", "submodule.sample.ignore"])
+                repo.git("config", "diff.ignoreSubmodules", outer)
+                for local in (*policies, "bad"):
+                    repo.git("config", "submodule.sample.ignore", local)
+                    x = "modified" if stage in ("staged", "missing", "file") else ""
+                    y = ""
+                    if stage == "missing":
+                        y = "deleted"
+                    elif stage == "file":
+                        y = "untracked"
+                    elif ((stage == "untracked" and outer == "none") or
+                          (stage == "ahead" and outer != "all") or
+                          (stage in ("modified", "staged") and outer in ("none", "untracked"))):
+                        y = "modified"
+                    compare(repo, f"global policy {stage} {outer} {local}", f"{x}\t{y}\t{path}\n" if x or y else "")
+                repo.git("config", "--unset", "submodule.sample.ignore")
+                repo.git("config", "--unset", "diff.ignoreSubmodules")
+                repo.git("config", "submodule.sample.ignore", "none")
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),

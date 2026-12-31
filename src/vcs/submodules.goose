@@ -10,10 +10,18 @@ import vcs.status;
 
 let SUBMODULE_PATHS: const u8[:] =
     "config\x00-z\x00--no-includes\x00--file\x00.gitmodules\x00--get-regexp\x00^submodule\\..*\\.(path|ignore)$";
-let SUBMODULE_OPTIONS: const u8[:] = "config\x00-z\x00--get-regexp\x00^submodule\\..*\\.ignore$";
+let SUBMODULE_OPTIONS: const u8[:] = "config\x00-z\x00--get-regexp\x00^(submodule\\..*\\.ignore|diff\\.ignoresubmodules)$";
 let MODULE_METADATA_LIMIT: i64 = 128 * 1024;
 
-enum Ignore { None, Untracked, Dirty, All }
+enum Ignore { None, Untracked, Dirty, All, Invalid }
+
+fn ignore_policy(value: const u8[:]) -> Ignore {
+    if value == "all" { return Ignore.All; }
+    if value == "dirty" { return Ignore.Dirty; }
+    if value == "untracked" { return Ignore.Untracked; }
+    if value == "none" { return Ignore.None; }
+    Ignore.Invalid
+}
 
 struct Submodule {
     name_a: i64, name_b: i64, top: i64,
@@ -52,8 +60,13 @@ fn valid_module(path: const u8[:]) -> bool {
 
 fn module_config(modules: Submodules&, input: const u8[:], initial: bool) {
     if input.len > MODULE_METADATA_LIMIT { return; }
+    var policy = Ignore.Invalid;
     for line in split(input, 0) {
         let key, value, valid = split_once(line, '\n');
+        if !initial && valid && key == "diff.ignoresubmodules" {
+            policy = ignore_policy(value);
+            continue;
+        }
         if !valid || !starts_with(key, "submodule.") { continue; }
         let is_path = ends_with(key, ".path");
         let suffix = if is_path { 5 } else { 7 };
@@ -87,11 +100,13 @@ fn module_config(modules: Submodules&, input: const u8[:], initial: bool) {
             modules.names.append(value);
             modules.entries[at].path_b = modules.names.len;
         } else if !is_path {
-            modules.entries[at].ignore = if value == "all" { Ignore.All }
-                else if value == "dirty" { Ignore.Dirty }
-                else if value == "untracked" { Ignore.Untracked }
-                else { Ignore.None };
+            modules.entries[at].ignore = ignore_policy(value);
         }
+    }
+    // gix gives diff.ignoreSubmodules precedence over each local
+    // submodule setting, independent of the order of config keys.
+    if policy != Ignore.Invalid {
+        for &entry in modules.entries[modules.first..] { entry.ignore = policy; }
     }
 }
 
