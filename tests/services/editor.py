@@ -464,6 +464,43 @@ cat
         self.send(b":qa!\r")
         self.finish()
 
+    def test_git_without_command(self):
+        # Every feature that needs the repository works without Git.
+        used = self.root / ".git/used"
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=native")
+        self.source.write_bytes(b"one\ntwo\nthree\n")
+        path = self.file("tracked.txt", b"original\n")
+        Motions.git(self, "add", self.source.name, path.name)
+        Motions.git(self, "commit", "-m", "Original")
+        Motions.git(self, "clone", "-q", ".", "nested")
+        Motions.git(self, "-c", "advice.addEmbeddedRepo=false", "add", "nested")
+        self.file(".gitmodules", b"[submodule \"nested\"]\n\tpath = nested\n\turl = .\n")
+        self.file("nested/tracked.txt", b"changed\n")
+        path.rename(self.root / "moved.txt")
+        self.source.write_bytes(b"one\nedited\nthree\n")
+        program = self.file(".git/bin/git", f"#!/bin/sh\necho \"$@\" >> {used}\n".encode())
+        program.chmod(0o755)
+        self.env["PATH"] = f"{program.parent}:{self.env['PATH']}"
+        self.file("config/helix/config.toml", b"[editor.statusline]\nright = [\"version-control\"]\n")
+        self.start(self.source.name)
+        self.expect(b"native")
+        self.send(b"]g:diffget\r")
+        self.expect(b"Reset 1 change")
+        self.send(b":w\r")
+        self.expect(b"written")
+        self.assertEqual(self.source.read_bytes(), b"one\ntwo\nthree\n")
+        self.send(b" g")
+        self.expect(b"nested")
+        self.send(b"%unstaged renamed\r")
+        self.expect(b"original")
+        self.assertFalse(used.exists())
+        self.send(b":run-shell-command git found\r")
+        self.expect(b"Command")
+        self.assertEqual(used.read_bytes(), b"found\n")
+        self.send(b":qa!\r")
+        self.finish()
+
     def test_git_missing_repository(self):
         state = self.snapshot("<space>g", self.source.name)
         self.assertEqual(state["status"], "no diff provider returns success", state)
