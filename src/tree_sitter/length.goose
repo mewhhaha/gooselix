@@ -56,16 +56,6 @@ fn length_saturating_sub(a: Length, b: Length) -> Length {
 
 fn length_min(a: Length, b: Length) -> Length { if a.bytes < b.bytes { a } else { b } }
 
-// Move a position to where the edit leaves it.
-fn edit_position(at: Length, edit: InputEdit) -> Length {
-    if at.bytes >= edit.old_end_byte {
-        return length_at(edit.new_end_byte+(at.bytes-edit.old_end_byte),
-                         point_add(edit.new_end,point_sub(extent(at),edit.old_end)));
-    }
-    if at.bytes > edit.start_byte { return length_at(edit.new_end_byte,edit.new_end); }
-    at
-}
-
 fn edit_range(range: Range&, edit: InputEdit) {
     if range.end_byte >= edit.old_end_byte {
         if range.end_byte != MAX_BYTE {

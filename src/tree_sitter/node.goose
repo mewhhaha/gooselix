@@ -82,7 +82,7 @@ fn iterate_children(f: const Forest&, n: Node) -> ChildIterator {
 
 fn next_child(f: const Forest&, lang: const language::Language&, it: ChildIterator&) -> Node {
     if it.index >= subtree_child_count(f,it.parent) { return Node {}; }
-    let slot = f.nodes[it.parent >> 1].children as i64+it.index;
+    let slot = f.nodes[it.parent >> 1].children+it.index;
     let child = f.slots[slot];
     var alias = 0;
     if !has(f,child,EXTRA) {

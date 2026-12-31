@@ -308,7 +308,7 @@ fn cursor_descendant(f: const Forest&, lang: const language::Language&, c: TreeC
         let i = c.stack.len-1;
         let entry = top(c);
         let own = if is_entry_visible(f,lang,c,i) { 1 } else { 0 };
-        let past = entry.descendant_index as i64+own+subtree_visible_descendant_count(f,entry.subtree);
+        let past = entry.descendant_index+own+subtree_visible_descendant_count(f,entry.subtree);
         if entry.descendant_index <= goal && past > goal { break; }
         if i == 0 { return; }
         c.stack.pop();
